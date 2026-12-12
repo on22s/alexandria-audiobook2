@@ -139,6 +139,12 @@ class AutoQuoteMentionTests(unittest.TestCase):
         text = "그는 “가자” 고양이를 보았다."
         self.assert_hint(text, [narrator(text)])
 
+        self.assert_bound_speech("그는 “가자”고", [narrator("그는"), spoken("가자"), narrator("고")])
+        for gap in ("\n\n", "\r\n　\r\n", "\u2029"):
+            with self.subTest(gap=gap):
+                text = f"그는 “영웅”{gap}고 김철수 선생의 책을 읽었다."
+                self.assert_hint(text, [narrator(text)])
+
     def assert_bound_speech(self, text, rows):
         analysis = pq.analyze_outer_quote_regions(text)
         self.assertEqual(rows, tp.quote_regions_decision("auto", text, analysis)[0])
@@ -155,16 +161,42 @@ class AutoQuoteMentionTests(unittest.TestCase):
 
     def test_japanese_names_and_examples_leave_the_reading_to_the_model(self):
         # Public-domain fragments from Kappa and Toshishun, plus the last
-        # four synthetic controls for the other forms and paragraph starts.
+        # three synthetic controls for the other forms and paragraph starts.
         for text in ("彼はたとえば「驚いた」と言う時には", "そこに「河童橋」という橋がある。",
                      "僕に「静かに」という手真似をし、", "彼は「特別保護住民」として扱われた。",
                      "これは「然り」という意味を現わす。", "しかし「食ってしまう」というのはなんのことだ。",
                      "僕は「おや」とでも訳す。", "彼は「河童全体の利益」ということを標榜し、",
                      "僕に「驚くな」という手真似をした。", "この「生活教」という訳語は、",
                      "単に「生きる」というよりも、", "蛙を「河童」とせんか、", "思い出したのは「決して口を利くな」という鉄冠子の戒め。",
-                     "彼は「青」といった色を選ぶ。", "名を「緑」とする。", "「青」　という色だ。", "「赤！」として残る。"):
+                     "彼は「青」といった色を選ぶ。", "名を「緑」とする。", "「青」　という色だ。"):
             with self.subTest(text):
                 self.assert_hint(text, [narrator(text)])
+
+    def test_hypothetical_examples_need_both_the_lead_and_time_phrase(self):
+        for lead in ("たとえば、", "例えば　", "例えば、 ", "たとえば，"):
+            for tail in ("と言う時、", "と言うとき、", "と言う場合、"):
+                with self.subTest(lead=lead, tail=tail):
+                    text = f"{lead}「おはよう」{tail}"
+                    self.assert_hint(text, [narrator(text)])
+        for lead, tail in (("彼が", "と言う時、"), ("彼が", "と言うとき、"), ("彼が", "と言う場合、"),
+                           ("例えば、", "と言った。"), ("彼が", "と言う。")):
+            with self.subTest(lead=lead, tail=tail):
+                self.assert_bound_speech(f"{lead}「行こう」{tail}", [narrator(lead), spoken("行こう"), narrator(tail)])
+
+    def test_japanese_naming_variants_and_voice_compounds_are_hints(self):
+        for tail in ("と言う橋だ。", "と云う橋だ。", "といふ橋だ。", "と云ふ橋だ。", "と呼ばれる。",
+                     "と名付けた。", "という声優だ。", "という声の主だ。"):
+            with self.subTest(tail=tail):
+                text = f"それは「青」{tail}"
+                self.assert_hint(text, [narrator(text)])
+
+    def test_punctuated_speech_before_a_naming_prefix_stays_bound(self):
+        for tail in ("という。", "といった。", "として残る。", "とする。", "とせがんだ。", "とせかした。", "とでも言え。"):
+            with self.subTest(tail=tail):
+                self.assert_bound_speech(f"彼は「おい、待て！」{tail}",
+                                         [narrator("彼は"), spoken("おい、待て！"), narrator(tail)])
+        self.assert_bound_speech("「赤！」として残る。", [spoken("赤！"), narrator("として残る。")])
+        self.assert_bound_speech("「おい、待て！」といった。", [spoken("おい、待て！"), narrator("といった。")])
 
     def test_japanese_speech_tags_and_an_explicit_voice_stay_bound(self):
         # Speech shapes in Bocchan, Kappa and Toshishun. A voice can
@@ -176,7 +208,8 @@ class AutoQuoteMentionTests(unittest.TestCase):
                            ("わたしはお前さんの隠しているのがおかしい", "と返事をしました"), ("演奏禁止", "という声です"),
                            ("演奏禁止", "と怒鳴りました"), ("警官横暴", "と叫んでいる"), ("群小詩人のひとり", "と言えり"),
                            ("その話はおよしなさい", "と注意をした"), ("はっ", "と答えながら"), ("お母さん", "と一声を叫びました"),
-                           ("行こう", "と言った。"), ("待て", "と言う時もある。")):
+                           ("行こう", "と言った。"), ("待て", "と言う時もある。"),
+                           ("静かに", "という声が聞こえた。"), ("待って", "という声")):
             with self.subTest(body=body, tail=tail):
                 self.assert_bound_speech(f"彼は「{body}」{tail}", [narrator("彼は"), spoken(body), narrator(tail)])
 

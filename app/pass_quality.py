@@ -2848,14 +2848,19 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
     # A quotative particle supplies the speech tag even without punctuation.
     if policy is True:
         tail = suffix.lstrip()
-        # Naming, comparison and hypothetical examples do not establish
-        # speech. An explicit voice (という声です) still reports an utterance.
-        if (tail.startswith(("という", "といった", "として", "とする", "とせ", "とでも"))
-                and not re.match(r"という声(?:です|だ|が|を|は|に|で|[。、]|$)", tail)):
-            return "AMBIGUOUS"
-        if prefix.rstrip().endswith(("たとえば", "例えば")) and tail.startswith("と言う時"):
-            return "AMBIGUOUS"
-        if tail.startswith(("と", "って", "라고")) or re.match(r"고(?=\s|$)", tail):
+        # A time clause reports speech unless it introduces an example.
+        if tail.startswith(("と言う時", "と言うとき", "と言う場合")):
+            if re.search(r"(?:たとえば|例えば)[\s、，,：:]*$", prefix):
+                return "AMBIGUOUS"
+        # Preserve sentence punctuation and explicit voice reports even
+        # where the particle could introduce a name or comparison.
+        elif (tail.startswith(("という", "といった", "として", "とする", "とせ", "とでも",
+                               "と呼ばれる", "と名付けた")) or re.match(r"と(?:言う|云う|いふ|云ふ)\w", tail)):
+            if (body.rstrip()[-1:] not in _SENTENCE_END
+                    and not re.match(r"と(?:いう|言う|云う|いふ|云ふ)声(?:です|だ|が|を|は|に|で|[。、]|$)", tail)):
+                return "AMBIGUOUS"
+        if tail.startswith(("と", "って", "라고")) or (
+                re.match(r"고(?=\s|$)", tail) and not _BLANK_LINE.search(suffix, 0, len(suffix) - len(tail))):
             return "SPOKEN"
     attached = policy != GROUNDED_AUTO_QUOTE_ROLES
     clause_policy = policy in _AUTO_CLAUSE_POLICIES

@@ -152,6 +152,10 @@ _DECLARATION = re.compile(
 _START = re.compile(r"""<[A-Za-z][A-Za-z0-9]*(?:\s+[\w:-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*/?>""")
 _END = re.compile(r"</[A-Za-z][A-Za-z0-9]*\s*>")
 _VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
+# HTML optional end tags, including the older ruby elements in books.
+_OPTIONAL_END = frozenset("""
+    html head body li dt dd p rb rt rtc rp optgroup option colgroup thead tbody tfoot tr td th
+""".split())
 _PARENTS = {"input": {"form"}, "option": {"select", "optgroup"}, "td": {"tr"}, "th": {"tr"},
             "tr": {"table", "tbody", "thead", "tfoot"}, "li": {"ul", "ol", "menu"},
             "source": {"audio", "video", "picture"}, "track": {"audio", "video"}}
@@ -223,13 +227,16 @@ def get_html_lines(chunks):
         name, attrs = tag
         if name.startswith("/"):
             if openings.get(name[1:]):
-                # </ul>, for example, also closes intervening <li> tags.
-                opened = openings[name[1:]][-1]
-                pairs.add(i)
+                opened = openings[name[1:]].pop()
+                pairs.update((opened, i))
+                # </ul> can close <li>, but cannot certify an unrelated
+                # <dialog>. Keep required ends available for a later
+                # explicit match even if the tags cross.
                 while stack and stack[-1][1] >= opened:
                     child, position = stack.pop()
-                    openings[child].pop()
-                    pairs.add(position)
+                    if position != opened and child in _OPTIONAL_END:
+                        openings[child].pop()
+                        pairs.add(position)
         elif name != "!":
             parents[i] = max((openings[p][-1] for p in _PARENTS.get(name, ())
                               if openings.get(p)), default=None)
@@ -249,13 +256,10 @@ def get_html_lines(chunks):
             result = "markup"
         elif not neighbours:
             result = "story"
-        elif (name in _PARENTS and any(n in _PARENTS[name] for n in neighbours)
-              or name in ("audio", "video") and "source" in neighbours):
+        elif parents.get(i) == i - 1 or parents.get(i + 1) == i:
             result = "markup"
-        elif (i + 1 < len(lines) and (child := lines[i + 1][3])
-              and name in _PARENTS.get(child[0], ())):
-            result = "markup"
-        elif not attrs and not name.startswith("/") and all(n != "!" and not values for n, values in adjacent):
+        elif not attrs and not name.startswith("/") and all(
+                n != "!" and all(v is None for v in values.values()) for n, values in adjacent):
             result = "borderline"
         elif (name.startswith("/") or all(n.startswith("/") for n in neighbours)
               or name in _PARENTS or (attrs and all(v is None for v in attrs.values()))):
