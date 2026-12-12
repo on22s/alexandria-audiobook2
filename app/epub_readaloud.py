@@ -57,6 +57,7 @@ from alexandria_alignment import (
     cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
+    HTML_SKIPPED_TAGS,
     get_epub_markup_refusal,
     get_epub_navigation_export_bytes,
     get_toc_navigation,
@@ -64,6 +65,7 @@ from alexandria_alignment import (
     is_safe_epub_member_name,
     html_hidden_handling_applies,
     is_html_hidden_attrs,
+    is_xhtml_skipped_tag,
 )
 from epub_package import (EpubAmbiguousResourceError,
                           EpubMissingSpineResourceError, EpubResourceResolver,
@@ -115,6 +117,7 @@ _CONTAINER = {"body", "div", "section", "article", "main", "header", "footer",
 _EXCLUDE = {"script", "style"}
 _XHTML_HEAD = f"{{{XHTML_NS}}}head"
 _EXCLUDE_METADATA = _EXCLUDE | {_XHTML_HEAD}
+_XHTML_EXCLUDE = HTML_SKIPPED_TAGS | {_XHTML_HEAD}
 
 
 def _local(tag):
@@ -123,9 +126,16 @@ def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
 
+def _get_excluded_tags(media_type):
+    return (_XHTML_EXCLUDE if html_hidden_handling_applies(media_type, xml_well_formed=True)
+            else _EXCLUDE_METADATA)
+
+
 def _is_excluded_tag(tag, excluded_tags):
-    # Script and style keep their local-name rule. Head is XHTML metadata
-    # only in the XHTML namespace.
+    # Head is an exact XHTML name. Match the importer's case-insensitive
+    # skip names in XHTML and SVG. Keep the text/html walk unchanged.
+    if excluded_tags is _XHTML_EXCLUDE:
+        return tag == _XHTML_HEAD or is_xhtml_skipped_tag(_local(tag), _namespace(tag))
     return tag in excluded_tags or _local(tag) in excluded_tags
 
 
@@ -538,7 +548,10 @@ def _get_extracted_segment_texts(raw, path, root, segments):
 
 def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets):
     """Map real insertion offsets to segment starts in the unlabelled chapter."""
-    if _first_visible_body(root)[1] is None:
+    excluded = _get_excluded_tags(media_type)
+    if not _first_visible_body(root, excluded)[0] and (
+            excluded is _EXCLUDE_METADATA or _has_direct_text(root, excluded)):
+        # A loose bodyless root keeps its existing joined-title policy.
         return {}
     targets = get_targets().get(path, ())
     if not targets:
@@ -562,7 +575,8 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
     def characters(value):
         return ((i, ch) for i, ch in enumerate(value) if not ch.isspace() and ch != SCENE_BREAK_MARKER)
 
-    projected_texts = _get_extracted_segment_texts(raw, path, root, segments)
+    projected_texts = ({} if excluded is _XHTML_EXCLUDE
+                       else _get_extracted_segment_texts(raw, path, root, segments))
     source = characters(text)
     titles = {}
     start = cursor = 0
@@ -675,7 +689,7 @@ def _spine_document_media_type(archive_bytes, path):
     return None
 
 
-def _first_visible_body(root):
+def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
     """Return whether a body exists, the first visible body, and whether it is in head.
 
     ``get_xhtml_segments`` segments the whole document so that every visible
@@ -686,15 +700,15 @@ def _first_visible_body(root):
     read-aloud walk uses) decides hidden on the element itself and on each
     ancestor, Rule 15.
 
-    ``saw_body`` lets a bodyless document use its visible flow. If bodies
-    exist and all are hidden, the document contributes no segments.
+    ``saw_body`` distinguishes a bodyless document from one where all
+    bodies are hidden. Visible siblings can still provide segments.
     """
     saw_body = False
     stack = [(root, False, False)]
     while stack:
         element, hidden_ancestor, in_head = stack.pop()
         tag = _local(element.tag)
-        if tag in _EXCLUDE:
+        if element.tag != _XHTML_HEAD and _is_excluded_tag(element.tag, excluded):
             continue
         element_hidden = hidden_ancestor or _is_hidden_element(element)
         in_head = in_head or element.tag == _XHTML_HEAD
@@ -707,25 +721,25 @@ def _first_visible_body(root):
     return saw_body, None, False
 
 
-def _get_flow_segments(start, root, saw_body, legacy_bodyless_root):
+def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
     """Segments read-aloud maps for ``start``'s subtree (see get_xhtml_segments)."""
     segments = []
 
     def _emit(el):
-        text = _visible_text(el, _EXCLUDE_METADATA)
+        text = _visible_text(el, excluded)
         if not text:
             return
         segments.append({"fragment": el.get('id') or None, "text": text, "element": el})
 
     def _process(el):
         tag = _local(el.tag)
-        if _is_excluded_tag(el.tag, _EXCLUDE_METADATA) or _is_hidden_element(el):
+        if _is_excluded_tag(el.tag, excluded) or _is_hidden_element(el):
             return
         if tag == 'html':
             # Chunk timing can use the legacy root fragment when head text
             # alone selected it. Keep metadata out of the fragment text.
-            excluded = _EXCLUDE if legacy_bodyless_root else _EXCLUDE_METADATA
-            if el is root and not saw_body and _has_direct_text(el, excluded):
+            direct = _EXCLUDE if legacy_bodyless_root else excluded
+            if el is root and not saw_body and _has_direct_text(el, direct):
                 _emit(el)
                 head = el.find(_XHTML_HEAD)
                 if segments and head is not None and not _is_hidden_element(head):
@@ -737,7 +751,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root):
                 _process(child)
             return
         if tag in _BLOCK or tag in _CONTAINER:
-            if _has_direct_text(el, _EXCLUDE_METADATA):
+            if _has_direct_text(el, excluded):
                 _emit(el)
                 return
             if tag in _BLOCK and not _has_block_descendant(el):
@@ -753,24 +767,57 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root):
     return segments
 
 
-def _get_chapter_segments(root, legacy_bodyless_root=False):
+def _get_loose_flow_root(root):
+    """Give each inline run beside a body one target, even for bare text."""
+    projected = ET.Element(root.tag, root.attrib)
+    projected.tail = root.tail
+    run = None
+    if root.text and root.text.strip():
+        run = ET.SubElement(projected, f'{{{XHTML_NS}}}p')
+        run.text = root.text
+    else:
+        projected.text = root.text
+    for child in root:
+        tag = _local(child.tag)
+        if (tag in _BLOCK or tag in _CONTAINER or _is_excluded_tag(child.tag, _XHTML_EXCLUDE)
+                or _is_hidden_element(child) or _has_block_descendant(child)):
+            run = None
+            if child.tail and child.tail.strip():
+                block = copy.copy(child)
+                block.tail = None
+                projected.append(block)
+                run = ET.SubElement(projected, f'{{{XHTML_NS}}}p')
+                run.text = child.tail
+            else:
+                projected.append(child)
+        else:
+            if run is None:
+                run = ET.SubElement(projected, f'{{{XHTML_NS}}}p')
+            run.append(child)
+    return projected
+
+
+def _get_chapter_segments(root, legacy_bodyless_root=False, excluded=_XHTML_EXCLUDE):
     """Return read-aloud's segments for ``root`` and whether a head body supplied them.
 
     This is the one head-body decision (Rule 15): text extraction asks
     :func:`is_head_body_chapter`, which calls this, so both sides choose the
     same chapter text (#2561).
     """
-    saw_body, body, body_in_head = _first_visible_body(root)
-    if saw_body and body is None:
-        # Bodies exist, but every one sits inside a hidden subtree. There is
-        # no visible segment root, so there is nothing to narrate.
-        return [], False
-    segments = _get_flow_segments(root, root, saw_body, legacy_bodyless_root)
+    saw_body, body, body_in_head = _first_visible_body(root, excluded)
+    segments = _get_flow_segments(root, root, saw_body, legacy_bodyless_root, excluded)
     if body_in_head and not any(get_spoken_words(segment["text"]) for segment in segments):
         # Older books can place their only body inside a head element.
         # Ornaments outside it carry no timing and do not replace it.
-        return _get_flow_segments(body, root, saw_body, legacy_bodyless_root), True
+        return _get_flow_segments(body, root, saw_body, legacy_bodyless_root, excluded), True
     return segments, False
+
+
+def get_literal_xhtml_markup(markup):
+    """Quote internal references before ElementTree can expand them."""
+    if '<!ENTITY' not in markup:
+        return markup
+    return cut_xml_subtrees(markup, omit_hidden=False, literal_entities=True).visible
 
 
 def is_head_body_chapter(root):
@@ -830,7 +877,8 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         raise ValueError("Spine path escapes the archive.")
     if media_type is None:
         media_type = _spine_document_media_type(archive_bytes, path)
-    apply_hidden = html_hidden_handling_applies(media_type, xml_well_formed=True)
+    excluded = _get_excluded_tags(media_type)
+    apply_hidden = excluded is _XHTML_EXCLUDE
     if declared_paths is None:
         package_path, declared_paths = _get_declared_manifest_paths(archive_bytes)
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
@@ -848,6 +896,14 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         # codec Expat cannot stream is decoded with the same rule extraction
         # uses, then parsed as UTF-8 (#2450); every other declaration keeps
         # parse_epub_xml's behavior.
+        if apply_hidden and (b'<!ENTITY' in raw or b'\0' in raw):
+            markup = decode_epub_markup(raw, resource=path)
+            if '<!ENTITY' in markup:
+                refusal = get_epub_declaration_refusal(raw)
+                if refusal is not None:
+                    raise refusal
+                raw = encode_epub_markup_as_utf8(
+                    get_literal_xhtml_markup(markup), preserve_declaration_limit=True)
         root = parse_epub_xhtml_chapter(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         # An unprocessable encoding declaration is malformed input here, not
@@ -877,7 +933,19 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     if _is_hidden_element(root):
         return root, [], ""
     try:
-        segments, _head_body = _get_chapter_segments(root, legacy_bodyless_root)
+        if apply_hidden and _local(root.tag) == 'html' and _has_direct_text(root, _XHTML_EXCLUDE):
+            saw_body, _, in_head = _first_visible_body(root)
+            if saw_body and not in_head:
+                # A chunk can span loose text and the body. Their only
+                # common target is html, which cannot take a div wrapper.
+                # Never coarsen across multiple bodies. Aligned timing
+                # needs separate targets for each inline run.
+                if legacy_bodyless_root and sum(_local(el.tag) == 'body' for el in root.iter()) == 1:
+                    text = _visible_text(root, excluded)
+                    return root, [{"fragment": root.get('id') or None,
+                                   "text": text, "element": root}], text
+                root = _get_loose_flow_root(root)
+        segments, _head_body = _get_chapter_segments(root, legacy_bodyless_root, excluded)
     except RecursionError as error:
         raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
     full_text = "\n".join(segment["text"] for segment in segments)
@@ -1991,7 +2059,7 @@ def _preflight_retained_members(infos):
             raise ValueError("Retained EPUB member is not a regular file or directory.")
 
 
-def _inline_events(element):
+def _inline_events(element, excluded=_XHTML_EXCLUDE):
     """Flatten one segment element into text/open/close/atom events.
 
     Block or container descendants make the structure ambiguous for
@@ -2020,7 +2088,7 @@ def _inline_events(element):
             add_text(node.text)
         for child in node:
             tag = _local(child.tag)
-            if _is_excluded_tag(child.tag, _EXCLUDE_METADATA) or not isinstance(child.tag, str):
+            if _is_excluded_tag(child.tag, excluded) or not isinstance(child.tag, str):
                 events.append(("atom", child))
             elif _is_hidden_element(child):
                 # A hidden subtree carries no spoken text. Skip it exactly
@@ -2388,11 +2456,11 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned):
 
 def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
                                sample_rate, next_id, emitted_ids,
-                               cancel_check=None, clone_budget=None):
+                               cancel_check=None, clone_budget=None, excluded=_XHTML_EXCLUDE):
     """Split one segment into sentence rows using actual aligned tokens."""
     element = segment["element"]
     try:
-        events = _inline_events(element)
+        events = _inline_events(element, excluded)
         flat = "".join(value for kind, value in events if kind == "text")
     except ValueError:
         # Coarsened container with nested blocks: only a single
@@ -3336,6 +3404,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 sentence_rows, used_bytes = _sentence_rows_for_segment(
                     segment, row, script_entries, aligned_rows, sample_rate,
                     next_id, emitted_ids, cancel_check=cancel_check,
+                    excluded=_get_excluded_tags(mtype),
                     clone_budget=MAX_SENTENCE_CLONE_BYTES - clone_bytes)
                 clone_bytes += used_bytes
                 expanded.extend(sentence_rows)

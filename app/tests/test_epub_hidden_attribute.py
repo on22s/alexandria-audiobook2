@@ -973,7 +973,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual('OUTBEFORE',
                          extract_epub_text('synthetic.epub', archive_bytes=raw))
         _root, segs, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
-        self.assertEqual([], segs)
+        self.assertEqual(['OUTBEFORE'], [segment['text'] for segment in segs])
         self.assertEqual('OUTBEFORE', _normalised(_load_bytes(raw)))
 
         # Silent multi-chapter variant: a visible body beside a hidden body in
@@ -1090,8 +1090,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         _root, segments, _full = get_xhtml_segments(raw_body, 'OEBPS/ch1.xhtml')
         self.assertEqual(['VIS'], [segment['text'] for segment in segments])
 
-        # No visible body exists, so nothing is segmented even though a tail
-        # outside the hidden ancestor is not reachable through a body root.
+        # Only the visible sibling outside the hidden ancestor is narrated.
         only_hidden_ancestor = (
             '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title>'
             '</head><div hidden=""><body><p>TB</p></body></div>'
@@ -1099,7 +1098,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         raw_hidden = make_epub('', raw_document=only_hidden_ancestor, toc_links=[])
         _root, segments, _full = get_xhtml_segments(
             raw_hidden, 'OEBPS/ch1.xhtml')
-        self.assertEqual([], segments)
+        self.assertEqual(['TAIL'], [segment['text'] for segment in segments])
 
     def test_bare_svg_and_math_without_xmlns_use_the_xhtml_namespace(self):
         # XHTML is XML: a bare <svg>/<math> without xmlns stays in the
@@ -3820,19 +3819,15 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             epub_package.parse_epub_xhtml_chapter(doc, 'OEBPS/nav.xhtml',
                                                   errors='strict')
 
-    def test_cdata_text_is_left_out_of_the_script_and_load_epub_alike(self):
-        # #2707 review 1: html.parser keeps a CDATA section in a text/html item
-        # and BeautifulSoup narrated it in load_epub, while extraction leaves
-        # it out of the script in both media types. load_epub now leaves it
-        # out too. Read-aloud reads XML, where CDATA is text, and keeps it; a
-        # book whose audio lacks those words refuses to synchronize, so that
-        # gap fails loud instead of narrating wrong text.
+    def test_cdata_text_is_narrated_in_xhtml_and_omitted_in_html(self):
+        # XML treats CDATA as text. The two HTML tokenizers omit it.
         from tests.test_epub_readaloud_title_prefix import _build
         doc = ('<?xml version="1.0" encoding="utf-8"?>' + self._page(
             'Alpha <![CDATA[Gamma]]> Omega.')).encode()
         for media_type in ('application/xhtml+xml', 'text/html'):
             with self.subTest(media_type=media_type):
-                self.assertEqual({'extraction': 'Alpha Omega.', 'load_epub': 'Alpha Omega.',
+                script = 'Alpha Gamma Omega.' if media_type == 'application/xhtml+xml' else 'Alpha Omega.'
+                self.assertEqual({'extraction': script, 'load_epub': 'Alpha Omega.',
                                   'read-aloud': 'Alpha Gamma Omega.'},
                                  self._every_reader(doc, media_type))
         raw = make_epub('', raw_document=doc, toc_links=[])
@@ -4601,7 +4596,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         xhtml = 'http://www.w3.org/1999/xhtml'
         extraction = {'application/xhtml+xml extraction'}
         load_epub = {'application/xhtml+xml load_epub'}
-        read_aloud = {'application/xhtml+xml read-aloud', 'text/html read-aloud'}
+        # The damage check covers both media types. Only the legacy HTML
+        # read-aloud path expands entities and maps titles outside the head.
+        html_read_aloud = {'text/html read-aloud'}
+        read_aloud = {'application/xhtml+xml read-aloud', *html_read_aloud}
         every_html = {f'{media_type} {reader}'
                       for media_type in ('application/xhtml+xml', 'text/html')
                       for reader in ('extraction', 'load_epub')}
@@ -4614,6 +4612,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         head_body = ('<html xmlns="{x}"><head><title>T</title><body>'
                      '<p>Hello there.</p>{inner}</body></head>{after}</html>')
         rows = {
+            'CDATA inside a prefixed paragraph': (self._narrated_doc(
+                body=f'<h:p xmlns:h="{xhtml}"><![CDATA[表紙]]></h:p>'), extraction | read_aloud),
+            'XHTML script with a prefix': (self._narrated_doc(
+                body=f'<h:script xmlns:h="{xhtml}">表紙</h:script>'),
+                {'text/html extraction', 'text/html load_epub', 'application/xhtml+xml load_epub'}),
             # Damage XHTML extraction narrates after its XML cut.
             'xmp close hidden in a PI': (self._narrated_doc(
                 body='<xmp><?x </xmp> ?><!-- 表紙 --></xmp>'), extraction),
@@ -4688,17 +4691,17 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             # Their near twins, which some reader narrates.
             'an entity whose value is CDATA holding a comment': (
                 '<!DOCTYPE html [<!ENTITY e "<![CDATA[<!-- 表紙 -->]]>">]>'
-                + self._narrated_doc(body='<p>A &e; b.</p>'), read_aloud),
+                + self._narrated_doc(body='<p>A &e; b.</p>'), html_read_aloud),
             'an entity whose value is text and a comment': (
                 '<!DOCTYPE html [<!ENTITY e "表紙 <!-- x -->">]>'
-                + self._narrated_doc(body='<p>A &e; b.</p>'), read_aloud),
+                + self._narrated_doc(body='<p>A &e; b.</p>'), html_read_aloud),
             'a reference to U+FDD0 beside damaged text': (self._narrated_doc(
                 body='<p>A &#xFDD0; 表紙 b.</p>'), every_html | read_aloud),
             'prefixed span inside a body title': (self._narrated_doc(
                 body='<title><x:span xmlns:x="urn:x">表紙</x:span></title>'),
-                read_aloud),
+                html_read_aloud),
             'title in a body inside the head': (head_body.format(
-                x=xhtml, inner='<title>表紙</title>', after=''), read_aloud),
+                x=xhtml, inner='<title>表紙</title>', after=''), html_read_aloud),
             'prefixed title in another namespace in the head': (self._narrated_doc(
                 head='<x:title xmlns:x="urn:x">表紙</x:title>'),
                 {'text/html extraction', 'text/html load_epub'}),
@@ -4725,10 +4728,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'reading text after a nested reading, inside a prefixed style': (
                 self._narrated_doc(body='<x:style xmlns:x="urn:x"><ruby>Kan<rt>x'
                                         '<rt>y</rt>表紙</rt></ruby></x:style>'),
-                {'application/xhtml+xml extraction', 'text/html extraction'}),
+                {'application/xhtml+xml extraction', 'text/html extraction',
+                 'application/xhtml+xml read-aloud'}),
             'reading text after a nested reading, inside a body title': (
                 self._narrated_doc(body='<title><ruby>Kan<rt>x<rt>y</rt>表紙</rt>'
-                                        '</ruby></title>'), read_aloud),
+                                        '</ruby></title>'), html_read_aloud),
             'RUBY and RP in capitals': (self._narrated_doc(
                 body='<p>A <RUBY>Kan<RP>(表紙)</RP><RT>kan</RT></RUBY> b.</p>'),
                 read_aloud),
