@@ -1087,11 +1087,12 @@ def _is_xml_character(character):
 # tell it from a literal U+FFFD and see where it sits (#2449). U+FDD0 is a
 # noncharacter; a member that holds it literally is decided as narrated.
 _DECODE_DAMAGE_MARK = '\ufdd0'
+_INVALID_UTF8_BYTE_MARK = '\ufdd1'
 _DECODE_DAMAGE_MARK_UTF8 = _DECODE_DAMAGE_MARK.encode('utf-8')
 _DECODE_DAMAGE_ERRORS = 'alexandria-epub-decode-damage'
 # A character reference to the mark, which every reader turns into the mark.
 # Without its ``;`` it is not XML, and the Expat walk refuses the page anyway.
-_DECODE_DAMAGE_MARK_REFERENCE_RE = re.compile(r'&#(?:x0*fdd0|0*64976);',
+_DECODE_DAMAGE_MARK_REFERENCE_RE = re.compile(r'&#(?:x0*fdd[01]|0*6497[67]);',
                                               re.IGNORECASE)
 # Markup in an entity's replacement text: a CDATA section (kept), a comment or
 # a processing instruction (never narrated when the entity is referenced).
@@ -1198,6 +1199,15 @@ class Html5CommentMixin:
         super().close()
 
 
+def _count_decode_marks(text):
+    """Count evidence in the text one reader actually narrates.
+
+    Only the mixed UTF-8 check inserts negative marks. Each invalid byte
+    cancels one valid sequence in the same reading, including in entities.
+    """
+    return text.count(_DECODE_DAMAGE_MARK) - text.count(_INVALID_UTF8_BYTE_MARK)
+
+
 class _ExtractionDamageScan(Html5CommentMixin, HTMLParser):
     """Count the decode marks that reach text extraction narrates.
 
@@ -1240,7 +1250,7 @@ class _ExtractionDamageScan(Html5CommentMixin, HTMLParser):
 
     def handle_data(self, data):
         if not (self.skipped or self.fallback or self.reading):
-            self.narrated += data.count(_DECODE_DAMAGE_MARK)
+            self.narrated += _count_decode_marks(data)
 
 
 def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
@@ -1294,7 +1304,9 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     restored = marked.replace(_DECODE_DAMAGE_MARK, '\ufffd')
     if restored != (text[:len(restored)] if partial else text):
         return True
-    return _is_marked_damage_narrated(marked, partial=partial)
+    # A literal U+FDD1 in the source is never a vote against decode damage.
+    return _is_marked_damage_narrated(
+        marked.replace(_INVALID_UTF8_BYTE_MARK, '\ufdd2'), partial=partial)
 
 
 def _is_marked_damage_narrated(marked, *, partial=False,
@@ -1315,7 +1327,7 @@ def _is_marked_damage_narrated(marked, *, partial=False,
     """
     # A numeric reference to the mark is the document's own text, not damage:
     # point it at another noncharacter so no reader's output confuses the two.
-    marked = _DECODE_DAMAGE_MARK_REFERENCE_RE.sub('&#xFDD1;', marked)
+    marked = _DECODE_DAMAGE_MARK_REFERENCE_RE.sub('&#xFDD2;', marked)
     # A whole XHTML chapter that may hold something extraction's XML cut
     # removes is tokenized only after that cut (step 5 below), never as is.
     xhtml_cut = not partial and _is_xhtml_extraction_cut(marked)
@@ -1359,7 +1371,7 @@ def _is_marked_damage_narrated(marked, *, partial=False,
         value = _ENTITY_UNSPOKEN_RE.sub(
             lambda match: match[0] if match[0].startswith('<![') else '',
             value)
-        return value.count(_DECODE_DAMAGE_MARK) + sum(
+        return _count_decode_marks(value) + sum(
             count_damage('&' + name, (*seen, key))
             for name in re.findall(r'&([^\s&#;]+);', value))
 
@@ -1408,8 +1420,7 @@ def _is_marked_damage_narrated(marked, *, partial=False,
 
     parser.StartElementHandler = start_element
     parser.EndElementHandler = end_element
-    parser.CharacterDataHandler = lambda value: note(
-        value.count(_DECODE_DAMAGE_MARK))
+    parser.CharacterDataHandler = lambda value: note(_count_decode_marks(value))
     # No entity is expanded: a reference arrives here, and counts when it is
     # in narrated text (or is a parameter entity) and its value is damaged.
     parser.DefaultHandler = lambda value: note(
@@ -1486,8 +1497,8 @@ def _is_decode_damage_narrated_by_load_epub(markup, data, at_least=1):
     ``None`` when ``load_epub`` would re-parse its hidden cut instead. Each
     item's marks are counted separately.
     """
-    if _extract_bs4_visible_text(_parse_html_soup(_utf8_markup(markup))).count(
-            _DECODE_DAMAGE_MARK) >= at_least:
+    if _count_decode_marks(_extract_bs4_visible_text(
+            _parse_html_soup(_utf8_markup(markup)))) >= at_least:
         return True
     if data is None:
         return False
@@ -1497,8 +1508,8 @@ def _is_decode_damage_narrated_by_load_epub(markup, data, at_least=1):
     if _DECODE_DAMAGE_MARK_UTF8 not in content and b'&#' not in content:
         # html.parser makes the mark only from itself or a numeric reference.
         return False
-    return _extract_bs4_visible_text(_parse_html_soup(content)).count(
-        _DECODE_DAMAGE_MARK) >= at_least
+    return _count_decode_marks(_extract_bs4_visible_text(
+        _parse_html_soup(content))) >= at_least
 
 
 if EPUB_AVAILABLE:
@@ -1744,7 +1755,8 @@ _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE = 1
 # UTF-8 bytes are seldom valid GBK, Big5 or EUC.
 _UTF8_CONTRADICTION_MIN_SEQUENCES = 8
 # One multi-byte UTF-8 sequence: a non-ASCII character of the UTF-8 reading.
-_NON_ASCII_RE = re.compile(r'[^\x00-\x7f]')
+_UTF8_SEQUENCE_RE = re.compile(r'[^\x00-\x7f\udc80-\udcff]')
+_INVALID_UTF8_BYTE_RE = re.compile(r'[\udc80-\udcff]')
 
 
 @functools.lru_cache(maxsize=None)
@@ -1780,7 +1792,7 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     it. One stray byte or a cut-off character at the end of the member does
     not hide the rest of the evidence (review 3 N2). For a single-byte
     declaration, also refuse mixed input when narrated UTF-8 sequences
-    outnumber invalid bytes in the member. Ties keep the declaration. Do
+    outnumber invalid bytes in the same reading. Ties keep the declaration. Do
     not apply that estimate to CJK codecs, where valid pairs are common.
     """
     encoding, usable = _decode_head_encoding(data)
@@ -1790,7 +1802,7 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     if name in _UTF8_COMPATIBLE_DECLARATIONS or name in _UTF16_32_CODECS:
         return None
     threshold = _get_utf8_contradiction_threshold(name)
-    invalid = 0
+    mixed = False
     decoder = codecs.getincrementaldecoder('utf-8')
     try:
         text = decoder().decode(data, final=not partial)
@@ -1798,16 +1810,16 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
         if error.end == len(data):
             text = data[:error.start].decode('utf-8')
         elif threshold == _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE:
-            # surrogateescape gives each invalid byte its own place. Keep a
-            # separator so removing a byte cannot join two markup tokens.
+            # surrogateescape keeps one surrogate for each invalid byte.
             text = decoder('surrogateescape').decode(data, final=not partial)
-            text, invalid = re.subn(r'[\udc80-\udcff]', ' ', text)
-            threshold = invalid + 1
+            mixed = True
         else:
             return None
-    if text.isascii():
+    if not _UTF8_SEQUENCE_RE.search(text):
         return None
-    marked = _NON_ASCII_RE.sub(_DECODE_DAMAGE_MARK, text)
+    marked = _UTF8_SEQUENCE_RE.sub(_DECODE_DAMAGE_MARK, text)
+    if mixed:
+        marked = _INVALID_UTF8_BYTE_RE.sub(_INVALID_UTF8_BYTE_MARK, marked)
     # A whole page Expat cannot resolve is decided by the HTML readers. A
     # bounded slice is the streaming SVG probe's, whose XML parse refuses a
     # malformed document anyway, so its malformed structure stays narrated.
@@ -1819,7 +1831,7 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     # codec name (``cp1252``), so the user can find it (#2707 review 5 N2).
     # The declaration is present here: a member without one reads as UTF-8.
     label = get_epub_declared_encoding(data)[0] or name
-    if invalid:
+    if mixed:
         message = (f'EPUB resource looks mostly UTF-8 but declares {label}. '
                    'Repair the mixed encoding and save as UTF-8')
     else:

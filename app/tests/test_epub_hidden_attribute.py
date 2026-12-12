@@ -3455,16 +3455,22 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     b'BAD', b'\x92')
 
         for body in ('Il était une fois un garçon. Chaque matinBAD il allait à '
-                     'la rivière avec son père.', 'BADéé', 'éBADéBADé'):
+                     'la rivière avec son père.', 'BADéé', 'éBADéBADé',
+                     'é<!-- BAD -->', 'éBADé<!-- BAD -->', 'éBADé&#xFDD1;',
+                     'éBADé&#64977;', 'éBADé<span title="BAD">OK</span>'):
             for media in ('application/xhtml+xml', 'text/html'):
                 for reader, message in self._every_reader_refusal(page(body), media).items():
                     with self.subTest(body=body, reader=reader, media=media):
                         self.assertIsNotNone(message)
                         self.assertRegex(message, 'mostly UTF-8 but declares ISO-8859-1.*ch1.xhtml')
-        # Ties keep the declaration. A comment cannot tip the balance.
-        for body in ('éBAD', 'éBADBAD', 'éBAD<!-- ééé -->', 'ééBADBAD'):
+        # Neither a comment nor a character reference can break a tie.
+        for body in ('éBAD', 'éBADBAD', 'éBAD<!-- ééé -->', 'ééBADBAD',
+                     'éBAD&#xFDD0;', 'éBAD&#64976;'):
             with self.subTest(body=body):
                 self.assertIsNone(alignment.get_epub_markup_refusal(page(body)))
+        # A literal negative mark must never cancel real decode damage.
+        damaged = self._page('\ufdd1BAD').encode().replace(b'BAD', b'\xff')
+        self.assertIn('not valid utf-8', str(alignment.get_epub_markup_refusal(damaged)))
         # DF 85 is both a valid UTF-8 sequence and the cp1252 text "ß…".
         legacy = self._page('Gruß… schön', declaration=(
             '<?xml version="1.0" encoding="windows-1252"?>')).encode('cp1252')
