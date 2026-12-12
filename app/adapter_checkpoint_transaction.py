@@ -318,7 +318,8 @@ def main():
     args = parser.parse_args()
     adapter = Path(os.path.abspath(args.recover_output))
     if not (adapter.parent / 'manifest.json').is_file() and not os.path.lexists(get_adapter_checkpoint_journal(adapter)):
-        print('No manifest or checkpoint journal for this output. Check --recover-output.', file=sys.stderr)
+        print('No recovery pending. No manifest or checkpoint journal for this output. Check --recover-output.',
+              file=sys.stderr)
         return 1
     with ensure_adapter_checkpoint(adapter):
         print('Adapter checkpoint recovery finished')

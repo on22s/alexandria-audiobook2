@@ -702,6 +702,15 @@ runpy.run_path('train_lora.py', run_name='__main__')
                 self.assertNotIn('Gull', trace)
                 self.assertNotIn('tester', trace)
 
+    def test_traceback_filters_literal_paths_in_frame_source(self):
+        try:
+            raise OSError(2, 'No such file', b'My Zq7 Books/a.epub')
+        except OSError as error:
+            trace = get_path_free_traceback(error)
+        self.assertIn("raise OSError(2, 'No such file', b'a.epub')", trace)
+        self.assertIn("No such file: b'a.epub'", trace)
+        self.assertNotIn('Zq7', trace)
+
     def test_syntax_error_keeps_division_and_caret(self):
         path = '/srv/tester/x.py'
         try:
@@ -714,6 +723,12 @@ runpy.run_path('train_lora.py', run_name='__main__')
 
     def test_syntax_error_source_hides_quoted_paths(self):
         for source, shown in (('open("/srv/tester/My Books/book.txt" +', 'open("book.txt" +'),
+                              ("open(f'Zq7 Dir/{name}.epub'", "open(f'{name}.epub'"),
+                              ("x = b'Zq7 dir / x/a.epub", "x = b'a.epub"),
+                              ("x = rb'Zq7 dir/a.epub' / 2 +", "x = rb'a.epub' / 2 +"),
+                              ("x = 'Zq7 Books / a.epub' +", "x = ' a.epub' +"),
+                              (r"x = 'Zq7\\' / 2 +", "x = '<redacted>' / 2 +"),
+                              ("x = a/ /home/alice/Zq7 Books / x/a.epub", "x = a.epub"),
                               (r'open(r"C:\tester\My Books\book.txt" +', 'open(r"book.txt" +'),
                               ('x = /srv/tester/My Books / +', 'x = <redacted> +'),
                               ('x = /srv/tester/My Books / Old/book.txt', 'x = book.txt'),
@@ -736,6 +751,7 @@ runpy.run_path('train_lora.py', run_name='__main__')
                     trace = get_path_free_traceback(error)
                 self.assertIn(shown, trace)
                 self.assertNotIn('tester', trace)
+                self.assertNotIn('Zq7', trace)
 
     def test_a_fatal_review_error_names_the_file_in_its_marker_and_traceback(self):
         import core

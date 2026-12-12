@@ -95,12 +95,14 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
         self.assertEqual(expected,result.returncode,result.stdout+result.stderr)
         if expected:
             self.assertIn('No manifest or checkpoint journal',result.stderr)
+            self.assertIn('No recovery pending',result.stderr)
 
     def test_recovery_refuses_unknown_output_before_creating_a_lock(self):
-        for target in ('voice', 'missing/voice', 'models/voice'):
+        for target in ('voice', 'missing/voice', 'models/voice', 'invalid/voice'):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root/'models').mkdir()
+                (root/'invalid'/'manifest.json').mkdir(parents=True)
                 journal = get_adapter_checkpoint_journal(root/'models'/'other')
                 journal.write_text('retained')
                 before = _files(root)
@@ -108,6 +110,7 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
                                         cwd=root, capture_output=True, text=True, timeout=10)
                 self.assertEqual(1, result.returncode)
                 self.assertIn('No manifest or checkpoint journal', result.stderr)
+                self.assertIn('No recovery pending', result.stderr)
                 self.assertNotIn('finished', result.stdout)
                 self.assertNotIn(tmp, result.stderr)
                 self.assertEqual(before, _files(root))
@@ -419,4 +422,10 @@ class CheckpointManifestTransactionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with ensure_adapter_checkpoint(adapter):self.fail('unsafe own marker admitted')
             self.assertEqual(old,_files(adapter));self.assertEqual(old_manifest,manifest.read_bytes())
+            self.assertTrue(journal.is_symlink())
+            manifest.unlink()
+            result = subprocess.run([sys.executable, '-S', str(SCRIPT), '--recover-output', str(adapter)],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(1, result.returncode)
+            self.assertIn('Unsafe adapter checkpoint journal', result.stderr)
             self.assertTrue(journal.is_symlink())

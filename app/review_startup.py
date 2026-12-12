@@ -481,11 +481,20 @@ def get_safe_file_name(path):
 
 # Tokenize the whole diagnostic together. In particular an apostrophe in a
 # word must have the same meaning for counters, quoted paths and division.
+_STRING_PREFIX = r"(?:[bruf]|[bf]r|r[bf])"
+_WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]*://\S+)"
-    r"|(?:(?P<ssh>\b(?:connect to host|could not resolve hostname|SSH to)[ \t]+)"
-    r"""|(?:\bhost(?:name)?|'host(?:name)?'|"host(?:name)?")[ \t]*[:=][ \t]*)"""
-    r"""(?:'(?P<single>[^'\n]*)'|"(?P<double>[^"\n]*)"|(?P<bare>[^\s,)}]+))"""
+    r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to)[ \t]+"
+    r"|(?:Connection closed by(?: remote host)?|connect(?:ion|ing) to(?: host)?|Permanently added"
+    r"|ssh -p \d+|ssh(?= [\w.-]+ failed\b)|Host key verification failed for"
+    r"|Failed to resolve|getaddrinfo failed for|Name or service not known:|connect failed: Connection refused)[ \t]+"
+    # Leave paths following "Connection to" to the quote and separator rules.
+    r"""(?=['"][\w@.:%\[\],-]+['"]|[\w@.:%\[\]-]+(?:[\s,)}]|$))|Connect call failed \())"""
+    r"""|(?:\bhost(?:name)?|'host(?:name)?'|"host(?:name)?")[ \t]*[:=][ \t]*"""
+    r"""|\b(?:server_hostname|remote_host|host_name)[ \t]*[:=][ \t]*(?![^'"\s,)}]*[\\/]))"""
+    rf"(?:{_STRING_PREFIX}?(?:'(?P<single>[^'\n]*(?:{_WORD_APOSTROPHE}[^'\n]*)*)(?:'|$)"
+    r'''|"(?P<double>[^"\n]*)(?:"|$))|(?P<bare>[^\s,)}]+))'''
     r"|(?P<login>(?<![\w.+-])[\w.+-]+@(?:\[[\w:.%-]+\](?::\d+)?|[\w.:%-]*[\w%-]))"
     # A numeric IPv6 endpoint without :: needs eight groups before the port.
     # Keep shorter numeric sequences such as 01:02:03:04 as timecodes.
@@ -496,7 +505,10 @@ _LOG_TOKEN = re.compile(
     r"(?:\[[\w:.%-]+\]|[\w-][\w.-]*))"
     # A decimal point belongs to the number. A final period ends the sentence.
     r":[0-9]{1,5}\b(?!\.?\d))"
-    r"""|(?P<apostrophe>(?<=[^\W\d_])'(?=[^\W\d_])|'"'"')"""
+    # A Python prefix can open a string, but inside 'Zq7 R's/a.mp3'
+    # the same letters belong to the folder.
+    rf"|(?P<prefix>\b{_STRING_PREFIX}'(?=[^\W\d_]))"
+    rf"""|(?P<apostrophe>{_WORD_APOSTROPHE}|'"'"')"""
     r"|(?P<count>(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$)))"
     r"""|(?P<quote>['"])|(?P<separator>[\\/])|\s+""", re.I)
 _HOST_VALUE = re.compile(r"(?P<name>\w[\w.-]*|\[[\w:.%-]+\])(?::\d+)?|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
@@ -523,12 +535,15 @@ def get_path_free_text(text, *, syntax_source=False):
             pieces.append(gap)
             end = match.end()
             token = match[0]
-            if match['url'] or match['login'] or match['endpoint']:
+            if match['url']:
                 token = '\0'
-            elif match['single'] is not None or match['double'] is not None or match['bare']:
-                # Only reuse host-shaped fields. A separator or a number in
+            elif match.lastgroup in ('login', 'endpoint', 'single', 'double', 'bare'):
+                # Only reuse host-shaped values. A separator or a number in
                 # a malformed field must never remove one elsewhere.
-                value = (match['single'] or match['double'] or match['bare'] or '').strip()
+                value = match[match.lastgroup].strip()
+                colon = match['bare'] and value.endswith(':') and not value.endswith('::')
+                if colon:
+                    value = value[:-1]
                 value = value.rsplit('@', 1)[-1]
                 host = _HOST_VALUE.fullmatch(value)
                 if host:
@@ -537,11 +552,11 @@ def get_path_free_text(text, *, syntax_source=False):
                         hosts.add(name)
                         if name.startswith('[') and ':' in name:
                             hosts.add(name[1:-1])
-                token = (match['ssh'] or '') + '\0'
-            elif match['quote'] and not (syntax_source and escaped and not gap):
+                token = (match['ssh'] or '') + '\0' + (':' if colon else '')
+            elif (match['quote'] or (match['prefix'] and not quote)) and not (syntax_source and escaped and not gap):
                 if quote is None or quote == token:
                     quotes.append(len(pieces))
-                    quote = None if quote else token
+                    quote = None if quote else token[-1]
                     word = len(pieces) + 1
             elif match['separator'] or match['count']:
                 # A trailing space can belong to a folder. Only split
@@ -571,11 +586,12 @@ def get_path_free_text(text, *, syntax_source=False):
                 elif paths[0] == quoted and quotes[1] + 1 < paths[1][0]:
                     cuts = [quoted, (paths[1][0], paths[-1][1])]
             for start, stop in reversed(cuts):
-                pieces[start:stop] = [get_safe_file_name(''.join(pieces[start:stop]))]
+                path = ''.join(pieces[start:stop])
+                pieces[start:stop] = [get_safe_file_name(path) + (':' if path.endswith('\0:') else '')]
         return ''.join(pieces)
 
     text = '\n'.join(clean_line(line) for line in str(text).split('\n'))
-    # urllib3 repeats the pool host in the DNS or timeout reason.
+    # SSH and urllib3 can repeat the host in the failure reason.
     for host in sorted(hosts, key=len, reverse=True):
         text = re.sub(r'(?<![\w-])' + re.escape(host) + r'(?![\w-])', '\0', text, flags=re.I)
     return text.replace('\0', '<redacted>')
@@ -619,7 +635,7 @@ def get_path_free_traceback(error):
         syntax_source = bool(frame and not chunk[frame.end():].strip())
         if frame:
             chunks.append(frame.group(1) + get_safe_file_name(frame.group(2)) + frame.group(3)
-                          + chunk[frame.end():])
+                          + get_path_free_text(chunk[frame.end():], syntax_source=True))
         else:
             chunks.extend(get_path_free_text(line) for line in chunk.splitlines(keepends=True))
     return ''.join(chunks)
