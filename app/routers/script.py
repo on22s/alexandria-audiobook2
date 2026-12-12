@@ -137,6 +137,7 @@ from alexandria_alignment import (
     EPUB_CORRUPT_ARCHIVE_ERRORS, EPUB_XML_DECL_MAX_BYTES, EpubMarkupRefusal,
     decode_epub_markup,
     get_epub_mixed_encoding_count,
+    get_epub_mixed_navigation_labels,
     get_toc_navigation,
     is_safe_epub_member_name,
     validate_epub_manifest_ids,
@@ -1175,6 +1176,14 @@ def _resolve_navigation_target_and_record_ambiguity(
     return resolved, recovered, False
 
 
+def _apply_mixed_navigation_warnings(raw, member, report):
+    labels = get_epub_mixed_navigation_labels(raw, member)
+    if report is not None:
+        for _, _, _, warning in labels:
+            report.apply_row('encoding_warning', count=1, **warning)
+    return bool(labels)
+
+
 def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                            spine_index_by_key=None, read_member=None):
     """Return None for no selected TOC, or its usable title locations (possibly empty)."""
@@ -1204,6 +1213,9 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
         try:
             # archive admitted by validate_epub_archive.
             raw = (read_member or zf.read)(nav_member)
+            if _apply_mixed_navigation_warnings(raw, nav_member, report):
+                decisions.append((nav_member, 'missing_or_malformed_navigation'))
+                continue
             # The nav is XHTML, so a valid Shift_JIS or other multi-byte
             # declaration takes the chapter parser's shared decode (#2451).
             # Strict: an undecodable byte is malformed navigation, never a
@@ -1291,7 +1303,10 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
             context='ncx', href=declared_ncx, member=ncx_member)
     try:
         # archive admitted by validate_epub_archive.
-        root = parse_epub_xml(zf.read(ncx_member), ncx_member)
+        raw = zf.read(ncx_member)
+        if _apply_mixed_navigation_warnings(raw, ncx_member, report):
+            return [], [(ncx_member, 'missing_or_malformed_navigation')]
+        root = parse_epub_xml(raw, ncx_member)
     except (EpubMarkupRefusal, KeyError, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, exactly as for the EPUB 3 nav above: an NCX is
         # navigation in the spine or out of it, never a text chapter (review
@@ -1677,6 +1692,19 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             navigation += [(None, 'epub3_unavailable_or_empty_try_epub2')] + fallback
         navigation_head = None
         if report is not None:
+            # The exported book also retains fallback NCX files that this
+            # import did not need. Report their damaged labels once.
+            checked = {resource for resource, _ in navigation}
+            for item in manifest.values():
+                if not is_ncx_document(item['media_type']):
+                    continue
+                try:
+                    member, _ = resolver.resolve(item['path'], context='navigation document')
+                except EpubAmbiguousResourceError:
+                    continue
+                if member and member not in checked:
+                    checked.add(member)
+                    _apply_mixed_navigation_warnings(zf.read(member), member, report)
             for resource, reason in navigation:
                 report.apply_row('navigation_source', resource=resource, reason=reason)
                 if reason in ('selected_epub2_navigation', 'selected_epub3_navigation'):

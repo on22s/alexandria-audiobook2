@@ -21,8 +21,8 @@ spans at 24 kHz span ~0.4 ms, not 10 ms). Real TTS clips are orders of
 magnitude longer; a row that collapses at millisecond precision must be
 repaired upstream first. EPUB 2 NCX-only sources are converted by generating a
 real EPUB 3 ``nav`` from the NCX (labels/order/hrefs preserved), dropping
-the OPF ``guide``/``toc`` legacy attributes and preserving NCX/resource
-bytes; stamping ``version="3.0"`` without a nav is never done.
+the OPF ``guide``/``toc`` legacy attributes and preserving NCX bytes except
+for mixed-encoding labels replaced with safe titles (#2959).
 
 Source coverage (R6): every ``body`` text node (excluding
 ``head``/``script``/``style``) is counted once in source order. Blocks
@@ -59,6 +59,7 @@ from alexandria_alignment import (
     encode_epub_markup_as_utf8,
     HTML_SKIPPED_TAGS,
     get_epub_markup_refusal,
+    get_epub_mixed_navigation_labels,
     get_epub_navigation_export_bytes,
     get_epub_xml_parser_encoding,
     get_toc_navigation,
@@ -382,9 +383,12 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                     # size-bounded archive member. The same strict nav parse
                     # as the importer (#2451), so a Shift_JIS nav supplies
                     # the labels extraction inserted into the script.
-                    root = parse_epub_xhtml_chapter(_read_archive_member_bounded(
+                    raw = _read_archive_member_bounded(
                         archive, item['path'], _get_retained_xml_limit(),
-                        member_index=member_index), item['path'], errors='strict')
+                        member_index=member_index)
+                    if get_epub_mixed_navigation_labels(raw, item['path']):
+                        continue
+                    root = parse_epub_xhtml_chapter(raw, item['path'], errors='strict')
                 except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
                     # Navigation is advisory, in the spine or out of it
                     # (#2461's rule; review gate 2 MEDIUM-1): a nav member the
@@ -1784,7 +1788,7 @@ def _normalize_meta_charset_to_utf8(text):
     return ''.join(pieces) + text[kept:]
 
 
-def _normalize_retained_xhtml(raw, path, *, navigation=False):
+def _normalize_retained_xhtml(raw, path):
     """Return retained XHTML bytes as UTF-8 with a matching declaration.
 
     The builder preserves auxiliary XHTML (an image-only cover page, a
@@ -1805,11 +1809,7 @@ def _normalize_retained_xhtml(raw, path, *, navigation=False):
     decision refuses by name (UTF-32, U+0000, malformed UTF-16) fails here
     with that name: the raw copy would gain a UTF-8 declaration from
     :func:`_ensure_html5_doctype` and be named for that copy instead (#2471).
-    Recover mislabelled UTF-8 only in the navigation document. Auxiliary
-    pages keep their declared codec.
     """
-    if navigation:
-        raw = get_epub_navigation_export_bytes(raw, path)
     try:
         return encode_epub_markup_as_utf8(
             _normalize_meta_charset_to_utf8(
@@ -3022,7 +3022,8 @@ def _opf_dir(opf_path):
     return '' if parent == '.' else parent
 
 
-def get_ncx_points(archive_bytes, manifest, opf_path):
+def get_ncx_points(archive_bytes, manifest, opf_path, *,
+                   prepare_navigation=get_epub_navigation_export_bytes):
     """Return nested NCX toc as [{label, href(path+fragment), children}] or []."""
     ncx_path = None
     for item in manifest.values():
@@ -3044,8 +3045,7 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
             return []
         raw = _read_archive_member_bounded(
             archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
-    # A contradictory mixed label must not silently become a missing TOC.
-    raw = get_epub_navigation_export_bytes(raw, ncx_path)
+    raw = prepare_navigation(raw, ncx_path)
     try:
         # The bounded NCX uses the same strict multi-byte retry as a nav.
         root = parse_epub_xhtml_chapter(
@@ -3308,6 +3308,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     omitted_ids = set()
     omitted_paths = set()
     skipped_spine_items = []
+    chapter_titles = {}
+    encoding_warnings = []
     modified_xhtml = {}
     cursor = 0
     carry = None  # a span group the previous spine document left open
@@ -3399,6 +3401,11 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                                  if meta["toc"] else None))
         if not mapping:
             continue
+        heading = next((segment['text'] for segment in segments
+                        if _local(segment['element'].tag) in ('h1', 'h2', 'h3')), None)
+        # A repeated link must not copy a chapter-sized heading per label.
+        if heading and len(heading) <= 512 and '\ufffd' not in heading:
+            chapter_titles[spine_item['path']] = heading
         carry = get_open_group_carry(mapping)
         if aligned_rows is None and any(row.get("crosses_document") for row in mapping):
             raise ValueError(
@@ -3584,12 +3591,31 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             metadata_el.remove(meta_el)
     existing_ids = {item.get('id') for item in manifest_el.findall(namespace + 'item')
                     if item.get('id')}
+
+    def prepare_navigation(raw, resource, *, retained_only=False):
+        def replacement_title(href, warning):
+            encoding_warnings.append(warning)
+            parsed = split_epub_href(href)
+            if parsed and parsed.path and not parsed.scheme and not parsed.netloc and href.isascii():
+                path = _resolve_uri_path(parsed.path, posixpath.dirname(resource), 'navigation target')
+                return chapter_titles.get(path)
+            return None
+
+        before = len(encoding_warnings)
+        prepared = get_epub_navigation_export_bytes(
+            raw, resource, replacement_title=replacement_title, retained_only=retained_only)
+        if len(encoding_warnings) > before:
+            # Keep the repaired NCX too. Its converted nav is not the only
+            # copy a reading system can display.
+            output_members[resource] = prepared
+        return prepared
+
     # Nav: preserve an existing EPUB 3 nav; otherwise generate from NCX.
     nav_items = [item for item in manifest_el.findall(namespace + 'item')
                  if is_navigation_document(item.get('properties'))]
     if len(nav_items) == 0:
         points = get_ncx_points(
-            retained_epub_bytes, manifest, opf_path)
+            retained_epub_bytes, manifest, opf_path, prepare_navigation=prepare_navigation)
         if not points:
             raise ValueError(
                 "Retained EPUB has no navigation document and no NCX to convert; "
@@ -3723,6 +3749,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         infos = source.infolist()
         member_index = _get_archive_member_index(infos)
         nav_item_info = manifest.get(nav_items[0].get('id')) if nav_items else None
+        retained_ncx = {item["path"] for item in manifest.values()
+                        if nav_items and is_ncx_document(item.get('media_type'))}
         xhtml_paths = {item["path"] for item in manifest.values()
                        if item.get('media_type') == XHTML_MEDIA_TYPE}
         for info in infos:
@@ -3737,12 +3765,16 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 # Preserve the previous auxiliary-XHTML acceptance. The
                 # mapped-spine limit is separate; these copies remain under
                 # the archive-wide declared/decompressed byte budget.
-                output_members[info.filename] = _normalize_retained_xhtml(
-                    _read_archive_member_bounded(
-                        source, info.filename, _get_retained_xml_limit(),
-                        member_index=member_index),
-                    info.filename, navigation=bool(
-                        nav_item_info and info.filename == nav_item_info["path"]))
+                raw = _read_archive_member_bounded(
+                    source, info.filename, _get_retained_xml_limit(), member_index=member_index)
+                if nav_item_info and info.filename == nav_item_info["path"]:
+                    raw = prepare_navigation(raw, info.filename)
+                output_members[info.filename] = _normalize_retained_xhtml(raw, info.filename)
+            elif info.filename in retained_ncx:
+                # A reader may use the EPUB 2 fallback even beside a valid EPUB 3 nav.
+                raw = _read_archive_member_bounded(
+                    source, info.filename, _get_retained_xml_limit(), member_index=member_index)
+                output_members[info.filename] = prepare_navigation(raw, info.filename, retained_only=True)
             else:
                 # Non-XML assets are streamed at write time below, so a
                 # large member is never materialized in memory. No new
@@ -3797,6 +3829,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
               "title": meta["title"], "author": meta["author"], "language": meta["language"],
               "toc_entries": toc_entries,
               "bytes": len(epub_bytes)}
+    if encoding_warnings:
+        report['encoding_warnings'] = encoding_warnings
     return epub_bytes, report
 
 

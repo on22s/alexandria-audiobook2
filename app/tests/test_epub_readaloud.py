@@ -1303,24 +1303,116 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 with zipfile.ZipFile(io.BytesIO(built)) as archive:
                     self.assertEqual(ncx, archive.read('OEBPS/toc.ncx'))
 
-    def test_mixed_navigation_fails_by_name_before_exporting_garbled_text(self):
+    def test_mixed_navigation_warns_and_exports_the_chapter_heading(self):
         from routers.script import extract_epub_text
         source = _make_source_epub()
-        declaration = b'<?xml version="1.0" encoding="ISO-8859-1"?>'
         with zipfile.ZipFile(io.BytesIO(source)) as archive:
             nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
-        for member, body in (('toc.ncx', _NCX), ('nav.xhtml', nav)):
-            with self.subTest(member=member):
-                mixed = declaration + body.replace(b'Chapter One', 'Café Noël'.encode() + b'\x92')
-                raw = (self._epub2(source, mixed) if member == 'toc.ncx'
-                       else _put_member(source, 'OEBPS/nav.xhtml', mixed))
+        ncx = _NCX.replace(b'</navPoint>', (
+            b'<navPoint id="n2"><navLabel><text>Chapter Two</text></navLabel>'
+            b'<content src="ch2.xhtml"/></navPoint></navPoint>'))
+        for member, body in (('OEBPS/toc.ncx', ncx), ('OEBPS/nav.xhtml', nav)):
+            for position, codec in ((1, 'ISO-8859-1'), (2, 'windows-1252')):
+                title = (b'Chapter One', b'Chapter Two')[position - 1]
+                bad = 'Café Noël'.encode() + b'\x92'
+                if member.endswith('xhtml'):
+                    bad = b'<span>' + bad + b'</span>'
+                mixed = (f'<?xml version="1.0" encoding="{codec}"?>'.encode()
+                         + body.replace(title, bad))
+                raw = (self._epub2(source, mixed) if member.endswith('ncx')
+                       else _put_member(source, member, mixed))
+                warning = {'resource': member, 'reason': 'mixed_navigation_label',
+                           'label_position': position}
                 text = extract_epub_text('s.epub', archive_bytes=raw)
-                self.assertNotIn('CafÃ', text)
-                self.assertNotIn('\ufffd', text)
-                with self.assertRaisesRegex(ValueError, 'mostly UTF-8.*' + member):
-                    build_epub_readaloud(
+                with self.subTest(member=member, position=position, stage='import'):
+                    reported, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                    self.assertEqual(text, reported)
+                    self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=source))
+                    self.assertIn(dict(warning, kind='encoding_warning', count=1), report['rows'])
+                    self.assertNotIn('Caf', str(report))
+                with self.subTest(member=member, position=position, stage='export'):
+                    built, report = build_epub_readaloud(
                         retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                         audio_filename='audiobook.mp3', script_entries=_script_entries())
+                    self.assertEqual([warning], report['encoding_warnings'])
+                    self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        root = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+                        self.assertEqual([('ch1.xhtml', 'Chapter One'), ('ch2.xhtml', 'Chapter Two')],
+                                         [(link.get('href'), ''.join(link.itertext()))
+                                          for link in root.iter(f'{{{er.XHTML_NS}}}a')])
+                        for name in {member, 'OEBPS/nav.xhtml'}:
+                            self.assertNotIn(b'Caf', archive.read(name))
+                            self.assertNotIn('\ufffd', ''.join(ET.fromstring(archive.read(name)).itertext()))
+
+    def test_a_legacy_sibling_cannot_hide_one_mixed_navigation_label(self):
+        from routers.script import extract_epub_text
+        source = _make_source_epub()
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
+            chapter = archive.read('OEBPS/ch2.xhtml')
+        chapter = chapter.replace(b'<title>Chapter Two</title>', b'<title/>').replace(
+            b'<h1>Chapter Two</h1>', b'<p>Chapter Two</p>')
+        source = _put_member(source, 'OEBPS/ch2.xhtml', chapter)
+        nav = (b'<?xml version="1.0" encoding="windows-1252"?>'
+               + nav.replace(b'Chapter One', 'Un été'.encode('cp1252'))
+               .replace(b'Chapter Two', 'Café Noël'.encode() + b'\x81'))
+        raw = _put_member(source, 'OEBPS/nav.xhtml', nav)
+        text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+        self.assertNotIn('Caf', text)
+        self.assertEqual([2], [row['label_position'] for row in report['rows']
+                               if row['kind'] == 'encoding_warning'])
+        built, report = build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+        self.assertEqual([2], [row['label_position'] for row in report['encoding_warnings']])
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            root = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+            self.assertEqual(['Un été', 'Section 2'],
+                             [link.text for link in root.iter(f'{{{er.XHTML_NS}}}a')])
+
+    def test_unused_ncx_gets_the_same_label_repair_beside_a_good_nav(self):
+        from routers.script import extract_epub_text
+        source = _make_source_epub()
+        for label in ('Café Noël'.encode() + b'\x92', b'Appendix'):
+            with self.subTest(label=label):
+                ncx = (b'<?xml version="1.0" encoding="ISO-8859-1"?>'
+                       + _NCX.replace(b'Chapter One', label))
+                raw = _add_ncx(source, ncx, keep_nav=True)
+                text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=source))
+                expected = [] if label == b'Appendix' else [1]
+                self.assertEqual(expected, [row['label_position'] for row in report['rows']
+                                            if row['kind'] == 'encoding_warning'])
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self.assertEqual(expected, [row['label_position']
+                                            for row in report.get('encoding_warnings', [])])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    self.assertEqual(ncx.replace(label, b'Chapter One') if expected else ncx,
+                                     archive.read('OEBPS/toc.ncx'))
+
+    def test_export_progress_names_the_mixed_label_without_its_text(self):
+        from project import ProjectManager
+        from readalong_export import build_epub_export
+        from tests import test_readalong_r4 as fixtures
+        source = fixtures._make_source_epub_nested()
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
+        mixed = (b'<?xml version="1.0" encoding="ISO-8859-1"?>'
+                 + nav.replace(b'Chapter One', 'Café Noël'.encode() + b'\x92'))
+        raw = _put_member(source, 'OEBPS/nav.xhtml', mixed)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(fixtures, '_make_source_epub_nested', return_value=raw):
+                fixtures._setup_epub_book(tmp, ['Chapter One', 'Hello synthetic world.',
+                                                'Second paragraph here.', 'Quoted line here.',
+                                                'First list item.'])
+            messages = []
+            ok, message = build_epub_export(ProjectManager(tmp), lambda: False, messages.append)
+            self.assertTrue(ok, message)
+            self.assertIn('OEBPS/nav.xhtml at label 1', ' '.join(messages))
+            self.assertNotIn('Caf', ' '.join(messages))
 
 
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):

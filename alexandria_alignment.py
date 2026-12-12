@@ -1947,13 +1947,98 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     return EpubMarkupRefusal(f'{message}.')
 
 
-def get_epub_navigation_export_bytes(raw, resource=None):
+def get_epub_mixed_navigation_labels(raw, resource):
+    """Locate mixed labels without decoding them as text for narration (#2959).
+
+    Expat's Latin-1 view preserves byte offsets even for undefined Windows
+    bytes. Only the label contents may change. The real reader still checks
+    the declaration, links and all remaining bytes with the declared codec.
+    """
+    name = _get_epub_legacy_encoding(raw)
+    if (not name or _get_utf8_contradiction_threshold(name)
+            != _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE):
+        return []
+    reading = raw.decode('utf-8', 'surrogateescape')
+    if not _INVALID_UTF8_BYTE_RE.search(reading) or not _UTF8_SEQUENCE_RE.search(reading):
+        return []
+    # A legacy sibling can hide the majority in one label. Conversely, a
+    # stray byte outside a UTF-8 label can make the whole document mixed.
+    refused = _get_contradicted_declaration_refusal(raw, resource) is not None
+    parser = expat.ParserCreate('iso-8859-1')
+    stack = []
+    points = []
+    labels = []
+    position = 0
+    active = None
+
+    def start(tag, attrs):
+        nonlocal position, active
+        local = tag.rpartition(':')[2]
+        if local == 'navPoint':
+            points.append({})
+        elif local == 'content' and points:
+            points[-1]['href'] = attrs.get('src', '')
+        if active is None and (local == 'a' or (
+                local == 'text' and stack and stack[-1] == 'navLabel' and points)):
+            position += 1
+            begin, empty = _xml_start_tag_end(raw, parser.CurrentByteIndex)
+            if not empty:
+                active = (len(stack), begin, attrs if local == 'a' else points[-1])
+        stack.append(local)
+
+    def end(tag):
+        nonlocal active
+        if stack.pop() == 'navPoint':
+            points.pop()
+        if active is None or len(stack) != active[0]:
+            return
+        _, begin, target = active
+        active = None
+        finish = parser.CurrentByteIndex
+        body = raw[begin:finish]
+        text = body.decode('utf-8', 'surrogateescape')
+        if not _UTF8_SEQUENCE_RE.search(text):
+            return
+        if not refused:
+            if not _INVALID_UTF8_BYTE_RE.search(text):
+                return
+            page = b'<?xml version="1.0" encoding="' + name.encode('ascii') + b'"?><p>' + body + b'</p>'
+            if _get_contradicted_declaration_refusal(page) is None:
+                return
+        labels.append((begin, finish, target, {
+            'resource': resource, 'reason': 'mixed_navigation_label', 'label_position': position}))
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.DefaultHandler = lambda data: None  # Do not expand internal entities into markup.
+    try:
+        parser.Parse(raw, True)
+    except expat.ExpatError:
+        return []  # Leave malformed documents to the existing XML refusal.
+    return labels
+
+
+def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=None,
+                                     retained_only=False):
     """Recover strict UTF-8 labels without changing the imported script.
 
     Short labels can be valid in both codecs. Trust the declared codec
     below the usual threshold unless it cannot read the label (#2957).
-    A mixed majority cannot be recovered losslessly (#2959).
+    Replace a mixed majority with a safe title, never a guessed decoding.
     """
+    labels = get_epub_mixed_navigation_labels(raw, resource)
+    if labels:
+        pieces = []
+        cursor = 0
+        for begin, end, target, warning in labels:
+            title = replacement_title(target.get('href', ''), warning) if replacement_title else None
+            title = title or f"Section {warning['label_position']}"
+            pieces.extend((raw[cursor:begin], escape(title).encode('ascii', 'xmlcharrefreplace')))
+            cursor = end
+        pieces.append(raw[cursor:])
+        return b''.join(pieces)
+    if retained_only:
+        return raw
     refusal = _get_contradicted_declaration_refusal(raw, resource)
     if get_epub_xml_parser_encoding(raw):
         declared = get_epub_declared_encoding(raw)[0]
