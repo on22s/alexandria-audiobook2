@@ -838,9 +838,12 @@ def _is_auto_deferred_chunk(chunk):
     The run-on closers (`“Wait!”Haha!”`) and the stray closer after `I see…`
     have no strict pairing, so Auto defers them. They are three of the
     `DOUBLE_QUOTED_FIXTURES` plus every run-on chunk the corpus builds.
+    #3076 also defers the two templates that mention a title or quote a sign.
     """
     return (chunk in DOUBLE_QUOTED_FIXTURES[13:16]
-            or chunk.startswith("\u201cWait!\u201dHaha!\u201d"))
+            or chunk.startswith("\u201cWait!\u201dHaha!\u201d")
+            or "The book ‘" in chunk
+            or chunk.startswith("He read ‘the sign said “closed”’ twice."))
 
 
 def _differential_digest():
@@ -1045,22 +1048,18 @@ class SingleQuotedSpeechTests(unittest.TestCase):
     def test_the_masked_opener_guards_are_discriminated(self):
         # Rev3 finding 2: each of these cases has no outside double pair, so a
         # single guard removal changes the decision or the predicate.
-        analysis = analyze_outer_quote_regions(APOSTROPHE_OPENER_GUARD)
-        self.assertEqual([], get_single_quoted_speech_spans(
-            APOSTROPHE_OPENER_GUARD))
-        self.assertFalse(analysis.get("nested_single_quoted_speech"))
-        self.assertEqual(
-            (analysis["regions"], "quote_presegmented"),
-            tp.quote_regions_decision("auto", APOSTROPHE_OPENER_GUARD, analysis))
-
-        analysis = analyze_outer_quote_regions(TRAILING_SPACE_OPENER_GUARD)
-        self.assertEqual([], get_single_quoted_speech_spans(
-            TRAILING_SPACE_OPENER_GUARD))
-        self.assertFalse(analysis.get("nested_single_quoted_speech"))
-        self.assertEqual(
-            (analysis["regions"], "quote_presegmented"),
-            tp.quote_regions_decision("auto", TRAILING_SPACE_OPENER_GUARD,
-                                      analysis))
+        for chunk in (APOSTROPHE_OPENER_GUARD, TRAILING_SPACE_OPENER_GUARD):
+            with self.subTest(chunk):
+                analysis = analyze_outer_quote_regions(chunk)
+                self.assertEqual([], get_single_quoted_speech_spans(chunk))
+                self.assertFalse(analysis.get("nested_single_quoted_speech"))
+                self.assertEqual(
+                    (analysis["regions"], "quote_presegmented"),
+                    tp.quote_regions_decision("auto", chunk, analysis, auto_quote_roles=False))
+                # The paired word remains a mention, not a nested speech.
+                self.assertEqual(
+                    (None, None, "auto_quote_role_undecided"),
+                    tp.quote_regions_decision("auto", chunk, analysis, with_reason=True))
 
         # Opener-side inch check only: the closer-side check would mask its
         # removal on `6" by 8"`, so probe a pair the closer cannot settle.
@@ -1522,12 +1521,17 @@ class SingleQuotedSpeechTests(unittest.TestCase):
 
     def test_narration_quotation_in_a_double_quoted_book_is_unchanged(self):
         # Finding 4: the chunk already has depth-0 double speech, so no single
-        # span is adopted and decision and gate stay main's.
+        # span is adopted. Auto leaves the quoted sign to the model (#3076).
         analysis = analyze_outer_quote_regions(NARRATION_IN_DOUBLE_BOOK)
         self.assertFalse(analysis.get("nested_single_quoted_speech"))
         self.assertEqual([], analysis.get("adopted_single_quote_spans"))
         self.assertEqual(NARRATION_IN_DOUBLE_BOOK_REGIONS, analysis["regions"])
-        for mode in ("auto", "quotes", "lexical"):
+        self.assertEqual((None, None), tp.quote_regions_decision("auto", NARRATION_IN_DOUBLE_BOOK, analysis))
+        truthful = [{"type": "NARRATOR", "text": "He read ‘the sign said “closed”’ twice."},
+                    {"type": "SPOKEN", "text": "Let me in,"}, {"type": "NARRATOR", "text": "said Anna."}]
+        self.assertTrue(validate_segment_quality(
+            NARRATION_IN_DOUBLE_BOOK, truthful, quote_analysis=analysis, auto_quote_roles=True)["passed"])
+        for mode in ("quotes", "lexical"):
             entries, resolution = tp.quote_regions_decision(
                 mode, NARRATION_IN_DOUBLE_BOOK, analysis)
             self.assertEqual("quote_presegmented", resolution)
@@ -4778,13 +4782,13 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         # was produced from that tree, with the British/split-head family held
         # out because rev3 deliberately makes it abstain). Both the
         # analysis-backed gate and the analysis-free gate are hashed.
-        # Auto quote roles defer exactly the unpaired chunks; nothing else
-        # moves (#2773).
+        # The 22 unpaired chunks and 38 quoted mentions defer. Keep the
+        # original digest for every other decision and gate result.
         digest, deferred = _differential_digest()
         self.assertEqual(
             [chunk for chunk in _differential_corpus() if _is_auto_deferred_chunk(chunk)],
             deferred)
-        self.assertEqual(22, len(deferred))
+        self.assertEqual(60, len(deferred))
         self.assertEqual(
             "755aab93213e4edd375e288d6d9ff01f61ce1567a39197a0e3b5dc560ace6a53", digest)
 

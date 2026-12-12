@@ -42,7 +42,7 @@ from generate_script import (call_llm_for_entries, split_into_chunks,
                              split_failed_chunk, is_trigram_only_near_miss,
                              ensure_run_request_params, validate_generation_output_path)
 from chunk_quality import is_segment_near_miss
-from dialogue_spans import apply_dialogue_map, is_inch_mark
+from dialogue_spans import PAIRED, apply_dialogue_map, is_inch_mark
 from bracket_roles import (SYSTEM_SPEAKER, get_bracket_gate_rows, get_bracket_paragraphs,
                            get_bracket_role_rows, get_bracket_roles, is_bracket_system_row)
 from script_preflight import (audit_unicode_text,
@@ -69,7 +69,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_displayed_object_narrator_row, is_paragraph_final_closer,
                           is_paragraph_initial_opener,
                           strip_roster_alias_echo,
-                          classify_lexical_quote_regions, matches_auto_quote_roles,
+                          classify_lexical_quote_regions, get_auto_quote_reply_spans, matches_auto_quote_roles,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
                           ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES,
                           CLAUSE_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, BOUND_AUTO_QUOTE_ROLES,
@@ -1751,18 +1751,31 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             repaired.setdefault("changes", []).extend(ws_dropped)
         # A truthful model reply can keep the quotation marks on a modifier.
         # Splitting it mechanically would undo the source-grounded role decision.
-        spans = (quote_analysis or {}).get("auto_quote_spans")
         policy = get_segment_auto_quote_policy(params)
-        if spans and policy and (is_attached_auto_quote_policy(policy) or matches_auto_quote_roles(
-                chunk, repaired["entries"], spans, quote_analysis.get("auto_quote_continuations", ()))):
-            # Fresh Auto checks the proposed roles before any literal re-split.
-            # Saved policies retain their original repair behavior.
+        spans = get_auto_quote_reply_spans(chunk, quote_analysis or {}, policy)
+        if spans and policy and matches_auto_quote_roles(
+                chunk, repaired["entries"], spans, quote_analysis.get("auto_quote_continuations", ())):
             return repaired
+        # A spoken row may still carry its outer marks beside a narrated
+        # hint. Repair those marks without retyping the narrator's words.
+        keep_roles = spans and is_attached_auto_quote_policy(policy)
+        if keep_roles and policy is not True:
+            return repaired
+        adopted = (quote_analysis or {}).get("adopted_single_quote_spans", ())
+        cursor = 0
         quote_split = []
         for number, entry in enumerate(repaired["entries"], 1):
             text = str(entry.get("text") or "").strip()
-            if entry.get("type") != "SPOKEN" and params.quoted_must_be_spoken:
-                if any(char in text for char in ('"', '“', '”')):
+            # Locate the row in source order. The same quoted words can
+            # occur both inside a single-quoted turn and as a separate turn.
+            nested = False
+            if adopted:
+                at = chunk.find(text, cursor)
+                if at >= 0:
+                    cursor = at + len(text)
+                    nested = any(start <= at and cursor <= end for _, start, end, _ in adopted)
+            if entry.get("type") != "SPOKEN" and params.quoted_must_be_spoken and not keep_roles:
+                if any(char in text for char in (*QUOTE_MARKS, '”')):
                     # A source-attested displayed object belongs to this exact
                     # narrator row (merged or split at a legitimate boundary).
                     if is_displayed_object_narrator_row(chunk, text):
@@ -1775,12 +1788,13 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                             # An inch mark is text, not a delimiter (#2314).
                             current.append(char)
                             continue
-                        opens = not quoted and (char in ('"', '“') or (
+                        opens = not quoted and (char in QUOTE_MARKS or (
                             char == '”' and _is_row_mark_paragraph_final_closer(
                                 chunk, text, char_index, is_paragraph_initial_opener)))
                         # The walkers' closer printed as an opener (#2807),
                         # read where the source holds this row.
-                        closes = quoted and (char in ('"', '”') or (
+                        closes = quoted and ((opener, char) in PAIRED or (
+                            opener == '”' and char in ('"', '”')) or (
                             opener == '“' and char == '“'
                             and _is_row_mark_paragraph_final_closer(chunk, text, char_index)))
                         if opens or closes:
@@ -1802,8 +1816,8 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                         repaired.setdefault("changes", []).append({
                             "entry_number": number, "code": "split_mixed_quote_regions"})
                         continue
-            elif ((text.startswith('"') and text.endswith('"'))
-                  or (text.startswith('“') and text.endswith('”'))):
+            elif (entry.get("type") == "SPOKEN" and not nested and len(text) >= 2
+                  and (text[0], text[-1]) in PAIRED):
                 entry = {**entry, "text": text[1:-1]}
                 repaired.setdefault("changes", []).append({
                     "entry_number": number, "code": "stripped_dialogue_delimiters"})
@@ -1995,7 +2009,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         # only by a reading it cannot confirm. Ask the model rather than certify
         # the pre-#2690 split.
         return None, None, "auto_quote_unverified"
-    spans = analysis.get("auto_quote_spans") if policy else None
+    spans = get_auto_quote_reply_spans(chunk, analysis, policy) if policy else None
     if policy is True and not spans:
         spans = analysis.get("auto_quote_straight_defaults")
     if spans:
