@@ -1495,9 +1495,9 @@ def _is_reopen_after_attribution(text, index, *, nested=False, at_boundary=False
         words = window.rsplit(None, 2)
         if len(words) == 3 and is_tag(" ".join(words[1:]), words[0]):
             lead = words[0]
-            # A complement ("what he said") or a subject before an
+            # A copular clause ("that's what he said") or a subject before an
             # object ("Er sagte es") belongs to the speech itself.
-            if (re.search(r"\bwhat$", lead, re.I)
+            if (re.search(r"\b(?:is|was|that['’]s)\s+what$", lead, re.I)
                     or words[-1].rstrip(".!?…").lower() == "es"
                     and re.search(r"\b(?:er|sie|ich|wir|du|ihr)$", lead, re.I)):
                 return False

@@ -2860,7 +2860,13 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
             # the quote boundaries, size later passes with those source rows.
             # So does a chunk Auto could not verify: its marks still split it
             # the way the pre-#2690 rule did (#2735).
-            if settings["segmentation"] == "llm" or analysis.get("auto_quote_unverified"):
+            if (settings["segmentation"] == "auto" and analysis.get("auto_quote_unverified")
+                    and analysis.get("unverified_quote_split") and params.quoted_must_be_spoken
+                    and params.unquoted_must_be_narrator):
+                # A crossed paragraph blocks certification even with roles off.
+                # Keep the marks for sizing only. Pass 1 stays unresolved.
+                regions = analysis["regions"] or None
+            elif settings["segmentation"] == "llm" or analysis.get("auto_quote_unverified"):
                 regions, _ = quote_regions_decision(
                     "auto", chunk, analysis, params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                     auto_quote_roles=False)
