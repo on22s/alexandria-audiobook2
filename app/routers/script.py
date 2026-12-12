@@ -132,6 +132,8 @@ from alexandria_alignment import (
     cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
+    get_toc_navigation,
+    is_safe_epub_member_name,
     validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_well_formed_xml,
@@ -1210,13 +1212,8 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
             # documents it could not parse.
             decisions.append((nav_member, 'missing_or_malformed_navigation'))
             continue
-        for nav in root.iter():
-            if nav.tag.rsplit('}', 1)[-1] != 'nav':
-                continue
-            nav_type = (nav.get('{http://www.idpf.org/2007/ops}type')
-                        or nav.get('epub:type') or nav.get('type') or '')
-            if 'toc' not in nav_type.split():
-                continue
+        nav = get_toc_navigation(root)
+        if nav is not None:
             entries = []
             selected = False
             for link in nav.iter():
@@ -1254,6 +1251,7 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                                      reason='missing_href' if not href else 'empty_label' if not label else 'unsupported_target')
             if selected:
                 return entries, decisions + [(nav_member, 'selected_epub3_navigation')]
+            return None, decisions + [(nav_member, 'no_usable_toc_entries')]
         decisions.append((nav_member, 'no_usable_toc_entries'))
     return None, decisions
 
@@ -1398,8 +1396,18 @@ def _get_epub_toc_title_decisions(text, anchor_positions, toc_targets, *, hidden
             decisions.append({'fragment': fragment, 'label': label, 'position': None,
                               'reason': reason})
             continue
-        reason = ('label_already_near_target' if _toc_title_already_present(label, text[position:position + 500])
-                  else 'insert_navigation_label')
+        present = _toc_title_already_present(label, text[position:position + 500])
+        if position and not present:
+            # A block's anchor precedes the separator that the extractor
+            # flushes with the next text. Inline and terminal anchors belong
+            # to the current paragraph. Never split a word or glue a label
+            # to the previous sentence.
+            if text.startswith('\n\n', position):
+                position += 2
+            else:
+                boundary = text.rfind('\n\n', 0, position)
+                position = boundary + 2 if boundary >= 0 else 0
+        reason = 'label_already_near_target' if present else 'insert_navigation_label'
         decisions.append({'fragment': fragment, 'label': label, 'position': position, 'reason': reason})
     return decisions
 
@@ -1736,6 +1744,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     f'Missing EPUB spine resource at spine index {spine_index}: '
                     f'{declared_href!r} is not in the archive',
                     spine_index=spine_index, item_id=item_id, resource=declared_href)
+            if not is_safe_epub_member_name(member, strict=False):
+                raise ValueError(f"Unsafe EPUB archive member: {member}")
             href = member
             # Counted before the linear decision: this is a declared text
             # document even when it is outside the primary reading order, so a

@@ -67,6 +67,7 @@ logger = logging.getLogger(__name__)
 @contextmanager
 def _open_retained_epub(path, cancel_check=None):
     """Bind a regular source descriptor; read-only backup hardlinks are valid."""
+    from audio_source_io import EpubSizeLimitError
     from audio_take_history import _open_regular, _version
     ensure_audio_export_active(cancel_check)
     try:
@@ -78,6 +79,8 @@ def _open_retained_epub(path, cancel_check=None):
             if (_version(os.fstat(stream.fileno())) != _version(before)
                     or _version(os.lstat(path)) != _version(before)):
                 raise ValueError("retained upload changed during read")
+    except EpubSizeLimitError:
+        raise
     except (ValueError, OSError) as error:
         raise ValueError("Retained EPUB is unavailable or outside its regular-file bound: %s" % error) from error
 
@@ -105,7 +108,7 @@ def get_retained_epub_sha256(path, cancel_check=None):
     with _open_retained_epub(path, cancel_check) as stream:
         digest, _size = read_bounded_audio_hash(
             stream, MAX_RETAINED_EPUB_BYTES,
-            lambda: ensure_audio_export_active(cancel_check))
+            lambda: ensure_audio_export_active(cancel_check), epub=True)
         return digest
 
 MP3_BITRATE = "128k"
