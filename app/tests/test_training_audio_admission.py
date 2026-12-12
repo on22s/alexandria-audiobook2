@@ -29,7 +29,7 @@ class TrainingAudioAdmissionTests(unittest.TestCase):
         (root / 'metadata.jsonl').write_text(json.dumps({'audio': 'clip.wav', 'text': 'Whole sample words.'}) + '\n')
         return root
 
-    def prepare(self, root, limit=.25, decoder=None, mel_provider=None):
+    def prepare(self, root, limit=.25, decoder=None, mel_provider=None, output=None):
         encoder = Mock(return_value=torch.ones(1, 4))
         codec = Mock(return_value=SimpleNamespace(audio_codes=[torch.zeros(2, 16, dtype=torch.long)]))
         hf = SimpleNamespace(speaker_encoder=encoder, speech_tokenizer=SimpleNamespace(encode=codec))
@@ -37,11 +37,36 @@ class TrainingAudioAdmissionTests(unittest.TestCase):
         mel = mel_provider if mel_provider is not None else Mock(return_value=torch.ones(1, 128, 4))
         original_load = librosa.load
         with apply_test_module_providers({'qwen_tts.core.models.modeling_qwen3_tts': SimpleNamespace(mel_spectrogram=mel)}), \
-                patch.object(librosa, 'load', wraps=original_load) as load, contextlib.redirect_stdout(io.StringIO()):
+                patch.object(librosa, 'load', wraps=original_load) as load, contextlib.redirect_stdout(output or io.StringIO()):
             if decoder is not None:
                 load.side_effect = decoder
             result = train_lora.load_dataset(str(root), hf, processor, 'cpu', torch.float32, limit)
         return result, load, encoder, codec
+
+    def test_skipped_audio_logs_names_and_reasons_without_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.dataset(Path(tmp) / 'PrivateTraining')
+            sf.write(root / 'long.wav', np.full(4000, .3), 8000)
+            with (root / 'metadata.jsonl').open('a') as handle:
+                for path in (Path(tmp) / 'outside.wav', root / 'gone.wav', root / 'long.wav'):
+                    handle.write(json.dumps({'audio': str(path), 'text': 'Synthetic'}) + '\n')
+            for underreported in (False, True):
+                out = io.StringIO()
+                duration = train_lora.get_training_audio_duration
+                with patch.object(train_lora, 'get_training_audio_duration',
+                                  side_effect=(lambda path: .1) if underreported else duration):
+                    self.prepare(root, output=out)
+                self.assertIn('outside.wav (escapes dataset directory)', out.getvalue())
+                self.assertIn('gone.wav (file not found)', out.getvalue())
+                self.assertIn('long.wav (0.5s >', out.getvalue())
+                self.assertNotIn(tmp, out.getvalue())
+            (root / 'metadata.jsonl').write_text(json.dumps({
+                'audio': 'clip.wav', 'text': 'Synthetic', 'ref_audio': str(root / 'absent.wav')}))
+            out = io.StringIO()
+            with self.assertRaises(SystemExit):
+                self.prepare(root, output=out)
+            self.assertIn('Reference audio not found: absent.wav', out.getvalue())
+            self.assertNotIn(tmp, out.getvalue())
 
     def test_cold_native_registrations_survive_scoped_provider_then_real_pitch_analysis(self):
         import subprocess
