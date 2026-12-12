@@ -38,9 +38,11 @@ _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             _is_closer_shaped as _is_straight_closer_shaped,
+                            HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
                             LINE_BREAK as _LINE_BREAK,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
                             classify_german_high_marks as _classify_german_high_marks,
+                            dash_line_opening_prefixes as _dash_openings,
                             dash_line_unverified_prefixes as _dash_prefixes,
                             dash_line_unverified_ranges as _dash_ranges,
                             digit_ended_german_speech_closes
@@ -53,6 +55,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             is_number_char as _is_number_char,
                             is_speech_opener_shaped
                             as _is_straight_opener_shaped,
+                            iter_dash_lines as _iter_dash_lines,
                             split_dash_line as _split_dash_line)
 
 _QUOTE_CHARS = set(_DS_QUOTE_MARKS) | {'”'}
@@ -1878,6 +1881,18 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # whole book (`dialogue_spans._weak_dash_dialogue_established`) and never
     # from one chunk's shape (#2447 gate 2 blocker 2 / low 1).
     dash_is_dialogue = not any(mark in text for mark in QUOTE_MARKS)
+    # A lone padded « title », followed by a tag on a strong dash line,
+    # can belong inside the speech. Auto cannot certify that turn.
+    dash_title_start = None
+    if (guillemet_open == "«" and "»," in text
+            and text.count("«") == text.count("»") == 1):
+        for line in _iter_dash_lines(text, weak_dash=False):
+            if re.search(rf"\S[{_HORIZONTAL_SPACE}]+«[{_HORIZONTAL_SPACE}]"
+                         rf".*[{_HORIZONTAL_SPACE}]»,[{_HORIZONTAL_SPACE}]+\S", line.group(1)):
+                dash_title_start = line.start()
+                break
+    dash_title = False
+    split_dash = wrapped_dash = False
     # One shared German low-high role classifier for closer, English opener,
     # and inch-mark `“` offsets (Rule 15, #2357). Empty when `„` is absent.
     german_closes, _german_opens, german_inches = _classify_german_high_marks(text)
@@ -2030,9 +2045,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             depth_trace.append(depth)
         if index < skip_until or index == skip_digit_close:
             continue
+        if index == dash_title_start and not depth:
+            dash_title = True
         if (dash_is_dialogue and not depth
                 and _get_dash_mark(text, index)[1] == "strong"
-                and not text[text.rfind("\n", 0, index) + 1:index].strip(" \t")):
+                and not text[text.rfind("\n", 0, index) + 1:index].strip(_HORIZONTAL_SPACE)):
             # Continental line-dash dialogue: split at evidenced tags via the
             # single shared rule in dialogue_spans (#2329).
             flush()
@@ -2040,6 +2057,29 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if line_end == -1:
                 line_end = len(text)
             parts, ambiguous = _split_dash_line(text, index + 1, line_end)
+            # A new tag split must not certify a hard-wrapped speech as
+            # narration on its second physical line, even in another turn.
+            if len(parts) > 1:
+                split_dash = True
+            if parts and line_end < len(text):
+                last = text[index:line_end].rstrip()[-1]
+                following = line_end + 1
+                while following < len(text) and text[following] in _HORIZONTAL_SPACE:
+                    following += 1
+                # In a chunk whose paragraphs are separated by blank lines, a
+                # text line directly under a dash line is a wrap, whatever
+                # punctuation ends the dash line.
+                if ((last not in _SENTENCE_END or _BLANK_LINE.search(text))
+                        and following < len(text) and not text[following].isspace()
+                        and not _get_dash_mark(text, following)[0]):
+                    wrapped_dash = True
+                elif last in ",;:":
+                    # A comma, semicolon or colon continues the speech past a
+                    # blank line (verse, a letter, a list).
+                    while following < len(text) and text[following].isspace():
+                        following += 1
+                    if following < len(text) and not _get_dash_mark(text, following)[0]:
+                        wrapped_dash = True
             if ambiguous:
                 unverified_dash = True
             for part_type, part_start, part_end in parts:
@@ -2444,6 +2484,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # not adopt can be the speech. The marks settle neither (#2902).
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
+    if split_dash and wrapped_dash:
+        result["unverified_quote_split"] = True
     if unverified_dash:
         result["unverified_dash"] = True
         # The gate can still vouch for the opening speech of each unverified
@@ -2496,6 +2538,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if stretches:
                 # The marks Auto cannot pair are left to the model (#2815).
                 result["auto_quote_unpaired_ranges"] = stretches
+    if dash_title:
+        # The title alone cannot vouch for the split in forced modes or
+        # recovery either. Protect the opening speech even with analysis.
+        result["unverified_quote_split"] = True
+        result["unverified_dash"] = True
+        result["unverified_dash_prefixes"] = _dash_openings(text)
+        if auto_quote_roles:
+            result["auto_quote_unverified"] = True
     if inner_terms:
         result["unverified_quote_split"] = True
     return result
@@ -3735,9 +3785,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         quote_analysis = None
     if not quote_analysis and unverified_prefixes is None and \
             not any(char in source_text for char in _QUOTE_CHARS):
-        # A dash book with no evidenced split is unchecked, as before. An
-        # unverified dash line is not: its opening speech is still checked.
-        unverified_prefixes = _dash_prefixes(source_text) or None
+        # Without analysis, protect the opening speech even when a known
+        # tag made the split confident. Leave the rest to the model.
+        unverified_prefixes = _dash_openings(source_text) or None
         if unverified_prefixes is None:
             try:
                 from dialogue_spans import detect_convention
@@ -3780,7 +3830,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             findings.append({
                 "code": "quote_region_misclassified", "entry_number": entry_number,
                 "rule": "unverified_dash_speech",
-                "message": "The opening speech of an unverified dash line must be SPOKEN; the rest of the line is unchecked."})
+                "message": "The opening speech of a dash line must be SPOKEN."})
     if not quote_analysis:
         if unverified_prefixes is not None:
             return findings, "ran"
@@ -14869,8 +14919,8 @@ def _get_tag_source_index(source_text):
     span_index = {}
     for span_pos, (start, end) in enumerate(spans):
         content = source_text[start:end]
-        content_start = start + len(content) - len(content.lstrip(" \t"))
-        content_end = end - len(content) + len(content.rstrip(" \t"))
+        content_start = start + len(content) - len(content.lstrip(_HORIZONTAL_SPACE))
+        content_end = end - len(content) + len(content.rstrip(_HORIZONTAL_SPACE))
         quote_bounds[remove_silent_word_characters(
             source_text[content_start:content_end])] = (content_start, content_end)
         span_index[(content_start, content_end)] = span_pos
@@ -15010,7 +15060,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     def get_following_tag_speaker(span_pos):
         """Speaker named by the tag immediately after a span, or None."""
         span_end = spans[span_pos][1]
-        after_span = source_text[span_end:span_end + 160].lstrip(" \t")
+        # Raw pair bounds already include the padding inside the closer.
+        after_span = source_text[span_end:span_end + 160]
         if not after_span:
             return None
         direct = _get_direct_speech_tag(
@@ -15043,8 +15094,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         end = source_offsets[matches[0] + len(needle) - 1] + 1
         if quote_bounds.get(needle) != (start, end):
             continue
-        before = source_text[max(0, start - 8):start].rstrip(" \t")
-        after = source_text[end:end + 160].lstrip(" \t")
+        before = source_text[max(0, start - 8):start].rstrip(_HORIZONTAL_SPACE)
+        after = source_text[end:end + 160].lstrip(_HORIZONTAL_SPACE)
         if not before or not after or (before[-1], after[0]) not in _TAG_QUOTE_PAIRS:
             continue
         # The direct tag reads the paragraph with each single hard line wrap
