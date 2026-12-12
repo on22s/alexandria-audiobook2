@@ -426,6 +426,11 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                  "source_version": major})
 
 
+def _is_xhtml_break(tag, excluded_tags):
+    return (excluded_tags is _XHTML_EXCLUDE and _namespace(tag) in ('', XHTML_NS)
+            and _local(tag).lower() == 'br')
+
+
 def _visible_pieces(node, excluded_tags=_EXCLUDE):
     """Yield visible text-node strings of a subtree in order."""
     if node.text:
@@ -435,6 +440,8 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE):
             if child.tail:
                 yield child.tail
             continue
+        if _is_xhtml_break(child.tag, excluded_tags):
+            yield " "
         if _local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER:
             yield " "
             yield from _visible_pieces(child, excluded_tags)
@@ -2107,7 +2114,10 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
                     "Sentence spans are unsupported inside a coarsened "
                     "container with nested blocks; refusing to guess.")
             elif _is_textless_element(child):
-                events.append(("atom", child))
+                # A break occupies one space in sentence coordinates.
+                # Write only the original element in the reconstructed span.
+                kind = "break" if _is_xhtml_break(child.tag, excluded) else "atom"
+                events.append((kind, child))
             else:
                 events.append(("open", child))
                 walk(child)
@@ -2172,6 +2182,8 @@ def _event_index(events):
             infos.append({"kind": kind, "value": value, "pos": cursor,
                           "end": cursor, "stack": tuple(stack)})
             positions.append(cursor)
+            if kind == "break":
+                cursor += 1
     return infos, cursor, positions
 
 
@@ -2224,7 +2236,6 @@ def _emit_sentence_span(element, events, start, end, span_id, emitted_ids,
 
     source_stack = list(infos[first]["stack"])
     output_stack = []
-    cursor = infos[first]["pos"]
     emitted = False
 
     def container():
@@ -2259,18 +2270,14 @@ def _emit_sentence_span(element, events, start, end, span_id, emitted_ids,
         info = infos[probe]
         kind, value = info["kind"], info["value"]
         if kind == "text":
-            seg_start = cursor
-            seg_end = cursor + len(value)
-            # A straddling text event may start before `first`'s pos only
-            # when first was backed up; cursor therefore tracks original
-            # positions, not slice-relative ones.
+            seg_start = info["pos"]
+            seg_end = info["end"]
             if seg_end > start and seg_start < end:
                 sync()
                 first_off = max(start, seg_start) - seg_start
                 last_off = min(end, seg_end) - seg_start
                 append_text(value[first_off:last_off])
                 emitted = True
-            cursor = seg_end
         elif kind == "open":
             source_stack.append(value)
         elif kind == "close":
@@ -2278,7 +2285,7 @@ def _emit_sentence_span(element, events, start, end, span_id, emitted_ids,
                 output_stack.pop()
             if source_stack and source_stack[-1] is value:
                 source_stack.pop()
-        elif kind == "atom":
+        elif kind in ("atom", "break"):
             sync()
             charge(len(ET.tostring(value, encoding="utf-8")) + 128)
             clone = _clone_atom(value, emitted_ids)
@@ -2467,7 +2474,8 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
     element = segment["element"]
     try:
         events = _inline_events(element, excluded)
-        flat = "".join(value for kind, value in events if kind == "text")
+        flat = "".join(" " if kind == "break" else value
+                       for kind, value in events if kind in ("text", "break"))
     except ValueError:
         # Coarsened container with nested blocks: only a single
         # spoken sentence can be targeted at the existing mapped
@@ -3444,6 +3452,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                     segment["element"].set('id', frag)
                 assigned.add(frag)
                 row["fragment"] = frag
+        # ElementTree drops the default namespace prefix on attributes
+        # too. A qualified h:id would then collide with the SMIL target id.
+        if _get_excluded_tags(mtype) is _XHTML_EXCLUDE:
+            for el in root.iter():
+                for key in list(el.attrib):
+                    if key.startswith(f"{{{XHTML_NS}}}"):
+                        root.set("xmlns:aa2x", XHTML_NS)
+                        el.set("aa2x:" + _local(key), el.attrib.pop(key))
         xml_body = _normalize_meta_charset_to_utf8(ET.tostring(root, encoding="unicode"))
         xhtml_bytes = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
         modified_xhtml[spine_item["path"]] = xhtml_bytes

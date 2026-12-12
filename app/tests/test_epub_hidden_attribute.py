@@ -3820,20 +3820,43 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                                   errors='strict')
 
     def test_cdata_text_is_narrated_in_xhtml_and_omitted_in_html(self):
-        # XML treats CDATA as text. The two HTML tokenizers omit it.
-        # The XHTML disagreement with load_epub is tracked as a leftover issue.
+        # Only the text/html import and alignment paths omit CDATA.
         from tests.test_epub_readaloud_title_prefix import _build
         doc = ('<?xml version="1.0" encoding="utf-8"?>' + self._page(
             'Alpha <![CDATA[Gamma]]> Omega.')).encode()
         for media_type in ('application/xhtml+xml', 'text/html'):
             with self.subTest(media_type=media_type):
                 script = 'Alpha Gamma Omega.' if media_type == 'application/xhtml+xml' else 'Alpha Omega.'
-                self.assertEqual({'extraction': script, 'load_epub': 'Alpha Omega.',
+                self.assertEqual({'extraction': script, 'load_epub': script,
                                   'read-aloud': 'Alpha Gamma Omega.'},
                                  self._every_reader(doc, media_type))
         raw = make_epub('', raw_document=doc, toc_links=[])
         with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
             _build(raw, ['Alpha Omega.'])
+
+    def test_alignment_uses_literal_xhtml_text_after_the_subset(self):
+        for dtd, body, expected in (
+                ('<!DOCTYPE html [<!ENTITY e "Sub">]>', 'Alpha.', 'Alpha.'),
+                ('<!DOCTYPE html [<!ENTITY e "Sub"><!ENTITY m "<b>Mark</b>">'
+                 '<!ENTITY copy "Wrong">]>', 'Alpha.', 'Alpha.'),
+                ('<!DOCTYPE html [<!ENTITY copy "Sub">]>', '&copy; Alpha.', '&copy; Alpha.'),
+                ('<!DOCTYPE html [<!ENTITY e "Sub">]>', '<span hidden="">Secret</span>&e;', '&e;'),
+                ('', '<span hidden=""><![CDATA[Secret]]></span>'
+                 'Al<![CDATA[pha <b> &amp;]]> Omega.', 'Alpha <b> &amp; Omega.')):
+            with self.subTest(dtd=dtd, body=body):
+                doc = (dtd + self._page(body)).encode()
+                self.assertEqual(dict.fromkeys(('extraction', 'load_epub', 'read-aloud'), expected),
+                                 self._every_reader(doc, 'application/xhtml+xml'))
+
+    def test_alignment_keeps_only_chapter_cdata(self):
+        for inner, after, expected in (
+                ('<p><![CDATA[Head]]></p>', '<body><p><![CDATA[Alpha.]]></p></body>', 'Alpha.'),
+                ('<body><p><![CDATA[Old.]]></p></body>', '', 'Old.'),
+                ('<body><p><![CDATA[Old.]]></p></body>', '<body><p>Alpha.</p></body>', 'Alpha.')):
+            with self.subTest(inner=inner, after=after):
+                doc = f'<html xmlns="{XHTML_NS}"><head>{inner}</head>{after}</html>'
+                self.assertEqual(dict.fromkeys(('extraction', 'load_epub', 'read-aloud'), expected),
+                                 self._every_reader(doc.encode(), 'application/xhtml+xml'))
 
     def test_comments_end_as_html5_on_every_tokenizer(self):
         # #2707 review 1: 3.10.11's html.parser (the Windows runner) ends a
@@ -4614,7 +4637,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                      '<p>Hello there.</p>{inner}</body></head>{after}</html>')
         rows = {
             'CDATA inside a prefixed paragraph': (self._narrated_doc(
-                body=f'<h:p xmlns:h="{xhtml}"><![CDATA[表紙]]></h:p>'), extraction | read_aloud),
+                body=f'<h:p xmlns:h="{xhtml}"><![CDATA[表紙]]></h:p>'), extraction | read_aloud | load_epub),
             'XHTML script with a prefix': (self._narrated_doc(
                 body=f'<h:script xmlns:h="{xhtml}">表紙</h:script>'),
                 {'text/html extraction', 'text/html load_epub', 'application/xhtml+xml load_epub'}),
@@ -4634,12 +4657,12 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body='<xmp><style><!-- </xmp> --></style><!-- 表紙 --></xmp>'),
                 extraction),
             'a DOCTYPE extraction drops opens a comment': (
-                '<!DOCTYPE html SYSTEM "a><!--<style">' + commentless, extraction),
+                '<!DOCTYPE html SYSTEM "a><!--<style">' + commentless, extraction | load_epub),
             # Round 6 (score 4 L-C): extraction drops the prolog for an
             # internal subset too, and keeps it otherwise; a kept prolog's
             # comment swallows the xmp's text, so no reader narrates it.
             'an internal subset extraction drops opens a comment': (
-                '<!DOCTYPE html [<!ENTITY z "a><!--">]>' + commentless, extraction),
+                '<!DOCTYPE html [<!ENTITY z "a><!--">]>' + commentless, extraction | load_epub),
             'a DOCTYPE extraction keeps opens a comment': (
                 '<!DOCTYPE html SYSTEM "a><!--<b">' + commentless, set()),
             'a body inside the head, after a PI comment': (head_body.format(
@@ -4830,8 +4853,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'xmp close hidden in a PI': set(),
             'xmp close in a hidden comment': load_epub,
             'xmp close in a style comment': set(),
-            'a DOCTYPE extraction drops opens a comment': set(),
-            'an internal subset extraction drops opens a comment': set(),
+            'a DOCTYPE extraction drops opens a comment': load_epub,
+            'an internal subset extraction drops opens a comment': load_epub,
             'a body inside the head, after a PI comment': set(),
             'xmp close in a hidden comment and in a PI': set(),
             'xmp close hidden in a PI, a head without a title': set(),

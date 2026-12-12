@@ -131,6 +131,7 @@ from alexandria_alignment import (
     HTML_SKIP_OPEN_RE,
     XHTML_HEAD_OPEN_RE,
     needs_xhtml_projection,
+    get_tolerant_xhtml_markup,
     Html5CommentMixin,
     is_extraction_doctype_hazard,
     EPUB_CORRUPT_ARCHIVE_ERRORS, EpubMarkupRefusal,
@@ -602,6 +603,7 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         self._xhtml = not html_rcdata
         self.parts = []
         self._pending_newline = 0
+        self._after_paragraph = False
         # Skipped-element names are kept on a stack only so the EOF
         # diagnostic can name the pending element. End tags pop count-wise
         # (the original tolerant balancing): on the qualified raw/RCDATA
@@ -641,7 +643,9 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
-        if self._xhtml and tag == 'body':
+        # The XML walk keeps foreign prefixed prose outside XHTML.
+        # Separate it from a preceding paragraph, but keep inline words whole.
+        if self._xhtml and (tag == 'body' or (self._after_paragraph and ':' in tag)):
             self._pending_newline = 2
         if tag == RUBY_TAG and self._ruby is None and not self._skip_stack:
             self._ruby = RubyCollector()
@@ -678,6 +682,8 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
 
     def handle_endtag(self, tag):
         tag = tag.lower()
+        if tag == 'p':
+            self._after_paragraph = True
         if self._xhtml and tag == 'body':
             self._pending_newline = 2
         if tag in self.SKIP_TAGS and self._skip_stack:
@@ -883,6 +889,7 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():
+            self._after_paragraph = False
             self._saw_text = True
             self._last_text_was_heading = self._heading_depth > 0
             self._paragraph_tail = (self._paragraph_tail + data)[-400:]
@@ -1061,7 +1068,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     if (not HTML_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
             and not omit_head and not (needs_xhtml_projection(html_content)
                                        and is_well_formed_xml(html_content))):
-        return html_content
+        return get_tolerant_xhtml_markup(html_content)
 
     def track_hidden(name, attrs, line, inside_ignored, in_hidden, hidden_start):
         # Extraction's own extra work: anchors inside a hidden subtree and the
