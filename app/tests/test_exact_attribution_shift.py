@@ -237,7 +237,7 @@ class ExactShiftTests(unittest.TestCase):
         for cast_rows, unrelated in cases:
             cast = tp.get_cast_from_data(cast_rows)
             frozen = [FROZEN[0], {**FROZEN[1], 'text': 'said José.'}]
-            source = '“Yes,” said José.'
+            source = '“Yes,” said José. José waited.'
             reply = [{'n': 0, 'speaker': unrelated}, {'n': 1, 'speaker': 'NARRATOR'}]
             with self.subTest(cast=cast_rows):
                 self.assertEqual({0: 'JOSÉ'}, pq.get_attribution_tag_evidence(
@@ -273,8 +273,8 @@ class ExactShiftTests(unittest.TestCase):
             proofs = pq.get_attribution_tag_proofs(rows, source)[0]
             return {index: proof['speaker'] for index, proof in proofs.items()}
 
-        attested = '“Yes,” said Nina. “No,” said Nina. “Go,” said Nina.'
-        unattested = '“Yes,” said Nina. nina nina nina nina.'
+        attested = 'Nina waited. “Yes,” said Nina. “No,” said Nina. “Go,” said Nina.'
+        unattested = 'Nina waited. “Yes,” said Nina. nina nina nina nina.'
         for suffix in ('', '\ud800'):
             with self.subTest(unencodable=bool(suffix)), patch.object(
                     pq, 'is_attested_name', wraps=pq.is_attested_name) as scan:
@@ -732,7 +732,9 @@ class ExactShiftTests(unittest.TestCase):
         # exact unaccented spelling still follows the saved alias, and a
         # cast-established fold still supplies its unique speaker.
         copied = tp.get_cast_from_data([{'name': 'ANNA', 'aliases': ['MR. JOSE']}])
-        source = '“Yes,” said José.'
+        # Give each spelling an undotted occurrence so this tests alias
+        # resolution independently of the abbreviation guard (#2918).
+        source = '“Yes,” said José. José waited.'
         accented = [FROZEN[0], {**FROZEN[1], 'text': 'said José.'}]
         self.assertEqual({0: 'JOSÉ'}, pq.get_attribution_tag_evidence(
             accented, source, copied['known_names'], copied['alias_to_name']))
@@ -756,7 +758,7 @@ class ExactShiftTests(unittest.TestCase):
                 self.assertEqual(['JOSÉ', 'NARRATOR'],
                                  [row['speaker'] for row in result])
         # The unaccented control is main's exact alias binding, not a fold.
-        plain_source = '“Yes,” said Jose.'
+        plain_source = '“Yes,” said Jose. Jose waited.'
         plain = [FROZEN[0], {**FROZEN[1], 'text': 'said Jose.'}]
         self.assertEqual({0: 'ANNA'}, pq.get_attribution_tag_evidence(
             plain, plain_source, copied['known_names'], copied['alias_to_name']))

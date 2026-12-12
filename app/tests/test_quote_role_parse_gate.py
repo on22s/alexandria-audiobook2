@@ -84,11 +84,10 @@ class ParseGateClauseTests(unittest.TestCase):
                          rules["as the porter seemed to suspect"])
         self.assertEqual("abstain:disagree", get_gate_verdict("as the porter seemed to suspect"))
 
-    def test_only_the_known_inherited_miss_is_decided_wrongly(self):
+    def test_every_decided_clause_matches_its_label(self):
         wrong = [case["clause"] for case in CLAUSES
                  if isinstance(case["gate"], bool) and case["gate"] != case["label"]]
-        # The tail grammar has no "fortnight"; the rules and the parse agree on "surmised".
-        self.assertEqual(["as the archivist had surmised a fortnight earlier"], wrong)
+        self.assertEqual([], wrong)
 
     def test_a_subject_verb_chosen_by_the_rules_is_not_confirmed(self):
         # The rules read the object noun "report" as the report verb; the parse's verb is "mentioned".
@@ -512,7 +511,7 @@ class ParseGateChunkTests(unittest.TestCase):
                                 src, [{"type": "NARRATOR", "text": src}], params, analysis)["passed"])
 
 
-    def get_labels(self, lead, *, missing=False):
+    def get_labels(self, lead, *, missing=False, lead_rows=None):
         """Which voicings pass the segment gate, per quote style and with a seam before the quote."""
         params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
         body = "Shut the east gate!"
@@ -524,9 +523,11 @@ class ParseGateChunkTests(unittest.TestCase):
                         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                     analysis = list(worker.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[index]
                 src = chunks[index]
-                voiced = (([{"type": "NARRATOR", "text": lead}] if index == 0 else [])
-                          + [{"type": "SPOKEN", "text": body}, {"type": "NARRATOR", "text": HEARD}])
-                labels = {label for label, segments in (("speech", voiced), ("narration", [{"type": "NARRATOR", "text": src}]))
+                prefix = (lead_rows or [{"type": "NARRATOR", "text": lead}]) if index == 0 else []
+                voiced = prefix + [{"type": "SPOKEN", "text": body}, {"type": "NARRATOR", "text": HEARD}]
+                narrated = (prefix + [{"type": "NARRATOR", "text": f"{quoted} {HEARD}"}]
+                            if lead_rows else [{"type": "NARRATOR", "text": src}])
+                labels = {label for label, segments in (("speech", voiced), ("narration", narrated))
                           if worker.validate_segment_for_params(src, segments, params, analysis)["passed"]}
                 yield (quoted[0], index), labels, [a["reason"] for a in analysis.get("auto_quote_abstentions", [])]
 
@@ -1114,6 +1115,58 @@ class ParseGateChunkTests(unittest.TestCase):
                     self.assertNotIn("auto_quote_abstentions", saved)
                     self.assertFalse(worker.validate_segment_for_params(
                         source, [{"type": "NARRATOR", "text": source}], saved_params, saved)["passed"])
+
+    def test_other_device_events_leave_the_reader_undecided(self):
+        both = {"speech", "narration"}
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        self.assert_leads([(lead, [], []) for lead in (
+            "The radio sounded a warning.", "The loudspeaker blared a warning.",
+            "The brass radio began to play a warning.", "The radio had been playing a warning.",
+            "The intercom played a warning.")], both)
+        self.assert_leads([(lead, [frame], [frame]) for lead in (
+            "A warning was played by the brass radio.", "The radio of Capt. Hale played a warning.",
+            "A warning was played by the radio yesterday.",
+            "The radio of Captain Hale played a warning.")], both)
+        self.assert_leads([(lead, [], []) for lead in (
+            "The radio blared a warning yesterday.", "No intercom played a warning.",
+            "The intercom played a warning. The intercom was muted.",
+            "A warning was played by the clerk.", "The radio of Capt. Hale broke.")], {"speech"})
+
+    def test_damaged_device_asides_do_not_force_speech(self):
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        for left, right in (("–", "—"), ("—", "--"), ("(", "]"), ("[", ""), ("—", ""),
+                            ("‒", "‒"), ("⸺", "⸺"), ("⸻", "⸻")):
+            lead = f"The brass radio {left}as if in reply{right} played a warning."
+            self.assert_leads([(lead, [frame], [frame])], {"speech", "narration"})
+        self.assert_leads([("The brass radio – as if in reply—fell silent.", [], [])], {"speech"})
+
+    def test_only_the_devices_own_date_can_rule_it_out(self):
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        both = {"speech", "narration"}
+        self.assert_leads([(lead, [frame], [frame]) for lead in (
+            "The brass radio played yesterday's warning.",
+            "The brass radio played last night’s warning.",
+            "The brass radio played a warning the clerk had recorded yesterday.",
+            "The brass radio played a warning as loud as yesterday.",
+            "The brass radio played a warning louder than last night.")], both)
+        self.assert_leads([(lead, [frame], ["parser_unavailable"]) for lead in (
+            "The brass radio played a warning, as the archivist had surmised a fortnight earlier.",
+            "As the clerk claimed in 1914 – 1918, the brass radio played a warning yesterday.",
+            "As the clerk claimed in 1914 to 1918, the brass radio played a warning yesterday.")], both)
+        self.assert_leads([(lead, [], []) for lead in (
+            "The radio played a warning yesterday.", "The radio played a warning a fortnight earlier.",
+            "The radio played a warning, a fortnight earlier.",
+            "The radio played a warning before the clerk arrived yesterday.")], {"speech"})
+
+    def test_a_quoted_lead_is_voiced_separately_from_the_reading(self):
+        before = "The ferry, yesterday, left at 5 p.m."
+        after = f"a radio played a warning. {CARD}"
+        lead = f"{before} “Somewhere” {after}"
+        rows = [{"type": "NARRATOR", "text": before}, {"type": "SPOKEN", "text": "Somewhere"},
+                {"type": "NARRATOR", "text": after}]
+        for where, labels, reasons in self.get_labels(lead, lead_rows=rows):
+            with self.subTest(where=where):
+                self.assertEqual(({"speech", "narration"}, []), (labels, reasons))
 
     def test_a_clock_time_or_adverb_before_a_qualifiers_past_day_never_forces_speech(self):
         # #2691: a preposition with up to two words, or an -ly adverb, may come

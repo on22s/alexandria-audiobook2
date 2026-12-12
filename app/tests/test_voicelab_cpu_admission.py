@@ -112,3 +112,44 @@ class VoiceLabCpuAdmissionTests(unittest.TestCase):
             self.assertIn('Win32 error 5', '\n'.join(state['logs']))
         finally:
             job.handle = None
+
+    def test_stage_failures_and_log_header_omit_private_paths(self):
+        (self.root / 'logs').mkdir(exist_ok=True)
+        private = str(self.root / 'PrivateVoiceLab' / 'worker')
+        for refused in (True, False):
+            with self.subTest(refused=refused):
+                tasks = BackgroundTasks()
+                asyncio.run(voice_lab.voicelab_start(self.request(), tasks))
+                error = HTTPException(400, 'Missing worker: ' + private) if refused else None
+                with patch.object(voice_lab, '_revalidate_voicelab_runtime', return_value=error), \
+                     patch.object(voice_lab, '_stream_subprocess_to_logs',
+                                  side_effect=PermissionError(13, 'denied', private)):
+                    asyncio.run(tasks())
+                live = '\n'.join(self.states['voicelab']['logs'])
+                saved = (self.root / 'logs/voicelab-latest.log').read_text(encoding='utf-8')
+                self.assertIn('# voicelab log', saved)
+                self.assertIn('aborted: Missing worker: worker' if refused else
+                              'error launching: PermissionError (denied)', live)
+                self.assertNotIn(str(self.root), live + saved)
+                self.assertNotIn('PrivateVoiceLab', live + saved)
+
+    def test_zip_resolution_warning_omits_the_configured_folder(self):
+        with patch.object(voice_lab, '_validate_voicelab_config_paths'), \
+             patch.object(voice_lab, '_resolve_zips_dir', side_effect=PermissionError(13, 'denied', str(self.root))), \
+             patch.object(voice_lab, '_run_profiler_preflight'), self.assertLogs(voice_lab.logger) as log:
+            asyncio.run(voice_lab.voicelab_get_config())
+        self.assertIn('PermissionError', log.output[0])
+        self.assertNotIn(str(self.root), log.output[0])
+
+    def test_history_and_diagnostics_errors_do_not_dump_traceback_paths(self):
+        error = PermissionError(13, 'denied', str(self.root / 'private-history.json'))
+        with patch.object(voice_lab, 'update_run', side_effect=error), \
+             patch.object(voice_lab, 'list_runs', side_effect=error), \
+             patch.object(voice_lab, 'list_adapters_needing_recovery', side_effect=error), \
+             patch.object(voice_lab, 'load_app_config', side_effect=error), self.assertLogs(voice_lab.logger) as log:
+            voice_lab._persist_voicelab_run('fixture', {})
+            voice_lab._build_voicelab_diagnostics()
+        self.assertEqual(5, len(log.output))
+        for line in log.output:
+            self.assertIn('PermissionError', line)
+            self.assertNotIn(str(self.root), line)
