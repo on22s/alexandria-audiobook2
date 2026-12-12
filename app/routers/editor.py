@@ -1913,11 +1913,33 @@ _RENDER_ACTIONS = {
         FileNotFoundError(), TimeoutError()))
     if action
 }
+# Actions tts.py passes to apply_tts_failure explicitly. A test parses tts.py
+# and fails when a literal action is missing here.
+_RENDER_ACTIONS.update({
+    "Assign a voice to this speaker before retrying.": "missing_configuration",
+    "Give this voice a reference clip and its transcript before retrying.": "missing_configuration",
+    "Assign a trained adapter before retrying.": "missing_configuration",
+    "Set both clone reference audio and its transcript before retrying.": "missing_configuration",
+    "Re-run Install on this Apple Silicon Mac to create mlx_env, or switch TTS mode to Local.":
+        "missing_asset",
+    "Restore the clone reference audio before retrying.": "missing_asset",
+    "Check the TTS server logs before retrying.": "invalid_audio",
+})
+# Whole messages that hold no book text or speaker name, logged as written.
+_FIXED_RENDER_REASONS = frozenset({
+    AUDIO_GENERATION_CANCELLED, GENERATION_INPUTS_CHANGED,
+    "TTS engine not initialized", "Invalid chunk index", "Generation returned False",
+    "Batch returned no waveform for this chunk", "Row voice generation failed",
+    "Design voice generation failed", "Internal synthesis window generation failed",
+    "TTS returned no audio. Check the TTS logs and voice settings before retrying.",
+    # Bare literal details, as batch paths report failure.detail alone.
+    "TTS returned no audio.", "LoRA voice has no adapter_path.",
+    "External TTS returned no audio file.", "External TTS returned an empty audio file.",
+})
 
 
 def _get_render_log_reason(message):
-    if message in (AUDIO_GENERATION_CANCELLED, GENERATION_INPUTS_CHANGED,
-                   "TTS engine not initialized", "Invalid chunk index", "Generation returned False"):
+    if message in _FIXED_RENDER_REASONS:
         return message
     fingerprint = get_log_safe_value(message, allow_label=False)
     if isinstance(message, str):

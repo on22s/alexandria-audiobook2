@@ -289,6 +289,39 @@ class EditorLogs(unittest.TestCase):
                     self.assertIn('failed: ' + expected, state['logs'][-1])
                     self.assertNotIn(SENTENCE, str(state['logs']))
 
+    def test_every_fixed_tts_failure_in_tts_py_logs_a_category_or_its_text(self):
+        import ast
+        tree = ast.parse((Path(tts.__file__)).read_text(encoding='utf-8'))
+        actions, details = {}, set()
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'apply_tts_failure'):
+                continue
+            literal = [arg.value if isinstance(arg, ast.Constant) else None for arg in node.args]
+            if literal and isinstance(literal[0], str):
+                details.add(literal[0])
+            if len(literal) == 3 and literal[2] is not None:
+                actions[literal[2]] = literal[1]
+        self.assertGreaterEqual(len(actions), 7)
+        for action, category in actions.items():
+            with self.subTest(action=action):
+                message = tts.TTSFailure(category, f"No voice configuration for '{SENTENCE}'.", action).get_message()
+                self.assertEqual(category + ' ' + editor.get_log_safe_value(message, allow_label=False),
+                                 editor._get_render_log_reason(message))
+        for detail in details:
+            with self.subTest(detail=detail):
+                self.assertEqual(detail, editor._get_render_log_reason(detail))
+        self.assertGreaterEqual(len(details), 4)
+        message = 'TTS returned no audio. Check the TTS logs and voice settings before retrying.'
+        self.assertIn('"Check the TTS logs and voice settings before retrying."', Path(tts.__file__).read_text(encoding='utf-8'))
+        self.assertEqual(message, editor._get_render_log_reason(message))
+        for message in ('Batch returned no waveform for this chunk', 'Row voice generation failed',
+                        'Design voice generation failed', 'Internal synthesis window generation failed'):
+            self.assertIn(message, Path(tts.__file__).read_text(encoding='utf-8'))
+            self.assertEqual(message, editor._get_render_log_reason(message))
+        bare = f"No voice configuration for '{SENTENCE}'."
+        self.assertEqual(editor.get_log_safe_value(bare, allow_label=False), editor._get_render_log_reason(bare))
+        self.assertNotIn(SENTENCE, editor._get_render_log_reason(bare))
+
     def test_restore_refusal_has_frame_evidence_without_a_traceback(self):
         with patch('take_restoration.capture_restore_target'), \
              patch('take_restoration.restore_editor_take', side_effect=PermissionError(13, 'denied', PATH)), \

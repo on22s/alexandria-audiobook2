@@ -10728,6 +10728,7 @@
     , "tests.test_log_privacy_followups.EditorLogs.test_drift_failure"
     , "tests.test_log_privacy_followups.EditorLogs.test_drift_flag_keeps_score_and_reference_name"
     , "tests.test_log_privacy_followups.EditorLogs.test_epub_progress_is_safe_in_live_and_saved_logs"
+    , "tests.test_log_privacy_followups.EditorLogs.test_every_fixed_tts_failure_in_tts_py_logs_a_category_or_its_text"
     , "tests.test_log_privacy_followups.EditorLogs.test_export_workers_keep_progress_and_terminal_results"
     , "tests.test_log_privacy_followups.EditorLogs.test_outlier_worker_does_not_log_private_paths"
     , "tests.test_log_privacy_followups.EditorLogs.test_render_logs_distinguish_fixed_reasons_and_private_tts_failures"
