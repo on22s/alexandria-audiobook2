@@ -9468,6 +9468,7 @@
     , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_the_exhibit_label_stays_in_the_narrator_row"
     , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_without_the_guard_the_repair_splits_the_label"
     , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_a_chunk_without_quotes_is_refused_too"
+    , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_legacy_chunk_one_cannot_inherit_auto_exemptions"
     , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_paste_refuses_truthful_and_wrong_rows_alike"
     , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_skip_refuses_every_continuation_shape"
     , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_the_first_chunk_has_a_known_depth"
@@ -9790,7 +9791,14 @@
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_the_no_lead_in_paste_and_skip_save_the_truthful_rows"
   ]
   , "test_issue_2984_nested_quote_pairing": [
-    "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_guillemet_title_settles_the_term_but_not_the_unclosed_speech"
+    "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_damaged_low_quote_cannot_turn_its_words_into_a_label"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_measurement_cannot_supply_the_only_closer"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_straight_term_can_stay_in_the_spoken_row"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unclosed_guillemet_or_title_cannot_swallow_a_tag"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unpunctuated_tag_ends_the_low_quote_continuation"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_narration_can_split_at_unspaced_punctuation_inside_one_region"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_skip_keeps_the_failed_checkpoint_for_ambiguous_marks"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_guillemet_title_settles_the_term_but_not_the_unclosed_speech"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_lost_closer_cannot_turn_a_tag_into_speech"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_an_unclosed_title_cannot_borrow_the_next_speech_closer"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_auto_checks_clear_straight_pairs_and_defers_on_ambiguous_marks"

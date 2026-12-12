@@ -239,3 +239,100 @@ class NestedQuotePairingTests(unittest.TestCase):
                 saved = tp.load_generation_delta_checkpoint(path)
                 self.assertEqual(1, saved["chunks_done"])
                 self.assertEqual(truth, saved["segmented"])
+
+
+class AmbiguousQuoteTests(unittest.TestCase):
+    INCH = "«We read “Home again, it is 6” wide,» Jem called. “Yes,” Ma said."
+    ELISION = "«An’ ‘courtin’! Jem called."
+    TITLES = "«We read “Home again, and “Old Days” too,» Jem called."
+    GUILLEMET = "“We read «Home again,” Jem called."
+    STRAIGHT = '"He said "go" now," she said.'
+
+    def assert_deferred(self, source):
+        for policy in (True, False):
+            analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=policy)
+            for mode in ("auto", "lexical"):
+                self.assertEqual((None, None), tp.quote_regions_decision(
+                    mode, source, analysis, auto_quote_roles=policy))
+            self.assertEqual("quote_forced", tp.quote_regions_decision("quotes", source, analysis)[1])
+            self.assertTrue(tp.is_marks_split_unvouched(analysis))
+
+    def test_a_damaged_low_quote_cannot_turn_its_words_into_a_label(self):
+        for name in ("Big Wojna", "Old Days"):
+            source = f"„Then “{name} “Home.” Ma said."
+            analysis = pq.analyze_outer_quote_regions(source)
+            self.assertIn(name, " ".join(row["text"] for row in analysis["regions"]))
+            self.assert_deferred(source)
+        padded = "„Ja “, sagte er."
+        self.assertEqual((rows("Ja", ", sagte er."), "quote_presegmented"),
+                         tp.quote_regions_decision("auto", padded, pq.analyze_outer_quote_regions(padded)))
+        self.assertEqual("Big Wojna", pq.analyze_outer_quote_regions(
+            "Big Wojna “Home.” Ma said.")["regions"][0]["source_label"])
+
+    def test_an_unpunctuated_tag_ends_the_low_quote_continuation(self):
+        for next_line in ("„Yes!” Ma said.", "„„Home“!” Ma said."):
+            with self.subTest(next_line=next_line):
+                text = "„Go home he said.\n\n" + next_line
+                self.assert_deferred(text)
+                truth = rows("Go home", "he said.", "Yes!" if "Yes" in next_line else "Home!", "Ma said.")
+                self.assertTrue(pq.validate_segment_quality(text, truth, pq.analyze_outer_quote_regions(text))["passed"])
+        source = "„We went home.\n\n„Then we slept,” he said."
+        expected = rows("We went home.") + rows("Then we slept,", "he said.")
+        for mode in ("auto", "lexical", "quotes"):
+            self.assertEqual((expected, "quote_presegmented"), tp.quote_regions_decision(
+                mode, source, pq.analyze_outer_quote_regions(source)))
+
+    def test_a_measurement_cannot_supply_the_only_closer(self):
+        for source in ("“It is 6” wide Ma said.", "«It is 6” wide! – Jo said.", self.INCH):
+            with self.subTest(source=source):
+                self.assert_deferred(source)
+        source = "“It is 6” wide,” Ma said."
+        self.assertEqual((rows("It is 6” wide,", "Ma said."), "quote_presegmented"),
+                         tp.quote_regions_decision("auto", source, pq.analyze_outer_quote_regions(source)))
+
+    def test_an_unclosed_guillemet_or_title_cannot_swallow_a_tag(self):
+        for source in (self.ELISION, "«“Home”. Ma said.", self.TITLES + " “Yes,” Ma said.",
+                       self.GUILLEMET + " “Yes,” Ma said.", self.GUILLEMET + " «Yes,» Ma said."):
+            with self.subTest(source=source):
+                self.assert_deferred(source)
+        self.assertEqual((rows("We read Home again, and Old Days too,", "Jem called."), "quote_presegmented"),
+                         tp.quote_regions_decision("lexical", self.TITLES, pq.analyze_outer_quote_regions(self.TITLES)))
+
+    def test_skip_keeps_the_failed_checkpoint_for_ambiguous_marks(self):
+        for source in (self.INCH, self.ELISION, self.TITLES + " “Yes,” Ma said.",
+                       self.GUILLEMET + " “Yes,” Ma said.", self.GUILLEMET + " «Yes,» Ma said.", self.STRAIGHT):
+            with self.subTest(source=source):
+                harness = _Harness({}, config=_config(custom_prompts=True, force_segment_llm=True), source_text=source)
+                self.addCleanup(harness.close)
+                command, *_ = harness.admit()
+                self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=("segment",)), policy="fail"))
+                before = harness.snapshot()
+                response = harness.api("post", "/api/generate_script/skip", {"chunk": 1})
+                self.assertEqual(422, response.status_code, response.text)
+                self.assertEqual(["unvouched_quote_split"], [f["code"] for f in response.json()["detail"]["findings"]])
+                self.assertEqual(before, harness.snapshot())
+
+    def test_a_straight_term_can_stay_in_the_spoken_row(self):
+        for following in ("", ' "Wait!" he said.'):
+            source = self.STRAIGHT + following
+            rest = rows("Wait!", "he said.") if following else []
+            for analysis in (None, pq.analyze_outer_quote_regions(source)):
+                truth = rows('He said "go" now,', "she said.") + rest
+                self.assertTrue(pq.validate_segment_quality(source, truth, analysis)["passed"])
+                wrong = rows('He said "go" now, she said.') + rest
+                self.assertFalse(pq.validate_segment_quality(source, wrong, analysis)["passed"])
+            self.assert_deferred(source)
+
+    def test_narration_can_split_at_unspaced_punctuation_inside_one_region(self):
+        for first, second, bracket, question, tag in (
+                ("He ran—", "and stopped.", "[Hello?]", "“Who?”", "she said."),
+                ("彼は走った。", "彼は止まった。", "【レベルアップ】", "「誰？」", "と彼女は言った。"),
+                ("He ran. ", "And stopped.", "[Hello?]", "“Who?”", "she said.")):
+            with self.subTest(first=first):
+                source = f"{first}{second}\n\n{bracket}\n\n{question}{tag}"
+                narration = [{"type": "NARRATOR", "text": text} for text in (first.strip(), second + " " + bracket)]
+                params = tp.LLMGenParams(segmentation="llm")
+                truth = narration + rows(question[1:-1], tag)
+                self.assertTrue(tp.validate_segment_for_params(source, truth, params)["passed"])
+                crossed = [narration[0], dict(narration[1], text=narration[1]["text"] + " " + question[1:-1]), truth[-1]]
+                self.assertFalse(tp.validate_segment_for_params(source, crossed, params)["passed"])
