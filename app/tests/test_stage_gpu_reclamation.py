@@ -50,7 +50,8 @@ r=pathlib.Path(os.environ['FIXTURE_ROOT'])
 (r/'reclaimed').write_text(str(os.getpid()))
 (r/'owner').write_text(os.environ['ALEXANDRIA_GPU_LOCK_PID'])
 status=pathlib.Path('/proc/'+os.environ['ALEXANDRIA_GPU_LOCK_PID']+'/status').read_text()
-(r/'wrapper').write_text(next(line.split()[1] for line in status.splitlines() if line.startswith('PPid:')))
+(r/'wrapper.tmp').write_text(next(line.split()[1] for line in status.splitlines() if line.startswith('PPid:')))
+os.replace(r/'wrapper.tmp', r/'wrapper')
 while os.environ.get('FIXTURE_BLOCK') == '1' and not (r/'release').exists(): time.sleep(.01)
 ''')
         self.env = isolated_env(str(self.root), HOME=str(self.root),
@@ -77,18 +78,25 @@ stage_summary fixture
         return subprocess.Popen(['bash', '-c', self.program, 'fixture', str(self.stage), str(self.root)],
             env=dict(self.env, **environment), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    def wait_marker(self, name):
-        deadline = time.monotonic() + 5
-        while not (self.root / name).exists() and time.monotonic() < deadline:
+    def wait_marker(self, name, process):
+        marker = self.root / name
+        deadline = time.monotonic() + 30
+        while not marker.exists():
+            code = process.poll()
+            if code is not None:
+                # The child may have published the marker just before exiting.
+                self.assertTrue(marker.exists(), f'fixture exited with {code} before creating {name}')
+                return
+            if time.monotonic() >= deadline:
+                self.fail(f'timed out waiting for {name}')
             time.sleep(.01)
-        self.assertTrue((self.root / name).exists(), name)
 
     def test_held_gpu_lease_prevents_reclamation_then_allows_work(self):
         with open(self.env['GPU_LOCK'], 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             process = self.launch()
             try:
-                self.wait_marker('logs/work.log')
+                self.wait_marker('logs/work.log', process)
                 deadline = time.monotonic() + .25
                 while time.monotonic() < deadline:
                     self.assertFalse((self.root / 'reclaimed').exists(), 'cleanup ran before queue lease')
@@ -131,7 +139,7 @@ touch "$FIXTURE_ROOT/dispatched"
     def test_lease_remains_held_during_supervised_reclamation(self):
         process = self.launch(FIXTURE_BLOCK='1')
         try:
-            self.wait_marker('reclaimed')
+            self.wait_marker('reclaimed', process)
             with open(self.env['GPU_LOCK'], 'a') as lock:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -154,7 +162,7 @@ touch "$FIXTURE_ROOT/dispatched"
         process = self.launch(FIXTURE_BLOCK='1')
         owner = None
         try:
-            self.wait_marker('wrapper')
+            self.wait_marker('wrapper', process)
             owner = int((self.root / 'owner').read_text())
             wrapper = int((self.root / 'wrapper').read_text())
             os.kill(owner, signal.SIGSTOP)

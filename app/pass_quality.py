@@ -294,6 +294,12 @@ def _last_non_inch_mark(text, mark, memo):
     return cached
 
 
+def _is_nested_english_opener(text, index):
+    """Does this `“` open an English quote inside `„` speech (#2775)?"""
+    _closes, opens, _inches = _classify_german_high_marks(text)
+    return index in opens
+
+
 def _get_open_pairs_after_mark(text, mark_at, open_pairs):
     """-> `open_pairs` once the mark at `mark_at` is read, as a new mapping
     from each other-convention opener still open to its innermost open level.
@@ -303,7 +309,9 @@ def _get_open_pairs_after_mark(text, mark_at, open_pairs):
     only its own level, and the outer speech stays open. A mark closes only
     the most recently opened level among the openers it pairs with: the `”`
     of `“He read „Wojna”, then…”` closes the title, not the speech around it.
-    An inch mark changes nothing. A mark that closes nothing opens a level
+    A `“` that `dialogue_spans.classify_german_high_marks` reads as an English
+    opener inside a `„` speech closes nothing (#2775). An inch mark changes
+    nothing. A mark that closes nothing opens a level
     when it is an opener. A straight mark cannot say which way it faces, so
     one that closes a speech opened before the walk began (`tonight," he
     said`) opens a level only when `dialogue_spans.is_speech_opener_shaped`
@@ -314,7 +322,8 @@ def _get_open_pairs_after_mark(text, mark_at, open_pairs):
     if _is_inch_mark(text, mark_at, mark):
         return open_pairs
     closed = [opener for opener in open_pairs
-              if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET]
+              if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET
+              and not (mark == "“" and _is_nested_english_opener(text, mark_at))]
     if closed:
         opener = max(closed, key=lambda kind: open_pairs[kind][0])
         after = dict(open_pairs)
@@ -425,6 +434,13 @@ def _find_orphan_single_closer(text, index, limit, memo, opener):
         while level is not None and level[0] > opener:
             level = level[1]
         if level is not None and level[0] in closes:
+            # A nested English title can take the only closer of a Polish
+            # speech. That pair cannot settle a term while the outer speech
+            # is still missing its own closer (#2775).
+            low = open_at.get("„")
+            if (text[level[0]] == "“" and low is not None
+                    and low[0] < level[0] and low[0] not in closes):
+                continue
             memo.setdefault("settled_levels", []).append((level[0], closes[level[0]]))
             return -1
     open_marks = {}  # the openers after `index` still unclosed
@@ -1493,7 +1509,9 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None)
     speech that never reopens is read as the strict stack reads it, so a
     quoted verse or letter keeps its blank lines. In this reading a `”` after
     a number is an inch mark where `analyze_outer_quote_regions` reads one:
-    outside speech, or by the shared predicate inside it.
+    outside speech, or by the shared predicate inside it. A `“` that
+    `dialogue_spans.classify_german_high_marks` reads as an English opener
+    inside a `„` speech opens a title and does not close the speech (#2775).
 
     When `unpaired` is a list, an unbalanced text is not given up (#2815).
     The list receives `(begin, end)` for each stretch the walk cannot pair,
@@ -1561,7 +1579,7 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None)
                     continue
                 stack.append("„")
             elif char == "“":
-                if stack and stack[-1] == "„":
+                if stack and stack[-1] == "„" and not _is_nested_english_opener(text, pos):
                     stack.pop()
                 elif stack == ["”"] and is_paragraph_final_closer(text, pos):
                     stack.pop()

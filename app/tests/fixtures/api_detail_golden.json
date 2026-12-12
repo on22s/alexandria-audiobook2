@@ -266,6 +266,7 @@
     "'Failed to initialize TTS engine'",
     "'Failed to initialize TTS engine'",
     "'Failed to process EPUB: ' + redact_text(str(error))",
+    "'Failed to process EPUB: the archive is corrupt.'",
     "'Failed to restore chunk'",
     "'Favicon not found'",
     "'File must be a .zip archive'",
