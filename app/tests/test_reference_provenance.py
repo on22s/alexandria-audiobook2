@@ -440,6 +440,24 @@ class ProfilerServingReferenceTests(unittest.TestCase):
                 describe.assert_not_called()
                 self.assertNotIn('voice_profile', saved[0])
 
+    def test_profile_writes_report_disk_reason_without_private_paths(self):
+        for writer, resume in [('atomic_json_write', False), ('atomic_csv_write', False), ('atomic_csv_write', True)]:
+            with self.subTest(writer=writer, resume=resume), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.make_adapter(root)
+                row = {'id': 'voice', 'zip_source': 'voice.zip', 'dataset_id': '/srv/PrivateShelf/Reader'}
+                if resume:
+                    row['voice_profile'] = 'Existing profile'
+                error = OSError(28, 'No space left on device', '/srv/PrivateShelf/output')
+                with patch.object(voice_profiler, writer, side_effect=error):
+                    rc, _, _, logs, _ = self.run_profiler(root, [row])
+                self.assertEqual(1, rc, logs)
+                self.assertIn('No space left on device', logs)
+                self.assertNotIn('PrivateShelf', logs)
+                if not resume:
+                    self.assertIn('[  1/1] Reader', logs)
+                self.assertEqual(b'prior CSV', (root/'profiles.csv').read_bytes())
+
     def test_legacy_optional_hashes_remain_supported(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -470,9 +488,22 @@ class ProfilerServingReferenceTests(unittest.TestCase):
                 rc, acoustic, describe, logs, _ = self.run_profiler(root,
                     [{'id':'voice', 'zip_source':str(root/'dataset.zip')}])
                 self.assertEqual(1, rc, logs)
-                self.assertIn('byte limit', logs)
+                artifact = {'audio_size': 'reference audio', 'text_size': 'reference text',
+                            'metadata_size': 'metadata'}[fault]
+                self.assertIn(f'Adapter {artifact} exceeds the byte limit', logs)
                 acoustic.assert_not_called()
                 describe.assert_not_called()
+
+    def test_invalid_adapter_id_stays_out_of_reference_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rc, acoustic, describe, logs, _ = self.run_profiler(root,
+                [{'id':'PrivateShelf/Private words', 'zip_source':str(root/'dataset.zip')}])
+            self.assertEqual(1, rc, logs)
+            self.assertNotIn('Private', logs)
+            self.assertIn('ERROR reading serving reference: ValueError', logs)
+            acoustic.assert_not_called()
+            describe.assert_not_called()
 
     def test_native_generation_change_during_capture_refuses_and_releases_admission(self):
         with tempfile.TemporaryDirectory() as tmp:
