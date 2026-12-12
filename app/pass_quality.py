@@ -4467,6 +4467,10 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     """A valid saved prefix covers exactly the committed chunks, no more."""
     if not isinstance(segmented, list) or type(chunks_done) is not int:
         return False
+    # A bracketed paragraph voiced by the book's choice (#2808) is narration
+    # to the quote marks this walk compares against.
+    from bracket_roles import get_source_typed_rows
+    segmented = get_source_typed_rows(segmented)
     if auto_quote_roles:
         cursor = 0
         ordinary_start = 0
