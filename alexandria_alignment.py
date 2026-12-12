@@ -34,6 +34,7 @@ import posixpath
 import zipfile
 import unicodedata
 import xml.parsers.expat as expat
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from collections import Counter
@@ -1136,15 +1137,35 @@ def is_extraction_doctype_hazard(name, system_id, public_id,
 XHTML_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
 
 
+_PREFIXED_TAG = re.compile(r'<[^\s<>/:!?="\']+:')
+
+
+def is_xhtml_skipped_tag(name, namespace='', *, xhtml_root=True, skip_set=HTML_SKIPPED_TAGS):
+    """Match skipped names throughout XHTML, including embedded vocabularies.
+
+    `name` may be a qualified name such as `x:script`; the part after the
+    colon is matched. Import also accepts documents whose root is outside XHTML. Keep their
+    foreign prefixed prose. Read-aloud refuses those documents at the root.
+    """
+    is_skip = name.lower() in skip_set or (
+        ':' in name and (xhtml_root or namespace in ('', _XHTML_NS, 'http://www.w3.org/2000/svg'))
+        and name.rpartition(':')[2].lower() in skip_set)
+    return is_skip
+
+
+def needs_xhtml_projection(text):
+    """Only a well-formed chapter can use the extra XML rules (#2660)."""
+    return '<!DOCTYPE' in text or '<![CDATA[' in text or bool(_PREFIXED_TAG.search(text))
+
+
 def _is_xhtml_extraction_cut(text):
     """Return whether XHTML extraction cuts a well-formed chapter first.
 
-    ``extract_epub_text`` runs its XML cut only when the text may open a
-    skipped element, hold a ``hidden`` attribute or open a head; otherwise
-    its tokenizer reads the chapter as it is.
+    The damage scan must feed its tokenizer the same XML projection
+    as the importer, including headless chapters with internal subsets.
     """
     return bool(HTML_SKIP_OPEN_RE.search(text) or 'hidden' in text
-                or XHTML_HEAD_OPEN_RE.search(text))
+                or XHTML_HEAD_OPEN_RE.search(text) or needs_xhtml_projection(text))
 # ``ruby_text``'s tag names, which both extraction and read-aloud use (pinned
 # by the same test). A reading that holds a decode mark is not kana, so
 # ``ruby_text`` never narrates it, and ``rp`` text is never narrated.
@@ -2114,6 +2135,7 @@ _NONSPOKEN_TAGS = frozenset({'script', 'style'})
 
 def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                      omit_processing_instructions=False, empty_cdata=False,
+                     literal_entities=False,
                      doctype_hazard=None, on_element=None, omit_xhtml_head=False,
                      keep_subtree_at=None, relocate_element=None):
     """Cut ignored and hidden subtrees out of a well-formed XML document.
@@ -2124,9 +2146,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     self-closing start-tag detection and the subtree cut; each caller keeps
     only its own extra work::
 
-    * ``skip_tags`` - lowercased names omitted regardless of namespace
-      (extraction's exact ``SKIP_TAGS``). Prefixed names such as ``x:script``
-      are ordinary elements.
+    * ``skip_tags`` - extraction applies :func:`is_xhtml_skipped_tag`.
+      It reads CDATA as literal text.
+    * ``literal_entities`` - keep internal entity references literal in
+      the retained XML too. Predefined XML references keep their meaning.
     * ``omit_hidden`` - omit subtrees whose element matches
       :func:`is_hidden_xml_element`.
     * ``omit_processing_instructions`` - extraction drops non-spoken PIs.
@@ -2215,7 +2238,9 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     visible_text_remains = False
     saw_visible_element = False
     ns_stack = [{}]
+    prefixed_ends = set()
     seen_root = False
+    xhtml_root = False
     doctype_hazard_found = False
     pending_ignored = None
     # The outermost ignored subtree is an omitted XHTML head, and the depth
@@ -2264,8 +2289,27 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         cursor = end + 2
         omitted = True
 
+    internal_entities = set()
+
+    def declare_entity(name, parameter, value, *_):
+        if not parameter and value is not None:
+            internal_entities.add(name)
+
+    def keep_reference(name, parameter):
+        nonlocal cursor, omitted
+        if not parameter and not ignored_depth and seen_root and name in internal_entities:
+            start = parser.CurrentByteIndex
+            candidate.extend(view[cursor:start])
+            candidate.extend(b'&amp;')
+            cursor = start + 1
+            omitted = True
+
     def start_cdata():
-        if not ignored_depth:
+        nonlocal cursor
+        if skip_set and not ignored_depth:
+            candidate.extend(view[cursor:parser.CurrentByteIndex])
+            cursor = parser.CurrentByteIndex + len(b'<![CDATA[')
+        elif not ignored_depth:
             # Keep the delimiters: joining the surrounding character data
             # could manufacture a forbidden literal "]]>" in valid XML.
             candidate.extend(view[cursor:parser.CurrentByteIndex + len(b'<![CDATA[')])
@@ -2273,7 +2317,12 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
 
     def end_cdata():
         nonlocal cursor, omitted
-        if not ignored_depth:
+        if skip_set and not ignored_depth:
+            end = parser.CurrentByteIndex
+            candidate.extend(escape(data[cursor:end].decode('utf-8'), quote=False).encode('utf-8'))
+            cursor = end + len(b']]>')
+            omitted = True
+        elif not ignored_depth:
             cursor = parser.CurrentByteIndex
             parser.CharacterDataHandler = character_data
             omitted = True
@@ -2281,7 +2330,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     def start_element(name, attrs):
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
         nonlocal non_spoken_depth, head_depth, head_title_depth
-        nonlocal omitted, saw_hidden, seen_root, pending_ignored
+        nonlocal omitted, saw_hidden, seen_root, xhtml_root, pending_ignored
         nonlocal saw_visible_element, ignored_head, head_invisible_depth
         nonlocal saw_body, head_body_start, keep_depth, head_hidden
         nonlocal keep_self_closing
@@ -2298,8 +2347,11 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                     updated[key[6:]] = value
             current_ns = updated
         ns_stack.append(current_ns)
+        prefix, _, exact_local = name.rpartition(':')
+        namespace = current_ns.get(prefix, '')
         if not seen_root:
             seen_root = True
+            xhtml_root = namespace == _XHTML_NS
             if doctype_hazard_found:
                 # Omit the whole non-spoken prolog (declaration, DOCTYPE,
                 # comments, PIs, whitespace): Expat does not report the
@@ -2308,14 +2360,14 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                 candidate.clear()
                 cursor = start
                 omitted = True
-        local = name.rpartition(':')[2].lower()
+        local = exact_local.lower()
         if local == 'head':
             head_depth += 1
         elif local == 'title' and head_depth:
             head_title_depth += 1
         if local in _NONSPOKEN_TAGS:
             non_spoken_depth += 1
-        exact_local = name.rpartition(':')[2]
+        is_skip = is_xhtml_skipped_tag(name, namespace, xhtml_root=xhtml_root, skip_set=skip_set)
         if keep_depth:
             keep_depth += 1
         elif keep_subtree_at is not None and start == keep_subtree_at:
@@ -2341,7 +2393,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                     head_invisible_depth += 1
                     if on_element is not None and head_hidden:
                         on_element(name, attrs, parser.CurrentLineNumber, True, True, False)
-                elif name.lower() in skip_set:
+                elif is_skip:
                     head_invisible_depth = 1
                     head_hidden = False
                 elif omit_hidden and is_hidden_xml_element(name, attrs, current_ns):
@@ -2357,16 +2409,22 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             if on_element is not None and in_hidden:
                 on_element(name, attrs, parser.CurrentLineNumber, True, True, False)
             return
-        is_skip = name.lower() in skip_set
         is_hidden = (omit_hidden and not is_skip
                      and is_hidden_xml_element(name, attrs, current_ns))
-        prefix = name.partition(':')[0] if ':' in name else ''
         is_head = (omit_xhtml_head and not (is_skip or is_hidden)
                    and exact_local == 'head'
                    and current_ns.get(prefix, '') == _XHTML_NS)
         if on_element is not None and is_hidden:
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
         if not (is_skip or is_hidden or is_head):
+            # HTMLParser has no namespace stack. Give XHTML blocks their
+            # local names so adjacent prefixed paragraphs stay separate.
+            if skip_set and prefix and namespace == _XHTML_NS:
+                if not _xml_start_tag_end(data, start)[1]:
+                    prefixed_ends.add(len(ns_stack))
+                candidate.extend(view[cursor:start + 1])
+                cursor = start + 1 + len(prefix.encode('utf-8')) + 1
+                omitted = True
             saw_visible_element = True
             if exact_local == 'body':
                 saw_body = True
@@ -2391,6 +2449,11 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal non_spoken_depth, head_depth, head_title_depth
         nonlocal pending_ignored, ignored_head, head_invisible_depth, keep_depth
         nonlocal kept_output
+        if len(ns_stack) in prefixed_ends:
+            prefixed_ends.remove(len(ns_stack))
+            end = parser.CurrentByteIndex
+            candidate.extend(view[cursor:end + 2])
+            cursor = end + 2 + len(name.partition(':')[0].encode('utf-8')) + 1
         if len(ns_stack) > 1:
             ns_stack.pop()
         local = name.rpartition(':')[2].lower()
@@ -2469,7 +2532,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     parser.StartElementHandler = start_element
     parser.EndElementHandler = end_element
     parser.CharacterDataHandler = character_data
-    if empty_cdata:
+    if (literal_entities or skip_set) and '<!ENTITY' in content:
+        parser.EntityDeclHandler = declare_entity
+        parser.SkippedEntityHandler = keep_reference
+    if empty_cdata or skip_set:
         parser.StartCdataSectionHandler = start_cdata
         parser.EndCdataSectionHandler = end_cdata
     parser.StartDoctypeDeclHandler = start_doctype
@@ -2496,6 +2562,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         parser.StartDoctypeDeclHandler = None
         parser.StartCdataSectionHandler = None
         parser.EndCdataSectionHandler = None
+        parser.EntityDeclHandler = None
+        parser.SkippedEntityHandler = None
         parser.ProcessingInstructionHandler = None
         parser.DefaultHandler = None
     if keep_subtree_at is not None:

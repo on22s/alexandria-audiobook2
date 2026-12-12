@@ -258,17 +258,21 @@ class EpubPackageTests(unittest.TestCase):
                 get_epub_package(archive, max_xml_bytes=4096, require_unique=True)
 
     def test_root_alias_member_is_refused_before_parsing_in_both_modes(self):
-        container = ('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-                     '<rootfiles><rootfile full-path="."/></rootfiles></container>')
-        raw = io.BytesIO()
-        with zipfile.ZipFile(raw, 'w') as archive:
-            archive.writestr('META-INF/container.xml', container)
-            archive.writestr('.', '<package/>')
-        with zipfile.ZipFile(io.BytesIO(raw.getvalue())) as archive:
-            self.assertIn('.', archive.namelist())
-            for options in ({}, {'max_xml_bytes': 4096, 'require_unique': True}):
-                with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'Unsafe'):
-                    get_epub_package(archive, **options)
+        for member in ('.', '..', '/', '//'):
+            for strict in (False, True):
+                with self.subTest(member=member, strict=strict), self.archive(path=member) as archive:
+                    self.assertIn(member, archive.namelist())
+                    with self.assertRaisesRegex(ValueError, 'Unsafe'):
+                        get_epub_package(archive, max_xml_bytes=4096, require_unique=strict)
+        with self.archive(path='OPS/book.opf') as archive:
+            for strict in (False, True):
+                self.assertEqual('OPS/book.opf', get_epub_package(
+                    archive, max_xml_bytes=4096, require_unique=strict)[0])
+
+        with self.archive(path='OPS/book.opf') as archive:
+            archive.getinfo('OPS/book.opf').file_size += 1
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                get_epub_package(archive, max_xml_bytes=4096, require_unique=True)
 
     def test_review_confines_package_member_names_without_extracting(self):
         for path in ('../book.opf', '/book.opf', 'C:/book.opf', 'dir\\book.opf', './book.opf'):
