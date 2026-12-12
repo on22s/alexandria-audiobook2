@@ -6672,6 +6672,7 @@
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_every_reader_narrates_a_declared_codec_alike"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_japanese_chapters_are_read_as_browsers_label_them"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_load_epub_uses_one_checked_decode_for_well_encoded_chapters"
+    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_mixed_utf8_must_outnumber_bad_bytes_in_a_single_byte_chapter"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_no_japanese_label_narrates_a_private_use_character"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_no_legal_utf8_document_takes_the_bomless_utf16_branch"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_only_cp932_yields_a_private_use_character_among_japanese_codecs"
@@ -6798,6 +6799,8 @@
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_document_missing_from_the_archive_is_not_a_spine_refusal"
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_book_names_the_skipped_navigation_document"
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_refusal_uses_the_single_extraction_pass"
+    , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_corrupt_bzip2_is_a_bad_upload_but_storage_errors_are_retryable"
+    , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_every_corrupt_archive_gets_the_same_keyed_refusal"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_private_use_label_is_malformed_under_every_japanese_label"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_declaration_keeps_the_shared_refusals"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_navigation_document_supplies_its_chapter_labels"
@@ -6926,6 +6929,7 @@
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_a_package_document_or_container_its_utf8_contradicts_is_read"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_a_retained_page_its_utf8_contradicts_exports"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_an_ncx_its_utf8_contradicts_exports"
+    , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_export_converts_legacy_ncx_labels_and_preserves_the_original"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_a_reencoded_document_exports_like_its_utf8_twin"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_an_empty_quoted_label_and_an_unknown_reference_are_handled"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_an_undecodable_retained_page_keeps_its_bytes_and_refusal"
@@ -13858,6 +13862,7 @@
   ]
   , "test_qwen_final_epub_repairs": [
     "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_bounded_member_rejects_short_declared_payload"
+    , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_corrupt_bzip2_metadata_has_malformed_value_error_contract"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_corrupt_deflate_metadata_has_malformed_value_error_contract"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_corrupt_lzma_metadata_has_malformed_value_error_contract"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_language_parser_has_value_error_contract"
