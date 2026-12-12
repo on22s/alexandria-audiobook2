@@ -3364,14 +3364,16 @@ def apply_source_narration(entries):
     then gives it a character. Where the source's quote marks place the line
     outside every quotation, that is the fact and the character is the guess,
     so the speaker becomes NARRATOR and the change is recorded. A printed
-    speaker label is the source too, so a line carrying one is left alone.
+    speaker label is the source too, so a line carrying one is left alone, and
+    so is a bracketed paragraph the book's owner chose to voice (#2808).
     """
+    from bracket_roles import BRACKET_ROLE_FIELD
     updated, changes = [], []
     for entry in entries:
         row = dict(entry)
         current = str(row.get("speaker") or "")
         if (get_source_narration(row) is True and current != "NARRATOR"
-                and not row.get("source_speaker")):
+                and not row.get("source_speaker") and not row.get(BRACKET_ROLE_FIELD)):
             row["speaker"] = "NARRATOR"
             changes.append({"type": "source_narration", "before": current,
                             "after": "NARRATOR"})
