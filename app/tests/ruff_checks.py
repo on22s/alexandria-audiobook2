@@ -5,8 +5,11 @@ and real diagnostics here, including on an unstaged file in a subdirectory.
 """
 import contextlib
 import io
+import json
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -66,6 +69,124 @@ class RuffGateTests(unittest.TestCase):
         self.assertIn("invalid-syntax", self.check("def x(:\n", 1))
         with patch.object(ruff_gate, "run_ruff", side_effect=FileNotFoundError("ruff")):
             self.assertIn("requirements-lint.txt", self.check("pass\n", 2))
+
+    def run_prune(self, source):
+        app = self.root / "app"
+        app.mkdir()
+        for name in ("ruff_gate.py", "requirements-lint.txt"):
+            shutil.copy(ruff_gate.APP / name, app)
+        shutil.copy(ruff_gate.ROOT / "ruff.toml", self.root)
+        self.baseline = self.baseline.rename(app / "ruff_baseline.tsv")
+        self.script.write_text(source, encoding="utf-8")
+        return subprocess.run([sys.executable, "app/ruff_gate.py", "--prune"],
+                                cwd=self.root, text=True, capture_output=True,
+                                env=get_isolated_git_environment())
+
+    def test_stale_counts_are_advisory_and_prune_only_removes_unused_copies(self):
+        source = "try:\n    print(1)\nexcept Exception:\n    print(0)\n"
+        sig = self.check(source, 1).split("[")[1].split("]")[0]
+        header = "# reviewed\n"
+        row = f"tools/new file.py\tBLE001\t{sig} {sig} {sig}\tFixture fallback\n"
+        original = header + row + "gone.py\tB006\tabc\tOld default\n"
+        self.baseline.write_text(original, encoding="utf-8")
+        output = self.check(source, 0)
+        self.assertIn(f"tools/new file.py BLE001 {sig} (x2)", output)
+        self.assertIn("gone.py B006 abc (x1)", output)
+        self.assertIn("Remove", output)
+        self.assertEqual(original, self.baseline.read_text(encoding="utf-8"))
+
+        result = self.run_prune(source + "def f(items=[]): pass\n")
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("B006", result.stdout)
+        self.assertEqual(header + f"tools/new file.py\tBLE001\t{sig}\tFixture fallback\n",
+                         self.baseline.read_text(encoding="utf-8"))
+
+    def test_prune_preserves_allowances_when_syntax_errors_hide_findings(self):
+        row = "tools/new file.py\tB006\tabc\tOld default\n"
+        self.baseline.write_text(row, encoding="utf-8")
+        result = self.run_prune("def invalid(:\n")
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("Fix syntax errors", result.stdout)
+        self.assertEqual(row, self.baseline.read_text(encoding="utf-8"))
+
+    def test_multiline_except_signature_covers_the_header_and_body(self):
+        source = ("try:\n    pass\nexcept (\n    ValueError,\n    Exception,\n):\n"
+                  "    print(0)\n")
+        output = self.check(source, 1)
+        self.assertIn("tools/new file.py:5:5: BLE001", output)
+        sig = output.split("[")[1].split("]")[0]
+        self.baseline.write_text(f"tools/new file.py\tBLE001\t{sig}\tFixture\n", encoding="utf-8")
+        self.check("\n" + source, 0)
+        self.check(source.replace("ValueError", "TypeError"), 1)
+        self.check(source.replace("print(0)", "print(1)"), 1)
+
+    def test_malformed_baseline_fails_closed(self):
+        for row in ("m.py\tB006\tabc\t  ", "m.py\tB006\tabc", "m.py\tB006\tabc\tx\ty", ""):
+            with self.subTest(row=row):
+                self.baseline.write_text("# header\n" + row + "\n", encoding="utf-8")
+                self.assertIn("Ruff gate failed", self.check("pass\n", 2))
+
+    def test_wrong_ruff_version_fails_closed(self):
+        pin = self.root / "requirements-lint.txt"
+        shutil.copy(ruff_gate.APP / pin.name, pin)
+        lines = pin.read_text(encoding="utf-8").splitlines()
+        pin.write_text("\n".join("ruff==0.0.1" if line.startswith("ruff==") else line
+                                 for line in lines), encoding="utf-8")
+        with patch.object(ruff_gate, "APP", self.root):
+            output = self.check("pass\n", 2)
+            self.assertIn("Required version", output)
+            self.assertIn("uv venv ~/.local/share/aa2-lint", output)
+
+    def test_warning_or_inconsistent_report_fails_closed(self):
+        finding = json.dumps([{"filename": str(self.script), "code": "B006",
+                               "location": {"row": 1, "column": 11}, "message": "Mutable default"}])
+        for status, report, warning in ((0, "[]", "unreadable file"), (1, "[]", ""), (0, finding, "")):
+            with self.subTest(status=status, report=report, warning=warning):
+                result = subprocess.CompletedProcess(["ruff"], status, report, warning)
+                with patch.object(ruff_gate, "get_targets", return_value=["tools/new file.py"]), \
+                        patch.object(subprocess, "run", return_value=result):
+                    self.assertIn(warning or "inconsistent Ruff report", self.check("pass\n", 2))
+
+    def test_missing_ruff_prints_both_documented_installs(self):
+        requirements = (ruff_gate.APP / "requirements-lint.txt").read_text(encoding="utf-8")
+        with patch.object(ruff_gate, "run_ruff", side_effect=FileNotFoundError("ruff")):
+            output = self.check("pass\n", 2)
+        for setup in ("uv venv ~/.local/share/aa2-lint && uv pip install --python ~/.local/share/aa2-lint/bin/python",
+                      "python -m venv ~/.local/share/aa2-lint && ~/.local/share/aa2-lint/bin/python -m pip install"):
+            command = (setup + " -r app/requirements-lint.txt && "
+                       "ln -sf ~/.local/share/aa2-lint/bin/ruff ~/.local/bin/ruff")
+            self.assertIn(command, requirements)
+            self.assertIn(command, output)
+
+    def test_help_and_discovery_include_untracked_sources_and_stubs(self):
+        result = subprocess.run([sys.executable, str(ruff_gate.APP / "ruff_gate.py"), "--help"],
+                                capture_output=True, text=True, check=True)
+        self.assertIn("untracked, non-ignored .py", " ".join(result.stdout.split()))
+        (self.root / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+        (self.root / "ignored.py").write_text("def invalid(:\n", encoding="utf-8")
+        (self.root / "types.pyi").touch()
+        self.script = self.root / "--flag.py"
+        output = self.check("def run(items=[]): pass\n", 1)
+        self.assertIn("--flag.py:1:", output)
+        self.assertNotIn("ignored.py", output)
+        self.assertIn("Ruff checked 2 files", output)
+
+    def test_each_occurrence_key_has_one_reason(self):
+        reasons = {}
+        for line in ruff_gate.BASELINE.read_text(encoding="utf-8").splitlines():
+            if line.startswith("#"):
+                continue
+            path, code, signatures, reason = line.split("\t")
+            for sig in signatures.split():
+                key = path, code, sig
+                self.assertEqual(reasons.setdefault(key, reason), reason, key)
+
+    def test_device_architecture_reason_names_the_warned_fallback(self):
+        for line in ruff_gate.BASELINE.read_text(encoding="utf-8").splitlines():
+            # Retiring the handler may also retire its allowance.
+            if line.startswith("app/device_utils.py\tBLE001\t") and "e73841ef7a1926b9" in line:
+                self.assertIn("float32", line)
+                self.assertIn("warn", line.lower())
 
     def test_repository_matches_baseline(self):
         result = ruff_gate.main()

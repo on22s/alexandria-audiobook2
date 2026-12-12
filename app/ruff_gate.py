@@ -1,9 +1,11 @@
-"""Check the repository with Ruff. Install requirements-lint.txt on PATH.
+"""Check tracked and untracked, non-ignored .py and .pyi files with Ruff.
+Tracked files are checked even if they match an ignore pattern.
 
 The baseline holds one signature per reviewed occurrence. A second copy fails
 even in the same file. Fix new findings. To retire an allowance, remove its
 signature from ruff_baseline.tsv. Moving code between lines needs no update.
 """
+import argparse
 import ast
 from collections import Counter
 import hashlib
@@ -83,16 +85,48 @@ def get_signatures(root, findings):
         if code in EXCEPTION_RULES:
             if path not in handlers:
                 tree = ast.parse("\n".join(source), filename=path)
-                handlers[path] = {node.lineno: node.end_lineno for node in ast.walk(tree)
-                                  if isinstance(node, ast.ExceptHandler)}
-            end = handlers[path][row]
+                handlers[path] = {}
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ExceptHandler):
+                        # BLE001 points at the name, which can be inside a tuple.
+                        last = node.type.end_lineno if node.type else node.lineno
+                        for line in range(node.lineno, last + 1):
+                            handlers[path][line] = (node.lineno, node.end_lineno)
+            row, end = handlers[path][row]
         message = finding["message"]
         content = "\n".join([message, *source[row - 1:end]])
         signature = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
         yield path, code, signature, finding
 
 
-def main(root=ROOT, baseline=BASELINE):
+def prune_baseline(path, stale):
+    """Drop only surplus occurrences. Keep comments and reasons on retained rows."""
+    remaining = stale.copy()
+    output = []
+    for line in path.read_bytes().decode("utf-8").splitlines(keepends=True):
+        if line.startswith("#"):
+            output.append(line)
+            continue
+        name, code, signatures, reason = line.split("\t")
+        original = signatures.split()
+        keep = []
+        for sig in original:
+            key = name, code, sig
+            if remaining[key]:
+                remaining[key] -= 1
+            else:
+                keep.append(sig)
+        if keep == original:
+            output.append(line)
+        elif keep:
+            output.append("\t".join((name, code, " ".join(keep), reason)))
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        tmp = Path(directory) / path.name
+        tmp.write_bytes("".join(output).encode("utf-8"))
+        tmp.replace(path)
+
+
+def main(root=ROOT, baseline=BASELINE, *, prune=False):
     try:
         paths = get_targets(root)
         findings = run_ruff(root, paths)
@@ -106,13 +140,35 @@ def main(root=ROOT, baseline=BASELINE):
                 loc = finding["location"]
                 print(f"{path}:{loc['row']}:{loc['column']}: {code} {message} [{sig}]")
                 new += 1
+        stale = +counts
+        if stale:
+            for (path, code, sig), count in sorted(stale.items()):
+                print(f"Stale: {path} {code} {sig} (x{count})")
+            if prune and any(f["code"] == "invalid-syntax" for f in findings):
+                print("Fix syntax errors before pruning the baseline.")
+            elif prune:
+                prune_baseline(baseline, stale)
+                print(f"Removed {sum(stale.values())} stale occurrences from {baseline}.")
+            else:
+                print(f"Remove these occurrences from {baseline} or run the gate with --prune.")
         print(f"Ruff checked {len(paths)} files, {len(findings)} findings, {new} new")
         return 1 if new else 0
     except (OSError, ValueError, RuntimeError, SyntaxError, subprocess.CalledProcessError) as error:
         print(f"Ruff gate failed: {error}", file=sys.stderr)
-        print("Install app/requirements-lint.txt on PATH.", file=sys.stderr)
+        if isinstance(error, (FileNotFoundError, RuntimeError)):
+            try:
+                instructions = (APP / "requirements-lint.txt").read_text(encoding="utf-8")
+            except OSError:
+                print("Check app/requirements-lint.txt.", file=sys.stderr)
+            else:
+                for line in instructions.splitlines():
+                    if line.startswith("# "):
+                        print(line[2:], file=sys.stderr)
         return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prune", action="store_true",
+                        help="Remove stale occurrences without adding allowances.")
+    sys.exit(main(prune=parser.parse_args().prune))
