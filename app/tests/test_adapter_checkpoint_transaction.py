@@ -236,6 +236,14 @@ class CheckpointGenerationFamilyAdmissionTests(unittest.TestCase):
                 command=get_adapter_publication_recovery_command(str(models))
                 self.assertTrue(command)
                 self.assertIn('--recover-output' if mode=='valid' else 'inspect retained',command)
+                if mode=='valid':
+                    # The printed command must name a real script from the repository root
+                    # and hand back the exact adapter folder.
+                    import shlex
+                    argv=shlex.split(command);root=Path(__file__).resolve().parent.parent.parent
+                    self.assertTrue((root/argv[0]).is_file(),command)
+                    self.assertEqual(['--recover-output',str(first.resolve())],argv[1:])
+                    self.assertIn("--recover-output '",command)
                 reached=[]
                 with self.assertRaises(ValueError):save_adapter_checkpoint(second,lambda stage:reached.append(stage))
                 self.assertEqual([],reached)

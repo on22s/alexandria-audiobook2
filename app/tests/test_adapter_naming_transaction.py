@@ -155,7 +155,7 @@ class NamingTransactionTests(unittest.TestCase):
                     (models / journal).unlink()
                     self.assertIn('publication recovery is required: run ' + command, err.getvalue())
                     if journal == checkpoint.name:
-                        self.assertIn('zq7voice', err.getvalue())
+                        self.assertIn("--recover-output 'zq7voice'", err.getvalue())
                     self.assertNotIn('Zq7Private', out.getvalue() + err.getvalue())
 
     def fixture(self, root):
