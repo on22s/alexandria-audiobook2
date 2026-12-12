@@ -1,3 +1,4 @@
+import errno
 import json
 from pathlib import Path
 import subprocess
@@ -7,6 +8,85 @@ from fastapi.testclient import TestClient
 from tests import test_voice_library_transactions as transaction_tests
 
 routes = transaction_tests.routes
+
+
+class CastStorageTests(unittest.TestCase):
+    def test_library_writes_and_book_admission_translate_storage_errors(self):
+        import core
+        import voice_config_store
+        with transaction_tests.VoiceLibraryTransactionTests().fixture() as (root, api):
+            api.add_exception_handler(core.AppError, core.handle_app_error)
+            with TestClient(api, raise_server_exceptions=False) as client:
+                token = client.post('/api/voice_library/match', json={'name': 'series'}).json()['book_token']
+                config = root / 'voices.json'
+                library = root / 'library.json'
+                before = config.read_bytes(), library.read_bytes()
+                mapping = {'cast': 'series', 'mapping': {'Hero': 'hero'}}
+                for path, body, lock, writer in (
+                        ('casts', {'name': 'new'}, 'file_lock', routes),
+                        ('save', {'cast': 'series', 'characters': ['Hero']}, 'ensure_book_state', routes),
+                        ('apply', {**mapping, 'book_token': token}, 'ensure_book_state', voice_config_store),
+                        ('apply_bulk', {**mapping, 'script_names': ['one']}, 'file_lock', routes),
+                        ('match', {'name': 'series'}, 'ensure_book_state', None),
+                        ('match_bulk', {'name': 'series', 'script_names': ['one']}, 'ensure_saved_book_state', None)):
+                    with self.subTest(path=path, fault='busy'), patch.object(
+                            routes, lock, side_effect=TimeoutError('private path')):
+                        response = client.post('/api/voice_library/' + path, json=body)
+                        self.assertEqual(409, response.status_code, response.text)
+                        expected = 'error.voice.library_busy' if lock == 'file_lock' else 'error.book.busy'
+                        self.assertEqual(expected, response.json()['message_key'])
+                        self.assertNotIn('private path', response.text)
+                        self.assertEqual(before, (config.read_bytes(), library.read_bytes()))
+                    if writer:
+                        with self.subTest(path=path, fault='full'), patch.object(
+                                writer, 'atomic_json_write', side_effect=OSError(errno.ENOSPC, 'private path')) as write:
+                            response = client.post('/api/voice_library/' + path, json=body)
+                            self.assertTrue(write.called, response.text)
+                            self.assertEqual(507, response.status_code, response.text)
+                            self.assertEqual('error.voice.disk_full', response.json()['message_key'])
+                            self.assertNotIn('private path', response.text)
+                            self.assertEqual(before, (config.read_bytes(), library.read_bytes()))
+
+    def test_bulk_storage_errors_keep_the_successful_book_and_redact_the_other(self):
+        with transaction_tests.VoiceLibraryTransactionTests().fixture() as (root, api), \
+                TestClient(api, raise_server_exceptions=False) as client:
+            apply = routes._apply_cast_to_saved_book
+            second = root / 'scripts/two.voice_config.json'
+            before = second.read_bytes()
+            for error, status, key in ((TimeoutError('private path'), 409, 'error.book.busy'),
+                                       (OSError(errno.ENOSPC, 'private path'), 507, 'error.voice.disk_full')):
+                def apply_one(name, *args):
+                    if name == 'two':
+                        raise error
+                    return apply(name, *args)
+                with self.subTest(key=key), patch.object(routes, '_apply_cast_to_saved_book', apply_one):
+                    response = client.post('/api/voice_library/apply_bulk', json={
+                        'cast': 'series', 'mapping': {'Hero': 'hero'}, 'script_names': ['one', 'two']})
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertNotIn('private path', response.text)
+                    first, failed = response.json()['results']
+                    self.assertEqual(['Hero'], first['applied'])
+                    self.assertEqual('old', json.loads((root / 'scripts/one.voice_config.json').read_text())['Hero']['voice'])
+                    self.assertEqual(before, second.read_bytes())
+                    self.assertEqual((0, status, key), (failed['count'], failed['status_code'], failed['message_key']))
+                    self.assertTrue(failed['error'])
+
+    def test_full_disk_recording_labels_warns_after_committing_assignment(self):
+        for bulk in (False, True):
+            with self.subTest(bulk=bulk), transaction_tests.VoiceLibraryTransactionTests().fixture() as (root, api), \
+                    TestClient(api, raise_server_exceptions=False) as client:
+                body = {'cast': 'series', 'mapping': {'Hero': 'hero'}}
+                if bulk:
+                    body['script_names'] = ['one']
+                else:
+                    body['book_token'] = client.post('/api/voice_library/match', json={'name': 'series'}).json()['book_token']
+                with patch.object(routes, '_remember_applied_labels', side_effect=OSError(errno.ENOSPC, 'private path')):
+                    response = client.post('/api/voice_library/apply_bulk' if bulk else '/api/voice_library/apply', json=body)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertNotIn('private path', response.text)
+                self.assertIn('disk is full', response.json()['warnings'][0])
+                config = root / ('scripts/one.voice_config.json' if bulk else 'voices.json')
+                self.assertEqual('old', json.loads(config.read_text())['Hero']['voice'])
 
 
 class CastLabelWarningTests(unittest.TestCase):
