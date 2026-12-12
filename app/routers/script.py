@@ -137,7 +137,7 @@ from alexandria_alignment import (
     EPUB_CORRUPT_ARCHIVE_ERRORS, EPUB_XML_DECL_MAX_BYTES, EpubMarkupRefusal,
     decode_epub_markup,
     get_epub_mixed_encoding_count,
-    get_epub_mixed_navigation_labels,
+    get_epub_navigation_import_bytes,
     get_epub_utf8_recovery,
     get_toc_navigation,
     is_safe_epub_member_name,
@@ -1177,14 +1177,14 @@ def _resolve_navigation_target_and_record_ambiguity(
     return resolved, recovered, False
 
 
-def _apply_mixed_navigation_warnings(raw, member, report):
-    labels = get_epub_mixed_navigation_labels(raw, member)
+def _prepare_navigation_import(raw, member, report):
+    prepared, warnings = get_epub_navigation_import_bytes(raw, member)
     if report is not None:
-        if not labels and get_epub_utf8_recovery(raw) is not None:
+        if not warnings and get_epub_utf8_recovery(raw) is not None:
             report.apply_row('encoding_warning', resource=member, reason='recovered_utf8', count=1)
-        for _, _, _, warning in labels:
+        for warning in warnings:
             report.apply_row('encoding_warning', count=1, **warning)
-    return bool(labels)
+    return prepared
 
 
 def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
@@ -1216,7 +1216,8 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
         try:
             # archive admitted by validate_epub_archive.
             raw = (read_member or zf.read)(nav_member)
-            if _apply_mixed_navigation_warnings(raw, nav_member, report):
+            raw = _prepare_navigation_import(raw, nav_member, report)
+            if raw is None:
                 decisions.append((nav_member, 'missing_or_malformed_navigation'))
                 continue
             # The nav is XHTML, so a valid Shift_JIS or other multi-byte
@@ -1307,7 +1308,8 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
     try:
         # archive admitted by validate_epub_archive.
         raw = zf.read(ncx_member)
-        if _apply_mixed_navigation_warnings(raw, ncx_member, report):
+        raw = _prepare_navigation_import(raw, ncx_member, report)
+        if raw is None:
             return [], [(ncx_member, 'missing_or_malformed_navigation')]
         root = parse_epub_xml(raw, ncx_member)
     except (EpubMarkupRefusal, KeyError, ET.ParseError, EpubXmlEncodingError):
@@ -1707,7 +1709,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     continue
                 if member and member not in checked:
                     checked.add(member)
-                    _apply_mixed_navigation_warnings(zf.read(member), member, report)
+                    _prepare_navigation_import(zf.read(member), member, report)
             for resource, reason in navigation:
                 report.apply_row('navigation_source', resource=resource, reason=reason)
                 if reason in ('selected_epub2_navigation', 'selected_epub3_navigation'):

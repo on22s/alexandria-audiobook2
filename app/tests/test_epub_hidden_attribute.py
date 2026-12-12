@@ -2028,8 +2028,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     b'<p hidden="">SECRET</p><p>After.</p></body></html>')
         with self.assertRaisesRegex(alignment.EpubMarkupRefusal, r"is not valid cp1252: .*'ch1\.xhtml'"):
             _load_bytes(make_epub('', raw_document=doc(b'\x81'), toc_links=[]))
-        loaded = _load_bytes(make_epub('', raw_document=doc(b'\xc2\x81'), toc_links=[]))
-        self.assertIn('A\x81B', loaded)
+        # U+0081 is outside both Windows-1252 and General Punctuation.
+        self._assert_every_reader_refuses(doc(b'\xc2\x81'), 'cp1252')
+        loaded = _load_bytes(make_epub('', raw_document=doc('‡'.encode()), toc_links=[]))
+        self.assertIn('A‡B', loaded)
         self.assertNotIn('SECRET', loaded)
 
     def test_strip_hidden_xml_declines_undecodable_bytes_and_keeps_a_literal_replacement(self):
@@ -3515,12 +3517,14 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
     def test_latin_utf8_recovery_warns_without_quoting_the_chapter(self):
         prefix = 'Voilà » et là » puis '
         rows = [
-            ('windows-1252', prefix.encode('cp1252') + 'été'.encode(), prefix + 'été'),
             ('windows-1252', (prefix + 'été').encode(), prefix + 'été'),
             ('cp1252', 'Ã©'.encode('cp1252'), 'é'),
             ('ISO-8859-1', 'été'.encode(), 'été'),
             ('ISO-8859-15', 'été'.encode(), 'été'),
             ('windows-1250', 'été'.encode(), 'été'),
+            ('ISO-8859-1', 'Œuvre €'.encode(), 'Œuvre €'),
+            ('windows-1252', 'Café‽'.encode(), 'Café‽'),
+            ('windows-1252', 'été Ã©'.encode(), 'été Ã©'),
         ]
         for label, body, expected in rows:
             with self.subTest(label=label, body=body):
@@ -3542,6 +3546,48 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             self.assertEqual(body, text)
             self.assertNotIn('recovered_utf8', str(report))
 
+    def test_legacy_word_endings_do_not_authorize_utf8_recovery(self):
+        prefix = 'Voilà » et là » '
+        for ending in ('IRMÃ…', 'SÃ\xa0!', 'le mot Ã© est faux', 'puis Ã©tÃ©'):
+            with self.subTest(ending=ending):
+                body = prefix + ending
+                doc = self._page(body, declaration=(
+                    '<?xml version="1.0" encoding="windows-1252"?>')).encode('cp1252')
+                self.assertEqual({_normalised(body)}, set(self._every_reader(
+                    doc, 'application/xhtml+xml').values()))
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                _, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                self.assertEqual([('OEBPS/ch1.xhtml', 'ambiguous_mixed_encoding',
+                                   2 if ending.startswith('puis') else 1)], [
+                    (r['resource'], r['reason'], r['count']) for r in report['rows']
+                    if r['kind'] == 'encoding_warning'])
+
+    def test_strict_utf8_outside_the_declared_alphabet_and_punctuation_refuses(self):
+        rows = {
+            'windows-1252': ('Ein Gruß…', 'Er sagte nur: Gruß—', 'Das Maß– Ein Bericht',
+                             'Ich weiß’ nicht', 'Er rief Gruß“', 'Ade und Gruß«',
+                             'Gruß… und Fuß…', 'OH Ö…', 'Er rief Ä“', 'CAFÉ\xa0!',
+                             'je suis allé\xa0»', 'Et puis É…'),
+            'ISO-8859-1': ('Gruß\xa0und Kuss', 'CAFÉ\xa0: menu'),
+            'ISO-8859-15': ('Es war heiß° hier',),
+            'windows-1250': ('NIĘŚ', 'Óż'),
+            'ISO-8859-2': ('ĆĄ',),
+            'windows-1254': ('İ…', 'Dedi ki PAŞ“', 'Ü—'),
+        }
+        for label, examples in rows.items():
+            for body in examples:
+                with self.subTest(label=label, body=body):
+                    doc = self._page(body, declaration=(
+                        f'<?xml version="1.0" encoding="{label}"?>')).encode(label)
+                    self.assertNotIn(body, doc.decode('utf-8'))
+                    self._assert_every_reader_refuses(doc, label)
+        # One permitted character cannot rescue a second outside the range.
+        for text in ('éπ', '“\u2070', '€\u1fff'):
+            with self.subTest(text=text):
+                doc = self._page(text, declaration=(
+                    '<?xml version="1.0" encoding="windows-1252"?>')).encode()
+                self._assert_every_reader_refuses(doc, 'windows-1252')
+
     def test_repeated_legacy_punctuation_needs_independent_word_evidence(self):
         from epub_readaloud import _svg_has_text
 
@@ -3559,10 +3605,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             doc = self._page(body, declaration=declaration)
             raw = doc.encode('utf-8' if body.startswith('é') else 'cp1252').replace(b'BAD', b'\x92')
             if body in ('Gruß… Fuß…', 'Allé » et voilà » puis café » : fin !'):
-                # No independent legacy evidence. Strict UTF-8 wins, never the
-                # mixed Windows punctuation exception.
+                # Neither the mixed exception nor strict Latin recovery applies.
                 self.assertFalse(alignment._is_repeated_windows_punctuation(raw, raw.decode()))
-                self.assertIn(body.encode('cp1252').decode(), alignment.decode_epub_markup(raw))
+                self.assertIn('valid UTF-8', str(alignment.get_epub_markup_refusal(raw)))
             else:
                 self.assertIsNotNone(alignment.get_epub_markup_refusal(raw), body)
 
@@ -3772,7 +3817,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         doc = self._page('Gruß…', declaration=(
             '<?xml version="1.0" encoding="windows-1252"?>')).encode('cp1252')
         self.assertIn(b'\xdf\x85', doc)
-        self.assertEqual({'Gru\u07c5'}, set(self._every_reader(doc, 'application/xhtml+xml').values()))
+        self._assert_every_reader_refuses(doc, 'windows-1252')
 
     def test_only_narrated_utf8_counts_toward_a_multi_byte_threshold(self):
         # #2707 review 4 M1: the count covered the whole member, so a real
@@ -5640,9 +5685,9 @@ class FuzzRefusalContractTests(unittest.TestCase):
                 ('looks mostly UTF-8', b'<?xml version="1.0" encoding="ISO-8859-1"?>'
                  b'<html><body>\xc3\xa9\xc3\xa9\x92</body></html>')):
             raw = make_epub('', raw_document=doc, toc_links=[])
-            check_refusal(prefix, lambda: _load_bytes(raw), common.is_expected_load_epub_value_error)
-            check_refusal(prefix, lambda: parse_epub_xml(doc), common.is_expected_epub_extract_value_error)
-            check_refusal(prefix, lambda: extract_epub_text('s.epub', archive_bytes=raw),
+            check_refusal(prefix, lambda raw=raw: _load_bytes(raw), common.is_expected_load_epub_value_error)
+            check_refusal(prefix, lambda doc=doc: parse_epub_xml(doc), common.is_expected_epub_extract_value_error)
+            check_refusal(prefix, lambda raw=raw: extract_epub_text('s.epub', archive_bytes=raw),
                           common.is_expected_epub_extract_value_error)
 
         unreadable = b'<?xml version="1.0" encoding="x-bogus"?><html><body>\xff</body></html>'
@@ -5650,7 +5695,7 @@ class FuzzRefusalContractTests(unittest.TestCase):
                 ('unclosed <style>', make_epub('<style>unfinished', media_type='text/html')),
                 ('captured EPUB archive must be bytes', bytearray(make_epub('Story.'))),
                 ('declares an unreadable encoding', make_epub('', raw_document=unreadable))):
-            check_refusal(prefix, lambda: extract_epub_text('s.epub', archive_bytes=raw),
+            check_refusal(prefix, lambda raw=raw: extract_epub_text('s.epub', archive_bytes=raw),
                           common.is_expected_epub_extract_value_error)
         check_refusal('declares an unreadable encoding',
                       lambda: _load_bytes(make_epub('', raw_document=unreadable)),

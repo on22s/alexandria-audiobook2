@@ -59,7 +59,7 @@ from alexandria_alignment import (
     encode_epub_markup_as_utf8,
     HTML_SKIPPED_TAGS,
     get_epub_markup_refusal,
-    get_epub_mixed_navigation_labels,
+    get_epub_navigation_import_bytes,
     get_epub_navigation_export_bytes,
     get_epub_xml_parser_encoding,
     get_toc_navigation,
@@ -386,7 +386,8 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                     raw = _read_archive_member_bounded(
                         archive, item['path'], _get_retained_xml_limit(),
                         member_index=member_index)
-                    if get_epub_mixed_navigation_labels(raw, item['path']):
+                    raw, _ = get_epub_navigation_import_bytes(raw, item['path'])
+                    if raw is None:
                         continue
                     root = parse_epub_xhtml_chapter(raw, item['path'], errors='strict')
                 except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
