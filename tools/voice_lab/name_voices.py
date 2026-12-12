@@ -46,7 +46,7 @@ from adapter_naming_transaction import (
     recover_adapter_naming_locked, validate_naming_manifest,
 )
 from adapter_publication import get_adapter_publication_recovery_command, get_adapter_publication_owner
-from review_startup import get_safe_file_name
+from review_startup import get_safe_error, get_safe_file_name
 from validation_reporting import get_text_fingerprint
 from voice_manifest import is_adapter_named, get_voice_manifest, get_adapter_alias_registry, get_reserved_adapter_ids, get_resolved_adapter_manifest_rows_locked
 from voice_acoustics import get_pitch_gender_estimate
@@ -228,7 +228,7 @@ def main():
                 recover_adapter_naming_locked(args.models_dir, args.manifest)
             return _run_naming(args)
     except (OSError, ValueError) as error:
-        print(f"ERROR: naming refused: {type(error).__name__}", file=sys.stderr)
+        print(f"ERROR: naming refused: {get_safe_error(error)}", file=sys.stderr)
         return 1
 
 

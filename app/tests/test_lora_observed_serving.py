@@ -48,7 +48,8 @@ class ObservedServingEvidenceTests(unittest.TestCase):
 
     def test_evaluation_and_cleanup_failures_hide_checkpoint_paths(self):
         evaluation = evaluation_fixture.evaluation
-        for phase in ('production', 'candidate', 'cleanup'):
+        failures = {'ranking': 'get_candidate_recommendation', 'publication': 'cleanup_candidates'}
+        for phase in ('production', 'candidate', *failures, 'cleanup'):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp, 'Zq7Private')
                 root.mkdir()
@@ -68,7 +69,9 @@ class ObservedServingEvidenceTests(unittest.TestCase):
                     if phase == 'cleanup' and Path(checkpoint) == candidate:
                         raise PermissionError(f'locked {checkpoint}')
 
-                with patch.object(evaluation, 'evaluate_adapter', side_effect=fail_evaluation), \
+                target = failures.get(phase, 'evaluate_adapter')
+                effect = RuntimeError(f'{phase} failed in {adapter}') if phase in failures else fail_evaluation
+                with patch.object(evaluation, target, side_effect=effect), \
                      patch.object(evaluation, 'remove_unpublished_probe_audio', side_effect=fail_cleanup), \
                      contextlib.redirect_stderr(io.StringIO()) as err:
                     output = self.run_cli(root, engine_type, 1)
@@ -78,8 +81,9 @@ class ObservedServingEvidenceTests(unittest.TestCase):
                     self.assertIn('epoch_002: PermissionError', output)
                     self.assertNotIn('EVALUATION FAILED', output)
                 else:
-                    target = 'production' if phase == 'production' else 'epoch_002'
-                    self.assertIn(f'EVALUATION FAILED — {target}: RuntimeError', output)
+                    target_id = 'epoch_002' if phase == 'candidate' else 'production'
+                    reason = f'{phase} failed in voice' if phase in failures else 'private failure in epoch_002'
+                    self.assertIn(f'EVALUATION FAILED — {target_id}: RuntimeError ({reason})', output)
 
     def run_cli(self, root, engine_type, expected_return, *, overwrite=True):
         evaluation = evaluation_fixture.evaluation

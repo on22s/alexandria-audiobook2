@@ -29,7 +29,7 @@ from lora_evidence import (EVALUATION_EVIDENCE_VERSION, get_evidence_error,
                            get_evaluation_spec_sha256, get_file_sha256, get_tts_model_settings,
                            validate_serving_identity, get_engine_lora_serving_identity)
 from device_utils import normalize_device, resolve_device
-from review_startup import get_path_free_text, get_safe_file_name
+from review_startup import get_path_free_text, get_safe_error, get_safe_file_name
 from tts import TTSEngine
 from utils import atomic_json_write, is_path_inside
 
@@ -609,7 +609,7 @@ def main() -> int:
                                    "warnings": [message], "evaluated_at": time.time()}
         except Exception as error:
             failures += 1
-            print(f"  EVALUATION FAILED — {get_safe_file_name(candidate_id)}: {type(error).__name__}", flush=True)
+            print(f"  EVALUATION FAILED — {get_safe_file_name(candidate_id)}: {get_safe_error(error)}", flush=True)
             if "evaluation" in entry and not publication_started:
                 continue
             entry["evaluation"] = {"version": EVALUATION_VERSION, "status": "failed",

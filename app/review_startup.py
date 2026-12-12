@@ -485,10 +485,14 @@ _URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
 # Connection pools quote the host separately from the port. Remove the
 # quotes too, so a later URL path cannot swallow the intervening reason.
 _HOST = re.compile(
-    r"""\bhost[ \t]*=[ \t]*(?:'[^'\n]*'|"[^"\n]*"|[^\s,)]+)"""
-    # Keep clocks and Python source locations such as worker.py:42:.
-    r"|(?<![\w.-])(?!\d+:|[\w.-]+\.py:\d+:)"
-    r"(?:\[[\w:.%-]+\]|[\w-][\w.-]*):[0-9]{1,5}\b",
+    r"""\bhost[ \t]*=[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s,)]+))"""
+    # Match the whole IPv6 endpoint before considering a bare host.
+    r"|(?<![\w.-])(?:(?:[a-f0-9]{0,4}:){2,7}[a-f0-9]{1,4}"
+    # Keep clocks and source locations such as worker.py:42.
+    r"|(?!\d+:|[\w.-]+\.(?:py|json|js|ya?ml):\d+\b)"
+    r"(?:\[[\w:.%-]+\]|[\w-][\w.-]*))"
+    # A decimal point belongs to the number. A final period ends the sentence.
+    r":[0-9]{1,5}\b(?:(?![.\d])|(?=\.(?:\s|$)))",
     re.I)
 _COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$", re.M)
 _SLASH_TOKEN = re.compile(
@@ -502,7 +506,19 @@ _PATH = re.compile(
 def get_path_free_text(text, *, syntax_source=False):
     """Free text with paths cut to file names and endpoints removed."""
     text = _URL.sub('<redacted>', str(text).replace('\0', '<redacted>'))
-    text = _HOST.sub('<redacted>', text)
+    # urllib3 repeats the pool host in the DNS or timeout reason.
+    hosts = set()
+
+    def hide_host(match):
+        value = match[1] or match[2] or match[3]
+        if value:
+            hosts.add(value)
+        return '\0'
+
+    text = _HOST.sub(hide_host, text)
+    for host in sorted(hosts, key=len, reverse=True):
+        text = text.replace(host, '\0')
+    text = text.replace('\0', '<redacted>')
     # Protect the result in "expected N/M entries in <file>, got K/L".
     # Inside quotes or after a separator, treat "Disc 1/01 Intro.mp3"
     # as a folder and file even when the slash looks like a fraction.

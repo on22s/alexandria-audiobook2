@@ -2,12 +2,18 @@
 import asyncio
 import io
 import json
+import socket
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+
+import requests
+from urllib3.connection import HTTPConnection
+from urllib3.connectionpool import HTTPConnectionPool
+from urllib3.exceptions import ConnectTimeoutError, MaxRetryError, NameResolutionError, NewConnectionError
 
 import core
 import lmstudio_settings as settings
@@ -146,6 +152,30 @@ class DiagnosticLogs(unittest.TestCase):
     run_worker = test_private_task_logs.NicknameLogs.run_worker
 
     def test_connection_errors_hide_host_fields_and_ports_but_keep_file_names(self):
+        host = 'zq7host.example'
+        conn = HTTPConnection(host, 7860)
+        pool = HTTPConnectionPool(host, 7860)
+        for cause, reason in [
+                (NameResolutionError(host, conn, socket.gaierror(-2, 'Name or service not known')),
+                 'Name or service not known'),
+                (ConnectTimeoutError(conn, f'Connection to {host} timed out. (connect timeout=5)'), 'timed out'),
+                (NewConnectionError(conn, 'Failed to establish a new connection: [Errno 111] Connection refused'),
+                 'Connection refused')]:
+            with self.subTest(cause=type(cause).__name__):
+                error = requests.exceptions.ConnectionError(MaxRetryError(pool, '/v1/chat', cause))
+                log = get_safe_error(error)
+                self.assertNotIn(host, log)
+                self.assertIn(reason, log)
+                self.assertIn('Max retries exceeded with url: chat', log)
+        for message, expected in [
+                ("host = 'x' failed at x", '<redacted> failed at <redacted>'),
+                ('HOST = "x" failed at x', '<redacted> failed at <redacted>'),
+                ('connect to fe80::abcd:7860 refused', 'connect to <redacted> refused'),
+                ('name.example:42', '<redacted>'),
+                ('name.example:42.', '<redacted>.'),
+                ('zq7host.example:7', '<redacted>')]:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
         for message, reason in [
                 ("HTTPConnectionPool(host='zq7host.example', port=7860): Max retries exceeded with url: /v1/chat",
                  'Max retries exceeded with url: chat'),
@@ -163,8 +193,11 @@ class DiagnosticLogs(unittest.TestCase):
                 for private in ('zq7host', '192.0.2.7', '2001:db8'):
                     self.assertNotIn(private, log)
         for text in ('cannot open host.json: invalid', 'read zq7host.example failed', 'worker.py:42: bad value',
+                     'File worker.py:42 in run', 'config.json:12', 'main.js:13', 'config.yaml:4', 'config.yml:5',
+                     'loss:0.52 lr:0.0001',
                      'file voice.wav: invalid at 12:34', 'manifest.json.lock'):
-            self.assertEqual(text, get_path_free_text(text))
+            with self.subTest(text=text):
+                self.assertEqual(text, get_path_free_text(text))
 
     def test_loader_handles_quotes_fractions_and_tabs(self):
         # The final component can be a file name. We deliberately keep it
@@ -173,6 +206,8 @@ class DiagnosticLogs(unittest.TestCase):
             'expected 3/4 entries in /srv/Zq7Private, got 1/2'))
         self.assertEqual('cannot open x.json\nchunk 3/4 done', get_path_free_text(
             'cannot open /srv/Zq7Private/x.json\nchunk 3/4 done'))
+        self.assertEqual("Speaker 'Zq7 left\nchunk 3/4 done", get_path_free_text(
+            "Speaker 'Zq7 left\nchunk 3/4 done"))
         self.assertEqual('loading\nexpected 3/4 entries in x.json, got 1/2', get_path_free_text(
             'loading\nexpected 3/4 entries in /srv/Zq7Private/x.json, got 1/2'))
         for message, expected in [

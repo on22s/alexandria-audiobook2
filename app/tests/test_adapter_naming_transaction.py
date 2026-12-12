@@ -139,7 +139,18 @@ class NamingTransactionTests(unittest.TestCase):
                     if missing:
                         self.assertIn('manifest not found: manifest.json', out.getvalue())
                     else:
-                        self.assertIn('naming refused: ValueError', err.getvalue())
+                        self.assertIn("unsafe adapter name: 'invalid'", err.getvalue())
+                    self.assertNotIn('Zq7Private', out.getvalue() + err.getvalue())
+            manifest.write_text('[]')
+            for journal, command in [
+                    (CLI_PUBLICATION_JOURNAL, 'promote_adapters.py --recover'),
+                    (NAMING_PUBLICATION_JOURNAL, 'name_voices.py --recover with the same --manifest and --models-dir')]:
+                with self.subTest(journal=journal), contextlib.redirect_stdout(io.StringIO()) as out, \
+                     contextlib.redirect_stderr(io.StringIO()) as err:
+                    (models / journal).touch()
+                    self.assertEqual(1, _invoke(models))
+                    (models / journal).unlink()
+                    self.assertIn('publication recovery is required: run ' + command, err.getvalue())
                     self.assertNotIn('Zq7Private', out.getvalue() + err.getvalue())
 
     def fixture(self, root):
