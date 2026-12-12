@@ -28,7 +28,9 @@ from core import (
     process_state, is_task_running, get_task_lifecycle,
     project_manager,
 )
+from dataset_metadata import get_sample_log_summary
 from dataset_publication import apply_dataset_publication
+from review_startup import get_exception_evidence, get_safe_error, get_safe_file_name
 from utils import atomic_json_write
 from task_ownership import ensure_task_resources_available, TaskOwnershipBusy
 
@@ -70,7 +72,8 @@ def generate_sample_audio(engine, destination, *, description, sample_text, seed
             except FileNotFoundError:
                 pass
             except OSError as error:
-                logger.warning("Dataset sample preview cleanup failed at %s: %s", preview, error)
+                logger.warning("Dataset sample preview cleanup failed at %s: %s",
+                               get_safe_file_name(preview), get_safe_error(error))
 
 
 def _get_builder_project_key(name):
@@ -237,7 +240,7 @@ def _load_builder_state_for_generation(name):
     except FileNotFoundError:
         return _MISSING_BUILDER_STATE
     except OSError as error:
-        logger.warning("Failed to read builder state '%s' for generation: %s", name, error)
+        logger.warning("Failed to read builder state '%s' for generation: %s", name, get_safe_error(error))
         raise AppError(500, "Dataset project state could not be read",
                        key='error.dataset.state_unreadable') from error
     try:
@@ -248,7 +251,7 @@ def _load_builder_state_for_generation(name):
         if not isinstance(state, dict) or not isinstance(state.get("samples", []), list):
             raise ValueError("Expected a JSON object with a samples list")
     except (OSError, json.JSONDecodeError, ValueError) as error:
-        logger.warning("Failed to read builder state '%s' for generation: %s", name, error)
+        logger.warning("Failed to read builder state '%s' for generation: %s", name, get_safe_error(error))
         raise AppError(500, "Dataset project state could not be read",
                        key='error.dataset.state_unreadable') from error
     state.setdefault("description", "")
@@ -499,7 +502,7 @@ def _load_builder_state(name):
             state.setdefault("samples", [])
             return state
         except (OSError, json.JSONDecodeError, ValueError) as e:
-            logger.warning(f"Failed to load builder state '{name}': {e}")
+            logger.warning(f"Failed to load builder state '{name}': {get_safe_error(e)}")
     return {"description": "", "global_seed": "", "samples": []}
 
 def _save_builder_state(name, state):
@@ -734,7 +737,7 @@ def _generate_dataset_sample_sync(request: DatasetSampleGenRequest):
         core._retain_windows_owner_failure(process_state['dataset_builder'], error)
         raise
     except Exception as e:
-        logger.exception("Dataset builder sample generation failed")
+        logger.error("Dataset builder sample generation failed: %s", get_exception_evidence(e))
         committed, revision = None, None
         with _get_builder_state_lock(safe_name):
             state = _load_builder_state_for_generation(safe_name)
@@ -877,7 +880,7 @@ def _dataset_builder_generate_batch(request: DatasetBatchGenRequest):
                 _save_builder_state(safe_name, state)
 
                 process_state["dataset_builder"]["logs"].append(
-                    f"[{i+1}/{total}] {('[' + emotion + '] ' if emotion else '')}\"{text[:60]}{'...' if len(text) > 60 else ''}\""
+                    f"[{i+1}/{total}] {get_sample_log_summary(text, idx)}"
                 )
 
                 try:
@@ -1082,7 +1085,7 @@ def _dataset_builder_save_sync(request: DatasetSaveRequest):
         except FileExistsError as e:
             raise HTTPException(status_code=400, detail=f"Dataset '{safe_name}' already exists in training datasets") from e
         except Exception as e:
-            logger.exception("Dataset save failed")
+            logger.error("Dataset save failed: %s", get_exception_evidence(e))
             raise HTTPException(status_code=500, detail="Dataset save failed — see server logs for details.") from e
 
 

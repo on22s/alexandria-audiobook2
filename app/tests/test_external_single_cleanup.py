@@ -126,6 +126,14 @@ def _deny_pending(path, real_remove, owned_prefix):
     return real_remove(path)
 
 
+def _assert_cleanup_warning(test, logs, output):
+    warning = "\n".join(logs.output)
+    test.assertNotIn(str(output.parent), warning)
+    test.assertNotIn("simulated pending deletion denied", warning)
+    test.assertIn(f"Pending audio cleanup failed at {output.name}.pending.", warning)
+    test.assertIn("PermissionError", warning)
+
+
 def _assert_stdout_primary(test, stdout, primary, output):
     test.assertIn(primary, stdout)
     test.assertNotIn("Pending audio cleanup failed", stdout)
@@ -287,8 +295,7 @@ class ExternalSingleCleanupTests(unittest.TestCase):
                         self.assertNotIn("speech retry deadline", failures[0].detail)
                         self.assertIn("simulated pending deletion denied",
                                       failures[0].detail)
-                        self.assertIn("simulated pending deletion denied",
-                                      "\n".join(logs.output))
+                        _assert_cleanup_warning(self, logs, output)
                         _assert_stdout_primary(self, stdout,
                                                "External TTS timed out after 1s", output)
                         self.assertEqual(b"prior bytes", output.read_bytes())
@@ -334,8 +341,7 @@ class ExternalSingleCleanupTests(unittest.TestCase):
                             self.assertTrue(holder["future"].done())
                             self.assertIs(holder["future"].exception(), sentinel)
                             self.assertTrue(holder["cancelled"].is_set())
-                            self.assertIn("simulated pending deletion denied",
-                                          "\n".join(logs.output))
+                            _assert_cleanup_warning(self, logs, output)
                             self.assertEqual(b"prior bytes", output.read_bytes())
                 # Worker already exited before caller denial; fixture-owned
                 # residual remains by design (best-effort, no universal claim).
@@ -555,8 +561,7 @@ class ExternalSingleCleanupTests(unittest.TestCase):
                                         self.assertNotIn("speech retry deadline", result.failure.detail)
                                         self.assertIn("simulated pending deletion denied",
                                                       result.failure.detail)
-                                        self.assertIn("simulated pending deletion denied",
-                                                      "\n".join(logs.output))
+                                        _assert_cleanup_warning(self, logs, output)
                                         self.assertEqual(1, spy.call_count)
                                         spy_error = spy.call_args.args[0]
                                         self.assertIsInstance(spy_error, TimeoutError)
@@ -597,8 +602,7 @@ class ExternalSingleCleanupTests(unittest.TestCase):
                                                                    "External TTS timed out after 1s", output)
                                         self.assertIn("simulated pending deletion denied",
                                                       failures[0].detail)
-                                        self.assertIn("simulated pending deletion denied",
-                                                      "\n".join(logs.output))
+                                        _assert_cleanup_warning(self, logs, output)
                                         self.assertEqual(b"prior bytes", output.read_bytes())
                                         self.assertLess(time.monotonic() - started, 4)
                                         if mutation is not None:
@@ -670,8 +674,7 @@ class ExternalSingleCleanupTests(unittest.TestCase):
                             release.set()
                             worker_result = holder["future"].result(timeout=3)
                             self.assertTrue(worker_result[0])
-                            self.assertIn("simulated pending deletion denied",
-                                          "\n".join(logs.output))
+                            _assert_cleanup_warning(self, logs, output)
                             self.assertEqual(1, len(failures))
                             self.assertEqual(b"prior bytes", output.read_bytes())
                 self.assertEqual(b"prior bytes", output.read_bytes())

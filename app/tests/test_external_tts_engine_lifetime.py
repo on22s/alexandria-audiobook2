@@ -1,5 +1,7 @@
 """Actual engine transport, publication, reset and reusable worker lifetime."""
 import concurrent.futures
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 import os
 import subprocess
@@ -167,10 +169,13 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
         self.engine._external_timeout = 30
         diagnosing, release, closed = threading.Event(), threading.Event(), threading.Event()
         close_errors = []
-        def diagnostic():
+        output = io.StringIO()
+        record_failure = tts.apply_tts_failure
+        def diagnostic(error):
             diagnosing.set()
             if not release.wait(5):
                 raise RuntimeError('Diagnostic fixture was not released')
+            return record_failure(error)
         def close():
             try:
                 self.engine.close_external()
@@ -178,7 +183,9 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
                 close_errors.append(error)
             finally:
                 closed.set()
-        with patch('traceback.print_exc', side_effect=diagnostic), concurrent.futures.ThreadPoolExecutor(1) as callers:
+        with redirect_stdout(output), redirect_stderr(output), \
+                patch.object(tts, 'apply_tts_failure', side_effect=diagnostic), \
+                concurrent.futures.ThreadPoolExecutor(1) as callers:
             rendering = callers.submit(self.render, 'single', 'hang')
             pids = self.wait_blocked()
             closer = threading.Thread(target=close)
@@ -192,6 +199,9 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
                 closer.join(5)
                 self.assertFalse(closer.is_alive())
                 self.assertFalse(rendering.result(5)[0])
+        self.assertNotIn(str(Path(tts.__file__).parent), output.getvalue())
+        self.assertNotIn("text='hang", output.getvalue())
+        self.assertIn('error_type', output.getvalue())
         self.assertEqual([], close_errors)
         self.assertFalse(any(worker.is_alive() for worker in self.engine._external_executor._threads))
         self.assertEqual(prior, (self.root / 'audio.wav').read_bytes())
