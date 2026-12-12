@@ -35,6 +35,20 @@ def library_client():
             yield root, client
 
 
+@contextmanager
+def lora_client():
+    with library_client() as (root, client):
+        client.app.include_router(lora.router)
+        models = root / 'models'
+        models.mkdir()
+        manifest = models / 'manifest.json'
+        manifest.write_text('[{"id":"demo"}]')
+        with patch.multiple(lora, VOICE_CONFIG_PATH=core.VOICE_CONFIG_PATH, VOICE_LIBRARY_PATH=core.VOICE_LIBRARY_PATH,
+                            SCRIPTS_DIR=core.SCRIPTS_DIR, LORA_MODELS_DIR=str(models), LORA_MODELS_MANIFEST=str(manifest),
+                            file_lock=short_lock), patch.object(lora, '_load_builtin_lora_manifest', return_value=[]):
+            yield root, client, manifest
+
+
 BOOK_BUSY = {'detail': books.BOOK_STATE_BUSY_DETAIL, 'message_key': books.BOOK_STATE_BUSY_KEY}
 LIBRARY_BUSY = {'detail': 'The voice library is busy. Try again in a moment.',
                 'message_key': 'error.voice.library_busy'}
@@ -63,20 +77,24 @@ class BusyStoreTests(unittest.TestCase):
             before = state.read_bytes(), book.config.read_bytes()
             body = {'choice': 'dmy', 'expected_book_token': client.get(url).json()['book_token']}
             for kind, detail in faults:
-                def fault():
+                def fault(kind=kind):
                     if kind is PermissionError:
                         return kind(errno.EACCES, 'denied', str(root / books.JOURNAL))
                     return kind('private journal path')
 
                 for method in ('GET', 'POST'):
                     with self.subTest(kind=kind, method=method), patch.object(panel, 'ensure_book_state', side_effect=fault()):
-                        response = client.get(url) if method == 'GET' else client.post(url, json=body)
-                        self.assert_book_fault(response, 409, detail)
+                        with self.assertLogs(voice_storage.logger, 'WARNING') as logs:
+                            response = client.get(url) if method == 'GET' else client.post(url, json=body)
+                            self.assert_book_fault(response, 409, detail)
+                        self.assertEqual([kind], [record.exc_info[0] for record in logs.records])
                 for stage in ('check', 'save'):
                     admissions = [fault()] if stage == 'check' else [books.ensure_book_state(book.root), fault()]
                     with self.subTest(kind=kind, stage=stage), patch.object(voices, 'ensure_book_state', side_effect=admissions):
-                        response = book.client.post('/api/persona/recover', json=persona)
-                        self.assert_book_fault(response, 409, detail)
+                        with self.assertLogs(voice_storage.logger, 'WARNING') as logs:
+                            response = book.client.post('/api/persona/recover', json=persona)
+                            self.assert_book_fault(response, 409, detail)
+                        self.assertEqual([admissions[-1]], [record.exc_info[1] for record in logs.records])
                 self.assertEqual(before, (state.read_bytes(), book.config.read_bytes()))
 
     def test_script_recovery_uses_the_same_book_faults_and_preserves_validation(self):
@@ -97,7 +115,7 @@ class BusyStoreTests(unittest.TestCase):
         self.assertIs(refusal, caught.exception)
 
     def test_journal_damage_is_neither_contention_nor_script_unavailability(self):
-        with library_client() as (root, client):
+        with lora_client() as (root, client, manifest):
             url = '/api/pronunciation/date_order'
             token = client.get(url).json()['book_token']
             journal = root / books.JOURNAL
@@ -105,6 +123,12 @@ class BusyStoreTests(unittest.TestCase):
             for response in (client.get(url), client.post(url, json={'choice': 'dmy', 'expected_book_token': token})):
                 with self.subTest(method=response.request.method):
                     self.assert_book_fault(response, 500, books.BookTransactionError.DETAIL)
+            with self.assertLogs(voice_storage.logger, 'WARNING') as logs:
+                response = client.delete('/api/lora/models/demo')
+                self.assert_book_fault(response, 500, books.BookTransactionError.DETAIL)
+            self.assertEqual([books.BookTransactionError], [record.exc_info[0] for record in logs.records])
+            self.assertEqual([{'id': 'demo'}], json.loads(manifest.read_bytes()))
+            self.assertNotIn('lora_training', core._task_claims)
             self.assertEqual('{broken', journal.read_text())
         for stage in ('check', 'save'):
             with self.subTest(stage=stage), design_book() as book:
@@ -113,7 +137,7 @@ class BusyStoreTests(unittest.TestCase):
                 body = {'speaker': 'ALICE', 'persona_json': json.dumps({'description': DESCRIPTION, 'ref_text': SAMPLE})}
 
                 @contextmanager
-                def admit(directory):
+                def admit(directory, stage=stage, journal=journal):
                     with books.ensure_book_state(directory):
                         yield
                     if stage == 'save':
@@ -121,9 +145,10 @@ class BusyStoreTests(unittest.TestCase):
 
                 if stage == 'check':
                     journal.write_text('{broken')
-                with patch.object(voices, 'ensure_book_state', admit):
+                with patch.object(voices, 'ensure_book_state', admit), self.assertLogs(voice_storage.logger, 'WARNING') as logs:
                     response = book.client.post('/api/persona/recover', json=body)
                 self.assert_book_fault(response, 500, books.BookTransactionError.DETAIL)
+                self.assertEqual([books.BookTransactionError], [record.exc_info[0] for record in logs.records])
                 self.assertEqual(before, book.config.read_bytes())
                 journal.unlink()
                 self.assertEqual(200, book.client.post('/api/persona/recover', json=body).status_code)
@@ -192,7 +217,10 @@ class BusyStoreTests(unittest.TestCase):
                     patch.object(voice_library, 'get_catalog_voice', return_value={'book_id': 'active-book'}):
                 for method, route, body in requests:
                     with self.subTest(route=route):
-                        response = client.request(method, '/api/voice_library/' + route, json=body)
+                        with self.assertLogs(voice_storage.logger, 'ERROR') as logs:
+                            response = client.request(method, '/api/voice_library/' + route, json=body)
+                        self.assertEqual([PermissionError], [record.exc_info[0] for record in logs.records])
+                        self.assertIn('voice library lock', logs.output[0])
                         self.assertEqual(503, response.status_code, response.text)
                         self.assertEqual(LIBRARY_UNAVAILABLE, response.json())
                         self.assertEqual(before, [path.read_bytes() for path in paths])
@@ -258,27 +286,77 @@ class BusyStoreTests(unittest.TestCase):
                     self.assertEqual('v1', json.loads(config.read_bytes())['Hero']['adapter_id'])
 
     def test_lora_delete_waits_on_each_reference_store_before_deleting(self):
-        with library_client() as (root, client):
-            client.app.include_router(lora.router)
-            models = root / 'models'
-            models.mkdir()
-            manifest = models / 'manifest.json'
-            manifest.write_text('[{"id":"demo"}]')
-            url = '/api/lora/models/demo'
-            with patch.multiple(lora, VOICE_CONFIG_PATH=core.VOICE_CONFIG_PATH, VOICE_LIBRARY_PATH=core.VOICE_LIBRARY_PATH,
-                                SCRIPTS_DIR=core.SCRIPTS_DIR, LORA_MODELS_DIR=str(models), LORA_MODELS_MANIFEST=str(manifest),
-                                file_lock=short_lock), patch.object(lora, '_load_builtin_lora_manifest', return_value=[]):
-                for target in (root / books.JOURNAL, root / 'library.json', root / 'scripts' / books.JOURNAL,
-                               root / 'voices.json', root / 'scripts/one.voice_config.json'):
-                    with self.subTest(target=target), file_lock(target):
-                        response = client.delete(url)
-                        self.assertEqual(409, response.status_code, response.text)
-                        self.assertEqual(LIBRARY_BUSY if target.name == 'library.json' else BOOK_BUSY, response.json())
-                        self.assertEqual([{'id': 'demo'}], json.loads(manifest.read_bytes()))
-                        self.assertNotIn('lora_training', core._task_claims)
-                response = client.delete(url)
-                self.assertEqual(200, response.status_code, response.text)
-                self.assertEqual([], json.loads(manifest.read_bytes()))
+        url = '/api/lora/models/demo'
+        with lora_client() as (root, client, manifest):
+            for target in (root / books.JOURNAL, root / 'library.json', root / 'scripts' / books.JOURNAL,
+                           root / 'voices.json', root / 'scripts/one.voice_config.json'):
+                with self.subTest(target=target), file_lock(target):
+                    response = client.delete(url)
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertEqual(LIBRARY_BUSY if target.name == 'library.json' else BOOK_BUSY, response.json())
+                    self.assertEqual([{'id': 'demo'}], json.loads(manifest.read_bytes()))
+                    self.assertNotIn('lora_training', core._task_claims)
+            response = client.delete(url)
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual([], json.loads(manifest.read_bytes()))
+
+    def test_lora_reference_read_failure_keeps_adapter_until_retry(self):
+        url = '/api/lora/models/demo'
+        with lora_client() as (root, client, manifest):
+            adapter = manifest.parent / 'demo'
+            adapter.mkdir()
+            weights = adapter / 'weights'
+            weights.write_bytes(b'synthetic')
+            config = root / 'voices.json'
+            original = config.read_bytes()
+            before = manifest.read_bytes(), weights.read_bytes()
+
+            def check_refusal(kind):
+                with self.assertLogs(lora.logger, 'ERROR') as logs:
+                    response = client.delete(url)
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertEqual({'detail': 'Could not check LoRA adapter references. Check the server log and try again.',
+                                      'message_key': 'error.voice.lora_references_unavailable'}, response.json())
+                self.assertEqual([kind], [record.exc_info[0] for record in logs.records])
+                self.assertEqual(before, (manifest.read_bytes(), weights.read_bytes()))
+                self.assertNotIn('lora_training', core._task_claims)
+
+            error = PermissionError(errno.EACCES, 'private', str(root / 'library.json'))
+            with self.subTest(cause='denied'), patch.object(lora, 'open', side_effect=error, create=True):
+                check_refusal(PermissionError)
+            for content, kind in [('{broken', json.JSONDecodeError), ('[]', ValueError)]:
+                with self.subTest(content=content):
+                    config.write_text(content)
+                    check_refusal(kind)
+                    self.assertEqual(content, config.read_text())
+            config.write_bytes(original)
+            response = client.delete(url)
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertFalse(adapter.exists())
+            self.assertEqual([], json.loads(manifest.read_bytes()))
+
+    def test_library_lock_open_errors_match_on_lora_delete_and_save(self):
+        with lora_client() as (root, client, manifest):
+            library = root / 'library.json'
+            before = library.read_bytes(), manifest.read_bytes()
+            for code in (errno.EACCES, errno.EROFS, errno.EIO, errno.ETIMEDOUT, errno.ENOSPC):
+                def fail_open(path, *args, code=code, **kwargs):
+                    if path == str(library) + '.lock':
+                        raise OSError(code, 'private', path)
+                    return open(path, *args, **kwargs)
+
+                with patch.object(utils, 'open', fail_open, create=True):
+                    for response in (client.delete('/api/lora/models/demo'),
+                                     client.post('/api/voice_library/save', json={'cast': 'series', 'characters': ['Hero']})):
+                        with self.subTest(code=code, route=response.request.url.path):
+                            if code == errno.ENOSPC:
+                                self.assertEqual(507, response.status_code, response.text)
+                                self.assertEqual('error.voice.disk_full', response.json()['message_key'])
+                            else:
+                                self.assertEqual(503, response.status_code, response.text)
+                                self.assertEqual(LIBRARY_UNAVAILABLE, response.json())
+                            self.assertEqual(before, (library.read_bytes(), manifest.read_bytes()))
+                            self.assertNotIn('lora_training', core._task_claims)
 
     def test_bulk_library_lock_after_preflight(self):
         url = '/api/voice_library/apply_bulk'

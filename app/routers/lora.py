@@ -34,6 +34,7 @@ from adapter_checkpoint_transaction import (apply_adapter_checkpoint_locked,
 from adapter_naming_transaction import apply_adapter_deletion_locked, apply_rollback_backup_deletion_locked, lock_adapter_naming
 
 from core import (
+    AppError,
     CONFIG_PATH,
     VOICE_CONFIG_PATH, VOICE_LIBRARY_PATH, SCRIPTS_DIR,
     BUILTIN_LORA_DIR,
@@ -1349,8 +1350,9 @@ def ensure_lora_reference_snapshot():
             except FileNotFoundError:
                 continue
             except (ValueError, OSError) as error:
-                raise HTTPException(status_code=409, detail=
-                                    f'Cannot check adapter references in {os.path.basename(path)}: {error}') from error
+                logger.exception("Could not check LoRA adapter references in %s", path)
+                raise AppError(409, "Could not check LoRA adapter references. Check the server log and try again.",
+                               key="error.voice.lora_references_unavailable") from error
         yield documents
 
 

@@ -653,9 +653,11 @@ def _remember_labels_with_warning(cast_name, mapping, applied):
         with translate_voice_storage_errors(library=True):
             _remember_applied_labels(cast_name, mapping, applied)
     except AppError as error:
-        logger.warning("Applied cast '%s' but could not record the labels: %s", cast_name, error.detail)
         if error.message_key == "error.voice.library_busy":
             return [get_cast_label_persistence_warning(cast_name)]
+        # The lock helper already logs both busy and unavailable errors.
+        if error.message_key != "error.voice.library_unavailable":
+            logger.warning("Applied cast '%s' but could not record the labels: %s", cast_name, error.detail)
         if error.message_key in ("error.voice.disk_full", "error.voice.library_unavailable"):
             return [f"Voices from cast '{cast_name}' were applied, but learned character labels "
                     f"could not be saved. {error.detail}"]

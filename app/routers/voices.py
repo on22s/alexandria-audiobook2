@@ -13,6 +13,7 @@ import signal
 import sys
 import time
 from collections import defaultdict, deque
+from contextlib import ExitStack
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Annotated, Callable, Dict, List, Optional, Literal
@@ -2121,7 +2122,6 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
 
     def check_book():
         # Snapshot, parse and state lookup are blocking: off the event loop (C31).
-        from contextlib import ExitStack
         with translate_voice_storage_errors(book=True), ExitStack() as locks:
             # Keep script read errors on the persona 503 path after book admission.
             with translate_book_storage_errors():

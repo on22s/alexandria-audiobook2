@@ -18,6 +18,7 @@ def raise_book_fault(error):
         return
     if fault.key:
         raise AppError(fault.status_code, fault.detail, key=fault.key) from error
+    logger.warning("Book storage failure: %s", fault.detail, exc_info=error)
     raise AppError(fault.status_code, f'{fault.detail}', key='safety.generation.book_recovery_detail',
                    values={'detail': fault.detail}) from error
 
@@ -40,7 +41,10 @@ def _lock_voice_library(path):
         with translate_voice_storage_errors(library=True):
             try:
                 locks.enter_context(utils.file_lock(path))
-            except PermissionError as exc:
+            except OSError as exc:
+                # file_lock raises a timeout without an errno when its wait expires.
+                if exc.errno == errno.ENOSPC or (isinstance(exc, TimeoutError) and exc.errno is None):
+                    raise
                 logger.exception("Could not open the voice library lock")
                 raise AppError(503, "The voice library is unavailable. Check the server log and try again.",
                                key="error.voice.library_unavailable") from exc

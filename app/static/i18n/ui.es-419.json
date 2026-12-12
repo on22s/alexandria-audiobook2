@@ -1364,6 +1364,7 @@
   "error.voice.alias_resolution": "No se pudo resolver el alias de voz. {reason}",
   "error.voice.library_busy": "La biblioteca de voces está ocupada. Vuelve a intentarlo en un momento.",
   "error.voice.library_unavailable": "La biblioteca de voces no está disponible. Revisa el registro del servidor y vuelve a intentarlo.",
+  "error.voice.lora_references_unavailable": "No se pudo comprobar si el adaptador LoRA está en uso. Revisa el registro del servidor y vuelve a intentarlo.",
   "error.voice.persona_script_unavailable": "El guion activo no está disponible. Revisa el registro del servidor y vuelve a intentarlo.",
   "error.voice.design.inputs_changed": "La descripción o el texto de muestra cambió desde la vista previa. Genera una vista previa que coincida.",
   "error.voice.design.invalid_preview_file": "Archivo de vista previa no válido",

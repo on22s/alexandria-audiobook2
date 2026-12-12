@@ -93,10 +93,13 @@ class CastStorageTests(unittest.TestCase):
 class CastLabelWarningTests(unittest.TestCase):
     def test_secondary_timeout_preserves_committed_single_assignment(self):
         with transaction_tests.VoiceLibraryTransactionTests().fixture() as (root, api), TestClient(api) as client:
-            with patch.object(routes, '_remember_applied_labels', side_effect=TimeoutError('busy')):
+            with patch.object(routes, '_remember_applied_labels', side_effect=TimeoutError('busy')), \
+                    self.assertLogs(routes.logger, 'WARNING') as logs:
                 response = client.post('/api/voice_library/apply', json={
                     'cast': 'series', 'mapping': {'Hero': 'hero'},
                     'book_token': client.post('/api/voice_library/match', json={'name':'series'}).json()['book_token']})
+            self.assertEqual(1, len(logs.records), logs.output)
+            self.assertIn('voice library lock', logs.output[0])
             self.assertEqual(200, response.status_code)
             body = response.json()
             self.assertEqual('applied', body['status'])
