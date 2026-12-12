@@ -1997,6 +1997,8 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         # the pre-#2690 split.
         return None, None, "auto_quote_unverified"
     spans = analysis.get("auto_quote_spans") if policy else None
+    if policy is True and not spans:
+        spans = analysis.get("auto_quote_straight_defaults")
     if spans:
         if auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES:
             return None, None, "auto_quote_roles_legacy"

@@ -2083,9 +2083,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # paragraph in one continuous, multi-paragraph speech.
                 saw_quote = True
             elif (char == '“' and balanced_guillemets and open_stack
-                  and open_stack[-1] == guillemet_open and closers_after(index, 1)):
-                # The outer guillemet has its own closer. Only the English
-                # title needs a right double quote (#2777).
+                  and open_stack[-1] == guillemet_open and (title_close := closers_after(index, 1))
+                  and text.find(guillemet_close, index + 1, title_close[0]) < 0):
+                # Only a right double quote inside this speech can close
+                # its title. A later speech needs its own closer (#2777).
                 depth += 1
             elif char == '“':
                 if (depth == 1 and outer_opener == '“' and open_stack == ['“']
@@ -2956,8 +2957,9 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
                 return {"auto_quote_unverified": True}
             if not straight or any(_contains_paired_quote(text, a + 1, b) for a, b in straight):
                 return {}
-            return {"auto_quote_spans": [(a, b, "SPOKEN") for a, b in paired],
-                    "auto_quote_straight_defaults": True}
+            # Only the literal split checks these defaults. The model,
+            # forecast and recovery keep the ordinary mechanical gate.
+            return {"auto_quote_straight_defaults": [(a, b, "SPOKEN") for a, b in paired]}
         reading = {"auto_quote_spans": spans}
         if defaults:
             reading["auto_quote_defaults"] = tuple(defaults)
@@ -3266,10 +3268,6 @@ def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
     is only a hint, the span is left to the model, as None. Older policies
     keep every role.
     """
-    # A default-only straight pair adds a check to Auto's literal split,
-    # not a new row layout for model replies or existing checkpoints.
-    if analysis.get("auto_quote_straight_defaults"):
-        return None
     spans = analysis.get("auto_quote_spans")
     if auto_quote_roles is not True or not spans:
         return spans

@@ -185,8 +185,8 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 with patch.object(pq, "_get_auto_quote_reading", side_effect=get_main_reading):
                     main = analyze(text)
                 if text.startswith('"'):
-                    self.assertEqual({**main, "auto_quote_spans": [(0, text.rindex('"'), "SPOKEN")],
-                                      "auto_quote_straight_defaults": True}, analysis)
+                    self.assertEqual({**main, "auto_quote_straight_defaults": [(0, text.rindex('"'), "SPOKEN")]},
+                                     analysis)
                 else:
                     self.assertEqual(main, analysis)
         # Once it reopens, a paragraph without the mark means a closer went missing.

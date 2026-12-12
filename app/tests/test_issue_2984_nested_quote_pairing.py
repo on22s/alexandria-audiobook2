@@ -55,6 +55,21 @@ class NestedQuotePairingTests(unittest.TestCase):
         self.assert_certified("“„Home“!” Jem called. “Next,” Ma said.",
                               rows("Home!", "Jem called.", "Next,", "Ma said."))
 
+    def test_an_unclosed_title_cannot_borrow_the_next_speech_closer(self):
+        expected = rows("We read Home again,", "Jem called.", "Yes,", "Ma said.")
+        for source, truth in (
+                ("«We read “Home again,» Jem called. “Yes,” Ma said.", expected),
+                ("»We read “Home again,« Jem called. “Yes,” Ma said.", expected),
+                ("«We read “Home again,» Jem called. «Go,» Ma said. “Yes,” Jo said.",
+                 rows("We read Home again,", "Jem called.", "Go,", "Ma said.", "Yes,", "Jo said.")),
+                ("«We read “Home again,» Jem called.\n\n“Yes,” Ma said.", expected)):
+            with self.subTest(source=source):
+                analysis = pq.analyze_outer_quote_regions(source)
+                self.assertEqual(truth, analysis["regions"])
+                self.assertEqual((None, None), tp.quote_regions_decision("auto", source, analysis))
+                for mode in ("lexical", "quotes"):
+                    self.assertEqual((truth, "quote_presegmented"), tp.quote_regions_decision(mode, source, analysis))
+
     def test_the_source_map_counts_each_outer_speech_once(self):
         for speech in ("„We read “Home” again,”", "“We read „Home” again,”", "„“Home” is what we read,”",
                        "„We read „Home“ again,”", "„We read “Home” and “Away” again,”"):
@@ -91,7 +106,8 @@ class NestedQuotePairingTests(unittest.TestCase):
     def test_auto_checks_clear_straight_pairs_and_defers_on_ambiguous_marks(self):
         text = '"Run!" she called. "Stop!" he said.'
         analysis = pq.analyze_outer_quote_regions(text)
-        self.assertEqual([(0, 5, "SPOKEN"), (19, 25, "SPOKEN")], analysis.get("auto_quote_spans"))
+        self.assertNotIn("auto_quote_spans", analysis)
+        self.assertEqual([(0, 5, "SPOKEN"), (19, 25, "SPOKEN")], analysis.get("auto_quote_straight_defaults"))
         self.assertEqual("auto_quote_roles_agree", tp.quote_regions_decision(
             "auto", text, analysis, with_reason=True)[2])
         self.assertFalse(pq.validate_segment_quality(
@@ -109,8 +125,56 @@ class NestedQuotePairingTests(unittest.TestCase):
         named = 'He was known as "the Butcher" in the north. "Run," Mara said.'
         self.assertEqual(["NARRATOR", "SPOKEN"],
                          [role for _, _, role in pq.analyze_outer_quote_regions(named)["auto_quote_spans"]])
-        self.assertNotIn("auto_quote_spans", pq.analyze_outer_quote_regions(text, auto_quote_roles=False))
-        self.assertNotIn("auto_quote_spans", pq.analyze_outer_quote_regions('ALICE: "Go!"'))
+        for other in (pq.analyze_outer_quote_regions(text, auto_quote_roles=False),
+                      pq.analyze_outer_quote_regions(text, auto_quote_roles=pq.LEGACY_AUTO_QUOTE_ROLES),
+                      pq.analyze_outer_quote_regions('ALICE: "Go!"')):
+            self.assertNotIn("auto_quote_straight_defaults", other)
+            self.assertNotIn("auto_quote_spans", other)
+
+    def test_auto_checks_only_the_plain_straight_speech_as_a_default(self):
+        # A nested title needs the ordinary quote gate, which strips its marks.
+        for source, reason in (('"We read Home again," Jem called.', "auto_quote_roles_agree"),
+                               ('"We read „Home“ again," Jem called.', "auto_quote_roles_skipped_no_auto_quote_spans")):
+            with self.subTest(source=source):
+                analysis = pq.analyze_outer_quote_regions(source)
+                self.assertEqual((rows("We read Home again,", "Jem called."), "quote_presegmented", reason),
+                                 tp.quote_regions_decision("auto", source, analysis, with_reason=True))
+
+    def test_deferred_speech_keeps_the_mechanical_prompt(self):
+        params = tp.LLMGenParams(segmentation="auto")
+        for source in ('"Run!"', "“Run!”"):
+            with self.subTest(source=source):
+                analysis = pq.analyze_outer_quote_regions(source)
+                self.assertEqual((None, None), tp.quote_regions_decision("auto", source, analysis))
+                self.assertEqual("BASE", tp.apply_segment_gate_controls("BASE", params, chunk=source))
+                self.assertIsNone(pq.get_auto_quote_reply_spans(source, analysis, True))
+
+    def test_deferred_speech_keeps_the_mechanical_failure_checkpoint(self):
+        for source in ('"Run!"', "“Run!”"):
+            with self.subTest(source=source):
+                harness = _Harness({}, config=_config(custom_prompts=True), source_text=source)
+                self.addCleanup(harness.close)
+                command, *_ = harness.admit()
+                self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=("segment",)), policy="fail"))
+                saved = tp.load_generation_delta_checkpoint(harness.artifact_paths()["checkpoint"])
+                self.assertEqual("segment_failed", saved["stage"])
+                failed = saved["failed"]
+                self.assertTrue(failed["attempts"])
+                self.assertEqual({"pass": "segment", "chunk": 1, "chunks_total": 1, "source": source,
+                                  "quoted_must_be_spoken": True, "unquoted_must_be_narrator": True,
+                                  "failure_codes": ["api_error"]},
+                                 {k: v for k, v in failed.items() if k != "attempts"})
+
+    def test_empty_and_digit_ended_low_high_pairs_stay_unvouched(self):
+        for source in ("„“Home we read «Pokój»! Jem called.", "„Wir treffen uns um 6“, sagte sie.",
+                       "„Mam deskę 6” szeroką” powiedział.", "“So „Old Days“ it is 6” wide every day,” Ma said."):
+            with self.subTest(source=source):
+                analysis = pq.analyze_outer_quote_regions(source)
+                for mode in ("auto", "lexical"):
+                    self.assertEqual((None, None), tp.quote_regions_decision(mode, source, analysis))
+                self.assertEqual("quote_forced", tp.quote_regions_decision("quotes", source, analysis)[1])
+                self.assertTrue(tp.is_marks_split_unvouched(analysis))
+        self.assert_certified("„Wir treffen uns um sechs“, sagte sie.", rows("Wir treffen uns um sechs", ", sagte sie."))
 
     def test_a_lost_closer_cannot_turn_a_tag_into_speech(self):
         # The Polish title is closed. The English title is not. Keep
@@ -131,6 +195,8 @@ class NestedQuotePairingTests(unittest.TestCase):
     def test_paste_and_skip_store_separate_tags(self):
         for action, source, truth in (
                 ("inject", "„A” powiedziała. „B” powiedziała.", rows("A", "powiedziała.", "B", "powiedziała.")),
+                ("skip", "«We read “Home again,» Jem called. “Yes,” Ma said.",
+                 rows("We read Home again,", "Jem called.", "Yes,", "Ma said.")),
                 ("skip", "„He read “Wojna”, then ‘courtin’ an’ «so» singin’ all night,” Ma said. „Fine,” he said.",
                  rows("He read Wojna, then ‘courtin’ an’ so singin’ all night,", "Ma said.", "Fine,", "he said."))):
             with self.subTest(action=action):
