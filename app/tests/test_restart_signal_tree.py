@@ -43,6 +43,24 @@ while True:time.sleep(.1)
     return env
 
 
+def restore_default_signals():
+    """Undo HUP, TERM and INT dispositions inherited from nohup or a shell.
+
+    Bash cannot trap a signal ignored on entry, for example HUP under nohup.
+    This runs in the child before exec, so no external `env` option is needed.
+    """
+    for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, signal.SIG_DFL)
+
+
+def start_cpu_owner(root, env):
+    owner='exec 9>"$GPU_LOCK"; flock -x 9; export ALEXANDRIA_GPU_LOCK_PID=$$; "$@" 9>&-; rc=$?; exit "$rc"'
+    return subprocess.Popen(
+        ['bash', '-c', owner, 'CPU-owner', 'bash', str(root/'run_with_restart.sh')],
+        env=env, cwd=root, start_new_session=True, preexec_fn=restore_default_signals,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
 @requires_linux_queue_tools
 class RestartSignalTreeTests(unittest.TestCase):
     def test_proc_exit_during_read_is_dead_but_unreadable_live_state_is_not_hidden(self):
@@ -62,10 +80,9 @@ class RestartSignalTreeTests(unittest.TestCase):
             with self.subTest(signal=sig),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);env=prepare_cpu_tree(root)
                 env.update(ALEXANDRIA_GPU_LOCK_HELD='1')
-                owner='exec 9>"$GPU_LOCK"; flock -x 9; export ALEXANDRIA_GPU_LOCK_PID=$$; "$@" 9>&-; rc=$?; exit "$rc"'
-                process=subprocess.Popen(['bash','-c',owner,'CPU-owner','bash',str(root/'run_with_restart.sh')],env=env,cwd=root,
-                                         start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-                unrelated=subprocess.Popen(['sleep','40'],start_new_session=True)
+                process=start_cpu_owner(root, env)
+                unrelated=subprocess.Popen(['sleep', '40'],start_new_session=True,
+                                           preexec_fn=restore_default_signals)
                 pids=None
                 try:
                     # A ceiling, not a wait: the loop returns once the worker starts.
@@ -100,9 +117,7 @@ class RestartSignalTreeTests(unittest.TestCase):
     def test_pid_only_int_restarts_once_then_double_int_aborts_and_cleans_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);env=prepare_cpu_tree(root);env.update(ALEXANDRIA_GPU_LOCK_HELD='1')
-            owner='exec 9>"$GPU_LOCK"; flock -x 9; export ALEXANDRIA_GPU_LOCK_PID=$$; "$@" 9>&-; rc=$?; exit "$rc"'
-            process=subprocess.Popen(['bash','-c',owner,'CPU-owner','bash',str(root/'run_with_restart.sh')],env=env,cwd=root,
-                                     start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            process=start_cpu_owner(root, env)
             rows=[]
             try:
                 for attempt in range(2):
@@ -136,9 +151,7 @@ class RestartSignalTreeTests(unittest.TestCase):
             root=Path(tmp);env=prepare_cpu_tree(root);env.update(ALEXANDRIA_GPU_LOCK_HELD='1')
             child=root/'app/env/bin/python';child.write_text(child.read_text().replace(
                 'signal.signal(signal.SIGTERM,stop)','signal.signal(signal.SIGTERM,signal.SIG_IGN)'))
-            owner='exec 9>"$GPU_LOCK"; flock -x 9; export ALEXANDRIA_GPU_LOCK_PID=$$; "$@" 9>&-; rc=$?; exit "$rc"'
-            process=subprocess.Popen(['bash','-c',owner,'CPU-owner','bash',str(root/'run_with_restart.sh')],env=env,cwd=root,
-                                     start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            process=start_cpu_owner(root, env)
             row=None
             try:
                 deadline=time.monotonic()+4

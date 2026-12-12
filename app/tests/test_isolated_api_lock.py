@@ -157,9 +157,12 @@ print('NATIVE_PRIVATE_LEASE_AND_BOTH_404_VERIFIED')
         actual_start = runner.start_owned_subprocess
         actual_run = subprocess.run
         observed = {}
+        # Both urllib readiness and the requests DELETEs must go straight to
+        # the fixture, even if the runner routes HTTP through a proxy.
         with tempfile.TemporaryDirectory() as tmp, open(Path(tmp) / 'server.log', 'wb') as server_log, \
              open(server_log.name, 'rb') as server_log_reader, \
              patch.dict(os.environ, {'GPU_LOCK': str(Path(tmp) / 'original.lock'),
+                                     'no_proxy': '127.0.0.1', 'NO_PROXY': '127.0.0.1',
                                      'ALEXANDRIA_GPU_LOCK_HELD': '0'}):
             original = os.environ['GPU_LOCK']
             lease = gpu_guard.acquire_gpu_lock()

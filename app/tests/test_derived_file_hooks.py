@@ -26,6 +26,7 @@ properties that were violated, not that the scripts merely exist. Rule 21: the
 instrument gets checked on cases whose answer is already known.
 """
 from tests.test_support import get_isolated_git_environment
+from contextlib import contextmanager
 import os
 import re
 import subprocess
@@ -1236,7 +1237,8 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
         self.assertIn("tools/regen_derived_commit.sh", code)
         self.assertIn("post-merge", code)
 
-    def test_post_merge_commits_excluded_derived_path_after_real_merge(self):
+    @contextmanager
+    def _divergent_merge_repo(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -1244,6 +1246,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             self._copy_hook_files(
                 repo,
                 ".githooks/post-merge",
+                ".githooks/post-rewrite",
                 "tools/regen_derived_commit.sh",
             )
             (repo / ".gitattributes").write_text(
@@ -1270,7 +1273,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             (repo / "app" / "tests" / "unit_test_inventory.json").write_text("base inventory\n", encoding="utf-8")
             (repo / "note.txt").write_text("base\n", encoding="utf-8")
             self._git(repo, "add", "-f", "--",
-                      ".gitattributes", ".githooks/post-merge",
+                      ".gitattributes", ".githooks/post-merge", ".githooks/post-rewrite",
                       "tools/regen_derived_commit.sh", "tools/regen_derived.sh", STAGING_HELPER,
                       "RESULTS_INDEX.md",
                       "ab_test_runtime/audit/goal_evidence_audit.json",
@@ -1301,7 +1304,38 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
 
             self._git(repo, "config", "core.hooksPath", ".githooks")
             self._git(repo, "config", "merge.ours.driver", "true")
+
+            yield repo, private
+
+    def test_detached_merge_warns_without_rebuilding_or_committing(self):
+        with self._divergent_merge_repo() as (repo, _):
+            self._git(repo, "checkout", "-q", "--detach")
             merge = self._git(repo, "merge", "--no-edit", "side")
+            self.assertIn("detached HEAD", merge.stderr)
+            self.assertIn("./ready.sh", merge.stderr)
+            self.assertEqual(self._git(repo, "rev-parse", "main", "side").stdout.splitlines(),
+                             self._git(repo, "log", "-1", "--format=%P").stdout.split())
+            self.assertEqual("main inventory",
+                             self._git(repo, "show", "HEAD:app/tests/unit_test_inventory.json").stdout.strip())
+            self.assertEqual("", self._git(repo, "status", "--porcelain").stdout)
+
+    def test_detached_rebase_warns_but_amend_stays_silent(self):
+        with self._divergent_merge_repo() as (repo, _):
+            self._git(repo, "checkout", "-q", "--detach")
+            amend = self._git(repo, "commit", "-q", "--amend", "-m", "amended change")
+            self.assertEqual("", amend.stderr)
+            rebase = self._git(repo, "rebase", "side")
+            self.assertIn("post-rewrite: detached HEAD", rebase.stderr)
+            self.assertIn("./ready.sh", rebase.stderr)
+            self.assertEqual("amended change", self._git(repo, "log", "-1", "--format=%s").stdout.strip())
+            self.assertEqual("side inventory",
+                             self._git(repo, "show", "HEAD:app/tests/unit_test_inventory.json").stdout.strip())
+            self.assertEqual("", self._git(repo, "status", "--porcelain").stdout)
+
+    def test_post_merge_commits_excluded_derived_path_after_real_merge(self):
+        with self._divergent_merge_repo() as (repo, private):
+            merge = self._git(repo, "merge", "--no-edit", "side")
+            self.assertNotIn("detached HEAD", merge.stderr)
             self.assertIn("rebuilt derived files into a follow-up commit", merge.stdout + merge.stderr)
             self.assertEqual("Rebuild derived files after post-merge",
                              self._git(repo, "log", "-1", "--format=%s").stdout.strip())
