@@ -66,6 +66,7 @@ from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES, MA
 from collection_overview import MAX_OVERVIEW_BOOKS
 from voice_storage import translate_voice_storage_errors
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, DATE_ORDER_CHOICES
+from bracket_roles import BRACKET_ROLES_KEY, get_book_bracket_roles
 from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditions_path,
                                      capture_sound_design_companions, MAX_RENDITION_BYTES)
 
@@ -543,6 +544,7 @@ def _save_script_sync(request):
         validate_book_json_bytes(script_bytes, list, 422, "Active script")
         try:
             active_state = _read_selection_state(DATA_DIR, required=False)
+            bracket_roles = get_book_bracket_roles(active_state)
         except (OSError, ValueError, TypeError, RecursionError) as error:
             raise HTTPException(status_code=409, detail=(
                 'Book state requires inspection; existing files were preserved.')) from error
@@ -579,6 +581,9 @@ def _save_script_sync(request):
         meta = {"book_id": book_id}
         if isinstance(active_state, dict) and active_state.get(DATE_ORDER_KEY) in DATE_ORDER_CHOICES:
             meta[DATE_ORDER_KEY] = active_state[DATE_ORDER_KEY]
+        # The book's bracket choice travels with it (#2808); absent means narration.
+        if bracket_roles:
+            meta[BRACKET_ROLES_KEY] = bracket_roles
         strip_front_matter = _saved_book_strip_front_matter(
             active_state, script_bytes, active_state.get('input_file_path'))
         if strip_front_matter is not None:
@@ -828,6 +833,15 @@ def _load_script_sync(request: ScriptLoadRequest):
             state[DATE_ORDER_KEY] = saved_order
         else:
             state.pop(DATE_ORDER_KEY, None)
+        # So does its bracket choice (#2808); absent means narration.
+        try:
+            bracket_roles = get_book_bracket_roles(safe_load_json(_saved_book_meta_path(safe_name), default={}))
+        except ValueError:
+            _refuse_inspection('The saved book metadata requires inspection; existing files were preserved.')
+        if bracket_roles:
+            state[BRACKET_ROLES_KEY] = bracket_roles
+        else:
+            state.pop(BRACKET_ROLES_KEY, None)
         replacements = {os.path.relpath(SCRIPT_PATH, DATA_DIR): script_bytes,
                         "state.json": json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8")}
         if _ledger_raw is not None:
