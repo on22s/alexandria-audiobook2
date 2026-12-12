@@ -85,13 +85,21 @@ class NestedQuotePairingTests(unittest.TestCase):
     def test_each_polish_speech_keeps_its_own_closer(self):
         source = "„A” powiedziała. „B” powiedziała."
         truth = rows("A", "powiedziała.", "B", "powiedziała.")
-        self.assert_certified(source, truth)
+        # A single letter can be a mention (#3076). The Polish boundaries
+        # stay the same even when Auto asks the model for the roles.
+        self.assertEqual((None, None), tp.quote_regions_decision("auto", source, pq.analyze_outer_quote_regions(source)))
+        self.assert_certified("„Tak” powiedziała. „Nie” powiedziała.", rows("Tak", "powiedziała.", "Nie", "powiedziała."))
         for analysis in (None, pq.analyze_outer_quote_regions(source)):
             self.assertTrue(pq.validate_segment_quality(source, truth, analysis)["passed"])
             self.assertFalse(pq.validate_segment_quality(
                 source, rows("A powiedziała. B powiedziała."), analysis)["passed"])
         mixed = source + " „Es ist 6“ breit“ sagte er."
-        self.assert_certified(mixed, truth + rows("Es ist 6“ breit", "sagte er."))
+        for text, expected in ((source, truth), (mixed, truth + rows("Es ist 6“ breit", "sagte er."))):
+            analysis = pq.analyze_outer_quote_regions(text)
+            self.assertEqual(expected, analysis["regions"])
+            self.assertTrue(pq.validate_segment_quality(text, expected, analysis, auto_quote_roles=True)["passed"])
+            for mode in ("lexical", "quotes"):
+                self.assertEqual((expected, "quote_presegmented"), tp.quote_regions_decision(mode, text, analysis))
         self.assertEqual(["A", "B", "Es ist 6“ breit"], [mixed[a:b] for a, b in ds.spoken_spans(mixed, "paired_quotes")])
         self.assert_certified("„So then,” Ma said. „Then now,” Jo said.\n\n„Yes, “Home”!” he said.",
                               rows("So then,", "Ma said.", "Then now,", "Jo said.", "Yes, Home!", "he said."))

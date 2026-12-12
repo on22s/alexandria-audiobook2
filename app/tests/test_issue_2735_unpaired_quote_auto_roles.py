@@ -398,9 +398,17 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
             for blank in ("\n\n", "\n \n", "\n\t\n", "\r\n\r\n"):
                 variant = text.replace("\n\n", blank)
                 with self.subTest(text=variant):
-                    regions, resolution, _ = decide(variant, analyze(variant))
-                    self.assertEqual("quote_presegmented", resolution)
-                    self.assertEqual(rows, [{"type": r["type"], "text": r["text"]} for r in regions])
+                    analysis = analyze(variant)
+                    self.assertEqual(rows, [{"type": r["type"], "text": r["text"]} for r in analysis["regions"]])
+                    if text == polish:
+                        # The nickname is a hint across every blank line (#3076).
+                        self.assertEqual((None, None, "auto_quote_role_undecided"), decide(variant, analysis))
+                        narrated = [narrator("They called him „the Scout” then."), *rows[3:]]
+                        for reply in (rows, narrated):
+                            self.assertTrue(pq.validate_segment_quality(
+                                variant, reply, quote_analysis=analysis, auto_quote_roles=POLICY)["passed"])
+                    else:
+                        self.assertEqual((analysis["regions"], "quote_presegmented"), decide(variant, analysis)[:2])
 
     def test_the_reading_confirmations_read_only_the_prior_paragraph(self):
         """#2773: a rival in an earlier paragraph never blocks a reader's voice.
