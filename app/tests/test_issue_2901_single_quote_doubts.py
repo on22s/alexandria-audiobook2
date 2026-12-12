@@ -124,6 +124,19 @@ class AnalysisTests(unittest.TestCase):
             with self.subTest(source=label):
                 self.assertNotIn("unresolved_single_boundary", analyze_outer_quote_regions(source))
 
+    def test_only_a_nearby_tagged_reply_resolves_a_possessive_copy(self):
+        first = "'Go to the Smiths' house.'"
+        reply = " she said. 'Now.'"
+        for source, expected in (
+                (first + reply, ["Go to the Smiths' house.", "Now."]),
+                (first + " she said.\n\n'Now.'", ["Now."]),
+                (first.replace("Smiths", "Smith") + reply, ["Now."]),
+                ("She read " + first + reply, ["Now."]),
+                (first + " the heading. 'Now.'", ["Now."])):
+            with self.subTest(source=source):
+                spans = pass_quality.get_unambiguous_single_quoted_speech_spans(source)
+                self.assertEqual(expected, [source[a:b] for _, a, b, _ in spans])
+
     def test_a_possessive_closer_may_stand_before_punctuation(self):
         for text, index, expected in (
                 ("the jurors’, and", 10, True),
@@ -303,6 +316,24 @@ class RecoveryRouteTests(unittest.TestCase):
                                {"chunk": checkpoint["failed"]["chunk"], "entries": NO_LEAD_IN_READINGS["exhibit"]})
         self._assert_kept(harness, path, checkpoint, response,
                           expected=[("quote_region_misclassified", "displayed_object")])
+
+    def test_a_comma_in_the_first_reply_survives_paste_and_skip(self):
+        source = NO_LEAD_IN.replace("Yes", "Yes,")
+        rows = [{"type": "SPOKEN", "text": "Yes,"}, *NO_LEAD_IN_READINGS["truthful"][1:]]
+        for action in ("inject", "skip"):
+            with self.subTest(action=action):
+                harness, path, checkpoint = self._failed(source)
+                body = {"chunk": checkpoint["failed"]["chunk"]}
+                if action == "inject":
+                    body["entries"] = rows
+                response = harness.api("post", f"/api/generate_script/{action}", body)
+                self.assertEqual(200, response.status_code, response.text)
+                saved = json.loads(path.read_text())["segmented"]
+                self.assertEqual(rows, [{"type": row["type"], "text": row["text"]} for row in saved])
+        bad = source.replace("‘Run!’ Mara shouted.", "Mara yelled ‘Run!’ and left.")
+        harness, path, checkpoint = self._failed(bad)
+        response = harness.api("post", "/api/generate_script/skip", {"chunk": 1})
+        self._assert_kept(harness, path, checkpoint, response)
 
     def test_skip_keeps_the_checkpoint_for_rejected_displays_with_a_later_tag(self):
         for report in REJECTED_REPORTS:
