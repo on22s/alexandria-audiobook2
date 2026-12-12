@@ -240,8 +240,12 @@ def get_completed_library_fidelity(path, models, zips, work, lines, seed, limit_
 
 def get_experiment_ecapa_python():
     """An explicit experiment override takes precedence over automatic selection."""
+    override = os.environ.get("ALEXANDRIA_SIBLING_PYTHON")
+    if override:
+        return override
+    import core
     from voice_reference import get_speaker_model_python
-    return os.environ.get("ALEXANDRIA_SIBLING_PYTHON") or get_speaker_model_python()
+    return get_speaker_model_python(core._load_voicelab_config())
 
 
 def ecapa_pairs(pairs, python_bin, timeout=3600):

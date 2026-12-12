@@ -19,7 +19,7 @@
    "pool": 7350
   },
   {
-   "dataset": "narrator_michael_kramer_the_hero_of_ages_char1_vol01.zip",
+   "dataset": "narrator_michael_kramer_the_local_book_d_char1_vol01.zip",
    "book": "local_book_d",
    "pool": 7050
   },
@@ -84,7 +84,7 @@
    "pool": 4350
   },
   {
-   "dataset": "narrator_cherami_leigh_cyberpunk_2077_char1_vol01.zip",
+   "dataset": "narrator_cherami_leigh_local_book_c_char1_vol01.zip",
    "book": "local_book_c",
    "pool": 4200
   },
@@ -194,7 +194,7 @@
    "pool": 2100
   },
   {
-   "dataset": "narrator_cliff_kurt_mushoku_tensei_char1_vol01.zip",
+   "dataset": "narrator_cliff_kurt_local_book_b_char1_vol01.zip",
    "book": "local_book_b",
    "pool": 1950
   },
@@ -209,7 +209,7 @@
    "pool": 1800
   },
   {
-   "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char2_vol01.zip",
+   "dataset": "narrator_j_michael_tatum_local_book_a_vol._10_char2_vol01.zip",
    "book": "local_book_a",
    "pool": 1650
   },
@@ -224,7 +224,7 @@
    "pool": 1500
   },
   {
-   "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char1_vol01.zip",
+   "dataset": "narrator_j_michael_tatum_local_book_a_vol._10_char1_vol01.zip",
    "book": "local_book_a",
    "pool": 1350
   },

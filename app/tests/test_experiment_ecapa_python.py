@@ -49,6 +49,16 @@ class ExperimentInterpreterTests(unittest.TestCase):
             self.assertEqual(sys.executable, self.run_fidelity())
             self.assertEqual(sys.executable, self.run_drift())
 
+    def test_configured_interpreter_when_speechbrain_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            configured = Path(tmp) / "configured python"
+            configured.touch()
+            with patch("importlib.util.find_spec", return_value=None), \
+                    patch.object(instrument.core, "_load_voicelab_config",
+                                 return_value={"rocm_python": str(configured)}):
+                self.assertEqual(str(configured), self.run_fidelity())
+                self.assertEqual(str(configured), self.run_drift())
+
     def test_explicit_choices_override_resolver(self):
         with tempfile.TemporaryDirectory() as tmp:
             override = Path(tmp) / "explicit interpreter"

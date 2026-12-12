@@ -16,7 +16,7 @@ husky_alto_40s_f	narrator_amy_landon_a_memory_called_empire:_teixcalaan_book_1_[
 husky_baritone_20s_m_anime	narrator_cristina_vee_nekomonogatari_char2_vol01.zip	Cristina Vee Nekomonogatari-converted	0.6821
 husky_baritone_20s_m_supernatural	narrator_keith_silverstein_kizumonogatari_char1_vol01.zip	Keith Silverstein KIZUMONOGATARI-converted	0.1596
 husky_baritone_35s_m	narrator_peter_kenny_sword_of_destiny_char1_vol01.zip	Peter Kenny Sword of Destiny-converted	0.6136
-husky_baritone_40s_m_1	narrator_j_michael_tatum_spice_and_wolf_vol._10_char2_vol01.zip	local_book_a	0.5125
+husky_baritone_40s_m_1	narrator_j_michael_tatum_local_book_a_vol._10_char2_vol01.zip	local_book_a	0.5125
 husky_baritone_40s_m_2	narrator_scott_brick_foundation's_edge_[b005wl4r7e]_char2_vol01.zip	Scott Brick Foundation's Edge [B005WL4R7E]	0.5488
 husky_baritone_40s_m_military	narrator_suzie_yeung_stephen_fu_86__char2_vol01.zip	Suzie Yeung Stephen Fu 86--converted	0.6175
 husky_baritone_40s_m_scifi	narrator_jon_lindstrom_nightfall_and_other_stories_[059341635x]_char1_vol01.zip	Jon Lindstrom Nightfall and Other Stories [059341635X]	0.5731
@@ -27,7 +27,7 @@ husky_tenor_30s_m	narrator_various_waking_gods_[b01ngublbw]_char1_vol01.zip	Vari
 husky_tenor_30s_m_fantasy	narrator_steven_pacey_the_blade_itself_char1_vol01.zip	Steven Pacey The Blade Itself-converted	0.6859
 husky_tenor_30s_m_literary	narrator_cindy_kay_water_moon:_a_novel_[b0d26l1r1d]_char1_vol01.zip	Cindy Kay Water Moon: A Novel [B0D26L1R1D]	0.6875
 silky_alto_40s_f	narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char3_vol01.zip	Suzie Yeung Even If These Tears Disappear Tonight-converted	0.6527
-silky_alto_40s_f_cyberpunk	narrator_cherami_leigh_cyberpunk_2077_char1_vol01.zip	local_book_c	0.6427
+silky_alto_40s_f_cyberpunk	narrator_cherami_leigh_local_book_c_char1_vol01.zip	local_book_c	0.6427
 silky_alto_40s_f_literary_1	narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char2_vol01.zip	Suzie Yeung Even If These Tears Disappear Tonight-converted	0.6502
 silky_alto_40s_f_literary_2	narrator_traci_kato_kiriyama_the_phone_booth_at_the_edge_of_the_world:_a_novel_[059345894x]_char1_vol01.zip	Traci Kato-Kiriyama The Phone Booth at the Edge of the World: A Novel [059345894X]	0.7309
 silky_baritone_30s_m	narrator_nick_podehl_super_sales_on_super_heroes_book_2:_super_sales_on_super_heroes_book_2_[b07cj4c449]_char1_vol01.zip	Nick Podehl Super Sales on Super Heroes, Book 2: Super Sales on Super Heroes, Book 2 [B07CJ4C449]	0.5008
@@ -48,21 +48,21 @@ warm_baritone_20s_m_postapoc	narrator_jay_snyder_ex_heroes_char2_vol01.zip	Jay S
 warm_baritone_30s_m_1	narrator_brian_nishii_alita:_battle_angel:_the_official_movie_novelization_[b07hhjpkmj]_char1_vol01.zip	Brian Nishii Alita: Battle Angel: The Official Movie Novelization [B07HHJPKMJ]	0.5301
 warm_baritone_30s_m_2	narrator_christian_j._gilliland_hazel_cohen_elemental_summoner_1_[b09bxyjxyt]_char1_vol01.zip	Christian J. Gilliland, Hazel Cohen Elemental Summoner 1 [B09BXYJXYT]	0.5442
 warm_baritone_30s_m_3	narrator_jay_snyder_ex_heroes_char3_vol01.zip	Jay Snyder Ex-Heroes-converted	0.3359
-warm_baritone_30s_m_fantasy_1	narrator_cliff_kurt_mushoku_tensei_char1_vol01.zip	local_book_b	0.6213
+warm_baritone_30s_m_fantasy_1	narrator_cliff_kurt_local_book_b_char1_vol01.zip	local_book_b	0.6213
 warm_baritone_30s_m_fantasy_2	narrator_robert_west_damsels_of_jormia_char1_vol01.zip	Robert West Damsels of Jormia-converted	0.6285
 warm_baritone_30s_m_scifi	narrator_jay_snyder_ex_heroes_char1_vol01.zip	Jay Snyder Ex-Heroes-converted	0.6582
 warm_baritone_40s_m_1	narrator_dracula_[audible_edition]_[b0078pa1oa]_char8_vol01.zip	Dracula [Audible Edition] [B0078PA1OA]	0.3378
 warm_baritone_40s_m_2	narrator_gareth_armstrong_the_devastation_of_baal:_space_marine_conquests:_warhammer_40000_book_1_[b07ctt3bgq]_char1_vol01.zip	Gareth Armstrong The Devastation of Baal: Space Marine Conquests: Warhammer 40,000, Book 1 [B07CTT3BGQ]	0.7294
-warm_baritone_40s_m_3	narrator_j_michael_tatum_spice_and_wolf_vol._10_char1_vol01.zip	local_book_a	0.4901
+warm_baritone_40s_m_3	narrator_j_michael_tatum_local_book_a_vol._10_char1_vol01.zip	local_book_a	0.4901
 warm_baritone_40s_m_4	narrator_paul_boehmer_vampire_hunter_d_char1_vol01.zip	Paul Boehmer Vampire Hunter D-converted	0.5811
 warm_baritone_40s_m_5	narrator_rc_bray_lost_gods_char1_vol01.zip	RC Bray Lost Gods-converted	0.6095
-warm_baritone_40s_m_fantasy	narrator_j_michael_tatum_spice_and_wolf_vol._10_char3_vol01.zip	local_book_a	0.6659
+warm_baritone_40s_m_fantasy	narrator_j_michael_tatum_local_book_a_vol._10_char3_vol01.zip	local_book_a	0.6659
 warm_baritone_40s_m_gothic	narrator_dracula_[audible_edition]_[b0078pa1oa]_char2_vol01.zip	Dracula [Audible Edition] [B0078PA1OA]	
 warm_baritone_40s_m_military	narrator_simon_vance_the_blinding_knife_[b0096gj7g2]_char1_vol01.zip	Simon Vance The Blinding Knife [B0096GJ7G2]	0.6386
 warm_baritone_40s_m_scifi	narrator_c.j._mission_monster_core_2_[1774241641]_char1_vol01.zip	C.J. Mission Monster Core 2 [1774241641]	0.6929
 warm_baritone_50s_m	narrator_jot_davies_the_vagrant_[b00vus19w4]_char1_vol01.zip	Jot Davies The Vagrant [B00VUS19W4]	0.7312
 warm_baritone_50s_m_gothic	narrator_dracula_[audible_edition]_[b0078pa1oa]_char5_vol01.zip	Dracula [Audible Edition] [B0078PA1OA]	0.4325
-warm_bass_50s_m_fantasy	narrator_michael_kramer_the_hero_of_ages_char1_vol01.zip	local_book_d	0.6915
+warm_bass_50s_m_fantasy	narrator_michael_kramer_the_local_book_d_char1_vol01.zip	local_book_d	0.6915
 warm_mezzo_20s_f_anime	narrator_cristina_vee_nekomonogatari_char1_vol01.zip	Cristina Vee Nekomonogatari-converted	0.6625
 warm_mezzo_30s_f	narrator_kate_reading_a_natural_history_of_dragons_char1_vol01.zip	Kate Reading A Natural History of Dragons-converted	0.6771
 warm_mezzo_30s_f_fantasy_1	narrator_emily_woo_zeller_red_winter:_the_complete_trilogy_[b0d1z63lzd]_char1_vol01.zip	Emily Woo Zeller Red Winter: The Complete Trilogy [B0D1Z63LZD]	0.6452

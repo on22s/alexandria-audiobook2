@@ -554,7 +554,8 @@
     , "tests.test_archive_member_types.ArchiveMemberTypeTests.test_validator_rejects_every_special_member_type"
   ]
   , "test_archived_corpus_failures": [
-    "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_failed_workers_still_attempt_later_pairs_and_cannot_print_success"
+    "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_dated_chains_resolve_all_books_before_dispatch"
+    , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_failed_workers_still_attempt_later_pairs_and_cannot_print_success"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_interrupt_preserves_130_and_does_not_dispatch_more_pairs"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_missing_mapping_refuses_before_worker"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_success_requires_all_three_workers"
@@ -7570,7 +7571,8 @@
     , "tests.test_experiment_conventions.ProvenanceArityTests.test_the_check_catches_a_planted_call"
   ]
   , "test_experiment_ecapa_python": [
-    "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_explicit_choices_override_resolver"
+    "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_configured_interpreter_when_speechbrain_is_missing"
+    , "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_explicit_choices_override_resolver"
     , "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_instrument_names_the_missing_prerequisite"
     , "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_missing_resolver_reports_unavailable"
     , "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_running_interpreter_when_speechbrain_is_available"
@@ -10836,6 +10838,7 @@
   ]
   , "test_local_book_names": [
     "tests.test_local_book_names.LocalBookNameTests.test_local_names_stay_out_of_tracked_files"
+    , "tests.test_local_book_names.LocalBookNameTests.test_normalized_titles_stems_and_upload_paths"
     , "tests.test_local_book_names.LocalBookNameTests.test_tracked_names_include_paths_and_json_but_exclude_local_data"
   ]
   , "test_local_gpu_job": [
@@ -19743,6 +19746,7 @@
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_missing_inputs_report_each_line_and_field_before_dispatch"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_missing_list_explains_format_before_requiring_directories"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_only_the_local_list_is_ignored"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_preflight_collects_format_stem_duplicate_and_input_errors"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_refused_start_preserves_both_receipts"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_skip_blank_lines_and_comments_but_require_a_pair"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_strip_initial_bom_and_trim_both_fields"

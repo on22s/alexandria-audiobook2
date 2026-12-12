@@ -100,7 +100,28 @@ class SubsetRunReceiptTests(unittest.TestCase):
                     self.assertTrue(flag.exists(), flag.name)
                     self.assertEqual(flag.name.encode(), flag.read_bytes())
 
+    def test_preflight_collects_format_stem_duplicate_and_input_errors(self):
+        receipt = self.output / "DONE.flag"
+        receipt.write_text("prior")
+        self.pairs.write_text("One.wav|One.txt\nwrong separator\n.wav|Missing.txt\n"
+                              "other/One.wav|Absent.txt\nLater.wav|One.txt\n")
+        result = self.run_script("run_subset.sh")
+        self.assertEqual(1, result.returncode)
+        for detail in ("line 2. Expected wav|source", "line 3 audio. Empty output stem",
+                       "line 3 source", "Duplicate output on lines 1 and 4", "line 4 audio",
+                       "line 4 source", "line 5 audio"):
+            self.assertIn(detail, result.stderr)
+        for private in ("wrong separator", "Missing", "Absent", "One.wav", str(self.root)):
+            self.assertNotIn(private, result.stdout + result.stderr)
+        self.assertFalse(self.calls.exists())
+        self.assertEqual("prior", receipt.read_text())
+
     def test_duplicate_outputs_report_only_line_numbers_before_dispatch(self):
+        for name in ("audio/a/Clip.wav", "audio/b/Clip.wav", "audio/Clip.flac",
+                     "sources/a/Clip.txt", "sources/b/Clip.txt", "sources/Other.txt"):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
         first = "a/Clip.wav|a/Clip.txt\n"
         for content, lines in ((first * 2, "1 and 2"),
                                (first + "b/Clip.wav|b/Clip.txt\n", "1 and 2"),

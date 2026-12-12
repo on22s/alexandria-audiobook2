@@ -18,6 +18,8 @@ LIST="$R/ab_test_runtime/tight_selection_books.json"
 MAIN="$(git -C "$R" worktree list --porcelain 2>/dev/null | head -1 | awk '{print $2}')"
 PY="$R/app/env/bin/python"; [ -x "$PY" ] || PY="$MAIN/app/env/bin/python"
 [ -x "$PY" ] || { echo "no interpreter" >&2; exit 1; }
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" "$LIST" "$PY") || exit 1
 EMB="$R/dedup_analysis/embeddings_cache.pkl"
 [ -s "$EMB" ] || EMB="$MAIN/dedup_analysis/embeddings_cache.pkl"
 [ -s "$EMB" ] || { echo "no embedding cache" >&2; exit 1; }
@@ -54,17 +56,13 @@ train_and_gate() {
     return 0
 }
 
-mapfile -t ENTRIES < <("$PY" -c "
-import json,sys
-d=json.load(open('$LIST'))
-for b in d['books']:
-    print(b['dataset']+'\t'+b['book'])")
+mapfile -t ENTRIES <<< "$rows"
 echo "datasets: ${#ENTRIES[@]}"
 
 for seed in 20260905 20260906; do
     for entry in "${ENTRIES[@]}"; do
-        zip="${entry%%$'\t'*}"; book="${entry##*$'\t'}"
-        tag="$(printf '%s' "${zip%.zip}" | tr -c 'A-Za-z0-9' '_' | cut -c1-60)_s${seed}"
+        IFS=$'\t' read -r dataset zip book <<< "$entry"
+        tag="$(printf '%s' "${dataset%.zip}" | tr -c 'A-Za-z0-9' '_' | cut -c1-60)_s${seed}"
         if [ ! -f "$WORK/$tag/arms.json" ]; then
             "$PY" -u app/experiments/build_tight_dataset.py \
                 --trained-zip "$ZIPS/_deduped/$zip" --source-dir "$ZIPS/$book" \

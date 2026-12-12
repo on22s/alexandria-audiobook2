@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import get_isolated_git_environment, requires_linux_queue_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path(os.environ.get('ARCHIVED_CORPUS_SOURCE', ROOT / 'run_chains/archive/run_random_corpus.sh'))
@@ -76,3 +76,49 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
         self.assertEqual(130, result.returncode)
         self.assertEqual(1, len(dispatches))
         self.assertNotIn('Random corpus test complete', result.stdout)
+
+    def test_dated_chains_resolve_all_books_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime = root / "ab_test_runtime"
+            runtime.mkdir()
+            shutil.copytree(ROOT / "run_chains/lib", root / "run_chains/lib")
+            interpreter = root / "app/env/bin/python"
+            interpreter.parent.mkdir(parents=True)
+            interpreter.symlink_to(sys.executable)
+            rows = [{"dataset": "sample_local_book_a.zip", "book": "local_book_a"},
+                    {"dataset": "other_local_book_b.zip", "book": "local_book_b"},
+                    {"dataset": "plain.zip", "book": "plain"}]
+            selection = runtime / "tight_selection_books.json"
+            selection.write_text(json.dumps({"books": rows}))
+            regate = runtime / "regate_all75_list.tsv"
+            regate.write_text("".join(f"tag{i}\t{r['dataset']}\t{r['book']}\t0.2\n" for i, r in enumerate(rows)))
+            mapping = root / ".local_books.tsv"
+            for name in ("half_arm_20260905", "middle_arm_20260905", "tight_selection_finish_seed1_20260905",
+                         "tight_selection_wide_20260905", "tight_selection_wide_20260905b",
+                         "regate_all75_guarded_20260906"):
+                chain = runtime / (name + ".sh")
+                shutil.copyfile(ROOT / "ab_test_runtime" / chain.name, chain)
+                for missing in ("local_book_a", "local_book_b", None):
+                    with self.subTest(chain=name, missing=missing):
+                        mapping.unlink(missing_ok=True)
+                        if missing != "local_book_a":
+                            mapping.write_text("local_book_a\tSample Orbit\n" +
+                                               ("" if missing else "local_book_b\tBlue Moon\n"))
+                        result = subprocess.run(["bash", str(chain)], cwd=root, capture_output=True,
+                                                text=True, timeout=10, env=get_isolated_git_environment())
+                        self.assertEqual(1, result.returncode)
+                        if missing:
+                            self.assertIn(".local_books.tsv", result.stderr)
+                            self.assertIn(missing, result.stderr)
+                        else:
+                            self.assertIn("no embedding cache", result.stderr)
+                        self.assertNotIn("Sample Orbit", result.stderr + result.stdout)
+            for source in (selection, regate):
+                result = subprocess.run(["bash", "-c", 'source run_chains/lib/local_books.sh && '
+                                         'get_local_dataset_rows "$PWD" "$1" "$2"', "test", str(source), sys.executable],
+                                        cwd=root, capture_output=True, text=True, timeout=10, check=True)
+                first = "tag0" if source == regate else "sample_local_book_a.zip"
+                self.assertEqual([first, "sample_sample_orbit.zip", "Sample Orbit"],
+                                 result.stdout.splitlines()[0].split("\t")[:3])
+                self.assertEqual(["plain.zip", "plain"], result.stdout.splitlines()[2].split("\t")[1:3])

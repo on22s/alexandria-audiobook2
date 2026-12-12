@@ -38,27 +38,37 @@ for index in "${!pairs[@]}"; do
     IFS=$' \t' read -r audio <<< "${pair%%|*}"
     IFS=$' \t' read -r source <<< "${pair#*|}"
     if [[ $pair != *'|'* || $source = *'|'* || ! $audio =~ [^[:space:]] || ! $source =~ [^[:space:]] ]]; then
-        echo "Invalid run_subset.local.list line $line. Expected wav|source. '|' cannot appear in a path." >&2
-        exit 1
+        invalid_inputs+=("Invalid run_subset.local.list line $line. Expected wav|source. '|' cannot appear in a path.")
+        continue
     fi
-    [[ $audio = /* ]] || audio="${AUDIO_DIR:?Set AUDIO_DIR to the audiobook directory}/$audio"
-    [[ $source = /* ]] || source="${SOURCE_DIR:?Set SOURCE_DIR to the source-book directory}/$source"
-    stem=$(basename -- "$audio" | sed 's/\.[^.]*$//')
-    if [[ -z $stem ]]; then
-        echo "Invalid run_subset.local.list line $line audio. Empty output stem." >&2
-        exit 1
-    fi
-    name="$OUT_DIR/dataset_${stem}.zip"
-    if [[ -n ${output_lines[$name]:-} ]]; then
-        echo "Duplicate output on lines ${output_lines[$name]} and $line." >&2
-        exit 1
-    fi
-    output_lines[$name]=$line
     for field in audio source; do
+        if [[ ${!field} != /* ]]; then
+            if [[ $field == audio ]]; then
+                directory=${AUDIO_DIR:-}
+            else
+                directory=${SOURCE_DIR:-}
+            fi
+            if [[ -z $directory ]]; then
+                invalid_inputs+=("Invalid run_subset.local.list line $line $field. Set ${field^^}_DIR.")
+                continue
+            fi
+            printf -v "$field" '%s/%s' "$directory" "${!field}"
+        fi
         if [[ ! -f ${!field} || ! -r ${!field} ]]; then
             invalid_inputs+=("Invalid run_subset.local.list line $line $field. Expected a readable file.")
         fi
     done
+    stem=$(basename -- "$audio" | sed 's/\.[^.]*$//')
+    if [[ -z $stem ]]; then
+        invalid_inputs+=("Invalid run_subset.local.list line $line audio. Empty output stem.")
+        continue
+    fi
+    name="$OUT_DIR/dataset_${stem}.zip"
+    if [[ -n ${output_lines[$name]:-} ]]; then
+        invalid_inputs+=("Duplicate output on lines ${output_lines[$name]} and $line.")
+        continue
+    fi
+    output_lines[$name]=$line
     audios+=("$audio")
     sources+=("$source")
     stems+=("$stem")

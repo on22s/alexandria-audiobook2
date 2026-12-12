@@ -25,3 +25,29 @@ get_local_pair() {
     fi
     printf '%s/%s|%s/%s\n' "$AUDIO_DIR" "${pair%%|*}" "$SOURCE_DIR" "${pair#*|}"
 }
+
+# Preserve the tracked tag for artifact lookup. Restore only the two input
+# paths, and resolve the whole list before a dated chain starts any work.
+get_local_dataset_rows() {
+    local root=$1 list=$2 python=$3 rows name zip book score title slug
+    if [[ $list == *.json ]]; then
+        rows=$("$python" -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    for row in json.load(source)["books"]:
+        print(row["dataset"], row["dataset"], row["book"], sep="\t")
+' "$list") || return 1
+    else
+        rows=$(cat "$list") || return 1
+    fi
+    while IFS=$'\t' read -r name zip book score; do
+        [[ -n $name ]] || continue
+        if [[ $book == local_book_* ]]; then
+            title=$(get_local_book "$root" "$book") || return 1
+            slug=${title,,}
+            zip=${zip/"$book"/${slug// /_}}
+            book=$title
+        fi
+        printf '%s\t%s\t%s\t%s\n' "$name" "$zip" "$book" "$score"
+    done <<< "$rows"
+}
