@@ -329,16 +329,16 @@ class DiagnosticLogs(unittest.TestCase):
                 ("lock on Zq7_80's/a.mp3", "lock on a.mp3"),
                 ("lock on 'Zq7 R's/a.mp3'", "lock on 'a.mp3'"),
                 ("Connection to 'Zq7 O'Brien Private Folder/a.epub' failed", "Connection to 'a.epub' failed"),
-                ("remote_host=/home/alice/My Zq7 Books/a.epub failed", "a.epub failed"),
+                ("remote_host=/srv/alice/My Zq7 Books/a.epub failed", "a.epub failed"),
                 ("lock on 'Zq7 Rock 80's/01 Intro.mp3'", "lock on '01 Intro.mp3'"),
-                ("lock on '/home/alice/Zq7 80's/a.mp3'", "lock on 'a.mp3'"),
+                ("lock on '/srv/alice/Zq7 80's/a.mp3'", "lock on 'a.mp3'"),
                 ('cannot open "Zq7 Rock 80\'s/a.mp3"', 'cannot open "a.mp3"'),
                 ("log_'Zq7 Books/a.mp3'", "log_'a.mp3'"),
-                ("/home/alice/Zq7'x/a.epub'", "a.epub'"),
-                ("/home/alice/Zq7-'x/a.epub'", "a.epub'"),
-                ("'x/Zq7dir'/home/alice/b.epub", "'b.epub"),
-                ("'x/a' and 'b/c' /home/alice/d.txt", "'d.txt"),
-                ('/home/alice/Zq7/a.epub:12: warning', '<redacted>: warning'),
+                ("/srv/alice/Zq7'x/a.epub'", "a.epub'"),
+                ("/srv/alice/Zq7-'x/a.epub'", "a.epub'"),
+                ("'x/Zq7dir'/srv/alice/b.epub", "'b.epub"),
+                ("'x/a' and 'b/c' /srv/alice/d.txt", "'d.txt"),
+                ('/srv/alice/Zq7/a.epub:12: warning', '<redacted>: warning'),
                 ("lock on 'Zq7Private O'Brien Disc 1/01 Intro.mp3'", "lock on '01 Intro.mp3'"),
                 (r"lock on 'Zq7Private O'Brien Disc 1\01 Intro.mp3'", "lock on '01 Intro.mp3'"),
                 ("run app/adapter_checkpoint_transaction.py --recover-output '/srv/O'\"'\"'Zq7/lora_models/voice'",
@@ -350,7 +350,7 @@ class DiagnosticLogs(unittest.TestCase):
 
     def test_loader_handles_quotes_fractions_and_tabs(self):
         self.assertEqual('expected 3/4 entries in 4, got 2/4', get_path_free_text(
-            'expected 3/4 entries in /home/alice/Zq7 1/4, got 2/4'))
+            'expected 3/4 entries in /srv/alice/Zq7 1/4, got 2/4'))
         # The final component can be a file name. We deliberately keep it
         # when the line has the complete expected/got count format.
         self.assertEqual('expected 3/4 entries in Zq7Private, got 1/2', get_path_free_text(
