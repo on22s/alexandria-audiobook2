@@ -90,9 +90,10 @@ def _get_common_directory_inputs(repo):
     HEAD (its link text too, since git accepts a symlinked HEAD only inside
     refs/), commondir and config.worktree, the common directory's config, whether
     its objects and refs pass access(X_OK) as git requires, and the owners git
-    checks. Returns None when git's answer could depend on anything else: no
-    .git entry here (git searches upward), an owner other than this user (git
-    consults safe.directory), or Windows, where os.stat shows no owner.
+    checks. Returns None for a missing .git entry (git searches upward), an
+    owner other than this user (git consults safe.directory), or Windows,
+    where os.stat shows no owner. Config errors outside the repository's own
+    config, including malformed global or included files, are not cache inputs.
     """
     if sys.platform == 'win32':
         return None

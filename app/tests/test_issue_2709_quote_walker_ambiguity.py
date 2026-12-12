@@ -372,6 +372,8 @@ SETTLED = {
     # would close the title instead if the `”` had closed the speech.
     "term after a „…” title and a nested quote in one speech": (
         "“He read „Wojna”, then “so” and ‘courtin’ an’ «so» singin’ all night,” Ma said."),
+    "term inside a Polish speech that quotes an English title": (
+        "„He read “Wojna”, then ‘courtin’ an’ «so» singin’ all night,” Ma said."),
 }
 
 # Correct chunks main certifies that still abstain, by design. A term in
@@ -533,6 +535,55 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
                 self.assertFalse(analysis["uncertain_single_quoted_speech"])
                 self.assertEqual("quote_presegmented", decisions["quotes"][1])
                 self.assertFalse(is_marks_split_unvouched(analysis))
+
+    def test_an_english_title_keeps_the_low_high_speech_open(self):
+        # Both the elision walk and Auto must keep the term inside the speech (#2775).
+        original = SETTLED["term inside a Polish speech that quotes an English title"]
+        speech = "He read Wojna, then ‘courtin’ an’ so singin’ all night,"
+        for source, spoken, tag in (
+                (original, speech, "Ma said."),
+                (original.replace(",” Ma", ",“ Ma"), speech, "Ma said."),
+                (original.replace("«so»", "“so”"), speech, "Ma said."),
+                (original.replace(",” Ma", "” – Ma"), speech[:-1], "– Ma said.")):
+            with self.subTest(source=source):
+                analysis, decisions = _decide(source)
+                close = source.index(tag) - 2
+                memo = {}
+                pq._get_pairs_open_at(source, source.index("‘"), memo)
+                self.assertEqual(close, memo["pair_closes"].get(0))
+                self.assertEqual(source.index("”"), memo["pair_closes"].get(source.index("“")))
+                self.assertEqual([(0, close)], pq._paired_quote_intervals(source, 0, len(source)))
+                self.assertFalse(analysis["uncertain_single_quoted_speech"])
+                expected = [{"type": "SPOKEN", "text": spoken}, {"type": "NARRATOR", "text": tag}]
+                self.assertEqual(expected, analysis["regions"])
+                for mode, decision in decisions.items():
+                    self.assertEqual((expected, "quote_presegmented"), decision, mode)
+
+        # With either closer missing, Skip would save the tag as speech.
+        for source in (original.replace("Wojna”", "Wojna"), original.replace(",” Ma", ", Ma")):
+            with self.subTest(missing_closer=source):
+                analysis, decisions = _decide(source)
+                self.assertTrue(analysis["uncertain_single_quoted_speech"])
+                self.assertTrue(is_marks_split_unvouched(analysis))
+                self.assertEqual((None, None), decisions["auto"])
+                self.assertEqual("quote_forced", decisions["quotes"][1])
+
+    def test_an_english_title_at_either_end_of_a_low_high_speech(self):
+        # Score 1 L1: a title that opens the speech must not close the `„`.
+        for source, spoken in (
+                ("„“Home” is what we read,” Jem called.", "Home is what we read,"),
+                ("„“Home” is what we read,“ Jem called.", "Home is what we read,"),
+                ("„We read the book “Home”,” Jem called.", "We read the book Home,"),
+                ("„We read the book “Home”,“ Jem called.", "We read the book Home,")):
+            with self.subTest(source=source):
+                analysis, decisions = _decide(source)
+                close = source.index(" Jem") - 1
+                self.assertEqual([(0, close)], pq._paired_quote_intervals(source, 0, len(source)))
+                expected = [{"type": "SPOKEN", "text": spoken},
+                            {"type": "NARRATOR", "text": "Jem called."}]
+                self.assertEqual(expected, analysis["regions"])
+                for mode, decision in decisions.items():
+                    self.assertEqual((expected, "quote_presegmented"), decision, mode)
 
     def test_a_term_inside_one_speech_keeps_mains_regions(self):
         # Review 4 L1 and L2: the certified split is main's, read by hand.
