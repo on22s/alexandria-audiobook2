@@ -162,6 +162,8 @@ class ResetBookArtifactTests(unittest.TestCase):
                          report['events'][-3:])
         removed = set(report['receipt']['removed'])
         self.assertIn('state.json', removed)
+        self.assertIn('character_aliases.json', removed)
+        self.assertIn('character_aliases.reasons.json', removed)
         self.assertIn('audiobook.m4b', removed)
         self.assertEqual([], report['receipt']['skipped'])
         self.assertEqual([], report['receipt']['failed'])

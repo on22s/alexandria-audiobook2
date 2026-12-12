@@ -13,6 +13,10 @@ here. Refuses a source over the limit rather than truncating it. Opt-in
 
     python -u cast_list.py book.txt --out cast.json [--no-strip-front-matter]
 """
+if __name__ == '__main__':
+    from review_startup import install_path_free_excepthook
+    install_path_free_excepthook()
+
 import argparse
 import hashlib
 import json
