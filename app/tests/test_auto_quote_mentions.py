@@ -1,0 +1,115 @@
+"""Auto defers uncertain mentions. Pass 1 preserves the model's choice and the source marks."""
+import io
+import json
+import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+
+import pass_quality as pq
+import three_pass_generate as tp
+from dialogue_spans import PAIRED
+
+
+def narrator(text):
+    return {"type": "NARRATOR", "text": text}
+
+
+def spoken(text):
+    return {"type": "SPOKEN", "text": text}
+
+
+class AutoQuoteMentionTests(unittest.TestCase):
+    def assert_saved(self, text, draft, expected):
+        calls = []
+
+        def create(**request):
+            calls.append(request)
+            message = SimpleNamespace(content=json.dumps(draft, ensure_ascii=False))
+            return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=None)
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        with redirect_stdout(io.StringIO()):
+            saved = tp.segment_chunk(client, "stub", text, tp.LLMGenParams(segmentation="auto"), max_retries=0)
+        self.assertEqual(expected, saved)
+        self.assertEqual(1, len(calls))
+
+    def assert_hint(self, text, expected):
+        analysis = pq.analyze_outer_quote_regions(text)
+        self.assertEqual((None, None, "auto_quote_role_undecided"),
+                         tp.quote_regions_decision("auto", text, analysis, with_reason=True))
+        for rows in (expected, analysis["regions"]):
+            report = pq.validate_segment_quality(text, rows, quote_analysis=analysis, auto_quote_roles=True)
+            self.assertTrue(report["passed"], report["findings"])
+            self.assertTrue(pq.is_completed_prefix_matching(rows, [text], 1, auto_quote_roles=True))
+            self.assert_saved(text, rows, rows)
+
+    def test_mentions_between_speeches_leave_the_speeches_bound(self):
+        for text, expected in (
+                ('«A,» he said. “B” is a word, «C,» Ma said.',
+                 [spoken("A,"), narrator("he said. “B” is a word,"), spoken("C,"), narrator("Ma said.")]),
+                ('Er las „Faust“ gestern. „Gut“, sagte sie.',
+                 [narrator('Er las „Faust“ gestern.'), spoken("Gut"), narrator(", sagte sie.")])):
+            with self.subTest(text):
+                self.assert_hint(text, expected)
+                self.assertFalse(pq.validate_segment_quality(text, [narrator(text)], auto_quote_roles=True)["passed"])
+
+    def test_mid_sentence_mentions_in_any_script_can_go_either_way(self):
+        for text in ('她看见“出口”的牌子。', '彼は「出口」と『青い空』を見た。', '그는 “푸른 하늘”을 읽었다.',
+                     'Он читал «Война и мир» вчера.', 'She studied “The road home” yesterday.'):
+            with self.subTest(text):
+                self.assert_hint(text, [narrator(text)])
+                self.assertFalse(pq.is_completed_prefix_matching(
+                    [narrator(text.replace(text[0], "X"))], [text], 1, auto_quote_roles=True))
+                old = pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES
+                prior = pq.analyze_outer_quote_regions(text, auto_quote_roles=old)
+                self.assertIsNotNone(tp.quote_regions_decision("auto", text, prior, auto_quote_roles=old)[0])
+                self.assertIsNotNone(tp.quote_regions_decision("quotes", text, pq.analyze_outer_quote_regions(text))[0])
+        for text in ('彼は「行こう。」と言った。', '他喊“快走！”然后跑了。', 'She called “Run!”', 'She said “Run” now.'):
+            with self.subTest(text):
+                self.assertIsNotNone(tp.quote_regions_decision("auto", text, pq.analyze_outer_quote_regions(text))[0])
+
+    def test_written_leads_can_introduce_punctuated_mentions(self):
+        for text in ('The words “Life is real” were written for him.', 'The words “Hold fast!” were carved in stone.',
+                     'She saw these words appended, "North wall."', 'A sermon called in the printed volume, “Light.”',
+                     'It was called “Daybreak.”', 'I saw the title--it was "Snow;" I left.',
+                     'I saw the title, it was “Snow.”',
+                     'I pondered the signification of "Rain," then saw the title--it was "Snow;" I left.'):
+            with self.subTest(text):
+                self.assert_saved(text, [narrator(text)], [narrator(text)])
+                self.assert_hint(text, [narrator(text)])
+
+    def test_a_hint_survives_repair_of_a_different_spoken_row(self):
+        for line in ('「行こう。」', '『行こう。』', '＂行こう。＂', '“行こう。”'):
+            with self.subTest(line):
+                lead = '彼は「出口」を見た。'
+                text = lead + line
+                self.assert_saved(text, [narrator(lead), spoken(line)], [narrator(lead), spoken("行こう。")])
+                self.assert_saved(text, [narrator(text)], [])
+
+    def test_pass_one_repairs_mixed_rows_with_shared_pairs(self):
+        lead = "太郎は言った。"
+        for left, right in PAIRED:
+            with self.subTest(left=left, right=right):
+                text = lead + left + "こんにちは。" + right
+                self.assert_saved(text, [narrator(text)], [narrator(lead), spoken("こんにちは。")])
+
+    def test_pass_one_strips_only_the_outer_pair(self):
+        lead = "太郎は言った。"
+        for left, right in PAIRED:
+            with self.subTest(left=left, right=right):
+                line = left + "こんにちは。" + right
+                self.assert_saved(lead + line, [narrator(lead), spoken(line)], [narrator(lead), spoken("こんにちは。")])
+
+    def test_nested_pair_is_content_in_adopted_single_speech(self):
+        for line in ('“Run.”', '"Run."', '「Run.」'):
+            with self.subTest(line):
+                text = f'‘{line}’ said Mara. ‘And “go” now.’'
+                rows = [spoken(line), narrator("said Mara."), spoken('And “go” now.')]
+                self.assert_saved(text, rows, rows)
+        # The two identical rows need opposite repairs in source order.
+        draft = [spoken('“Run.”'), narrator("said Mara."), spoken('“Run.”'), narrator("said Jo.")]
+        for text, outer in (('‘“Run.”’ said Mara. “Run.” said Jo.', 2), ('“Run.” said Mara. ‘“Run.”’ said Jo.', 0)):
+            with self.subTest(text):
+                expected = list(draft)
+                expected[outer] = spoken("Run.")
+                self.assert_saved(text, draft, expected)
