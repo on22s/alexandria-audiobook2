@@ -5952,7 +5952,9 @@
             if (!have.length) { return true; }
             const cast = _keepCastName();
             try {
-                try { await API.post('/api/voice_library/casts', { name: cast }); } catch (e) { if (e.status !== 409) { throw e; } }
+                // Only the unkeyed "Cast already exists" 409 means the cast is
+                // there. A keyed 409 (a busy library) must stop the run.
+                try { await API.post('/api/voice_library/casts', { name: cast }); } catch (e) { if (e.status !== 409 || e.messageKey) { throw e; } }
                 const res = await API.post('/api/voice_library/save', { cast, characters: have, cast_specific: [] });
                 showToast(t('voice.library.saved', 'Saved {count} current voices to the library as "{cast}".', {count: have.length, cast}), 'success');
                 if (typeof loadCastLibrary === 'function') { try { await loadCastLibrary(); } catch (e) { /* display only */ } }
