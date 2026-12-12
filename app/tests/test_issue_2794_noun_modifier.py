@@ -23,16 +23,17 @@ class NounModifierTests(unittest.TestCase):
         from spacy.vocab import Vocab
 
         vocab = Vocab(lex_attr_getters={LOWER: str.lower})
-        for tail, pos, expected in [
-                ("for", "ADP", True),     # "for racing" stops at the preposition
-                ("still", "ADV", False),  # "still racing" reaches the verb
-                ("was", "AUX", False)]:
-            with self.subTest(tail=tail):
+        for tail, pos, body, expected in [
+                ("for", "ADP", "NOUN", True),     # "for racing" stops at the preposition
+                ("still", "ADV", "NOUN", False),  # "still racing" reaches the verb
+                ("was", "AUX", "NOUN", False),
+                ("for", "ADP", "AUX", False)]:    # an auxiliary inside the quote
+            with self.subTest(tail=tail, body=body):
                 doc = Doc(vocab, words=["It", "was", "the", "old", "“", "Red", "”", "mode", tail, "racing"],
                           spaces=[True, True, True, True, False, False, True, True, True, False],
                           heads=[1, 1, 7, 7, 5, 7, 5, 1, 7, 8],
                           deps=["nsubj", "ROOT", "det", "amod", "punct", "nmod", "punct", "attr", "dep", "dep"],
-                          pos=["PRON", "AUX", "DET", "ADJ", "PUNCT", "NOUN", "PUNCT", "NOUN", pos, "VERB"],
+                          pos=["PRON", "AUX", "DET", "ADJ", "PUNCT", body, "PUNCT", "NOUN", pos, "VERB"],
                           tags=["PRP", "VBD", "DT", "JJ", "``", "NN", "''", "NN", "", "VBG"])
                 with patch.object(parser, "_ensure_parser", return_value=lambda text: doc), \
                      patch.object(parser, "_is_english_noun", return_value=True), \

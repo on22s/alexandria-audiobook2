@@ -43,13 +43,21 @@ while True:time.sleep(.1)
     return env
 
 
+def restore_default_signals():
+    """Undo HUP, TERM and INT dispositions inherited from nohup or a shell.
+
+    Bash cannot trap a signal ignored on entry, for example HUP under nohup.
+    This runs in the child before exec, so no external `env` option is needed.
+    """
+    for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, signal.SIG_DFL)
+
+
 def start_cpu_owner(root, env):
-    # Bash cannot trap a signal ignored on entry, for example HUP under nohup.
     owner='exec 9>"$GPU_LOCK"; flock -x 9; export ALEXANDRIA_GPU_LOCK_PID=$$; "$@" 9>&-; rc=$?; exit "$rc"'
     return subprocess.Popen(
-        ['env', '--default-signal=HUP,TERM,INT', 'bash', '-c', owner,
-         'CPU-owner', 'bash', str(root/'run_with_restart.sh')],
-        env=env, cwd=root, start_new_session=True,
+        ['bash', '-c', owner, 'CPU-owner', 'bash', str(root/'run_with_restart.sh')],
+        env=env, cwd=root, start_new_session=True, preexec_fn=restore_default_signals,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
@@ -73,7 +81,8 @@ class RestartSignalTreeTests(unittest.TestCase):
                 root=Path(tmp);env=prepare_cpu_tree(root)
                 env.update(ALEXANDRIA_GPU_LOCK_HELD='1')
                 process=start_cpu_owner(root, env)
-                unrelated=subprocess.Popen(['env', '--default-signal=TERM', 'sleep', '40'],start_new_session=True)
+                unrelated=subprocess.Popen(['sleep', '40'],start_new_session=True,
+                                           preexec_fn=restore_default_signals)
                 pids=None
                 try:
                     # A ceiling, not a wait: the loop returns once the worker starts.

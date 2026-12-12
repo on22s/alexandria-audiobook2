@@ -180,7 +180,7 @@ def is_quoted_noun_modifier(sentence, open_at, close_at):
       them is an adjective that also hangs from the noun ("the infamous",
       not "told the child");
     - every token in the quote hangs from the quote or from the noun, at
-      least one modifies the noun, and none is a verb.
+      least one modifies the noun, and none is a verb or auxiliary.
     False when there is no parser, the parse fails, the lemmatizer tables
     cannot be read, or the marks are not separate tokens.
     """
