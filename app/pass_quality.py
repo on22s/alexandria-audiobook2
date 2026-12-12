@@ -768,6 +768,10 @@ def _single_quote_span_limit(text, index):
     # Bound the paragraph search too: an unbounded search rescanned the rest
     # of a quote-heavy chunk for every opener (#2331 review 2).
     paragraph = _BLANK_LINE.search(text, index + 1, limit)
+    # A printed blank line bounds the scan. A single paragraph separator
+    # may occur inside one closed speech (#2568, #2862).
+    while paragraph and paragraph.group() == "\u2029":
+        paragraph = _BLANK_LINE.search(text, paragraph.end(), limit)
     return paragraph.start() if paragraph else limit
 
 
@@ -838,12 +842,9 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
     if not _has_only_nested_single_quotes_in_paired(text, opener + 1, boundary, memo):
         return None
     search_limit = limit
-    para = _PARAGRAPH_BREAK.search(text, marker.end(), search_limit)
+    para = _BLANK_LINE.search(text, marker.end(), search_limit)
     if para:
         search_limit = para.start()
-    para_sep = text.find("\u2029", marker.end(), search_limit)
-    if para_sep != -1:
-        search_limit = para_sep
     guillemet_open, guillemet_close = _get_guillemet_direction(
         text[marker.end():search_limit])
     # Paragraph-bound (`search_limit` stops at the next paragraph break), so
@@ -1097,6 +1098,10 @@ def _ends_on_speech_punctuation(text, start, end):
     quote's closer does not.
     """
     words = text[start:end].rstrip()
+    if words[-1:] in _PAIRED_CLOSERS:
+        last = start + len(words) - 1
+        if any(close == last for _, close in _paired_quote_ranges(text, start, last + 1)):
+            words = words[:-1].rstrip()
     return words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")
 
 
@@ -1110,11 +1115,9 @@ def is_speech_shaped_single_span(text, span):
     start: at the start of the text or a paragraph, or after punctuation,
     never straight after a word. A single line break is a hard wrap, read as
     a space, so a quotation wrapped onto the next line after `He read` is
-    still after a word. A blank line, as the quote walkers read one, or a
-    U+2029 starts a paragraph. A colon does not open speech either: text
-    quoted after `read:` can be an inscription that takes either role
-    (#2690). Its own words also end on speech punctuation before the closer,
-    not on a word or on the nested quote's closer.
+    still after a word. A colon requires an explicit speech tag because
+    `read:` can introduce an inscription (#2690). Speech punctuation may
+    sit just inside the final nested pair (#2860).
 
     The marks alone cannot tell a narration quotation that follows a comma, a
     dash or a bracket and ends on that punctuation (`His motto, ‘never say
@@ -1125,10 +1128,14 @@ def is_speech_shaped_single_span(text, span):
     before = opener
     while before and text[before - 1].isspace():
         before -= 1
-    if (before and "\u2029" not in text[before:opener]
-            and not _is_paragraph_continuation_opener(text, opener)
-            and (text[before - 1].isalnum() or text[before - 1] == ":")):
-        return False
+    if not _is_paragraph_continuation_opener(text, opener):
+        if text[before - 1].isalnum():
+            return False
+        if text[before - 1] == ":":
+            lead = _AUTO_REPORTING_CLAUSES[True][0].search(text, max(0, before - _AUTO_CONTEXT), before)
+            if (not lead or _BLANK_LINE.search(lead[0])
+                    or not _is_auto_reporting_subject(lead, attached=True)):
+                return False
     return _ends_on_speech_punctuation(text, start, end)
 
 
@@ -1229,30 +1236,42 @@ _REPORTING_VERBS = (
 # not change the other, by design.
 _REPORTING_VERB_TAIL = re.compile(
     rf"\b{_REPORTING_VERBS},?\s+([^\n]{{1,120}})$", re.IGNORECASE)
-_SOURCE_LABEL_TAIL = re.compile(r"(?:^|\n\n)([^\n]{1,60})$")
+_SOURCE_LABEL_TAIL = re.compile(r"[^\r\n\u2028\u2029]{1,60}")
 _METADATA_PARAGRAPH = re.compile(
     r"^(?:Light Novel Adaptation found in|Original Web Novel Chapter|"
     r"Original Translation by)\b", re.IGNORECASE)
 
 
 def _is_metadata_paragraph(current):
-    paragraph = "".join(current).rsplit("\n\n", 1)[-1].strip()
+    paragraph = _BLANK_LINE.split("".join(current))[-1].strip()
     return bool(_METADATA_PARAGRAPH.match(paragraph))
 
 
 def _pop_source_label(current):
     value = "".join(current).rstrip()
-    match = _SOURCE_LABEL_TAIL.search(value)
-    if not match:
+    tail = _BLANK_LINE.split(value)[-1]
+    # A lone wrap after a previous quote is not a paragraph start. Strip
+    # extra blank lines only after finding a real break.
+    if len(tail) < len(value):
+        tail = tail.lstrip()
+    if not _SOURCE_LABEL_TAIL.fullmatch(tail):
         return None
-    candidate = remove_silent_word_characters(match.group(1).strip().rstrip(":"))
+    candidate = remove_silent_word_characters(tail.strip().rstrip(":"))
+    # A paragraph-initial capital can belong to prose before a quoted
+    # term. A printed colon makes the label explicit (#2771).
+    word = candidate.casefold()
+    if not tail.endswith(":") and (word.capitalize() in _SENTENCE_STARTERS
+                                   or word in _SENTENCE_OPENING_WORDS
+                                   or re.fullmatch(_AUTO_REPORT_DET, word)
+                                   or re.fullmatch(_AUTO_CLAUSE_PREPS, word)):
+        return None
     words = candidate.split()
     if (not 1 <= len(words) <= 5 or
             not all(word == "???" or word[:1].isupper() for word in words) or
             (len(words) > 2 and candidate.isupper()) or
             any(char in candidate for char in ".!,;")):
         return None
-    del current[match.start(1):]
+    del current[len(value) - len(tail):]
     return candidate
 
 
@@ -1686,8 +1705,12 @@ def _is_title_shaped_single_span(text, span):
     before = opener
     while before and text[before - 1] in " \t":
         before -= 1
+    # Read the span's own last character. The #2860 look-inside a final
+    # nested pair is for speech adoption; here it would make `'Exhibit «Q.»'`
+    # speech-shaped and let the gate accept it as speech.
+    words = text[start:end].rstrip()
     return (before > 0 and text[before - 1].isalnum()
-            and not _ends_on_speech_punctuation(text, start, end))
+            and not (words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")))
 
 
 def _is_nested_straight_term(text, index, outer_opener):
@@ -2920,7 +2943,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
 # or a paragraph break, and reaches at most this far on each side.
 _AUTO_SENTENCE_REACH = 300
-_AUTO_SENTENCE_BREAK = re.compile(r"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|\n[ \t]*\n")
+_AUTO_SENTENCE_BREAK = re.compile(rf"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|{_BLANK_LINE.pattern}")
 
 
 def _is_auto_quoted_noun_modifier(text, start, end):
@@ -3171,11 +3194,9 @@ def _region_has_number_mark(region, token):
 def _get_allowed_nested_quote_positions(text, adopted_spans, source_text):
     """-> positions in `text` of quote marks that are content, not delimiters.
 
-    A mark is allowed only where the row reproduces an adopted single-quoted
-    span's content (#2331): the span content is located in the row by exact
-    text, and each of that span's quote characters is allowed at the matching
-    position. A row that keeps the outer delimiters, or merely repeats the same
-    character elsewhere, is not covered, so `mixed_quote_region` still fires.
+    Match the adopted content in a row (#2331), or a split row within
+    that content (#2862). Outer delimiters and extra marks elsewhere in
+    the row still trigger `mixed_quote_region`.
     """
     allowed = set()
     for _opener, content_start, content_end, _closer in adopted_spans:
@@ -3185,6 +3206,12 @@ def _get_allowed_nested_quote_positions(text, adopted_spans, source_text):
         if not content:
             continue
         base = content_start + leading
+        if 0 < len(text) < len(content) and text in content:
+            # A fragment repeated outside the speech might carry real
+            # delimiters. The fragment alone cannot identify that copy.
+            if (source_text.find(text) >= base
+                    and source_text.rfind(text) + len(text) <= base + len(content)):
+                return {i for i, char in enumerate(text) if char in _QUOTE_CHARS}
         offset = text.find(content)
         while offset != -1:
             for position in range(base, base + len(content)):
@@ -7469,13 +7496,8 @@ _TAG_QUOTE_PAIRS = frozenset(_PAIRED)
 # a PAIRED convention (’ is also the apostrophe), but Gutenberg texts use it
 # for the next quotation.
 _TAG_NEXT_QUOTE_OPENERS = frozenset(QUOTE_MARKS) | {"‘"}
-# ONE reading of a line break for every guard that folds hard wraps: a single
-# break is CRLF, a lone CR or LF, and CRLF is one break, not CR + LF. A
-# paragraph break is two line breaks with only horizontal whitespace between.
-# `_LINE_BREAK` is dialogue_spans.LINE_BREAK, the reading BLANK_LINE is built
-# from, so quote pairing and these continuation guards read a hard wrap the
-# same way (#2391 r7 BLOCKER 1, NIT 2; #2507).
-_PARAGRAPH_BREAK = re.compile(rf"{_LINE_BREAK}[ \t]*{_LINE_BREAK}")
+# Continuation guards use the same paragraph boundary as quote pairing.
+_PARAGRAPH_BREAK = _BLANK_LINE
 # Gutenberg texts are hard-wrapped, so the tag's comma and the next quotation
 # can be separated by one line break or by one blank line (#2388 gate 3).
 _TAG_NEXT_QUOTE_WRAP = re.compile(
@@ -14080,8 +14102,7 @@ _CONTINUATION_OWN_TAG_LONG_SUBJECT = re.compile(
 def _fold_continuation_line_wraps(text):
     """Fold one paragraph's hard line wraps to spaces; a paragraph break ends it.
 
-    A line break is CRLF, a lone CR or LF (`_LINE_BREAK`), and a paragraph
-    break is two of them with only horizontal whitespace between.
+    Only physical line wraps (CRLF, CR or LF) need folding here.
     """
     paragraph = _PARAGRAPH_BREAK.split(text, 1)[0]
     return _CONTINUATION_LINE_WRAP.sub(" ", paragraph)
