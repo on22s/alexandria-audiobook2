@@ -294,6 +294,12 @@ def _last_non_inch_mark(text, mark, memo):
     return cached
 
 
+def _is_nested_english_opener(text, index):
+    """Does this `“` open an English quote inside `„` speech (#2775)?"""
+    _closes, opens, _inches = _classify_german_high_marks(text)
+    return index in opens
+
+
 def _get_open_pairs_after_mark(text, mark_at, open_pairs):
     """-> `open_pairs` once the mark at `mark_at` is read, as a new mapping
     from each other-convention opener still open to its innermost open level.
@@ -314,7 +320,8 @@ def _get_open_pairs_after_mark(text, mark_at, open_pairs):
     if _is_inch_mark(text, mark_at, mark):
         return open_pairs
     closed = [opener for opener in open_pairs
-              if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET]
+              if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET
+              and not (mark == "“" and _is_nested_english_opener(text, mark_at))]
     if closed:
         opener = max(closed, key=lambda kind: open_pairs[kind][0])
         after = dict(open_pairs)
@@ -1533,7 +1540,7 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None)
                     continue
                 stack.append("„")
             elif char == "“":
-                if stack and stack[-1] == "„":
+                if stack and stack[-1] == "„" and not _is_nested_english_opener(text, pos):
                     stack.pop()
                 elif stack == ["”"] and is_paragraph_final_closer(text, pos):
                     stack.pop()
