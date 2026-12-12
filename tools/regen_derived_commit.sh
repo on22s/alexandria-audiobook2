@@ -63,6 +63,9 @@ if [ -n "${upstream:-}" ] && [ "$upstream" = "$(git -C "$REPO" rev-parse HEAD)" 
     exit 0
 fi
 
+source "$REPO/tools/stage_derived.sh" || exit 0
+check_experiment_index "$caller" || exit 0
+
 "$REPO/tools/regen_derived.sh" --quiet || {
     echo "$caller: could not regenerate derived files; run ./ready.sh before pushing" >&2
     exit 0; }
@@ -70,14 +73,7 @@ fi
 paths=$("$REPO/tools/regen_derived.sh" --paths) || {
     echo "$caller: could not read derived file paths; run ./ready.sh before pushing" >&2
     exit 0; }
-derived_paths=()
-while IFS= read -r path; do
-    path="${path%$'\r'}"
-    if [ -n "${path//[[:space:]]/}" ]; then
-        derived_paths+=("$path")
-    fi
-done <<< "$paths"
-if [ "${#derived_paths[@]}" -eq 0 ]; then
+if ! read_derived_paths "$paths"; then
     echo "$caller: derived file paths were empty; run ./ready.sh before pushing" >&2
     exit 0
 fi

@@ -88,14 +88,8 @@ derived=$("$REPO/tools/regen_derived.sh" --paths) || {
     echo "NOT READY: cannot read the derived file list." >&2
     exit 2
 }
-derived_paths=()
-while IFS= read -r path; do
-    path="${path%$'\r'}"
-    if [ -n "${path//[[:space:]]/}" ]; then
-        derived_paths+=("$path")
-    fi
-done <<< "$derived"
-if [ "${#derived_paths[@]}" -eq 0 ]; then
+source "$REPO/tools/stage_derived.sh"
+if ! read_derived_paths "$derived"; then
     echo "NOT READY: the derived file list is empty." >&2
     exit 2
 fi
