@@ -38,7 +38,12 @@ def get_adapter_checkpoint_generation_recovery_command(models_dir, ignore_journa
                 raise ValueError('invalid adapter identity')
         except (OSError, ValueError):
             return 'inspect retained checkpoint generation journal ' + shlex.quote(str(journal))
-        return 'app/adapter_checkpoint_transaction.py --recover-output ' + shlex.quote(str(root / name))
+        # Run from the repository root, like the sibling recovery commands. Always
+        # quote the folder so log redaction keeps the flag and cuts only the path.
+        target = shlex.quote(str(root / name))
+        if not target.startswith("'"):
+            target = "'" + target + "'"
+        return 'app/adapter_checkpoint_transaction.py --recover-output ' + target
     return None
 
 

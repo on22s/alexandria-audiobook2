@@ -1,6 +1,6 @@
 """Native checkpoint bytes, interrupted extraction, and compaction recovery."""
 import ast
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
@@ -20,6 +20,41 @@ from voice_analysis_cache import (load_voice_analysis_pickle,
 
 
 class VoiceCheckpointShardTests(unittest.TestCase):
+    def test_rebuild_and_quarantine_hide_cache_folders_and_invalid_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'Zq7Private', 'cache.pkl')
+            path.parent.mkdir()
+            path.write_bytes(b'broken pickle')
+            save_voice_analysis_checkpoint({'first': [1]}, path)
+            directory = path.with_suffix('.pkl.parts')
+            for name, key in [('bad.pkl', 'Zq7Key'), ('conflict.pkl', 'first')]:
+                save_voice_analysis_pickle({'nested': True, 'updates': {
+                    key: {} if key == 'first' else 1}}, directory / name)
+            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                compact_voice_analysis_checkpoints(path)
+            self.assertEqual({'first': [1]}, load_voice_analysis_pickle(path, {}))
+            self.assertEqual(b'broken pickle', path.with_suffix('.pkl.corrupt').read_bytes())
+            self.assertEqual({'bad.pkl.corrupt', 'conflict.pkl.corrupt'},
+                             {p.name for p in directory.iterdir()})
+            log = out.getvalue()
+            self.assertIn('unreadable cache cache.pkl: UnpicklingError', log)
+            self.assertIn('rebuilding', log)
+            self.assertIn('invalid cache shard bad.pkl: nested update is not a mapping', log)
+            self.assertIn('conflict.pkl: nested update cannot merge with the existing value', log)
+            self.assertNotIn('Zq7', log + err.getvalue())
+
+    def test_cache_read_error_keeps_disk_reason_without_exception_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'cache.pkl')
+            path.write_bytes(b'cache')
+            error = PermissionError(13, 'access denied', '/srv/Zq7Private/cache.pkl')
+            with patch('pickle.load', side_effect=error), \
+                 redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                self.assertEqual({}, load_voice_analysis_pickle(path, {}))
+            self.assertIn('PermissionError (access denied)', out.getvalue())
+            self.assertNotIn('Zq7Private', out.getvalue() + err.getvalue())
+            self.assertTrue(path.with_suffix('.pkl.corrupt').exists())
+
     def fixture(self):
         fixture = dedup_fixture.VoiceDedupSourceCacheTests('test_unchanged_zip_reuses_extraction_and_preserves_cached_artifact')
         fixture.setUp()

@@ -185,12 +185,14 @@
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_manifest_write_failure_rolls_back_all_renames_and_previous_backup"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_missing_source_and_occupied_target_refuse_before_any_rename"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_naming_benchmark_executes_actual_stage_and_preserves_existing_contract"
+    , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_naming_refusal_and_missing_manifest_hide_private_paths"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_naming_refuses_pending_promotion_without_modifying_resources"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_pending_naming_blocks_promotion_and_actual_http_writer"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_recovery_survives_more_hard_exits_in_gather_restore_metadata_and_cleanup"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_root_manifest_lock_admits_no_plan_reads_until_other_writer_releases"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_stage_runs_without_site_packages_or_ml_dependencies"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_unsafe_and_symlinked_source_ids_never_move_external_data"
+    , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_verify_fingerprints_full_profile_and_keeps_mismatch_count"
   ]
   , "test_adapter_provenance": [
     "tests.test_adapter_provenance.BackfillTest.test_a_correct_digest_is_left_alone"
@@ -10827,7 +10829,8 @@
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_worker_report_carries_skip_reasons_to_the_verdict"
   ]
   , "test_log_privacy_followups": [
-    "tests.test_log_privacy_followups.DiagnosticLogs.test_llama_server_context_stays_visible_without_the_url"
+    "tests.test_log_privacy_followups.DiagnosticLogs.test_connection_errors_hide_host_fields_and_ports_but_keep_file_names"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_llama_server_context_stays_visible_without_the_url"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_loader_handles_quotes_fractions_and_tabs"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_local_and_remote_failures_keep_only_safe_reasons"
     , "tests.test_log_privacy_followups.EditorLogs.test_drift_failure"
@@ -10984,11 +10987,13 @@
   , "test_lora_observed_serving": [
     "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_cli_failure_cleanup_tracks_report_publication"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_comparison_hashes_each_evaluation_once"
+    , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_evaluation_and_cleanup_failures_hide_checkpoint_paths"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_evaluator_refuses_mid_probe_serving_drift"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_explicit_expected_identity_enforces_matching_without_a_second_flag"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_failed_attempt_cleanup_does_not_leak_own_audio_with_malformed_report"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_http_promotion_survives_owned_claim_model_release"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_identity_validation_refuses_malformed_records_and_copies_valid_records"
+    , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_incomplete_candidate_keeps_failure_reason_without_folder"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_malformed_retained_records_refuse_without_changes"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_matching_observed_mode_permits_real_promotion_and_retains_backup"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_missing_evaluation_and_engine_are_historical_without_settings_diagnosis"
@@ -22054,6 +22059,7 @@
   ]
   , "test_voice_analysis_checkpoint_shards": [
     "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_actual_phases_write_linear_embedding_bytes_and_preserve_full_pickle"
+    , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_cache_read_error_keeps_disk_reason_without_exception_path"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_clock_rollback_cannot_reverse_checkpoint_updates"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_compaction_interruption_replays_latest_updates_without_mutating_inputs"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_compaction_keeps_a_malformed_shard_whose_quarantine_rename_fails"
@@ -22065,6 +22071,7 @@
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_interrupted_group_checkpoint_resumes_without_base_or_reextracting_prior_groups"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_malformed_shard_record_is_quarantined_and_valid_shards_still_merge"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_quarantine_does_not_overwrite_an_existing_corrupt_copy"
+    , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_rebuild_and_quarantine_hide_cache_folders_and_invalid_keys"
   ]
   , "test_voice_analysis_identity": [
     "tests.test_voice_analysis_identity.CollectedModelArtifactTests.test_active_local_and_collected_paths_match_pretrainer_contract"

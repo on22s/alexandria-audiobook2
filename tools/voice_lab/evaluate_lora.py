@@ -29,6 +29,7 @@ from lora_evidence import (EVALUATION_EVIDENCE_VERSION, get_evidence_error,
                            get_evaluation_spec_sha256, get_file_sha256, get_tts_model_settings,
                            validate_serving_identity, get_engine_lora_serving_identity)
 from device_utils import normalize_device, resolve_device
+from review_startup import get_path_free_text, get_safe_error, get_safe_file_name
 from tts import TTSEngine
 from utils import atomic_json_write, is_path_inside
 
@@ -463,13 +464,14 @@ def main() -> int:
             continue
         print(f"EVALUATE {adapter_id}", flush=True)
         probe_attempts = []
+        candidate_id = "production"
         publication_started = False
         try:
             checkpoint_identity = get_adapter_generation_file_identity(adapter_dir)
             result = evaluate_adapter(entry, args.models_dir, engine, embedding_model, device,
                                       synthesis_settings=synthesis_settings,
                                       allow_historical_replacement=args.overwrite)
-            probe_attempts.append((result, adapter_dir))
+            probe_attempts.append((result, adapter_dir, candidate_id))
             serving_identity = (result.get("evidence") or {}).get("serving_identity")
             evaluations = {"production": result}
             candidates_root = os.path.join(adapter_dir, "candidates")
@@ -484,7 +486,7 @@ def main() -> int:
             admitted_generations = {item["id"]: item["adapter_generation_sha256"]
                                     for item in duplicate_candidates}
             for item in skipped_candidates:
-                print(f"  candidate {item['id']} — incomplete, preserved: {item['reason']}",
+                print(f"  candidate {item['id']} — incomplete, preserved: {get_path_free_text(item['reason'])}",
                       flush=True)
             for item in duplicate_candidates:
                 print(f"  candidate {item['id']} — duplicate of {item['duplicate_of']}, skipped",
@@ -504,7 +506,7 @@ def main() -> int:
                         raise
                     print(f"  candidate {candidate_id} HISTORICAL RETAINED — {preserved}", flush=True)
                     continue
-                probe_attempts.append((candidate_result, candidate_dir))
+                probe_attempts.append((candidate_result, candidate_dir, candidate_id))
                 if candidate_result["evidence"]["checkpoint_sha256"] != candidate_hash:
                     raise ValueError("Candidate weights changed since evaluation admission")
                 candidate_result["checkpoint_sha256"] = candidate_hash
@@ -517,6 +519,7 @@ def main() -> int:
                     publication_started = True
                     atomic_json_write(candidate_result, os.path.join(current, "evaluation.json"), allow_nonatomic_fallback=False)
                 evaluations[candidate_id] = candidate_result
+            candidate_id = "production"
             if serving_identity is None:
                 if get_engine_lora_serving_identity(engine) is not None:
                     raise ValueError("LoRA serving identity changed before historical publication")
@@ -577,6 +580,7 @@ def main() -> int:
                     validate_adapter_checkpoint_generation(candidate_dir)
                     if get_adapter_generation_sha256(candidate_dir) != generation:
                         raise ValueError("Candidate serving generation changed before evaluation cleanup")
+                candidate_id = "production"
                 current_result_path = os.path.join(current, "evaluation.json")
                 publication_started = True
                 atomic_json_write(result, current_result_path, allow_nonatomic_fallback=False)
@@ -605,18 +609,19 @@ def main() -> int:
                                    "warnings": [message], "evaluated_at": time.time()}
         except Exception as error:
             failures += 1
-            print(f"  FAILED — {error}", flush=True)
+            print(f"  EVALUATION FAILED — {get_safe_file_name(candidate_id)}: {get_safe_error(error)}", flush=True)
             if "evaluation" in entry and not publication_started:
                 continue
             entry["evaluation"] = {"version": EVALUATION_VERSION, "status": "failed",
                                    "warnings": [str(error)], "evaluated_at": time.time()}
         finally:
-            for attempt, checkpoint_dir in probe_attempts:
+            for attempt, checkpoint_dir, attempt_id in probe_attempts:
                 try:
                     remove_unpublished_probe_audio(attempt, checkpoint_dir)
                 except OSError as cleanup_error:
                     failures += 1
-                    print(f"  PROBE CLEANUP FAILED — {checkpoint_dir}: {cleanup_error}", flush=True)
+                    print(f"  PROBE CLEANUP FAILED — {get_safe_file_name(attempt_id)}: "
+                          f"{type(cleanup_error).__name__}", flush=True)
         atomic_json_write(manifest, args.manifest, allow_nonatomic_fallback=False)
         manifest_needs_save = False
     if manifest_needs_save:
