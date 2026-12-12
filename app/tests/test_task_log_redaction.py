@@ -717,7 +717,11 @@ runpy.run_path('train_lora.py', run_name='__main__')
                               (r'open(r"C:\tester\My Books\book.txt" +', 'open(r"book.txt" +'),
                               ('x = /home/tester/book.txt +', 'x = book.txt +'),
                               ('open("/srv/tester/My Books / Old/book.txt', 'open("book.txt'),
-                              ('open("/srv/tester/book.txt', 'open("book.txt')):
+                              ("open('/srv/tester/My Books / Old/book.txt", "open('book.txt"),
+                              ("""x = "'" + '/srv/tester/My Books / Old/book.txt""", """x = "'" + 'book.txt"""),
+                              ("""x = a / b + "it's""", """x = a / b + "it's"""),
+                              ('open("/srv/tester/book.txt', 'open("book.txt'),
+                              ('x = "\\"/srv/tester/My Books / Old/book.txt" +', 'x = "book.txt" +')):
             with self.subTest(source=source):
                 try:
                     compile(source + '\n', 'worker.py', 'exec')

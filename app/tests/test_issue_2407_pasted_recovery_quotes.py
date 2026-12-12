@@ -134,16 +134,39 @@ class AnalysisFreeQuoteGateTests(unittest.TestCase):
 class PastedRecoveryQuoteGateTests(unittest.TestCase):
     """The production path: a pass-1 paste through `apply_manual_recovery`."""
 
-    def _failed_segment_harness(self):
+    def _failed_segment_harness(self, source=FIVE_PAIR_CHUNK):
         case = {"case": "issue-2407", "inputs": {}, "order": [], "expected": {},
                 "observed": {}, "artifacts": {}, "comparison": {}}
         harness = _Harness(case, config=_config(force_segment_llm=True),
-                           source_text=FIVE_PAIR_CHUNK)
+                           source_text=source)
         self.addCleanup(harness.close)
         command, _receipt_path, _digest, _receipt = harness.admit()
         harness.worker(command, _factory(_payloads(), fail=("segment",)),
                        policy="fail")
         return harness
+
+    def test_unclosed_single_quote_refuses_both_pastes_without_advancing(self):
+        lead = "I spoke before dawn.\u2029I told him"
+        speech = f"{lead} «go away» again."
+        harness = self._failed_segment_harness(f"‘{speech}\u2029‘Jo called out to us,’ she said.")
+        path = Path(three_pass_checkpoint_path(str(harness.script_path)))
+        before = harness.snapshot()
+        token = script.get_script_recovery_token(json.loads(path.read_bytes()))
+        tail = [{"type": "SPOKEN", "text": "Jo called out to us,"},
+                {"type": "NARRATOR", "text": "she said."}]
+        split = [{"type": "NARRATOR", "text": lead}, {"type": "SPOKEN", "text": "go away"},
+                 {"type": "NARRATOR", "text": "again."}]
+        for rows in (split, [{"type": "SPOKEN", "text": speech}]):
+            with self.subTest(rows=rows):
+                response = harness.api("post", "/api/generate_script/inject",
+                                       {"chunk": 1, "entries": rows + tail})
+                self.assertEqual(422, response.status_code, response.text)
+                findings = response.json()["detail"]["findings"]
+                self.assertIn("mixed_quote_region", [item["code"] for item in findings])
+                self.assertEqual(before, harness.snapshot())
+                checkpoint = json.loads(path.read_bytes())
+                self.assertEqual(token, script.get_script_recovery_token(checkpoint))
+                self.assertEqual("segment_failed", checkpoint["stage"])
 
     def test_refusal_keeps_the_checkpoint_then_accepts_the_truthful_paste(self):
         harness = self._failed_segment_harness()
