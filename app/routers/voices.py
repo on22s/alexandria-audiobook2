@@ -65,7 +65,7 @@ from core import (
     run_process,
 )
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
-from routers.voice_design import translate_voice_storage_errors
+from voice_storage import translate_voice_storage_errors
 from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, get_resolved_adapter_id_mapping, validate_adapter_name
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
                  get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
@@ -455,7 +455,7 @@ def require_current_state_target(speaker, version_id, book_token, *, script=None
         raise HTTPException(status_code=409, detail="State actions require the current book token")
     if snapshot_token is None:
         data_dir = os.path.dirname(SCRIPT_PATH)
-        with ensure_book_state(data_dir):
+        with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
             snapshot_token = get_book_snapshot_token(
                 get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False))
     if snapshot_token != book_token:
@@ -815,7 +815,7 @@ def _enter_read_admission(stack, *factories):
     """Enter read-admission managers, mapping entry failures honestly.
 
     Factories are called inside the try so entry-stage construction
-    failures are mapped too. Entry-stage TimeoutError is a busy 503;
+    failures are mapped too. Entry-stage TimeoutError is a busy 409;
     entry-stage OSError/ValueError (filesystem, lock, invalid
     journal/root admission) is a 409 integrity refusal. Body-stage
     corrupt JSON/domain errors are mapped separately by each facade
@@ -824,9 +824,8 @@ def _enter_read_admission(stack, *factories):
     """
     for factory in factories:
         try:
-            stack.enter_context(factory())
-        except TimeoutError as exc:
-            raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy') from exc
+            with translate_voice_storage_errors(book=True):
+                stack.enter_context(factory())
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=409, detail=(
                 "Active book could not be verified while reading voices. "
@@ -2117,7 +2116,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
 
     def check_book():
         # Snapshot, parse and state lookup are blocking: off the event loop (C31).
-        with ensure_book_state(data_dir):
+        with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
             snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
             token = get_book_snapshot_token(snapshot)
             with open(SCRIPT_PATH, "r", encoding="utf-8") as f:
@@ -2140,7 +2139,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
         raise HTTPException(status_code=503, detail=f"Active script is unavailable: {exc}") from exc
 
     def _save():
-        with ensure_book_state(data_dir):
+        with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
             current = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
             if get_book_snapshot_token(current) != book_token:
                 raise HTTPException(status_code=409, detail="Active book changed; recover this persona again for the current book")
@@ -2559,7 +2558,7 @@ def _normalize_submitted_timeline(points, kind, stored, chunks, uid_index, ambig
 
 
 def _apply_voice_save(config_data, expected_revision=None, book_token=None):
-    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
+    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
         if book_token is not None:
             snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH),
                                          allow_missing_script=True, include_voices=False)
@@ -2668,8 +2667,6 @@ async def save_voice_config(config_data: Dict[str, Optional[VoiceConfigItem]],
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except TimeoutError:
-        raise AppError(503, 'Voice config is busy (locked by another operation); please try again.', key='error.voice.config_busy')
     return {"status": "saved"}
 
 
@@ -2766,10 +2763,8 @@ def _ensure_voice_snapshot():
 
 @router.get("/api/voice_config/snapshot")
 async def get_guarded_voice_snapshot():
-    try:
+    with translate_voice_storage_errors(book=True):
         return await asyncio.to_thread(_ensure_voice_snapshot)
-    except TimeoutError:
-        raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy')
 
 
 @router.post("/api/voice_config/save")
@@ -2781,8 +2776,6 @@ async def save_guarded_voice_config(request: GuardedVoiceSaveRequest):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except TimeoutError:
-        raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy')
 
 
 class SingleVoicePreviewRequest(BaseModel):
@@ -3215,7 +3208,8 @@ def _ensure_single_voice_preview(request):
 @router.post("/api/voice_config/single-voice-preview")
 async def preview_single_voice(request: SingleVoicePreviewRequest):
     try:
-        return await asyncio.to_thread(_ensure_single_voice_preview, request)
+        with translate_voice_storage_errors(book=True):
+            return await asyncio.to_thread(_ensure_single_voice_preview, request)
     except VoiceConfigConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
@@ -3229,8 +3223,6 @@ async def preview_single_voice(request: SingleVoicePreviewRequest):
         raise HTTPException(status_code=400, detail=(
             "Active book data is corrupt and cannot be previewed. "
             "Restore the book state or reload the script, then preview again.")) from exc
-    except TimeoutError:
-        raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy')
     except OSError as exc:
         # Filesystem admission/read failures (lock, state, voice files) are
         # honest 409 refusals matching the source-preview sibling, never
@@ -3247,7 +3239,7 @@ class VoiceSeedRepairRequest(BaseModel):
 
 
 def _apply_voice_seed_repair(request):
-    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
+    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
         with file_lock(VOICE_CONFIG_PATH):
             snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH), allow_missing_script=True)
             if get_book_snapshot_token(snapshot) != request.book_token:
@@ -3273,8 +3265,6 @@ async def apply_voice_seed_repair(request: VoiceSeedRepairRequest):
         return await asyncio.to_thread(_apply_voice_seed_repair, request)
     except VoiceConfigConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except TimeoutError:
-        raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy')
 
 
 # --- Auto-suggest best LoRA voice per character -------------------------------
@@ -3562,7 +3552,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     # Sync implementation that makes a blocking LLM call and file I/O.
     # Called via asyncio.to_thread from the async endpoint above.
     data_dir = os.path.dirname(SCRIPT_PATH)
-    with ensure_book_state(data_dir):
+    with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
         if not os.path.exists(SCRIPT_PATH):
             raise HTTPException(status_code=400, detail="No script found. Generate a script first.")
 
@@ -3937,7 +3927,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
     catalog = _build_lora_candidates()
     identities = get_lora_candidate_id_map(catalog)
     candidates = {c["adapter_id"]: c for c in catalog}
-    with ensure_book_state(os.path.dirname(SCRIPT_PATH)):
+    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(SCRIPT_PATH)):
         counts = _script_line_counts()
         book_id = get_active_book_id()
         if cast_name and not book_id:

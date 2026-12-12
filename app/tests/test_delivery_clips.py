@@ -403,10 +403,13 @@ class PreflightTests(unittest.TestCase):
                     self.assertEqual(NEUTRAL, ref_at(resolve_timeline_anchors(unsigned, book), book, 1)["ref_audio"])
 
     def test_malformed_stored_lines_refuse_that_voice_s_lines(self):
+        from timeline_anchors import normalize_anchor_uid
+        with self.assertRaises(UnicodeEncodeError):
+            normalize_anchor_uid("u\ud800")
         # F3: generation refuses what the save route and scope rebase refuse.
         book = rows(4)
         book[2]["speaker"] = "BOB"
-        for lines in MALFORMED_LINES:
+        for lines in (*MALFORMED_LINES, [line(1, uid="u\ud800")]):
             voices = {"ALICE": alice(delivery_lines=lines), "BOB": {"type": "custom", "voice": "Ryan"}}
             with self.subTest(lines=lines):
                 problem = {"speaker": "ALICE", "clip": None, "reason": "lines_invalid"}
