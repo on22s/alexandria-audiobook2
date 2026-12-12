@@ -19,6 +19,7 @@ import gc
 import math
 import unicodedata
 import uuid
+from review_startup import get_safe_error, get_safe_file_name
 from pronunciation import (ensure_pronunciation_snapshot, ensure_occurrence_pronunciation_context,
                            get_occurrence_pronunciation_inputs, get_pronunciation_text_digest,
                            is_pronunciation_settings_dependent)
@@ -1199,7 +1200,7 @@ def _reclaim_export_staging(root_dir):
     result = reclaim_export_staging((root_dir, os.path.join(root_dir, CHAPTER_EXPORT_DIR),
                                      os.path.join(root_dir, 'voicelines')))
     for error in result['errors']:
-        logging.getLogger('AlexandriaUI').warning('Export staging recovery: %s', error)
+        logging.getLogger('AlexandriaUI').warning('Export staging recovery failed (%s diagnostic chars)', len(error))
     return result
 DEFAULT_CHAPTER_TEMPLATE = "{chapter_number} - {chapter_name}"
 CHAPTER_TEMPLATE_FIELDS = ("chapter_number", "chapter_name", "book_name",
@@ -1442,7 +1443,7 @@ class ProjectManager:
                 print(f"TTS engine initialized (mode={self.engine.mode})")
                 return self.engine
             except Exception as e:
-                print(f"Failed to initialize TTS engine: {e}")
+                print(f"Failed to initialize TTS engine: {type(e).__name__}")
                 return None
 
     def _load_tts_config(self):
@@ -1696,7 +1697,7 @@ class ProjectManager:
                     break
                 suffix += 1
                 backup = self.chunks_path + f".corrupt.{suffix}"
-            logger.warning("chunks.json is corrupted; backing it up to %s and regenerating.", backup)
+            logger.warning("chunks.json is corrupted; backing it up to %s and regenerating.", get_safe_file_name(backup))
             try:
                 os.replace(self.chunks_path, backup)
             except OSError as error:
@@ -2790,7 +2791,8 @@ class ProjectManager:
             text = chunk["text"]
             instruct = chunk.get("instruct", "")
 
-            print(f"Generating chunk {index}: speaker={speaker}, instruct='{instruct}', text='{text[:50]}...'")
+            print(f"Generating chunk {index}: speaker={speaker}, "
+                  f"instruct={len(instruct or '')} chars, text={len(text)} chars")
 
             # Pass canonical speaker to the TTS engine so it uses the aliased config;
             # the identity anchor in force at this line (a character can change
@@ -2899,7 +2901,7 @@ class ProjectManager:
                 self._restore_cancelled_generation(chunk)
                 return False, AUDIO_GENERATION_CANCELLED
             except Exception as update_err:
-                print(f"Warning: Failed to update chunk {index} status to error: {update_err}")
+                print(f"Warning: Failed to update chunk {index} status to error: {type(update_err).__name__}")
             return False, str(e)
         finally:
             # Registered scratch retires only through its owner/identity proof;
@@ -2975,7 +2977,7 @@ class ProjectManager:
                     if isinstance(refusal, AudioGenerationCancelled) or is_audio_generation_cancelled():
                         return self._finish_speech_retry_failure(working_chunk, retry_budget, refusal)
                     print(f"Warning: Could not evaluate speech-retry eligibility for "
-                          f"{working_chunk.get('uid')}: {refusal}")
+                          f"{working_chunk.get('uid')}: {type(refusal).__name__}")
                     return self._finish_speech_retry_failure(working_chunk, retry_budget, mismatch_error)
             except Exception as error:
                 return self._finish_speech_retry_failure(working_chunk, retry_budget, error, record_attempt=attempt_started)
@@ -3075,7 +3077,7 @@ class ProjectManager:
                     load_kwargs["codec"] = extension
             return _load_audio_segment(full_path, **load_kwargs)
         except Exception as error:
-            print(f"Error loading audio segment {path}: {error}")
+            print(f"Error loading audio segment {get_safe_file_name(path)}: {type(error).__name__}")
             return None
 
     def _load_chunks_with_audio(self, cancel_check=None, progress_callback=None, chunks=None,
@@ -3186,7 +3188,7 @@ class ProjectManager:
                     mastering_callback({**mastering_report, "file": output_filename})
                 except Exception:
                     logging.getLogger('AlexandriaUI').warning(
-                        'MP3 was published, but its mastering callback failed.', exc_info=True)
+                        'MP3 was published, but its mastering callback failed.')
         except ExportCancelled:
             return False, "Merge cancelled"
         finally:
@@ -3195,7 +3197,7 @@ class ProjectManager:
                 staging.finish(remove=True)
             except OSError as error:
                 logging.getLogger('AlexandriaUI').warning(
-                    'MP3 export staging cleanup failed: %s', error)
+                    'MP3 export staging cleanup failed: %s', type(error).__name__)
         if skipped:
             return True, f"{output_filename} ({skipped} chunk(s) skipped — missing/corrupt audio)"
         return True, output_filename
@@ -3343,7 +3345,7 @@ class ProjectManager:
                         staging.finish(remove=True)
                     except OSError as error:
                         logging.getLogger('AlexandriaUI').warning(
-                            'Audacity export staging cleanup failed: %s', error)
+                            'Audacity export staging cleanup failed: %s', type(error).__name__)
 
                 if skipped:
                     return True, f"{zip_path} ({skipped} chunk(s) skipped — missing/corrupt audio)"
@@ -3488,8 +3490,8 @@ class ProjectManager:
                 timeout=export_timeout)
             if result != 0:
                 if progress_callback:
-                    progress_callback("FFmpeg stderr: " + stderr[-500:])
-                print(f"FFmpeg stderr: {stderr[-500:]}")
+                    progress_callback(f"FFmpeg failed (exit {result}, {len(stderr)} stderr chars)")
+                print(f"FFmpeg failed (exit {result}, {len(stderr)} stderr chars)")
                 return False, f"FFmpeg failed (exit {result})"
             mastering_report = None
             if mastering_before is not None:
@@ -3523,7 +3525,7 @@ class ProjectManager:
                     mastering_callback({**mastering_report, 'file': 'audiobook.m4b'})
                 except Exception:
                     logging.getLogger('AlexandriaUI').warning(
-                        'M4B was published, but its mastering callback failed.', exc_info=True)
+                        'M4B was published, but its mastering callback failed.')
 
         except ExportCancelled:
             return False, "Export cancelled"
@@ -3543,13 +3545,13 @@ class ProjectManager:
                         staging.finish(remove=True)
                     except OSError as error:
                         logging.getLogger('AlexandriaUI').warning(
-                            'M4B export staging cleanup failed: %s', error)
+                            'M4B export staging cleanup failed: %s', type(error).__name__)
             finally:
                 try:
                     publication.close()
                 except OSError:
                     logging.getLogger('AlexandriaUI').warning(
-                        'M4B source-cover temporary files could not be removed.', exc_info=True)
+                        'M4B source-cover temporary files could not be removed.')
 
         if skipped:
             return True, f"audiobook.m4b ({skipped} chunk(s) skipped — missing/corrupt audio)"
@@ -3834,7 +3836,7 @@ class ProjectManager:
                     staging.finish(remove=not retain_backup)
                 except OSError as error:
                     logging.getLogger('AlexandriaUI').warning(
-                        'Chapter export staging cleanup failed: %s', error)
+                        'Chapter export staging cleanup failed: %s', type(error).__name__)
 
     def _stage_chapter_export_plans(self, plans, chunks, options, pause_defaults,
                                     previous, chapters, changed_only, get_pairs,
@@ -3926,7 +3928,7 @@ class ProjectManager:
                     duration = get_chapter_plan_duration_ms(quality_plan)
                     if progress_callback:
                         progress_callback(
-                            f"Writing chapter {plan['number']} ({position + 1}/{len(plans)}): {plan['title'][:60]}")
+                            f"Writing chapter {plan['number']} ({position + 1}/{len(plans)})")
                     kwargs = {"bitrate": MP3_BITRATE} if options["format"] == "mp3" else {}
                     quality_reports = []
                     mastering_report = _export_audio_segment(
@@ -4034,7 +4036,7 @@ class ProjectManager:
                     try:
                         mastering_callback({**report, 'file': filename})
                     except Exception:
-                        logger.warning('Chapters were published, but their mastering callback failed.', exc_info=True)
+                        logger.warning('Chapters were published, but their mastering callback failed.')
         return result
 
     def _export_chapters(self, fmt="mp3", per_chunk_chapters=False,
@@ -4392,23 +4394,23 @@ class ProjectManager:
                         success, msg = future.result()
                         if success:
                             completed.append(idx)
-                            print(f"Chunk {idx} completed: {msg}")
+                            print(f"Chunk {idx} completed: {get_safe_file_name(msg)}")
                         elif (audio_owner is not None or idx in speech_retry_budgets) and msg == AUDIO_GENERATION_CANCELLED:
                             was_cancelled = True
                         elif is_oom_failure(msg) and (speech_retry_budgets.get(idx) is None
                                 or speech_retry_budgets[idx].allows_memory_stepdown()):
                             retryable_oom = workers > 1
                             oom_failed.append((idx, msg))
-                            print(f"Chunk {idx} failed (VRAM): {msg}")
+                            print(f"Chunk {idx} failed (VRAM)")
                         else:
                             hard_failed.append((idx, msg))
-                            print(f"Chunk {idx} failed: {msg}")
+                            print(f"Chunk {idx} failed")
                     except Exception as e:
                         oom_failure = is_oom_failure(e) and (speech_retry_budgets.get(idx) is None
                             or speech_retry_budgets[idx].allows_memory_stepdown())
                         retryable_oom = oom_failure and workers > 1
                         (oom_failed if oom_failure else hard_failed).append((idx, str(e)))
-                        print(f"Chunk {idx} error: {e}")
+                        print(f"Chunk {idx} error: {type(e).__name__}")
                     if not retryable_oom:
                         speech_retry_budgets.pop(idx, None)
                     if progress_callback:
@@ -4499,7 +4501,7 @@ class ProjectManager:
 
         reordered = []
         for key, group_indices in groups.items():
-            print(f"  Voice group '{key}': {len(group_indices)} chunks")
+            print(f"  Voice group '{get_safe_file_name(key)}': {len(group_indices)} chunks")
             reordered.extend(group_indices)
 
         return reordered
@@ -4543,7 +4545,7 @@ class ProjectManager:
             except Exception as error:
                 if isinstance(error, (AudioGenerationCancelled, SynthesisWorkspaceUnavailable)):
                     raise
-                print(f'MP3 conversion failed: {error}')
+                print(f'MP3 conversion failed: {type(error).__name__}')
                 path = workspace.copy_wav()
             workspace.check_completed(path)
             return os.path.relpath(path, workspace.directory.parent.parent)
@@ -4577,7 +4579,7 @@ class ProjectManager:
             if isinstance(e, AudioGenerationCancelled):
                 raise
             if "invalid file" not in str(e).lower():
-                print(f"MP3 conversion failed: {e}")
+                print(f"MP3 conversion failed: {type(e).__name__}")
             wav_filename = f"{filename_base}.wav"
             wav_filepath = os.path.join(self.voicelines_dir, wav_filename)
             fd, staged_wav = tempfile.mkstemp(prefix=".chunk-", suffix=".wav",
@@ -4605,7 +4607,7 @@ class ProjectManager:
                 if attempt < 2:
                     time.sleep(0.1 * (attempt + 1))
                 else:
-                    print(f"Warning: Could not delete temp file {temp_path}")
+                    print(f"Warning: Could not delete temp file {get_safe_file_name(temp_path)}")
 
     def _remove_batch_temp_file(self, idx):
         # Registered paths, including deferred/substituted ones, belong only to
@@ -4633,13 +4635,13 @@ class ProjectManager:
                 **({'recovery_parent': recovery_parent}
                        if recovery_parent is not None and chunk.get('_synthesis_receipt') is not None else {}),
                 **({'publication_admission': publication_admission} if publication_admission is not None else {}))
-            print(f"Chunk {idx} completed: {audio_path}")
+            print(f"Chunk {idx} completed: {get_safe_file_name(audio_path)}")
             return "completed", idx, audio_path
         except Exception as e:
             if isinstance(e, AudioGenerationCancelled) or is_audio_generation_cancelled():
                 self._restore_cancelled_generation(chunk)
                 return "cancelled", idx, AUDIO_GENERATION_CANCELLED
-            print(f"Error processing chunk {idx}: {e}")
+            print(f"Error processing chunk {idx}: {type(e).__name__}")
             try:
                 from speech_verification_receipt import get_speech_verification_error_fields
                 updated = self._update_generation_fields(chunk, status="error", error=str(e),
@@ -4901,7 +4903,7 @@ class ProjectManager:
                         # cancellation, and never unlink or reset under failed
                         # admission. Stages stay deferred; the original error
                         # is re-raised below with a secondary warning.
-                        logger.warning("Warning: audio generation admission failed during failed batch cleanup; deferring legacy temp retirement and state reset: %s: %s", type(admission_error).__name__, admission_error)
+                        logger.warning("Warning: audio generation admission failed during failed batch cleanup; deferring legacy temp retirement and state reset: %s", get_safe_error(admission_error))
                         cancelled = None
                     if cancelled:
                         for idx in batch_indices:
@@ -4919,12 +4921,12 @@ class ProjectManager:
                             try:
                                 self._remove_batch_temp_file(idx)
                             except Exception as cleanup_error:
-                                logger.warning("Warning: could not retire failed batch temp file for chunk %s: %s: %s", idx, type(cleanup_error).__name__, cleanup_error)
+                                logger.warning("Warning: could not retire failed batch temp file for chunk %s: %s", idx, get_safe_error(cleanup_error))
                                 continue
                         try:
                             self._reset_captured_generations(captured, indices, set())
                         except Exception as reset_error:
-                            logger.warning("Warning: could not reset generating state after failed batch: %s: %s", type(reset_error).__name__, reset_error)
+                            logger.warning("Warning: could not reset generating state after failed batch: %s", get_safe_error(reset_error))
                     raise
                 if is_audio_generation_cancelled():
                     for idx in batch_indices:

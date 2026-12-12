@@ -4862,7 +4862,10 @@ def index_head_check(frozen_entries, response_entries):
             return False, "entry is not a JSON object", None
         n = coerce_index(item.get("n"))
         if isinstance(n, bool) or not isinstance(n, int) or not (0 <= n < k):
-            return False, f"entry has a missing or out-of-range index n={n!r}", None
+            from validation_reporting import get_log_safe_value
+            # A model index is never a speaker label, even if it looks like one.
+            shown = get_log_safe_value(n, allow_label=False)
+            return False, f"entry has a missing or out-of-range index n={shown}", None
         if n in by_index:
             return False, f"duplicate index n={n}", None
         by_index[n] = item
