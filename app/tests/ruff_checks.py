@@ -61,7 +61,7 @@ class RuffGateTests(unittest.TestCase):
         signature = output.split("[")[1].split("]")[0]
         self.baseline.write_text(
             f"tools/new file.py\tBLE001\t{signature}\tFixture fallback\n", encoding="utf-8")
-        self.check("\n" + source, 0)
+        self.assertNotIn("Stale", self.check("\n" + source, 0))
         self.assertIn("BLE001", self.check(source + source, 1))
         self.assertIn("BLE001", self.check(source.replace("print(0)", "print(2)"), 1))
 
@@ -124,7 +124,10 @@ class RuffGateTests(unittest.TestCase):
         for row in ("m.py\tB006\tabc\t  ", "m.py\tB006\tabc", "m.py\tB006\tabc\tx\ty", ""):
             with self.subTest(row=row):
                 self.baseline.write_text("# header\n" + row + "\n", encoding="utf-8")
-                self.assertIn("Ruff gate failed", self.check("pass\n", 2))
+                output = self.check("pass\n", 2)
+                self.assertIn("Ruff gate failed", output)
+                if row.count("\t") != 3:
+                    self.assertIn(f"{self.baseline}:2: expected 4 tab-separated columns", output)
 
     def test_wrong_ruff_version_fails_closed(self):
         pin = self.root / "requirements-lint.txt"
@@ -145,14 +148,17 @@ class RuffGateTests(unittest.TestCase):
                 result = subprocess.CompletedProcess(["ruff"], status, report, warning)
                 with patch.object(ruff_gate, "get_targets", return_value=["tools/new file.py"]), \
                         patch.object(subprocess, "run", return_value=result):
-                    self.assertIn(warning or "inconsistent Ruff report", self.check("pass\n", 2))
+                    output = self.check("pass\n", 2)
+                    self.assertIn(warning or "inconsistent Ruff report", output)
+                    # A source problem is not an install problem.
+                    self.assertNotIn("uv venv", output)
 
     def test_missing_ruff_prints_both_documented_installs(self):
         requirements = (ruff_gate.APP / "requirements-lint.txt").read_text(encoding="utf-8")
         with patch.object(ruff_gate, "run_ruff", side_effect=FileNotFoundError("ruff")):
             output = self.check("pass\n", 2)
-        for setup in ("uv venv ~/.local/share/aa2-lint && uv pip install --python ~/.local/share/aa2-lint/bin/python",
-                      "python -m venv ~/.local/share/aa2-lint && ~/.local/share/aa2-lint/bin/python -m pip install"):
+        for setup in ("mkdir -p ~/.local/bin && uv venv ~/.local/share/aa2-lint && uv pip install --python ~/.local/share/aa2-lint/bin/python",
+                      "mkdir -p ~/.local/bin && python -m venv ~/.local/share/aa2-lint && ~/.local/share/aa2-lint/bin/python -m pip install"):
             command = (setup + " -r app/requirements-lint.txt && "
                        "ln -sf ~/.local/share/aa2-lint/bin/ruff ~/.local/bin/ruff")
             self.assertIn(command, requirements)

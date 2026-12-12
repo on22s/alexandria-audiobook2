@@ -1,7 +1,7 @@
 # Developer and CI lint only. Review the baseline before changing this pin.
-# Run from the repository root. Put ~/.local/bin on PATH and create it with mkdir -p ~/.local/bin.
+# Run from the repository root. Put ~/.local/bin on PATH.
 # With uv, run
-# uv venv ~/.local/share/aa2-lint && uv pip install --python ~/.local/share/aa2-lint/bin/python -r app/requirements-lint.txt && ln -sf ~/.local/share/aa2-lint/bin/ruff ~/.local/bin/ruff
+# mkdir -p ~/.local/bin && uv venv ~/.local/share/aa2-lint && uv pip install --python ~/.local/share/aa2-lint/bin/python -r app/requirements-lint.txt && ln -sf ~/.local/share/aa2-lint/bin/ruff ~/.local/bin/ruff
 # Without uv, run
-# python -m venv ~/.local/share/aa2-lint && ~/.local/share/aa2-lint/bin/python -m pip install -r app/requirements-lint.txt && ln -sf ~/.local/share/aa2-lint/bin/ruff ~/.local/bin/ruff
+# mkdir -p ~/.local/bin && python -m venv ~/.local/share/aa2-lint && ~/.local/share/aa2-lint/bin/python -m pip install -r app/requirements-lint.txt && ln -sf ~/.local/share/aa2-lint/bin/ruff ~/.local/bin/ruff
 ruff==0.14.10

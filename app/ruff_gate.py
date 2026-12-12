@@ -60,10 +60,13 @@ def run_ruff(root, paths):
 
 def load_baseline(path):
     counts = Counter()
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if line.startswith("#"):
             continue
-        name, code, signatures, reason = line.split("\t")
+        try:
+            name, code, signatures, reason = line.split("\t")
+        except ValueError:
+            raise ValueError(f"{path}:{number}: expected 4 tab-separated columns") from None
         if not reason.strip() or not signatures.split():
             raise ValueError(f"missing signature or reason for {name} {code}")
         counts.update((name, code, sig) for sig in signatures.split())
@@ -151,11 +154,14 @@ def main(root=ROOT, baseline=BASELINE, *, prune=False):
                 print(f"Removed {sum(stale.values())} stale occurrences from {baseline}.")
             else:
                 print(f"Remove these occurrences from {baseline} or run the gate with --prune.")
+                if new:
+                    print("If you edited this code, move its reason to the new signature above.")
         print(f"Ruff checked {len(paths)} files, {len(findings)} findings, {new} new")
         return 1 if new else 0
     except (OSError, ValueError, RuntimeError, SyntaxError, subprocess.CalledProcessError) as error:
         print(f"Ruff gate failed: {error}", file=sys.stderr)
-        if isinstance(error, (FileNotFoundError, RuntimeError)):
+        # Only a missing or mismatched Ruff needs the install steps.
+        if isinstance(error, FileNotFoundError) or "Required version" in str(error):
             try:
                 instructions = (APP / "requirements-lint.txt").read_text(encoding="utf-8")
             except OSError:
