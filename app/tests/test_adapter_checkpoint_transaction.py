@@ -90,9 +90,28 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
         if process.is_alive():process.terminate();process.join(5);self.fail('owned child did not finish')
         return process.exitcode
 
-    def recover(self,adapter):
+    def recover(self,adapter,expected=0):
         result=subprocess.run([sys.executable,'-S',str(SCRIPT),'--recover-output',str(adapter)],capture_output=True,text=True,timeout=10)
-        self.assertEqual(0,result.returncode,result.stdout+result.stderr)
+        self.assertEqual(expected,result.returncode,result.stdout+result.stderr)
+        if expected:
+            self.assertIn('No manifest or checkpoint journal',result.stderr)
+
+    def test_recovery_refuses_unknown_output_before_creating_a_lock(self):
+        for target in ('voice', 'missing/voice', 'models/voice'):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root/'models').mkdir()
+                journal = get_adapter_checkpoint_journal(root/'models'/'other')
+                journal.write_text('retained')
+                before = _files(root)
+                result = subprocess.run([sys.executable, '-S', str(SCRIPT), '--recover-output', target],
+                                        cwd=root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(1, result.returncode)
+                self.assertIn('No manifest or checkpoint journal', result.stderr)
+                self.assertNotIn('finished', result.stdout)
+                self.assertNotIn(tmp, result.stderr)
+                self.assertEqual(before, _files(root))
+                self.assertFalse((root/'missing').exists())
 
     def test_successful_generation_preserves_auxiliaries_and_owns_matching_real_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -128,7 +147,9 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
                 with self.subTest(existing=existing,point=point),tempfile.TemporaryDirectory() as tmp:
                     adapter=self.fixture(Path(tmp),existing);before=_files(adapter) if existing else None
                     self.assertEqual(79,self.child(_crash_save,adapter,point));self.assertTrue(get_adapter_checkpoint_journal(adapter).exists())
-                    self.recover(adapter);self.recover(adapter)
+                    self.recover(adapter)
+                    # The first recovery consumed the only evidence in this manifest-free family.
+                    self.recover(adapter,expected=1)
                     if point in ('committed','partial-cleanup','cleaned'):
                         self.assertEqual('generation 2',validate_adapter_checkpoint_generation(adapter)['ref_sample_text'])
                         if existing:self.assertEqual('human auxiliary evidence',(adapter/'notes'/'keep.txt').read_text())
@@ -141,7 +162,7 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
             with self.subTest(point=point),tempfile.TemporaryDirectory() as tmp:
                 adapter=self.fixture(Path(tmp));before=_files(adapter)
                 self.assertEqual(79,self.child(_crash_save,adapter,'replacement'));self.assertEqual(81,self.child(_crash_recover,adapter,point))
-                self.recover(adapter);self.recover(adapter);self.assertEqual(before,_files(adapter));self.assertFalse(get_adapter_checkpoint_journal(adapter).exists())
+                self.recover(adapter);self.recover(adapter,expected=1);self.assertEqual(before,_files(adapter));self.assertFalse(get_adapter_checkpoint_journal(adapter).exists())
 
     def test_corrupt_original_and_unowned_journal_paths_refuse_without_mutation(self):
         for kind in ('original','workspace','adapter','prepared'):

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import tempfile
 import uuid
 
@@ -315,7 +316,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--recover-output', required=True)
     args = parser.parse_args()
-    with ensure_adapter_checkpoint(args.recover_output):
+    adapter = Path(os.path.abspath(args.recover_output))
+    if not (adapter.parent / 'manifest.json').is_file() and not os.path.lexists(get_adapter_checkpoint_journal(adapter)):
+        print('No manifest or checkpoint journal for this output. Check --recover-output.', file=sys.stderr)
+        return 1
+    with ensure_adapter_checkpoint(adapter):
         print('Adapter checkpoint recovery finished')
     return 0
 

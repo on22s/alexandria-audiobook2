@@ -94,6 +94,7 @@
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_interrupted_recovery_resumes_after_each_native_restore_and_terminal_cleanup"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_journal_replaced_before_durability_error_is_recovered_from_actual_marker"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_reader_waits_on_publication_and_observes_one_complete_generation"
+    , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_recovery_refuses_unknown_output_before_creating_a_lock"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_shared_family_admission_refuses_pending_cli_or_legacy_swap"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_successful_generation_preserves_auxiliaries_and_owns_matching_real_artifacts"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_unlocked_auxiliary_change_during_staging_is_preserved_and_publication_refused"
@@ -10848,10 +10849,12 @@
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_worker_report_carries_skip_reasons_to_the_verdict"
   ]
   , "test_log_privacy_followups": [
-    "tests.test_log_privacy_followups.DiagnosticLogs.test_connection_errors_hide_host_fields_and_ports_but_keep_file_names"
+    "tests.test_log_privacy_followups.DiagnosticLogs.test_apostrophes_preserve_prose_and_do_not_end_paths"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_connection_errors_hide_host_fields_and_ports_but_keep_file_names"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_llama_server_context_stays_visible_without_the_url"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_loader_handles_quotes_fractions_and_tabs"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_local_and_remote_failures_keep_only_safe_reasons"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_ssh_and_host_fields_keep_the_reason_and_file"
     , "tests.test_log_privacy_followups.EditorLogs.test_drift_failure"
     , "tests.test_log_privacy_followups.EditorLogs.test_drift_flag_keeps_score_and_reference_name"
     , "tests.test_log_privacy_followups.EditorLogs.test_epub_progress_is_safe_in_live_and_saved_logs"

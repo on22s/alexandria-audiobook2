@@ -715,6 +715,13 @@ runpy.run_path('train_lora.py', run_name='__main__')
     def test_syntax_error_source_hides_quoted_paths(self):
         for source, shown in (('open("/srv/tester/My Books/book.txt" +', 'open("book.txt" +'),
                               (r'open(r"C:\tester\My Books\book.txt" +', 'open(r"book.txt" +'),
+                              ('x = /srv/tester/My Books / +', 'x = <redacted> +'),
+                              ('x = /srv/tester/My Books / Old/book.txt', 'x = book.txt'),
+                              ("""x = /srv/tester/My Books / Old/book.txt + "it's""", """x = book.txt + "it's"""),
+                              (r"x = '\'/srv/tester/My Books / Old/book.txt", "x = 'book.txt"),
+                              (r"x = '\' /srv/tester/My Books / Old/book.txt", "x = 'book.txt"),
+                              ('x = "/srv/tester/a.txt" / b +', 'x = "a.txt" / b +'),
+                              ('x = a / b + /srv/tester/Old/book.txt', 'x = a / b + book.txt'),
                               ('x = /home/tester/book.txt +', 'x = book.txt +'),
                               ('open("/srv/tester/My Books / Old/book.txt', 'open("book.txt'),
                               ("open('/srv/tester/My Books / Old/book.txt", "open('book.txt"),

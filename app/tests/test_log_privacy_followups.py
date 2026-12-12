@@ -192,6 +192,12 @@ class DiagnosticLogs(unittest.TestCase):
                 ("host='zq7host.py' retry zq7host.py:443", '<redacted> retry <redacted>:443'),
                 ('name.example:42', '<redacted>'),
                 ('name.example:42.', '<redacted>.'),
+                ("host='.' retry ... at /srv/Zq7Private/a.mp3 . done", '<redacted> retry ... at a.mp3 . done'),
+                ('host=api my-api', '<redacted> my-api'),
+                ("host='fe80::1%eth0' retry fe80::1%eth0", '<redacted> retry <redacted>'),
+                ("host='FE80::1' retry FE80::1", '<redacted> retry <redacted>'),
+                # A dotted Python basename is indistinguishable from a multi-label .py host.
+                ('worker.test.py:42 bad', '<redacted> bad'),
                 ('zq7host.example:7', '<redacted>')]:
             with self.subTest(message=message):
                 self.assertEqual(expected, get_path_free_text(message))
@@ -217,12 +223,52 @@ class DiagnosticLogs(unittest.TestCase):
                     self.assertNotIn(private, log)
         for text in ('cannot open host.json: invalid', 'read zq7host.example failed', 'worker.py:42: bad value',
                      'File worker.py:42 in run', 'config.json:12', 'main.js:13', 'config.yaml:4', 'config.yml:5',
+                     'seq 1:2:3:4:5:6:7:8 kept', 'my-worker.py:42 bad',
                      'loss:0.52 lr:0.0001', 'at 12:30:45 UTC', 'timecode 01:02:03:04 marker',
                      # A bare two-label .py domain looks like a Python source location.
                      'worker.py:42', 'zq7host.py:443 refused',
                      'file voice.wav: invalid at 12:34', 'manifest.json.lock'):
             with self.subTest(text=text):
                 self.assertEqual(text, get_path_free_text(text))
+
+    def test_ssh_and_host_fields_keep_the_reason_and_file(self):
+        for message, expected in [
+                ('ssh: connect to host zq7host.example port 22: Connection refused',
+                 'ssh: connect to host <redacted> port 22: Connection refused'),
+                ('ssh: Could not resolve hostname zq7host.example: unknown',
+                 'ssh: Could not resolve hostname <redacted> unknown'),
+                ("SSH to 'zq7host.example' failed", 'SSH to <redacted> failed'),
+                ('zq7user@fe80::1: Permission denied', '<redacted>: Permission denied'),
+                ('zq7user@zq7host.example: Permission denied (publickey).',
+                 '<redacted>: Permission denied (publickey).'),
+                ('connect to zq7user@zq7host.example:22 refused', 'connect to <redacted> refused'),
+                ('zq7-user@[2001:db8::5]:22 refused', '<redacted> refused'),
+                ("{'host': 'zq7host.example', 'port': 7860}", "{<redacted>, 'port': 7860}"),
+                ('{"hostname": "zq7host.example"}', '{<redacted>}'),
+                ('Host: zq7host.example', '<redacted>'),
+                ('hostname=zq7host.example', '<redacted>'),
+                ("host='zq7user@zq7host.example' retry zq7user@zq7host.example", '<redacted> retry <redacted>'),
+                ("host='zq7user@zq7host.example' retry zq7host.example", '<redacted> retry <redacted>'),
+                ("host='[2001:db8::5]' retry 2001:db8::5", '<redacted> retry <redacted>'),
+                ("host='[2001:db8::5]:22' retry 2001:db8::5", '<redacted> retry <redacted>'),
+                ("host='[.]' retry ...", '<redacted> retry ...'),
+                ("host='zq7host.example:22' retry zq7host.example", '<redacted> retry <redacted>'),
+                ('ghost=ok vhost: ready', 'ghost=ok vhost: ready')]:
+            with self.subTest(message=message):
+                self.assertEqual(expected + ' in a.mp3', get_path_free_text(message + ' in /srv/Zq7Private/a.mp3'))
+
+    def test_apostrophes_preserve_prose_and_do_not_end_paths(self):
+        for message, expected in [
+                ("Can't open /srv/Zq7Private/a.mp3", "Can't open a.mp3"),
+                ("It's at /srv/Zq7Private/x.mp3", "It's at x.mp3"),
+                ("lock on 'Zq7Private O'Brien Disc 1/01 Intro.mp3'", "lock on '01 Intro.mp3'"),
+                (r"lock on 'Zq7Private O'Brien Disc 1\01 Intro.mp3'", "lock on '01 Intro.mp3'"),
+                ("run app/adapter_checkpoint_transaction.py --recover-output '/srv/O'\"'\"'Zq7/lora_models/voice'",
+                 "run adapter_checkpoint_transaction.py --recover-output 'voice'"),
+                ('lock on /srv/Zq7Private "foo/bar" /a.mp3', 'lock on a.mp3'),
+                ("It's 3/4 done, see https://example.test/private", "It's 3/4 done, see <redacted>")]:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
 
     def test_loader_handles_quotes_fractions_and_tabs(self):
         # The final component can be a file name. We deliberately keep it

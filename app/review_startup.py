@@ -479,98 +479,106 @@ def get_safe_file_name(path):
     return name if name and name.isprintable() and _is_credential_free(name) else '<redacted>'
 
 
-# A directory can contain spaces and either quote. Keep everything between
-# the first and last path separators private, even if quotes are unbalanced.
-_URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
-# Connection pools quote the host separately from the port. Remove the
-# quotes too, so a later URL path cannot swallow the intervening reason.
-_HOST = re.compile(
-    r"""\bhost[ \t]*=[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s,)]+))"""
+# Tokenize the whole diagnostic together. In particular an apostrophe in a
+# word must have the same meaning for counters, quoted paths and division.
+_LOG_TOKEN = re.compile(
+    r"(?P<url>\b[a-z][a-z0-9+.-]*://\S+)"
+    r"|(?:(?P<ssh>\b(?:connect to host|could not resolve hostname|SSH to)[ \t]+)"
+    r"""|(?:\bhost(?:name)?|'host(?:name)?'|"host(?:name)?")[ \t]*[:=][ \t]*)"""
+    r"""(?:'(?P<single>[^'\n]*)'|"(?P<double>[^"\n]*)"|(?P<bare>[^\s,)}]+))"""
+    r"|(?P<login>(?<![\w.+-])[\w.+-]+@(?:\[[\w:.%-]+\](?::\d+)?|[\w.:%-]*[\w%-]))"
     # A numeric IPv6 endpoint without :: needs eight groups before the port.
     # Keep shorter numeric sequences such as 01:02:03:04 as timecodes.
-    r"|(?<![\w.-])(?:(?!(?:[0-9]{1,4}:){3,7}[0-9]{1,5}\b(?!:))"
+    r"|(?P<endpoint>(?<![\w.-])(?:(?!(?:[0-9]{1,4}:){3,7}[0-9]{1,5}\b(?!:))"
     r"(?:[a-f0-9]{0,4}:){2,7}[a-f0-9]{1,4}"
     # Keep worker.py:42 but hide multi-label domains such as api.example.com.py:443.
     r"|(?!\d+:|[\w-]+\.py:\d+\b|[\w.-]+\.(?:json|js|ya?ml):\d+\b)"
     r"(?:\[[\w:.%-]+\]|[\w-][\w.-]*))"
     # A decimal point belongs to the number. A final period ends the sentence.
-    r":[0-9]{1,5}\b(?!\.?\d)",
-    re.I)
-_HOST_VALUE = re.compile(r"\w[\w.-]*|\[[\w:.%-]+\]|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
-_COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$", re.M)
-_SLASH_TOKEN = re.compile(
-    r"(?P<apostrophe>(?<=[^\W\d_])'(?=[^\W\d_]))"
-    r"""|(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$))|['"\\/\n]""")
-_QUOTED_PATH = re.compile(r"""(['"])([^'"\n]*[\\/][^'"\n]*)\1""")
-_PATH = re.compile(
-    r"""(?:(?<=['"])[^'"\n\\/]*|(?<![^\s'"])[^\s'"\\/]*)[\\/](?:[^\n]*[\\/])?[^\s'"]*""")
+    r":[0-9]{1,5}\b(?!\.?\d))"
+    r"""|(?P<apostrophe>(?<=[^\W\d_])'(?=[^\W\d_])|'"'"')"""
+    r"|(?P<count>(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$)))"
+    r"""|(?P<quote>['"])|(?P<separator>[\\/])|\s+""", re.I)
+_HOST_VALUE = re.compile(r"(?P<name>\w[\w.-]*|\[[\w:.%-]+\])(?::\d+)?|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
+_COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$")
 
 
 def get_path_free_text(text, *, syntax_source=False):
     """Free text with paths cut to file names and endpoints removed."""
-    text = _URL.sub('\0', str(text))
-    # urllib3 repeats the pool host in the DNS or timeout reason.
     hosts = set()
 
-    def hide_host(match):
-        value = match[1] or match[2] or match[3]
-        # Always hide the field. Never replace path separators or counts
-        # elsewhere in the message just because they appeared in a field.
-        if value and value != 'None' and not value.isdecimal() and _HOST_VALUE.fullmatch(value):
-            hosts.add(value)
-        return '\0'
+    def clean_line(line):
+        # Keep token boundaries so a quoted argument can be cut separately
+        # from the bare script that precedes it in a recovery command.
+        # A final "got K/L" is a count even after a path in this diagnostic.
+        result = _COUNT_RESULT.match(line)
+        pieces = []
+        paths = []
+        quotes = []
+        quote = None
+        word = end = 0
+        escaped = False
+        for match in _LOG_TOKEN.finditer(line):
+            gap = line[end:match.start()]
+            pieces.append(gap)
+            end = match.end()
+            token = match[0]
+            if match['url'] or match['login'] or match['endpoint']:
+                token = '\0'
+            elif match['single'] is not None or match['double'] is not None or match['bare']:
+                # Only reuse host-shaped fields. A separator or a number in
+                # a malformed field must never remove one elsewhere.
+                value = (match['single'] or match['double'] or match['bare'] or '').strip()
+                value = value.rsplit('@', 1)[-1]
+                host = _HOST_VALUE.fullmatch(value)
+                if host:
+                    name = host['name'] or value
+                    if name != 'None' and not name.isdecimal():
+                        hosts.add(name)
+                        if name.startswith('[') and ':' in name:
+                            hosts.add(name[1:-1])
+                token = (match['ssh'] or '') + '\0'
+            elif match['quote'] and not (syntax_source and escaped and not gap):
+                if quote is None or quote == token:
+                    quotes.append(len(pieces))
+                    quote = None if quote else token
+                    word = len(pieces) + 1
+            elif match['separator'] or match['count']:
+                # A trailing space can belong to a folder. Only split
+                # division before a path or after a complete string.
+                after_string = quotes and paths and paths[-1][1] == quotes[-1]
+                division = (syntax_source and token == '/' and not quote and (not paths or after_string)
+                            and line[match.start() - 1:match.start()].isspace() and line[end:end + 1].isspace())
+                counter = match['count'] and not quote and (not paths or (result and end == len(line)))
+                if not division and not counter and (not paths or paths[-1][0] != word):
+                    paths.append((word, None))
+            elif token.isspace() and not quote:
+                word = len(pieces) + 1
+            if paths and paths[-1][1] is None and word != paths[-1][0]:
+                paths[-1] = (paths[-1][0], len(pieces))
+            escaped = token == '\\' and (not escaped or bool(gap))
+            pieces.append(token)
+        pieces.append(line[end:])
+        if paths:
+            # Spaces and quotes are legal inside a folder. Keep everything
+            # between separators private unless one complete quoted argument
+            # is separate from the bare path at the other end.
+            cuts = [(paths[0][0], paths[-1][1])]
+            if len(quotes) == 2 and len(paths) > 1:
+                quoted = (quotes[0] + 1, quotes[1])
+                if paths[-1] == quoted and paths[-2][1] < quotes[0]:
+                    cuts = [(paths[0][0], paths[-2][1]), quoted]
+                elif paths[0] == quoted and quotes[1] + 1 < paths[1][0]:
+                    cuts = [quoted, (paths[1][0], paths[-1][1])]
+            for start, stop in reversed(cuts):
+                pieces[start:stop] = [get_safe_file_name(''.join(pieces[start:stop]))]
+        return ''.join(pieces)
 
-    text = _HOST.sub(hide_host, text)
+    text = '\n'.join(clean_line(line) for line in str(text).split('\n'))
+    # urllib3 repeats the pool host in the DNS or timeout reason.
     for host in sorted(hosts, key=len, reverse=True):
         text = re.sub(r'(?<![\w-])' + re.escape(host) + r'(?![\w-])', '\0', text, flags=re.I)
-    text = text.replace('\0', '<redacted>')
-    # Protect the result in "expected N/M entries in <file>, got K/L".
-    # Inside quotes or after a separator, treat "Disc 1/01 Intro.mp3"
-    # as a folder and file even when the slash looks like a fraction.
-    text = _COUNT_RESULT.sub(lambda m: m[1] + '\0' + m[2], text)
-    in_path = False
-    quote = None
-
-    def protect_counter(match):
-        nonlocal in_path, quote
-        token = match.group()
-        if match['apostrophe']:
-            return token
-        if token in ("'", '"'):
-            quote = None if quote == token else quote or token
-        elif len(token) == 1:
-            in_path = token != '\n'
-            if token == '\n':
-                quote = None
-        elif not in_path and not quote:
-            return token.replace('/', '\0')
-        return token
-
-    text = _SLASH_TOKEN.sub(protect_counter, text)
-    # Handle a separate quoted file in a diagnostic that also names a
-    # bare file. With extra quotes the boundary is ambiguous, so the
-    # whole span goes through the conservative filter below.
-    if text.count("'") + text.count('"') == 2:
-        text = _QUOTED_PATH.sub(lambda m: m[1] + get_safe_file_name(m[2]) + m[1], text)
-    # Only split division outside strings. A path can contain a spaced
-    # slash even when a syntax error left its closing quote missing.
-    parts = []
-    start = 0
-    if syntax_source:
-        quote = None
-        for token in re.finditer(r"""\\.|['"]|(?<=\s)/(?=\s)""", text):
-            mark = token[0]
-            if quote:
-                if mark == quote:
-                    quote = None
-            elif mark in ("'", '"'):
-                quote = mark
-            elif mark == '/':
-                parts.append(text[start:token.start()])
-                start = token.end()
-    parts.append(text[start:])
-    return '/'.join(_PATH.sub(lambda match: get_safe_file_name(match.group(0)), part)
-                    for part in parts).replace('\0', '/')
+    return text.replace('\0', '<redacted>')
 
 
 def get_safe_error(error):
