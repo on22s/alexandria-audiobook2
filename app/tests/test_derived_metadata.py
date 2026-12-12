@@ -323,6 +323,11 @@ class DerivedMetadataTests(unittest.TestCase):
         payload = python.with_name("fixture_interpreter.py")
         payload.write_text('import json,pathlib,sys\nroot=pathlib.Path('+repr(str(root))+')\n'
             'with (root/"calls").open("a") as handle:handle.write(json.dumps(sys.argv[1:])+"\\n")\n'
+            'if sys.argv[1]=="app/ruff_gate.py" and (root/"fail-lint").exists():sys.exit(1)\n'
+            'if sys.argv[1]=="app/ruff_gate.py" and (root/"missing-ruff").exists():\n'
+            ' sys.path.insert(0,str(root/"app"))\n import ruff_gate\n from unittest.mock import patch\n'
+            ' with patch.object(ruff_gate,"run_ruff",side_effect=FileNotFoundError("ruff")):\n'
+            '  sys.exit(ruff_gate.main())\n'
             'if sys.argv[1]=="-":\n sys.argv=sys.argv[1:];exec(sys.stdin.read())\n'
             'elif sys.argv[1].endswith("collect_results.py") and "--check" not in sys.argv:\n (root/"RESULTS_INDEX.md").write_text("resolved\\n")\n')
         python.write_text('#!/bin/sh\nexec %s %s "$@"\n'
@@ -438,12 +443,29 @@ class DerivedMetadataTests(unittest.TestCase):
             self.assertEqual([
                 'audit_experiment_artifacts.py', 'audit_legacy_attribution.py',
                 'collect_results.py', 'goal_evidence_audit.py', 'extract_ui_catalog.py',
-                'update_test_inventory.py', 'verify_release.py'],
+                'update_test_inventory.py', 'ruff_gate.py', 'verify_release.py'],
                 [Path(args[0]).name for args in calls])
             self.assertFalse(any('--check' in args for args in calls),
                              'ready must delegate checks instead of repeating them')
             self.assertEqual(['verify_release.py','--skip-evidence-recheck','--local-units','--shard','2/3'],
                              calls[-1])
+
+            (root/'fail-lint').touch()
+            result=self.run_script(root,'ready.sh','--shard','2/3')
+            self.assertEqual(1,result.returncode,result.stdout+result.stderr)
+            calls=[json.loads(line) for line in (root/'calls').read_text().splitlines()]
+            self.assertEqual(['app/ruff_gate.py'],calls[-1])
+
+            (root/'fail-lint').unlink()
+            (root/'missing-ruff').touch()
+            for name in ('ruff_gate.py','requirements-lint.txt'):
+                shutil.copyfile(ROOT/'app'/name,root/'app'/name)
+            result=self.run_script(root,'ready.sh')
+            self.assertEqual(1,result.returncode,result.stdout+result.stderr)
+            self.assertIn('uv venv ~/.local/share/aa2-lint',result.stderr)
+            self.assertIn('ln -sf ~/.local/share/aa2-lint/bin/ruff ~/.local/bin/ruff',result.stderr)
+            calls=[json.loads(line) for line in (root/'calls').read_text().splitlines()]
+            self.assertEqual(['app/ruff_gate.py'],calls[-1])
 
     def test_ready_targets_its_own_checkout_when_invoked_from_another_repo(self):
         with tempfile.TemporaryDirectory() as tmp:

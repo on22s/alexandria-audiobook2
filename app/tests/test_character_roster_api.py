@@ -92,7 +92,8 @@ class CharacterRosterApiTests(unittest.IsolatedAsyncioTestCase):
         self.source.write_text('😀'+SOURCE1, encoding='utf-8')
         metadata=await self.metadata()
         result=await self.client.get(BASE+'/source',params={'context_revision':metadata['context_revision'],'quote':'Alice'})
-        self.assertEqual(200,result.status_code,result.text);match=result.json()['matches'][0]
+        self.assertEqual(200,result.status_code,result.text)
+        match=result.json()['matches'][0]
         self.assertEqual(('😀'+SOURCE1).index('Alice'),match['start_char'])
         value=proposal('😀'+SOURCE1,[entry('😀'+SOURCE1,A,'ALICE','Alice')],[decision('add',[],[A])])
         value['entries'][0]['evidence'][0].update(start_char=None,end_char=None)
