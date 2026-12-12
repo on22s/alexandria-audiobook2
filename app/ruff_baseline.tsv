@@ -1,0 +1,1253 @@
+# File, rule, occurrence signatures, reason. See app/ruff_gate.py.
+.claude/skills/aa2-ci-triage/ci_failures.py	B007	58e2895e2e2db59a	Retain the existing loop unpacking.
+ab_test_runtime/evidence/thunder_20260929/_ecapa_batch.py	BLE001	1b927228b8847326 c2fbd13e0b2178d7	main - Boundary reports failure or records an unavailable result.
+ab_test_runtime/evidence/thunder_20260929/asr_backends.py	B006	c2723847b8990df7 3db294640e5e8632 517d7f8bb65b41c7	Review shared default state separately.
+ab_test_runtime/evidence/thunder_20260929/asr_backends.py	B905	df7539f35893b2fe	Preserve zip truncation until input lengths are checked.
+ab_test_runtime/evidence/thunder_20260929/asr_backends.py	BLE001	31b7ce9e7780e8d5 f2cd1bafa47fa9d5 6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+ab_test_runtime/evidence/thunder_20260929/lora_serving_eval.py	B023	0742b37677a8eaf5 02f5009fecca5a41 a074e9d5c1984b61 809852b795774b38 62da5466ca115c16 7189b715ac28ad92 9afbfade8b460452 b106af57197bb539 f7c44a4b32a6aa16 f2a53c15f4f3f088 d0e4c5334d717078 5eba9e29859b5905 adbc8811d9391add 5f713426bf6eecbd 5f713426bf6eecbd cbb2e9eac9750dd4 2b3d91da145b3461 2b3d91da145b3461 46035a576195b464 06fa54421125da07 c436ce20b23a1887 207701f3a29052ab 67ad933d8e804bcd 9cbca99f6f428725 5234f43eb572adea bb2dda22d2d58109 e85840842ad29c2a 901f2aca399ef4d5 c23583f902558c3f ef922c4f029da4f2 1f611a49441e01e7 efddc572777f468e 1cd72fabfc701152 f1d3068f8ec868d0 40d82201e21fe4b5 57ab7924215ba6fe af943afe592147f3 c6254097b0ddcf07 aad15968a5d82f21 5e01a403da5985b8 5d7969d01aef19d3 5b218f047bc648ca 314f497f1d822d0d 80f752a2bf9be7ed	Keep loop closure binding pending a lifetime review.
+ab_test_runtime/evidence/thunder_20260929/lora_serving_eval.py	B905	f3925008e199b5fc 352c6a546a19f916	Preserve zip truncation until input lengths are checked.
+ab_test_runtime/evidence/thunder_20260929/lora_serving_eval.py	BLE001	00215e5f707ac678	call - Boundary reports failure or records an unavailable result.
+ab_test_runtime/evidence/thunder_20260929/tnr1/lora_serving_eval.py	B023	0742b37677a8eaf5 02f5009fecca5a41 a074e9d5c1984b61 809852b795774b38 62da5466ca115c16 7189b715ac28ad92 9afbfade8b460452 b106af57197bb539 f7c44a4b32a6aa16 f2a53c15f4f3f088 d0e4c5334d717078 5eba9e29859b5905 adbc8811d9391add 5f713426bf6eecbd 5f713426bf6eecbd cbb2e9eac9750dd4 2b3d91da145b3461 2b3d91da145b3461 46035a576195b464 06fa54421125da07 c436ce20b23a1887 207701f3a29052ab 67ad933d8e804bcd 9cbca99f6f428725 5234f43eb572adea bb2dda22d2d58109 e85840842ad29c2a 901f2aca399ef4d5 c23583f902558c3f ef922c4f029da4f2 1f611a49441e01e7 efddc572777f468e 1cd72fabfc701152 f1d3068f8ec868d0 40d82201e21fe4b5 57ab7924215ba6fe af943afe592147f3 c6254097b0ddcf07 aad15968a5d82f21 5e01a403da5985b8 5d7969d01aef19d3 5b218f047bc648ca 314f497f1d822d0d 80f752a2bf9be7ed	Keep loop closure binding pending a lifetime review.
+ab_test_runtime/evidence/thunder_20260929/tnr1/lora_serving_eval.py	B905	f3925008e199b5fc 352c6a546a19f916	Preserve zip truncation until input lengths are checked.
+ab_test_runtime/evidence/thunder_20260929/tnr1/lora_serving_eval.py	BLE001	00215e5f707ac678	call - Boundary reports failure or records an unavailable result.
+ab_test_runtime/evidence/thunder_20260929/tts_batch_quality_20260929.py	B023	93ff07da286898c9 28742eb5c1b03c86 28742eb5c1b03c86	Keep loop closure binding pending a lifetime review.
+ab_test_runtime/evidence/thunder_20260929/tts_batch_quality_20260929.py	B905	ef8b12303c1c1b45	Preserve zip truncation until input lengths are checked.
+ab_test_runtime/evidence/thunder_20260929/tts_ctl_20260929.py	B023	93ff07da286898c9 28742eb5c1b03c86 28742eb5c1b03c86	Keep loop closure binding pending a lifetime review.
+ab_test_runtime/evidence/thunder_20260929/tts_ctl_20260929.py	B905	ef8b12303c1c1b45	Preserve zip truncation until input lengths are checked.
+ab_test_runtime/evidence/thunder_20260929/tts_vram_benchmark.py	BLE001	b358f3bcfaf37a06	gpu_name - Boundary reports failure or records an unavailable result.
+ab_test_runtime/evidence/thunder_20260929/tts_vram_benchmark.py	BLE001	fe946d3045ef4c66	run_sweep - Boundary reports failure or records an unavailable result.
+ab_test_runtime/evidence/thunder_20260929/tts_vram_benchmark.py	BLE001	85cc70ca7df06c20	vram_state - Boundary reports failure or records an unavailable result.
+ab_test_runtime/evidence/thunder_20260929/verify_tts_audio.py	B905	9d12ef76d56885f1 3f2f86bff493c1ba	Preserve zip truncation until input lengths are checked.
+ab_test_runtime/evidence/thunder_campaign_20260929/distill_train_gemma4_michel2_full_20260923c.py	B905	89e2f7be89badd33	Preserve zip truncation until input lengths are checked.
+ab_test_runtime/evidence/thunder_results_20260930/verify_audio_portable.py	B905	012de578c8de2f81	Preserve zip truncation until input lengths are checked.
+ab_test_runtime/evidence/thunder_results_20260930/verify_audio_portable.py	BLE001	e9e210834b8a422c	main - Historical rejection probe accepts any error. Review false passes.
+ab_test_runtime/evidence/thunder_results_20260930/verify_identity.py	B905	4f870cc89b26080a 7eb2acb2f036a55b 599e10b5b1b90164 f9fb20dba9127268 010b5f8f9711d83f 9c8a09c8b3a8c9a6	Preserve zip truncation until input lengths are checked.
+alexandria_alignment.py	B905	4151337f10b6b101	Preserve zip truncation until input lengths are checked.
+alexandria_batch_processor.py	BLE001	1ee2723d3c53fcab	check_disk_space - Boundary reports failure or records an unavailable result.
+alexandria_batch_processor.py	BLE001	b0f20dc220f3c950	get_gpu_stats - Boundary reports failure or records an unavailable result.
+alexandria_batch_processor.py	BLE001	ccb83bc2a2358ec1	process_file - Boundary reports failure or records an unavailable result.
+alexandria_compare.py	BLE001	3cc78a7c62ecd926	log_decision - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	B905	3c9d1fba48f0bb0d	Preserve zip truncation until input lengths are checked.
+alexandria_preparer_rocm_compatible.py	BLE001	9ebe77d0e73d594c	_annotate_batch - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	BLE001	dfc55aaa2a3bffb6	_sweep_orphan_wavs - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	BLE001	a6eba8e5e47691af	_wav_overflow_info - Preserve WAV overflow fallback. Review false negatives.
+alexandria_preparer_rocm_compatible.py	BLE001	32669225a5a2c853	annotate_chunks - Annotation failures count against the failure limit before text fallback.
+alexandria_preparer_rocm_compatible.py	BLE001	9a0c62f6d88d289e	annotate_chunks - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	BLE001	c82a81b105ab94cc	apply_annotation_batch - Annotation failures count against the failure limit before text fallback.
+alexandria_preparer_rocm_compatible.py	BLE001	a0027c4c160d75f9 c6b48bddb11da5e9 7691e841ebab0ef4	choose_and_transcribe - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	BLE001	19011d5ad099e0e1	detect_speaker_count - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	BLE001	43ee0f7fce1d74f7	extract_metadata_for_naming - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	BLE001	37233ed094aae700 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	BLE001	aa853fe32f7c5bd5	main - Best-effort cleanup preserves the primary outcome.
+alexandria_preparer_rocm_compatible.py	BLE001	69f23f928885427b 52ced1c712b95f63 87c73eac739b4bf7	main - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	BLE001	9db21293b1927180	validate_inputs - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	S110	7c4a99582b096ae4	main - Best-effort cleanup preserves the primary outcome.
+app/attribution_adapter.py	B904	e7c9fca851464d6c 3591c5a482033771	Preserve exception chains and existing error reporting.
+app/attribution_prompt_variants.py	B905	7fd606fd3261397d 97f2c8d41d2c75c4 3b210f82c520efbc	Preserve zip truncation until input lengths are checked.
+app/attribution_prompt_variants.py	BLE001	013c84685fc6df3f	rolling_summary - Summary failure warns and keeps the previous context.
+app/audio_export.py	BLE001	c798ec1f4771b99a	write_pcm_wav - Close failure retained for the caller.
+app/audio_export_plan.py	B905	439c2154b9c3694d	Preserve zip truncation until input lengths are checked.
+app/audio_pcm_producer.py	B905	eddd7b6a5256c959 e17690274bc1e16b b6b536a6e8840432 01563af95d616476	Preserve zip truncation until input lengths are checked.
+app/audio_pcm_producer.py	BLE001	1251679a05209b31 1251679a05209b31	__exit__ - Best-effort cleanup preserves the primary outcome.
+app/audio_pcm_producer.py	BLE001	9e6fc951cdd0d139 9e6fc951cdd0d139	append - Best-effort cleanup preserves the primary outcome.
+app/audio_pcm_producer.py	S110	c4e1e0d565621634 c4e1e0d565621634	__exit__ - Best-effort cleanup preserves the primary outcome.
+app/audio_pcm_producer.py	S110	9dc8f735dcc44617 9dc8f735dcc44617	append - Best-effort cleanup preserves the primary outcome.
+app/audio_streaming.py	BLE001	9e6fc951cdd0d139	write_combined_pcm - Best-effort cleanup preserves the primary outcome.
+app/audio_streaming.py	BLE001	1251679a05209b31	write_combined_wav - Best-effort cleanup preserves the primary outcome.
+app/audio_streaming.py	BLE001	edd663b35bb9765e edd663b35bb9765e	write_producer_wav, write_track_wav - Best-effort cleanup preserves the primary outcome.
+app/audio_streaming.py	S110	9dc8f735dcc44617	write_combined_pcm - Best-effort cleanup preserves the primary outcome.
+app/audio_streaming.py	S110	c4e1e0d565621634	write_combined_wav - Best-effort cleanup preserves the primary outcome.
+app/audio_streaming.py	S110	2123a02cb327e151 2123a02cb327e151	write_producer_wav, write_track_wav - Best-effort cleanup preserves the primary outcome.
+app/audio_take_history.py	B007	d364446c8407cdd8	Retain the existing loop unpacking.
+app/audiobookshelf_delivery.py	BLE001	4e9a02f89949d73d 4e9a02f89949d73d 4e9a02f89949d73d 4e9a02f89949d73d 4e9a02f89949d73d	_download_candidate_digest, _fetch_item_detail, _post_snapshot, _read_json_limited, get_libraries - Best-effort cleanup preserves the primary outcome.
+app/audiobookshelf_delivery.py	BLE001	aa853fe32f7c5bd5	get_library_items - Best-effort cleanup preserves the primary outcome.
+app/audiobookshelf_delivery.py	BLE001	023dca4ab2cd0597	send_preview - Boundary reports failure or records an unavailable result.
+app/audiobookshelf_delivery.py	S110	60b4d6709741accf 60b4d6709741accf 60b4d6709741accf 60b4d6709741accf 60b4d6709741accf	_download_candidate_digest, _fetch_item_detail, _post_snapshot, _read_json_limited, get_libraries - Best-effort cleanup preserves the primary outcome.
+app/audiobookshelf_delivery.py	S110	7c4a99582b096ae4	get_library_items - Best-effort cleanup preserves the primary outcome.
+app/benchmark_runner.py	B905	a36eaa5868d83685 a36eaa5868d83685	Preserve zip truncation until input lengths are checked.
+app/benchmark_runner.py	BLE001	4c12f35b2130f7df 4c12f35b2130f7df	_measure_llm_network_rtt, _rtt_probe_seconds - Optional network measurement uses a missing value.
+app/benchmark_worker_protocol.py	BLE001	22a825fcbe4edb5e	emit_benchmark_worker_result - Boundary reports failure or records an unavailable result.
+app/book_state_transaction.py	B905	d7f71d84e2f75389 80c442860bb89490 80c442860bb89490 82e4478d02116842 ffe1af4feb055941 82e4478d02116842 82e4478d02116842 4556dd327ef731f0 ea82f7e82d21e899 82e4478d02116842 ffe1af4feb055941 17ee972eb5c7aaef ffe1af4feb055941 17ee972eb5c7aaef 17ee972eb5c7aaef ffe1af4feb055941 ffe1af4feb055941 82e4478d02116842 50e37ff184aeae98 85f2f1a734e07e8d 34aac7fbcb8cc6be e40a618199b448eb	Preserve zip truncation until input lengths are checked.
+app/book_state_transaction.py	BLE001	c65e5eadc4c76bc9	_complete_interrupted_quarantines - Recovery continues with other quarantine entries.
+app/book_state_transaction.py	BLE001	f986ec2b8a0bd440	holds - Failure denies a match or access.
+app/book_state_transaction.py	S112	cbc2b4885462b237	_complete_interrupted_quarantines - Recovery continues with other quarantine entries.
+app/book_workspace.py	BLE001	f4526d1259f45ed1	get_book_workspace - Boundary reports failure or records an unavailable result.
+app/bounded_media_io.py	BLE001	19e1acb4e049464b	close - Close failure retained for the caller.
+app/bracket_roles.py	B905	e1482983df573b47 86b23b91f6871734	Preserve zip truncation until input lengths are checked.
+app/calibre_catalog.py	B904	a3f18b123d49ee75 e7203243129acdd1	Preserve exception chains and existing error reporting.
+app/calibre_catalog.py	BLE001	3ac3ec8b85d9b323	_check_secure_backend - Credential errors refuse the operation or flag a failed rollback.
+app/calibre_catalog.py	BLE001	c2b624339437cf6c	_display_url - Redaction returns a placeholder for a malformed URL.
+app/calibre_catalog.py	BLE001	dc77eb96fc2bdb1f	_get_auth - Credential errors refuse the operation or flag a failed rollback.
+app/calibre_catalog.py	BLE001	304a8b969f7a3154	_resolve_keyring - Credential errors refuse the operation or flag a failed rollback.
+app/calibre_catalog.py	BLE001	d28acf907c04cdda 74ad67b720c175c2 ed9c3ca9914c1397 9ad00c5ae2ed9511 fa6bacf0eaf800e2	save_config - Credential errors refuse the operation or flag a failed rollback.
+app/calibre_import.py	B007	662639b711e2a113 13cff660cac918bd	Retain the existing loop unpacking.
+app/calibre_import.py	BLE001	aa853fe32f7c5bd5	_run_capture - Best-effort cleanup preserves the primary outcome.
+app/calibre_import.py	BLE001	768d75deebc01e92	_run_capture - Boundary reports failure or records an unavailable result.
+app/calibre_import.py	S110	7c4a99582b096ae4	_run_capture - Best-effort cleanup preserves the primary outcome.
+app/calibre_opds.py	BLE001	6fdf71537e0c0dbd	_close_quietly - Best-effort cleanup preserves the primary outcome.
+app/calibre_opds.py	BLE001	4e9a02f89949d73d	_read_capped - Best-effort cleanup preserves the primary outcome.
+app/calibre_opds.py	BLE001	74969a2a564884b5	_set_sock_timeout - Private socket probe allows an unavailable result.
+app/calibre_opds.py	BLE001	aa853fe32f7c5bd5 aa853fe32f7c5bd5 aa853fe32f7c5bd5 aa853fe32f7c5bd5 aa853fe32f7c5bd5 aa853fe32f7c5bd5	capture_epub, get - Best-effort cleanup preserves the primary outcome.
+app/calibre_opds.py	BLE001	c926af48e052764d c926af48e052764d	close - Best-effort cleanup preserves the primary outcome.
+app/calibre_opds.py	BLE001	c2b624339437cf6c	safe_url - Redaction returns a placeholder for a malformed URL.
+app/calibre_opds.py	S110	e62582b9a556fb71	_close_quietly - Best-effort cleanup preserves the primary outcome.
+app/calibre_opds.py	S110	60b4d6709741accf	_read_capped - Best-effort cleanup preserves the primary outcome.
+app/calibre_opds.py	S110	7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4	capture_epub, get - Best-effort cleanup preserves the primary outcome.
+app/calibre_opds.py	S110	3ddc2915fd210c09 3ddc2915fd210c09	close - Best-effort cleanup preserves the primary outcome.
+app/chunk_outlier_check.py	B905	b6a297dd4c49f4b4 b0a70410bf300045	Preserve zip truncation until input lengths are checked.
+app/comma_pauses.py	B905	291d6aee83641644 796684f2d75c222f	Preserve zip truncation until input lengths are checked.
+app/compact_pass1.py	B905	e8d3f735065d47ad	Preserve zip truncation until input lengths are checked.
+app/config_change_preview.py	B905	2ece130242bb43b3	Preserve zip truncation until input lengths are checked.
+app/core.py	B904	06dbbdae6973abfd 06dbbdae6973abfd de08308de32af417 ec65ac8f330da2c5	Preserve exception chains and existing error reporting.
+app/core.py	B905	6ca76d5dd247d289 263fad44022558a5	Preserve zip truncation until input lengths are checked.
+app/core.py	BLE001	02acae45566c3c67	_llm_summarize_report - Boundary reports failure or records an unavailable result.
+app/core.py	BLE001	41a3f12137bfca6a	_reader - Best-effort stream termination notification.
+app/core.py	BLE001	3bd0410fdec6b235	_reader - Boundary reports failure or records an unavailable result.
+app/core.py	BLE001	4f4331d9785af3f3 cf4ef7ad5f4c2b03 67b49f2e07e3d82d 0cd0d437d67a0ff5	_run_claimed_background_task - Boundary reports failure or records an unavailable result.
+app/core.py	BLE001	55ea7f14de8bb018	_save_upload_limited - Boundary reports failure or records an unavailable result.
+app/core.py	BLE001	1a58be9c157fb45f	_stream_subprocess_to_logs - Boundary reports failure or records an unavailable result.
+app/core.py	BLE001	c7634287751a79fa	is_llm_on_this_gpu - Boundary reports failure or records an unavailable result.
+app/core.py	BLE001	7d9a492e4e320e52	llm_is_on_this_gpu - Boundary reports failure or records an unavailable result.
+app/core.py	BLE001	613e9773509a9df1	record_task_run_end - Boundary reports failure or records an unavailable result.
+app/core.py	BLE001	705ae47248a314f9	run_process - Boundary reports failure or records an unavailable result.
+app/core.py	S110	95dbd41d3900aa98	_reader - Best-effort stream termination notification.
+app/delivery_review.py	B905	a72d48ab90299db1 b330dec9f9c1cbe0 3de157ccda6a869a 19d76c66d30ae0c9	Preserve zip truncation until input lengths are checked.
+app/device_utils.py	BLE001	e73841ef7a1926b9	compute_dtype - Architecture lookup falls back to float32 with a warning.
+app/device_utils.py	BLE001	f67885c5c63d84e6	observe - Optional hardware metric stays unavailable.
+app/dialogue_spans.py	B007	d51e5ceb9ad770dc	Retain the existing loop unpacking.
+app/dialogue_spans.py	B023	d18680a625645a66 d18680a625645a66 b442c301d477a471 c6bffe2c1b5133f2 4731c0a7d946405e 58f96b45dfcc6188 5a1e5a348cb9f39c 2e7270b7d1a555ee e0f5dd2a83569e5a 6f2760172ed96a1b 5e8165dc1ab5cf9b 2040d4fa5d8be6de f56d86d0e5e2d3e4 21f21930052db8bf da21976344e41d84 f32e70166747b59d	Keep loop closure binding pending a lifetime review.
+app/docx_publication.py	B904	3bdf2dc749da3cb1	Preserve exception chains and existing error reporting.
+app/docx_publication.py	BLE001	d02f4d14bda0c3a6	publish_docx_upload - Close failure retained for the caller.
+app/epub_readaloud.py	B007	01c7fbbccc7e01c3 b407015d9d160eea 49c4c3f85a35a871 884c1aac3928946a cd5ca723bcea160e 8f107d1e5740b719 4893c2885d8ffbe8	Retain the existing loop unpacking.
+app/epub_readaloud.py	B023	17ef71a1af150b48 935054e34e03be59 1f6cefea3892a173 8d42c96e1c01a553 9d8e11539a8572fd	Keep loop closure binding pending a lifetime review.
+app/epub_readaloud.py	B905	e2a77637f409908e 823717b656b86007 4330db4be7ff8141 09840b6cb04533a3 110a63f42f1e8bf5	Preserve zip truncation until input lengths are checked.
+app/evaluation_reviews.py	B904	dea1ed892e1c8f48	Preserve exception chains and existing error reporting.
+app/experiments/_ecapa_batch.py	BLE001	1b927228b8847326 c2fbd13e0b2178d7	main - Boundary reports failure or records an unavailable result.
+app/experiments/adapter_listening.py	B905	fd3bdc6ee3b2bf97	Preserve zip truncation until input lengths are checked.
+app/experiments/adapter_outcome_survey.py	BLE001	c65e5eadc4c76bc9	survey - Keep existing input selection. Review unreported omissions.
+app/experiments/adapter_outcome_survey.py	S112	cbc2b4885462b237	survey - Keep existing input selection. Review unreported omissions.
+app/experiments/aishell3_build.py	BLE001	76d54abc9dcfa969	main - Boundary reports failure or records an unavailable result.
+app/experiments/aishell3_prepare.py	BLE001	5360c45b8a0bd42f	main - Boundary reports failure or records an unavailable result.
+app/experiments/alignment_diagnosis.py	B905	afe4bf69cc335bdc	Preserve zip truncation until input lengths are checked.
+app/experiments/alignment_diagnosis.py	BLE001	7a8f9b63e59c542b	main - Boundary reports failure or records an unavailable result.
+app/experiments/anchor_length_probe.py	BLE001	30bd5948b6ddfb4e	ecapa - Boundary reports failure or records an unavailable result.
+app/experiments/anchor_length_probe.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/annotator_evidence.py	B007	678a5229721aa277	Retain the existing loop unpacking.
+app/experiments/arm_audio_statistics.py	B905	7edfaeed64901eaa	Preserve zip truncation until input lengths are checked.
+app/experiments/arm_audio_statistics.py	BLE001	4c12f35b2130f7df 4c12f35b2130f7df 4c12f35b2130f7df	clip_stats, dnsmos_stats - Preserve missing measurements. Review lost failure reasons.
+app/experiments/asr_backends.py	B006	bec909503db8f074 517d7f8bb65b41c7	Review shared default state separately.
+app/experiments/asr_backends.py	B905	df7539f35893b2fe 0af994c14bb36a77	Preserve zip truncation until input lengths are checked.
+app/experiments/asr_backends.py	BLE001	31b7ce9e7780e8d5 f2cd1bafa47fa9d5 6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/audio_judge_probe.py	BLE001	4c12f35b2130f7df	get_model_pricing - Pricing lookup allows a missing quote.
+app/experiments/audio_judge_probe.py	BLE001	1e6bbaaa05833cd8	main - Boundary reports failure or records an unavailable result.
+app/experiments/audio_judge_probe.py	BLE001	e34d2fd8fb843c4c	request_transcript - Boundary reports failure or records an unavailable result.
+app/experiments/background_speakers.py	B023	1bcfd221d9605424	Keep loop closure binding pending a lifetime review.
+app/experiments/batch_alignment.py	BLE001	f5c682e01107a357	module - Boundary reports failure or records an unavailable result.
+app/experiments/batch_contiguity.py	BLE001	f5c682e01107a357	module - Boundary reports failure or records an unavailable result.
+app/experiments/batch_size.py	B007	855a4d21317accfa	Retain the existing loop unpacking.
+app/experiments/batch_size.py	BLE001	268fa15f7206bfa5	module - Boundary reports failure or records an unavailable result.
+app/experiments/because_production.py	B905	a67ffba1ed453c03	Preserve zip truncation until input lengths are checked.
+app/experiments/blind_review_redecide.py	B905	613b84aad94b85c3	Preserve zip truncation until input lengths are checked.
+app/experiments/build_accent_calibration.py	B905	a488702163c4affc	Preserve zip truncation until input lengths are checked.
+app/experiments/build_separator_earcheck.py	B905	3966f5c9c2cdf70a	Preserve zip truncation until input lengths are checked.
+app/experiments/build_tts_validation_manifest.py	BLE001	31ed9e3efb9a6ebd	main - Boundary reports failure or records an unavailable result.
+app/experiments/build_unseen_holdout.py	B007	dc49c75a39624ff8	Retain the existing loop unpacking.
+app/experiments/build_validation_manifest.py	BLE001	b04834c25d37ebe1	main - Boundary reports failure or records an unavailable result.
+app/experiments/candidate_restriction.py	BLE001	eb22b0c4b11d623d	module - Boundary reports failure or records an unavailable result.
+app/experiments/candidate_scoring.py	BLE001	1724752388d7d634 285386801c29e41f	preflight - Boundary reports failure or records an unavailable result.
+app/experiments/cascade.py	BLE001	eb34c1cfc8d9e9ec	run_batches - Boundary reports failure or records an unavailable result.
+app/experiments/casting_ab_audio.py	BLE001	faaad66d328debcf	main - Boundary reports failure or records an unavailable result.
+app/experiments/casting_similarity_probe.py	B905	4b0ff27b6918b773 ab45b66817cd4318	Preserve zip truncation until input lengths are checked.
+app/experiments/character_distinctiveness.py	B905	6583456653496454	Preserve zip truncation until input lengths are checked.
+app/experiments/character_distinctiveness.py	BLE001	51efc6f73f49192b 1e816f1ae821c9c2	features - Preserve missing measurements. Review lost failure reasons.
+app/experiments/character_traits.py	B007	1e78ba203be36cd1	Retain the existing loop unpacking.
+app/experiments/character_traits.py	B905	ffc2cee0b0b9df28	Preserve zip truncation until input lengths are checked.
+app/experiments/chinese_attribution.py	BLE001	5c6f9f73f0411dee	main - Boundary reports failure or records an unavailable result.
+app/experiments/chunk_retry_probe.py	BLE001	23b51847922e8455	main - Boundary reports failure or records an unavailable result.
+app/experiments/cjk_speech_rate.py	BLE001	59c31c9524465af8	apply_voice_renders - Boundary reports failure or records an unavailable result.
+app/experiments/clone_vs_lora.py	BLE001	c65e5eadc4c76bc9	pick - Keep existing input selection. Review unreported omissions.
+app/experiments/clone_vs_lora.py	S112	cbc2b4885462b237	pick - Keep existing input selection. Review unreported omissions.
+app/experiments/cluster_vs_name.py	B023	5791bbf8528342f6 5791bbf8528342f6	Keep loop closure binding pending a lifetime review.
+app/experiments/cluster_vs_name.py	B905	5b77c3af1ccdea5d 4e11763819e19494 50efa7ddef72d54e	Preserve zip truncation until input lengths are checked.
+app/experiments/cluster_vs_name.py	BLE001	c65e5eadc4c76bc9	main - Keep existing input selection. Review unreported omissions.
+app/experiments/cluster_vs_name.py	S112	cbc2b4885462b237	main - Keep existing input selection. Review unreported omissions.
+app/experiments/compare_epub_extractors.py	BLE001	6e9d9f09717b5622	main - Boundary reports failure or records an unavailable result.
+app/experiments/constraint_refine.py	B007	660e0df284358717	Retain the existing loop unpacking.
+app/experiments/constraint_refine.py	B023	1000b71d2f3cbd03	Keep loop closure binding pending a lifetime review.
+app/experiments/context_width_production.py	BLE001	aa61c0ea2cb00d04	module - Boundary reports failure or records an unavailable result.
+app/experiments/contextual_tone_model.py	B905	62ca579afdb00103 fcd4bf75ffee6252 5fa3117b4a06a532	Preserve zip truncation until input lengths are checked.
+app/experiments/ctc_text_boundary.py	B905	a2670f210ba1781d	Preserve zip truncation until input lengths are checked.
+app/experiments/custom_voice_instruct_drift.py	B905	f3a8c492b7add507	Preserve zip truncation until input lengths are checked.
+app/experiments/dataset_speaker_consistency.py	BLE001	30bd5948b6ddfb4e	ecapa - Boundary reports failure or records an unavailable result.
+app/experiments/dataset_speaker_consistency.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/descriptor_candidates.py	B007	cba1243b729be8f2	Retain the existing loop unpacking.
+app/experiments/detect_repetition.py	BLE001	1824205af6ae177f	main - Boundary reports failure or records an unavailable result.
+app/experiments/detect_repetition.py	BLE001	b59ed6af401b4bac	main - Keep existing input selection. Review unreported omissions.
+app/experiments/detect_repetition.py	S112	49cb156db3afa8c9	main - Keep existing input selection. Review unreported omissions.
+app/experiments/dialogue_continuity_eval.py	B007	d887357e080abfa5	Retain the existing loop unpacking.
+app/experiments/dialogue_continuity_eval.py	BLE001	b34d731f6aac0d20 ec72245fc4a11f0b	build_blind_package - Boundary reports failure or records an unavailable result.
+app/experiments/dialogue_continuity_eval.py	BLE001	c1927d0574b7a825	run_collection - Boundary reports failure or records an unavailable result.
+app/experiments/distill_collect.py	BLE001	bc8c0afac85f8c0d	run - Boundary reports failure or records an unavailable result.
+app/experiments/distill_eval.py	B904	4e374a97b072d5ac	Preserve exception chains and existing error reporting.
+app/experiments/distill_eval.py	BLE001	5a73caf87ba3e6e0	main - Boundary reports failure or records an unavailable result.
+app/experiments/distill_eval.py	BLE001	8cb54d3ea59f7124	preflight_generation - Boundary reports failure or records an unavailable result.
+app/experiments/distill_train.py	B905	89e2f7be89badd33	Preserve zip truncation until input lengths are checked.
+app/experiments/dracor_trainset.py	BLE001	338736be2e7e2231	_token_counter - Tokenizer fallback identifies the unit as characters.
+app/experiments/duration_length_intervention.py	B905	b5e45edbb2f92f0b bb8c9f89e20304db 9545912f6e8ee59b	Preserve zip truncation until input lengths are checked.
+app/experiments/duration_outlier_analysis.py	B905	29b0a6a3eaac79cf	Preserve zip truncation until input lengths are checked.
+app/experiments/duration_probe.py	BLE001	7517bf316ecf5304	seconds - Preserve missing measurements. Review lost failure reasons.
+app/experiments/ecapa_duration_confound.py	B905	280a2e890d5ac88d	Preserve zip truncation until input lengths are checked.
+app/experiments/epub_extraction_fidelity.py	BLE001	7a8f9b63e59c542b	main - Boundary reports failure or records an unavailable result.
+app/experiments/epub_structural.py	BLE001	8a699a43840622b9	main - Boundary reports failure or records an unavailable result.
+app/experiments/expected_prosody.py	BLE001	7a8f9b63e59c542b	main - Boundary reports failure or records an unavailable result.
+app/experiments/final_word_tune.py	B905	84f19be2f3312453	Preserve zip truncation until input lengths are checked.
+app/experiments/final_word_tune.py	BLE001	de251e5f5ac275a7	main - Boundary reports failure or records an unavailable result.
+app/experiments/fp8_scale_load_probe.py	BLE001	ac1e15389c752f3d	main - Boundary reports failure or records an unavailable result.
+app/experiments/generated_audio_quality.py	B905	8a725150ed8ed84b	Preserve zip truncation until input lengths are checked.
+app/experiments/generated_audio_quality.py	BLE001	4c12f35b2130f7df	duration - Preserve missing measurements. Review lost failure reasons.
+app/experiments/generation_realtime_rate.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/goal_evidence_audit.py	BLE001	7a8f9b63e59c542b	main - Boundary reports failure or records an unavailable result.
+app/experiments/hifitts_fetch.py	B023	b3691354c1268f0c 7227f14b7bb9a679	Keep loop closure binding pending a lifetime review.
+app/experiments/homograph_probe.py	BLE001	5e5a07283eb32217	main - Boundary reports failure or records an unavailable result.
+app/experiments/incremental_alias_review.py	BLE001	33d4fb00bc8d5045	apply_reviews - Boundary reports failure or records an unavailable result.
+app/experiments/ingest_judgements.py	B904	ff0f76bd2fcf9cdd	Preserve exception chains and existing error reporting.
+app/experiments/instruct_value.py	B007	1290cfffdf4d08ae	Retain the existing loop unpacking.
+app/experiments/instruct_value.py	BLE001	07c3ebc6df10caff	main - Boundary reports failure or records an unavailable result.
+app/experiments/kokoro_fetch.py	BLE001	47ea9d4b8bd675e6	build - Boundary reports failure or records an unavailable result.
+app/experiments/kokoro_fetch.py	BLE001	a5660edf17edd1b1	fetch_novel_audio - Boundary reports failure or records an unavailable result.
+app/experiments/kokoro_fetch.py	BLE001	9a9ab4ab9494e479	main - Boundary reports failure or records an unavailable result.
+app/experiments/length_bins.py	B007	febe1a9238936dbe	Retain the existing loop unpacking.
+app/experiments/lexicon_backmatter_probe.py	BLE001	093ad483af6d5506 7a8f9b63e59c542b	main - Boundary reports failure or records an unavailable result.
+app/experiments/lexicon_corpus_scan.py	BLE001	6e0b645f0fa6b062	main - Boundary reports failure or records an unavailable result.
+app/experiments/lexicon_language_attribution.py	BLE001	b548a2e698527287	book_metadata - Preserve missing metadata fallback. Review attribution bias.
+app/experiments/lexicon_language_attribution.py	BLE001	7a8f9b63e59c542b	main - Boundary reports failure or records an unavailable result.
+app/experiments/library_voice_fidelity.py	B023	dcb4fd5c38d9a1fb	Keep loop closure binding pending a lifetime review.
+app/experiments/library_voice_fidelity.py	B905	c1dd65d17030d464 1fd003c4f33a263b	Preserve zip truncation until input lengths are checked.
+app/experiments/library_voice_fidelity.py	BLE001	1f481d380ff708a5	ecapa_pairs - Boundary reports failure or records an unavailable result.
+app/experiments/library_voice_fidelity.py	BLE001	c53a40e038e93f25 6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/library_voice_fidelity_resume_20260831.py	B023	dcb4fd5c38d9a1fb	Keep loop closure binding pending a lifetime review.
+app/experiments/library_voice_fidelity_resume_20260831.py	B905	1fd003c4f33a263b	Preserve zip truncation until input lengths are checked.
+app/experiments/library_voice_fidelity_resume_20260831.py	BLE001	1f481d380ff708a5	ecapa_pairs - Boundary reports failure or records an unavailable result.
+app/experiments/library_voice_fidelity_resume_20260831.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/light_novel_coverage.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/line_format_savings.py	B905	6c01651508f7e7f2 e5e2c85b6639ccc0	Preserve zip truncation until input lengths are checked.
+app/experiments/line_format_savings.py	BLE001	96db9dc72ab65961	main - Boundary reports failure or records an unavailable result.
+app/experiments/listening_critic_detect.py	B007	78b02182800877c7	Retain the existing loop unpacking.
+app/experiments/listening_critic_known_answers.py	BLE001	513d51a8ce3cca77	main - Boundary reports failure or records an unavailable result.
+app/experiments/ljspeech_build.py	BLE001	76d54abc9dcfa969	main - Boundary reports failure or records an unavailable result.
+app/experiments/ljspeech_completion.py	BLE001	e2f512218f4f0bcf	main - Boundary reports failure or records an unavailable result.
+app/experiments/ljspeech_generate.py	BLE001	5360c45b8a0bd42f	main - Boundary reports failure or records an unavailable result.
+app/experiments/ljspeech_prepare.py	BLE001	5360c45b8a0bd42f	main - Boundary reports failure or records an unavailable result.
+app/experiments/ljspeech_score.py	B023	761e7b3c92f7588e	Keep loop closure binding pending a lifetime review.
+app/experiments/ljspeech_score.py	B905	10b19680079e800c	Preserve zip truncation until input lengths are checked.
+app/experiments/ljspeech_score.py	BLE001	566ff672c0a5de3d	ecapa_scores - Boundary reports failure or records an unavailable result.
+app/experiments/ljspeech_score.py	BLE001	3c1735c1fbb5ef22	f0_contour_correlation - Preserve missing measurements. Review lost failure reasons.
+app/experiments/ljspeech_score.py	BLE001	7ed81e25c913b4d4	main - Boundary reports failure or records an unavailable result.
+app/experiments/ljspeech_score.py	BLE001	eb9fcd525427c489	mel_cepstral_distortion - Preserve missing measurements. Review lost failure reasons.
+app/experiments/llm_preflight.py	BLE001	747da3763e8a744d f69f1245b688afd7 ad9240ae6a45b1d0 4bcfad77931367b2 3d5538260f0d38f5	check - Boundary reports failure or records an unavailable result.
+app/experiments/lora_merge_speed_probe.py	BLE001	8ad24ccf87f901d8	main - Boundary reports failure or records an unavailable result.
+app/experiments/lora_scale_sweep.py	B007	fc3e087abd25e9f9	Retain the existing loop unpacking.
+app/experiments/lora_scale_sweep.py	BLE001	205de782f7fdecb8	main - Existing scoring counts failed requests as misses. Review separately.
+app/experiments/lora_serving_eval.py	B023	ef3f9c453b53037b	Keep loop closure binding pending a lifetime review.
+app/experiments/lora_serving_eval.py	B905	f3925008e199b5fc	Preserve zip truncation until input lengths are checked.
+app/experiments/lora_serving_eval.py	BLE001	de0cf2bc472d5aa7	main - Boundary reports failure or records an unavailable result.
+app/experiments/lora_voice_sweep.py	BLE001	7ed81e25c913b4d4	main - Boundary reports failure or records an unavailable result.
+app/experiments/measure_respellings.py	BLE001	beda185f94dc7cde 21661492a2a5a12e	main - Boundary reports failure or records an unavailable result.
+app/experiments/moss_vs_lora.py	BLE001	637c642872a0e15d	main - Boundary reports failure or records an unavailable result.
+app/experiments/mps_batch_padding_probe.py	B905	491e766826abdaf1	Preserve zip truncation until input lengths are checked.
+app/experiments/mps_batch_padding_probe.py	BLE001	befc41bdfaa6db51 afb30991132dc4c4 f342de394c0fe262	main - Boundary reports failure or records an unavailable result.
+app/experiments/narrator_prior.py	B007	48891838183d98b8	Retain the existing loop unpacking.
+app/experiments/narrator_prior.py	BLE001	1e464087d13ce297	module - Boundary reports failure or records an unavailable result.
+app/experiments/nonprose_gate.py	BLE001	028ac8791854bcf9	main - Keep existing input selection. Review unreported omissions.
+app/experiments/nonprose_gate.py	S112	235da6ef04cbb66f	main - Keep existing input selection. Review unreported omissions.
+app/experiments/nonprose_mechanism.py	BLE001	835fee94d55d4972	main - Boundary reports failure or records an unavailable result.
+app/experiments/nonprose_split_test.py	B905	fe02ddf51ba13296	Preserve zip truncation until input lengths are checked.
+app/experiments/nonprose_split_test.py	BLE001	3485df19e1666788	main - Boundary reports failure or records an unavailable result.
+app/experiments/pdnc_context_evidence.py	B023	6d6f229fb5191122 110c2f1300c78578	Keep loop closure binding pending a lifetime review.
+app/experiments/pdnc_context_evidence.py	B904	ec00d6b688142f89	Preserve exception chains and existing error reporting.
+app/experiments/pdnc_eval.py	BLE001	c62c78dc76b51182	main - Boundary reports failure or records an unavailable result.
+app/experiments/pdnc_fixture.py	BLE001	39f7ff59ee890e39 054d3f61302a8604	build - Keep fixture parsing policy. Review lost labels and spans.
+app/experiments/pdnc_narrator_prior.py	BLE001	4080b98eaa3c7245	main - Boundary reports failure or records an unavailable result.
+app/experiments/pdnc_review_effect.py	B905	170cfafeed851ee3 bac2abbca694d0ca bd008a910205758f	Preserve zip truncation until input lengths are checked.
+app/experiments/pdnc_review_effect.py	BLE001	383cb1f3fd4e527a	main - Boundary reports failure or records an unavailable result.
+app/experiments/pdnc_trainset.py	BLE001	c65e5eadc4c76bc9	convert - Keep fixture parsing policy. Review lost labels and spans.
+app/experiments/pdnc_trainset.py	S112	cbc2b4885462b237	convert - Keep fixture parsing policy. Review lost labels and spans.
+app/experiments/pitch_profile_matrix.py	BLE001	dc11ad56394dcd3b	measure_pitch - Boundary reports failure or records an unavailable result.
+app/experiments/proper_noun_pronunciation.py	BLE001	e995036cdf3c6936 4cf7aaa14d1ac211 7ed81e25c913b4d4	main - Boundary reports failure or records an unavailable result.
+app/experiments/prose_vs_nonprose.py	BLE001	c65e5eadc4c76bc9	load_chunks - Keep existing input selection. Review unreported omissions.
+app/experiments/prose_vs_nonprose.py	BLE001	69b004c275d9c4cc	main - Boundary reports failure or records an unavailable result.
+app/experiments/prose_vs_nonprose.py	S112	cbc2b4885462b237	load_chunks - Keep existing input selection. Review unreported omissions.
+app/experiments/prosody_fidelity.py	B023	9570b88a02983555	Keep loop closure binding pending a lifetime review.
+app/experiments/prosody_fidelity.py	BLE001	7a8f9b63e59c542b	main - Boundary reports failure or records an unavailable result.
+app/experiments/provenance.py	B905	02a8e3f49ddc7380	Preserve zip truncation until input lengths are checked.
+app/experiments/provenance.py	BLE001	d845af02fa7fec54 4946e545256f65a4	provenance - Boundary reports failure or records an unavailable result.
+app/experiments/quote_fallthrough.py	BLE001	c67e684863f16c8b	main - Boundary reports failure or records an unavailable result.
+app/experiments/realizable_router.py	B023	2ef858fb1280b54a	Keep loop closure binding pending a lifetime review.
+app/experiments/realizable_router.py	BLE001	c65e5eadc4c76bc9	load_ledger - Keep existing input selection. Review unreported omissions.
+app/experiments/realizable_router.py	S112	cbc2b4885462b237	load_ledger - Keep existing input selection. Review unreported omissions.
+app/experiments/reasoning_check.py	BLE001	1e464087d13ce297	module - Boundary reports failure or records an unavailable result.
+app/experiments/reexamine.py	B905	a67ffba1ed453c03	Preserve zip truncation until input lengths are checked.
+app/experiments/reexamine.py	BLE001	88f3bb0b62a30b5c	prose_attribute - Boundary reports failure or records an unavailable result.
+app/experiments/ref_clip_edges.py	BLE001	aee9229f14cd97ba	main - Preserve missing metadata fallback. Review attribution bias.
+app/experiments/ref_clip_match.py	BLE001	30bd5948b6ddfb4e	ecapa - Boundary reports failure or records an unavailable result.
+app/experiments/ref_clip_match.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/reference_audit.py	BLE001	6fdf71537e0c0dbd 6fdf71537e0c0dbd 6fdf71537e0c0dbd	duration retries with soundfile. measure omits failed metrics. Review lost failure reasons.
+app/experiments/reference_audit.py	BLE001	4c12f35b2130f7df	duration - Preserve missing measurements. Review lost failure reasons.
+app/experiments/reference_audit.py	S110	e62582b9a556fb71 e62582b9a556fb71 e62582b9a556fb71	duration retries with soundfile. measure omits failed metrics. Review lost failure reasons.
+app/experiments/reference_intervention.py	B905	301928e7f335d3c3	Preserve zip truncation until input lengths are checked.
+app/experiments/reference_intervention.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/reference_rebuild.py	BLE001	ccee42980c42121b	candidates - Preserve missing measurements. Review lost failure reasons.
+app/experiments/reference_rebuild.py	BLE001	6fdf71537e0c0dbd 6fdf71537e0c0dbd	measure - Preserve missing measurements. Review lost failure reasons.
+app/experiments/reference_rebuild.py	BLE001	f9e72a715593a662	rebuild - Boundary reports failure or records an unavailable result.
+app/experiments/reference_rebuild.py	S110	e62582b9a556fb71 e62582b9a556fb71	measure - Preserve missing measurements. Review lost failure reasons.
+app/experiments/reference_spread.py	BLE001	b2fa5f228d0a2f23	score_candidates - Boundary reports failure or records an unavailable result.
+app/experiments/reference_spread_compare.py	B904	4d934b41109e4f3c	Preserve exception chains and existing error reporting.
+app/experiments/reference_spread_compare.py	B905	280a2e890d5ac88d	Preserve zip truncation until input lengths are checked.
+app/experiments/repair_dataset_ref.py	B905	410720741ac4fd17	Preserve zip truncation until input lengths are checked.
+app/experiments/repair_dataset_ref.py	BLE001	30bd5948b6ddfb4e	ecapa - Boundary reports failure or records an unavailable result.
+app/experiments/repair_dataset_ref.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/rescore_respellings.py	BLE001	7a8f9b63e59c542b	main - Boundary reports failure or records an unavailable result.
+app/experiments/retrain_honest.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/retrofit_dialogue_map.py	B007	cf8faf951113adfd	Retain the existing loop unpacking.
+app/experiments/roster_quality.py	BLE001	fc2e9c3c6f723a5d	module - Boundary reports failure or records an unavailable result.
+app/experiments/roster_warmup.py	B905	a67ffba1ed453c03	Preserve zip truncation until input lengths are checked.
+app/experiments/run_dialogue_continuity.py	BLE001	c81e0faf6ac7bf61 f5ab70944f09b18b	render - Boundary reports failure or records an unavailable result.
+app/experiments/run_lengths.py	B905	f99ab1df14c9702c 54686f29f5e3af63	Preserve zip truncation until input lengths are checked.
+app/experiments/run_lengths.py	BLE001	c65e5eadc4c76bc9	main - Keep existing input selection. Review unreported omissions.
+app/experiments/run_lengths.py	S112	cbc2b4885462b237	main - Keep existing input selection. Review unreported omissions.
+app/experiments/run_listening_critic_validation.py	B007	4a48e3fc1c4beca5	Retain the existing loop unpacking.
+app/experiments/run_listening_critic_validation.py	BLE001	32cc586284fa5b4d 3348277fdd0fe6d9	main - Boundary reports failure or records an unavailable result.
+app/experiments/satella_quality_probe.py	B904	b629069a91b72551	Preserve exception chains and existing error reporting.
+app/experiments/scale_vs_register.py	BLE001	17352c489775b19e	score - Existing scoring counts failed requests as misses. Review separately.
+app/experiments/scene_cast.py	BLE001	bdcca62889aa2254	module - Boundary reports failure or records an unavailable result.
+app/experiments/scene_context_listening.py	B905	e8fc0eeb7b9a27c7 ba960bd8a89b9b0b	Preserve zip truncation until input lengths are checked.
+app/experiments/scene_context_listening.py	BLE001	6b2b372dc2b090a1	main - Boundary reports failure or records an unavailable result.
+app/experiments/script_text_fidelity.py	BLE001	2d00bcd0d013acfc	profile - Preserve raw text fallback. Review normalization metrics.
+app/experiments/second_rater_package.py	B905	d52de21dac225d64	Preserve zip truncation until input lengths are checked.
+app/experiments/shipped_book_lexicon_coverage.py	B007	afdd1b2aedf1ad2e	Retain the existing loop unpacking.
+app/experiments/shipped_book_lexicon_coverage.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/simd_benchmark.py	B905	1ce857dc063d3059	Preserve zip truncation until input lengths are checked.
+app/experiments/symbolization.py	BLE001	d140a466379fefe0	main - Boundary reports failure or records an unavailable result.
+app/experiments/tag_priority.py	B007	48891838183d98b8	Retain the existing loop unpacking.
+app/experiments/tag_priority.py	BLE001	1e464087d13ce297	module - Boundary reports failure or records an unavailable result.
+app/experiments/text_audio_alignment_pilot.py	B905	f29b327b13c1bd09	Preserve zip truncation until input lengths are checked.
+app/experiments/text_audio_alignment_pilot.py	BLE001	c2720ab9ed83a76c	main - Boundary reports failure or records an unavailable result.
+app/experiments/thinking_width_factorial.py	B007	64ab424b84ccaa22	Retain the existing loop unpacking.
+app/experiments/thinking_width_factorial.py	BLE001	3f1eee664259aede	module - Boundary reports failure or records an unavailable result.
+app/experiments/three_pass_vs_single.py	BLE001	5360c45b8a0bd42f	main - Boundary reports failure or records an unavailable result.
+app/experiments/time_skip_traits.py	B905	f53d011e9f64fdac 33657be363b2c109 1172944671da2194 1172944671da2194	Preserve zip truncation until input lengths are checked.
+app/experiments/training_composition.py	B007	e79df7a5e05bbb03	Retain the existing loop unpacking.
+app/experiments/training_determinism.py	BLE001	6abf2c2bb04f8e10	main - Boundary reports failure or records an unavailable result.
+app/experiments/trivial_baselines.py	B023	28f62bebe79a1390 dfd4fff9d3e4c042 36e2443e6d6d36b1	Keep loop closure binding pending a lifetime review.
+app/experiments/trivial_baselines.py	B905	ed29595d96483d14	Preserve zip truncation until input lengths are checked.
+app/experiments/tts_asr_self_verification_screen.py	B905	1b761590fead73b8 c2c1080b05fac751	Preserve zip truncation until input lengths are checked.
+app/experiments/tts_batch_quality_20260929.py	B023	93ff07da286898c9 28742eb5c1b03c86 28742eb5c1b03c86	Keep loop closure binding pending a lifetime review.
+app/experiments/tts_batch_quality_20260929.py	B905	ef8b12303c1c1b45	Preserve zip truncation until input lengths are checked.
+app/experiments/tts_output_validation.py	B905	808482d0e6a96b04	Preserve zip truncation until input lengths are checked.
+app/experiments/two_by_two.py	B905	a67ffba1ed453c03	Preserve zip truncation until input lengths are checked.
+app/experiments/two_stage_attribution.py	BLE001	17d840c8e275874e	ask - Boundary reports failure or records an unavailable result.
+app/experiments/verify_adapter_identity.py	BLE001	80928d837f57e8d0	main - Boundary reports failure or records an unavailable result.
+app/experiments/verify_adapter_stops.py	BLE001	5360c45b8a0bd42f	main - Boundary reports failure or records an unavailable result.
+app/experiments/voice_adapter_health.py	BLE001	f0d7aa7f20e5df66	adapter_rows - Preserve missing measurements. Review lost failure reasons.
+app/experiments/voice_blending.py	B905	2799a50142c80f3d	Preserve zip truncation until input lengths are checked.
+app/experiments/voice_compare_view.py	B023	a6f33df1918e4c91 77f56e9ec33b311c 4f3974be1f327864 2c48815ce5d4b497 ee2d049933986b45 1114c3fe6caf7b2f 732c4807961dd3d5 a74292aca33f6b60	Keep loop closure binding pending a lifetime review.
+app/experiments/voice_compare_view.py	B905	2ccdf2d28d7ddc8f	Preserve zip truncation until input lengths are checked.
+app/experiments/voice_compare_view.py	BLE001	d47c481e044056d5 9338d4e2aa86d41b	render_line - Boundary reports failure or records an unavailable result.
+app/experiments/voice_compare_view.py	BLE001	b548a2e698527287	voice_quality - Preserve missing measurements. Review lost failure reasons.
+app/experiments/voice_data_saturation.py	BLE001	c65e5eadc4c76bc9	pick_voices - Keep existing input selection. Review unreported omissions.
+app/experiments/voice_data_saturation.py	S112	cbc2b4885462b237	pick_voices - Keep existing input selection. Review unreported omissions.
+app/experiments/voice_drift.py	B905	e0e3dd4726962b71	Preserve zip truncation until input lengths are checked.
+app/experiments/voice_drift.py	BLE001	30bd5948b6ddfb4e	ecapa - Boundary reports failure or records an unavailable result.
+app/experiments/voice_drift.py	BLE001	6abf2c2bb04f8e10	run_drift - Boundary reports failure or records an unavailable result.
+app/experiments/voting.py	B007	64ab424b84ccaa22	Retain the existing loop unpacking.
+app/experiments/voting.py	BLE001	66bde51e35c0941c	module - Boundary reports failure or records an unavailable result.
+app/experiments/weak_supervision.py	B905	1d55e5d560767e8b 2896305dcd1a503b 10a13510154d5840 30dde0766fa320a3	Preserve zip truncation until input lengths are checked.
+app/export_quality.py	B905	4b7669c827b854e1	Preserve zip truncation until input lengths are checked.
+app/export_quality.py	BLE001	72d67051dde1f6f3	notify_completed_export - Boundary reports failure or records an unavailable result.
+app/export_quality_session.py	BLE001	81da21464897dc47	__init__ - Boundary reports failure or records an unavailable result.
+app/export_quality_session.py	BLE001	d95160cfc68bc4bb	publish - Boundary reports failure or records an unavailable result.
+app/export_staging.py	B023	85cf22ee9a072af6 f8fbb21072a4aeb2 2cccef34a6ebe7aa 2cccef34a6ebe7aa ec1898432d2c87b5 d6fae6059b23e7b4	Keep loop closure binding pending a lifetime review.
+app/export_staging_nested.py	B904	8762358ba448b07d a9310127c4557db2	Preserve exception chains and existing error reporting.
+app/export_staging_nested_quarantine.py	B904	a4cc4a2679dab223	Preserve exception chains and existing error reporting.
+app/export_staging_retirement.py	B904	28ec492577ceccd9	Preserve exception chains and existing error reporting.
+app/external_tts_capabilities.py	B904	9996532c85c9cd48	Preserve exception chains and existing error reporting.
+app/external_tts_capabilities.py	B905	d0bbcfea83089937 5ab84af6ef00fe88	Preserve zip truncation until input lengths are checked.
+app/external_tts_client.py	BLE001	83fcc7631208b018	run_client_worker - Boundary reports failure or records an unavailable result.
+app/external_tts_executor.py	BLE001	90616ef105413968	_run - Boundary reports failure or records an unavailable result.
+app/generate_personas.py	B023	7799b4b0a5b6d607	Keep loop closure binding pending a lifetime review.
+app/generate_personas.py	BLE001	1ab781185e0ada67	_discover_batch_characters - Boundary reports failure or records an unavailable result.
+app/generate_personas.py	BLE001	0c70726ca8f33605	_resolve_aliases_batch - Boundary reports failure or records an unavailable result.
+app/generate_personas.py	BLE001	9fc71e4f94e7df5a f0670a7cda6063d6	_run_advanced_speaker_generation - Boundary reports failure or records an unavailable result.
+app/generate_personas.py	BLE001	1cc795febc488a75 1a6e20f7f27071d8	_save_generated_preview - Boundary reports failure or records an unavailable result.
+app/generate_personas.py	BLE001	4368118ab38e94dd	main - Boundary reports failure or records an unavailable result.
+app/generate_personas.py	BLE001	40706423a7f5669c	run_advanced_persona_generation - Boundary reports failure or records an unavailable result.
+app/generate_script.py	B023	26861de8cde4880e	Keep loop closure binding pending a lifetime review.
+app/generate_script.py	B905	9f213ed78592fa3c	Preserve zip truncation until input lengths are checked.
+app/generate_script.py	BLE001	5aac352ed270842a	call_llm_for_entries - Boundary reports failure or records an unavailable result.
+app/generate_script.py	BLE001	f290e101b0b08ab5 4dd4dd674aa66c21	main - Boundary reports failure or records an unavailable result.
+app/gpu_progress.py	B905	3b02f4405de37831 5abf886d653afbd6	Preserve zip truncation until input lengths are checked.
+app/integration_corpus.py	BLE001	6a0eb31289f1282d	build_manifest - Boundary reports failure or records an unavailable result.
+app/llm_bench.py	BLE001	bb85a7ea273a6f65	measure_throughput - Boundary reports failure or records an unavailable result.
+app/llm_provider.py	BLE001	18f0df707e15df91	close - Boundary reports failure or records an unavailable result.
+app/llm_provider.py	BLE001	bcf2e4dffbb85b9e	ensure_active_runtime_profile - Profile status includes the runtime error.
+app/lmstudio_settings.py	B905	9a4d71f18ebae5e6	Preserve zip truncation until input lengths are checked.
+app/lmstudio_settings.py	BLE001	7517bf316ecf5304	get_llama_cpp_status - Lookup returns unavailable. Preserve caller policy.
+app/local_unit_shards.py	B905	14d1c2970fada446 14d1c2970fada446	Preserve zip truncation until input lengths are checked.
+app/local_unit_shards.py	BLE001	8d0573c99b8d7c50 0372098000a1b0ae 39b06ba95bcf599e 0dc3eeb51d000144	run_local_unit_tests - Boundary reports failure or records an unavailable result.
+app/lora_evidence.py	BLE001	4c12f35b2130f7df	get_engine_lora_serving_identity - Lookup returns unavailable. Preserve caller policy.
+app/m4b_mux_worker.py	B904	001d760dca298f25	Preserve exception chains and existing error reporting.
+app/m4b_mux_worker.py	BLE001	1cd0c57f6a4d7d5f	drain - Boundary reports failure or records an unavailable result.
+app/m4b_mux_worker.py	BLE001	e4a3940f3fc031cb	module - Boundary reports failure or records an unavailable result.
+app/macos_subprocess_owner.py	B905	374155ce6a1ff883	Preserve zip truncation until input lengths are checked.
+app/media_process.py	BLE001	1a7259e859ccc79c 1a7259e859ccc79c	read_errors, read_output - Boundary reports failure or records an unavailable result.
+app/mlx_tts_worker.py	B007	af91109c925f0b21	Retain the existing loop unpacking.
+app/mlx_tts_worker.py	BLE001	d4a7fb3d7a61b84d	main - Boundary reports failure or records an unavailable result.
+app/pass_quality.py	B007	c3e05204644d8b9f 55b0d674d3464348	Retain the existing loop unpacking.
+app/pass_quality.py	B034	4ef7c04f94ee1662 89e417aff6d5bf56 77521381b5b56baa c54b4ab71a2c2475 e09e57f72dcb1506	Preserve positional regex arguments.
+app/pass_quality.py	B905	211dca850b4f48ed 3af0365bdbf5549c e4cc6028a4809bd4 1487bdd6744d0360 8c825cf939de1f7e 8a9679e4f09011dc 6a2c0855012dcda1 eb5ae7a33a08fe40 66bde38c26b80f6f	Preserve zip truncation until input lengths are checked.
+app/pass_quality.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary reports failure or records an unavailable result.
+app/pcm_mux_worker.py	B904	001d760dca298f25	Preserve exception chains and existing error reporting.
+app/pcm_mux_worker.py	BLE001	187d48be8e377559	drain - Boundary reports failure or records an unavailable result.
+app/pcm_mux_worker.py	BLE001	4adf4d12c4045377	module - Boundary reports failure or records an unavailable result.
+app/project.py	B904	ecc4f923a1d6c0b7 f9aa2ac281cb34b7	Preserve exception chains and existing error reporting.
+app/project.py	B905	a2834dd858f91a93 e62e5e21a0fa163b 7d35973db6ece20c d43cd50b9f0ad9d1	Preserve zip truncation until input lengths are checked.
+app/project.py	BLE001	c22772a344ba041c	_finalize_completed_chunk - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	72c5ca24171cda14	_finish_speech_retry_failure - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	7a9b54e5bc60eab9 fbb91829de637ae2	_generate_captured_chunk_audio - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	f8a9b455a1df5e89	_generate_captured_chunk_audio_once - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	ce42c7bcc8705d73	_get_speech_retry_mismatch_reason - Verification lookup falls back to a missing identity.
+app/project.py	BLE001	b4c4a8f00ec60372	_restore_and_release - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	1f64cbe6c85fba32	_run_round - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	4ac0da0578837a57	export_chapters - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	942d213605779ad4 95b0b5d8ca4a9ff5 5ee090d3653b8f90	generate_chunks_batch - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	d33719ee91f7de5b	get_chunk_audio_segment - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	693bc88a312e6199	get_engine - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	bf9695538cd97dde	merge_audio - Boundary reports failure or records an unavailable result.
+app/project.py	BLE001	5611cfd6aa26ed2f	merge_m4b - Boundary reports failure or records an unavailable result.
+app/project_scope_exports.py	B023	da27f295d5f34ef6	Keep loop closure binding pending a lifetime review.
+app/project_scope_exports.py	B904	d3cd3b508ff30ba9	Preserve exception chains and existing error reporting.
+app/project_scope_exports.py	B905	d4cc37ae4cf98aa4	Preserve zip truncation until input lengths are checked.
+app/project_scope_exports.py	BLE001	daaa6f3b0f718c87	publish_export_with_receipt - Recovery failure leaves publication unconfirmed.
+app/project_scope_literal.py	B905	c8b86ad15644dc02 c932df46a45df1b0	Preserve zip truncation until input lengths are checked.
+app/project_scope_partition.py	B905	518ac0bad9c3ca00 d890907a9ac83efd 8217b24dcb9869ea	Preserve zip truncation until input lengths are checked.
+app/prompt_loader.py	B904	c0db55e8926c0d6d c99d886a9963a30b	Preserve exception chains and existing error reporting.
+app/prompt_loader.py	BLE001	d58b1c56a82ca0e8	load_prompts_file - Boundary reports failure or records an unavailable result.
+app/pronunciation.py	BLE001	4b18f5adaadc2206	ensure_pronunciation_snapshot - Boundary reports failure or records an unavailable result.
+app/quote_role_parser.py	BLE001	ac0aeaa69ba9ed02	_ensure_parser - Boundary reports failure or records an unavailable result.
+app/quote_role_parser.py	BLE001	0c6c9c6dd91beaa5	_get_lexicon - Missing parser evidence blocks the positive classification.
+app/quote_role_parser.py	BLE001	1df520c48ecb9842	is_quoted_noun_modifier - Missing parser evidence blocks the positive classification.
+app/qwen_align.py	B905	a648a9ba0578462f 8f253d190870602f	Preserve zip truncation until input lengths are checked.
+app/qwen_align_worker.py	B023	77b82eebd9e67dd4	Keep loop closure binding pending a lifetime review.
+app/qwen_align_worker.py	BLE001	6f973070bd4e2a06 d176283c3a0b78bb f401a27fee605c09	main - Boundary reports failure or records an unavailable result.
+app/qwen_align_worker.py	BLE001	6fdf71537e0c0dbd	main - Version metadata is optional.
+app/qwen_align_worker.py	S110	e62582b9a556fb71	main - Version metadata is optional.
+app/qwen_runtime.py	BLE001	4c12f35b2130f7df	_read_worker_error - Lookup returns unavailable. Preserve caller policy.
+app/readalong_export.py	B007	ae85aadc4a49accd 66803c2b3589bbbd	Retain the existing loop unpacking.
+app/readalong_export.py	B905	10df513cfc94cc84 93ed17ebdd096332 e0cdfa99e28ff1ba 4b4f6056a19bc2a7	Preserve zip truncation until input lengths are checked.
+app/readalong_export.py	BLE001	e1f9a0c2c7b1642a	_get_word_cache_for_row - Preserve timing fallback. Review missing cache and live-row evidence.
+app/readalong_export.py	BLE001	6daabbfee25a231c	_live_index_map - Preserve timing fallback. Review missing cache and live-row evidence.
+app/readalong_export.py	BLE001	5564c0e5f97548e9	_resolve_word_runtime - Preserve timing fallback. Review missing cache and live-row evidence.
+app/readalong_export.py	BLE001	67b798ba38e3a44d	build_epub_export - Boundary reports failure or records an unavailable result.
+app/readalong_export.py	BLE001	5e97319ed7bcc9f6	build_sidecar_export - Boundary reports failure or records an unavailable result.
+app/readalong_export.py	BLE001	ecc4cb7745a9f2de	build_sidecar_export - Preserve timing fallback. Review missing cache and live-row evidence.
+app/readalong_sidecar.py	B905	d1f3db89998d93b8	Preserve zip truncation until input lengths are checked.
+app/recall_core.py	B905	e02befc0bca73684	Preserve zip truncation until input lengths are checked.
+app/reference_cleanup.py	BLE001	c2f0680da3bccf53 c2f0680da3bccf53	_verify_affine_candidate - Boundary reports failure or records an unavailable result.
+app/repair_source_encoding.py	B023	630d72d6ccbc4ca7 ff5a2838ec9865b5	Keep loop closure binding pending a lifetime review.
+app/repair_source_llm.py	BLE001	dc3208c17d4ab5dc	main - Boundary reports failure or records an unavailable result.
+app/review_script.py	B007	08fae86a92d7a572 ef97cee0a5837c45	Retain the existing loop unpacking.
+app/review_script.py	B023	5b0969b56758ffbf	Keep loop closure binding pending a lifetime review.
+app/review_script.py	B905	3add49d1ca4297aa d43967261d63bcad 0d0aa4a308fa47f5 6d47bb4acd2c6efb aecbd52a175ea6b8 49846f0c5b926610 c5a79917fecea3bd 9bc0ed22a86f289e 6f030fd2533ce148 8486035f22acaf4f e81b6d52c6841e13 44ff012346a485e3 c0fbeac249fc5d73 13c7bc98b326a632	Preserve zip truncation until input lengths are checked.
+app/review_script.py	BLE001	121069d1d58f334a	_legacy_dispatch_is_equivalent - Failure denies a match or access.
+app/review_script.py	BLE001	5deb36f131f68789	dedupe_speakers - Boundary reports failure or records an unavailable result.
+app/review_script.py	BLE001	4c12f35b2130f7df	get_legacy_review_fingerprint - Failure denies a match or access.
+app/review_script.py	BLE001	cb558523f17b88df	get_vram_usage - Optional VRAM probe permits unavailable telemetry.
+app/review_script.py	BLE001	fdfb619965a0630b	main - Boundary reports failure or records an unavailable result.
+app/review_script.py	S110	2c5c1f239d6cd8e1	get_vram_usage - Optional VRAM probe permits unavailable telemetry.
+app/review_startup.py	BLE001	cffce0a11bed3517 cffce0a11bed3517	emit_diagnostic_log, record_run_event - Boundary reports failure or records an unavailable result.
+app/review_startup.py	BLE001	6a70ead2d71602d5	record_failure - Boundary reports failure or records an unavailable result.
+app/review_startup.py	BLE001	ce7b5fbb007a45fb	record_run_event - Boundary reports failure or records an unavailable result.
+app/review_startup.py	BLE001	875093350375a6fe	record_run_info - Boundary reports failure or records an unavailable result.
+app/review_startup.py	BLE001	6fdf71537e0c0dbd	report_diagnostic_sink_failure - Last-resort diagnostic output must not mask the primary error.
+app/review_startup.py	S110	e62582b9a556fb71	report_diagnostic_sink_failure - Last-resort diagnostic output must not mask the primary error.
+app/routers/character_roster.py	B905	bb3084b67c09f0f0	Preserve zip truncation until input lengths are checked.
+app/routers/dataset_builder.py	B007	8d751c7b573d33fc	Retain the existing loop unpacking.
+app/routers/dataset_builder.py	BLE001	5b036f56fd0a5000 266a48a8986ec5c3	task - Boundary reports failure or records an unavailable result.
+app/routers/editor.py	B008	a3290e0b5b597a3c	Preserve definition-time initialization.
+app/routers/editor.py	B904	3150d99fa7a9dc2e	Preserve exception chains and existing error reporting.
+app/routers/editor.py	B905	9a2dfb41330830e6	Preserve zip truncation until input lengths are checked.
+app/routers/editor.py	BLE001	6f86b8fe43133793	_start_readaloud_epub - Boundary reports failure or records an unavailable result.
+app/routers/editor.py	BLE001	0b8e788f21496b6c	get_chunk_audio_durations - Unreadable audio increments a counter.
+app/routers/editor.py	BLE001	b654cf4c3af1e6f3	run - Boundary reports failure or records an unavailable result.
+app/routers/editor.py	BLE001	753a8cf121584ab6 ea9fbccecd029222 e53c7964a84de64b 76c82e58aef8bfa4 394e24be9d4af89e 6cc089ba32bb50c4 6cc089ba32bb50c4	task - Boundary reports failure or records an unavailable result.
+app/routers/lora.py	B008	318bad1856e97728	Preserve definition-time initialization.
+app/routers/lora.py	BLE001	4c12f35b2130f7df	_get_promotion_serving_identity - Lookup returns unavailable. Preserve caller policy.
+app/routers/lora.py	BLE001	f827a6526d6ec2bf	on_training_complete - Boundary reports failure or records an unavailable result.
+app/routers/preparer.py	B008	0b6cf3e2ffa9758b ca21fe10151829bd 1689d3f742f49de5	Preserve definition-time initialization.
+app/routers/pronunciation_panel.py	B904	9ade6848eccf99d8	Preserve exception chains and existing error reporting.
+app/routers/script.py	B008	50a04a020b3da538	Preserve definition-time initialization.
+app/routers/script.py	B904	4f12727656a3683b 4f12727656a3683b 6340f2d3470cbb38 4f12727656a3683b 4f12727656a3683b 413b801839b1a1a9 f5c21f334e1f11e0 413b801839b1a1a9 8a60151f25bc1128 09062e1e56e6f259	Preserve exception chains and existing error reporting.
+app/routers/script.py	B905	00f225449d26e0e5 e9ccb47910e7ad42 5ddd381e3070cd57 5c40deca104e9e63 6a7a7ef0ac1bbecf	Preserve zip truncation until input lengths are checked.
+app/routers/script.py	BLE001	c926af48e052764d	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
+app/routers/script.py	BLE001	398d87d494131e3f	get_three_pass_admission_context - Admission has a context-size fallback. Review a zero estimate.
+app/routers/script.py	BLE001	cffce0a11bed3517	record_recovery_refusal - Boundary reports failure or records an unavailable result.
+app/routers/script.py	BLE001	34445312c2c907a9	run - Boundary reports failure or records an unavailable result.
+app/routers/script.py	BLE001	7d6c07d1a987d864	upload_file - Best-effort cleanup preserves the primary outcome.
+app/routers/script.py	BLE001	5e7e9d5dfdf968e7	upload_file - Boundary reports failure or records an unavailable result.
+app/routers/script.py	S110	3ddc2915fd210c09	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
+app/routers/script.py	S110	f43f41e116da20c3	upload_file - Best-effort cleanup preserves the primary outcome.
+app/routers/sound_design.py	B008	74e45a17890707b2	Preserve definition-time initialization.
+app/routers/speaker_review.py	BLE001	7befa14203c31386 475301b8f83dd222	_run_review - Boundary reports failure or records an unavailable result.
+app/routers/system.py	B008	8fff378c48c48ab4	Preserve definition-time initialization.
+app/routers/system.py	B904	89024b437ab8dde3	Preserve exception chains and existing error reporting.
+app/routers/system.py	BLE001	b93a7f55f90c8012 0ac3a44b01b690c7	_run_llm_test - Boundary reports failure or records an unavailable result.
+app/routers/system.py	BLE001	ee00e38f50b79b9b f79b3e70be3120ff 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
+app/routers/system.py	BLE001	bbbfe468337f1464	get_tts_diagnostics - Boundary reports failure or records an unavailable result.
+app/routers/system.py	BLE001	7429733ba1eeb731	get_tts_external_capabilities - Boundary reports failure or records an unavailable result.
+app/routers/system.py	BLE001	957f0545ec443869	llm_models - Boundary reports failure or records an unavailable result.
+app/routers/voice_design.py	B008	7baf635973a56449 95fabb3757f472b4	Preserve definition-time initialization.
+app/routers/voice_design.py	BLE001	e0c5f9416ee66c84	_accept_cleanup_sync - Boundary reports failure or records an unavailable result.
+app/routers/voice_design.py	BLE001	1d804c3d3db760b3	_accept_cleanup_sync - Generated filename replaces a rejected name.
+app/routers/voice_design.py	BLE001	45e281040b873e63	_probe_source_channels - A second audio reader or decoder handles the input.
+app/routers/voice_library.py	B904	d89f1ebca3ab8615	Preserve exception chains and existing error reporting.
+app/routers/voicelab.py	B904	e05dc3e3d6117324 c55174c40659cdb0	Preserve exception chains and existing error reporting.
+app/routers/voicelab.py	BLE001	7fb5ee6d1b626b0f	_build_voicelab_diagnostics - Boundary reports failure or records an unavailable result.
+app/routers/voicelab.py	BLE001	46470ea1549bff5f 3bb83baa523180b1	_build_voicelab_health - Logged health lookup failure returns an empty list. Review empty state.
+app/routers/voicelab.py	BLE001	c08ef2ab03671e4c	_persist_voicelab_run - Boundary reports failure or records an unavailable result.
+app/routers/voicelab.py	BLE001	f2f6f0a315930ca4	_run - Boundary reports failure or records an unavailable result.
+app/routers/voicelab.py	BLE001	518118b293c03a97	_safe_config_summary - Boundary reports failure or records an unavailable result.
+app/routers/voicelab.py	BLE001	5bfab2a81ea2a37c	voicelab_get_config - Boundary reports failure or records an unavailable result.
+app/routers/voices.py	B008	09892cae154daddf 9445415e647f2f54 adf3ba6e6960f0cb 42ecf56d770d0f92	Preserve definition-time initialization.
+app/routers/voices.py	B904	48df764f5376bdb1 f08e515f38152190 787eb6ba30a763c6	Preserve exception chains and existing error reporting.
+app/routers/voices.py	B905	701ced25509c75e0 5de46770540a48a8 684ac796f06e5b1f 64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.
+app/routers/voices.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
+app/routers/voices.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
+app/run_spec_receipt.py	B904	8b1d8e498fdbd9fe	Preserve exception chains and existing error reporting.
+app/runtime_estimate.py	B905	94eeb0b3b5f8a1bb	Preserve zip truncation until input lengths are checked.
+app/script_preflight.py	B905	e966e719d593015d 29fb45d15fab067c 4a8c2cfbf681c342 28006962eb8442ed 5c853677f19da292	Preserve zip truncation until input lengths are checked.
+app/sentence_gap_report.py	B023	f385f49588721e93 1d7741af69336e6c	Keep loop closure binding pending a lifetime review.
+app/sentence_gap_report.py	B904	d3bd283fbc2ab833	Preserve exception chains and existing error reporting.
+app/sentence_gap_report.py	B905	6e0d0220b924f526	Preserve zip truncation until input lengths are checked.
+app/sentence_gap_report.py	BLE001	4e9a02f89949d73d	_publish_report - Last-resort diagnostic output must not mask the primary error.
+app/sentence_gap_report.py	S110	60b4d6709741accf	_publish_report - Last-resort diagnostic output must not mask the primary error.
+app/sound_design_capture.py	B007	e5a2ad2b7793d0da	Retain the existing loop unpacking.
+app/sound_design_capture.py	B905	0cc13e0920fcfb44	Preserve zip truncation until input lengths are checked.
+app/sound_design_cues.py	B905	f4d9c95f33dde4e2	Preserve zip truncation until input lengths are checked.
+app/sound_design_delivery.py	BLE001	4e9a02f89949d73d	save_sound_delivery - Best-effort cleanup preserves the primary outcome.
+app/sound_design_delivery.py	BLE001	abb8c336612756d0	save_sound_delivery - Boundary reports failure or records an unavailable result.
+app/sound_design_delivery.py	S110	60b4d6709741accf	save_sound_delivery - Best-effort cleanup preserves the primary outcome.
+app/sound_design_mix.py	B007	fb52af0bb9844d26	Retain the existing loop unpacking.
+app/sound_design_mix.py	B023	c408c8332079209a ef2113c1e679d3a8 72ee928668057fe5 71bca6e01712e91d 5731509f8eae1f68 5731509f8eae1f68 5731509f8eae1f68 ef6123192eac8a0f 3fbac59a2d3436b6	Keep loop closure binding pending a lifetime review.
+app/sound_design_mix.py	B905	1f5eadb7d966f482	Preserve zip truncation until input lengths are checked.
+app/sound_design_pcm.py	B007	e8ba62227ad0089e	Retain the existing loop unpacking.
+app/sound_design_pcm.py	B905	b35fc4a0100595f3	Preserve zip truncation until input lengths are checked.
+app/sound_design_uploads.py	BLE001	41220b1d6353ffd8	_close_sound_upload_stage - Boundary reports failure or records an unavailable result.
+app/source_span_coverage.py	B905	e532b8e17cfd0cb4	Preserve zip truncation until input lengths are checked.
+app/source_upload_publication.py	BLE001	dacd40cbfa20b3b1	get_retained_epub_inventory - Preserve inventory fallback. Review missing active names.
+app/source_upload_publication.py	BLE001	1251679a05209b31 1251679a05209b31 1251679a05209b31	publish_completed_upload, publish_retained_epub_upload - Best-effort cleanup preserves the primary outcome.
+app/source_upload_publication.py	S110	c4e1e0d565621634 c4e1e0d565621634 c4e1e0d565621634	publish_completed_upload, publish_retained_epub_upload - Best-effort cleanup preserves the primary outcome.
+app/speech_text.py	BLE001	073de2a49cbf62b1	get_speech_normalization - Boundary reports failure or records an unavailable result.
+app/speech_verification_receipt.py	B904	c0620db78ea9fd76	Preserve exception chains and existing error reporting.
+app/subprocess_ownership.py	BLE001	39073be5a8bd526a	start_owned_subprocess - Best-effort cleanup preserves the primary outcome.
+app/subprocess_ownership.py	S110	ebb4a5ceebb7356e	start_owned_subprocess - Best-effort cleanup preserves the primary outcome.
+app/synthesis_audio.py	B007	4cd3b370ac75709c ccf0db14b06576ae	Retain the existing loop unpacking.
+app/synthesis_audio.py	B905	a37df19dbb748ebc	Preserve zip truncation until input lengths are checked.
+app/synthesis_recovery.py	BLE001	0989f1cc1be6b89d	retire_committed_synthesis_recovery - Boundary reports failure or records an unavailable result.
+app/synthesis_recovery_code.py	B905	3e399a7622ab8585	Preserve zip truncation until input lengths are checked.
+app/synthesis_recovery_serving.py	B009	6ad37ce05ca248e4	Preserve dynamic attribute access.
+app/take_metadata_pool.py	B007	f6aecfa9c178e493	Retain the existing loop unpacking.
+app/take_metadata_pool.py	B905	c84211bedb8dd7fb 548b4fefd3f4da4c	Preserve zip truncation until input lengths are checked.
+app/take_publication.py	B905	70d5a5ec424f2950	Preserve zip truncation until input lengths are checked.
+app/tests/hypothesis_profile.py	B018	1dbee8ab67bb15b7 256d03200d4f0366	Review expression intent separately.
+app/tests/hypothesis_profile.py	BLE001	9c7d2173f2a17cae	_unreadable_modules - Boundary reports failure or records an unavailable result.
+app/tests/native_windows_cleanup_checks.py	B023	d7094da8c89e7095 ccb2629a5f445dcb a7d8c0aed67fe689 21c75a75eda3ba27 de9db949def27c99 4139366501972444 28b1f3e456f9c99e a08e307a6558eb43 073f03aa2e0f4b41 c3ac5aa93be632a9 75a7e3555d185725 050c1f231bcc5a18 af2bf86ead1c42a6 56bc02d18fcaf787	Keep loop closure binding pending a lifetime review.
+app/tests/native_windows_dialogue_cleanup_checks.py	B007	19a4f73a3d145a45 193ba211f69f26aa	Retain the existing loop unpacking.
+app/tests/native_windows_readiness_checks.py	BLE001	81df8e47ff4e6b85	main - Boundary reports failure or records an unavailable result.
+app/tests/test_adapter_artifacts.py	B023	e9225f7b8d6d036c d562a4655e509cc2 9d98058b3657ed86 d562a4655e509cc2 21157d836ec7aa09 24b2bd9d81233bcb 30438f7f7c922414 45639149ae3c214b	Keep loop closure binding pending a lifetime review.
+app/tests/test_adapter_checkpoint_transaction.py	B023	34860c64cd1f30ae d9db15d7d59ba2ed 261c095369e622bc b4e061e9859bac5a 3084390e657b5716 014fb0931c59f84c 99cf1b649758671d e52e487b6f846f52 b1ddd374d4be5b48 927dd8f347cbff78 52cfed7fc93a6a4e 4d11a035e5b2576a	Keep loop closure binding pending a lifetime review.
+app/tests/test_adapter_checkpoint_transaction.py	BLE001	748aad3c4cb509f5 748aad3c4cb509f5	inspect, publish - Fixture captures exceptions for observation or cleanup.
+app/tests/test_adapter_id_aliases.py	B023	58ca64ec47404cc5 42c03d2f6ef3e542 34dffddaa2c3d3ac b61d014881296626 2370335205a200cb	Keep loop closure binding pending a lifetime review.
+app/tests/test_adapter_id_aliases.py	BLE001	5d9f9db53bab5884	capture - Fixture captures exceptions for observation or cleanup.
+app/tests/test_adapter_naming_transaction.py	B905	2a2b55373ef96ed8 df49dc26aa842dd3	Preserve zip truncation until input lengths are checked.
+app/tests/test_adapter_provenance.py	B905	46b91e7b3414a407	Preserve zip truncation until input lengths are checked.
+app/tests/test_adapter_publication_sync.py	B023	6d209fd6c3acfc11 381a6a0d8065a5df 9894e0cb9feb7449 520f5737a1b5a4fb 869e2759e21ab3f8	Keep loop closure binding pending a lifetime review.
+app/tests/test_advanced_tool_intros_js.py	B905	5af3f5880e1fb2c0	Preserve zip truncation until input lengths are checked.
+app/tests/test_api.py	BLE001	33ece6edeb348a6d 1eec622f98f00fc1	_cleanup_delete - Boundary reports failure or records an unavailable result.
+app/tests/test_api.py	BLE001	157ca4fb344d49b7	cleanup - Boundary reports failure or records an unavailable result.
+app/tests/test_api.py	BLE001	694d58c96fed9056	run_test - Boundary reports failure or records an unavailable result.
+app/tests/test_api_cleanup.py	B023	a4998a2b6906473b	Keep loop closure binding pending a lifetime review.
+app/tests/test_api_config_roundtrip_cleanup.py	B023	8bc55e7d1b770ea9 e46645ece934bbc7 9ce7437bcf0fef63 bae995ad91965e02 8d912114e6aeb3fc 881c692c5018c1ee 58bce005c19fee27 9ce7437bcf0fef63 9731c193444d6c13 2d15951d31f425a2 c188d2cb4f76aa65	Keep loop closure binding pending a lifetime review.
+app/tests/test_api_contract_regressions.py	B905	a76b451eecc0b70b a76b451eecc0b70b	Preserve zip truncation until input lengths are checked.
+app/tests/test_api_summary_guards.py	B023	23b05fa520fbed09 f2201b0ea21d3aaf	Keep loop closure binding pending a lifetime review.
+app/tests/test_archive_headroom.py	B023	35bf97f1451cc186	Keep loop closure binding pending a lifetime review.
+app/tests/test_artifact_provenance_integrity.py	BLE001	d077655bccd90910	test_tracked_artifacts_are_parseable_reproducible_and_consistent - Boundary reports failure or records an unavailable result.
+app/tests/test_artifact_provenance_integrity.py	BLE001	b4dd2df42bf90121	tracked_artifacts - Fixture checks a minimum artifact count after lookup.
+app/tests/test_attribution_builtin_snapshot.py	B905	061853eba981e158	Preserve zip truncation until input lengths are checked.
+app/tests/test_attribution_resume_roster.py	B023	884bdeef7779a188 8959a7d54a121940	Keep loop closure binding pending a lifetime review.
+app/tests/test_attribution_resume_roster.py	B905	7ac8c77473362248	Preserve zip truncation until input lengths are checked.
+app/tests/test_audacity_export_quality.py	B023	5171afe19bd16219 2a4aca2416e5aae7 da9bd42a805ae567 360e53eff1cb09c2 687b1a22431ec690 d37727c45aa7df4a bb757c7d3569ed64 a38cfffd951cf582 10d288c45e64df7b bc678f68b1a9c459 94a7c856f0a6e022 4122f96e12e0e882 37bc8b538790b7e9 cce18eff1b2f3aba 3e90ce9c6fdd6411 2aa6a638c7908071 aa9007f1fea6faa8 38871539c9cc9388 4b14675da7be152e e9f5064261a264e9 e9f5064261a264e9 2b166db5d5b9a554 a955f143909cfe67 14bcc0ddf31b011e 34083baeb3dd308c ca3cda114f48acbd 8d9a67c4f6a93e2f	Keep loop closure binding pending a lifetime review.
+app/tests/test_audacity_export_quality.py	B905	407e1265cea71be0	Preserve zip truncation until input lengths are checked.
+app/tests/test_audio_generation_book.py	BLE001	5d9f9db53bab5884 f2abb48ac88f8323	publish - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audio_generation_cancellation.py	B023	022301de9e9de791 778be54db9f046e0 41c3a1c7d6f1f785 4d23f7a36d56c017 d1d6a3ea99ac45e0 8c97b9698743e7e1 8c97b9698743e7e1 42461a7102f667c6 a5d4ecdd7773f23b 810fe26be45c4021 a879448fd649d8c1 a879448fd649d8c1 92fb9b9fed731692 92fb9b9fed731692 455585846e98d389 9c037598f69e22e2 65221b46716cf2b2 a12d904c3bdbb093 dc73014743ecf162 3a35551c5246a8b6 8c2a2e51c30ce359 8c2a2e51c30ce359	Keep loop closure binding pending a lifetime review.
+app/tests/test_audio_generation_cancellation.py	BLE001	8919373275b1da0a 478280fb6ae5bb43 8919373275b1da0a	cancel - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audio_m4b_pcm.py	B023	48970c19872262ed 28b28e99a4570717 c88f713984a31a27 6ecc90eed7822f6b f558acb39108d515	Keep loop closure binding pending a lifetime review.
+app/tests/test_audio_mastering.py	B023	fc9cb1a9778c1110 dbae0e8e971b54f0 2d347582e53ecd37 003d697e3028f8ee	Keep loop closure binding pending a lifetime review.
+app/tests/test_audio_pcm_mux.py	B023	b7bb31d856bd11a3 56d447aa574c2796 bd1a3aa933f8712f b0849eaac2f61f33 489fa1ddfb5ddb3a f597310c03eb8dee bb7b66e9332ca278	Keep loop closure binding pending a lifetime review.
+app/tests/test_audio_publication_admission.py	B023	f542edefd97c99d5 88bbe827bccc2d3e 76a0ef2867b6b7fc 6282b9aa353f7051 f2e78d565a8127bb 2fe8fcea6c53fb5c ed33b75f3f4a0e13 cc049355141bc076 7f7ebb9387712052 f58f020b7f77149f 48b11aaf0e9c9caf b9d99f9ee377e04c 2fe8fcea6c53fb5c	Keep loop closure binding pending a lifetime review.
+app/tests/test_audio_publication_admission.py	BLE001	0f97391ab0626b95 0f97391ab0626b95	cleanup, publish - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audio_publication_admission.py	BLE001	54585aa95b7fef8f	publish - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audio_publish_mutex_2163.py	B023	8b90fd20a6805d26 bc1af1db22860352 32b18c8d5d2e98be 5acc95f115adc2eb 38a60eb67bfe0deb ed33b75f3f4a0e13 0e1cb72bbb3e9ce5 c1a64155696dc5ac a3bafc24af1fe82a 5a52462021cd26d8 cae959ac34f87bc6 83c3f318695defa7 321b746cfb45f80b b3857169df48be75 582abbf557d50b48 a7b2ef6ef0a4f7df 09c6f23fe8b4bb60 c8d5c6050a994bfe de050ca40bc1100e f2e82a02cb9493fb baadaf719910b3bd 2d3e7061ad09901e	Keep loop closure binding pending a lifetime review.
+app/tests/test_audio_publish_mutex_2163.py	BLE001	9d5031046ca76583 9d5031046ca76583 9d5031046ca76583	cancel, publish, replace - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audio_publish_mutex_2163.py	BLE001	01ac1da5b3f92ed0	make - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audio_publish_mutex_2163.py	BLE001	4f885b0321a2c450 286fbfb545bc8533	publish - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audio_publish_mutex_2163.py	BLE001	c1580aef3f7e85a9	recheck - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audio_publish_mutex_2163.py	BLE001	014b96119bb7113e	worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audiobookshelf_delivery.py	B023	59f7b225144931a5 4c48c837bf39086f 37e8d13c6ce2a20d	Keep loop closure binding pending a lifetime review.
+app/tests/test_audiobookshelf_delivery.py	B905	d719216d2fafc10c	Preserve zip truncation until input lengths are checked.
+app/tests/test_audiobookshelf_delivery.py	BLE001	1bb245818036b0ff	_handle - Boundary reports failure or records an unavailable result.
+app/tests/test_audiobookshelf_delivery.py	BLE001	aa853fe32f7c5bd5	_parse_multipart - Best-effort cleanup preserves the primary outcome.
+app/tests/test_audiobookshelf_delivery.py	BLE001	9ea8bda2a732f084	_parse_multipart - Boundary reports failure or records an unavailable result.
+app/tests/test_audiobookshelf_delivery.py	BLE001	cc3acb6fd749df27	worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_audiobookshelf_delivery.py	S110	7c4a99582b096ae4	_parse_multipart - Best-effort cleanup preserves the primary outcome.
+app/tests/test_auto_pause_on_api_exhaustion.py	B017	19808484a4478872	Keep existing assertion breadth pending fixture review.
+app/tests/test_auto_quote_roles.py	B023	de9509555860fd58	Keep loop closure binding pending a lifetime review.
+app/tests/test_automatic_take_generation.py	B023	b6fba08c0be36cc8 8c97b9698743e7e1 8c97b9698743e7e1	Keep loop closure binding pending a lifetime review.
+app/tests/test_automatic_take_history.py	B023	c7087ec1236a69a0 4e121e2cab9c252f 3d885a63a2b27eb9 4323fabd74e020cf 33d0d967faf425a6 c907f8481add4a7b dba46ab7c63e34c7 f761da6f18145e19	Keep loop closure binding pending a lifetime review.
+app/tests/test_background_speakers.py	B905	d82b283e272dedaf	Preserve zip truncation until input lengths are checked.
+app/tests/test_batch06_measurement_integrity.py	B023	1d2c775452c48ae2 38d45add81fb5dc4	Keep loop closure binding pending a lifetime review.
+app/tests/test_batch_alias_registry.py	B023	aef8d24444f78cc4 a9972865f665c5bb 05c1c6d74dce0499 1365fe5b1abdadfc	Keep loop closure binding pending a lifetime review.
+app/tests/test_batch_disk_admission.py	B023	348f1bfbf3b8cadc f88c60231bc6e008 3da149ba1352cf12	Keep loop closure binding pending a lifetime review.
+app/tests/test_batch_disk_scratch.py	B023	76701d6b5cec4a8b 2a8569b3d1d46b51	Keep loop closure binding pending a lifetime review.
+app/tests/test_batch_path_identity.py	B023	f8eee440f8aa1a5c	Keep loop closure binding pending a lifetime review.
+app/tests/test_batch_processor_preflight.py	B023	241403e38acaa4f9 6fa713ec88d16a3f	Keep loop closure binding pending a lifetime review.
+app/tests/test_batch_review_pass_status.py	B023	461c6bf5a178911b f5a593ec83520f46 999088d3f0332c1c 643ed3f55f5c51fd 56600b7b2e4446b9 f4c2b0c0ba736d5f 304453614aeb5e24 e9d0aaeb5bb0cc3b	Keep loop closure binding pending a lifetime review.
+app/tests/test_batch_script_output_admission.py	B023	bb719d7a539d84cb	Keep loop closure binding pending a lifetime review.
+app/tests/test_batch_script_output_admission.py	BLE001	54585aa95b7fef8f 54585aa95b7fef8f	run, save - Fixture captures exceptions for observation or cleanup.
+app/tests/test_batch_voice_contract.py	B023	1aa2766f4227db37 51372c81b7a73ac1 b092549babaca9d0 51372c81b7a73ac1 78b779e2efc111c7 6c4e81ebf0fad06b abf4ff08460ce718 8860a1568ae157ed ba4303a04f32b9c7	Keep loop closure binding pending a lifetime review.
+app/tests/test_batch_voice_contract.py	B905	d5ec916ce1eb782a	Preserve zip truncation until input lengths are checked.
+app/tests/test_benchmark_infrastructure_failures.py	B023	8a5a879248e8cda5 3784798e99636c64 7eb4ffcea0af6a8b 3cc6e26deda60d15 76752850b3ffd0ef 6f93bea365fa2c96 c88deddc283a6609 69f9067645563e1c 8352220ed1c439e1 e0931c0d7104c323 e22c92ae5313a63e 7a182a41e5c871e1 624a55c8e74dd5d5 89f5eb8114e15c42 96da4f2cfc0781b4 3fa3de98cf7c2c4c 7135adaa99944120 c7341034eb8baee2 236d971b857f46a3 053368c5c3de88f1 67f2b30e7e01e182 502b2adb08f1f8f9 dde32bd53d3fcd3c 28ec932ebacb8086 3c8b74026b42818b 48324f39ab7f10f3 0ca082a3b02578ca 30938684c4e8611a bab3df35ad428a4c 1a383664650237cb 447cf8242bbb2b20 91c35820f9117311 28ec932ebacb8086 3c8b74026b42818b 48324f39ab7f10f3 0ca082a3b02578ca 28ec932ebacb8086 3c8b74026b42818b 48324f39ab7f10f3 0ca082a3b02578ca d45861d776094ad9 fcc580f6efb58425 590c8dcfa14217f0 086ab1c94d1fd6d9 5cf18509f4066d07 6b4b46a697d8c20d f1810ac31bc625c6 cdec1cf80428fd86 f77754943ac73db2 23ac318f7548bcfa 31aa2a3d82d7882b a2fdd5c2d050da56 175a9defb09f4d78 1b1d15f4111f50e0 e44de85d9264dc5c e9568fb9939c0620 4eb54fae6be5ff66 f51b1614fa623159 0b6785b1aae1f576 d70f0e9c9c9ca1c5 175a9defb09f4d78 175a9defb09f4d78 4b7bb507679c22b6 d45861d776094ad9 fcc580f6efb58425 590c8dcfa14217f0 086ab1c94d1fd6d9 5cf18509f4066d07 6b4b46a697d8c20d f1810ac31bc625c6 cdec1cf80428fd86 f77754943ac73db2 23ac318f7548bcfa 9d464faf49610bb3 a2fdd5c2d050da56 d45861d776094ad9 fcc580f6efb58425 590c8dcfa14217f0 086ab1c94d1fd6d9 5cf18509f4066d07 6b4b46a697d8c20d f1810ac31bc625c6 cdec1cf80428fd86 f77754943ac73db2	Keep loop closure binding pending a lifetime review.
+app/tests/test_benchmark_infrastructure_failures.py	BLE001	decf7f34a78e4701 decf7f34a78e4701 decf7f34a78e4701	run_direct_cancelled_through_core, run_publication_failure_through_core, test_batch_publication_system_exit_propagates_and_fails_history - Fixture captures exceptions for observation or cleanup.
+app/tests/test_benchmark_infrastructure_failures.py	BLE001	08e4b10a356c929f	run_repetitions_through_core - Fixture captures exceptions for observation or cleanup.
+app/tests/test_benchmark_infrastructure_failures.py	BLE001	c9c327accf137478 c9c327accf137478 c9c327accf137478	test_direct_load_failure_with_empty_manifest_fails_all_unfinished_tasks, test_direct_resume_failed_state_with_queued_cancel_both_lifecycles, test_wrapper_fatal_and_false_flag_boundaries_through_core - Fixture captures exceptions for observation or cleanup.
+app/tests/test_benchmark_infrastructure_failures.py	BLE001	63e6ed94c5fa816c	test_direct_report_load_fatalities_fail_boundary_through_core - Fixture captures exceptions for observation or cleanup.
+app/tests/test_benchmark_output_names.py	B905	4f523b31d5d795d6	Preserve zip truncation until input lengths are checked.
+app/tests/test_benchmark_remote_llm_cancel.py	B023	bb875e554cb7fce2 7b450456515360ff 70d1f64875bfaf98 223beeeac4974488 4588bb3e287b9aaa a48696104a4e3edc 81533da001b0f027	Keep loop closure binding pending a lifetime review.
+app/tests/test_benchmark_remote_path_platform.py	B023	13d4f07fe8fc8df5 bae30bbeec1d5b5a f68e04f8478e2183	Keep loop closure binding pending a lifetime review.
+app/tests/test_benchmark_remote_transport_cancel.py	B023	f08990901ba4c5c9 bb262d0394d5b4ad 4588bb3e287b9aaa a48696104a4e3edc 495bc7169efb18e8 3c517d97d82dfada	Keep loop closure binding pending a lifetime review.
+app/tests/test_benchmark_review_mode.py	B023	419eaef15151e1e2	Keep loop closure binding pending a lifetime review.
+app/tests/test_benchmark_runner.py	B023	6b03cab7130ab0e6 c095f9125b8dc682 4ba7956689839c8a 4549f41ba1c50a6f 82ee943f199a65a5 a09ab82d27cdae9b caf0e06b10c02f33 7e6378275dc0e901 f8c38c7d4cc399d2 ccc53fc615a76ba1 7355caa9afa82db7 989a3c552f5847ad d54ba06dd5c0cf9b	Keep loop closure binding pending a lifetime review.
+app/tests/test_benchmark_runner.py	B905	924841286187283d	Preserve zip truncation until input lengths are checked.
+app/tests/test_benchmark_sdk_cancel.py	B023	11eb20535d675aae 5a9714d271f14f40	Keep loop closure binding pending a lifetime review.
+app/tests/test_benchmark_worker_identity.py	B023	5028252126d299e8	Keep loop closure binding pending a lifetime review.
+app/tests/test_blind_review_redecide.py	B905	f6f4b77fc78504a0	Preserve zip truncation until input lengths are checked.
+app/tests/test_blinded_listening.py	B905	770c7e2283f6f173	Preserve zip truncation until input lengths are checked.
+app/tests/test_book_placeholder_readers.py	B023	d0b72fa16fe4d3e6	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_preflight_api.py	B023	9670e6f02c41bfea 52c88fc80d8f9d91 52c88fc80d8f9d91 65feab10895d17b4 3610381046cf8f4e 3610381046cf8f4e 5f43dea6171159f1	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_preflight_ownership.py	B023	959abbda7c4e74cf bbf8c474bd1935f4 f870858a14a4ac97	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_preflight_ownership.py	BLE001	9d5031046ca76583	worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_book_recovery_archive.py	B023	72fbb3715037efcf a8c32853bcb7667c 5775d19de0c3895c c4351405c6a548de 3b9e78f299298a5b 9534721fc7ef050c a15bc54719cf32c3	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_recovery_archive.py	B905	a59702cbce6d01f0	Preserve zip truncation until input lengths are checked.
+app/tests/test_book_recovery_inventory.py	B023	24aa8c16a86608dc 0ccd36df89c0dd5f	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_render_admission.py	B023	25ad983ab03b184b 1b2bfcec2851f56b 6a8f5b690ac7a598	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_scope_reuse.py	BLE001	f2abb48ac88f8323	worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_book_state_1660_prepublication_crash.py	B023	e841a73f64e4e916 d838aa1529cf5cce 4cbeadade157707b 97fa46432a6e5244	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_state_1660_v4_replacements.py	B007	a08194da3080b081	Retain the existing loop unpacking.
+app/tests/test_book_state_streaming.py	B023	d245b1f07dce0a97 3cbb25286772e522 0c20283c2945dc8f	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_state_transaction.py	B007	3d70ecec758ccfd9 0724f5dc144f0ab0	Retain the existing loop unpacking.
+app/tests/test_book_state_transaction.py	B023	779d914baceccda1 65221b46716cf2b2 33d95590ea05630b fc6abf999b714802 593680a70b1565fa 3de0a6fc6d39d56c 5edb1db9a54bbf50 2f63022deb0f114c 1849e8e1241200f0 4831b962852b0332 d37bc878cd4a2351 dba9855b222107fc b135c9a1e9cecd22 f4e3dca2fe1a2145 ff0cf450332f297f 83295b9df54db77f 65221b46716cf2b2 f51a9cb9ec805267 c104cc9a9aec5047 f177920afc3c4bcc d0aa0198db9af4a2 61ba1bbbc0c2182a 5763dfab0118f0d6 bb6f297be393709c fad5b1298ec65e57 de52136325925ba2 ef29770604569a55 2aee8ef52eab53c3 75014ed47327a340 a49a32a9ad5c88a1 93cac40c9a5bfe5b a8197c5f8c19a7ca 7ab696ecaad14117 41572f4c0b80ce5a e8946dd707c89814 8b671451593dd511 a8197c5f8c19a7ca 7ab696ecaad14117 2aee8ef52eab53c3 75014ed47327a340 a49a32a9ad5c88a1 93cac40c9a5bfe5b e0b7a40acf6c8940 323e5db85230e53d 41572f4c0b80ce5a e8946dd707c89814 8b671451593dd511 e0b7a40acf6c8940 323e5db85230e53d c2670c0c9d3efdf9 94744db631920ff1 e2f284f18fa9fefd 72d27da9accb8499 bd59c428093423ea	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_state_transaction_1660_compensation_race.py	B023	bae2d260b0df1491 f76ced5fd78cacad 9cc072ca4a7cbf92 1c5835c87ea84d7b 8d6a1f7788850407 b11f2503c218f0af 8a83afa7e1d151a0 0c9b2d00554cb0da 1f56d7db42eb060b 5ae896d360663034 6aafc66806defa3e 72007ab4596d3b6e 9ed42e74007aaa3c 9ed42e74007aaa3c 36826edca1ff3dec 8a49fb1334dbdbf7 b959e471d710c9c5 523e5f8298356b32 ca93792a6f0e411a 89d5dd2755f5dd7c f86363f899e2cb58 ca93792a6f0e411a 4f3ab9a24a983ab3	Keep loop closure binding pending a lifetime review.
+app/tests/test_book_state_transaction_1660_compensation_race.py	BLE001	0b99609be6917f16	_run_sync_move - Fixture captures exceptions for observation or cleanup.
+app/tests/test_bracket_roles.py	B007	cafcc881b2ad7b9e	Retain the existing loop unpacking.
+app/tests/test_calibre_catalog.py	B023	31cf9761a2785389 1068ba50d0b8cce2	Keep loop closure binding pending a lifetime review.
+app/tests/test_calibre_catalog.py	BLE001	45ed4a5e053af22f	t1 - Fixture captures exceptions for observation or cleanup.
+app/tests/test_calibre_catalog.py	BLE001	e38c968c1f3c3d53	worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_calibre_opds.py	BLE001	091ce639d18ced9c	_handle - Boundary reports failure or records an unavailable result.
+app/tests/test_cancellable_audio_export.py	B023	c4167de5febc3d1e b945e2ee7a968cde 0f96860932523904 ccb2629a5f445dcb	Keep loop closure binding pending a lifetime review.
+app/tests/test_cast_audio_invalidation.py	BLE001	5d9f9db53bab5884	render - Fixture captures exceptions for observation or cleanup.
+app/tests/test_cast_label_warnings.py	B023	9a3726ae5cc95e41	Keep loop closure binding pending a lifetime review.
+app/tests/test_cast_list.py	B008	77cc9f124de5bb6d	Preserve definition-time initialization.
+app/tests/test_cast_list_async_routes.py	B023	3f9acf49c0ebf469 246ba05644906daa 8b265087b8d22202 c1d90e6800b52e44 8bf4eff10cdedc5a 7459e96fc235c4d1 7e0bae4c1a5b4f43	Keep loop closure binding pending a lifetime review.
+app/tests/test_cast_paragraph_windows.py	B007	762b039fda9da357	Retain the existing loop unpacking.
+app/tests/test_casting_research.py	BLE001	28b4f40317348030	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_casting_trash.py	B007	edc2f7abe216c3cd	Retain the existing loop unpacking.
+app/tests/test_casting_trash.py	BLE001	f5a135774104f59a f5a135774104f59a	trash_one, trash_same_voice - Fixture captures exceptions for observation or cleanup.
+app/tests/test_chain_book_fixtures.py	B905	80c34cf71d4dc33d	Preserve zip truncation until input lengths are checked.
+app/tests/test_chain_failure_guards.py	B905	eaa5c5c2f3eaec76	Preserve zip truncation until input lengths are checked.
+app/tests/test_chapter_export.py	B017	19808484a4478872	Keep existing assertion breadth pending fixture review.
+app/tests/test_chapter_export.py	B023	c68f035a99ea91fb eabec5dc61d2449f bb4c7bdc8ec01fca f5c7430030002dfd 23e8a5aa2914149b 9efd4c8fd0d0fa10 be029cf8f6667f54	Keep loop closure binding pending a lifetime review.
+app/tests/test_chapter_export.py	B905	864171cf3ae12329	Preserve zip truncation until input lengths are checked.
+app/tests/test_chapter_export_quality.py	B905	d42053b27c84a4d3 4e6bda1537a6eb2e	Preserve zip truncation until input lengths are checked.
+app/tests/test_chapter_output_integrity.py	B023	9fabf47919dfe8c8 87343f6fafc00255 9fabf47919dfe8c8 2996fb58bb998119 cf242719b02dad0c	Keep loop closure binding pending a lifetime review.
+app/tests/test_chapter_plan_offsets.py	B023	b67f37751b343488 6f5ded15a844c041	Keep loop closure binding pending a lifetime review.
+app/tests/test_chapter_selection_integrity.py	B007	2bf385c3a6c0d58e	Retain the existing loop unpacking.
+app/tests/test_chapter_source_identity.py	B023	81d74f0d55748f0c 2fe3af32e0feaa42	Keep loop closure binding pending a lifetime review.
+app/tests/test_chunk_audio_save_failure.py	B007	d1188ef644c875b1 244c015382879956	Retain the existing loop unpacking.
+app/tests/test_chunk_audio_save_failure.py	B023	eef4e3e833ab2ab9 3c941de443c25eed 099adb330879a290 d0805ac826c2107a 0c98a9d715a8019c de7892b5dbc463aa 05220dd7502d75f7 8df4b1aa5b4d1e58 424577d09daef098 e496ff15f7092803 87063452520cbae5	Keep loop closure binding pending a lifetime review.
+app/tests/test_chunk_generation_identity.py	B023	f77d8175ba8b0abc d42418bd3aa8bb0b c6153d3644705c88 36cd47d3a72179f6 d95d4b0e55476fdc 2bc9be59f49845b1 f455c0e7423143a0 325e2700e791fd2f 325e2700e791fd2f f0c2d6ba96f131ed 478b9b6015566fba 478b9b6015566fba 1103fabfddf3c01e 437301c40a16841a 5ba2987f94a26aca 941c0ba80a111b9b aa44d670e5cc2610 aa44d670e5cc2610 671b35ba353b3788 079dd087466d11e8 079dd087466d11e8 cae348f3c7aeae62 cae348f3c7aeae62 24ce73690c83d910 24ce73690c83d910 b3c7dfea3c784812 dad53cfea3ad3b41 478b9b6015566fba 478b9b6015566fba 1103fabfddf3c01e 437301c40a16841a b7621640086959dd 6f262eb67d10f68a 6f262eb67d10f68a acc521768f4b6d5e acc521768f4b6d5e f77d8175ba8b0abc 3c425ead022127b3 c6153d3644705c88 5579e34816a270cd fa29899bbe945938 fa29899bbe945938 fa29899bbe945938 db7416ae735113df fa29899bbe945938 f284b35f1d5bd418 2c3ef2de8ede0a17 3304d64ec0a841bc 3304d64ec0a841bc 9b515ee55899fd1f a67e4ab91db3474f a67e4ab91db3474f c36d6f66078922c6 76af746f4bd9e7d0 c36d6f66078922c6 f8ef7eb416838e18	Keep loop closure binding pending a lifetime review.
+app/tests/test_chunk_lock_journal_safety.py	BLE001	b6ecaf4b45a768e6	reader - Fixture captures exceptions for observation or cleanup.
+app/tests/test_closed_set_harness.py	B905	3e0c2a0adc35a228	Preserve zip truncation until input lengths are checked.
+app/tests/test_colab_ollama.py	B023	2b18247c758ce713 131bd0b491059283 7d576c066df298c6 9a3726ae5cc95e41 206100379a3c8a74 b7f5393517980065 188e51156ce93a7e 9a3726ae5cc95e41	Keep loop closure binding pending a lifetime review.
+app/tests/test_collection_overview.py	B023	e009c95c06903a01	Keep loop closure binding pending a lifetime review.
+app/tests/test_compact_pass1.py	B017	19808484a4478872	Keep existing assertion breadth pending fixture review.
+app/tests/test_compact_pass1.py	BLE001	e613cef2f6dd4e38	test_parser_settled_chunks_never_call_compact - Fixture inspects calls even when the pipeline raises.
+app/tests/test_compact_pass1.py	S110	de59c5466e92a798	test_parser_settled_chunks_never_call_compact - Fixture inspects calls even when the pipeline raises.
+app/tests/test_compare_decision_journal.py	B023	bc7d7cf344d2d78d dfed0d3ad8c5055a 6ecc502f4534706c	Keep loop closure binding pending a lifetime review.
+app/tests/test_config_regressions.py	B017	19808484a4478872 2ab4959f1723f0c3 19808484a4478872 19808484a4478872 19808484a4478872	Keep existing assertion breadth pending fixture review.
+app/tests/test_config_save_concurrency.py	BLE001	5d9f9db53bab5884	holder - Fixture captures exceptions for observation or cleanup.
+app/tests/test_config_secret_endpoint_binding.py	B023	2a274aac1789418b 7b23256be6b022c4	Keep loop closure binding pending a lifetime review.
+app/tests/test_contextual_review_estimate.py	B023	6637fd12513d0050 003c38a28c6a41bb 3470bb56adc056ab e1712fd402a29930 a8a7ca64687fe78d e02ce533673837f7 40c21276128cec58 74e22255b5c1dea5 74e22255b5c1dea5 1da33545b6f0703c de8996340f2417cf a57d6d5ce0318406 d68b1834c008f68d 0df19689d3297273 48942a9403961d2b 3f9acf49c0ebf469 478cff69d1d86f9c b97450e300587c0c	Keep loop closure binding pending a lifetime review.
+app/tests/test_core_dom_inputs_js.py	B905	be196d7317089a1c	Preserve zip truncation until input lengths are checked.
+app/tests/test_corpus_dispatch_identity.py	B905	1e713e26e396ee53	Preserve zip truncation until input lengths are checked.
+app/tests/test_corpus_gpu_ownership.py	B023	54a24f149df5592e 0e3bda911a0549cf	Keep loop closure binding pending a lifetime review.
+app/tests/test_corpus_review_regressions.py	B023	63b766db5fc8eb2b 925fa8942caeb0be 925fa8942caeb0be 69ccaaed407ae0d0 97daebdb91da8c31 aa9ac10c74c8f764 60aeabcb1ea9b37d 60aeabcb1ea9b37d	Keep loop closure binding pending a lifetime review.
+app/tests/test_cors_auth_order.py	B023	d1a5546e3b2acc5b 4a029fdaab3344d6	Keep loop closure binding pending a lifetime review.
+app/tests/test_cpu_asr_scratch.py	B023	42e19da1f84ef7a6	Keep loop closure binding pending a lifetime review.
+app/tests/test_crowd_group_rule.py	B905	41caa4b4b29dd61c	Preserve zip truncation until input lengths are checked.
+app/tests/test_dataset_html_render_js.py	B905	eebcaa2505435609	Preserve zip truncation until input lengths are checked.
+app/tests/test_dataset_measurements.py	B023	0aa2c97c66208cfb 41784d7f29e5b2e7 7255fdf73c4e5338 cbec5d0c2910fbf9 5ef86c9a0c49fe02	Keep loop closure binding pending a lifetime review.
+app/tests/test_dataset_ui_ownership_js.py	B023	814183d033ac1dc5	Keep loop closure binding pending a lifetime review.
+app/tests/test_dedup_source_boundary.py	B905	781a8e973622312b	Preserve zip truncation until input lengths are checked.
+app/tests/test_deepseek_alignment_processes.py	B023	becb1b74b223ec64 b08e57338a905803	Keep loop closure binding pending a lifetime review.
+app/tests/test_deepseek_audio_batches.py	B023	f96377970bbd9970 f96377970bbd9970 e45f191482812c95	Keep loop closure binding pending a lifetime review.
+app/tests/test_deepseek_benchmark_recovery.py	B023	13d4f07fe8fc8df5 1c602e8c34cb85e8 e4a8ea0dfa5017e5 90db5a5b7f1cf201 4e0abe26d0f08280 925826f69c27bd61 caf0e06b10c02f33 7e6378275dc0e901 f8c38c7d4cc399d2 ccc53fc615a76ba1 7355caa9afa82db7 989a3c552f5847ad d54ba06dd5c0cf9b	Keep loop closure binding pending a lifetime review.
+app/tests/test_deepseek_input_validation.py	B023	04cf759a563a3b43 1f37b04e3d0c1390 643d2e1ba1731f87 2ae3692f4a702080 df27762771be89d1	Keep loop closure binding pending a lifetime review.
+app/tests/test_deepseek_persistence.py	B023	ad1a2f8bbc40e557 973c859c74fc470a 4cb27289305e9602 6cbb8c2a0bba726e 6cbb8c2a0bba726e	Keep loop closure binding pending a lifetime review.
+app/tests/test_deepseek_persistence.py	B905	eefdc9a35639d38b	Preserve zip truncation until input lengths are checked.
+app/tests/test_deepseek_script_recovery.py	B023	0876b53476f288be eccac4dca5b1fc60 2a06b1d0e9b9a323 347e1f8979a0fa28 4155229bed0ae9ca fc2d176e0b665cc4 f6284d37cf5020f5 a7363f943a37d697 f56b46f906dc23e8	Keep loop closure binding pending a lifetime review.
+app/tests/test_delivery_clip_design.py	B023	ec067615f2cc0411 d15b4c76b890bc95 2a9804e9aaf33a9f 948af4fb6b0a851d fd252021966d8f35 d15b4c76b890bc95	Keep loop closure binding pending a lifetime review.
+app/tests/test_delivery_clip_design.py	BLE001	f716b1dec27a2280	register - Fixture captures exceptions for observation or cleanup.
+app/tests/test_delivery_fallback.py	BLE001	68c362ca2a4bc21a	worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_derived_file_hooks.py	B023	a850647a6a7fdae2 f58935d2bbadec76	Keep loop closure binding pending a lifetime review.
+app/tests/test_derived_file_hooks.py	B023	5683181fb79f8875 df6e20c0f9a1781e dc453d5da27af6d0 a1fd1a0bbc50cc28	fail_one runs during the synchronous collector call. The patch ends before path and replace change.
+app/tests/test_designer_mutation_workers.py	B023	49278cd127db21a7 b707e4be143e7c24 38db6e8d63fc8f16 62ddf469da98e31d aae0421478dde8b4 2df6b0ac4d905988 ecd024dfeeea6cfc 46ebc15b8c10f254 c394a68d9f399094 ef2cfd139488a4a3 4dc6c7237b38c125 f032664f43a20625 1385ad66adb4e59e d14804bc38c7c091 ce3055a9f8f5fd17 90e0bbcf2b16bcb8	Keep loop closure binding pending a lifetime review.
+app/tests/test_detached_subprocess_ownership.py	BLE001	691ccc577490a15a 691ccc577490a15a	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_deterministic_classification.py	B905	efbb9a546c988f23 2d2b8de904ca538e	Preserve zip truncation until input lengths are checked.
+app/tests/test_deterministic_retry.py	B023	7d543202b582667f 2508f6f1ec405c29 35764cb6f32cb4ee 78bc244320354fb9 a2e8bccb23471d5c 7d543202b582667f 78bc244320354fb9	Keep loop closure binding pending a lifetime review.
+app/tests/test_dialogue_continuity.py	B905	2143d7cbd40aaa3f	Preserve zip truncation until input lengths are checked.
+app/tests/test_dialogue_continuity_controller.py	B023	d4d14331bc6f5b2b 3984fcffb6152fc7 aac03fbfc2647cce 1284daefcbd869c0 74c45abcd04ca659 b5b953004f0e7688 914aed770a7527fd	Keep loop closure binding pending a lifetime review.
+app/tests/test_dialogue_spans.py	B023	81a9be78abb89b13 90121b9a0d11d9b1 ad8917d8dfef776a 74b661de2b733875 9eed77dd902f85b4 fd5fc08fb18b3b80 7a2a4c05d8dcbbdb 6ef3802137403012 4d230f6488ffd4cd ff5ed693ca221b63 ae987141d3c3854c 8d4ec6242c6f4138	Keep loop closure binding pending a lifetime review.
+app/tests/test_dialogue_spans.py	B905	bd977fbe431d9187 132bd6b44562a102 39a8c52054d7d0f9 e626c7a69154e5ca	Preserve zip truncation until input lengths are checked.
+app/tests/test_dialogue_spans.py	BLE001	cde15deec254cc11	target - Fixture captures exceptions for observation or cleanup.
+app/tests/test_direct_path_admission.py	B023	da4400b308392f3f	Keep loop closure binding pending a lifetime review.
+app/tests/test_distill_eval_shim.py	BLE001	4c12f35b2130f7df	_dependencies - Dependency probe returns unavailable.
+app/tests/test_distill_training_resume.py	B905	8a9020c7b6f71753	Preserve zip truncation until input lengths are checked.
+app/tests/test_docx_upload.py	B023	cb818f2a62f08fd5 7b60c719e69c0fa6 820b6f907bea72e3 d5358c00a794f7b2 52583d8cde4496e5 f488d0f9532555c5 dd417d1789d12984 508e924a37a4a09f 38d9e1e38714d5de	Keep loop closure binding pending a lifetime review.
+app/tests/test_drift_reference_assets.py	B023	c4628f129557821c	Keep loop closure binding pending a lifetime review.
+app/tests/test_editor_speech_verification.py	B023	eb080d038258a3c4 d1bea9b2ad205e2c 39497a9eff2f45f5 98cc758793723f78 60c2cc50350b49d6	Keep loop closure binding pending a lifetime review.
+app/tests/test_editor_take_restoration.py	B023	d054f10fe645a340 32c4647d19c7533c	Keep loop closure binding pending a lifetime review.
+app/tests/test_editor_worker_io.py	B023	82b90ec792d468f0 bbe519349065d75c 91d86ad49869c7f4 1bbb30b73151a0c9 92120982bc74f5a1 d12c7a920b09d006 e78c9f346b625795 d4980d28f331bbb6 604ab01c78fb519b ac3764ebb5c86038 2e74172ea1902cb0 cd353681dec1866e 90e8b29562590156 9a0b07db33a403e2 c2487bcad7cbf992 9c87062ebe84136d e4223900c0c4b749	Keep loop closure binding pending a lifetime review.
+app/tests/test_empty_arm_is_not_zero.py	B017	2ab4959f1723f0c3	Keep existing assertion breadth pending fixture review.
+app/tests/test_enricher_cpu_admission.py	B023	f8303d2104802e16 f297d0459c0bfc78	Keep loop closure binding pending a lifetime review.
+app/tests/test_enricher_gpu_ownership.py	B023	11f1a47bc668a484	Keep loop closure binding pending a lifetime review.
+app/tests/test_epub_extraction_report.py	B007	d90e23f1052cae4d	Retain the existing loop unpacking.
+app/tests/test_epub_hidden_attribute.py	B023	7aa89f8d6f4b90bb 5eb1cba97f6c7b3d 5e571fd50fb6a787 17a1e4e30c7d3169 ff407951647a164d d0d5fa69122d63f2	Keep loop closure binding pending a lifetime review.
+app/tests/test_epub_navigation_document.py	B905	4061952f0f26a7bd	Preserve zip truncation until input lengths are checked.
+app/tests/test_epub_readaloud_multibody.py	B905	92e3fc36883e4402	Preserve zip truncation until input lengths are checked.
+app/tests/test_epub_readaloud_sentences.py	B023	497f03e171000ede 389a1d0d4ad32c4c	Keep loop closure binding pending a lifetime review.
+app/tests/test_epub_retention_r5.py	BLE001	592b516e74b3a628	__exit__ - Best-effort cleanup preserves the primary outcome.
+app/tests/test_epub_retention_r5.py	S110	9210346f1ff97d1e	__exit__ - Best-effort cleanup preserves the primary outcome.
+app/tests/test_evaluation_reviews.py	B023	244946ab20bbdfbe 9a3726ae5cc95e41 0cfea70dfadf5d6f	Keep loop closure binding pending a lifetime review.
+app/tests/test_evaluation_reviews.py	BLE001	18f0df707e15df91 18f0df707e15df91	clean, submit - Fixture captures exceptions for observation or cleanup.
+app/tests/test_experiment_cohort_isolation.py	B023	048389b15d7e6cf3 3d0809f87d7f79bc de87dd9cb42e2a1d 6fa41a6d156720c2 88bd1b3c83ef9ddf e2924f90e2804e16 0cbce1ba34494a7c fde51ff3377e9431 6376f7c85321093b 30f9ebc850ef6f42 31110231b860e88f c0ab1a37d513e91c 47773ec0f5df79e5 739513bf017d7dcf fa2e63e0dd05f6b5	Keep loop closure binding pending a lifetime review.
+app/tests/test_experiment_conventions.py	BLE001	1018a87de41d8af9	test_every_fixture_parses - Boundary reports failure or records an unavailable result.
+app/tests/test_experiment_provenance.py	B023	056fc45650f08b1b	Keep loop closure binding pending a lifetime review.
+app/tests/test_experimental_prompt_studio.py	B023	a38c10b9a7e19c1e 6000370e3873772c cc4e9436dd6f1a18 a38c10b9a7e19c1e 6000370e3873772c 24ec8375931c4058 031405ad3888f07d bf8ab4cea0d1a05b	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_benchmark.py	B023	dfee9cbeea35d246 e51b5b41d1c7fe47 785b3af2ae017acb ada983212737cfde	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_book_transition_readers.py	B017	2ab4959f1723f0c3 2ab4959f1723f0c3	Keep existing assertion breadth pending fixture review.
+app/tests/test_export_book_transition_readers.py	B023	77a9a302a8223968 77a9a302a8223968 c9a438594e30cd3a 77a9a302a8223968 77a9a302a8223968 77a9a302a8223968 77a9a302a8223968 261690584e4e2d1e 261690584e4e2d1e b6c41bb8d46844b3 b6c41bb8d46844b3 77a9a302a8223968 77a9a302a8223968	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_download_sharing.py	B023	f7fab765bb7cb819 d973cfd8d969cbf4 29c3cee652c5a4c5	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_frame_timeline.py	B023	7815b77567a4de53 4402ce7a8ead947e	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_frame_timeline.py	B905	58cdbed854c57ede 6973b10d4bb99b84 5643cc3ab53b3a5a ae30dc230b79ea97 679457063ed4127b 259d8f023a82c354 a4c3ee90c2c20692 72d149500fe35a5a	Preserve zip truncation until input lengths are checked.
+app/tests/test_export_pcm_plan.py	B023	08a1b71f37a1b988 2603196584017c58	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_pcm_plan.py	B905	695d35cf21dba709 c07e0f0d44f77dc5 f2f348ba9b68e7f8	Preserve zip truncation until input lengths are checked.
+app/tests/test_export_publication.py	B023	7cf9faa096ffe9bf 9d5421235223e652 ea64f2f6959de538 05f73744d2b53cc4 3707733ae0b2c775 c1df22e8cde07500 2b166db5d5b9a554 e54191ede52677c2 da9915b39363eca6 9bd0eb0ef5646c42 ff1669b0f6035ebe 42c9ecffe923495f b5963131aaf8bd6d	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_quality.py	BLE001	5cb951b79014c42a 7fc301fdb8c7aee4 2eb5ee823bf17843 391cfc78ebd8fe02	test_long_decode_cancellation_stops_live_owned_decoder_and_releases_control - Fixture captures exceptions for observation or cleanup.
+app/tests/test_export_quality_api.py	B007	fbfc16cbfafe05b5	Retain the existing loop unpacking.
+app/tests/test_export_quality_encoder_boundary.py	B023	19113b423b303940 3e6cf21b8a98118b 710a27a4c42df83d 6e06edc75f2caa6d dd6c07f8e50790e4 7aed83ae32a7767a 72871a8a86b4378e a4b03c40d2f0237e 461475e96b7900a5	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_staging.py	B007	7520910f59372ac3	Retain the existing loop unpacking.
+app/tests/test_export_staging.py	B023	e73e8ae0c0eaf4ec 8b4d090c67d1b53d 36c9e563c7712267 88e9d3876da7a646 d331d296b542347d e8a8bea4bc077d5b f3e046518d028892 172bcf4f22225ae2 98930064081417ad c541b754e253c2e9 2bfa28a8bd8c6b3c ca44e2809f719840 52eed5e426778ea0 827e8f1583ef1c91 efa81c87bf99fff4 2a06b7a04b2e76a5 075875266c9e8b11 f4a6d79d59ed2f6d 740242982292c55f 8fe4ebe0761f0af7 f1b8f55c5993849d 7d3817b45e8592ed 83788bd9a42c3156 8645ac4f9c1a408f 6cbb5264aeb4ee6e 523e5f8298356b32 de48bb05b075ba48 455afcde56349cd5 bc65f8e545d870a8 e4fe0dd5e54c039f bd02c87bcbff67d4 d0372427629ba221 d4941b836d5e8b71 bf5393d2be530126 f62f65dcf5a4ae9b 7c0d25382e0d2de7 1dd916ed47692741 dfc185afc701bd95 337b5006445ebe67 0f4d934eaaf30f6f 999c26b93301eb53 61021982bf055d32	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_task_owner.py	B023	123338cf24043b67 597c005ff8d373e5 512d8e68b6973514 ba0c4c6d88cc4827 ee14d16b5754b5c6 731c0adbae59709f 6018f49eff38455c ff1aaaa1e0111cb5 8027c08532993beb 538337a33422118a a01c9c3d4bf13063 6018f49eff38455c ff1aaaa1e0111cb5 8027c08532993beb 3a8a4a9aeec6c96a 7b3871cbf984b764 75cf6cbbd2379c6e abb360e9998e46cf 111cd5fae91b7629 24239258bd8c5cc5 7aa9bfed9b12194a e5abd4c5d4ac2bb6 17447051dce05b90	Keep loop closure binding pending a lifetime review.
+app/tests/test_export_task_results.py	B023	8dd8e3d8d7906866 8dd8e3d8d7906866 725d5d9042128d62	Keep loop closure binding pending a lifetime review.
+app/tests/test_external_batch_cancellation.py	BLE001	5d9f9db53bab5884	collect - Fixture captures exceptions for observation or cleanup.
+app/tests/test_external_batch_deadlines.py	B007	3096bcb63a66ddd2	Retain the existing loop unpacking.
+app/tests/test_external_batch_deadlines.py	B023	72bb712aa664b4c2 3689a43af0314112	Keep loop closure binding pending a lifetime review.
+app/tests/test_external_single_cleanup.py	B023	479cb186dc7bf028 8418d4c85416751b 9e9780d24d7fc521 774098ac561dc1fe 10896f5d386d20ac a78e5dc69a473558 1c53f3d72e74137b 774098ac561dc1fe 10896f5d386d20ac 10896f5d386d20ac fb2d411a1273a58c 08b3d4de47407d86 bbcc0e74da6fcceb dd5045932488e735 b7a56756af4eaa07 6e0d6c9bf3c2bd79 b7a56756af4eaa07 6e0d6c9bf3c2bd79	Keep loop closure binding pending a lifetime review.
+app/tests/test_external_single_cleanup.py	BLE001	3889f577683907f8	_run_single - Fixture captures exceptions for observation or cleanup.
+app/tests/test_external_single_cleanup.py	BLE001	18ed8172e62e7ac2 e673994a30142ebd 6299b8202804c55d	_settle_engine - Fixture captures exceptions for observation or cleanup.
+app/tests/test_external_tts_capability_process.py	B023	aad148954b5b469d bfc21c4877a556aa 243e9fd826903dc9	Keep loop closure binding pending a lifetime review.
+app/tests/test_external_tts_client_process.py	B023	91a0e1080b974806 24b50bd998daf588 193f86afc495a9a2 427afa9eea10b558 5ffbedc0bd134401	Keep loop closure binding pending a lifetime review.
+app/tests/test_external_tts_engine_lifetime.py	BLE001	60dee142cf5be877	close - Fixture captures exceptions for observation or cleanup.
+app/tests/test_external_tts_worker_bounds.py	B023	33e38c823128ca5d ee2450924c217608 dab835bfaa328c80 39b218f3ac869e48 be68171f3e20998e 3e164bb531a9fa7b	Keep loop closure binding pending a lifetime review.
+app/tests/test_failover_runtime_profile.py	B007	4d771c13001cbfb5	Retain the existing loop unpacking.
+app/tests/test_failover_runtime_profile.py	B023	30fc9d8aedf5cc7d ff1695b64ffc3b72 5fefadcfb397d668 6d63c1bc83b05683 bc9705247489421c	Keep loop closure binding pending a lifetime review.
+app/tests/test_failover_runtime_profile.py	B905	05e74813b46568fb 4c2e9f326b99e796 4c2e9f326b99e796 4c2e9f326b99e796 4c2e9f326b99e796 4c2e9f326b99e796 4c2e9f326b99e796	Preserve zip truncation until input lengths are checked.
+app/tests/test_file_lock_ownership.py	B023	9a3561fda598cd82	Keep loop closure binding pending a lifetime review.
+app/tests/test_file_lock_ownership.py	BLE001	f4212357c0968474	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_final_word_tune.py	B905	94c84e19a8d38b61	Preserve zip truncation until input lengths are checked.
+app/tests/test_find_nicknames.py	BLE001	b6ecaf4b45a768e6 b6ecaf4b45a768e6	discovery_worker, manual_worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_finite_audio_metrics.py	B023	1563105a83d9f4cb	Keep loop closure binding pending a lifetime review.
+app/tests/test_frontend_cdn_integrity.py	B905	e4041ebd5fbf3256 e4041ebd5fbf3256	Preserve zip truncation until input lengths are checked.
+app/tests/test_gate_campaign.py	B023	6d9a0d5d1c7785a7 75cf6cbbd2379c6e d56f594bdfbcf7a6 6018f49eff38455c c2945957b1a81037 6018f49eff38455c 44ae4d506bca9c14 c0fe6ffc46b403bd 3d572fb6b758893f ee197205ddced69d d10e7a77c6bdc1cc 8d4ec8b8835ec8d9 e2fa9c4d19c99084 2ff3d51482e427cc 04b14f251dcd36b3 d93a97280b22306c	Keep loop closure binding pending a lifetime review.
+app/tests/test_gate_campaign.py	BLE001	f4212357c0968474	worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_generate_personas.py	B023	c9affb14eecee254 1c1924810b92da89 0f5b9c0f752fe548 d49279cdb0919cfd d49279cdb0919cfd fb8f5d9c78eeae92 a5ccaefb78f9e208 a5ccaefb78f9e208 544ebd38fc8d2e16 b67815fef3265d19 0902eb2572b30154 ca17f62ea7f29a09 480c89531705aa32 480c89531705aa32 bf308a10f67e5d32	Keep loop closure binding pending a lifetime review.
+app/tests/test_generate_personas.py	B905	aaa7bda60cefdeef	Preserve zip truncation until input lengths are checked.
+app/tests/test_generated_speech_admission.py	B023	332d18165b5ce0f7 1523b1db5ef44705 793aae5fc3a1b258	Keep loop closure binding pending a lifetime review.
+app/tests/test_generation_incremental_context.py	B023	35ea2e62e2e5469f 460f068af1233b9a 76edb9923d2410a1 b33b48b4e909ad56 a5cdac69afaabf03 afd13e511a3d2805 a031238feefe32fa	Keep loop closure binding pending a lifetime review.
+app/tests/test_generation_model_binding.py	B023	a47bc8ef3c8a5007 af86d9d2207c2368 af86d9d2207c2368 0abdc32be92ab8e6 27b394835095e289 f5b3721517ec869c 36035881e16fd745 c46387c7004999b2 4d76d80703ce6e33 3758c48ccd78fe74	Keep loop closure binding pending a lifetime review.
+app/tests/test_generation_reasoning_identity.py	B023	6d0edfc4dfa23b18	Keep loop closure binding pending a lifetime review.
+app/tests/test_generation_required_adapter.py	BLE001	b526518e1e1438e3	run_startup - Fixture captures exceptions for observation or cleanup.
+app/tests/test_gold_set_builder.py	B905	f109b5933b65a0cb	Preserve zip truncation until input lengths are checked.
+app/tests/test_gpu_guard.py	B017	836a34a20dcb5b5e	Keep existing assertion breadth pending fixture review.
+app/tests/test_gpu_job.py	B023	3f1d0378fd09e17c e7e69a9894e1d1ab	Keep loop closure binding pending a lifetime review.
+app/tests/test_gpu_progress.py	B905	e15680dca1928423 ff49bacb3e5b92aa	Preserve zip truncation until input lengths are checked.
+app/tests/test_hf_adapter_download.py	B023	0d32292d4ac630dc 79a8ab4492ce7beb 57097345a857d096 24b328092d8dcf70	Keep loop closure binding pending a lifetime review.
+app/tests/test_hidden_context_capture.py	B007	606791ba1906cd03	Retain the existing loop unpacking.
+app/tests/test_hosted_llm_endpoints.py	B023	e6481cfae804a890 7c3d704b1b8e84d7	Keep loop closure binding pending a lifetime review.
+app/tests/test_improvement_content_integrity.py	B023	80faee8b475c0293	Keep loop closure binding pending a lifetime review.
+app/tests/test_improvement_content_integrity.py	B905	08a3d3208e283e83	Preserve zip truncation until input lengths are checked.
+app/tests/test_incremental_cast.py	B023	d41bef631758f9ac df323e1065d9fa3e df53f03a5a7039ab eaae1c1b906dec72 db9aba9a08d92b05	Keep loop closure binding pending a lifetime review.
+app/tests/test_inline_string_arguments_js.py	B905	4396d5e1e1b7d2d9 9daacba1b6548ab9	Preserve zip truncation until input lengths are checked.
+app/tests/test_integration_corpus.py	B023	564a99b4a95c1a28 52550dca60312bb6 2a0f5e5ad73d5af0 4e6806a25df8ed01 45d901e40c48b4dd 85a1a903ad0f4d95 dd8e878bbc1f5761 bd261d9ef8971459 c780254a1b379f12	Keep loop closure binding pending a lifetime review.
+app/tests/test_inventory.py	BLE001	3ff1d7596d4e9780	get_unit_test_inventory - Boundary reports failure or records an unavailable result.
+app/tests/test_isolated_api_auth.py	B023	fabc4fad70248f39 42c9119e0ef0dc2e 93eb41775712391b 154c2d2613d4a94a f035371c80c23f7f 37481a86e3650f45	Keep loop closure binding pending a lifetime review.
+app/tests/test_isolated_api_port.py	B023	eedcd574791f2960 2dff7fc9a2741457 478834cc79acdf51 e40c8bdb6c2337cb 570c452e7432c15c eedcd574791f2960 ec196aa33a4a20ea	Keep loop closure binding pending a lifetime review.
+app/tests/test_issue_2331_single_quote_nesting.py	B023	1dbd074d6b98b89f 1dbd074d6b98b89f 1dbd074d6b98b89f 1dbd074d6b98b89f 1dbd074d6b98b89f	Keep loop closure binding pending a lifetime review.
+app/tests/test_issue_2568_nested_double_after_single.py	B905	a28f05ba65408d0c a28f05ba65408d0c a1f30536b420714c	Preserve zip truncation until input lengths are checked.
+app/tests/test_issue_2713_recovery_quote_depth.py	B023	a5da1bb8d6afff16 2766ab12cb166d2c	Keep loop closure binding pending a lifetime review.
+app/tests/test_issue_2735_unpaired_quote_auto_roles.py	B905	fce27ed0fd627059	Preserve zip truncation until input lengths are checked.
+app/tests/test_issue_2758_refusal_logging.py	B023	7d5dfb8b2ba1a2f4 aee89daf3efec520 bde1a7ec0878a205 bde1a7ec0878a205 8f79d28ea99d4dce	Keep loop closure binding pending a lifetime review.
+app/tests/test_issue_2759_auto_quote_default_roles.py	B023	f1df4fa687b165a2	Keep loop closure binding pending a lifetime review.
+app/tests/test_issue_2787_paragraph_tail_lookups.py	BLE001	c283990eae41b491	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_issue_2794_noun_modifier.py	B023	e8f23f91ea68eeef	Keep loop closure binding pending a lifetime review.
+app/tests/test_issue_2852_inverted_paste_gate.py	B023	fb907296d0b2b38d 44cb6a0e1d548d77 49a60223de4b9695	Keep loop closure binding pending a lifetime review.
+app/tests/test_issue_2984_nested_quote_pairing.py	B023	e599479f028e0af5	Keep loop closure binding pending a lifetime review.
+app/tests/test_journal_identity_readers.py	B023	b405d564efb45db0 fa8af134e13ec26b 13bfcb6a31b2c583 e7fe32d3279279e2 8cda8f536f8dc56c d05057c2f877e0c9 f282c3b0e03cf936 2904d2e75e54488f 6224403e02f5a846	Keep loop closure binding pending a lifetime review.
+app/tests/test_language_resume_guards.py	B023	088b27fae1fafdb2	Keep loop closure binding pending a lifetime review.
+app/tests/test_launcher_supervisor.py	B023	9510fbb2db6bf3d3 8cbbbd8fe86ddcd0	Keep loop closure binding pending a lifetime review.
+app/tests/test_legacy_batch_cleanup.py	B023	950ed8bf5adfec74 de9dd8e50360ae58 dc3d83825fae7414 76bc23d530b467e9 e72fb05380d35bd1 2d9ee7d12da2b31d ace18ad0a2a5ab8e 4d3f909dec33a5f2 3952656ac64c543c de9dd8e50360ae58 2d9ee7d12da2b31d 3952656ac64c543c	Keep loop closure binding pending a lifetime review.
+app/tests/test_literal_pipeline_policy.py	B023	c5e5e028b0d0b66a 8b7217c1411b55cc 5b13ab2c0226b331	Keep loop closure binding pending a lifetime review.
+app/tests/test_llm_batch_review_regressions.py	B023	e5a8136ecadc0355 3d7ac835993ebc8a	Keep loop closure binding pending a lifetime review.
+app/tests/test_llm_benchmark_profile_transport.py	B023	1b87027038c02621 a0174b6232a5a820	Keep loop closure binding pending a lifetime review.
+app/tests/test_llm_concurrency_ordering.py	B007	ae73d5b2f4fe0eec	Retain the existing loop unpacking.
+app/tests/test_llm_concurrency_ordering.py	B023	3ec8b7f6f954de37 c8bc773b98ee1704 fea911c38e61d7aa dbec999f84928138 af6e7e5d4874104a b7bc17f329a62e2b 6b49d08c24666ae0 f8cbf33f78e834f7 6b21af5b5d0330df d436f46cda6e725d 80cc59d999fa4bee 5ab04519936b59db	Keep loop closure binding pending a lifetime review.
+app/tests/test_llm_profile_admission.py	B023	5a9755110ec382e3	Keep loop closure binding pending a lifetime review.
+app/tests/test_llm_profile_admission.py	BLE001	d9b97a5e78a04a46	answer - Fixture captures exceptions for observation or cleanup.
+app/tests/test_llm_provider.py	B017	19808484a4478872 7f71cd8b83f3c126 2ab4959f1723f0c3 7f71cd8b83f3c126	Keep existing assertion breadth pending fixture review.
+app/tests/test_llm_provider.py	B023	919cf5d70a899cb7 ed481e32ca85bd79 919cf5d70a899cb7	Keep loop closure binding pending a lifetime review.
+app/tests/test_llm_replay_metadata.py	B023	6f7370a7cca38393 a602d98981668ee5 14a7b3ab69bcf74c 855c4981c4997491 f20babbcf2b1de9f 66d74bb489e009a4 7dc5a96723f9df00 58c7bad936d0c192 cfb8f805d0a3626f	Keep loop closure binding pending a lifetime review.
+app/tests/test_llm_review_regressions.py	B023	d054f10fe645a340 494a4d29c8757a83 4d6e3fd6a3d58016 0f306048e9ee5abc bbb5b8bda1824ad5 d1ef44b344647141 b897cdd34879a946	Keep loop closure binding pending a lifetime review.
+app/tests/test_local_tts_concurrency.py	B023	bd2ccb5f736a6653 035f71476fc21f03 388a9eadbe5f3616 3aea36984329d9a7 75829222f6cbb81c 21be39409cd94dc8 507d73ad8bd59ef8 24e143f4e96182de bea38fde9c26b7c9 3e071ef3430b60ed 2340c6eccc5b8b8e ff506df573d6ad33 c28ca630e8bd8c72	Keep loop closure binding pending a lifetime review.
+app/tests/test_local_unit_shards.py	B007	2d464fe447eb4d04	Retain the existing loop unpacking.
+app/tests/test_local_unit_shards.py	B023	cb6889dcaa4eaec6 048ac56f66510f48 9af3ef41d2f99a82 0613bf3729729b98 994eb6a11b25f9e5 120b69118ac2d593	Keep loop closure binding pending a lifetime review.
+app/tests/test_local_unit_shards.py	B905	01c7160481b3bb76 bd7d1907fe7c86b9	Preserve zip truncation until input lengths are checked.
+app/tests/test_log_privacy_followups.py	B023	6e60c80d6c641a7a afecaa8ff9d88dcd	Keep loop closure binding pending a lifetime review.
+app/tests/test_log_privacy_followups.py	B905	c58a9cc355305e82	Preserve zip truncation until input lengths are checked.
+app/tests/test_lora_backup_scan.py	B023	1e261f53c7f32746 d2f4cdf3c679147e	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_candidate_promotion.py	B023	e17b6d02cb5a2c93 e17b6d02cb5a2c93 52cfed7fc93a6a4e 3d25824639290c83 a672dd26aa98d75b 6cc5ba6c0ff1cfe4 497291341d56dd9a c475544335bb1337 e2558eb1bfacaef5 f2849a7932b01df2 d56b6c370ed19d07 9bfccebafb5bb8c5 100f7a17b71619a5 59549951b8f100d7 e9af14deafbb7046 41dd52ec9fa7ed86 24836a5c40abcac5 d2aee74e41b364b3 81dc7e852993b194 89b02f92779b4434 6f696eea1b11544b	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_deletion_references.py	B023	3d478c4c4975b2d6 8c001d0d13e67338 ed33b75f3f4a0e13 c353391ac1eb2061 88aeb5e597d13f65 9c8802ef0d74f5f6 4e94fa009e488b54	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_evaluation.py	B023	2a8cd4c29a504c2c e89cdb6509aeb6a4 d8824507627da0b9 e89cdb6509aeb6a4	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_generation_cache.py	B023	dd630d4e67c63246 ee9ab6fed5acb4f7	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_generation_cache.py	BLE001	748aad3c4cb509f5 748aad3c4cb509f5	publish, read - Fixture captures exceptions for observation or cleanup.
+app/tests/test_lora_observed_serving.py	B023	2238cb81713d1f69 2238cb81713d1f69 bcfbcd1e0c6af770 a4a9904d06eab941 2b59e9ff9f0f1a5b 63c3c56b3e84c932 501eab2683c34ae0 21ac4e587af9bd72 b14ab3b9f73c5a35 330723d5e43225b3 206cc3818dd7d97a d6a657352473c77c 68f2f9458cb212d6 7d1e285efcd75bf3	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_route_safety.py	B023	08ea47c93c8666a0 47e6fc75fd015cd2 fa568346fbc72d8a b8b4520b50b93a31 7ddf02d35b8920a4 f1be77962ce37185 a905dc86b20bc69f 7ddf02d35b8920a4 f1be77962ce37185 aa7bfefd294cfd0a 154298e84f297068 b863c2ca3f4c8f05 26d15e87c396ce8f 6dddaadbbba081cd 26d15e87c396ce8f b83a3acdd3e1dc71 ceb7c98a4ce0da21 3e4b77b24487fc42 7bfa12649c2360f1 e260e92cb7639a40 29f4c046abefea64	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_serving_eval_modes.py	B023	1d19a690cc59af67 b066622d4459842b	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_serving_eval_modes.py	B028	a203d539e85ed1dc	Keep the existing warning location.
+app/tests/test_lora_serving_eval_modes.py	BLE001	3658cefe0803fd6d	test_http_capture_preserves_request_and_attribution_decision - Fixture captures exceptions for observation or cleanup.
+app/tests/test_lora_serving_evidence.py	B023	6e00356bfc52c6ac	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_training_benchmark.py	B023	1fe00b32861f96b9 ce1903d3939f1be5 187a85085bb45022 0888a136755ecc6d bd5a23477f2b6746 b80dcd853cdebb5a 7f23cad0d97e3b20 e71c0f43f6c5912a 9282fb763a28d3a2	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_upload_structure.py	B023	800c80a98911aa40 20d389fc818a20f9 4c5758d973e04792	Keep loop closure binding pending a lifetime review.
+app/tests/test_lora_worker_responsiveness.py	B023	91c956000a1403d7 b04980aa9ebe382f 375356f452673beb 99c979bd28d662ad 8ce9675328dcc893	Keep loop closure binding pending a lifetime review.
+app/tests/test_m4b_cancellation.py	B023	3f224c7623c7b782 e3723a13eca4983c ea93c2a4ebe7ce87 6bd0824a04f49e3c f2935c93a4d976fe 790ef8111141daad 8cf66ea4ca55f0de	Keep loop closure binding pending a lifetime review.
+app/tests/test_m4b_cover_pixel_budget.py	B905	58bdc005a1fbabc0	Preserve zip truncation until input lengths are checked.
+app/tests/test_m4b_cover_pixel_budget.py	BLE001	d1600250b5bd4cb4	decode - Fixture captures exceptions for observation or cleanup.
+app/tests/test_m4b_export_quality.py	B023	9f1d9c231ecfa623 2822b43df6a92ad2 9b01ff21612d65f9 b3157be345caec24 db06a4b7b15b0a9f 3a1f95bec2826cec d6268782f90fa13a ff5058d655ced70c 958d65339b6012de f440499b5f9316ac ca1c0acca8b39e96 d580dd0a82a8e35e 6b22702174c6a7d6	Keep loop closure binding pending a lifetime review.
+app/tests/test_m4b_source_cleanup.py	B023	f126cca34e11b21c ba17d577da43d898 6481cdadcc4a1f7a 69e14bcf619aca1d	Keep loop closure binding pending a lifetime review.
+app/tests/test_m4b_source_publication.py	B023	9b01ff21612d65f9 59cf0f5adfd69905 9b01ff21612d65f9 2f829acbf9b46a02 b23b86fd142cc000 434fef47955e53dc 02d8c8faf5122a1b d1fddf66a2867dea 668050ad465e498b a3ac41e9d6619864 c883e796374f06d0 99bb9b23f702150f dc6a891a4ba83ef6	Keep loop closure binding pending a lifetime review.
+app/tests/test_macos_owner_protocol.py	BLE001	4885d838e4811298	run_actor - Fixture captures exceptions for observation or cleanup.
+app/tests/test_manual_llm.py	B023	fe79a6dda0209b48 3796960e7551aaa6 8d747e78ae75d5f0 41af27c604fe3d3a 134eb7e2e14fd778 134eb7e2e14fd778 a854375aff99ab41 d2a54f636a07f6bb 64ee8a167e045ef1 df91a7173208861e 8620c56d6ef5130d 1e98f62e92629e3c df91a7173208861e 332d4fe681aadc09	Keep loop closure binding pending a lifetime review.
+app/tests/test_manual_llm.py	BLE001	dd176c7e7a86829a dd176c7e7a86829a dd176c7e7a86829a	create, read, request_first - Fixture captures exceptions for observation or cleanup.
+app/tests/test_manual_llm.py	BLE001	658cc3123939d6d0	person - Fixture captures exceptions for observation or cleanup.
+app/tests/test_manual_llm.py	BLE001	29d1db08a0621b35	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_mastering_measurement_ranges.py	B023	6e06edc75f2caa6d 9ed7448698e7e356 6e06edc75f2caa6d 8e3e068d3f95d795 db038ce4154d0b69	Keep loop closure binding pending a lifetime review.
+app/tests/test_mastering_output_layout.py	B023	e815fde05e2fe84a	Keep loop closure binding pending a lifetime review.
+app/tests/test_mlx_lora_worker.py	B905	a082e01e320107d2	Preserve zip truncation until input lengths are checked.
+app/tests/test_model_download_publication.py	B023	54e85ce02d8593ff d8b40fda60e5a4f0 0c02b9e71cc8f68a a88a0b0d0e631d66 36622dd9f863dccc	Keep loop closure binding pending a lifetime review.
+app/tests/test_morning_chain.py	B023	f38d0ca0ff2c2a3e	Keep loop closure binding pending a lifetime review.
+app/tests/test_mp3_backpressure.py	BLE001	9f7f36bd60383235	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_mps_batch_padding.py	B023	33104062be30d0fe 01ef24442862f0dc b903f2392a2ae064	Keep loop closure binding pending a lifetime review.
+app/tests/test_mps_batch_padding_probe.py	B023	d99d3a6702480c7e e8a3bcb7eef296e9	Keep loop closure binding pending a lifetime review.
+app/tests/test_mps_batch_padding_probe.py	B905	3b68c3128dc3fcf2	Preserve zip truncation until input lengths are checked.
+app/tests/test_narrator_ensemble_member.py	B023	c146531ce6fb7ba7 c9edd3e9cfb71981 e3afa53de1f23eb9 88e37e91ee4b7cd0 a52485b821c6a455 c146531ce6fb7ba7 e3afa53de1f23eb9 88e37e91ee4b7cd0 f6c8ed47e2fd599a d05ca0906b7a1e55 3e7627b2bc56abd9 b2189b69e40db848 4d1103e08a3b0b5f a5ec101048982007 34c248e8fb16c77d 3e7627b2bc56abd9 b2189b69e40db848 e3afa53de1f23eb9 88e37e91ee4b7cd0	Keep loop closure binding pending a lifetime review.
+app/tests/test_narrator_prior_wiring.py	B017	19808484a4478872	Keep existing assertion breadth pending fixture review.
+app/tests/test_native_batch_root_aliases.py	B023	0025003580a5b113 1e34cd58544255ed ef254fd400ccef6c b6c14e682b745d4b 13d7202b5d062dc3 da3483303dfac160 c874298ed6bf96e5	Keep loop closure binding pending a lifetime review.
+app/tests/test_native_windows_readiness_runner.py	B023	6f95a489b6a7dfff 89362023b7128c8a c4c7936e90435b34 5bb4a7d1ff2f37f4	Keep loop closure binding pending a lifetime review.
+app/tests/test_nickname_regressions.py	B023	0b9ab15263f3b353	Keep loop closure binding pending a lifetime review.
+app/tests/test_no_machine_paths.py	BLE001	e94a52500c796805	source_files - Fixture falls back to a source walk.
+app/tests/test_no_machine_paths.py	S110	eb8e8262dc8b65cc	source_files - Fixture falls back to a source walk.
+app/tests/test_nonprose_category_expansion.py	B905	e780969b68f8da79	Preserve zip truncation until input lengths are checked.
+app/tests/test_numbered_chapter_boundaries.py	B905	e60abfc9a302b55d	Preserve zip truncation until input lengths are checked.
+app/tests/test_occurrence_pronunciation_generation.py	B023	6e4e7cbbdb35a24a df7fe50b381fd954 6fcb6ae67f85f01a c46007fcad315b0e 29c34574e77f070b a6c986a24095e523 e9faf334fc8f4416 0aacb9db303d75de 4e4388e95a35e4b8 f0c439a68156cb9d 20195ccbdf7d26d9 eb6fd2312ed15ba5 323b15ce12c4c295 6d4c809fafa3fdb1 a7c768cf788a1b09 5bb6a513dfebf88c 63727edc3a6d9c88 93f54aa63fd41032	Keep loop closure binding pending a lifetime review.
+app/tests/test_ordered_index_schema.py	B023	8ce72f4226c5cf9d ca227080ca845587 8ce72f4226c5cf9d b672291e70743cd0 3573101d832f1b25 0988edfd6de09763 936b4f3c65a975b3 97c951eeef19f954 4f398fce1f894569	Keep loop closure binding pending a lifetime review.
+app/tests/test_ordered_index_schema.py	B905	c26ede59eb668fe8	Preserve zip truncation until input lengths are checked.
+app/tests/test_overnight_stage_failures.py	B905	e1d8f2c517815675	Preserve zip truncation until input lengths are checked.
+app/tests/test_paired_json_recovery.py	B023	32ea4a09786bed26 30c2cc410d85615b	Keep loop closure binding pending a lifetime review.
+app/tests/test_paired_json_recovery.py	BLE001	54585aa95b7fef8f	apply - Fixture captures exceptions for observation or cleanup.
+app/tests/test_pass_quality.py	B023	53adc06c7000067f 75cf6cbbd2379c6e b092d1691698bc42	Keep loop closure binding pending a lifetime review.
+app/tests/test_pcm_mux_worker.py	B017	c55525783caa4c22	Keep existing assertion breadth pending fixture review.
+app/tests/test_pcm_mux_worker.py	B023	214a344b601cdf93 3adce457b1b9e167	Keep loop closure binding pending a lifetime review.
+app/tests/test_pdnc_context_completion.py	B905	333b6a7a64c92776	Preserve zip truncation until input lengths are checked.
+app/tests/test_pdnc_eval_variants.py	B905	e8a02f2742ac2102	Preserve zip truncation until input lengths are checked.
+app/tests/test_pdnc_eval_variants.py	BLE001	27bec4375be92aee	run_evaluation - Fixture captures exceptions for observation or cleanup.
+app/tests/test_persona_batch.py	B023	056e0011b209d5b6 4025598ac1b194a4 9d0def4e5e59368d 1f7bf1af7ea4421e 32cf2671ea2eb8c8 f13b1a4e3dae92fe 268a3f2e8fa5e3b9 47f49ba2074348c1 3658c793609c33a6 b486012fe8b992f9 dfeeefd96f2fcbd9 a524a42077eabd45	Keep loop closure binding pending a lifetime review.
+app/tests/test_persona_benchmark_isolation.py	B905	d8d3a25a2176b64b	Preserve zip truncation until input lengths are checked.
+app/tests/test_persona_grounding.py	B023	31d8e4e8f0916578 6e45836ddb4a05f4 613dada1b2647a03 3b66be4966cb3d8d df2e9885eb3f7f23 3a7efd0c43ae787d d775343395aaeefe a2fe850c463a0cd6 798504a0302fe263 f473767eae5a6f5e	Keep loop closure binding pending a lifetime review.
+app/tests/test_persona_provenance.py	B905	bd562cdde5632780	Preserve zip truncation until input lengths are checked.
+app/tests/test_persona_reference_budget.py	B023	3b4e60c87737dc27	Keep loop closure binding pending a lifetime review.
+app/tests/test_persona_reference_identity.py	B905	583960359ff70ebf f6a52cbc036acae4	Preserve zip truncation until input lengths are checked.
+app/tests/test_pr_check_completeness.py	B023	13d4f07fe8fc8df5 6246b6893e5f5c21 894f4dea3351c0cc e992cd6b52dc0612 affc6078330adffb 406639ce021f87d7 72bd8183dac43441	Keep loop closure binding pending a lifetime review.
+app/tests/test_preparer_admission_cancel.py	B023	707b959c8a02b479 a9200d05693eaaf8 eb7d8e24087d6b2f 64618b85099cd64d ddaff36fd61c3fd0 11660784e8578ab2 1e338de4bd90ae6d d026187ecee18ee2 4ad4cfc86225db3e 8be39a6b7d6ea9ea b28666f3abc14c33 5abce67e8577c38c 8d6b8c1398bf1c8d c78c6682004d7e3e 0c727636367ed3cb 5535e3f45011bf6d 92ed2e68a61328a0 325e3de228e23702 558abeb82a0f71d9 70846eca53206ea5 f3f779b86aef7c57 789c324731671606 5e1db541e396f70b e91a567addd46a10 e9b402b77338e49c d45bb2e3ed755f68 24878f3a458523e5	Keep loop closure binding pending a lifetime review.
+app/tests/test_preparer_admission_cancel.py	BLE001	553e04f0e9dc1865	stream_worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_preparer_asr_limits.py	B023	6cf9e0c3008aac6c cbf127ac2822d4f5 3c458f1fc0539fe3 0429457b822d19ac b2d3a28c2f297cbc eb19da3cf9a9ca0f d48e2f8d568bfa08 a7aabe0d85121159 3d9d577c84521561 acd6fa8f5668d027 2373dcf32866815e	Keep loop closure binding pending a lifetime review.
+app/tests/test_preparer_batch_eta.py	B905	2701a20d07ff2926	Preserve zip truncation until input lengths are checked.
+app/tests/test_preparer_batch_uploads.py	B023	37b98df4393a1c8c	Keep loop closure binding pending a lifetime review.
+app/tests/test_preparer_batch_uploads.py	B905	2d42a30a06d86917	Preserve zip truncation until input lengths are checked.
+app/tests/test_preparer_cancel_cleanup.py	BLE001	aa853fe32f7c5bd5	fake_get - Fixture tolerates a missing status response.
+app/tests/test_preparer_cancel_cleanup.py	BLE001	08023fab9255c5ca	run_smoke - Fixture captures exceptions for observation or cleanup.
+app/tests/test_preparer_cancel_cleanup.py	S110	7c4a99582b096ae4	fake_get - Fixture tolerates a missing status response.
+app/tests/test_preparer_ctc_confidence.py	B905	48fde010e5590fa9	Preserve zip truncation until input lengths are checked.
+app/tests/test_preparer_run_state.py	B023	048a990400772563 40aa67a0d0c2a3bd	Keep loop closure binding pending a lifetime review.
+app/tests/test_preparer_run_state.py	B905	1f34866784304738	Preserve zip truncation until input lengths are checked.
+app/tests/test_preparer_turn_boundaries.py	B905	53c14f86e53d15c4	Preserve zip truncation until input lengths are checked.
+app/tests/test_private_task_logs.py	B023	a77faa20a713540c 2f73fee579cc4226 a26b4bdcab14da71 795c3ad7d9ac7ced 1a2ce9b02aad1f3c 1a2ce9b02aad1f3c	Keep loop closure binding pending a lifetime review.
+app/tests/test_private_task_logs.py	B904	aa4b1e68953efb3f	Preserve exception chains and existing error reporting.
+app/tests/test_profiling_runtime_hashes.py	B905	3288a8f5c437f008	Preserve zip truncation until input lengths are checked.
+app/tests/test_project_export_quality.py	B023	81e854f7387817ad	Keep loop closure binding pending a lifetime review.
+app/tests/test_project_export_staging.py	B023	d1300887e7c745ea 2fea629f42895a39 26bac33c28c130a9 219e4db0419bb246 07705448f5959320 2fea629f42895a39 d25eae34111e5b1a 56b326007d4af3a3	Keep loop closure binding pending a lifetime review.
+app/tests/test_project_export_staging.py	B905	68cf33a145e967ab	Preserve zip truncation until input lengths are checked.
+app/tests/test_project_narrator_context.py	B905	31961f69a7f382e3	Preserve zip truncation until input lengths are checked.
+app/tests/test_project_scope_failures.py	B023	e1a817124efbf426	Keep loop closure binding pending a lifetime review.
+app/tests/test_project_scope_voices.py	B905	dc753019bf5b47b5	Preserve zip truncation until input lengths are checked.
+app/tests/test_project_status_journal.py	B023	0897fd11add90237 074e2d2ee86b7859 15b7f258ad267cc0 ec9de35b563dc01a ec9de35b563dc01a 2394989070a9eece 6719a4f15f0d2fc7 13c157191c407812 d95d259e01c078ce	Keep loop closure binding pending a lifetime review.
+app/tests/test_project_status_journal.py	BLE001	28b4f40317348030	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_promote_adapters.py	B023	5a3c1dca39486ee6 4784a2593e06b5f4 06d97e4d526c907f	Keep loop closure binding pending a lifetime review.
+app/tests/test_promotion_publication_transaction.py	B905	edd8168dd76c4d0b	Preserve zip truncation until input lengths are checked.
+app/tests/test_prompt_negative_cache.py	B007	98365956278e3cfa	Retain the existing loop unpacking.
+app/tests/test_prompt_token_truncation.py	B023	be3313765bc32774 e0f0e2c9eae0defc	Keep loop closure binding pending a lifetime review.
+app/tests/test_pronunciation_dispatch.py	B023	55210401519bb7fb 4ba445e013655709 b650f85779410e93 b7d237f04433e566 f1e93b59534ec343 3fe7aacbcb5b98b0 fa404a62177c4d10 81d8c677f4ac8041 886844f17a5a1cda 41db714cc5256d2a 785c9adf2c56410d	Keep loop closure binding pending a lifetime review.
+app/tests/test_property_dialogue_spans.py	B905	5da70be0a8671adc	Preserve zip truncation until input lengths are checked.
+app/tests/test_publication_crash_recovery.py	B023	98e0a6395b8f2c9d 4553133726a8328c cbf0d9adb10a8705 34a45ffbbaab26d4 19806283e9b7873a	Keep loop closure binding pending a lifetime review.
+app/tests/test_publication_preview_api.py	B023	b03cb69f78a0d2eb ee90f50a1fa48fa0 0337ad146109a28c	Keep loop closure binding pending a lifetime review.
+app/tests/test_question_punctuation_ab.py	B023	2f4cbb890304f130 8e50cd7459c2b07f	Keep loop closure binding pending a lifetime review.
+app/tests/test_queue_process_identity.py	B023	cf49c0ec8e093e7e cc44e2fa97389710 cc44e2fa97389710 6975fdfb1ec90410	Keep loop closure binding pending a lifetime review.
+app/tests/test_quote_role_parse_gate.py	B023	b5aeecd3109b2e30 636ba6b2df5b8b71 bc7839432ee556af 8051cc1b95365f36 18bbe46d68dbced8	Keep loop closure binding pending a lifetime review.
+app/tests/test_quote_role_parse_gate.py	B905	ecad3ad488eb2a6f	Preserve zip truncation until input lengths are checked.
+app/tests/test_qwen_final_runtime_repairs.py	B023	0451d369cdf7becf 6bca3751412492cd	Keep loop closure binding pending a lifetime review.
+app/tests/test_qwen_final_runtime_repairs.py	B905	f8a98f8927518eb2	Preserve zip truncation until input lengths are checked.
+app/tests/test_qwen_final_ui_repairs.py	B023	65b2661d9b7744ca 73f910523ebcde1c c1627a3102b21751 a091460232408cbc	Keep loop closure binding pending a lifetime review.
+app/tests/test_qwen_review_v2_repairs.py	B017	2ab4959f1723f0c3	Keep existing assertion breadth pending fixture review.
+app/tests/test_qwen_timing_repair.py	B007	5cc839847fdac2f4	Retain the existing loop unpacking.
+app/tests/test_qwen_timing_repair.py	B905	285fc3252f172826 810534bf41926279 40e60055c006e15a bfb8a699b31094bb 2726a6e7e888c493 a9927eadd0d088ab	Preserve zip truncation until input lengths are checked.
+app/tests/test_qwen_timing_repair.py	BLE001	578dc4044888c7dd	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_readalong_defects.py	B023	4802d30a4e458454	Keep loop closure binding pending a lifetime review.
+app/tests/test_readalong_player_js.py	BLE001	46d42ee41709f4a2 8854c4da9b1367c0	_run - Diagnostic fallback preserves undecodable output.
+app/tests/test_readalong_qwen.py	B007	e4810ce652aed4e6	Retain the existing loop unpacking.
+app/tests/test_readalong_qwen.py	B023	95d1638cb6c57745 1ea133bd9cd2a8d1 91ae8bb0d924ead7	Keep loop closure binding pending a lifetime review.
+app/tests/test_readalong_qwen.py	BLE001	801f4cd42647f556	_release - Fixture cleanup drops stale task claims.
+app/tests/test_readalong_r2.py	B023	b1b9755202993033 a38863f5956a4011 2b850c367fa83c30 19a45ff34d94a172 a6459adb6a104f53 7dcbe440803d2786 3c61e23ede3ffb72 250c0507e2dc5abe a36858a4bb982e14 b1b9755202993033 a38863f5956a4011 75f073ca7ca3c84a a6459adb6a104f53	Keep loop closure binding pending a lifetime review.
+app/tests/test_readalong_r2.py	BLE001	801f4cd42647f556	_release_claims - Fixture cleanup drops stale task claims.
+app/tests/test_readalong_r4.py	B905	c375855d3197dba8 77b6c0cd4dc0df3d	Preserve zip truncation until input lengths are checked.
+app/tests/test_reasoning_budget.py	BLE001	026e868585bb2568	run_pass1 - Fixture inspects calls even when the pipeline raises.
+app/tests/test_reasoning_budget.py	S110	a41ed0ec6b3c24e4	run_pass1 - Fixture inspects calls even when the pipeline raises.
+app/tests/test_recovery_validation_matrix.py	B023	db9e3c2fbf8b88a7 3abf7b5da82534b5 ee772f9c8f78d0bd 22976e65cba13001 03e1353b0134335c c7a3912a4d345890 7c814f22ed20c5b0 e575ec394fdef2cc b548909f14267f5b 1ef24d5562eef8bf ada94d8fe846a2a3 a7fc3c518919824c 59c8ff07d1994e44 afbf9836c7aeb312 dd2f912e950ed3f9 59c8ff07d1994e44 943d511097bc0f3f 7f7835cda82f21eb ead375e9cf526c38 18f079e3e4b572f0 59c8ff07d1994e44 d007acec4f0ec4da ee332937c791bf1d 18f1c1937fd09ee8 5cf373143a3f070a 4c8e34a4d44c2892 3eafe385bde71f7a a671771c2753253d 09c4f70cfeaac064 fec238d06e46891f 313aab246e00bd90 754363e7a3639d8f 104aff8246d838cc 4a2a4e9f42edeb3e 60505730510fdaf1 9a09fb993825eb69 ee150908e72c3071 85c688e1d68a6206 bce5475a44903c57 858488d62b411d93 48de226cf2dac614 5002005a273d32c4	Keep loop closure binding pending a lifetime review.
+app/tests/test_recovery_validation_matrix.py	B905	261dfcb8657dabd8 261dfcb8657dabd8 e0b380f1308630a6 f327cb1d47f0900e f327cb1d47f0900e e3fc6fdcb5d6c646 a34024106ac5059b e6559849fcfda791 e6559849fcfda791 77e376ba5ac88477	Preserve zip truncation until input lengths are checked.
+app/tests/test_reference_cleanup_review_repairs.py	BLE001	6959130b5ec5008f	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_reference_provenance.py	B023	429c28c6c024603f 3e48fb7e88a4abe4 8310f97257e2f2e4 12f4b74488af4f62 3c79f9cab76ee509 2d96d3722184421f 339ddd7378e21b46 78cc2947f84816c5 eb5af878dd224df6 de14b6d016c70720 19090d27107945bb e66648d172e2cb14 69b76e9b066aab57 5bc4f1563c10155c	Keep loop closure binding pending a lifetime review.
+app/tests/test_reference_score_cache.py	BLE001	28b4f40317348030	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_regate_failure_summaries.py	B023	8547a64adbb12a26	Keep loop closure binding pending a lifetime review.
+app/tests/test_rejected_persona_aliases.py	B023	12f3de89ac620067 b500622454ebc520 3e575e9a7e9b12a6	Keep loop closure binding pending a lifetime review.
+app/tests/test_rejected_persona_aliases.py	B905	4fc3357d0e8f8a67	Preserve zip truncation until input lengths are checked.
+app/tests/test_release_verifier.py	B007	a12dfad9c8ee66af	Retain the existing loop unpacking.
+app/tests/test_release_verifier.py	B023	d14ab7be117761a3 9a3726ae5cc95e41 4150e69437c7eea6 9a3726ae5cc95e41 5abe744a5be13b22 7f6075b145611fa1	Keep loop closure binding pending a lifetime review.
+app/tests/test_release_verifier.py	B034	27a055323a0b124f 27a055323a0b124f	Preserve positional regex arguments.
+app/tests/test_remote_tts_asset_cleanup.py	B023	01269e97e6fbeb31 3c3b700dae67266d 3c3b700dae67266d 7668c025192140ef	Keep loop closure binding pending a lifetime review.
+app/tests/test_remote_tts_asset_cleanup.py	BLE001	f7e420c88004b87e	test_cleanup_failure_is_visible_without_masking_primary_cancel_or_failure - Fixture captures exceptions for observation or cleanup.
+app/tests/test_repair_snapshot.py	B023	9fda1c66e3433f96 f0a2fc906142688f c15deef0141ad81c c09cbc2fb7047117 205786b624e7a798 99feccdc445e1ddf e3cd1e451f791d3c	Keep loop closure binding pending a lifetime review.
+app/tests/test_repair_source_llm.py	B007	f13993df741d6528 a34e53157964d6ca	Retain the existing loop unpacking.
+app/tests/test_repair_source_llm.py	B023	16c6b0b9c9a5309c	Keep loop closure binding pending a lifetime review.
+app/tests/test_repair_voice_batch.py	B023	7d552f1eed30cd57 4f0f643049e0bec5 6ba645bcf445cc96 dc739acb41db664b 05a2bb0f5dbb4a37	Keep loop closure binding pending a lifetime review.
+app/tests/test_report_explanation.py	B023	3d478c4c4975b2d6 cb4315210b44b4a5 04c9450b9f7ed625 15a2a7314cef6d06 85a48a8656670dee 7aea3c61c2377057 02c33ca30c7f3ee3 e12a11cd556d3522 e12a11cd556d3522	Keep loop closure binding pending a lifetime review.
+app/tests/test_report_explanation.py	BLE001	e3bc8c1050e23d9d	post - Fixture captures exceptions for observation or cleanup.
+app/tests/test_report_filename_handlers.py	B905	46dfb60253fae549	Preserve zip truncation until input lengths are checked.
+app/tests/test_report_sample_publication.py	B023	00ac762ca7c88380 4b2a844507773def 6651beed84fc433d 58633b7be8003a15 6018f49eff38455c 7ee293af555568ab b9f3b451022989f7 e7172d7f1e51fbad 5c084c39e85b6020 541927f3e00debe5 fa59d6d8e023a6ad 60d1fec073f34452 48c4e8d8a78bbcbf 5251f9ffb8b49c67 4a45290c1c4f57d8 9e960dd5a4458405 d1f558e5bcd6dac4 fcd459c8e729c88c 446759a3956ed973 da4a02e1c95fbd4e 3a857c07cf936776 d8038907f588f131 afb30397024c1802 d5095ef1aa99f2cf 6aa85626f0cdc12c	Keep loop closure binding pending a lifetime review.
+app/tests/test_report_sample_publication.py	BLE001	fda4cb52cd6c461f	request_single - Fixture captures exceptions for observation or cleanup.
+app/tests/test_reset_book_artifacts.py	B017	f15fa63ab44ebf25 f15fa63ab44ebf25 f15fa63ab44ebf25	Keep existing assertion breadth pending fixture review.
+app/tests/test_resume_provenance.py	B023	9179fe8e1f8ed57c 05fc79fbf0686473 fb59d0ff1625805b a96b4605169debab ad40d458dbe1bf9f 6c5603c26549b2b9	Keep loop closure binding pending a lifetime review.
+app/tests/test_retrain_completion.py	B905	4fe4b864dde4cde6	Preserve zip truncation until input lengths are checked.
+app/tests/test_review6_regressions.py	B023	2c8ba5a78518d371 19335848899a5ee9 66ebfcc3efd8d642 d044e7f863618099 271c19a708136f48 636ba6b2df5b8b71	Keep loop closure binding pending a lifetime review.
+app/tests/test_review9_regressions.py	B023	536a09770c51509c 17396ef6ef2090ab	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_active_prompt_validation.py	BLE001	310d741456933b33	run_main - Fixture captures exceptions for observation or cleanup.
+app/tests/test_review_change_accounting.py	B023	5098bd67aef2a109 c5679f5c90d01b50 6a843e4a1e04da72 3fc2469527857e05	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_checkpoint_deltas.py	B023	2abb016b916155f6 66a2b25936821d72 430332fad3b013eb 28d60af5b10e2aad	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_checkpoint_summary.py	B023	f03d235b494153ab 7f2488592c91c917 11ed582c61a76a83 71ed5844689262d6	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_checkpoint_summary.py	BLE001	9d5031046ca76583	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_review_decision_recovery.py	B023	f07c5fc59e6cdf07 505b274f4f8a320c 515a0d13ef29005a 3bfed071d23cf811	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_key_order_lineage.py	B023	6e63baa2a4bfa1a1 025659d64f6211aa 2b15fb61636b1cda a625c1f123fff2f3 342ef0bffe0a3637	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_key_order_lineage.py	B905	a5ff2bc7773d09cb 81f753d88d44b97a	Preserve zip truncation until input lengths are checked.
+app/tests/test_review_key_order_lineage.py	BLE001	f6bdd3eaf54d07c4 2a5c593f515891bd	cli - Fixture captures exceptions for observation or cleanup.
+app/tests/test_review_labels_only.py	B905	fe8e6eb1710eeb08	Preserve zip truncation until input lengths are checked.
+app/tests/test_review_partial_retention.py	B023	0e0f2f137a71d04e d4602b729f1dd1e5 0a0f033d517a8753 5c53d28ab05d08f9 1d2430f1fb12f8ed 0154c40fa31ca0de	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_partial_retention.py	B905	bc85f6c585e6fb2b	Preserve zip truncation until input lengths are checked.
+app/tests/test_review_receipt_identity_boundary.py	B017	7f71cd8b83f3c126	Keep existing assertion breadth pending fixture review.
+app/tests/test_review_receipt_identity_boundary.py	B023	7c45016e4481015a 6cda3860f93741c0 21eb199b5e86dbce 5cd54ec91784e15f 4ca272e2b05129fd fdae7b2a14fdb1b0 240dd8aefc2dd4fc 3b92a5f7490b0516 be73bf0d6ade1e0d 43c8dd0dcc9a7b9c 2b93d8cf721a10d6 8ba57b076657c3a5 cc2911ad369a235b 3140e1dcc37303a3 636ba6b2df5b8b71 ca1b182e57e40a0e a0a568aadb986416 fd8322aca49ca929 240ea5cd27cf3df7 28f9bb587f69511c 9cdb010d5dedac83 15170ff478c9b2d4 4ccd54656b19a03c 123ef59856186835 8aa13b59d053d98a beb07eb9574249db d40bf93bcf79a965 c321cf55e952ac3f cc2911ad369a235b 3140e1dcc37303a3 636ba6b2df5b8b71	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_receipt_identity_boundary.py	BLE001	43ac8e1b7940127d	first - Fixture captures exceptions for observation or cleanup.
+app/tests/test_review_receipt_identity_boundary.py	BLE001	aefec8071b13a1c4	second - Fixture captures exceptions for observation or cleanup.
+app/tests/test_review_round4_independent.py	BLE001	f29137cb121f4ace	invoke - Fixture captures exceptions for observation or cleanup.
+app/tests/test_review_save_as_source.py	B905	3b56e08a9a5ecaf8	Preserve zip truncation until input lengths are checked.
+app/tests/test_review_scoped_source_span.py	B007	3e393cf097bf2aa1 6eb645f116d839d2	Retain the existing loop unpacking.
+app/tests/test_review_source_binding.py	B905	46efca10a6856385 ef45737b312fa9e2 f2063bc400c4c2c4 3e440e6950f11047 a8556ee0db83b4e8	Preserve zip truncation until input lengths are checked.
+app/tests/test_review_source_spans.py	B023	594ef2490499e799 47a02466d30c51ce 1d5f2a9be4515e83 f8207ea466c9714d dcef3dc2a4c6f2f7 9f3167c2b4379e4c 594ef2490499e799 02ce15e99ed32c01 a35df32f3abcc853 e6bbeb00ea02697b ee0e63b79453f840 118d7df836c86089 ad56b33885af1380 5526e7722cc2a590 018fc86ab79a60d6 0b7625f8b54bcf5f ca6f0a01598d24ff 39f27e296f18433b 594ef2490499e799 eff4c5aabdd0125e ad56b33885af1380 4b3374b8dd281dd5 567f1b95dbb352b1 a5bec3aeafb45365 48a2ab4e8a6eeda6 39f27e296f18433b	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_source_spans.py	B905	868cd5e29a45a164	Preserve zip truncation until input lengths are checked.
+app/tests/test_review_start_over.py	B023	9f9cf097734ce722 ed38b6e9a0dfcf7f 829e0a22477c056a	Keep loop closure binding pending a lifetime review.
+app/tests/test_review_start_over.py	BLE001	d02f4d14bda0c3a6	hold_book - Fixture captures exceptions for observation or cleanup.
+app/tests/test_review_start_over.py	BLE001	81289df38063dd80	start - Fixture captures exceptions for observation or cleanup.
+app/tests/test_run_history.py	B023	69f45c98012b0d74 3535bae13f36935f 3915ae1957640fea a58bf3ed3689c904 efea4815720b3403	Keep loop closure binding pending a lifetime review.
+app/tests/test_run_history_async_routes.py	B023	f51822bb9464c66a 6018f49eff38455c 405f1cabc8c4d70f 86092feb316512cc	Keep loop closure binding pending a lifetime review.
+app/tests/test_run_history_transactions.py	B023	b14614680b3f4e0a 9da0981a4ab4e6ac 899780ae5dd06f81 d59f45174af58a1e	Keep loop closure binding pending a lifetime review.
+app/tests/test_run_info_logging.py	B023	579f68404048bfe0 d6ced42c51e9a288	Keep loop closure binding pending a lifetime review.
+app/tests/test_run_info_logging.py	B905	1e5648e40a7818c8	Preserve zip truncation until input lengths are checked.
+app/tests/test_saved_book_exports.py	BLE001	28b4f40317348030 28b4f40317348030	load, reserve - Fixture captures exceptions for observation or cleanup.
+app/tests/test_saved_destination_ownership.py	B023	29385fa1a1b0ab73 f7285b5e3eb289ce 42c5be27491c4247 3d478c4c4975b2d6 2f53e5290f046bf5 70bb4bd5321b1d11 10807dd01ea79213 eddd4e224631102d d93a97280b22306c	Keep loop closure binding pending a lifetime review.
+app/tests/test_saved_destination_ownership.py	B905	bef6a230092fa199	Preserve zip truncation until input lengths are checked.
+app/tests/test_saved_destination_ownership.py	BLE001	5d9f9db53bab5884 5d9f9db53bab5884 5d9f9db53bab5884 5d9f9db53bab5884	generate, save, start - Fixture captures exceptions for observation or cleanup.
+app/tests/test_saved_destination_ownership.py	BLE001	b6ecaf4b45a768e6	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_saved_script_retained_epub.py	B023	82b521ee2a4bb7b6 39606de087e3ea99 39606de087e3ea99 ad1784edea1b27fc 4d7183a86dd7b9af 30b62bcc6a3bbf7a 1c64a37219cdbc3f caf9859029269734	Keep loop closure binding pending a lifetime review.
+app/tests/test_scene_context_listening.py	B023	0544597be390b012	Keep loop closure binding pending a lifetime review.
+app/tests/test_scene_context_listening.py	B905	70003c57c1bcaa0f	Preserve zip truncation until input lengths are checked.
+app/tests/test_script_dispatch_responsiveness.py	B023	63f11f5ef9f82d1d 487cef74a8715a18 61be08b4c9fdf567 37c9110df2a62478 b00e60962548e062 137fe590dcbcfad4 c07713f3fe143c8e e053957216025893 1a1492a5e4d485b7 ecd662b046ef8281 8ac15930dcee3802 921b547274d611c0 bb6cce859e66ba89 7a19208e04d33652 ce371cdd93ef531c eafbbac0e250dbfc bde4fcbd2a5c19af b00e60962548e062 137fe590dcbcfad4 3e3487d00eade288 7f4b5f0bcae01ecd 4a4bd00aec89b89b cb2eaf058cb5b4bb 8ba40644e68eb1c0 e58a913d1f0b5c22 d3c32554d950ee05 341fe72f1c8baf6f 341fe72f1c8baf6f 8724531e08efcbf7	Keep loop closure binding pending a lifetime review.
+app/tests/test_script_preflight.py	B905	8822d6dfdd52b6e7	Preserve zip truncation until input lengths are checked.
+app/tests/test_script_publication_cancellation.py	BLE001	ed779a3fbfb13d75	cancel - Fixture captures exceptions for observation or cleanup.
+app/tests/test_script_recovery.py	B023	6e552a7674be63df b2cb2c4fb0bb53a0 c8f93af8dd6ac027 566dfd9ebd0f2f2e c8f93af8dd6ac027 05962bb97c8b7052 5f310a2847e42b9e c8e9057612897a71 31e3c593460d004b d83bdf9d721bb4c0 3d0fdb80842bbb08 d860332160d32f43 ac9c6ca282f2327c bb1c2ca403080fc7 075200ccc992de68 9478fd52b40a51ad 1ce947b89eb11855 949d17aceb0030e1 d36a4a85d50d4df1 b828514bac8b64ce f4f9393601dcfe68 4805b02accefc12d 451882b861ccbfad d1cd32dd009b7c29 94e1a5394599097f e8e359d006427789 94e1a5394599097f 3440ece33c02d59e d57ca9559e0fbd6e 14cf324965823ef2 eb6e61e688fc0b36 50cee04a858392f9 8234dd08b881ed15 11ec8753794a28fb	Keep loop closure binding pending a lifetime review.
+app/tests/test_script_recovery_integration.py	B023	0949235e1d48d060 0f3fbbdf904ba1e7	Keep loop closure binding pending a lifetime review.
+app/tests/test_script_recovery_matrix.py	B007	815d5e357559635e	Retain the existing loop unpacking.
+app/tests/test_script_recovery_matrix.py	B905	39e9e1b1004cbc51	Preserve zip truncation until input lengths are checked.
+app/tests/test_script_recovery_response.py	BLE001	5d9f9db53bab5884 5d9f9db53bab5884	observe, publish - Fixture captures exceptions for observation or cleanup.
+app/tests/test_script_recovery_transaction.py	B007	3d70ecec758ccfd9	Retain the existing loop unpacking.
+app/tests/test_script_recovery_transaction.py	B023	af06415126dd19fe 6812fc5d59468bf4 133a9c76c6170c8d cd10d5c3f406ee1a 176f8b3c0f8314ee d72e875a716e145d 22488666d143101f c781cd94f4be7845 76804efa5d695a4e 50ea829be77b7aa0 66a2274eff01f788 fb7cbc68ef0a4326 e9b669d8c93384f2 9ec180131b12751d a3d589a6015c2ef9 3e75cb8d47ba107a ae2dd8e65d9dbba9 b477872e8a0907e8 5b0cf1783bd52010 a3094bd541732c83 fe4b81f2b3e0a19b 7b10ac0cbac7e214 99faf65ba66ad78e 03815a827af91837 fc7369fa72905ebe bcd0ec8b9c82f4e0 7bf8b6305a1cc57a d0658b997233ee14 f0d70430b9ac84ce 3d478c4c4975b2d6 01d207a498fe712d 3c53869b8a63d002 51a6be089b782d19 f44a28d1b1ce6979 83f99457f789fd0a c9974f8b76c548b6 8aa3bffc37be5a71 782a7606e9002279 9c857b47f573039b 45fd26d19d7ed1f9 191c2953ab83c1a2 682934f56728c732 491544870a328448 491544870a328448 b3e1662b59d0f8b8 9bbe46a197dbaf87 ead7ddac164e171f 7f5fdfe8f592b05f 64c9136beb6a8323 ef94b1b9bb5b4eeb 305b8dd3c184ec8a 0f7e2724c26df7d5 e8b32b41df1e4062 aab7e12ce1d9a136 8b6b373b0ab38cf6 c4eed2a31c2fff4f 69fc252ae98bbc3a 7b67bf2be0434e5a 088d77bd51271ca2 c22392c451783c17 ded835062cf3c04d 0941da3ab993ee13 aae7f4b75a87ba6c 792d8ab5ff91ae97 42df65f50fa6f40c d88dc5d739d5495f e1c657aeaff03864 a1bfaa0796ff7770 be7049a8726ac816 80fdf2604615b8a5 f77feef7ecdb4fff 84eb0734db335a18 2e6e20c8be439b1a 9dda5caab29ac505 65feb3f593c877d7 40d74eba9c9cf7f2 93cecf7a91771926 fac19d9cb7cb552b 1403e7500e529004 5a674de2953bd3d3 73c8ee62d44074c3 51eb86b15cdbf421 de8dd81b116c3588 1c54e8506102bb60 b5c1e69e0da09a16 9ba2f4f7d66c3326 f5cc458cd0f96a2d c338a2609f5eb067 a53c8f87ebe33007 6d83ee7b75086f95 102146d09478f0b8 04c71785496c5299 4c2534bb91c21d76 dfa541082678a196 12c8f72beda9df77 9d8aca3a7fd9af5e 05359f48f386e3f2 91cd2c81af2bc8f0 00279ec0fa30a751 8a759493ac478870 05359f48f386e3f2 91cd2c81af2bc8f0 5be685d3f440995f a2f9a8ce3beb62da 9f8db44a6caf3e20 7ba5803a9af4a5f0 16c880410f74ce39 cebd28afc0f26721 a7c43eda21b1aabd aca14cb9058d87c3 4b0881fe23312334 a3c9bf207c20267f be51bc8f00a6161b f1143d5676e5d2b1 3fa37b4f943e015a 71bb47d498c817bc 4b0881fe23312334 7342b724447a9181 09dbbea161e2a402 ceb76b7955f44847 6cc4b1081ae5e45d 750e0afbe02f17c2 514564a62b2d94fa 9c857b47f573039b 19ae4222749d8bba e456bde4d71838c7 3fe4af5f162d4137 a516b67a1f5d5e7a 4f2872708083569d 4d3b3d60c4a98fd6 014ab11ff21fa6c3 af11cd59c24a78b5 014ab11ff21fa6c3	Keep loop closure binding pending a lifetime review.
+app/tests/test_script_recovery_transaction.py	BLE001	54585aa95b7fef8f 54585aa95b7fef8f	publish, reader - Fixture captures exceptions for observation or cleanup.
+app/tests/test_script_upload_quota.py	B023	3f168e961231912e	Keep loop closure binding pending a lifetime review.
+app/tests/test_seed_plumbing.py	B023	335713e08f32f3a5 084dd54731179fe4 497d602671d0c39c	Keep loop closure binding pending a lifetime review.
+app/tests/test_segment_output_budget.py	B023	757ce31061fc38b4 2e66002a022305e8 49b90cae58a6a77d 49b90cae58a6a77d	Keep loop closure binding pending a lifetime review.
+app/tests/test_sentence_gap_report.py	B023	dda7473090b80515	Keep loop closure binding pending a lifetime review.
+app/tests/test_settings_discovery_js.py	B905	a0af0982f9c8bb17	Preserve zip truncation until input lengths are checked.
+app/tests/test_single_narrator_source_preview.py	BLE001	d3565974658a1bbe	test_preview_refuses_swapped_source_parent - Fixture captures exceptions for observation or cleanup.
+app/tests/test_sound_design_assets.py	B023	3f432f28eb6b792f 68b9d83225cd7a95 d9b18a799d31c8bc	Keep loop closure binding pending a lifetime review.
+app/tests/test_sound_design_cue_api.py	B023	4eb041576be88f4c ca76e1f8f3c43904 ff5a1beac12fac4d 3a0c57f9e861dc75 62323995e3bbbf4b e26dbec4707fcd50	Keep loop closure binding pending a lifetime review.
+app/tests/test_sound_design_current.py	B905	0631739c2a6aa120	Preserve zip truncation until input lengths are checked.
+app/tests/test_sound_design_decode.py	B023	64a3833417204569	Keep loop closure binding pending a lifetime review.
+app/tests/test_sound_design_delivery_export.py	B023	bbb1a1cef951770a bbb1a1cef951770a	Keep loop closure binding pending a lifetime review.
+app/tests/test_sound_design_owned_capture.py	B023	09c318f8ea10b069 f725e35afeda4c91	Keep loop closure binding pending a lifetime review.
+app/tests/test_sound_design_pcm.py	B905	d0b347918422de31 2de9eca4cf0f7cd1	Preserve zip truncation until input lengths are checked.
+app/tests/test_sound_design_registry.py	B905	bc7331caaf4d3bae	Preserve zip truncation until input lengths are checked.
+app/tests/test_sound_design_staging.py	BLE001	c2d3aa50a87c1fd4	worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_source_repair_publication.py	B023	90ddc6ad6fb0b060	Keep loop closure binding pending a lifetime review.
+app/tests/test_source_resume_cursor.py	B023	730e159de553d573	Keep loop closure binding pending a lifetime review.
+app/tests/test_source_upload_visibility.py	B023	4ff90afe2b441590 229c7ffe0d1d83bf ab7455c16320c8ee bbcc0e74da6fcceb 6fc28ea944c501a4 500f86ca85567fa2 6018f49eff38455c 55eceb061ec861f2	Keep loop closure binding pending a lifetime review.
+app/tests/test_speaker_review_api.py	B017	5d25bd9cff92d04c	Keep existing assertion breadth pending fixture review.
+app/tests/test_speech_retry_integration.py	B023	b5aeecd3109b2e30 1c12671860a947ad ca0738f458ba5ed3 1cda5f9c43410c88	Keep loop closure binding pending a lifetime review.
+app/tests/test_speech_symbol_dispatch.py	B023	de488c9b76f3d14d 2e7c336e88e9f904 89cb449699a78a98 de488c9b76f3d14d	Keep loop closure binding pending a lifetime review.
+app/tests/test_speech_verification_publication.py	B023	09702bce7a485643 614937d539dc8de7 5e1ac67e5e22e78c 3b80c3aa89942f29	Keep loop closure binding pending a lifetime review.
+app/tests/test_stage4_checkpoint_runner.py	B023	676246ae0faff076 5e4450d0d88c01b8 ebb00f6e354bab71 49a60a03e33cb8b8 f948e480563b256e 40e6d9ccb4c5dac2 772fc351a2e2b3e8 5ab9b446d080f9d5 15006ef4753063a2 7f7eaac0e64ee40a 1e1c47993d5b6164	Keep loop closure binding pending a lifetime review.
+app/tests/test_stage7_pitch_runner.py	B905	2e5fc785355e8e81	Preserve zip truncation until input lengths are checked.
+app/tests/test_startup_task_ownership.py	B023	76c6cca8645efa1a b9c04d061a43dc7c 4e9dcb529626c3e5 71f1a7e0355964ff 811cd04be7c3c8d7 17447051dce05b90 d20c52bac14021ea dfacc527b695979d	Keep loop closure binding pending a lifetime review.
+app/tests/test_state_persona_candidate_regressions.py	B905	b491b5f1e9e78e39	Preserve zip truncation until input lengths are checked.
+app/tests/test_subprocess_log_batches.py	BLE001	5d9f9db53bab5884	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_support.py	BLE001	0f966840676bceb1	read - Fixture captures exceptions for observation or cleanup.
+app/tests/test_synthesis_audio.py	B023	7bab5e5738e0a581 5e55a1d2603c1019 11ba5efae936f23e	Keep loop closure binding pending a lifetime review.
+app/tests/test_synthesis_audio.py	BLE001	3e3718155d3ab801	attachment - Fixture captures exceptions for observation or cleanup.
+app/tests/test_synthesis_input_recovery.py	B023	7c16295dc355dfb4 39613e7fab02a7d8	Keep loop closure binding pending a lifetime review.
+app/tests/test_synthesis_recovery_cache.py	B023	c6694cf2472070ed c6e953ae9394782d 309309560b1841f0 dcc236be388026bd 5c5ca9ed2959d451 7f910f18af6b5ede a8b125b4c2a05362 9639a052015f2f4d	Keep loop closure binding pending a lifetime review.
+app/tests/test_synthesis_recovery_cache.py	BLE001	f4212357c0968474	wrong_thread - Fixture captures exceptions for observation or cleanup.
+app/tests/test_synthesis_recovery_identity.py	B023	64ff05b6105b7350	Keep loop closure binding pending a lifetime review.
+app/tests/test_synthesis_render.py	B023	13f83218d79b0ad6 5983ea94288eb1bf 33cf6f2d240e2ef8 9b6b79a31c3ae2b0 1da5f4ba25d44cc1 2918b234c9306e04	Keep loop closure binding pending a lifetime review.
+app/tests/test_synthesis_render.py	BLE001	f2abb48ac88f8323	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_synthesis_window_dispatch.py	B023	944134f7e045fad3 d340c9e697f184d1 bc5021ee3881ec1a b467039810c94e1c	Keep loop closure binding pending a lifetime review.
+app/tests/test_synthesis_workspace.py	B023	6ec61a4498c27a8d 6ec61a4498c27a8d 9a7b0eef0f941813 49aa1fe0a5b86c0b e9581ea52afbd471 2a14c6f1047f2e8d af54c57f99b9f841 5c4cecc295d7ba02 771bb78d5b848400 574b300bd259f320 64e08ac22db78b8e 64e08ac22db78b8e 863bb66b9678c694 86a1c05f3afcad82 598ac40c097370cc e152df798a18e3fd 879425fce0d58e02 879425fce0d58e02 af54c57f99b9f841 5c4cecc295d7ba02 abf6453d2cb2776c cdcd1b577a013f5c 574b300bd259f320 f7fe8da03df94db7 f7fe8da03df94db7 fd343d0deeb03097 73fb7e9e1192b6a7 71607d146c5bd3d8 308249533fd8c4c0 191fa26634151817 191fa26634151817 d370e2ea80b3581c 21a310a9d0ad630c 181087eb7a53a609 0fae585805132775 2087d56c3e5b3f25 a9c84d0352a10e81 cf0095bbefd92cfb 3dee237fb1e2081a ad57584722ff6fbc 9632781a4f53f984 2bdaddac882420b2 7af06af7dce52533 9ece598c1c678666 bae8c437b1f95bc8 fcd0b43a7c275615 ca797d891bfb0d82 0001156ee70b029b 0001156ee70b029b d0cc2ed1ce2883f1 8c26953d6c684a4c 89cb123ee0dfb7eb 62d03641f2b35c64 f642078fb4ed4940 c343974b09f40da5 352dc563ba630c54 11124fd7a226a66b f2783fbcc79d51be 22aaa319f838cf3d fc7abbd19ad5ee98 8364761402fbea26 5a920c495a4478d7 abb979982612c5fb 89df1a3ff4769921 26cc3696a7d09fc8 ef519e198f1f52a0 136cfbf5b79cbe15 e81f9212fc2eea79 c67cf07b1ee88d81 2389863635af0240 f469624a846d3c13 7e74066a9e0b2b81 fa9e59926a65469f 693942610c1386c3 c961a28805a54dd3 e813f0b5d543074b e8b56ed2cbde2314 8f4592a4ddaaebb9 f5bf2c8cfef598a8 93b45d62fe64a794 1819350a2cd001f2 e32ebcd11d5a7ec0 721650012a320b03 e79fd92c08252c40 b3fb577ebdfa1e19 a8656ffa8f9d82f7 c3f5a90e73e832d6 d61944504077bebb d61944504077bebb	Keep loop closure binding pending a lifetime review.
+app/tests/test_take_capture_admission.py	B023	ade92ef30b150955 d2f5c3a5c20af617 5dbc5faf04e75289 5dbc5faf04e75289 ac7794938dbca008 ac7794938dbca008 4699118d11b9aaa1 255f262ec49ea89c 4699118d11b9aaa1 95b3e4b7a4f5d7ca 95b3e4b7a4f5d7ca 2b47f94d6c6aa55e feb9b226ba25ee9e c5da91358df0e317 3eb6cefd0f019b98 27c8a61ef3b990f5 c3dc4c59c256bdc5 ca8c1d060884f0d7 8cfc552fc097c5f6 33d467fc787d6ea6 9a517e2bf5c40cec 007eba9edfeb3b2b e31c4fc8f3d72489 d6b693a4373fd6da	Keep loop closure binding pending a lifetime review.
+app/tests/test_take_history_policy.py	B023	aa3dad1b3379fc6e c3bd49399108e96d cc7c4250f90593fa	Keep loop closure binding pending a lifetime review.
+app/tests/test_take_identity_settlement.py	B023	a52485b821c6a455 cbbfd1efb9fb9a3e c146531ce6fb7ba7	Keep loop closure binding pending a lifetime review.
+app/tests/test_take_metadata_pool.py	B007	e03f8c1cf99bd92d	Retain the existing loop unpacking.
+app/tests/test_take_publication.py	B023	f5f8000ed46c6c4f bbf2b47ef7bbf15f 2d5c6a66a126dbc5 c68e9815180b2ecb e02e72f0a4b1e382 fb70973103fe4364	Keep loop closure binding pending a lifetime review.
+app/tests/test_take_restoration.py	B023	5b355cb09e69e06e 1dc3ca76138f32ef c2822c8aa10d2a8e e53bf29750e28a40 a2f75e161342dd30 1b051381ad67f746 afff8b1d298b12a2 294f06499edf67a8 76e195159f1bdec0 6bde1d795bf6a2a1 f5f8000ed46c6c4f 7e1c3e3638496c46 882b19674b43debb fd97e209a9acca20 42e716aa8a1b5b49 53298720e0cbb33c 7defa4b53eea32a2 e5cf4739993ef31e 288332e15a85888d 22e28c22619814da 7dc45fb5e16a3e8b ee1b4dc2a0476c66 afb5d8ffd1981445 828404495fa095dc 2fe8fcea6c53fb5c 8ce9675328dcc893 d054f10fe645a340 32c4647d19c7533c 4c4a86ab8f9c851a fcde635f3667cc1d 446562a488238abc 13ab9863e67746f5 5619e043e60c79f9 8ca92a57b76a9153 d370e2ea80b3581c 8c268bebb6c60e29 df16390e8d5c9cd6 fd72e547f026039c e682525a9553bbb9 fa20cba1b1189aa2 486ade4070b4c7f9 5dc395962756efc2 ba42907c4a00025c 7ba0c00942507f79 9f8186ff1988283c 5df7faf42678a744 fcdd9cc7bab90b58 e30e472c15ed08c7 869a0f28d4174ab5 401319224114eec5 263c9aef9643c378 27b331e4e4fcfc58 a1fad872e5323bec 3efc928a9f5360eb bdb4122176eb0fcd 0ae046936e589d5a c2521a669e7a6020 67788a2e28729d87 7f767f3cf94b4151 7924037e87c9c261 6c6e252c17019123 49f545fa51eef0f0 7aae7af6662305b6 4129b54994cda84d bc6300d277346f7e a99af5edb5c05ce8 62d6d8eec9f36080 15e37a3552890a4b 62d6d8eec9f36080 00a36bbfb990eb3c	Keep loop closure binding pending a lifetime review.
+app/tests/test_take_restoration.py	BLE001	cc3ab30e2e9aec98	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_take_restoration.py	BLE001	0f97391ab0626b95	save - Fixture captures exceptions for observation or cleanup.
+app/tests/test_take_restoration.py	BLE001	8f551d7c99b81669	test_actual_process_death_during_restore_keeps_one_coherent_selection_and_retries - Boundary reports failure or records an unavailable result.
+app/tests/test_take_restoration.py	BLE001	2b80c02ed9cfe85e	work - Fixture captures exceptions for observation or cleanup.
+app/tests/test_task_claim_ownership.py	BLE001	13e48bef8b9f8755	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_task_resources.py	BLE001	d02f4d14bda0c3a6	mutate - Fixture captures exceptions for observation or cleanup.
+app/tests/test_textured_progress_css.py	B905	f748ef65f145cdab	Preserve zip truncation until input lengths are checked.
+app/tests/test_three_pass_cast.py	B023	f1ddc3d8395d7f8c	Keep loop closure binding pending a lifetime review.
+app/tests/test_three_pass_checkpoint_recovery.py	B023	0748400cae304bbd 80d7010059865b01	Keep loop closure binding pending a lifetime review.
+app/tests/test_three_pass_checkpoint_recovery.py	B905	72b4fd324d16c100	Preserve zip truncation until input lengths are checked.
+app/tests/test_three_pass_cli_settings.py	B023	3d4ea5d17807b287 221c5bf37cc9d00f 39695eb5961c7c0e 50c4e768edc2c2cc ab634d6e8a1f3665 9d464faf49610bb3 fd6ffa6764efb28e ec6b7340e4e34c5a 3af15d7e3ac12548 e59c7f9b416c11d0 5a21f4ec5249cd4a 424bc2412c65645d 76fac0ab3394ddf3 b0691dc23fb83d02 2b2468ce2bc11bc6 1f57c688293b43f3	Keep loop closure binding pending a lifetime review.
+app/tests/test_three_pass_generate.py	B023	6d6774aab5f73a9b 5ca9cefd1b0f4582 e0739c7a7e3065cd 2d89141c08e05dfc 8bba88f71d9c8f74 13fec8961e872b89 364e630563e45851 82948b0ca27ada7c 412baa18471dbfd5 ac53daef4dae41b7 1164d11dd780eea4 00b2fefd61ac5d70 2c8961fcaf4b0571	Keep loop closure binding pending a lifetime review.
+app/tests/test_three_pass_quote_decisions.py	B023	38b3dc24fb9e428c eb427257621fb3cb	Keep loop closure binding pending a lifetime review.
+app/tests/test_timeline_anchor_identity.py	B023	cdbaec9474195874 3378d457d14f75b8 3472524d1d3bf6e9 ce00826bfbb10de0 11bafb9f725a25e6 863cbb535b697381 bc1e047d76612819 bc1e047d76612819 e9307e0cc1a56031 ae353d6a74bcee9b 56bb2c228ee4f0e9 92f5c39613c8a5a2	Keep loop closure binding pending a lifetime review.
+app/tests/test_titled_chapter_headings.py	B905	0a3d2a43836ebda1	Preserve zip truncation until input lengths are checked.
+app/tests/test_training_audio_admission.py	B023	2fb38d87817bf8d7 ba7562b3b378766f 59235dc5829938ca 72ed67894c506d6a 5383a0fa1f2b5eba 5383a0fa1f2b5eba 5056204415b42e2d 0df0523aef3197d6 3b5a78697b04293d 3b5a78697b04293d 3b5a78697b04293d c643e763f743fd42 a3815de2900a1cc1 bdc11e9d15772426 62633df0c086a315 2cb3375e3aab9673 f1bfe631365dbf37 40e8680ac0731348 79341ee1fbcd9312 880f7411469d35c2 e496e95ffa984479 9e110246ee3e76b1 5065d6127fdedf35 5065d6127fdedf35	Keep loop closure binding pending a lifetime review.
+app/tests/test_training_dataset_residency.py	B905	f15c1ff9b0eae34e	Preserve zip truncation until input lengths are checked.
+app/tests/test_training_minibatches.py	B023	5670ffbdd862b222 5a994bb818533a79 5a994bb818533a79	Keep loop closure binding pending a lifetime review.
+app/tests/test_training_minibatches.py	B905	2cca4c07e035d54d cc1dbcb497199616 23ea5af62bf47d6c 8b4451f014757673 8b4451f014757673	Preserve zip truncation until input lengths are checked.
+app/tests/test_training_oom_recovery.py	B023	27032ca288ceaea8 35ae825509eb409e cbc825ea6122443f fa383ab75c83d473 bf4e7d5bcf1ba1ae	Keep loop closure binding pending a lifetime review.
+app/tests/test_training_oom_recovery.py	B905	efefa82cd1161ae3 c0477201aacd8835 f4f5e4d630a7950c f4f5e4d630a7950c	Preserve zip truncation until input lengths are checked.
+app/tests/test_translated_edition.py	B023	2df922d689ea9b8b 2df922d689ea9b8b 2df922d689ea9b8b 2df922d689ea9b8b	Keep loop closure binding pending a lifetime review.
+app/tests/test_translated_edition_api.py	BLE001	ee757ccf09ec3fbd	run_first - Fixture captures exceptions for observation or cleanup.
+app/tests/test_trim_edge_silence.py	B905	f943549a52941e75 61783c2c8aaebeb8 e246f4c5842ac87c	Preserve zip truncation until input lengths are checked.
+app/tests/test_tts_audio_validation.py	B023	e975a22bf330536e 9c2b9bd55b5afbb1 f9b6745535e20908 182b52c62b2f1235 f2c9bcc16b67fc7d 52578b12dc6f2c4a 6328fb0bd7d9f31b e1cc62fe5bc39113	Keep loop closure binding pending a lifetime review.
+app/tests/test_tts_backend_capabilities.py	B023	30f9cc837466f12d	Keep loop closure binding pending a lifetime review.
+app/tests/test_tts_batch_contracts.py	B023	e1e0effbb768bb8e 17a25ea7e97f6b65 c4747e2e3dff5b07 109dc64b0b24ed4c 6071598e4427d4d4 711fbb3b0ca34818 71a9b6495936bc3a 3a1a0984fed6c8c9	Keep loop closure binding pending a lifetime review.
+app/tests/test_tts_batch_contracts.py	B905	322933cb71f820c6	Preserve zip truncation until input lengths are checked.
+app/tests/test_tts_benchmark_probe_rate.py	B023	7c0928270209788c 6f55f67375a990f3 76101f6066dd9bc6	Keep loop closure binding pending a lifetime review.
+app/tests/test_tts_benchmark_probe_rate.py	B905	6e48bde0a5fdac6f	Preserve zip truncation until input lengths are checked.
+app/tests/test_tts_diagnostics.py	BLE001	cce74c530a9b4d4e	worker - Boundary reports failure or records an unavailable result.
+app/tests/test_tts_model_lifecycle.py	BLE001	77895de4745b160c	switch - Fixture captures exceptions for observation or cleanup.
+app/tests/test_tts_review_regressions.py	B023	72931b4277d63b37 4e469ff1bdc7a665 65c448a41acecbb4 51f9436a78b823df cc2c499a097ea07d 51f9436a78b823df f04daa9043d03de1	Keep loop closure binding pending a lifetime review.
+app/tests/test_tts_speech_input.py	B023	aa24f100f43c7998 b31ba362674819fb b73136c12bd1f5f8	Keep loop closure binding pending a lifetime review.
+app/tests/test_two_stage_roster.py	B905	859fc013202736ec	Preserve zip truncation until input lengths are checked.
+app/tests/test_ui_contract.py	B905	d11bab1dccb43e0f 48fe8519c07366ba 48fe8519c07366ba	Preserve zip truncation until input lengths are checked.
+app/tests/test_ui_followups_rendered.py	B023	fc3788d48b0f0908 1897ec75b358ca11 746b456906fa494c 3ca21fa08b8c8390 3d381e00fbb947cc 1254e61db7f07c54 e4c6cf237a02d295 5f6b0810f8c44113 3ca21fa08b8c8390 b6abdab13c3c11d7 3ca21fa08b8c8390	Keep loop closure binding pending a lifetime review.
+app/tests/test_ui_i18n_app_core.py	B007	d4cdacaf011bb7f5	Retain the existing loop unpacking.
+app/tests/test_ui_i18n_panels_calibre.py	B007	90cb37fee9543d8f	Retain the existing loop unpacking.
+app/tests/test_ui_markup_gate.py	B007	ba2d560b8c42b92a	Retain the existing loop unpacking.
+app/tests/test_unicode_format_policy.py	B905	5ed8d99bb5c768c9	Preserve zip truncation until input lengths are checked.
+app/tests/test_unseen_books_reporting.py	B905	33df359289a5f0f9	Preserve zip truncation until input lengths are checked.
+app/tests/test_upload_hash_cache.py	B023	08d9441627e92a74 819177c8c92e2f94 7e1a4ece7c4202b4 4cb58b56041f6c1b 4ddac8427547d3e0 3aba7b7cd2fb6f86 3ddf66f0f4e12b7b d21eede608e94a77 d21eede608e94a77 dbf1468585b043c7 2ff44226064aec0f 71d26f54efa6621e c31a2be63b807edd 68bf21940fba1aeb dbf1468585b043c7 2ff44226064aec0f d15dae455d3f603b 9f784b2c0caf9aca f9b9a4484e7a8587 819177c8c92e2f94 275e55bb75d65a6d 178a23c2cb6a30af	Keep loop closure binding pending a lifetime review.
+app/tests/test_upload_storage_quota.py	B023	f504ce40aa332e9f dc7ddd10b45b1cc1	Keep loop closure binding pending a lifetime review.
+app/tests/test_version_route_refusal_v28.py	B023	897a6653e26b76e7 d1289125cde068e6 eeed6403c681afd5 4f552710c3660607	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_analysis_cache.py	BLE001	2319b5ee19b65316	_atomic_writer_worker - Fixture captures exceptions for observation or cleanup.
+app/tests/test_voice_analysis_cache_identity.py	B023	8f343198f01b1404	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_analysis_checkpoint_shards.py	B023	d7ef38e7c6053982 06149f009abbe2fd	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_analysis_small_projection.py	B023	ef54ab21cb6a4531 a430dc76a9c5b0d8	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_analysis_zip_reuse.py	B905	3ee07c01dadd71db fa6526a24d7c918c	Preserve zip truncation until input lengths are checked.
+app/tests/test_voice_asset_publication.py	B023	46bcc11c9704ef86 f764751f648045c7 eb056802bdbeb56a c3e96e65dd09bf99 f8b52b65a30d6f40	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_book_snapshot.py	B023	a0cfd8e339d26a7b a0cfd8e339d26a7b 1902dcb13fe08d20 85b9988df0444e11	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_config_revision.py	B905	fc8d630ed3024800	Preserve zip truncation until input lengths are checked.
+app/tests/test_voice_control_names_js.py	B905	dbe87d794b01d762	Preserve zip truncation until input lengths are checked.
+app/tests/test_voice_dataset_merge.py	B023	4593c3aa9229cb41 6835359f7e8f9036 be0e8ee155731c0c 38bf1d9ad21f87ba eebf8975dbe187a4 bd855f31962ca9ec ff63f14bcc0ffd38 505b274f4f8a320c	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_design_text_range.py	B023	18cc2d7b1175dc2a	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_design_worker.py	B023	72d116b60cc00e11 dad004c427a42f98 76c6cca8645efa1a ba96fc44aa973a39 6293f43c192aefae 44df33e337d4a0b8 eec67fa0134a5296 9e4c8fad008d0c63 2386107bd3e2a360 2df6b0ac4d905988 155b95f234d2e73f ef2cfd139488a4a3 8218a9c8f0589b3e 5951c406b5184ab2 0d429b9d1bee9047 dc939a77e15b9d2c 9e68b074d5a21c38 708c40c7bf001ff7	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_drift_batches.py	B007	922ce0ef285cc5c3	Retain the existing loop unpacking.
+app/tests/test_voice_drift_batches.py	B023	67fd351ef8a54ddf 191f8ca641e485bc bcc8bdeb96a6d350 46faec4034ad8730 6e70a22706839148 2d2df48132c8ac96 e8c0eb2dd713cc6f	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_drift_boundaries.py	B023	a899893ef60c22cf dcfb9df925a11d7c 6ad40bebe3d94246 fafc941edaa39a81	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_followups_733.py	B023	3675acd2adcd1447 ebafb74c812e0a6d ccbc9c59fe310357 bb0fdadb06a759c9 86d8807764169351 86d8807764169351	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_library_transactions.py	B023	ecf8e383caa6d8d8 e54ef86d39ecb8b6	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_manifest_shape.py	B023	219c15e7bc8ff186	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_mutation_event_loop.py	B023	44c136a7da59730f 7b3871cbf984b764 97abd90a635a7ac8 e6942df252a0d31a b4fd4fa2c39689b6 c4c4df76bbb8d4d8 ab94ea1983ed9686 ed0ea1eadd521b9f	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_reference_import.py	B023	c6e60a8088cc897a a27a373cdfa48dfc 84c43acfaa3e4c0a	Keep loop closure binding pending a lifetime review.
+app/tests/test_voice_state_id_collisions.py	B905	5710496e15c534c9	Preserve zip truncation until input lengths are checked.
+app/tests/test_voice_timeline_regressions.py	B023	aef7256de15f1715 8e0c40299428eaf7 812408f03115c993	Keep loop closure binding pending a lifetime review.
+app/tests/test_voicelab_config_transaction.py	BLE001	9d5031046ca76583	save - Fixture captures exceptions for observation or cleanup.
+app/tests/test_voicelab_health.py	B023	f1ea97d26bb46fd9	Keep loop closure binding pending a lifetime review.
+app/tests/test_voicelab_pipeline_scripts.py	B023	6ccda3dddaf20745 8d877ef7fd37b881 6d611cf19f0f9648 4e09a8a4ecc5060a 71744422c74495d5 204e9b867d446d17 03f5e58612966ae7 f0fab49c145e7b7a 9703e826a4cced61 dd39698ecf91bffe 4112ac50fef1f153 4112eb72c9d26405 26baae9d53d4731d f17abcfd54f25153 71bbaf7af1ee1352 96285f334ed69dee 894aea2d02daf1dd	Keep loop closure binding pending a lifetime review.
+app/tests/test_voices_regressions.py	B007	6baca3471926d649	Retain the existing loop unpacking.
+app/tests/test_voices_regressions.py	B023	bde5fa42368035e6	Keep loop closure binding pending a lifetime review.
+app/tests/test_voices_regressions.py	B905	17394c02b6f4eb47	Preserve zip truncation until input lengths are checked.
+app/tests/test_whisper_cpp_duration_timeout.py	B023	1e047293731d95b9 91dc71a2cbe563e0 4f98c76f59bc9f51 83416faeaa82738a c8488e87634f0761 0c066bfd74ee3723 288577e1a5600464	Keep loop closure binding pending a lifetime review.
+app/tests/test_whisper_download_stream.py	B023	90cc99a28e3756d0 a2b4915be9bbbe42 a2b4915be9bbbe42	Keep loop closure binding pending a lifetime review.
+app/tests/test_whisper_install_recovery.py	B023	39ee6e0c8e863839	Keep loop closure binding pending a lifetime review.
+app/tests/test_windows_cleanup_escalation.py	B905	e3bbdb146d662191	Preserve zip truncation until input lengths are checked.
+app/tests/test_windows_export_qualification.py	B023	3a314f186cb9eae0 3a314f186cb9eae0 92f3991ec21740fb 3957c71d0f6d2982 7c492bdc4d249f00 3fb5ddc4fad63c31 cdd87ce53408d306	Keep loop closure binding pending a lifetime review.
+app/tests/test_windows_native_ci.py	B023	200ff99acb8302af	Keep loop closure binding pending a lifetime review.
+app/tests/test_windows_native_ci.py	B905	d8e67ecee776afe5 003d37a3f65cabb3 b3c2998c56f77b23	Preserve zip truncation until input lengths are checked.
+app/tests/test_windows_owner_close_deadline.py	B023	a08e307a6558eb43 c3ac5aa93be632a9 12f3bfab98bcebac 399d87bd651f931e 05e3029b1e811951 c4514ad49ce3b567	Keep loop closure binding pending a lifetime review.
+app/tests/test_windows_owner_lifecycle.py	BLE001	62ba3a2c50d25178	run - Fixture captures exceptions for observation or cleanup.
+app/tests/test_word_timing.py	B023	db64a948e883d19f 6836f57133bf8dda	Keep loop closure binding pending a lifetime review.
+app/tests/test_workspace_guidance.py	B905	274fa8daf8ca31fc	Preserve zip truncation until input lengths are checked.
+app/three_pass_generate.py	B009	8f8a2cd55e5383e7	Preserve dynamic attribute access.
+app/three_pass_generate.py	B023	126fc96914d0bf55 fc5a866a29a7b9e6 2c995e1927eb4ddc	Keep loop closure binding pending a lifetime review.
+app/three_pass_generate.py	B905	b353a1a1f0c83402 0d8dca40d9ed24db 6f4bf9ebdfb65fb4 d1fa7da20cd4324f ca358e2538cfc1eb b534f6b3d97382be 39fcafcfece9eb0a b8cdc048cac03a8f edcab5fca5b8e69f 717f318353c4786c a439f38c7abb0a41 22b3818550b16ac4 e937a28d95f7a500	Preserve zip truncation until input lengths are checked.
+app/three_pass_generate.py	BLE001	cf65096692473d7e	run_three_pass - Boundary reports failure or records an unavailable result.
+app/train_lora.py	B905	0e1343bba620d7d2 897e1b796f704414 0e1343bba620d7d2	Preserve zip truncation until input lengths are checked.
+app/train_lora.py	BLE001	09ae0066155b8133	module - Boundary reports failure or records an unavailable result.
+app/training_preflight.py	BLE001	56a36b8bfa49735a 9830fcd1edec662f 4acabf09f40aadca	module - Boundary reports failure or records an unavailable result.
+app/translated_edition.py	BLE001	4c12f35b2130f7df	_get_installed_package - Lookup returns unavailable. Preserve caller policy.
+app/translated_edition.py	BLE001	911ece75863a4680	build_proposal - Boundary reports failure or records an unavailable result.
+app/translated_edition.py	BLE001	12cccdcfda1accac 12cccdcfda1accac	get_installed_pairs - Boundary reports failure or records an unavailable result.
+app/translated_edition.py	BLE001	323de114f0eaf1c1	get_installed_pairs - Lookup returns unavailable. Preserve caller policy.
+app/tts.py	B904	7f196008dbcab67e bc7fd34a8259ab29	Preserve exception chains and existing error reporting.
+app/tts.py	B905	9911fbe3c4b254d5 07144481ef6b8c5f 138ba9b8f86c54c1 867cd44ed95d6094	Preserve zip truncation until input lengths are checked.
+app/tts.py	BLE001	34bbe6626fc3b7e0	_capture_clone_prompt_cache_copy - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	64411bdf4309d6a8	_close_external_runtime - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	895de745a3d5e926	_compile_codec - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	227cd296cef8f9dd	_external_batch - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	d049d554a716319f d049d554a716319f	_external_generate_clone, _local_generate_clone - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	2ba5fda59d7894c2 2ba5fda59d7894c2	_external_generate_custom, _local_generate_custom - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	e2f0f0f16d9e74f1	_external_single - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	2535b94fc55e3f33 e5dee33a44ec2fe7	_generate_lora_voice_prepared - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	493749efbfa6f1a7	_local_batch_clone - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	00f7728a704905a0 00f7728a704905a0	_local_batch_clone, _local_batch_lora - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	b42137391be7a3d4	_local_batch_custom - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	05a50e7896194de9 dfc587f346b6d42e	_local_batch_lora - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	44c092b99e70dccd	_mlx_render - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	bdccaaef1cd4db20	_patched_get_device_properties - Preserve device-zero fallback. Review device selection.
+app/tts.py	BLE001	a8c89eeacd40f31b	_release_inactive_local_models - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	d441e1e279f8ea87	_render_synthesis_windows - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	2033f23f6e82325f 2033f23f6e82325f	_sequential_ensemble, generate_batch - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	66f8fac9d5295cfd	_warmup_model - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	e6e40a381970cefd 0134b5c05306db39	generate_batch - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	1a41ecb0a0d0b682	generate_voice_result - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	647fa2f136c51d71	save_batch_waveforms - Boundary reports failure or records an unavailable result.
+app/tts.py	BLE001	2f758fcc08b3062b	work - Boundary reports failure or records an unavailable result.
+app/tts_benchmark.py	BLE001	abcc6805e10aab79	execute_payload - Boundary reports failure or records an unavailable result.
+app/tts_diagnostics.py	BLE001	73d5e4611b2c7980	measure_tts_stage_time - Optional diagnostics keep a generic error or omit audio metrics.
+app/tts_diagnostics.py	BLE001	71f3ffd665495075	record_tts_audio - Optional diagnostics keep a generic error or omit audio metrics.
+app/tts_vram_benchmark.py	BLE001	b358f3bcfaf37a06	gpu_name - Boundary reports failure or records an unavailable result.
+app/tts_vram_benchmark.py	BLE001	fe946d3045ef4c66	run_sweep - Boundary reports failure or records an unavailable result.
+app/tts_vram_benchmark.py	BLE001	85cc70ca7df06c20	vram_state - Boundary reports failure or records an unavailable result.
+app/upload_operation.py	B904	349accfa11e08c57	Preserve exception chains and existing error reporting.
+app/upload_operation.py	BLE001	69950ea7d8e63507	await_upload_operation - Cancellation drain leaves the task outcome to the caller.
+app/utils.py	BLE001	121069d1d58f334a	check_basic_auth - Failure denies a match or access.
+app/verify_release.py	BLE001	e41b3e02ac646e9f	main - Boundary reports failure or records an unavailable result.
+app/verify_release.py	BLE001	00b290cb640a8a78	read_output - Boundary reports failure or records an unavailable result.
+app/voice_clustering.py	B905	5c286cd03d677bd3	Preserve zip truncation until input lengths are checked.
+app/voice_drift.py	B905	fd34771d11cd6ee7	Preserve zip truncation until input lengths are checked.
+app/voice_reference.py	B905	bc45a60d9c74895f	Preserve zip truncation until input lengths are checked.
+app/voice_reference_import.py	BLE001	c926af48e052764d	normalize_reference_audio - A second audio reader or decoder handles the input.
+app/voice_reference_import.py	S110	3ddc2915fd210c09	normalize_reference_audio - A second audio reader or decoder handles the input.
+app/windows_export_staging_retirement.py	B904	ad602aed4755a2db ad602aed4755a2db	Preserve exception chains and existing error reporting.
+app/windows_subprocess_owner.py	B904	252ac8d79cdd7fb0	Preserve exception chains and existing error reporting.
+download_model.py	BLE001	65ad9f5229e37a3e	download_model - Boundary reports failure or records an unavailable result.
+fork-adoption-evidence/1710/rocm-20261105/reduce-numeric.py	B905	c063d0db3d764b4a 6c7180546d24d1ad	Preserve zip truncation until input lengths are checked.
+gpu_stats.py	BLE001	83614f8f2289c092	nvidia_smi_utilization - Boundary reports failure or records an unavailable result.
+gpu_stats.py	BLE001	d8c541189ba2a4a7	run_rocm_smi_json - Boundary reports failure or records an unavailable result.
+llm_enricher.py	B905	af624dc381d50b4f	Preserve zip truncation until input lengths are checked.
+llm_enricher.py	BLE001	bbc81b4b775e5217	enrich_transcript_chunk - Boundary reports failure or records an unavailable result.
+llm_enricher.py	BLE001	b5fa085d06327617 30dc6eeac223e567	main - Boundary reports failure or records an unavailable result.
+tools/audit/collect_results.py	B905	fd5813b07de3cf23 3c518c30ac31fe7e	Preserve zip truncation until input lengths are checked.
+tools/audit/collect_results.py	BLE001	e3c3f8268b6c98fa	get_origin - Preserve blank producer fallback. Review missing provenance.
+tools/audit/collect_results.py	BLE001	4378aab108a3f925	main - Boundary reports failure or records an unavailable result.
+tools/audit/collect_results.py	BLE001	ca6b119df0a082ef	main - Preserve blank producer fallback. Review missing provenance.
+tools/build_whisper.py	BLE001	0c3b632b091fc8d4	module - Boundary reports failure or records an unavailable result.
+tools/diagnostics/macos_369_callers_checks.py	BLE001	723be6218b980957	cancel - Fixture captures exceptions for observation or cleanup.
+tools/diagnostics/macos_369_callers_checks.py	BLE001	567e0290ecf5de27	run - Fixture captures exceptions for observation or cleanup.
+tools/diagnostics/macos_369_native_probe.py	B023	22e177e237828a11	Keep loop closure binding pending a lifetime review.
+tools/diagnostics/macos_369_native_probe.py	BLE001	834a0f824d4cf883	run_job - Boundary reports failure or records an unavailable result.
+tools/e2e/smoke_play_sequence.py	B905	bcdc5eb5c4be1f61	Preserve zip truncation until input lengths are checked.
+tools/e2e/smoke_play_sequence.py	BLE001	ae647a6aa212298c 6b22e101bfb3182c	main - Boundary reports failure or records an unavailable result.
+tools/e2e/smoke_take_history.py	BLE001	70def3fe292d5825 b5d0c783a5dfa10f	main - Boundary reports failure or records an unavailable result.
+tools/i18n/extract_ui_catalog.py	B904	001d760dca298f25	Preserve exception chains and existing error reporting.
+tools/label_graphify_opencode.py	BLE001	7ed0c74bdafd2274	main - Boundary reports failure or records an unavailable result.
+tools/listening_lab/reference_measurements.py	B023	6f85bd720eb01556 7d74f8d795936845 6073c01418462343	Keep loop closure binding pending a lifetime review.
+tools/voice_lab/audit_voice_datasets.py	BLE001	f52d6d5d7b977e11	audit_zip - Boundary reports failure or records an unavailable result.
+tools/voice_lab/batch_train_lora.py	B904	0d1cddea96fd1edc 50c768495e371a40	Preserve exception chains and existing error reporting.
+tools/voice_lab/batch_train_lora.py	BLE001	d794ada4fbefee22	get_batch_archive_preflight - Boundary reports failure or records an unavailable result.
+tools/voice_lab/batch_train_lora.py	BLE001	91b43f5553176a9e 7616b0c518b3e468	train_one - Boundary reports failure or records an unavailable result.
+tools/voice_lab/evaluate_lora.py	BLE001	4f51d2e7a02e6de7	main - Boundary reports failure or records an unavailable result.
+tools/voice_lab/name_voices.py	B905	b59dcf6694836698	Preserve zip truncation until input lengths are checked.
+tools/voice_lab/voice_analysis.py	BLE001	3405f19b8dd5cf5e	run_analyze - Boundary reports failure or records an unavailable result.
+tools/voice_lab/voice_analysis.py	BLE001	31952b49e194ebf4	run_dedup - Boundary reports failure or records an unavailable result.
+tools/voice_lab/voice_profiler.py	BLE001	1dd5f258a824368a	extract_epub_passage - Optional text extraction warns and allows missing text.
+tools/voice_lab/voice_profiler.py	BLE001	657f2edc293100c7	get_ref_text - Optional text extraction warns and allows missing text.
+tools/voice_lab/voice_profiler.py	BLE001	c4e5236252fa1a0c	get_ref_wav - Boundary reports failure or records an unavailable result.
+tools/voice_lab/voice_profiler.py	BLE001	2cf73ff926f47e0e 4b1b16f74e4abad9 03cafbf8881d83b5 016d30b27cea6805	main - Boundary reports failure or records an unavailable result.
+tools/windows_export_staging_qualification.py	B904	14dd1ffdfa802a1f	Preserve exception chains and existing error reporting.
+tools/windows_export_staging_qualification.py	BLE001	6fd21068fd3504bc	run_check - Boundary reports failure or records an unavailable result.
