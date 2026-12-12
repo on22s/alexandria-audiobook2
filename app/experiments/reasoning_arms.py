@@ -38,7 +38,8 @@ points; this adds some back.
 """
 import collections
 import json, os, re, sys, time
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import openai
 from openai import OpenAI
 
@@ -50,6 +51,8 @@ RETRYABLE = (openai.APIConnectionError, openai.APITimeoutError,
              openai.NotFoundError)
 MAX_ATTEMPTS = 6
 from experiments.manifest import ExperimentRecord
+from generation_checkpoint_deltas import load_generation_delta_checkpoint
+from llm_request_budget import get_reasoning_token_count
 from three_pass_generate import build_roster, get_deterministic_named_entry
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -74,31 +77,7 @@ BOOK = os.environ.get("EXPERIMENT_BOOK", "mushoku16")
 GOLD = os.environ.get("EXPERIMENT_GOLD", "fixtures/attribution_gold_random.json")
 GOLD_PATH = APP + GOLD
 
-gold = json.load(open(GOLD_PATH))
-src = open(M + f"inputs/{BOOK}.txt", encoding="utf-8").read()
-from generation_checkpoint_deltas import load_generation_delta_checkpoint
-
-cp = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{BOOK}/result.json.threepass_checkpoint.json")
-seg = cp["segmented"]
-roster = build_roster([e for e in (cp.get("named") or []) if e], src)
-AL = [{n.upper() for n in g} for g in gold.get("aliases", [])]
-
-def same(a, b):
-    a, b = (a or "").upper(), (b or "").upper()
-    return a == b or any(a in g and b in g for g in AL)
-
 def norm(t): return re.sub(r"\W+", "", t or "").lower()
-# A gold line whose text repeats cannot be aligned to one position, so scoring
-# it at each occurrence counts one judgement twice. This is the same defect
-# already fixed in build_scoring_sheet, roster_warmup and two_by_two - the
-# fourth harness to need it, which is why the manifest validator now refuses to
-# write an artifact containing duplicate (arm, id) pairs.
-_occurrences = collections.Counter(norm(e.get("text")) for e in seg)
-want = {norm(g["line"]): g for g in gold["entries"]
-        if _occurrences[norm(g["line"])] == 1}
-print(f"scoring {len(want)} gold lines with unambiguous text", flush=True)
-pos = {norm(e["text"]): i for i, e in enumerate(seg)}
-client = OpenAI(base_url=BASE_URL, api_key="local")
 
 BASE_SYS = ("You assign speaker names to already-segmented script entries. "
             "Output ONLY a valid JSON array.\n"
@@ -136,7 +115,7 @@ BECAUSE_SYS = ("You assign speaker names to already-segmented script entries. "
                "NARRATOR entries take the speaker NARRATOR. Use UNKNOWN when "
                "the passage does not determine the speaker.")
 
-def ask(window, arm):
+def ask(window, arm, client, seg, roster):
     payload = [{"n": i, "type": seg[j]["type"], "text": seg[j]["text"],
                 "previous_context": seg[j-1]["text"] if j else None,
                 "next_context": seg[j+1]["text"] if j+1 < len(seg) else None}
@@ -179,88 +158,118 @@ def ask(window, arm):
             time.sleep(delay)
     text = (response.choices[0].message.content or "")
     usage = getattr(response, "usage", None)
-    details = getattr(usage, "completion_tokens_details", None)
-    thought = getattr(details, "reasoning_tokens", None) if details else None
+    thought = get_reasoning_token_count(usage)
     match = re.search(r"\[.*\]", text, re.S)
     try:
         return (json.loads(match.group(0)) if match else []), text, thought
     except json.JSONDecodeError:
         return [], text, thought
 
-record = ExperimentRecord(
-    "reasoning_arms", REPO, MODEL, BASE_URL, GOLD_PATH,
-    {"temperature": 0.0, "max_tokens": 8000, "batch": BATCH},
-    environment=(json.loads(os.environ["EXPERIMENT_ENV"])
-                 if os.environ.get("EXPERIMENT_ENV") else None),
-    notes="baseline vs a 'because' field vs thinking-on, batched at 25.")
 
-record.enable_checkpoint(os.path.join(
-    REPO, "ab_test_runtime", "experiments",
-    f"reasoning_arms__{BOOK}__{MODEL.replace(chr(47), chr(95)*2)}__{TAG}.json.ckpt"))
+def main():
+    with open(GOLD_PATH, encoding="utf-8") as f:
+        gold = json.load(f)
+    with open(M + f"inputs/{BOOK}.txt", encoding="utf-8") as f:
+        src = f.read()
+    cp = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{BOOK}/result.json.threepass_checkpoint.json")
+    seg = cp["segmented"]
+    roster = build_roster([e for e in (cp.get("named") or []) if e], src)
+    AL = [{n.upper() for n in g} for g in gold.get("aliases", [])]
 
-windows = [list(range(s, min(s + BATCH, len(seg)))) for s in range(0, len(seg), BATCH)]
-windows = [w for w in windows if any(norm(seg[i].get("text")) in want for i in w)]
-elapsed = {}
-# Cheap arms first, so a stall in a thinking arm still leaves usable results.
-for arm in ("baseline", "because", "scaffold", "thinking", "scaffold_thinking"):
-    started = time.time()
-    thought_total = 0
-    for n, window in enumerate(windows, 1):
-        send = [i for i in window if get_deterministic_named_entry(seg[i]) is None]
-        pending = [i for i in send
-                   if norm(seg[i].get('text')) in want
-                   and not record.done(
-                       arm, want[norm(seg[i].get('text'))]['id'])]
-        if any(norm(seg[i].get('text')) in want for i in send) \
-                and not pending:
-            continue
-        if not send:
-            continue
-        answers, raw, thought = ask(send, arm)
-        thought_total += thought or 0
-        by_index = {a.get("n"): a for a in answers if isinstance(a, dict)}
-        if answers and None in by_index:
-            # A response that drops "n" silently misaligns every row: this
-            # scored the scaffold arm at 7.7% when its answers were correct.
-            print(f"  WARNING {arm}: {sum(1 for a in answers if a.get('n') is None)}"
-                  f"/{len(answers)} responses omitted the index", flush=True)
-        for position, entry_index in enumerate(send):
-            key = norm(seg[entry_index].get("text"))
-            if key not in want:
+    def same(a, b):
+        a, b = (a or "").upper(), (b or "").upper()
+        return a == b or any(a in g and b in g for g in AL)
+
+    # A gold line whose text repeats cannot be aligned to one position, so scoring
+    # it at each occurrence counts one judgement twice. This is the same defect
+    # already fixed in build_scoring_sheet, roster_warmup and two_by_two - the
+    # fourth harness to need it, which is why the manifest validator now refuses to
+    # write an artifact containing duplicate (arm, id) pairs.
+    _occurrences = collections.Counter(norm(e.get("text")) for e in seg)
+    want = {norm(g["line"]): g for g in gold["entries"]
+            if _occurrences[norm(g["line"])] == 1}
+    print(f"scoring {len(want)} gold lines with unambiguous text", flush=True)
+    pos = {norm(e["text"]): i for i, e in enumerate(seg)}
+    client = OpenAI(base_url=BASE_URL, api_key="local")
+
+    record = ExperimentRecord(
+        "reasoning_arms", REPO, MODEL, BASE_URL, GOLD_PATH,
+        {"temperature": 0.0, "max_tokens": 8000, "batch": BATCH},
+        environment=(json.loads(os.environ["EXPERIMENT_ENV"])
+                     if os.environ.get("EXPERIMENT_ENV") else None),
+        notes="baseline vs a 'because' field vs thinking-on, batched at 25.")
+
+    record.enable_checkpoint(os.path.join(
+        REPO, "ab_test_runtime", "experiments",
+        f"reasoning_arms__{BOOK}__{MODEL.replace(chr(47), chr(95)*2)}__{TAG}.json.ckpt"))
+
+    windows = [list(range(s, min(s + BATCH, len(seg)))) for s in range(0, len(seg), BATCH)]
+    windows = [w for w in windows if any(norm(seg[i].get("text")) in want for i in w)]
+    elapsed = {}
+    # Cheap arms first, so a stall in a thinking arm still leaves usable results.
+    for arm in ("baseline", "because", "scaffold", "thinking", "scaffold_thinking"):
+        started = time.time()
+        thought_total = 0
+        for n, window in enumerate(windows, 1):
+            send = [i for i in window if get_deterministic_named_entry(seg[i]) is None]
+            pending = [i for i in send
+                       if norm(seg[i].get('text')) in want
+                       and not record.done(
+                           arm, want[norm(seg[i].get('text'))]['id'])]
+            if any(norm(seg[i].get('text')) in want for i in send) \
+                    and not pending:
                 continue
-            item = by_index.get(position) or {}
-            speaker = item.get("speaker")
-            g = want[key]
-            record.add(arm, g["id"], g["line"], g["expected_speaker"].upper(),
-                       speaker, same(speaker, g["expected_speaker"]),
-                       provenance=arm,
-                       raw=json.dumps({k: item.get(k) for k in
-                                       ("because", "tag", "addressed",
-                                        "previous_speaker")
-                                       if item.get(k) is not None}
-                                      | {"reasoning_tokens": thought},
-                                      ensure_ascii=False))
-        if n % 20 == 0:
-            print(f"  {arm} {n}/{len(windows)} ...", flush=True)
-    elapsed[arm] = round(time.time() - started, 1)
-    rows = [r for r in record.rows if r["arm"] == arm]
-    hit = sum(1 for r in rows if r["correct"])
-    print(f"{arm:9} {hit}/{len(rows)} = {hit/max(len(rows),1)*100:.1f}%   "
-          f"{elapsed[arm]:.0f}s   reasoning_tokens={thought_total}", flush=True)
-
-record.meta["elapsed_by_arm_s"] = elapsed
-print("\nfactorial view (accuracy, seconds):")
-print(f"  {'':18} {'no scaffold':>14} {'scaffold':>12}")
-for label, plain, scaf in (("thinking off", "baseline", "scaffold"),
-                           ("thinking on ", "thinking", "scaffold_thinking")):
-    cells = []
-    for name in (plain, scaf):
-        rows = [r for r in record.rows if r["arm"] == name]
+            if not send:
+                continue
+            answers, raw, thought = ask(send, arm, client, seg, roster)
+            thought_total += thought or 0
+            by_index = {a.get("n"): a for a in answers if isinstance(a, dict)}
+            if answers and None in by_index:
+                # A response that drops "n" silently misaligns every row: this
+                # scored the scaffold arm at 7.7% when its answers were correct.
+                print(f"  WARNING {arm}: {sum(1 for a in answers if a.get('n') is None)}"
+                      f"/{len(answers)} responses omitted the index", flush=True)
+            for position, entry_index in enumerate(send):
+                key = norm(seg[entry_index].get("text"))
+                if key not in want:
+                    continue
+                item = by_index.get(position) or {}
+                speaker = item.get("speaker")
+                g = want[key]
+                record.add(arm, g["id"], g["line"], g["expected_speaker"].upper(),
+                           speaker, same(speaker, g["expected_speaker"]),
+                           provenance=arm,
+                           raw=json.dumps({k: item.get(k) for k in
+                                           ("because", "tag", "addressed",
+                                            "previous_speaker")
+                                           if item.get(k) is not None}
+                                          | {"reasoning_tokens": thought},
+                                          ensure_ascii=False))
+            if n % 20 == 0:
+                print(f"  {arm} {n}/{len(windows)} ...", flush=True)
+        elapsed[arm] = round(time.time() - started, 1)
+        rows = [r for r in record.rows if r["arm"] == arm]
         hit = sum(1 for r in rows if r["correct"])
-        cells.append(f"{hit/max(len(rows),1)*100:5.1f}% {elapsed.get(name,0):5.0f}s")
-    print(f"  {label:18} {cells[0]:>14} {cells[1]:>12}")
-print("\nwrote", record.write(os.path.join(
-    REPO, "ab_test_runtime", "experiments",
-    f"reasoning_arms__{BOOK}__{MODEL.replace('/','__')}__{TAG}.json"),
-    contract={"expected_arms": ("baseline", "because", "scaffold",
-                               "thinking", "scaffold_thinking")}))
+        print(f"{arm:9} {hit}/{len(rows)} = {hit/max(len(rows),1)*100:.1f}%   "
+              f"{elapsed[arm]:.0f}s   reasoning_tokens={thought_total}", flush=True)
+
+    record.meta["elapsed_by_arm_s"] = elapsed
+    print("\nfactorial view (accuracy, seconds):")
+    print(f"  {'':18} {'no scaffold':>14} {'scaffold':>12}")
+    for label, plain, scaf in (("thinking off", "baseline", "scaffold"),
+                               ("thinking on ", "thinking", "scaffold_thinking")):
+        cells = []
+        for name in (plain, scaf):
+            rows = [r for r in record.rows if r["arm"] == name]
+            hit = sum(1 for r in rows if r["correct"])
+            cells.append(f"{hit/max(len(rows),1)*100:5.1f}% {elapsed.get(name,0):5.0f}s")
+        print(f"  {label:18} {cells[0]:>14} {cells[1]:>12}")
+    print("\nwrote", record.write(os.path.join(
+        REPO, "ab_test_runtime", "experiments",
+        f"reasoning_arms__{BOOK}__{MODEL.replace('/','__')}__{TAG}.json"),
+        contract={"expected_arms": ("baseline", "because", "scaffold",
+                                   "thinking", "scaffold_thinking")}))
+
+
+if __name__ == "__main__":
+    main()
