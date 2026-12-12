@@ -2216,7 +2216,8 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         recovery_analysis = (classify_lexical_quote_regions(chunk, quote_analysis)
                              if params.segmentation == "lexical" else quote_analysis)
         regions = recovery_analysis.get("regions") or []
-        if (regions and params.quoted_must_be_spoken and params.unquoted_must_be_narrator
+        if (regions and not is_marks_split_unvouched(recovery_analysis)
+                and params.quoted_must_be_spoken and params.unquoted_must_be_narrator
                 and validate_segment_for_params(chunk, regions, params,
                                                 quote_analysis=recovery_analysis)["passed"]):
             _record_resolution(resolution_sink, "quote_continuation_fallback")

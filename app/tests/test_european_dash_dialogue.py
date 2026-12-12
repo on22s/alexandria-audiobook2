@@ -6,6 +6,17 @@ import pass_quality as pq
 
 
 class EuropeanDialogueTests(unittest.TestCase):
+    def test_inverted_reporting_subjects_in_dash_and_quote_readers(self):
+        for tag in ("sagte der Vater.", "sagte die Mutter.", "sagte ich.", "powiedział ojciec.",
+                    "mówiła.", "сказал отец."):
+            with self.subTest(tag=tag):
+                self.assertTrue(ds.is_quote_reporting_tag(tag))
+                self.check_line(f"— Ah, {tag}", [("SPOKEN", "Ah,"), ("NARRATOR", tag)])
+        for clause in ("sagte der.", "sagte die Wahrheit.", "sagte ich dasselbe.", "ich sagte.",
+                       "powiedział prawdę.", "сказал правду."):
+            with self.subTest(clause=clause):
+                self.assertFalse(ds.is_quote_reporting_tag(clause))
+
     def check_line(self, line, expected):
         parts, ambiguous = ds.split_dash_line(line, 1, len(line))
         self.assertEqual(expected, [(kind, line[a:b]) for kind, a, b in parts])
@@ -103,7 +114,7 @@ class EuropeanDialogueTests(unittest.TestCase):
                 ("она сказала", "я сказал"), ("сказал он", "сказал"), ("сказал Иван", "сказал я"),
                 ("ответил он", "Я сказал"), ("он ответил", "как Иван сказал"),
                 ("он спросил", "он сказал что придёт"), ("sie fragte", "ich fragte"),
-                ("er sagte", "sagte ich"), ("on powiedział", "powiedziałem"),
+                ("sagte ich", "ich sagte"), ("on powiedział", "powiedziałem"),
                 ("ona zapytała", "powiedział że tak")):
             with self.subTest(tag=tag, clause=clause):
                 line = f"— Ah, {clause}."

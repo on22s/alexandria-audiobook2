@@ -149,7 +149,7 @@ def _starts_like_speech(body):
 # day-and-month row, or a one-or-two word item. Attribution is the separate
 # `_weak_dash_is_attribution` question (`--J. B. Smith, Esq.`).
 _DASH_HEADING_SHAPE = re.compile(
-    r"^(?:contents|table of contents|chapter|part|book|section|act|scene|"
+    r"^(?:contents|table of contents|chapter|volume|part|book|section|act|scene|"
     r"interlude|appendix|preface|foreword|prologue|epilogue|index)\b",
     re.IGNORECASE)
 _DASH_DIARY_SHAPE = re.compile(r"^\d{1,2}\s+[^\W\d_]+\.\s")
@@ -627,7 +627,9 @@ _DASH_ANCHOR_VERBS = (
     "pensa|pensait|pensaient|songea|songeait|"
     "objecta|objectait|objectaient|objecte|objectent"
 )
-_DASH_REPORTING_VERBS = _DASH_SUBJECT_VERBS + "|" + _DASH_ANCHOR_VERBS
+# These Polish forms can stand alone on a strong dash line.
+_DASH_STRONG_VERBS = _DASH_SUBJECT_VERBS + "|mówił|mówiła|mówili"
+_DASH_REPORTING_VERBS = _DASH_STRONG_VERBS + "|" + _DASH_ANCHOR_VERBS
 _DASH_TAG_FORMS = tuple(_DASH_REPORTING_VERBS.split("|"))
 _DASH_REQUIRES_SUBJECT = frozenset(_DASH_SUBJECT_VERBS.split("|"))
 # Spanish compound tags: auxiliary `ha`/`había` + participle (`ha dicho Ana`)
@@ -648,7 +650,7 @@ _WEAK_DASH_VERB = re.compile(
     rf"(?:{_DASH_ANCHOR_VERBS})(?:les|le|me|te|se|lo|la)?(?!\w)",
     re.IGNORECASE)
 _DASH_VERB = re.compile(
-    rf"(?:{_DASH_SUBJECT_VERBS})(?!\w)|{_WEAK_DASH_VERB.pattern}",
+    rf"(?:{_DASH_STRONG_VERBS})(?!\w)|{_WEAK_DASH_VERB.pattern}",
     re.IGNORECASE)
 # Words before a reporting verb may name a subject but never an object,
 # conjunction, relative, adverb or determiner (#2329 review finding 2).
@@ -2692,13 +2694,32 @@ def _dash_tag_evidence(text, pos, limit, introducer):
 
 
 def is_quote_reporting_tag(tail, *, allow_bare=False):
-    """Check a clause beside a low quote with the dash reader's verb and subject rules."""
+    """Check a clause beside a quote with the dash reader's verb and subject rules."""
     clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—")
     if allow_bare and _DASH_VERB.fullmatch(clause.rstrip(".!?…")):
         # Polish can omit the subject. A bare verb adds doubt about a
         # missing closer, but cannot prove a digit-ended German close.
         return True
     return _dash_tag_evidence(clause, 0, len(clause), ",")
+
+
+_DASH_GERMAN_SPEAKERS = frozenset(
+    "Vater Mutter Sohn Tochter Bruder Schwester Mann Frau Kind Junge Mädchen Lehrer Lehrerin".split())
+# Common nouns can name the speaker without an article in Polish and Russian.
+_DASH_SPEAKER_NOUNS = frozenset("ojciec matka syn córka brat siostra отец мать сын дочь брат сестра".split())
+
+
+def _is_inverted_tag_subject(tail):
+    if not tail:
+        return False
+    first = tail[0].lower()
+    if first in {"der", "die", "das", "ein", "eine"}:
+        # Only "der" distinguishes a masculine subject from a direct
+        # object. For ambiguous articles require a speaker noun.
+        return (len(tail) > 1 and tail[1][:1].isupper()
+                and (first == "der" or tail[1] in _DASH_GERMAN_SPEAKERS))
+    return (first in _DASH_SUBJECT_CLITICS or first in _DASH_SPEAKER_NOUNS
+            or _dash_word_looks_like_subject(tail[0]))
 
 
 def _get_dash_tag_verdict(text, pos, limit, introducer):
@@ -2733,8 +2754,13 @@ def _get_dash_tag_verdict(text, pos, limit, introducer):
         if len(before) == 1 and (before[0] in _DASH_MANNER_ADVERBS
                                  or (tail and before[0].lower() in _DASH_CLITICS)):
             before = []
-        subject = before[-1] if before else tail[0] if tail else ""
-        if subject.lower() not in _DASH_SUBJECT_CLITICS and not _dash_word_looks_like_subject(subject):
+        if not before:
+            # "sagte ich" is inverted. Subject-first "ich sagte" remains speech.
+            if tail == ["ich"]:
+                return _DASH_TAG
+            if not _is_inverted_tag_subject(tail):
+                return _DASH_NOT_TAG
+        elif before[-1].lower() not in _DASH_SUBJECT_CLITICS and not _dash_word_looks_like_subject(before[-1]):
             return _DASH_NOT_TAG
     if not before:
         if (introducer in _DASH_IMPERATIVE_INTRODUCERS

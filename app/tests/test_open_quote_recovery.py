@@ -112,11 +112,11 @@ class OpenQuoteTests(unittest.TestCase):
                                    ("NARRATOR", ", sagte er.")))
 
     def test_digit_ended_german_speech_requires_a_tag(self):
-        for tag in (", sagte sie.", ", fragte Karl.", " antwortete er."):
+        for tag in (", sagte sie.", ", fragte Karl.", " antwortete er.", ", sagte ich.", ", sagte die Mutter."):
             with self.subTest(tag=tag):
                 self.assert_certified("„Wir treffen uns um 6“" + tag,
                                       rows(("SPOKEN", "Wir treffen uns um 6"), ("NARRATOR", tag.strip())))
-        for source in ("„Wir treffen uns um 6“", "„Das Brett ist 6“ breit.", "„Wir gehen um 6“, sagte ich.",
+        for source in ("„Wir treffen uns um 6“", "„Das Brett ist 6“ breit.", "„Wir gehen um 6“, ich sagte.",
                        "„Mam deskę 6” szeroką” powiedział."):
             with self.subTest(source=source):
                 self.assert_unvouched(source)
@@ -212,3 +212,130 @@ class OpenQuoteTests(unittest.TestCase):
                     saved = tp.load_generation_delta_checkpoint(harness.artifact_paths()["checkpoint"])
                     self.assertEqual(1, saved["chunks_done"])
                     self.assertEqual(expected, saved["segmented"])
+
+    def test_damaged_open_quote_stays_unverified_across_chunks(self):
+        for first in ("“Go home.\n\nThe lights went down.", "王明喊道：“快躲开！\n\n石块滚落下来。",
+                      "She sang “Fall down . . . “\n\nThe lights went down.", "“Hurry, the old man asked quietly."):
+            chunks = [first, "Rain fell.", "Morning came. “Yes,” he said.", "“Good day,” she said."]
+            for policy in (True, False):
+                analyses = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))
+                for i, (chunk, analysis) in enumerate(zip(chunks, analyses, strict=True)):
+                    with self.subTest(first=first, policy=policy, i=i):
+                        self.assertEqual(i < 3, tp.is_marks_split_unvouched(analysis))
+                        for mode in ("auto", "lexical", "quotes"):
+                            reason = tp.quote_regions_decision(mode, chunk, analysis, auto_quote_roles=policy)[1]
+                            self.assertEqual("quote_presegmented" if i == 3 else
+                                             "quote_forced" if mode == "quotes" else None, reason)
+        for middle in ("home.\n\nRain fell.\n\n“Yes!”", "home he said."):
+            with self.subTest(middle=middle):
+                carried = list(pq.iter_chunk_quote_analyses(["“Go", middle, "Dawn came."]))
+                self.assertTrue(tp.is_marks_split_unvouched(carried[1]))
+        clean = ["“We walked", "home together.”"]
+        for analysis in pq.iter_chunk_quote_analyses(clean):
+            self.assertFalse(tp.is_marks_split_unvouched(analysis))
+
+    def test_skip_cannot_save_narration_inside_a_carried_quote(self):
+        from unittest.mock import patch
+        from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
+
+        left = ("“Go home. " + " ".join(f"Walk past gate {i}." for i in range(35))
+                + " Be safe.\n\n" + " ".join(f"Lamp {i} went dark." for i in range(35)) + " Rain fell.")
+        right = "Morning came. The streets were empty."
+        harness = _Harness({}, config=_config(force_segment_llm=True, custom_chunk=len(left)),
+                           source_text=left + "\n\n" + right)
+        self.addCleanup(harness.close)
+        command, _, _, receipt = harness.admit()
+        self.assertEqual(2, len(receipt["spec"]["chunk_digests"]))
+        # Reproduce a saved failure on the second chunk of an admitted book.
+        segment = tp.segment_chunk_adaptively
+        with patch.object(tp, "segment_chunk_adaptively", side_effect=lambda *a, **kw: (
+                [] if a[2] == right else segment(*a, **kw))):
+            self.assertEqual(1, harness.worker(command, _factory(_payloads()), policy="fail"))
+        saved = tp.load_generation_delta_checkpoint(harness.artifact_paths()["checkpoint"])
+        self.assertEqual(("segment_failed", 1), (saved["stage"], saved["chunks_done"]))
+        before = harness.snapshot()
+        response = harness.api("post", "/api/generate_script/skip", {"chunk": 2})
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual("unvouched_quote_split", response.json()["detail"]["findings"][0]["code"])
+        self.assertEqual(before, harness.snapshot())
+
+    def test_failed_model_cannot_restore_a_damaged_continuation(self):
+        from unittest.mock import patch
+        from generate_script import LLMGenParams
+
+        chunks = ["“Go home.\n\nThe lights went down.", "Rain fell."]
+        with patch.object(tp, "segment_chunk", return_value=[]):
+            for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(chunks), strict=True):
+                with self.subTest(chunk=chunk):
+                    self.assertEqual([], tp.segment_chunk_adaptively(
+                        None, "m", chunk, LLMGenParams(segmentation="llm"), quote_analysis=analysis))
+
+    def test_reopening_or_repair_does_not_clear_an_intervening_paragraph(self):
+        for source in ("“Go home.\n\nThe lights went down. “Yes,” he said.",
+                       "“Go home.\n\nThe lights went down.\n\n“Yes,” he said.",
+                       "“We went on.\n\nIt rained.\n\n“Then we slept,” he said.",
+                       "王明喊道：“快躲开！\n\n石块滚落下来。“好的。”他说。",
+                       "「行こう。\n\n雨が降り出した。「うん。」と彼は言った。",
+                       "“The speech never closes\u2029Mara went home. “Go,” she said.",
+                       "“Dear friend,\n\nYour letter arrived.\n\n“Thank you.”"):
+            with self.subTest(source=source):
+                self.assert_unvouched(source)
+
+    def test_reporting_tags_do_not_depend_on_the_opening_mark(self):
+        for source in ("»Geh heim, sagte er.\n\n»Ja!«, sagte Ma.",
+                       "“Geh heim, sagte er.\n\n“Ja!”, sagte Ma.",
+                       "« Rentre, dit-il.\n\n« Oui ! », dit Ma.",
+                       "«Va' a casa, disse lui.\n\n«Sì!», disse Ma.",
+                       "«Иди домой, сказал он.\n\n«Да!» — сказала Ма.",
+                       "«Vete a casa, dijo él.\n\n«¡Sí!», dijo Ma.",
+                       "„Geh heim, sagte der Vater.\n\n„Ja!“ sagte Ma."):
+            with self.subTest(source=source):
+                self.assert_unvouched(source)
+
+    def test_embedded_clauses_stay_with_the_speaker(self):
+        for first in ("That is what he said.", "‘Go home!’ That’s what he said.",
+                      "‘Go home,’ they says. ‘Come back!’ That’s what he said."):
+            with self.subTest(first=first):
+                source = f"“{first}\n\n“We went home.”"
+                analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=False)
+                self.assertFalse(tp.is_marks_split_unvouched(analysis))
+                for mode in ("lexical", "quotes"):
+                    self.assertEqual((rows(("SPOKEN", first), ("SPOKEN", "We went home.")), "quote_presegmented"),
+                                     tp.quote_regions_decision(mode, source, analysis, auto_quote_roles=False))
+        self.assert_certified("„Er sagte es.\n\n„Dann schliefen wir“, sagte er.",
+                              rows(("SPOKEN", "Er sagte es."), ("SPOKEN", "Dann schliefen wir"),
+                                   ("NARRATOR", ", sagte er.")))
+        self.assert_certified("«Il m'a dit.\nEt puis : «Viens ici.» C'était tout.\n\n«Et après.»",
+                              rows(("SPOKEN", "Il m'a dit.\nEt puis : Viens ici. C'était tout."),
+                                   ("SPOKEN", "Et après.")))
+        self.assert_unvouched("„Geh heim, sagte es.\n\n„Ja!“ sagte Ma.")
+
+    def test_headings_are_not_printed_speakers(self):
+        for heading in ("Act One", "Book Two", "Scene", "Contents", "Preface", "Volume Two"):
+            with self.subTest(heading=heading):
+                self.assertEqual(rows(("NARRATOR", heading + ":"), ("SPOKEN", "Wait!")),
+                                 pq.split_outer_quote_regions(f"{heading}: “Wait!”"))
+
+    def test_inch_and_mismatched_outer_closer_keep_their_roles(self):
+        for source, expected, reason in (
+                ('“Sure," the 6" board is fine.”', rows(("SPOKEN", "Sure,"), ("NARRATOR", 'the 6" board is fine.')),
+                 "quote_presegmented_repaired"),
+                ('"Go “home” now. "Fine," she said.', rows(("SPOKEN", "Go home"), ("NARRATOR", "now."),
+                                                          ("SPOKEN", "Fine,"), ("NARRATOR", "she said.")),
+                 "quote_presegmented")):
+            with self.subTest(source=source):
+                analysis = pq.analyze_outer_quote_regions(source)
+                self.assertEqual((expected, reason), tp.quote_regions_decision("quotes", source, analysis))
+
+    def test_bare_names_and_japanese_second_opener_keep_their_roles(self):
+        for source, expected in (
+                ("Jem “no, sir.”", rows(("NARRATOR", "Jem"), ("SPOKEN", "no, sir."))),
+                ("MARY “well, I never.”", rows(("NARRATOR", "MARY"), ("SPOKEN", "well, I never."))),
+                ("「彼は言った。「来い。」それだけだ。",
+                 rows(("SPOKEN", "彼は言った。"), ("SPOKEN", "来い。"), ("NARRATOR", "それだけだ。")))):
+            with self.subTest(source=source):
+                analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=False)
+                for mode in ("lexical", "quotes"):
+                    entries, reason = tp.quote_regions_decision(mode, source, analysis, auto_quote_roles=False)
+                    self.assertEqual(expected, entries)
+                    self.assertTrue(reason.startswith("quote_presegmented"))
