@@ -6,15 +6,59 @@ snapshot captured under one alias map cannot be published under another, and
 UNKNOWN can never be folded into a named speaker by a registry write.
 """
 import contextlib
+import hashlib
 from pathlib import Path
 
 from fastapi import HTTPException
 
 import core
 from book_state_transaction import ensure_book_state
-from utils import file_lock
+from script_selection_binding import _read_selection_state, is_script_selection_pending
+from speech_numbers import get_script_text
+from utils import atomic_json_write, file_lock, safe_load_json
 
 ALIAS_TASK = 'speaker_review'
+
+
+def get_nickname_book_key(root, script_path, entries):
+    """Bind local evidence to the book, even when two uploads share a filename.
+
+    Saved copies retain the book id. Review can change speaker labels and
+    split or join rows, so fingerprint the words without the row boundaries.
+    """
+    if Path(script_path).parent == Path(core.SCRIPTS_DIR):
+        book_id = core._get_saved_book_id(Path(script_path).stem)
+    else:
+        state = _read_selection_state(root, required=False)
+        if is_script_selection_pending(state):
+            return None
+        book_id = core.get_active_book_id(state=state)
+    text = ' '.join(get_script_text(entries).split())
+    return hashlib.sha256(f'{book_id or ""}\0{text}'.encode()).hexdigest()
+
+
+def get_alias_reasons_path(path):
+    return Path(path).with_suffix('.reasons.json')
+
+
+def get_alias_reasons(path, aliases):
+    """The shared registry lock also protects its private companion."""
+    saved = safe_load_json(get_alias_reasons_path(path), default={})
+    return {variant: row for variant, row in saved.items()
+            if isinstance(row, dict) and variant in aliases and row.get('canonical') == aliases[variant]
+            and isinstance(row.get('evidence'), str) and row['evidence']}
+
+
+def save_alias_reasons(path, aliases, *, book_key=None, discoveries=None):
+    """Keep reasons for unchanged pairs only. Caller holds book and registry locks."""
+    companion = get_alias_reasons_path(path)
+    if not discoveries and not companion.exists():
+        return
+    reasons = get_alias_reasons(path, aliases)
+    if book_key:
+        for variant, evidence in (discoveries or {}).items():
+            reasons[variant] = {'book': book_key, 'canonical': aliases[variant], 'evidence': evidence}
+    atomic_json_write(reasons, companion, allow_nonatomic_fallback=False)
 
 
 @contextlib.contextmanager

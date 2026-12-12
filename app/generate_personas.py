@@ -1,3 +1,7 @@
+if __name__ == '__main__':
+    from review_startup import install_path_free_excepthook
+    install_path_free_excepthook()
+
 import os
 from core import llm_timeout_seconds
 import sys
@@ -22,6 +26,8 @@ from tts import TTSEngine, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCL
 from voice_candidates import get_entry_with_current_candidate
 from casting_catalog import get_persona_clone_entry
 from utils import atomic_json_write as _atomic_json_write, safe_load_json, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
+from review_startup import get_safe_error, get_safe_file_name
+from validation_reporting import get_log_safe_value
 from persona_prompts import PERSONA_SYSTEM_PROMPT, PERSONA_USER_PROMPT, PERSONA_ADVANCED_PROMPT
 from persona_validation import (DESIGN_COUNT_MAX, validate_persona_payload, get_reference_samples,
                                get_design_text_candidates, get_design_text_range,
@@ -635,7 +641,7 @@ def _resolve_aliases_batch(client, model_name, speakers_info, existing_names,
                     resolved[k.strip()] = v.strip()
             return resolved
     except Exception as e:
-        print(f"Warning: Batch alias resolution failed: {e}")
+        print(f"Warning: Batch alias resolution failed: {type(e).__name__}")
 
     return {}
 
@@ -857,7 +863,7 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
     try:
         wav_path, _ = engine.generate_voice_design(description=description, sample_text=ref_text)
     except Exception as e:
-        print(f"Error generating voice preview for {speaker}: {e}")
+        print(f"Error generating voice preview for {speaker}: {type(e).__name__}")
         voice_entry = voice_config.get(speaker, {})
         voice_entry.update({"type": "design", "description": description, "ref_text": ref_text,
                             "persona_status": "generated"})
@@ -891,7 +897,7 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
     except Exception as e:
         if preview_dir is not None:
             shutil.rmtree(preview_dir)
-        print(f"Error saving voice preview for {speaker}: {e}")
+        print(f"Error saving voice preview for {speaker}: {get_safe_error(e)}")
         return False
     finally:
         # generate_voice_design creates a unique, temporary Designer preview.
@@ -905,7 +911,7 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
             except FileNotFoundError:
                 pass
 
-    print(f"Persona generated and preview saved for {speaker}: {dest_path}")
+    print(f"Persona generated and preview saved for {speaker}: {get_safe_file_name(dest_path)}")
     return True
 
 
@@ -1061,7 +1067,7 @@ def _discover_batch_characters(client, model_name, prompt, batch, batch_number,
             characters = _fallback_batch_characters(batch, batch_start)
         return characters
     except Exception as e:
-        print(f"Warning: discovery batch {batch_number} failed: {e}; using speaker fallback.")
+        print(f"Warning: discovery batch {batch_number} failed: {type(e).__name__}; using speaker fallback.")
         return _fallback_batch_characters(batch, batch_start)
 
 
@@ -1278,7 +1284,7 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
                                            recovered["description"], recovered["ref_text"], book_id=book_id):
                 failures.append(recovered_speaker)
         except Exception as error:
-            print(f"Recovered persona failed for {recovered_speaker}: {error}")
+            print(f"Recovered persona failed for {recovered_speaker}: {type(error).__name__}")
             failures.append(recovered_speaker)
         selected_speakers.remove(recovered_speaker)
     if not selected_speakers:
@@ -1298,7 +1304,7 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
     batch_count = (len(script) + batch_size - 1) // batch_size
     batches = _batch_entries(script, batch_size)
     print(f"Advanced persona generation enabled.")
-    print(f"Writing per-character reference files to: {ref_dir}")
+    print(f"Writing per-character reference files to: {get_safe_file_name(ref_dir)}")
     print(f"Processing {len(script)} script entries in {batch_count} batches of up to {max(1, int(args.batch_size or 40))}")
 
     # Phase 1: discover characters batch-by-batch, accumulating per-character refs.
@@ -1325,7 +1331,7 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
                                                           (DESIGN_TEXT_MIN_CHARS, DESIGN_TEXT_MAX_CHARS))) is False:
                 failures.append(speaker)
         except Exception as error:
-            print(f"Unhandled error for {speaker}: {error}")
+            print(f"Unhandled error for {speaker}: {type(error).__name__}")
             failures.append(speaker)
     return failures
 
@@ -1461,7 +1467,7 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
                 failed = _run_advanced_speaker_generation(entries, [speaker], state_samples,
                     state_config, client, model_name, engine, root, state_args, **state_options)
             except Exception as error:
-                print(f"State persona failed for {speaker}/{version_id}: {error}")
+                print(f"State persona failed for {speaker}/{version_id}: {type(error).__name__}")
                 failed = [speaker]
             if failed:
                 failures.append(f"{speaker}/{version_id}")
@@ -1597,7 +1603,7 @@ def main():
     app_config_path = get_app_config_path(data_dir, root, app_dir)
 
     if not os.path.exists(script_path):
-        print(f"Error: {script_path} not found. Generate script first.")
+        print(f"Error: {get_safe_file_name(script_path)} not found. Generate script first.")
         sys.exit(1)
 
     with ensure_book_state(data_dir), file_lock(voice_config_path):
@@ -1781,7 +1787,7 @@ def main():
                     print(f"[skip] {speaker} keeps its configured voice instead of "
                           f"folding onto {canonical_target}")
                 else:
-                    print(f"Batch LLM mapped '{speaker}' to '{resolved_name}' but couldn't resolve canonical spelling. Treating as new.")
+                    print(f"Batch LLM mapped '{speaker}' to {get_log_safe_value(resolved_name)} but couldn't resolve canonical spelling. Treating as new.")
 
     raw_aliases = dict(resolved_aliases)
     resolved_aliases = get_safe_alias_proposals(
@@ -1800,6 +1806,16 @@ def main():
     # Step 3: Generate personas for remaining truly unique speakers
     unique_speakers = get_unique_speakers(
         selected_speakers, resolved_aliases, voice_config, original_aliases)
+
+    def save_config(initial):
+        try:
+            save_generated_voice_config(voice_config_path, voice_config, initial,
+                                        samples.keys(), final_alias_proposals, book_snapshot=book_snapshot)
+            print(f"Updated voice_config saved to {get_safe_file_name(voice_config_path)}")
+        except Exception as error:
+            print(f"Failed to save voice_config.json: {get_safe_error(error)}")
+            raise
+
     print(f"Generating personas for {len(unique_speakers)} unique speakers...")
 
     if args.advanced:
@@ -1834,13 +1850,7 @@ def main():
                             if k not in {"versions", "candidates", "active_version", "active_candidate"}}
                 snapshot["age_group"] = args.age_group.strip()
                 current.setdefault("versions", {})[args.age_group.strip()] = snapshot
-        try:
-            save_generated_voice_config(voice_config_path, voice_config,
-                                        publisher.base, samples.keys(), final_alias_proposals, book_snapshot=book_snapshot)
-            print(f"Updated voice_config saved to {voice_config_path}")
-        except Exception as e:
-            print(f"Failed to save voice_config.json: {e}")
-            raise
+        save_config(publisher.base)
         if failures:
             raise RuntimeError("Persona generation failed for: " + ", ".join(failures))
         return
@@ -1896,7 +1906,7 @@ def main():
                     validated = validate_persona_payload(parsed)
                     description, ref_text = validated["description"], validated["ref_text"]
                 except ValueError as exc:
-                    print(f"Warning: persona integrity check failed for {speaker}: {exc}")
+                    print(f"Warning: persona integrity check failed for {speaker}: {type(exc).__name__}")
 
             if not description:
                 print(f"Warning: LLM did not return a valid persona for {speaker}; using fallback.")
@@ -1928,17 +1938,10 @@ def main():
                 current.setdefault("versions", {})[args.age_group.strip()] = snapshot
 
         except Exception as e:
-            print(f"Unhandled error for {speaker}: {e}")
+            print(f"Unhandled error for {speaker}: {type(e).__name__}")
             failures.append(speaker)
 
-    # Persist voice_config
-    try:
-        save_generated_voice_config(voice_config_path, voice_config,
-                                    initial_voice_config, samples.keys(), final_alias_proposals, book_snapshot=book_snapshot)
-        print(f"Updated voice_config saved to {voice_config_path}")
-    except Exception as e:
-        print(f"Failed to save voice_config.json: {e}")
-        raise
+    save_config(initial_voice_config)
 
     if failures:
         raise RuntimeError("Persona generation failed for: " + ", ".join(failures))
