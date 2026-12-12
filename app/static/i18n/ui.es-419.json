@@ -6647,6 +6647,7 @@
   "error.voice.timeline_point_object": "Los puntos de cambio nuevos deben ser objetos.",
   "error.voice.timeline_null_speaker": "Solo se puede guardar como nulo un personaje que ya esté sin configurar.",
   "error.voice.timeline_null_clear": "Usa una lista vacía para borrar los cambios de voz.",
+  "error.epub.size_limit": "El archivo EPUB creció y superó el límite de tamaño.",
   "error.generation.delivery_clips_unusable": "No se pueden usar clips de actuación en {lines}. Corrige el clip o borra estas asignaciones y vuelve a generar.",
   "error.voice.delivery_clip_missing": "El archivo del clip de actuación no existe.",
   "error.voice.delivery_clip_not_clone": "Los clips de actuación necesitan una voz clonada con una grabación de referencia.",

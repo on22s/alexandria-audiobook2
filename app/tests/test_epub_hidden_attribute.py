@@ -2608,7 +2608,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         wraps=alignment._decode_epub_markup_text) as decode:
                     text = _load_bytes(document)
                 self.assertIn('Caf\u00e9.', text)
-                self.assertEqual(1, decode.call_count)
+                # Navigation now uses the same checked XML parser. Each
+                # member gets one decode, including the chapter hidden scan.
+                with zipfile.ZipFile(io.BytesIO(document)) as archive:
+                    nav = archive.read("OEBPS/nav.xhtml")
+                self.assertCountEqual([nav, chapter], [call.args[0] for call in decode.call_args_list])
 
     def test_a_truncated_bomless_utf16_member_is_refused_by_name(self):
         # Review 6 NIT-2: the slice tolerance in _decode_utf16_text must not

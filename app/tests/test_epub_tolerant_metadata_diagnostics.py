@@ -68,8 +68,11 @@ class TolerantMetadataNamingTests(unittest.TestCase):
                 with patch.object(alignment, '_TolerantEpubReader',
                                   wraps=alignment._TolerantEpubReader) as tolerant:
                     metadata = preparer.extract_metadata_for_naming(str(path))
-                tolerant.assert_called_once_with(unittest.mock.ANY, options={'ignore_ncx': True})
-                self.assertEqual(str(path), tolerant.call_args.args[0].name)
+                if nav_type == 'landmarks toc':
+                    tolerant.assert_not_called()
+                else:
+                    tolerant.assert_called_once_with(unittest.mock.ANY, options={'ignore_ncx': True})
+                    self.assertEqual(str(path), tolerant.call_args.args[0].name)
                 self.assertEqual(('Tolerant Title', 'Ada Author'), metadata)
                 self.assertEqual(
                     'Tolerant_Title_Ada_Author.zip',

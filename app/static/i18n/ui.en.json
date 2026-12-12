@@ -1720,6 +1720,7 @@
   "error.dataset.row_has_no_text": "This row has no text to generate",
   "error.dataset.rows_changed": "Dataset rows changed; regenerate",
   "error.dataset.state_unreadable": "Dataset project state could not be read",
+  "error.epub.size_limit": "EPUB grew beyond its size limit.",
   "error.generation.delivery_clips_unusable": "Delivery clips cannot be used on {lines}. Fix the clip or clear these assignments, then generate again.",
   "error.generation.no_input": "No input file selected",
   "error.generation.no_recovery": "No failed or incomplete three-pass generation is available to resume.",

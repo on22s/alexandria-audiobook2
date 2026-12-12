@@ -3265,6 +3265,10 @@ async def cancel_readaloud_epub(request: Optional[ReadalongCancelRequest] = None
         expected_claim_id=claim_id, expected_book_token=book_token)
 
 
+def _raise_epub_size_limit(error):
+    raise AppError(409, "EPUB grew beyond its size limit.", key="error.epub.size_limit") from error
+
+
 def _validated_epub_bytes():
     """Read, scope-fence and receipt-check the EPUB; return (receipt, raw)."""
     from readalong_export import (get_epub_output_path, get_epub_receipt_output_path,
@@ -3285,17 +3289,19 @@ def _validated_epub_bytes():
     except (ValueError, OSError) as error:
         raise HTTPException(status_code=409, detail=f"EPUB read-aloud receipt is invalid: {error}") from error
     from export_quality import ensure_export_file
-    from audio_source_io import read_bounded_audio_hash
+    from audio_source_io import EpubSizeLimitError, read_bounded_audio_hash
     try:
         with ensure_export_file(path) as (stream, version):
             require_scope_export_current(DATA_DIR, path, expected_version=list(version))
-            digest, size = read_bounded_audio_hash(stream, version[2], lambda: None)
+            digest, size = read_bounded_audio_hash(stream, version[2], lambda: None, epub=True)
             if size != version[2] or digest != receipt["epub_sha256"]:
                 raise HTTPException(status_code=409, detail="EPUB read-aloud does not match its receipt. Rebuild the EPUB read-aloud.")
             stream.seek(0)
             raw = stream.read(version[2] + 1)
             if len(raw) != version[2]:
                 raise ValueError("Finished EPUB changed while reading.")
+    except EpubSizeLimitError as error:
+        _raise_epub_size_limit(error)
     except (ValueError, OSError) as error:
         raise HTTPException(status_code=409, detail=f"EPUB read-aloud is invalid: {error}") from error
     if hashlib.sha256(raw).hexdigest() != receipt["epub_sha256"]:
@@ -3349,6 +3355,8 @@ def _validated_epub_bytes():
         get_verified_retained_epub(
             input_path, get_retained_epub_receipt_sha256(receipt),
             data_dir=DATA_DIR, uploads_dir=UPLOADS_DIR)
+    except EpubSizeLimitError as error:
+        _raise_epub_size_limit(error)
     except (ValueError, OSError) as error:
         raise HTTPException(status_code=409, detail="EPUB read-aloud retained source is unavailable: %s" % error) from error
     with ensure_book_state(DATA_DIR):

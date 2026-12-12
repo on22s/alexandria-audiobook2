@@ -201,7 +201,7 @@ class TitleSharesChunkTests(unittest.TestCase):
                 ('<em id="pin"></em>Mira waits.', 'Mira waits.', 'insert_navigation_label', True),
                 ('<i hidden="">Quiet</i> <em id="pin"/>Mira waits.', 'Mira waits.',
                  'insert_navigation_label', True),
-                ('Fog <em id="pin">gathers.</em>', 'Fog gathers.', 'insert_navigation_label', False),
+                ('Fog <em id="pin">gathers.</em>', 'Fog gathers.', 'insert_navigation_label', True),
                 ('Fog gathers.<em id="pin"/>', 'Fog gathers.', 'insert_navigation_label', False),
                 ('<i hidden=""><em id="pin"/></i>Mira waits.', 'Mira waits.',
                  'target_in_hidden_subtree', False)):
@@ -236,8 +236,8 @@ class TitleSharesChunkTests(unittest.TestCase):
                 ('<p><![CDATA[… ]]>Rain falls.</p>', '', '', ['Rain falls.'])):
             raw = _make_epub({'ch1.xhtml': _chapter(markup)}, [('ch1.xhtml' + target, 'Northern Gate')])
             extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
-            self.assertEqual(start + ('… ' if markup.startswith('<p>…') else '') + 'Northern Gate'
-                             + ('\n\n… ' if start else '\n\n') + 'Rain falls.', extracted)
+            self.assertEqual((start + '\n\n' if start else '') + 'Northern Gate\n\n'
+                             + ('… ' if start or markup.startswith('<p>…') else '') + 'Rain falls.', extracted)
             for qwen in (False, True):
                 with self.subTest(markup=markup, chunks=chunks, qwen=qwen):
                     output, _ = _build(raw, chunks, qwen=qwen)
@@ -255,13 +255,14 @@ class TitleSharesChunkTests(unittest.TestCase):
     def test_omitted_cdata_cannot_change_speech_or_move_the_title(self):
         for markup, chunks in (
                 ('<p><![CDATA[Mist ]]><i id="pin"/>Rain falls.</p>', ['Northern Gate Mist Rain falls.']),
-                ('<p>Mist <i id="pin"/>Rain falls.</p>', ['Northern Gate Mist Rain falls.']),
+                ('<p>Mist <i id="pin"/>Rain falls.</p>', ['Mist Northern Gate Rain falls.']),
                 ('<p id="pin">Rain<![CDATA[…]]>fall slows.</p>', ['Northern Gate Rain fall slows.']),
                 ('<p><![CDATA[… ]]>Rain.</p><p id="pin">Snow.</p>', ['Northern Gate Rain.', 'Snow.'])):
             raw = _make_epub({'ch1.xhtml': _chapter(markup)}, [('ch1.xhtml#pin', 'Northern Gate')])
-            _, report = extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=True)
+            extracted, report = extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=True)
             decision, = [row for row in report['rows'] if row['kind'] == 'navigation_target']
             self.assertEqual('insert_navigation_label', decision['reason'])
+            self.assertNotEqual(" ".join(extracted.split()), " ".join(chunks))
             for qwen in (False, True):
                 with self.subTest(markup=markup, qwen=qwen):
                     with self.assertRaisesRegex(ValueError, 'synchronization|spans multiple'):

@@ -210,6 +210,7 @@
     "'Delivery review changed; reload before retrying.'",
     "'Designed voice to update not found'",
     "'Designing from a chosen line needs one character and no other options'",
+    "'EPUB grew beyond its size limit.'",
     "'EPUB processing is temporarily unavailable: ' + redact_text(str(error))",
     "'EPUB processing is temporarily unavailable: ' + redact_text(str(error))",
     "'EPUB read-aloud does not match its receipt. Rebuild the EPUB read-aloud.'",

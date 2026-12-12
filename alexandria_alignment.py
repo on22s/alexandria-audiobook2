@@ -35,7 +35,7 @@ import zipfile
 import unicodedata
 import xml.parsers.expat as expat
 from html.parser import HTMLParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from collections import Counter
 from typing import BinaryIO, NamedTuple
 
@@ -2655,6 +2655,51 @@ def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None =
                         raise ValueError("EPUB archive has an excessive expansion ratio")
 
 
+# EPUB 3 calls manifest `properties` a space-separated list; XML separates the
+# tokens with space, tab, CR or LF. str.split() would also split on NBSP and
+# other Unicode spaces, which that grammar does not treat as separators. Form
+# feed is kept for tolerance even though XML 1.0 forbids it in attribute values.
+_XML_WHITESPACE = re.compile(r'[ \t\n\f\r]+')
+
+
+def split_xml_tokens(value):
+    """Return the tokens of an XML token-list attribute such as ``properties``.
+
+    Tokens are separated by XML whitespace (:data:`_XML_WHITESPACE`), never by
+    NBSP or other Unicode spaces. One rule for the manifest ``properties`` and
+    the nav ``epub:type`` lists (Rule 15).
+    """
+    return _XML_WHITESPACE.split(value or '')
+
+
+def is_safe_epub_member_name(name, *, strict=True, allow_directory=False):
+    """Reject archive root and parent aliases even for tolerant readers.
+
+    Publication also requires canonical, confined paths. Only the archive
+    inventory may contain an explicit directory entry.
+    """
+    path = PurePosixPath(name)
+    if not path.parts or path.as_posix() in ('..', '/', '//'):
+        return False
+    if not strict:
+        return True
+    if ('\\' in name or '\0' in name or path.is_absolute()
+            or PureWindowsPath(name).drive or '..' in path.parts):
+        return False
+    return name == path.as_posix() or (allow_directory and name == path.as_posix() + '/')
+
+
+def is_toc_navigation(element):
+    """Only a nav with the lowercase EPUB type token toc qualifies."""
+    return (isinstance(element.tag, str) and element.tag.rsplit('}', 1)[-1] == 'nav'
+            and 'toc' in split_xml_tokens(element.get('{http://www.idpf.org/2007/ops}type')))
+
+
+def get_toc_navigation(root):
+    """Use the first typed nav even when its link list is empty (#2673)."""
+    return next((element for element in root.iter() if is_toc_navigation(element)), None)
+
+
 if EPUB_AVAILABLE:
     class _MissingToc(Exception):
         pass
@@ -2664,20 +2709,52 @@ if EPUB_AVAILABLE:
         recovered_ordered_list = False
         allow_missing_toc = False
 
+        def read_file(self, name):
+            # Check the same normalized member EbookLib will read.
+            if not is_safe_epub_member_name(posixpath.normpath(name), strict=False):
+                raise ValueError(f"Unsafe EPUB archive member: {name}")
+            return super().read_file(name)
+
         def _parse_nav(self, data, base_path, navtype="toc"):
-            # EPUB 3 requires the toc and page-list navs to hold an ordered
-            # list. Select the nav with EbookLib 0.20's own XPath, and skip a
-            # selected nav without a direct ``<ol>`` instead of letting
-            # EbookLib call ``findall`` on None (#2556).
-            selector = "//nav[@*='toc']" if navtype == "toc" else "//nav[@*='page-list']"
-            nav_nodes = epub.parse_html_string(data).xpath(selector)
+            if navtype == "toc":
+                # EbookLib tests every attribute for exact equality to "toc".
+                # Give it just the selected list with a canonical type. Parse
+                # XML first so namespace aliases and XML whitespace survive.
+                import xml.etree.ElementTree as ET
+                # Import lazily because epub_package imports our decoder.
+                # The standalone CLI has only the repository root on sys.path.
+                try:
+                    import epub_package
+                except ModuleNotFoundError as error:
+                    if error.name != 'epub_package':
+                        raise
+                    from app import epub_package
+                try:
+                    root = epub_package.parse_epub_xhtml_chapter(data, errors='strict')
+                    nav = get_toc_navigation(root)
+                except (ET.ParseError, EpubMarkupRefusal, epub_package.EpubMarkupRefusal,
+                        epub_package.EpubXmlEncodingError):
+                    nav = None
+                if nav is None:
+                    if self.allow_missing_toc:
+                        return None
+                    raise _MissingToc
+                for node in nav.iter():
+                    node.tag = node.tag.rsplit('}', 1)[-1]
+                nav.attrib.clear()
+                nav.set('epub:type', 'toc')
+                nav.tail = None
+                try:
+                    data = ET.tostring(nav, encoding='utf-8', method='html')
+                except RecursionError:
+                    # An excessively nested advisory list cannot supply a TOC.
+                    return None
+                nav_nodes = [nav]
+            else:
+                nav_nodes = epub.parse_html_string(data).xpath("//nav[@*='page-list']")
             if nav_nodes and nav_nodes[0].find("ol") is None:
                 self.recovered_ordered_list = True
                 return None
-            if navtype == "toc" and not nav_nodes:
-                if self.allow_missing_toc:
-                    return None
-                raise _MissingToc
             return super()._parse_nav(data, base_path, navtype=navtype)
 
         def recover_manifest_properties(self):
@@ -2847,18 +2924,8 @@ def load_epub(path: str | BinaryIO) -> str:
                 and not _is_html_document(getattr(item, 'media_type', ''))):
             continue
         if isinstance(item, epub.EpubNav) or any(
-            'nav' in re.split(r'[ \t\n\f\r]+', prop)
-            for prop in (getattr(item, 'properties', None) or ())
+            'nav' in split_xml_tokens(prop) for prop in (getattr(item, 'properties', None) or ())
         ):
-            # Same whole-token XML-whitespace rule as
-            # app/epub_package.is_navigation_document (space, tab, LF, CR, plus
-            # FF tolerance; not NBSP). This root module is imported by
-            # alexandria_compare.py without app/ on sys.path, so importing that
-            # helper here would break standalone use. ebooklib's _load_manifest
-            # splits `properties` on ASCII space only: space-delimited `nav`
-            # becomes an epub.EpubNav (properties == [], get_type() ==
-            # ITEM_DOCUMENT), whereas character-referenced XML whitespace
-            # (&#9;, &#10;, &#13;, &#12;) stays unsplit inside EpubHtml.properties.
             continue
         media_type = getattr(item, 'media_type', '')
         content = getattr(item, 'content', None) or b''

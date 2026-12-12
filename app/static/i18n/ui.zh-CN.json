@@ -6647,6 +6647,7 @@
   "error.voice.timeline_point_object": "新的语音变更点必须是对象。",
   "error.voice.timeline_null_speaker": "只有尚未配置语音的角色才能保存为空值。",
   "error.voice.timeline_null_clear": "请使用空列表清除语音变更点。",
+  "error.epub.size_limit": "EPUB 文件增大后超出了大小限制。",
   "error.generation.delivery_clips_unusable": "以下行无法使用演绎片段：{lines}。请修复片段或清除这些分配，然后重新生成。",
   "error.voice.delivery_clip_missing": "演绎片段文件不存在。",
   "error.voice.delivery_clip_not_clone": "演绎片段需要带参考录音的克隆声音。",

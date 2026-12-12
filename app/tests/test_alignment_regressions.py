@@ -577,7 +577,12 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                     with patch.object(alignment, '_needs_manifest_properties',
                                       wraps=alignment._needs_manifest_properties) as check:
                         loaded = alignment.load_epub(str(path))
-                    check.assert_not_called()
+                    if nav_type == "landmarks toc":
+                        check.assert_called_once()
+                        book, = check.call_args.args
+                        self.assertEqual(["A Cold Morning", "The Bridge"], [row.title for row in book.toc])
+                    else:
+                        check.assert_not_called()
                 extracted, report = extract_epub_text(
                     'synthetic.epub', archive_bytes=raw, include_report=True,
                 )
