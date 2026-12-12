@@ -261,8 +261,11 @@
     , "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_unrelated_rows_produce_no_ledger_entry"
   ]
   , "test_alias_registry_admission": [
-    "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_busy_book_file_lock_is_translated_without_writing"
+    "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_alias_edit_survives_a_failed_prune_without_reviving_old_evidence"
+    , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_busy_book_file_lock_is_translated_without_writing"
+    , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_editor_returns_flat_aliases_while_busy_or_awaiting_recovery"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_foreign_task_claim_refuses_before_book_lock"
+    , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_interrupted_alias_edit_prunes_before_the_registry_changes"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_pending_recovery_refuses_alias_save_without_touching_artifacts"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_save_succeeds_after_normal_recovery"
   ]
@@ -4473,6 +4476,7 @@
   , "test_core_dom_inputs_js": [
     "tests.test_core_dom_inputs_js.CoreDomInputTests.test_actual_config_loader_displays_filenames_as_text"
     , "tests.test_core_dom_inputs_js.CoreDomInputTests.test_collapsed_nav_closes_through_the_actual_large_breakpoint"
+    , "tests.test_core_dom_inputs_js.CoreDomInputTests.test_page_reload_restores_the_active_books_alias_reasons"
     , "tests.test_core_dom_inputs_js.CoreDomInputTests.test_phone_disclosures_follow_breakpoints_and_keep_actionable_review_open"
     , "tests.test_core_dom_inputs_js.CoreDomInputTests.test_skip_link_preserves_route_and_visible_tab_while_focusing_main"
     , "tests.test_core_dom_inputs_js.CoreDomInputTests.test_tab_restore_uses_exact_existing_names_and_storage_failure_is_safe"
@@ -9537,13 +9541,17 @@
     , "tests.test_issue_2791_guessed_roles_are_hints.RecoveryPolicyTests.test_the_current_plan_accepts_a_narrated_hint"
   ]
   , "test_issue_2797_setup_changed_panel": [
-    "tests.test_issue_2797_setup_changed_panel.OtherRecoveryRefusalPanelTests.test_other_recovery_409s_keep_the_unreadable_status_panel"
+    "tests.test_issue_2797_setup_changed_panel.OtherRecoveryRefusalPanelTests.test_a_late_refusal_cannot_replace_an_active_run"
+    , "tests.test_issue_2797_setup_changed_panel.OtherRecoveryRefusalPanelTests.test_other_recovery_409s_keep_the_unreadable_status_panel"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeFormattingJsTests.test_a_label_key_the_catalog_lacks_shows_the_english_label"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeFormattingJsTests.test_each_locale_formats_labels_switches_blanks_and_unshown_values"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangeFormattingJsTests.test_malformed_entries_and_missing_settings_do_not_override_the_refusal"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeFormattingJsTests.test_no_named_setting_reads_as_other_run_settings"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_each_change_is_a_label_key_label_and_values"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_every_label_key_resolves_in_every_catalog"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_server_refusal_has_an_english_fallback_for_an_unnamed_change"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangedRouteTests.test_a_japanese_render_names_the_settings_in_japanese"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangedRouteTests.test_japanese_start_over_panel_and_refused_generate_use_the_route_advice"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangedRouteTests.test_the_409_carries_the_changed_settings_as_structured_values"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangedRouteTests.test_the_script_tab_shows_the_start_over_state_with_retry_hidden"
   ]
@@ -17262,6 +17270,7 @@
     "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_32_real_poller_observer_terminal_orders"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_listener_case_detects_reservation_mutation"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_named_and_three_way_registered_listener_schedules"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_nickname_completion_shows_only_matching_reasons_on_start_and_reattach"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_persona_survives_script_selection_change"
   ]
   , "test_script_recovery_matrix": [
@@ -19879,15 +19888,25 @@
     , "tests.test_task_log_redaction.EndToEndTaskLogTests.test_three_pass_task_log_names_no_directory_or_book_text"
     , "tests.test_task_log_redaction.FatalErrorTests.test_a_failure_message_keeps_its_text_and_loses_its_folders"
     , "tests.test_task_log_redaction.FatalErrorTests.test_a_fatal_review_error_names_the_file_in_its_marker_and_traceback"
+    , "tests.test_task_log_redaction.FatalErrorTests.test_caught_training_failure_uses_the_same_filter"
+    , "tests.test_task_log_redaction.FatalErrorTests.test_syntax_error_keeps_division_and_caret"
+    , "tests.test_task_log_redaction.FatalErrorTests.test_syntax_error_source_hides_quoted_paths"
     , "tests.test_task_log_redaction.FatalErrorTests.test_three_pass_errors_name_the_file_not_its_folder"
+    , "tests.test_task_log_redaction.FatalErrorTests.test_traceback_keeps_only_the_leaf_even_with_quotes_or_windows_separators"
+    , "tests.test_task_log_redaction.FatalErrorTests.test_worker_import_crashes_report_only_file_names"
     , "tests.test_task_log_redaction.HelperTests.test_error_keeps_its_type_and_reason_but_not_its_file"
     , "tests.test_task_log_redaction.HelperTests.test_error_messages_keep_their_details_and_lose_only_paths"
     , "tests.test_task_log_redaction.HelperTests.test_file_name_keeps_the_name_and_drops_every_directory"
     , "tests.test_task_log_redaction.HelperTests.test_fingerprint_is_the_documented_sha256_prefix"
     , "tests.test_task_log_redaction.HelperTests.test_load_errors_keep_a_value_error_as_written_minus_paths"
     , "tests.test_task_log_redaction.NicknameLineTests.test_alias_evidence_stays_out_of_the_nickname_task_log"
+    , "tests.test_task_log_redaction.NicknameLineTests.test_batch_reasons_survive_review_but_not_correction_or_deletion"
     , "tests.test_task_log_redaction.NicknameLineTests.test_batch_review_report_keeps_the_evidence_its_log_drops"
+    , "tests.test_task_log_redaction.NicknameLineTests.test_discovery_keeps_safe_pairs_when_book_admission_fails"
+    , "tests.test_task_log_redaction.NicknameLineTests.test_nickname_claim_and_publication_refusal_clear_the_previous_result"
     , "tests.test_task_log_redaction.NicknameLineTests.test_nickname_lines_name_files_and_model_only"
+    , "tests.test_task_log_redaction.NicknameLineTests.test_nickname_reasons_follow_the_saved_book_and_survive_a_restart"
+    , "tests.test_task_log_redaction.NicknameLineTests.test_nickname_status_delivers_reasons_only_for_the_successful_run"
     , "tests.test_task_log_redaction.ReviewLineTests.test_a_file_name_with_spaces_or_other_scripts_stays_readable"
     , "tests.test_task_log_redaction.ReviewLineTests.test_checkpoint_clear_failure_names_the_file_and_error_only"
     , "tests.test_task_log_redaction.ReviewLineTests.test_checkpoint_save_failures_name_the_file_and_error_only"
