@@ -134,8 +134,10 @@ def _get_excluded_tags(media_type):
 def _is_excluded_tag(tag, excluded_tags):
     # Head is an exact XHTML name. Match the importer's case-insensitive
     # skip names in every namespace. Keep the text/html walk unchanged.
+    # xhtml_root=True holds because get_xhtml_segments refuses a root
+    # outside XHTML before this walk runs.
     if excluded_tags is _XHTML_EXCLUDE:
-        return tag == _XHTML_HEAD or is_xhtml_skipped_tag(_local(tag))
+        return tag == _XHTML_HEAD or is_xhtml_skipped_tag(_local(tag), xhtml_root=True)
     return tag in excluded_tags or _local(tag) in excluded_tags
 
 

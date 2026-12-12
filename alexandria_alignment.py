@@ -1141,9 +1141,10 @@ _PREFIXED_TAG = re.compile(r'<[^\s<>/:!?="\']+:')
 
 
 def is_xhtml_skipped_tag(name, namespace='', *, xhtml_root=True, skip_set=HTML_SKIPPED_TAGS):
-    """Match local names throughout XHTML, including embedded vocabularies.
+    """Match skipped names throughout XHTML, including embedded vocabularies.
 
-    Import also accepts documents whose root is outside XHTML. Keep their
+    `name` may be a qualified name such as `x:script`; the part after the
+    colon is matched. Import also accepts documents whose root is outside XHTML. Keep their
     foreign prefixed prose. Read-aloud refuses those documents at the root.
     """
     is_skip = name.lower() in skip_set or (
