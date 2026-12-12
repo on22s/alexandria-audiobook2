@@ -807,7 +807,7 @@ def _decode_bomless_utf16_markup_text(raw, *, resource=None, partial=False,
     it here. ``partial`` is True only for a bounded stream slice, whose final
     code unit may be cut (the streaming SVG probe). A whole member that needed
     the tolerant tail trim (an odd length, or a trailing lone surrogate) is
-    truncated UTF-16, so it raises :func:`_get_truncated_utf16_refusal`
+    malformed UTF-16, so it raises :func:`_get_truncated_utf16_refusal`
     instead of being silently trimmed (review 6 NIT-2).
     """
     data = bytes(raw)
@@ -952,7 +952,7 @@ def _get_embedded_nul_refusal(resource=None):
 
 
 def _get_truncated_utf16_refusal(resource=None):
-    """Return the named refusal for a whole UTF-16 member cut short.
+    """Name an odd byte count or an unpaired final UTF-16 surrogate.
 
     :func:`_decode_utf16_text` tolerates a partial trailing code unit because
     the streaming SVG probe hands the decision a fixed-size slice. A whole
@@ -964,8 +964,8 @@ def _get_truncated_utf16_refusal(resource=None):
     decode gives a BOM-first or signature-first member the same name
     (:func:`_get_utf16_decode_refusal`, #2471).
     """
-    message = ('EPUB resource is truncated UTF-16: its final character is '
-               'incomplete')
+    message = ('EPUB resource is malformed UTF-16 (odd length or unpaired '
+               'surrogate at the end)')
     if resource:
         return EpubMarkupRefusal(f'{message}: {resource!r}')
     return EpubMarkupRefusal(f'{message}.')
@@ -990,8 +990,8 @@ def _get_utf16_decode_refusal(raw, encoding, resource=None):
 
     The strict retained-export decode of a member read as UTF-16 by its BOM or
     ``<\\0``/``\\0<`` signature fails on an odd final byte or a trailing lone
-    surrogate. That is the same incomplete final character the BOM-less branch
-    refuses as truncated UTF-16, so it gets the same name instead of being
+    surrogate. The BOM-less branch refuses both shapes as malformed
+    UTF-16, so this gets the same name instead of being
     copied raw and refused later for the NULs of a UTF-8 reading (#2471). Any
     other strict UTF-16 failure is a lone surrogate before the end, so it is
     the unpaired-surrogate refusal (#2654). ``None`` for a codec that is not
@@ -1629,7 +1629,7 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     is True only on that branch, so a caller that narrates the text itself
     (``load_epub``) can hand it to its own HTML parser without a second sniff
     (reviews 5 N3 and 6 LOW-1). A whole member that only decodes after the
-    slice tolerance trims its tail raises the truncated-UTF-16 refusal;
+    slice tolerance trims its tail raises the malformed-UTF-16 refusal;
     ``partial`` marks the streaming probe's bounded slice, the only caller
     allowed to trim (review 6 NIT-2). ``reading`` is the shared member read
     when the caller already has it (review 7 NIT-E). Every other item uses the
@@ -1726,8 +1726,8 @@ _UTF8_COMPATIBLE_DECLARATIONS = frozenset({'utf-8', 'utf-8-sig', 'utf-7', 'ascii
 # or ellipsis) and 9.6e-7 for English. At 8, every short French or German
 # page of a mislabelled UTF-8 book was narrated as mojibake. Russian under
 # ISO-8859-5 is the weakest case: with letters drawn independently, a 2 to 4
-# character page is refused at up to 1.1e-2 (most letters directly before a
-# capital from А to П, as in ``еА``), and a page of 8 or more characters at
+# character page is refused at up to 1.1e-2 (30 of 66 letters can lead a pair
+# before a capital from А to П, as in ``еА``), and a page of 8 or more characters at
 # 9.1e-6 at most. Real text seldom puts a capital mid-word, so these
 # overstate the rate (review 5 N4).
 _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE = 1
@@ -1778,7 +1778,10 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     an attribute or a comment reads as before, and so does UTF-8 in a page
     whose structure only the HTML readers resolve when they do not narrate
     it. One stray byte or a cut-off character at the end of the member does
-    not hide the rest of the evidence (review 3 N2).
+    not hide the rest of the evidence (review 3 N2). For a single-byte
+    declaration, also refuse mixed input when narrated UTF-8 sequences
+    outnumber invalid bytes in the member. Ties keep the declaration. Do
+    not apply that estimate to CJK codecs, where valid pairs are common.
     """
     encoding, usable = _decode_head_encoding(data)
     if not usable or data.isascii():
@@ -1786,21 +1789,25 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     name = codecs.lookup(encoding).name
     if name in _UTF8_COMPATIBLE_DECLARATIONS or name in _UTF16_32_CODECS:
         return None
-    valid = data
-    try:
-        codecs.getincrementaldecoder('utf-8')().decode(data, final=not partial)
-    except UnicodeDecodeError as error:
-        if error.end != len(data):
-            return None
-        valid = data[:error.start]
-    # One mark per sequence. A cut-off character or stray byte at the end is
-    # dropped: it is not a sequence, and nothing follows it. The member's own
-    # sequences are not a bound: an entity referenced twice narrates its
-    # sequences twice.
-    marked = _NON_ASCII_RE.sub(_DECODE_DAMAGE_MARK, valid.decode('utf-8', 'ignore'))
-    if marked.isascii():
-        return None
     threshold = _get_utf8_contradiction_threshold(name)
+    invalid = 0
+    decoder = codecs.getincrementaldecoder('utf-8')
+    try:
+        text = decoder().decode(data, final=not partial)
+    except UnicodeDecodeError as error:
+        if error.end == len(data):
+            text = data[:error.start].decode('utf-8')
+        elif threshold == _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE:
+            # surrogateescape gives each invalid byte its own place. Keep a
+            # separator so removing a byte cannot join two markup tokens.
+            text = decoder('surrogateescape').decode(data, final=not partial)
+            text, invalid = re.subn(r'[\udc80-\udcff]', ' ', text)
+            threshold = invalid + 1
+        else:
+            return None
+    if text.isascii():
+        return None
+    marked = _NON_ASCII_RE.sub(_DECODE_DAMAGE_MARK, text)
     # A whole page Expat cannot resolve is decided by the HTML readers. A
     # bounded slice is the streaming SVG probe's, whose XML parse refuses a
     # malformed document anyway, so its malformed structure stays narrated.
@@ -1812,12 +1819,32 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     # codec name (``cp1252``), so the user can find it (#2707 review 5 N2).
     # The declaration is present here: a member without one reads as UTF-8.
     label = get_epub_declared_encoding(data)[0] or name
-    message = (f'EPUB resource declares {label} but its narrated text is valid '
-               f'UTF-8; if the text is UTF-8, declare UTF-8, and if it really '
-               f'is {label}, convert the file to UTF-8')
+    if invalid:
+        message = (f'EPUB resource looks mostly UTF-8 but declares {label}. '
+                   'Repair the mixed encoding and save as UTF-8')
+    else:
+        message = (f'EPUB resource declares {label} but its narrated text is valid '
+                   f'UTF-8; if the text is UTF-8, declare UTF-8, and if it really '
+                   f'is {label}, convert the file to UTF-8')
     if resource:
         return EpubMarkupRefusal(f'{message}: {resource!r}')
     return EpubMarkupRefusal(f'{message}.')
+
+
+def get_epub_navigation_export_bytes(raw):
+    """Recover only strictly valid UTF-8 in a contradicted nav or NCX.
+
+    Import drops these labels because it may narrate them. Export can
+    restore them without changing the script or adding replacement text.
+    """
+    if _get_contradicted_declaration_refusal(raw) is None:
+        return raw
+    try:
+        text = raw.decode('utf-8')
+        _check_retained_epub_xml_declaration(raw)
+    except ValueError:
+        return raw
+    return encode_epub_markup_as_utf8(text, preserve_declaration_limit=True)
 
 
 def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
@@ -1829,16 +1856,15 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
     decoded text (``load_epub`` narrates it through ebooklib and hands the
     same text to its hidden scan) does not sniff the same member twice
     (reviews 5 N3 and 6 LOW-1). A whole BOM-less UTF-16 member whose final
-    code unit is incomplete raises the truncated-UTF-16 refusal; ``partial``
+    code unit is incomplete raises the malformed-UTF-16 refusal; ``partial``
     marks the streaming SVG probe's bounded slice, the only caller that may
     end in the middle of a code unit (review 6 NIT-2). ``package`` marks a
     member no reader narrates: the container and package document, which hold
-    metadata, and the auxiliary XHTML read-aloud export retains unchanged (a
-    navigation document, an image-only cover, a non-spine page). None of their
-    text is narrated, so under the narrated-text count a declaration UTF-8
-    contradicts there is read as declared, as ``load_epub`` reads it, instead
-    of failing the whole book (#2707 reviews 3 L2 and 4 L3). An
-    unusable declaration propagates :func:`_decode_epub_markup_text`'s
+    metadata, the NCX at export, and the retained auxiliary XHTML (a
+    navigation document, an image-only cover, a non-spine page). These
+    bypass the narration refusal. Export first recovers contradicted UTF-8
+    navigation labels with :func:`get_epub_navigation_export_bytes`.
+    An unusable declaration propagates :func:`_decode_epub_markup_text`'s
     ``ValueError``.
     """
     data = bytes(raw)
@@ -1900,14 +1926,15 @@ def get_epub_markup_refusal(raw, resource=None, *, partial=False, package=False)
     refusal, never UTF-32: a UTF-16 BOM, a declared codec, a plain UTF-8
     member and a BOM-less UTF-16 member that does not open a UTF-16 document
     all reach the same check. A whole BOM-less UTF-16 member that only decodes
-    after the slice tolerance trims its tail is the truncated-UTF-16 refusal;
+    after the slice tolerance trims its tail is the malformed-UTF-16 refusal;
     ``partial`` is True only for the streaming probe's bounded slice, which
     may legitimately end mid code unit (review 6 NIT-2). All four refusals are
     illegal XML, and none may reach narration (#2448, review 4 L2). Bytes a
     usable or absent declaration's codec cannot decode are refused by name too
     when a replacement would reach narrated text, instead of being narrated as
     U+FFFD (#2449). ``package`` is True for the container and the package
-    document (:func:`_decode_epub_markup_checked`).
+    document, and for NCX and retained XHTML during export
+    (:func:`_decode_epub_markup_checked`).
     """
     try:
         _decode_epub_markup_checked(raw, resource, partial=partial, package=package)
@@ -2548,6 +2575,21 @@ EPUB_MAX_EXPANDED_BYTES = 256 * 1024**2
 EPUB_MAX_EXPANSION_RATIO = 1_000
 
 
+class EpubCorruptStreamError(zipfile.BadZipFile):
+    """A ZIP member whose compressed data is corrupt."""
+
+
+def read_epub_member_chunk(source, member, size):
+    """Translate bz2's data error at the read, preserving storage errors."""
+    try:
+        return source.read(size)
+    except OSError as error:
+        if (getattr(member, 'compress_type', None) == zipfile.ZIP_BZIP2
+                and error.args == ('Invalid data stream',)):
+            raise EpubCorruptStreamError('Corrupt EPUB BZIP2 stream') from error
+        raise
+
+
 def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None = None) -> None:
     """Reject EPUBs that would exhaust memory before either parser sees them."""
     if archive_bytes is not None and not isinstance(archive_bytes, bytes):
@@ -2583,7 +2625,7 @@ def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None =
                 raise ValueError("EPUB archive has an excessive expansion ratio")
             member_expanded = 0
             with archive.open(member) as content:
-                while chunk := content.read(64 * 1024):
+                while chunk := read_epub_member_chunk(content, member, 64 * 1024):
                     member_expanded += len(chunk)
                     expanded += len(chunk)
                     if expanded > EPUB_MAX_EXPANDED_BYTES:

@@ -755,6 +755,28 @@ class NavigationOnlyImportTests(unittest.IsolatedAsyncioTestCase):
         return await client.post('/api/upload', params={'select_active': 'false'},
                                  files={'file': ('book.epub', raw, 'application/epub+zip')})
 
+    async def test_corrupt_bzip2_is_a_bad_upload_but_storage_errors_are_retryable(self):
+        from tests.test_qwen_final_epub_repairs import _with_compression_method
+        raw = _with_compression_method(navigation_epub(), 'one.xhtml', zipfile.ZIP_BZIP2)
+        async with upload_client() as client:
+            response = await self.post(client, raw)
+            self.assertEqual(400, response.status_code, response.text)
+            if zipfile.bz2:
+                self.assertEqual('error.upload.epub_corrupt', response.json()['message_key'])
+                self.assertIn('corrupt', response.json()['detail'])
+            read = zipfile.ZipExtFile.read
+
+            def fail_on_chapter(stream, size=-1):
+                if stream.name == 'one.xhtml':
+                    raise OSError(5, 'I/O error')
+                return read(stream, size)
+
+            with patch.object(zipfile.ZipExtFile, 'read', fail_on_chapter):
+                response = await self.post(client, raw if zipfile.bz2 else navigation_epub())
+            self.assertEqual(503, response.status_code, response.text)
+            self.assertIn('temporarily unavailable', response.json()['detail'])
+            self.assertEqual([], list(Path(script.UPLOADS_DIR).iterdir()))
+
     async def test_a_navigation_only_book_names_the_skipped_navigation_document(self):
         for options in ({'chapter_in_spine': False},
                         {'chapter_in_spine': False, 'cover': True}):

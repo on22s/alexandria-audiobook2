@@ -1837,7 +1837,7 @@ class DeepSeekV3Tests(_FixtureMixin):
         # NIT-2), so this document is read, not refused: it must not abort the
         # export either.
         truncated = ('\t' + svg).encode('utf-16-le') + b'\x00'
-        self.assertIn('truncated UTF-16',
+        self.assertIn('malformed UTF-16',
                       str(get_epub_markup_refusal(truncated, 'OEBPS/pic.svg')))
         rows = (
             ('nul-in-comment', svg.replace(

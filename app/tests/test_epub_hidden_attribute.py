@@ -2614,7 +2614,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # Review 6 NIT-2: the slice tolerance in _decode_utf16_text must not
         # silently trim a whole member. A member that only decodes after
         # dropping its tail (an odd length, or a trailing lone surrogate) is
-        # truncated UTF-16. origin/main narrated NULs from such a chapter at
+        # malformed UTF-16. origin/main narrated NULs from such a chapter at
         # extraction and refused the read-along as malformed, so no clean
         # reading is lost by failing loud. A bounded stream slice may still
         # end mid code unit (``partial``).
@@ -2631,21 +2631,21 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             with self.subTest(case=name, site='decision'):
                 message = str(alignment.get_epub_markup_refusal(
                     doc, 'OEBPS/ch1.xhtml'))
-                self.assertIn('truncated UTF-16', message)
+                self.assertIn('malformed UTF-16', message)
                 self.assertIn('OEBPS/ch1.xhtml', message)
                 self.assertIsNone(alignment.get_epub_markup_refusal(
                     doc, 'OEBPS/ch1.xhtml', partial=True))
             with self.subTest(case=name, site='extraction'):
                 raw = make_epub('', raw_document=doc, toc_links=[])
-                with self.assertRaisesRegex(ValueError, 'truncated UTF-16'):
+                with self.assertRaisesRegex(ValueError, 'malformed UTF-16'):
                     extract_epub_text('synthetic.epub', archive_bytes=raw)
             with self.subTest(case=name, site='load_epub'):
                 raw = make_epub('', raw_document=doc, toc_links=[])
-                with self.assertRaisesRegex(ValueError, 'truncated UTF-16'):
+                with self.assertRaisesRegex(ValueError, 'malformed UTF-16'):
                     _load_bytes(raw)
             with self.subTest(case=name, site='readaloud_spine'):
                 raw = make_epub('', raw_document=doc, toc_links=[])
-                with self.assertRaisesRegex(ValueError, 'truncated UTF-16'):
+                with self.assertRaisesRegex(ValueError, 'malformed UTF-16'):
                     get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
 
     def test_the_readaloud_spine_path_names_the_utf32_resource(self):
@@ -3308,8 +3308,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # ("CafÃ©") where main's load_epub narrated "Café". It is refused in
         # every reader instead, when the bytes hold enough UTF-8 to outweigh
         # the declaration (review 3 L2) and a non-ASCII byte reaches narrated
-        # text. The message says the declaration is probably wrong, because
-        # short legacy text can be strict UTF-8 by chance.
+        # text. The message gives repair steps for either possible encoding.
         page, latin = self._page, self._LATIN_8
         self.assertEqual(8, sum(character > '\x7f' for character in latin))
         self.assertEqual(8, alignment._UTF8_CONTRADICTION_MIN_SEQUENCES)
@@ -3433,8 +3432,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # the end of a mislabelled member made it fail, and every reader
         # narrated the whole chapter as mojibake. One error that reaches the
         # end of the member - a stray byte or a cut-off character - no longer
-        # hides the evidence before it. A stray byte anywhere else does: the
-        # bytes are then not UTF-8.
+        # hides the evidence before it.
         doc = self._page(self._LATIN_8, declaration=(
             '<?xml version="1.0" encoding="ISO-8859-1"?>')).encode()
         message = self._contradiction('ISO-8859-1')
@@ -3447,9 +3445,30 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                             doc + tail, media_type).items():
                         self.assertRegex(str(refusal), message, (reader, media_type))
         inner = doc.replace(b'</p>', b'\xa9</p>')
-        self.assertIsNone(alignment.get_epub_markup_refusal(inner, 'OEBPS/ch1.xhtml'))
-        self.assertIsNone(alignment.get_epub_markup_refusal(
-            doc + b'\xff\xfe', 'OEBPS/ch1.xhtml'))
+        for mixed in (inner, doc + b'\xff\xfe'):
+            self.assertIn('mostly UTF-8', str(alignment.get_epub_markup_refusal(mixed)))
+
+    def test_mixed_utf8_must_outnumber_bad_bytes_in_a_single_byte_chapter(self):
+        def page(body):
+            return self._page(body, declaration=(
+                '<?xml version="1.0" encoding="ISO-8859-1"?>')).encode().replace(
+                    b'BAD', b'\x92')
+
+        for body in ('Il était une fois un garçon. Chaque matinBAD il allait à '
+                     'la rivière avec son père.', 'BADéé', 'éBADéBADé'):
+            for media in ('application/xhtml+xml', 'text/html'):
+                for reader, message in self._every_reader_refusal(page(body), media).items():
+                    with self.subTest(body=body, reader=reader, media=media):
+                        self.assertIsNotNone(message)
+                        self.assertRegex(message, 'mostly UTF-8 but declares ISO-8859-1.*ch1.xhtml')
+        # Ties keep the declaration. A comment cannot tip the balance.
+        for body in ('éBAD', 'éBADBAD', 'éBAD<!-- ééé -->', 'ééBADBAD'):
+            with self.subTest(body=body):
+                self.assertIsNone(alignment.get_epub_markup_refusal(page(body)))
+        # DF 85 is both a valid UTF-8 sequence and the cp1252 text "ß…".
+        legacy = self._page('Gruß… schön', declaration=(
+            '<?xml version="1.0" encoding="windows-1252"?>')).encode('cp1252')
+        self.assertIsNone(alignment.get_epub_markup_refusal(legacy))
 
     def test_utf8_only_outside_the_text_of_a_malformed_page_reads(self):
         # #2707 review 3 L2: a page Expat cannot resolve counted every
@@ -3522,16 +3541,15 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # #2707 review 4 N3, kept by design: the streaming SVG probe decides
         # the declaration on its first 64 KiB slice and never holds the whole
         # member, so evidence after the slice cannot change its answer. Here a
-        # stray cp1252 byte after the slice makes the whole member not UTF-8,
-        # which disables the whole-member check (a known gap, refused nowhere
-        # on main either), while the probe refuses. An SVG is never narrated:
+        # run of cp1252 bytes after the slice ties the UTF-8 count in the
+        # whole member, while the probe refuses. An SVG is never narrated:
         # export skips the refused SVG and names it in its report.
         from epub_readaloud import _svg_has_text
         pad = '<!-- ' + 'x' * 70000 + ' -->'
         doc = ('<?xml version="1.0" encoding="ISO-8859-1"?>'
                '<svg xmlns="http://www.w3.org/2000/svg">'
                f'<text>{self._LATIN_8}</text>{pad}<text>tail QQ here</text></svg>'
-               ).encode().replace(b'QQ', b'\x92')
+               ).encode().replace(b'QQ', b'\x92' * 8)
         self.assertIsNone(alignment.get_epub_markup_refusal(doc, 'OEBPS/a.svg'))
         with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
                                     self._contradiction('ISO-8859-1', r'OEBPS/a\.svg')):
@@ -3569,10 +3587,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 self._assert_every_reader_refuses(doc, label)
 
     def test_real_single_byte_text_still_reads(self):
-        # #2707 review 4 H1: the threshold of one refuses real legacy text
-        # only when its bytes happen to be strict UTF-8. Real Latin-1,
-        # windows-1252, windows-1251 and KOI8-R pages, with all-caps headings
-        # and no-break spaces, are not, and read as declared in every reader.
+        # #2707 review 4 H1: these legacy samples lack a UTF-8 majority.
+        # Every reader keeps all-caps headings and no-break spaces.
         rows = (
             ('ISO-8859-1', 'latin-1', 'CHAPITRE PREMIER\xa0: ÉTÉ. À ma mère, '
              'avec toute ma tendresse ; « Où es-tu ? »'),
@@ -5359,8 +5375,10 @@ class FuzzRefusalContractTests(unittest.TestCase):
             "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
             "EPUB resource is not well-formed: it contains U+000B, which "
             "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
-            "EPUB resource is truncated UTF-16: its final character is "
-            "incomplete: 'OEBPS/ch1.xhtml'",
+            "EPUB resource is malformed UTF-16 (odd length or unpaired "
+            "surrogate at the end): 'OEBPS/ch1.xhtml'",
+            "EPUB resource looks mostly UTF-8 but declares ISO-8859-1. "
+            "Repair the mixed encoding and save as UTF-8: 'OEBPS/ch1.xhtml'",
         )
         for message in messages:
             with self.subTest(message=message):

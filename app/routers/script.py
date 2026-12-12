@@ -128,7 +128,7 @@ from alexandria_alignment import (
     XHTML_HEAD_OPEN_RE,
     Html5CommentMixin,
     is_extraction_doctype_hazard,
-    EpubMarkupRefusal,
+    EpubCorruptStreamError, EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
@@ -2536,6 +2536,9 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 # The extractor's own spine classification: no second pass over
                 # the same bytes on the refusal path.
                 text, extraction_report, navigation_only = extracted
+            except EpubCorruptStreamError as error:
+                raise AppError(400, 'Failed to process EPUB: the archive is corrupt.',
+                               key='error.upload.epub_corrupt') from error
             except FileNotFoundError as error:
                 # Captured archive bytes are the parser's only input. A
                 # missing-path error here describes a malformed internal EPUB

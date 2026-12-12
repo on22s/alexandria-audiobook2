@@ -353,7 +353,7 @@ _UNUSABLE_DECLARATIONS = ((_BOGUS_DECLARATION,)
                           + _PYTHON_CODEC_DECLARATIONS)
 # A chapter reader decodes a multi-byte declaration through the shared chapter
 # codec decision (#2450), so only the declarations that decision refuses remain
-# unusable for a spine document. Navigation, SMIL and container readers keep
+# unusable for a spine document. SMIL and container readers keep
 # the full list above because they must preserve their Expat-only behavior.
 _SPINE_UNUSABLE_DECLARATIONS = ((_BOGUS_DECLARATION,)
                                 + _PYTHON_CODEC_DECLARATIONS)
@@ -437,7 +437,7 @@ class UnknownDeclaredEncodingReaderTests(unittest.TestCase):
                 _opf, _package, _ns, _manifest, spine, metadata = get_spine_documents(raw)
                 if b'shift_jis' in declaration:
                     # ASCII bytes are valid Shift_JIS; the nav reader shares
-                    # the importer's strict decode (#2451). The NCX is unchanged.
+                    # the importer's strict decode (#2451).
                     self.assertEqual(['Chapter One', 'Chapter Two'],
                                      [entry['label'] for entry in metadata['toc']])
                 else:
@@ -448,7 +448,9 @@ class UnknownDeclaredEncodingReaderTests(unittest.TestCase):
                                   declaration + _NCX)
                 manifest = {'ncx': {'path': 'OEBPS/toc.ncx',
                                     'media_type': 'application/x-dtbncx+xml'}}
-                self.assertEqual([], get_ncx_points(raw, manifest, 'OEBPS/content.opf'))
+                points = get_ncx_points(raw, manifest, 'OEBPS/content.opf')
+                self.assertEqual(['Chapter One'] if b'shift_jis' in declaration else [],
+                                 [point['label'] for point in points])
 
     def test_padded_python_codec_declarations_are_skipped(self):
         # Gate-2 B1: the declaration is read to its closing ``?>`` now, so a
@@ -1130,9 +1132,8 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         # #2707 review 4 L3: a navigation document that declares ISO-8859-1
         # over its UTF-8 labels imported (extraction drops the table of
         # contents, load_epub reads the book) and then failed the read-aloud
-        # export, after the audio existed. No retained page is narrated, so
-        # export reads it as declared, as main exported it, and so does every
-        # other retained page: a non-spine page and an image-only cover.
+        # export, after the audio existed. Only navigation labels recover
+        # UTF-8. The other retained pages still use their declarations.
         from routers.script import extract_epub_text
         source = _put_member(
             _with_retained_pages(_make_source_epub(), 'utf-8'),
@@ -1177,19 +1178,26 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
                 with zipfile.ZipFile(io.BytesIO(built)) as archive:
                     exported = archive.read(name)
-                # The page's text as ISO-8859-1 reads it, now in UTF-8.
+                # The nav uses the original UTF-8 text, including its labels.
                 self.assertIn(b'encoding="utf-8"', exported)
                 text = ''.join(ET.fromstring(member).itertext())
-                self.assertNotEqual(''.join(ET.fromstring(member.replace(
-                    b'ISO-8859-1', b'utf-8')).itertext()), text)
-                self.assertEqual(text, ''.join(ET.fromstring(exported).itertext()))
+                utf8 = ''.join(ET.fromstring(member.replace(
+                    b'ISO-8859-1', b'utf-8')).itertext())
+                self.assertNotEqual(utf8, text)
+                expected = utf8 if name == 'OEBPS/nav.xhtml' else text
+                self.assertEqual(expected, ''.join(ET.fromstring(exported).itertext()))
+
+    @staticmethod
+    def _epub2(source, ncx):
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            opf = archive.read('OEBPS/content.opf').replace(b'version="3.0"', b'version="2.0"')
+        return _add_ncx(_put_member(source, 'OEBPS/content.opf', opf), ncx, keep_nav=False)
 
     def test_an_ncx_its_utf8_contradicts_exports(self):
         # #2707 review 5 F1: an EPUB 2 book whose NCX declares ISO-8859-1 over
         # UTF-8 labels imported, then failed the read-aloud export with "no
         # navigation document and no NCX to convert" after the audio existed.
-        # No reader narrates an NCX, so export reads it as declared, as main
-        # exported it, like the retained navigation document above.
+        # Import must drop the label. Only export recovers its UTF-8 text.
         from routers.script import extract_epub_text
         source = _put_member(
             _make_source_epub(), 'META-INF/container.xml',
@@ -1210,9 +1218,11 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     'declares ISO-8859-1 but its narrated text is valid UTF-8')
                 self.assertIsNone(alignment.get_epub_markup_refusal(
                     ncx, 'OEBPS/toc.ncx', package=True))
-                raw = _add_ncx(source, ncx, keep_nav=False)
-                self.assertIn('Hello synthetic world.',
-                              extract_epub_text('s.epub', archive_bytes=raw))
+                raw = self._epub2(source, ncx)
+                text = extract_epub_text('s.epub', archive_bytes=raw)
+                self.assertIn('Hello synthetic world.', text)
+                self.assertNotIn(label.encode().decode('latin-1'), text)
+                self.assertNotIn(label, text)
                 if alignment.EPUB_AVAILABLE:
                     # load_epub needs ebooklib, which the qwen-readalong
                     # workflow does not install. The unit shards run this.
@@ -1222,9 +1232,8 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                             handle.write(raw)
                         self.assertIn(
                             'Hello synthetic world.', alignment.load_epub(path))
-                # The label as ISO-8859-1 reads it, as main exported it.
                 self.assertEqual(
-                    [label.encode('utf-8').decode('latin-1')],
+                    [label],
                     [point['label'] for point in get_ncx_points(
                         raw, manifest, 'OEBPS/content.opf')])
                 built, report = build_epub_readaloud(
@@ -1232,6 +1241,31 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     audio_filename='audiobook.mp3', script_entries=_script_entries())
                 self.assertEqual(2, report['spine_documents'])
                 self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+                self._assert_nav_label(built, label)
+
+    def _assert_nav_label(self, built, label):
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            nav = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+        link = nav.find('.//{*}a')
+        self.assertEqual(('ch1.xhtml', label), (link.get('href'), link.text))
+
+    def test_export_converts_legacy_ncx_labels_and_preserves_the_original(self):
+        from routers.script import extract_epub_text
+        for codec, label in (('GBK', '第一章 开始'), ('Shift_JIS', '第一章　はじめに'),
+                             ('ISO-8859-1', 'Café'), ('GBK', '目录')):
+            with self.subTest(codec=codec, label=label):
+                ncx = (f'<?xml version="1.0" encoding="{codec}"?>'.encode()
+                       + _NCX.replace(b'Chapter One', label.encode(codec)))
+                raw = self._epub2(_make_source_epub(), ncx)
+                self.assertIn('Hello synthetic world.',
+                              extract_epub_text('s.epub', archive_bytes=raw))
+                built, _ = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self._assert_nav_label(built, ' '.join(label.split()))
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    self.assertEqual(ncx, archive.read('OEBPS/toc.ncx'))
 
 
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):
@@ -1309,7 +1343,7 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
         # shared decode refuses must name the member, as every other reader
         # does, instead of surfacing only the kind of markup. #2471: the kind
         # must describe the source bytes, not a re-encoded copy of them, so a
-        # UTF-32 or truncated UTF-16 nav is never reported as holding U+0000.
+        # UTF-32 or malformed UTF-16 nav is never reported as holding U+0000.
         # Truncation is named with a BOM, with a ``<\0`` signature and with
         # neither: a BOM-first nav used to be copied raw and refused for the
         # NULs of the UTF-8 declaration prepended to it.
@@ -1322,22 +1356,29 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
              r'contains U\+0000'),
             ('truncated-utf16',
              (('\t' * 8 + nav_text).encode('utf-16-le')) + b'\x00',
-             r'is truncated UTF-16'),
+             r'is malformed UTF-16'),
             ('truncated-utf16le-bom-odd-byte',
              codecs.BOM_UTF16_LE + nav_text.encode('utf-16-le') + b'\x00',
-             r'is truncated UTF-16'),
+             r'is malformed UTF-16'),
             ('truncated-utf16be-bom-dropped-byte',
              codecs.BOM_UTF16_BE + nav_text.encode('utf-16-be')[:-1],
-             r'is truncated UTF-16'),
+             r'is malformed UTF-16'),
             ('truncated-utf16le-bom-lone-high-surrogate',
              codecs.BOM_UTF16_LE + nav_text.encode('utf-16-le') + b'\x3d\xd8',
-             r'is truncated UTF-16'),
+             r'is malformed UTF-16'),
             ('truncated-utf16be-bom-lone-high-surrogate',
              codecs.BOM_UTF16_BE + nav_text.encode('utf-16-be') + b'\xd8\x3d',
-             r'is truncated UTF-16'),
+             r'is malformed UTF-16'),
+            ('lone-low-surrogate',
+             codecs.BOM_UTF16_LE + nav_text.encode('utf-16-le') + b'\x00\xdc',
+             r'is malformed UTF-16 .*unpaired surrogate at the end'),
+            ('inserted-byte',
+             codecs.BOM_UTF16_LE + nav_text.encode('utf-16-le').replace(
+                 b'C\x00h\x00', b'C\x00Xh\x00', 1),
+             r'is malformed UTF-16 .*odd length'),
             ('truncated-utf16le-signature',
              nav_text.encode('utf-16-le') + b'\x00',
-             r'is truncated UTF-16'),
+             r'is malformed UTF-16'),
         )
         for label, payload, kind in rows:
             with self.subTest(case=label):
@@ -1354,7 +1395,7 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
 
     def test_a_decoding_refusal_names_an_auxiliary_page_in_the_export(self):
         # #2471: the export re-raises the shared decode's refusal for every
-        # retained XHTML page, not only the nav. A UTF-32 or truncated UTF-16
+        # retained XHTML page, not only the nav. A UTF-32 or malformed UTF-16
         # auxiliary page is named for its source bytes, never for the U+0000
         # of a re-encoded copy.
         base = _with_retained_pages(_make_source_epub(), 'utf-8')
@@ -1365,10 +1406,10 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
             ('utf32', body.encode('utf-32'), r'is UTF-32 encoded'),
             ('truncated-utf16le-bom-odd-byte',
              codecs.BOM_UTF16_LE + body.encode('utf-16-le') + b'\x00',
-             r'is truncated UTF-16'),
+             r'is malformed UTF-16'),
             ('truncated-utf16be-bom-lone-high-surrogate',
              codecs.BOM_UTF16_BE + body.encode('utf-16-be') + b'\xd8\x3d',
-             r'is truncated UTF-16'),
+             r'is malformed UTF-16'),
         )
         for label, payload, kind in rows:
             with self.subTest(case=label):
@@ -1400,10 +1441,10 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertRegex(
                     str(alignment.get_epub_markup_refusal(payload, 'x.xhtml')),
-                    r"is truncated UTF-16.*'x\.xhtml'")
+                    r"is malformed UTF-16.*'x\.xhtml'")
                 for errors in ('replace', 'strict'):
                     with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
-                                                r"is truncated UTF-16.*'x\.xhtml'"):
+                                                r"is malformed UTF-16.*'x\.xhtml'"):
                         alignment.decode_epub_markup(
                             payload, resource='x.xhtml', errors=errors)
         # #2654: a lone surrogate before the end is not truncation either. The
