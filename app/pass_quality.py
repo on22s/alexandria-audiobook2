@@ -56,6 +56,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             is_number_char as _is_number_char,
                             is_speech_opener_shaped
                             as _is_straight_opener_shaped,
+                            iter_dash_lines as _iter_dash_lines,
                             split_dash_line as _split_dash_line)
 
 _QUOTE_CHARS = set(_DS_QUOTE_MARKS) | {'”'}
@@ -1855,6 +1856,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # whole book (`dialogue_spans._weak_dash_dialogue_established`) and never
     # from one chunk's shape (#2447 gate 2 blocker 2 / low 1).
     dash_is_dialogue = not any(mark in text for mark in QUOTE_MARKS)
+    # A lone padded « title », followed by a tag on a strong dash line,
+    # can belong inside the speech. Auto cannot certify that turn.
+    dash_title_start = None
+    if (guillemet_open == "«" and "»," in text
+            and text.count("«") == text.count("»") == 1):
+        for line in _iter_dash_lines(text, weak_dash=False):
+            if re.search(rf"\S[{_HORIZONTAL_SPACE}]+«[{_HORIZONTAL_SPACE}]"
+                         rf".*[{_HORIZONTAL_SPACE}]»,[{_HORIZONTAL_SPACE}]+\S", line.group(1)):
+                dash_title_start = line.start()
+                break
+    dash_title = False
     split_dash = wrapped_dash = False
     # One shared German low-high role classifier for closer, English opener,
     # and inch-mark `“` offsets (Rule 15, #2357). Empty when `„` is absent.
@@ -2008,6 +2020,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             depth_trace.append(depth)
         if index < skip_until or index == skip_digit_close:
             continue
+        if index == dash_title_start and not depth:
+            dash_title = True
         if (dash_is_dialogue and not depth
                 and _get_dash_mark(text, index)[1] == "strong"
                 and not text[text.rfind("\n", 0, index) + 1:index].strip(_HORIZONTAL_SPACE)):
@@ -2487,6 +2501,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if stretches:
                 # The marks Auto cannot pair are left to the model (#2815).
                 result["auto_quote_unpaired_ranges"] = stretches
+    if dash_title:
+        # The title alone cannot vouch for the split in forced modes or
+        # recovery either. Protect the opening speech even with analysis.
+        result["unverified_quote_split"] = True
+        result["unverified_dash"] = True
+        result["unverified_dash_prefixes"] = _dash_openings(text)
+        if auto_quote_roles:
+            result["auto_quote_unverified"] = True
     if inner_terms:
         result["unverified_quote_split"] = True
     return result

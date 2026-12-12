@@ -215,6 +215,32 @@ class EuropeanDialogueTests(unittest.TestCase):
         with patch.object(ds, "_dash_tag_verb", return_value=(0, 1)):
             self.assertEqual(ds._DASH_NOT_TAG, ds._get_dash_tag_verdict("dissi.", 0, 6, ","))
 
+    def test_auto_defers_padded_guillemet_before_dash_line_tag(self):
+        from three_pass_generate import quote_regions_decision
+
+        for pad in (" ", "\xa0", "\u202f"):
+            with self.subTest(pad=pad):
+                text = ("— Bonjour, dit Luc.\n— Salut, répondit Anne.\n"
+                        f"— Il a lu «{pad}Germinal{pad}», ajouta Luc.\n— Vraiment ? demanda Anne.")
+                analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
+                self.assertEqual((None, None, "auto_quote_unverified"),
+                                 quote_regions_decision("auto", text, analysis, with_reason=True))
+                plain = pq.analyze_outer_quote_regions(text, auto_quote_roles=False)
+                self.assertEqual((None, None), quote_regions_decision("lexical", text, plain))
+                self.assertEqual("quote_forced", quote_regions_decision("quotes", text, plain)[1])
+                self.assertTrue(plain.get("unverified_quote_split"))
+                wrong = pq.validate_segment_quality(text, plain["regions"], quote_analysis=analysis)
+                self.assertFalse(wrong["passed"])
+                self.assertIn("quote_region_misclassified", [f["code"] for f in wrong["findings"]])
+
+        for text in ("— Il a lu «Le livre», ajouta Luc.", "— Il a lu « Le livre ».",
+                     "— Tu as vu « Le Monde » ce matin ?", "Il a lu « Le livre », ajouta Luc.",
+                     "— Il a lu « Le livre » avant de sortir.", "— Oui.\nElle a lu « Le livre ».",
+                     "— Oui.\nIl a dit “Bonjour.”", "-- Il a lu « Le livre »."):
+            with self.subTest(text=text):
+                analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
+                self.assertEqual("quote_presegmented", quote_regions_decision("auto", text, analysis)[1])
+
     def test_wrapped_speech_is_not_certified_by_a_dash_tag(self):
         from three_pass_generate import quote_regions_decision
 
