@@ -94,6 +94,11 @@ class OpenQuoteTests(unittest.TestCase):
                 self.assertFalse(tp.is_marks_split_unvouched(analysis))
                 self.assertEqual("quote_presegmented", tp.quote_regions_decision("quotes", clean, analysis)[1])
 
+    def test_short_tag_cannot_borrow_words_from_a_previous_paragraph(self):
+        for gap in (" ", "\n\n"):
+            source = "“Go home." + gap + "he said."
+            self.assertEqual(gap == " ", pq._is_reopen_after_attribution(source, len(source), at_boundary=True))
+
     def test_english_tag_at_repair_or_continuation(self):
         for source in ("“Then! he said.\n\n“Every day!” Jem called.", "“An’ ‘courtin’! – Jo said.",
                        "“Go home he said.\n\n“Yes!” Ma said.", "“Hurry, the old man asked quietly.",
@@ -116,8 +121,8 @@ class OpenQuoteTests(unittest.TestCase):
             with self.subTest(tag=tag):
                 self.assert_certified("„Wir treffen uns um 6“" + tag,
                                       rows(("SPOKEN", "Wir treffen uns um 6"), ("NARRATOR", tag.strip())))
-        for source in ("„Wir treffen uns um 6“", "„Das Brett ist 6“ breit.", "„Wir gehen um 6“, ich sagte.",
-                       "„Mam deskę 6” szeroką” powiedział."):
+        for source in ("„Mam 6” powiedział ojciec.", "„Wir treffen uns um 6“", "„Das Brett ist 6“ breit.",
+                       "„Wir gehen um 6“, ich sagte.", "„Mam deskę 6” szeroką” powiedział."):
             with self.subTest(source=source):
                 self.assert_unvouched(source)
 
@@ -129,6 +134,13 @@ class OpenQuoteTests(unittest.TestCase):
         self.assert_certified(f"“{first}\n\n“Then we left,” she said.",
                               rows(("SPOKEN", first), ("SPOKEN", "Then we left,"), ("NARRATOR", "she said.")))
         self.assert_unvouched("“I said ‘Never.’ Go home he said.\n\n“Yes!” Ma said.")
+
+    def test_unclosed_speech_starts_only_constrain_narrator_rows(self):
+        source = "“Go.\n\n“Run."
+        ranges = pq.analyze_outer_quote_regions(source)["auto_quote_unpaired_ranges"]
+        entries = rows(("SPOKEN", "Go."), ("NARRATOR", "Run."))
+        self.assertEqual({1}, pq._get_unverified_entry_numbers(
+            source, entries, ranges, speech_starts={source.index("Go"), source.index("Run")}))
 
     def test_reopened_unclosed_speech_cannot_be_narrated_by_paragraph(self):
         first = "“Hold on, I told him, ‘do not go’ and then he said,"
@@ -230,16 +242,59 @@ class OpenQuoteTests(unittest.TestCase):
             with self.subTest(middle=middle):
                 carried = list(pq.iter_chunk_quote_analyses(["“Go", middle, "Dawn came."]))
                 self.assertTrue(tp.is_marks_split_unvouched(carried[1]))
-        clean = ["“We walked", "home together.”"]
+        for chunks in (["“Go home he said.", "“Wait!”"], ["“Go", "“Wait, he said.\n\n“Yes!”"]):
+            with self.subTest(chunks=chunks):
+                _, second = pq.iter_chunk_quote_analyses(chunks)
+                self.assertTrue(tp.is_marks_split_unvouched(second))
+        clean = ["“We walked on.", "“Then we slept.”"]
         for analysis in pq.iter_chunk_quote_analyses(clean):
             self.assertFalse(tp.is_marks_split_unvouched(analysis))
 
+    def test_unmarked_cut_cannot_vouch_for_the_next_paragraph(self):
+        for left, right in (("He spoke. “Go home.", "Rain fell."), ("“Go home.", "Rain fell. “Yes,” he said."),
+                            ("“We walked", "home together.”")):
+            for policy in (True, False):
+                with self.subTest(right=right, policy=policy):
+                    chunks = [left, right]
+                    first, second = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy)
+                    self.assertFalse(tp.is_marks_split_unvouched(first))
+                    self.assertEqual(1, second["initial_depth"])
+                    self.assertTrue(tp.is_marks_split_unvouched(second))
+                    for mode in ("auto", "lexical", "quotes"):
+                        reason = tp.quote_regions_decision(mode, right, second, auto_quote_roles=policy)[1]
+                        self.assertEqual("quote_forced" if mode == "quotes" else None, reason)
+        for left, right in (("“Go home.”", "Rain fell."), ("“Go home.", "  “Take the lantern,” he said.")):
+            with self.subTest(left=left):
+                _, second = pq.iter_chunk_quote_analyses([left, right])
+                self.assertFalse(tp.is_marks_split_unvouched(second))
+
+    def test_closed_or_repaired_speech_clears_its_own_doubt(self):
+        for left in ("“Go home.\n\nRain fell.\n\n“Yes,” he said. She began: “We",
+                     "“Go home.\n\nRain fell.\n\n“Yes. “Then we"):
+            for mark in ("", "“"):
+                with self.subTest(left=left, mark=mark):
+                    # The old speech is doubtful. Only the new cut can cast
+                    # doubt on the independent speech that follows it.
+                    chunks = [left, mark + "went home.” Then she slept."]
+                    first, second = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=False)
+                    self.assertTrue(tp.is_marks_split_unvouched(first))
+                    self.assertFalse(first.get("unverified_open_end"))
+                    self.assertEqual(1, second["initial_depth"])
+                    self.assertEqual(not mark, tp.is_marks_split_unvouched(second))
+                    self.assertEqual(rows(("SPOKEN", "went home."), ("NARRATOR", "Then she slept.")),
+                                     second["regions"])
+
     def test_skip_cannot_save_narration_inside_a_carried_quote(self):
+        speech = "“Go home. " + " ".join(f"Walk past gate {i}." for i in range(35)) + " Be safe."
+        lights = " ".join(f"Lamp {i} went dark." for i in range(35)) + " Rain fell."
+        for left in (speech, speech + "\n\n" + lights):
+            with self.subTest(cut_after_speech=left == speech):
+                self.check_skip_refusal(left)
+
+    def check_skip_refusal(self, left):
         from unittest.mock import patch
         from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 
-        left = ("“Go home. " + " ".join(f"Walk past gate {i}." for i in range(35))
-                + " Be safe.\n\n" + " ".join(f"Lamp {i} went dark." for i in range(35)) + " Rain fell.")
         right = "Morning came. The streets were empty."
         harness = _Harness({}, config=_config(force_segment_llm=True, custom_chunk=len(left)),
                            source_text=left + "\n\n" + right)
@@ -263,6 +318,13 @@ class OpenQuoteTests(unittest.TestCase):
         from unittest.mock import patch
         from generate_script import LLMGenParams
 
+        chunks = ["“Go home.", "Rain fell."]
+        with patch.object(tp, "segment_chunk", return_value=[]) as attempt:
+            _, second = pq.iter_chunk_quote_analyses(chunks)
+            with self.subTest(cut_after_speech=True):
+                self.assertEqual([], tp.segment_chunk_adaptively(
+                    None, "m", chunks[1], LLMGenParams(segmentation="llm"), quote_analysis=second))
+                attempt.assert_called()
         chunks = ["“Go home.\n\nThe lights went down.", "Rain fell."]
         with patch.object(tp, "segment_chunk", return_value=[]):
             for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(chunks), strict=True):
@@ -291,6 +353,24 @@ class OpenQuoteTests(unittest.TestCase):
                        "„Geh heim, sagte der Vater.\n\n„Ja!“ sagte Ma."):
             with self.subTest(source=source):
                 self.assert_unvouched(source)
+
+    def test_inverted_subjects_before_a_reopen_are_not_speech(self):
+        for tag in ("sagte der alte Mann.", "sagte die Alte.", "сказал старик.", "сказал я.",
+                    "powiedział stary ojciec.", "rzekł ojciec.", "disse o pai."):
+            with self.subTest(tag=tag):
+                self.assert_unvouched(f"“Ah, {tag}\n\n“Yes,” said Tom.")
+
+    def test_english_verb_objects_belong_to_the_continued_speech(self):
+        for first in ("He said so.", "Then the captain called me.", "So I said it.",
+                      "Jim says hello.", "The judge demands it."):
+            with self.subTest(first=first):
+                source = f"“{first}\n\n“Then we left,” he said."
+                analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=False)
+                expected = rows(("SPOKEN", first), ("SPOKEN", "Then we left,"), ("NARRATOR", "he said."))
+                for mode in ("lexical", "quotes"):
+                    self.assertEqual((expected, "quote_presegmented"),
+                                     tp.quote_regions_decision(mode, source, analysis, auto_quote_roles=False))
+        self.assert_unvouched("“Go home, said Tom.\n\n“Yes,” he said.")
 
     def test_embedded_clauses_stay_with_the_speaker(self):
         for first in ("That is what he said.", "‘Go home!’ That’s what he said.",

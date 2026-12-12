@@ -8,12 +8,16 @@ import pass_quality as pq
 class EuropeanDialogueTests(unittest.TestCase):
     def test_inverted_reporting_subjects_in_dash_and_quote_readers(self):
         for tag in ("sagte der Vater.", "sagte die Mutter.", "sagte ich.", "powiedział ojciec.",
-                    "mówiła.", "сказал отец."):
+                    "mówiła.", "сказал отец.", "sagte der alte Mann.", "sagte die Alte.",
+                    "сказал старик.", "сказал я.", "powiedział stary ojciec.", "rzekł ojciec.",
+                    "disse o pai.", "respondeu a mãe.", "said Tom.", "said her mother."):
             with self.subTest(tag=tag):
                 self.assertTrue(ds.is_quote_reporting_tag(tag))
                 self.check_line(f"— Ah, {tag}", [("SPOKEN", "Ah,"), ("NARRATOR", tag)])
         for clause in ("sagte der.", "sagte die Wahrheit.", "sagte ich dasselbe.", "ich sagte.",
-                       "powiedział prawdę.", "сказал правду."):
+                       "powiedział prawdę.", "сказал правду.", "сказал я правду.", "sagte die alte Wahrheit.",
+                       "powiedział całą prawdę.", "disse o segredo.", "o dijo.", "said it.", "called me.",
+                       "said so.", "says hello.", "demands it."):
             with self.subTest(clause=clause):
                 self.assertFalse(ds.is_quote_reporting_tag(clause))
 
@@ -111,7 +115,7 @@ class EuropeanDialogueTests(unittest.TestCase):
                 ("gli disse Marco", "come disse Marco"), ("mi disse Carlo", "io dissi"),
                 ("ele falou", "eu disse"), ("falou Maria", "falou Maria tudo"),
                 ("lhe respondeu João", "disse-lhe eu"), ("respondeu-lhes ela", "falou que sim"),
-                ("она сказала", "я сказал"), ("сказал он", "сказал"), ("сказал Иван", "сказал я"),
+                ("она сказала", "я сказал"), ("сказал он", "сказал"), ("сказал Иван", "сказал я правду"),
                 ("ответил он", "Я сказал"), ("он ответил", "как Иван сказал"),
                 ("он спросил", "он сказал что придёт"), ("sie fragte", "ich fragte"),
                 ("sagte ich", "ich sagte"), ("on powiedział", "powiedziałem"),

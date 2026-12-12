@@ -4789,15 +4789,20 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     depth = 0
     unverified = False
     for index, chunk in enumerate(chunks):
+        next_head = chunks[index + 1] if index + 1 < len(chunks) else ""
         analysis = analyze_outer_quote_regions(
             chunk, initial_depth=depth, allow_open_end=index + 1 < len(chunks),
             unverified_continuation=unverified,
             mixed_siblings=mixed_siblings, auto_quote_roles=auto_quote_roles,
             previous_tail=chunks[index - 1] if index else "",
-            next_head=chunks[index + 1] if index + 1 < len(chunks) else "")
+            next_head=next_head)
         yield analysis
         depth = analysis["final_depth"]
+        # A cut can consume the whole paragraph break. Without a repeated
+        # opener the next paragraph could be narration after a lost closer.
         unverified = analysis.get("unverified_open_end", False)
+        if depth and _DEFER_UNMARKED_QUOTE_PARAGRAPHS and not next_head.lstrip().startswith(QUOTE_MARKS):
+            unverified = True
 
 
 def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False):

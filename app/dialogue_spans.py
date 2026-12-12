@@ -557,9 +557,9 @@ _DASH_SUBJECT_VERBS = (
     # Polish
     "powiedział|powiedziała|powiedzieli|odparł|odparła|odpowiedział|"
     "odpowiedziała|zapytał|zapytała|spytał|spytała|dodał|dodała|"
-    "zawołał|zawołała|szepnął|szepnęła|krzyknął|krzyknęła"
+    "zawołał|zawołała|szepnął|szepnęła|krzyknął|krzyknęła|rzekł|rzekła"
 )
-_DASH_ANCHOR_VERBS = (
+_DASH_ENGLISH_VERBS = (
     # English (past and 3sg present; bare infinitives omitted so spoken
     # imperatives like "don't ask" do not trigger a split)
     "said|says|replied|replies|answered|answers|asked|asks|"
@@ -569,7 +569,9 @@ _DASH_ANCHOR_VERBS = (
     "retorted|retorts|interrupted|interrupts|insisted|insists|"
     "explained|explains|inquired|inquires|demanded|demands|"
     "stammered|stammers|snapped|snaps|growled|growls|hissed|hisses|"
-    "screamed|screams|gasped|gasps|sighed|sighs|called|calls|"
+    "screamed|screams|gasped|gasps|sighed|sighs|called|calls"
+)
+_DASH_ANCHOR_VERBS = _DASH_ENGLISH_VERBS + "|" + (
     # Spanish (preterite, imperfect, present)
     # First-person forms are speech in a dash line (`— ..., digo, ...`), so
     # they are deliberately absent (#2329 finding 2).
@@ -631,6 +633,7 @@ _DASH_ANCHOR_VERBS = (
 _DASH_STRONG_VERBS = _DASH_SUBJECT_VERBS + "|mówił|mówiła|mówili"
 _DASH_REPORTING_VERBS = _DASH_STRONG_VERBS + "|" + _DASH_ANCHOR_VERBS
 _DASH_TAG_FORMS = tuple(_DASH_REPORTING_VERBS.split("|"))
+_DASH_ENGLISH_FORMS = frozenset(_DASH_ENGLISH_VERBS.split("|"))
 _DASH_REQUIRES_SUBJECT = frozenset(_DASH_SUBJECT_VERBS.split("|"))
 # Spanish compound tags: auxiliary `ha`/`había` + participle (`ha dicho Ana`)
 # is one verb phrase, not the auxiliary alone (#2390 review 3 finding 5).
@@ -2704,9 +2707,9 @@ def is_quote_reporting_tag(tail, *, allow_bare=False):
 
 
 _DASH_GERMAN_SPEAKERS = frozenset(
-    "Vater Mutter Sohn Tochter Bruder Schwester Mann Frau Kind Junge Mädchen Lehrer Lehrerin".split())
+    "Vater Mutter Sohn Tochter Bruder Schwester Mann Frau Kind Junge Mädchen Lehrer Lehrerin Alte".split())
 # Common nouns can name the speaker without an article in Polish and Russian.
-_DASH_SPEAKER_NOUNS = frozenset("ojciec matka syn córka brat siostra отец мать сын дочь брат сестра".split())
+_DASH_SPEAKER_NOUNS = frozenset("ojciec matka syn córka brat siostra отец мать сын дочь брат сестра старик".split())
 
 
 def _is_inverted_tag_subject(tail):
@@ -2716,8 +2719,16 @@ def _is_inverted_tag_subject(tail):
     if first in {"der", "die", "das", "ein", "eine"}:
         # Only "der" distinguishes a masculine subject from a direct
         # object. For ambiguous articles require a speaker noun.
+        if len(tail) > 2 and tail[1].islower() and tail[1].endswith(("e", "er", "es")):
+            return tail[2] in _DASH_GERMAN_SPEAKERS
         return (len(tail) > 1 and tail[1][:1].isupper()
                 and (first == "der" or tail[1] in _DASH_GERMAN_SPEAKERS))
+    if first in {"stary", "stara", "młody", "młoda"}:
+        return len(tail) > 1 and tail[1] in _DASH_SPEAKER_NOUNS
+    # Portuguese articles after the verb are distinct from a Spanish
+    # conjunction before it. Require a speaker noun, not "disse o segredo".
+    if first in {"o", "a"}:
+        return len(tail) > 1 and tail[1] in {"pai", "mãe", "filho", "filha", "homem", "mulher"}
     return (first in _DASH_SUBJECT_CLITICS or first in _DASH_SPEAKER_NOUNS
             or _dash_word_looks_like_subject(tail[0]))
 
@@ -2755,14 +2766,20 @@ def _get_dash_tag_verdict(text, pos, limit, introducer):
                                  or (tail and before[0].lower() in _DASH_CLITICS)):
             before = []
         if not before:
-            # "sagte ich" is inverted. Subject-first "ich sagte" remains speech.
-            if tail == ["ich"]:
+            # "sagte ich" and "сказал я" invert the subject. Subject-first
+            # "ich sagte" and "я сказал" remain speech.
+            if tail in (["ich"], ["я"]):
                 return _DASH_TAG
             if not _is_inverted_tag_subject(tail):
                 return _DASH_NOT_TAG
         elif before[-1].lower() not in _DASH_SUBJECT_CLITICS and not _dash_word_looks_like_subject(before[-1]):
             return _DASH_NOT_TAG
     if not before:
+        # A final object or particle ("called me", "said so") is not
+        # an inverted speaker. A longer subject can start with "her".
+        if (form in _DASH_ENGLISH_FORMS and len(tail) == 1
+                and tail[0].lower() in {"me", "him", "her", "it", "us", "them", "so", "hello"}):
+            return _DASH_NOT_TAG
         if (introducer in _DASH_IMPERATIVE_INTRODUCERS
                 and _dash_present_tense_is_subjectless(
                     words, verb_index, subject_index)):
