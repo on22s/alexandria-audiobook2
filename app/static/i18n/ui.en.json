@@ -1787,6 +1787,7 @@
   "error.voice.disk_full": "The disk is full. Free up space and try again.",
   "error.voice.invalid_adapter_id": "A LoRA adapter ID must be a valid adapter name.",
   "error.voice.library_busy": "The voice library is busy. Try again in a moment.",
+  "error.voice.library_unavailable": "The voice library is unavailable. Check the server log and try again.",
   "error.voice.persona_script_unavailable": "The active script is unavailable. Check the server log and try again.",
   "error.voice.timeline_chunks_unverified": "Active chunks could not be verified. Restore the book state or reload Editor.",
   "error.voice.timeline_guarded_anchor": "A change point no longer matches its line. Reload Editor and select it again.",

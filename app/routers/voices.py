@@ -66,7 +66,7 @@ from core import (
     run_process,
 )
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
-from voice_storage import translate_book_storage_errors, translate_voice_storage_errors
+from voice_storage import _lock_voice_library, translate_book_storage_errors, translate_voice_storage_errors
 from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, get_resolved_adapter_id_mapping, validate_adapter_name
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
                  get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
@@ -2121,7 +2121,11 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
 
     def check_book():
         # Snapshot, parse and state lookup are blocking: off the event loop (C31).
-        with translate_book_storage_errors(), ensure_book_state(data_dir):
+        from contextlib import ExitStack
+        with translate_voice_storage_errors(book=True), ExitStack() as locks:
+            # Keep script read errors on the persona 503 path after book admission.
+            with translate_book_storage_errors():
+                locks.enter_context(ensure_book_state(data_dir))
             snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
             token = get_book_snapshot_token(snapshot)
             with open(SCRIPT_PATH, "r", encoding="utf-8") as f:
@@ -3940,7 +3944,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
         if cast_name and not book_id:
             raise HTTPException(status_code=400, detail="Active book identity is required to save suggestions to a cast.")
 
-        with file_lock(VOICE_LIBRARY_PATH):
+        with _lock_voice_library(VOICE_LIBRARY_PATH):
             current_token = None
             if any(value.get("book_token") is not None for value in suggestions.values()):
                 current_token = get_book_snapshot_token(get_book_snapshot(

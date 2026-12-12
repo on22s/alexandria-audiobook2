@@ -25,6 +25,7 @@ from config_settings import load_app_config
 from dataset_publication import apply_dataset_publication
 from dataset_metadata import get_dataset_metadata, require_dataset_wav
 from book_state_transaction import ensure_book_state
+from voice_storage import _lock_voice_library, translate_book_storage_errors
 from archive_utils import validate_zip_members
 from audio_validation import GeneratedAudioError, validate_generated_audio
 from adapter_publication import CHECKPOINT_SWAP_JOURNAL, get_adapter_publication_recovery_command, get_adapter_publication_owner
@@ -1321,15 +1322,20 @@ async def lora_delete_rollback_backup(adapter_id: str):
 @contextlib.contextmanager
 def ensure_lora_reference_snapshot():
     """Hold book/library admissions and config locks through adapter deletion."""
-    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)), file_lock(VOICE_LIBRARY_PATH), \
-            ensure_saved_book_state(os.path.dirname(VOICE_CONFIG_PATH), SCRIPTS_DIR), contextlib.ExitStack() as locks:
+    data_dir = os.path.dirname(VOICE_CONFIG_PATH)
+    with contextlib.ExitStack() as locks:
+        with translate_book_storage_errors():
+            locks.enter_context(ensure_book_state(data_dir))
+            locks.enter_context(_lock_voice_library(VOICE_LIBRARY_PATH))
+            locks.enter_context(ensure_saved_book_state(data_dir, SCRIPTS_DIR))
         paths = [VOICE_LIBRARY_PATH, VOICE_CONFIG_PATH]
         paths.extend(os.path.join(SCRIPTS_DIR, name) for name in sorted(os.listdir(SCRIPTS_DIR))
                      if name.endswith('.voice_config.json'))
         documents = {}
         for path in paths:
             if path != VOICE_LIBRARY_PATH:
-                locks.enter_context(file_lock(path))
+                with translate_book_storage_errors():
+                    locks.enter_context(file_lock(path))
             try:
                 if os.path.islink(path):
                     raise ValueError('Reference file must not be a symlink')

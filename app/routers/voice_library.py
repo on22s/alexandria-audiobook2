@@ -42,7 +42,7 @@ from core import (
 from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
-from voice_storage import translate_voice_storage_errors
+from voice_storage import _lock_voice_library, translate_voice_storage_errors
 from routers.voices import _apply_book_voice_update, _refuse_reserved_delivery_version, _voice_asset_summary
 from delivery_clips import is_delivery_version_id
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
@@ -101,20 +101,10 @@ def _name_similarity(a: str, b: str) -> float:
     return max(ratio, jaccard, contain * 0.9)
 
 
-@contextlib.contextmanager
-def _lock_voice_library():
-    # Only acquisition belongs to the library. A companion lock can time out
-    # while we hold it, and must keep its own store's refusal.
-    with contextlib.ExitStack() as locks:
-        with translate_voice_storage_errors(library=True):
-            locks.enter_context(file_lock(VOICE_LIBRARY_PATH))
-        yield
-
-
 def _mutate_voice_library(mutator, companion_paths=()):
     """Mutate and publish under the library lock and ordered companion locks."""
     try:
-        with _lock_voice_library(), contextlib.ExitStack() as locks:
+        with _lock_voice_library(VOICE_LIBRARY_PATH), contextlib.ExitStack() as locks:
             for path in companion_paths:
                 locks.enter_context(file_lock(path))
             lib = _load_voice_library(for_update=True)
@@ -122,7 +112,7 @@ def _mutate_voice_library(mutator, companion_paths=()):
             atomic_json_write(lib, VOICE_LIBRARY_PATH, allow_nonatomic_fallback=False)
             return result
     except TimeoutError as e:
-        logger.warning(f"Could not acquire lock to update voice library: {e}")
+        logger.warning(f"Could not acquire a companion lock to update the voice library: {e}")
         raise
 
 
@@ -345,7 +335,8 @@ def _is_safe_saved_script_name(name):
 
 def _apply_cast_to_saved_book(name, cast_name, mapping):
     script_path = os.path.join(SCRIPTS_DIR, f"{name}.json")
-    with _lock_voice_library(), ensure_saved_book_state(os.path.dirname(SCRIPT_PATH), SCRIPTS_DIR), file_lock(script_path):
+    with _lock_voice_library(VOICE_LIBRARY_PATH), \
+            ensure_saved_book_state(os.path.dirname(SCRIPT_PATH), SCRIPTS_DIR), file_lock(script_path):
         lib = _get_cast_library(cast_name)
         if not os.path.isfile(script_path):
             raise HTTPException(status_code=404, detail="Saved script not found")
@@ -357,7 +348,7 @@ def _apply_cast_to_saved_book(name, cast_name, mapping):
 
 
 def _apply_cast_to_current_book(cast_name, mapping, book_token):
-    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)), _lock_voice_library():
+    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)), _lock_voice_library(VOICE_LIBRARY_PATH):
         snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH), include_voices=False)
         if get_book_snapshot_token(snapshot) != book_token:
             raise HTTPException(status_code=409, detail="Active book changed; reopen Apply cast before saving")
@@ -665,7 +656,7 @@ def _remember_labels_with_warning(cast_name, mapping, applied):
         logger.warning("Applied cast '%s' but could not record the labels: %s", cast_name, error.detail)
         if error.message_key == "error.voice.library_busy":
             return [get_cast_label_persistence_warning(cast_name)]
-        if error.message_key == "error.voice.disk_full":
+        if error.message_key in ("error.voice.disk_full", "error.voice.library_unavailable"):
             return [f"Voices from cast '{cast_name}' were applied, but learned character labels "
                     f"could not be saved. {error.detail}"]
         raise
@@ -698,7 +689,7 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
 
     def _apply_all():
         # Preserve the existing request-level error for an initially absent cast.
-        with translate_voice_storage_errors(library=True), file_lock(VOICE_LIBRARY_PATH):
+        with _lock_voice_library(VOICE_LIBRARY_PATH):
             _get_cast_library(cast_name)
         results = []
         storage_error = None

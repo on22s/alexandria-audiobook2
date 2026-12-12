@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 
 import book_state_transaction as books
 import core
-from routers import pronunciation_panel as panel, voice_design, voice_library, voices
+import utils
+import voice_storage
+from routers import lora, pronunciation_panel as panel, script, voice_design, voice_library, voices
 from tests import test_voice_library_transactions as transactions
 from tests.test_delivery_clip_design import DESCRIPTION, SAMPLE, design_book
 from utils import file_lock
@@ -28,7 +30,7 @@ def library_client():
         api.add_exception_handler(core.AppError, core.handle_app_error)
         with patch.object(panel, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
                 patch.object(books, 'file_lock', short_lock), patch.object(panel, 'file_lock', short_lock), \
-                patch.object(voice_library, 'file_lock', short_lock), \
+                patch.object(utils, 'file_lock', short_lock), patch.object(voice_library, 'file_lock', short_lock), \
                 TestClient(api, raise_server_exceptions=False) as client:
             yield root, client
 
@@ -36,10 +38,64 @@ def library_client():
 BOOK_BUSY = {'detail': books.BOOK_STATE_BUSY_DETAIL, 'message_key': books.BOOK_STATE_BUSY_KEY}
 LIBRARY_BUSY = {'detail': 'The voice library is busy. Try again in a moment.',
                 'message_key': 'error.voice.library_busy'}
+LIBRARY_UNAVAILABLE = {'detail': 'The voice library is unavailable. Check the server log and try again.',
+                       'message_key': 'error.voice.library_unavailable'}
 MAPPING = {'cast': 'series', 'mapping': {'Hero': 'hero'}}
 
 
 class BusyStoreTests(unittest.TestCase):
+    def assert_book_fault(self, response, status, detail):
+        self.assertEqual(status, response.status_code, response.text)
+        self.assertIn('application/json', response.headers['content-type'])
+        self.assertEqual({'detail': detail, 'message_key': 'safety.generation.book_recovery_detail',
+                          'message_values': {'detail': detail}}, response.json())
+
+    def test_book_admission_faults_on_date_order_and_both_persona_stages(self):
+        url = '/api/pronunciation/date_order'
+        persona = {'speaker': 'ALICE', 'persona_json': json.dumps({'description': DESCRIPTION, 'ref_text': SAMPLE})}
+        faults = [(books.BookJournalMigrationRequired, books.BOOK_JOURNAL_MIGRATION_DETAIL),
+                  (books.BookJournalPublicationUncertain, books.BOOK_JOURNAL_UNCERTAIN_DETAIL),
+                  (books.BookExchangeDiverged, books.BOOK_EXCHANGE_DIVERGED_DETAIL),
+                  (RecursionError, books.BOOK_STORAGE_FAILURE_DETAIL),
+                  (PermissionError, books.BOOK_STORAGE_FAILURE_DETAIL)]
+        with library_client() as (root, client), design_book() as book:
+            state = root / 'state.json'
+            before = state.read_bytes(), book.config.read_bytes()
+            body = {'choice': 'dmy', 'expected_book_token': client.get(url).json()['book_token']}
+            for kind, detail in faults:
+                def fault():
+                    if kind is PermissionError:
+                        return kind(errno.EACCES, 'denied', str(root / books.JOURNAL))
+                    return kind('private journal path')
+
+                for method in ('GET', 'POST'):
+                    with self.subTest(kind=kind, method=method), patch.object(panel, 'ensure_book_state', side_effect=fault()):
+                        response = client.get(url) if method == 'GET' else client.post(url, json=body)
+                        self.assert_book_fault(response, 409, detail)
+                for stage in ('check', 'save'):
+                    admissions = [fault()] if stage == 'check' else [books.ensure_book_state(book.root), fault()]
+                    with self.subTest(kind=kind, stage=stage), patch.object(voices, 'ensure_book_state', side_effect=admissions):
+                        response = book.client.post('/api/persona/recover', json=persona)
+                        self.assert_book_fault(response, 409, detail)
+                self.assertEqual(before, (state.read_bytes(), book.config.read_bytes()))
+
+    def test_script_recovery_uses_the_same_book_faults_and_preserves_validation(self):
+        with library_client() as (_, client):
+            client.app.include_router(script.router)
+            for error, expected in [(TimeoutError('private'), BOOK_BUSY),
+                                    (RecursionError('private'), None)]:
+                with self.subTest(error=error), patch.object(script, 'ensure_script_recovery_response', side_effect=error):
+                    response = client.get('/api/generate_script/recovery')
+                    if expected:
+                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual(expected, response.json())
+                    else:
+                        self.assert_book_fault(response, 409, books.BOOK_STORAGE_FAILURE_DETAIL)
+        refusal = ValueError('invalid choice')
+        with self.assertRaises(ValueError) as caught, voice_storage.translate_book_storage_errors():
+            raise refusal
+        self.assertIs(refusal, caught.exception)
+
     def test_journal_damage_is_neither_contention_nor_script_unavailability(self):
         with library_client() as (root, client):
             url = '/api/pronunciation/date_order'
@@ -48,9 +104,7 @@ class BusyStoreTests(unittest.TestCase):
             journal.write_text('{broken')
             for response in (client.get(url), client.post(url, json={'choice': 'dmy', 'expected_book_token': token})):
                 with self.subTest(method=response.request.method):
-                    self.assertEqual(500, response.status_code, response.text)
-                    self.assertIn('application/json', response.headers['content-type'])
-                    self.assertEqual(books.BookTransactionError.DETAIL, response.json()['detail'])
+                    self.assert_book_fault(response, 500, books.BookTransactionError.DETAIL)
             self.assertEqual('{broken', journal.read_text())
         for stage in ('check', 'save'):
             with self.subTest(stage=stage), design_book() as book:
@@ -69,9 +123,7 @@ class BusyStoreTests(unittest.TestCase):
                     journal.write_text('{broken')
                 with patch.object(voices, 'ensure_book_state', admit):
                     response = book.client.post('/api/persona/recover', json=body)
-                self.assertEqual(500, response.status_code, response.text)
-                self.assertIn('application/json', response.headers['content-type'])
-                self.assertEqual(books.BookTransactionError.DETAIL, response.json()['detail'])
+                self.assert_book_fault(response, 500, books.BookTransactionError.DETAIL)
                 self.assertEqual(before, book.config.read_bytes())
                 journal.unlink()
                 self.assertEqual(200, book.client.post('/api/persona/recover', json=body).status_code)
@@ -116,6 +168,117 @@ class BusyStoreTests(unittest.TestCase):
                     self.assertEqual('active', members['hero']['config']['voice'])
                 else:
                     self.assertEqual('old', json.loads(config.read_bytes())['Hero']['voice'])
+
+    def test_library_lock_open_failures_are_keyed_before_any_update(self):
+        with library_client() as (root, client):
+            token = client.post('/api/voice_library/match', json={'name': 'series'}).json()['book_token']
+            paths = [root / 'library.json', root / 'voices.json', root / 'scripts/one.voice_config.json']
+            before = [path.read_bytes() for path in paths]
+            requests = [('POST', 'casts', {'name': 'new'}),
+                        ('POST', 'catalog_member', {'cast': 'series', 'name': 'New', 'voice_id': 'v'}),
+                        ('POST', 'favorites/demo', None),
+                        ('DELETE', 'casts/series', None),
+                        ('DELETE', 'casts/series/members/hero', None),
+                        ('POST', 'save', {'cast': 'series', 'characters': ['Hero']}),
+                        ('POST', 'apply', {**MAPPING, 'book_token': token}),
+                        ('POST', 'apply_bulk', {**MAPPING, 'script_names': ['one']})]
+
+            def denied(path, *args, **kwargs):
+                if path == str(root / 'library.json.lock'):
+                    raise PermissionError(errno.EACCES, 'denied', path)
+                return open(path, *args, **kwargs)
+
+            with patch.object(utils, 'open', denied, create=True), \
+                    patch.object(voice_library, 'get_catalog_voice', return_value={'book_id': 'active-book'}):
+                for method, route, body in requests:
+                    with self.subTest(route=route):
+                        response = client.request(method, '/api/voice_library/' + route, json=body)
+                        self.assertEqual(503, response.status_code, response.text)
+                        self.assertEqual(LIBRARY_UNAVAILABLE, response.json())
+                        self.assertEqual(before, [path.read_bytes() for path in paths])
+            with patch.object(voice_library, 'atomic_json_write', side_effect=OSError(errno.ENOSPC, 'private')):
+                response = client.post('/api/voice_library/casts', json={'name': 'new'})
+                self.assertEqual(507, response.status_code, response.text)
+                self.assertEqual('error.voice.disk_full', response.json()['message_key'])
+            self.assertEqual(200, client.post('/api/voice_library/casts', json={'name': 'new'}).status_code)
+
+    def test_denied_label_lock_warns_after_the_assignment_commits(self):
+        with library_client() as (root, client):
+            token = client.post('/api/voice_library/match', json={'name': 'series'}).json()['book_token']
+            remember = voice_library._remember_applied_labels
+            library = root / 'library.json'
+            before = library.read_bytes()
+
+            def lose_access(*args):
+                error = PermissionError(errno.EACCES, 'denied', str(library) + '.lock')
+                with patch.object(utils, 'open', side_effect=error, create=True):
+                    return remember(*args)
+
+            with patch.object(voice_library, '_remember_applied_labels', lose_access):
+                response = client.post('/api/voice_library/apply', json={**MAPPING, 'book_token': token})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertIn(LIBRARY_UNAVAILABLE['detail'], response.json()['warnings'][0])
+            self.assertNotIn(str(root), response.text)
+            self.assertEqual(before, library.read_bytes())
+            self.assertEqual('old', json.loads((root / 'voices.json').read_bytes())['Hero']['voice'])
+
+    def test_library_contention_is_logged_on_save_and_bulk_preflight(self):
+        with library_client() as (root, client), file_lock(root / 'library.json'):
+            for action, body in [('save', {'cast': 'series', 'characters': ['Hero']}),
+                                 ('apply_bulk', {**MAPPING, 'script_names': ['one']})]:
+                with self.subTest(action=action), self.assertLogs(voice_library.logger, 'WARNING') as logs:
+                    response = client.post('/api/voice_library/' + action, json=body)
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertEqual(LIBRARY_BUSY, response.json())
+                    self.assertIn('voice library', ' '.join(logs.output))
+
+    def test_suggestion_routes_distinguish_book_and_library_waits(self):
+        candidate = {'adapter_id': 'v1', 'name': 'V1', 'type': 'lora', 'gender': 'unknown', 'description': ''}
+        suggestion = {'adapter_id': 'v1', 'book_id': 'active-book'}
+        for action, body in [('apply', {'character': 'Hero', 'suggestion': suggestion}),
+                             ('apply_bulk', {'suggestions': {'Hero': suggestion}})]:
+            with self.subTest(action=action), library_client() as (root, client):
+                client.app.include_router(voices.router)
+                library, config = root / 'library.json', root / 'voices.json'
+                before = library.read_bytes(), config.read_bytes()
+                url = '/api/suggest_voices/' + action
+                with patch.multiple(voices, VOICE_LIBRARY_PATH=str(library), VOICE_CONFIG_PATH=str(config),
+                                    SCRIPT_PATH=core.SCRIPT_PATH, file_lock=short_lock), \
+                        patch.object(voices, '_script_line_counts', return_value={'Hero': 1}), \
+                        patch.object(voices, '_build_lora_candidates', return_value=[candidate]), \
+                        patch.object(voices, 'get_active_book_id', return_value='active-book'):
+                    for target, expected in [(root / books.JOURNAL, BOOK_BUSY), (library, LIBRARY_BUSY)]:
+                        with self.subTest(target=target.name), file_lock(target):
+                            response = client.post(url, json={**body, 'cast': 'series'})
+                            self.assertEqual(409, response.status_code, response.text)
+                            self.assertEqual(expected, response.json())
+                            self.assertEqual(before, (library.read_bytes(), config.read_bytes()))
+                    response = client.post(url, json={**body, 'cast': 'series'})
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual('v1', json.loads(config.read_bytes())['Hero']['adapter_id'])
+
+    def test_lora_delete_waits_on_each_reference_store_before_deleting(self):
+        with library_client() as (root, client):
+            client.app.include_router(lora.router)
+            models = root / 'models'
+            models.mkdir()
+            manifest = models / 'manifest.json'
+            manifest.write_text('[{"id":"demo"}]')
+            url = '/api/lora/models/demo'
+            with patch.multiple(lora, VOICE_CONFIG_PATH=core.VOICE_CONFIG_PATH, VOICE_LIBRARY_PATH=core.VOICE_LIBRARY_PATH,
+                                SCRIPTS_DIR=core.SCRIPTS_DIR, LORA_MODELS_DIR=str(models), LORA_MODELS_MANIFEST=str(manifest),
+                                file_lock=short_lock), patch.object(lora, '_load_builtin_lora_manifest', return_value=[]):
+                for target in (root / books.JOURNAL, root / 'library.json', root / 'scripts' / books.JOURNAL,
+                               root / 'voices.json', root / 'scripts/one.voice_config.json'):
+                    with self.subTest(target=target), file_lock(target):
+                        response = client.delete(url)
+                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual(LIBRARY_BUSY if target.name == 'library.json' else BOOK_BUSY, response.json())
+                        self.assertEqual([{'id': 'demo'}], json.loads(manifest.read_bytes()))
+                        self.assertNotIn('lora_training', core._task_claims)
+                response = client.delete(url)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual([], json.loads(manifest.read_bytes()))
 
     def test_bulk_library_lock_after_preflight(self):
         url = '/api/voice_library/apply_bulk'
@@ -173,9 +336,11 @@ class BusyStoreTests(unittest.TestCase):
             url = '/api/persona/recover'
             body = {'speaker': 'ALICE', 'persona_json': json.dumps({'description': DESCRIPTION, 'ref_text': SAMPLE})}
             before = book.config.read_bytes()
-            for error in (OSError(errno.EACCES, 'private', str(book.root / 'secret.json')),
-                          json.JSONDecodeError('private', '', 0), ValueError('private')):
-                with self.subTest(error=type(error)), patch.object(voices, 'get_book_snapshot', side_effect=error):
+            for target, error in [('open', PermissionError(errno.EACCES, 'private', voices.SCRIPT_PATH)),
+                                  ('get_book_snapshot', OSError(errno.EACCES, 'private', str(book.root / 'secret.json'))),
+                                  ('get_book_snapshot', json.JSONDecodeError('private', '', 0)),
+                                  ('get_book_snapshot', ValueError('private'))]:
+                with self.subTest(target=target, error=type(error)), patch.object(voices, target, side_effect=error, create=True):
                     with self.assertLogs(voices.logger, 'ERROR') as logs:
                         response = book.client.post(url, json=body)
                         self.assertEqual(503, response.status_code, response.text)
