@@ -339,11 +339,11 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
         if os.path.exists(held):
             with open(held, encoding="utf-8") as f:
                 n_held = sum(1 for line in f if line.strip())
-        print(f"[DATA] Found {len(entries)} entries in train/metadata.jsonl "
-              f"({n_held} held out in val/ and NOT trained on)", flush=True)
+        print(f"[DATA] Found {len(entries)} training entries "
+              f"({n_held} held out for validation and NOT trained on)", flush=True)
     else:
         print(f"[DATA] Found {len(entries)} entries in metadata.jsonl "
-              f"(no train/ split in this dataset; nothing is held out)",
+              f"(no training split in this dataset, nothing is held out)",
               flush=True)
 
     # ── Extract speaker embedding from ref_audio (consistent across all samples) ──

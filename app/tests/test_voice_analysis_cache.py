@@ -19,6 +19,7 @@ import zipfile
 
 import numpy as np
 from scipy.spatial.distance import pdist, squareform, cdist
+from review_startup import get_safe_file_name
 from voice_analysis_cache import get_voice_analysis_stage_identity
 from tests.test_support import get_fixture_process_context
 
@@ -43,7 +44,7 @@ def load_analysis_functions():
         _alexandria_state_sha256="1" * 64,
         _alexandria_model_files={"fixture": Path(__file__)},
         _alexandria_dependency_versions={"fixture": "1"})
-    namespace = {"__file__": str(SOURCE), "fixture_model": model,
+    namespace = {"__file__": str(SOURCE), "get_safe_file_name": get_safe_file_name, "fixture_model": model,
                  "get_voice_analysis_stage_identity": get_voice_analysis_stage_identity,"Path": Path, "argparse": argparse, "datetime": datetime, "random": random, "sys": sys,
                  "DEFAULT_ZIPS2": Path("unused"), "PROJECT_ROOT": SOURCE.parents[2],
                  "normalize_device": lambda value: value, "resolve_device": lambda _value: "cpu",
@@ -56,6 +57,7 @@ def load_analysis_functions():
                  "load_wav_from_zip": Mock(return_value=(np.ones(16), 16000)),
                  "extract_embedding": Mock(return_value=np.array([1.0, 2.0])),
                  "extract_prosody": Mock(return_value={"duration": 0.001})}
+    namespace["install_path_free_excepthook"] = Mock()
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), namespace)
     return namespace
 

@@ -15,6 +15,14 @@ voice_profiler = pipeline.voice_profiler
 
 
 class ProfilerArchiveBudgetTests(unittest.TestCase):
+    def test_missing_reference_archive_logs_the_error_without_its_directory(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as logs:
+            path = str(Path(tmp, 'PrivateShelf', 'missing.zip'))
+            self.assertIsNone(voice_profiler.get_ref_wav(path))
+            self.assertEqual('', voice_profiler.get_ref_text(path))
+        self.assertEqual(2, logs.getvalue().count('FileNotFoundError'))
+        self.assertNotIn('PrivateShelf', logs.getvalue())
+
     def test_oversize_reference_is_rejected_before_decompression(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'dataset.zip'
