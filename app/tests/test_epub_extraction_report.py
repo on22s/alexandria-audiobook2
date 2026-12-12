@@ -335,7 +335,9 @@ class EpubReportUploadTests(unittest.IsolatedAsyncioTestCase):
                                              files={'file': ('sample.epub', raw)})
                 self.assertEqual(200, response.status_code, response.text)
                 data = response.json()
-                self.assertIn('Read-along export', data['readaloud_warning'])
+                self.assertIn('Read-along export', data.get('readaloud_warning', ''))
+                self.assertEqual('script.upload.unsafe-member', data.get('readaloud_warning_key'))
+                self.assertEqual({'member': 'OPS/./asset.css'}, data.get('readaloud_warning_values'))
                 self.assertEqual(flag == 'true', 'extraction_report' in data)
                 if flag == 'true':
                     self.assertEqual(data['readaloud_warning'], data['extraction_report']['readaloud_warning'])

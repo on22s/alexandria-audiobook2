@@ -2772,9 +2772,6 @@ def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None =
             raise ValueError("EPUB archive expands beyond 256 MB")
         expanded = 0
         for member in members:
-            name = getattr(member, 'filename', None)
-            if name is not None and not is_safe_epub_member_name(name, strict=False):
-                raise ValueError(f"Unsafe EPUB archive member: {name}")
             if member.is_dir():
                 continue
             ratio = member.file_size / max(1, member.compress_size)
@@ -2852,7 +2849,8 @@ if EPUB_AVAILABLE:
 
         def read_file(self, name):
             # Use the actual ZIP path, including for EbookLib's manifest reads.
-            path = posixpath.normpath(name)
+            path = (_get_epub_package_path(self.zf, name) if name == getattr(self, 'opf_file', None)
+                    else posixpath.normpath(name))
             if not is_safe_epub_member_name(path):
                 raise ValueError(f"Unsafe EPUB archive member: {name}")
             if hasattr(self, 'resolver'):
@@ -2877,6 +2875,14 @@ if EPUB_AVAILABLE:
             self.resolver = epub_package.EpubResourceResolver(
                 self.zf.namelist(), epub_package.get_declared_manifest_paths(self.manifest),
                 package_path=self.opf_file)
+            # EbookLib opens every manifest item, even an advisory nav.
+            replacement = epub_package.get_epub_nav_replacement(
+                self.zf, self.container.getroot(), self.namespace, self.manifest, self.resolver)
+            if replacement:
+                nav_id, _ = replacement
+                root = epub_package.get_package_without_nav(self.container.getroot(), self.namespace, nav_id)
+                self.container = root.getroottree()
+                del self.manifest[nav_id]
             super()._load_manifest()
 
         def _parse_ncx(self, data):
@@ -3025,6 +3031,15 @@ def validate_epub_manifest_ids(item_ids) -> None:
         seen.add(item_id)
 
 
+def _get_epub_package_path(archive, name):
+    # EbookLib accepts ./book.opf for a canonical book.opf. Never open an
+    # unsafe member under its literal name or substitute a competing file.
+    path = posixpath.normpath(name)
+    if not is_safe_epub_member_name(path) or (path != name and name in archive.namelist()):
+        raise ValueError(f"Unsafe EPUB package member: {name}")
+    return path
+
+
 def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     """Check ids in the same recovered OPF that EbookLib will load."""
     try:
@@ -3037,7 +3052,7 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
             opf_path = rootfiles[-1].get('full-path') if rootfiles else None
             if opf_path is None:
                 return
-            raw = archive.read(posixpath.normpath(opf_path))
+            raw = archive.read(_get_epub_package_path(archive, opf_path))
     except (XMLSyntaxError, KeyError, LookupError, OSError, RuntimeError,
             ValueError, zipfile.BadZipFile):
         # The book reader owns errors that prevent package discovery.

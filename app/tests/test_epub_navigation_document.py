@@ -830,7 +830,7 @@ class NavigationOnlyImportTests(unittest.IsolatedAsyncioTestCase):
         async with upload_client() as client:
             response = await self.post(client, navigation_epub(nav_properties='scripted&#12;nav'))
         self.assertEqual(400, response.status_code)
-        self.assertEqual('error.upload.epub_corrupt', response.json()['message_key'])
+        self.assertEqual('error.upload.epub_corrupt', response.json().get('message_key'))
 
     async def test_a_navigation_only_book_names_the_skipped_navigation_document(self):
         for options in ({'chapter_in_spine': False},

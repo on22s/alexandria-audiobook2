@@ -139,7 +139,7 @@ from alexandria_alignment import (
     is_well_formed_xml,
     validate_epub_archive,
 )
-from epub_package import (EpubAmbiguousResourceError,
+from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_nav_replacement,
                           EpubMissingSpineResourceError, EpubResourceResolver,
                           EpubXmlEncodingError, get_declared_manifest_paths,
                           get_epub_manifest, get_epub_package, get_epub_toc_entries,
@@ -1379,15 +1379,6 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         validate_epub_archive(epub_path, archive_bytes=archive_bytes)
     source = io.BytesIO(archive_bytes) if archive_bytes is not None else epub_path
     with zipfile.ZipFile(source, 'r') as zf:
-        # Audio-only imports need no copy of unused members. Keep export's
-        # first refusal visible even when the detail rows fill their budget.
-        warning = None
-        try:
-            preflight_retained_members(zf.infolist())
-        except ValueError as error:
-            warning = f'Read-along export is unavailable. {str(error)[:512]}'
-        if warning and include_navigation_only and report is None and archive_bytes is not None:
-            report = EpubExtractionReport(archive_bytes)
         # Share the package parser with bounded publication metadata review.
         if report is not None:
             opf_path, opf, package_details = get_epub_package(
@@ -1432,9 +1423,36 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             for item_id in spine_ids)
 
         # 3. Read EPUB3 navigation, falling back to EPUB2 NCX.
+        from epub_readaloud import (validate_readaloud_link, validate_readaloud_spine,
+                                    validate_retained_nav_count)
+        replacement = get_epub_nav_replacement(zf, opf, opf_ns, manifest, resolver)
+        toc_manifest = manifest
+        if replacement:
+            toc_manifest = {key: item for key, item in manifest.items() if key != replacement[0]}
+        archive_paths = set(zf.namelist())
+        # Keep the first publication problem outside the report's row budget.
+        blocker = None
+        try:
+            preflight_retained_members(zf.infolist(), omitted_nav=replacement[1] if replacement else None)
+            validate_retained_nav_count([item for item in manifest_items
+                                         if is_navigation_document(item.get('properties'))])
+            validate_readaloud_spine(spine_ids)
+        except ValueError as error:
+            blocker = error
+
+        def check_link(path, href):
+            nonlocal blocker
+            if blocker is None:
+                try:
+                    validate_readaloud_link(path, href, archive_paths, resolver=resolver)
+                except ValueError as error:
+                    blocker = error
+
         toc_entries, navigation = get_epub_toc_entries(
-            zf, opf, opf_ns, manifest, resolver=resolver, report=report,
-            spine_index_by_key=spine_index_by_key)
+            zf, opf, opf_ns, toc_manifest, resolver=resolver, report=report,
+            spine_index_by_key=spine_index_by_key, on_link=check_link)
+        if replacement:
+            navigation.insert(0, (replacement[1], 'unsafe_navigation_replaced_by_ncx'))
         if report is not None:
             for resource, reason in navigation:
                 report.apply_row('navigation_source', resource=resource, reason=reason)
@@ -1446,7 +1464,6 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         chapters = []
         processed_paths = set()
         skipped_paths = {}
-        archive_paths = set(zf.namelist())
         # Text documents declared in the spine, and how many of those are
         # navigation documents. An empty import whose only text document was
         # the navigation document can say so instead of refusing generically.
@@ -1658,8 +1675,25 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
     text = normalize_extracted_text('\n\n'.join(chapters))
     navigation_only = bool(navigation_documents) and not text_documents
     extracted = report.get_report(text) if report is not None else None
-    if warning and extracted is not None:
-        extracted['readaloud_warning'] = warning
+    if (blocker or replacement) and (report is not None or include_navigation_only):
+        if extracted is None:
+            extracted = {}
+        if blocker:
+            detail = str(blocker)[:512]
+            warning = f'Read-along export is unavailable. {detail}'
+            if isinstance(blocker, UnsafeEpubMember):
+                key = 'script.upload.unsafe-member'
+                values = {'member': blocker.member[:480]}
+            else:
+                key = 'script.upload.readaloud-warning'
+                values = {'detail': detail}
+        else:
+            member = replacement[1][:480]
+            warning = f'Skipped unsafe EPUB navigation file {member}. Using the NCX table of contents.'
+            key = 'script.upload.replaced-nav'
+            values = {'member': member}
+        extracted.update(readaloud_warning=warning, readaloud_warning_key=key,
+                         readaloud_warning_values=values)
     if include_navigation_only:
         return text, extracted, navigation_only
     if extracted is not None:
@@ -2783,8 +2817,9 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 "book_identity_token": selection_token,
                 "publication_status": publication['metadata_status'] if publication is not None else 'not_captured',
                 "publication_warnings": publication['warnings'] if publication is not None else [],
-                **({'readaloud_warning': extraction_report['readaloud_warning']}
-                   if extraction_report and extraction_report.get('readaloud_warning') else {}),
+                **{key: extraction_report[key] for key in (
+                    'readaloud_warning', 'readaloud_warning_key', 'readaloud_warning_values')
+                    if extraction_report and key in extraction_report},
                 **({'extraction_report': extraction_report} if include_extraction_report else {})}
     except BaseException as error:
         request_error = error

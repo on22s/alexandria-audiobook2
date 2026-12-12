@@ -1,4 +1,5 @@
 """Shared container/OPF/XML parsing for extraction, read-aloud and review."""
+import copy
 import os
 import posixpath
 import sys
@@ -289,15 +290,21 @@ def get_decoded_epub_fragment(raw):
         return None
 
 
+class UnsafeEpubMember(ValueError):
+    def __init__(self, name):
+        super().__init__(f"Unsafe EPUB archive member: {name}")
+        self.member = name
+
+
 def validate_retained_member_name(name):
     """Require a confined, canonical ZIP file or directory name."""
     if not isinstance(name, str) or not name:
         raise ValueError("Invalid EPUB archive member.")
     if not is_safe_epub_member_name(name, allow_directory=True):
-        raise ValueError("Unsafe EPUB archive member: %s" % name)
+        raise UnsafeEpubMember(name)
 
 
-def preflight_retained_members(infos):
+def preflight_retained_members(infos, *, omitted_nav=None):
     """Validate every retained member before any decompression/copy.
 
     Archive-wide declared budgets reuse the established
@@ -314,7 +321,8 @@ def preflight_retained_members(infos):
         if info.filename in seen:
             raise ValueError("Retained EPUB has duplicate members.")
         seen.add(info.filename)
-        validate_retained_member_name(info.filename)
+        if info.filename != omitted_nav:
+            validate_retained_member_name(info.filename)
         if info.flag_bits & 0x1:
             raise ValueError("Retained EPUB member is encrypted.")
         unix_mode = (info.external_attr >> 16) & 0o170000
@@ -730,6 +738,53 @@ def get_epub_manifest(opf_path, items):
     return manifest, ids
 
 
+def get_epub_nav_replacement(archive, package, namespace, manifest, resolver, *, read_member=None):
+    """Skip an unsafe XHTML nav only if the selected NCX can name a real chapter."""
+    navs = [(key, item) for key, item in manifest.items() if is_navigation_document(item['properties'])]
+    if len(navs) != 1:
+        return None
+    nav_id, item = navs[0]
+    if not is_html_document(item['media_type']):
+        return None
+    try:
+        nav_member, _ = resolver.resolve(item['path'], context='navigation document')
+    except EpubAmbiguousResourceError:
+        return None
+    if nav_member is None:
+        return None
+    try:
+        validate_retained_member_name(nav_member)
+    except UnsafeEpubMember:
+        entries, _ = _get_epub2_toc_entries(
+            archive, package, namespace, manifest, resolver=resolver, read_member=read_member)
+        chapters = set()
+        for ref in get_spine_itemrefs(package, namespace):
+            chapter = manifest.get(ref.get('idref'))
+            if (chapter and is_html_document(chapter['media_type'])
+                    and not is_navigation_document(chapter['properties'])):
+                path, _ = resolver.resolve(chapter['path'])
+                if path and is_safe_epub_member_name(path):
+                    chapters.add(path)
+        if not any(path in chapters for path, _, _ in entries):
+            raise
+        return nav_id, nav_member
+    return None
+
+
+def get_package_without_nav(package, namespace, nav_id):
+    """Keep the spine and manifest consistent when the NCX replaces an unsafe nav."""
+    root = copy.deepcopy(package)
+    manifest = root.find(namespace + 'manifest')
+    for item in manifest.findall(namespace + 'item'):
+        if item.get('id') == nav_id:
+            manifest.remove(item)
+    spine = root.find(namespace + 'spine')
+    for ref in get_spine_itemrefs(root, namespace):
+        if ref.get('idref') == nav_id:
+            spine.remove(ref)
+    return root
+
+
 def _resolve_navigation_target_and_record_ambiguity(
         resolver, path, *, spine_index_by_key=None,
         report=None, resource=None, href=None, label=None, strict=False):
@@ -761,7 +816,7 @@ def _resolve_navigation_target_and_record_ambiguity(
 
 
 def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
-                           spine_index_by_key=None, read_member=None, validate_link=None, on_toc=None):
+                           spine_index_by_key=None, read_member=None, validate_link=None, on_toc=None, on_link=None):
     """Return None for no selected TOC, or its usable title locations (possibly empty)."""
     if resolver is None:
         resolver = EpubResourceResolver(
@@ -817,6 +872,8 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                     continue
                 label = ' '.join(''.join(link.itertext()).split())
                 href = link.get('href')
+                if on_link and href:
+                    on_link(nav_member, href)
                 if validate_link and label and href:
                     validate_link(nav_member, href)
                 path, fragment = _resolve_epub_href(
@@ -855,7 +912,7 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
 
 
 def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=None,
-                           spine_index_by_key=None, read_member=None):
+                           spine_index_by_key=None, read_member=None, on_link=None):
     if resolver is None:
         resolver = EpubResourceResolver(
             zf.namelist(),
@@ -897,6 +954,8 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
                 label = ' '.join(''.join(child.itertext()).split())
             elif local_name == 'content' and href is None:
                 href = child.get('src')
+        if on_link and href and label:
+            on_link(ncx_member, href)
         path, fragment = _resolve_epub_href(ncx_member, href or '')
         if label and path:
             resolved_target, target_recovered, ambiguous = (
@@ -931,10 +990,10 @@ def get_ncx_id(manifest, spine=None):
 
 def get_epub_toc_entries(archive, package, namespace, manifest, *, resolver,
                          report=None, spine_index_by_key=None, read_member=None,
-                         validate_link=None, on_toc=None):
+                         validate_link=None, on_toc=None, on_link=None):
     """Select one EPUB 3 TOC across documents, then fall back to the spine NCX."""
     options = dict(resolver=resolver, report=report, spine_index_by_key=spine_index_by_key,
-                   read_member=read_member)
+                   read_member=read_member, on_link=on_link)
     entries, decisions = _get_epub3_toc_entries(
         archive, manifest, validate_link=validate_link, on_toc=on_toc, **options)
     if entries is None:

@@ -4,10 +4,13 @@ import io
 import unittest
 import warnings
 import zipfile
+import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import alexandria_alignment as alignment
-from epub_readaloud import _read_archive_member_bounded, get_spine_documents, get_xhtml_segments
+from epub_readaloud import (_read_archive_member_bounded, get_epub_language_from_path,
+                            get_spine_documents, get_xhtml_segments)
 from routers.script import extract_epub_text
 from tests.test_epub_head_metadata import _export, _make_epub_to, _report_rows
 from tests.test_epub_navigation_document import navigation_epub
@@ -71,7 +74,10 @@ class EpubStructureTests(unittest.TestCase):
         item = b'<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
         package = package.replace(b'version="2.0"', b'version="3.0"').replace(b'<manifest>', b'<manifest>' + item)
         fallback = _put_member(_put_member(raw, 'OEBPS/content.opf', package), 'OEBPS/nav.xhtml', nav)
-        for version, book in ((2, raw), (3, fallback)):
+        unlabeled = _put_member(fallback, 'OEBPS/nav.xhtml', nav.replace(
+            '<ol/>', '<ol id="contents"><li><a href="ch1.xhtml"></a></li></ol>'))
+        direct = _put_member(fallback, 'OEBPS/nav.xhtml', nav.replace('<ol/>', '<a href="ch1.xhtml"/>'))
+        for version, book in ((2, raw), (3, fallback), (3, unlabeled), (3, direct)):
             with self.subTest(version=version):
                 text = extract_epub_text('test.epub', archive_bytes=book)
                 self.assertEqual('Chapter One\n\nAlpha.', text)
@@ -79,15 +85,136 @@ class EpubStructureTests(unittest.TestCase):
                 self.assertEqual(['Chapter One'], [row['label'] for row in get_spine_documents(book)[-1]['toc']])
                 for qwen in (False, True):
                     for chunks in ([text], text.split('\n\n')):
-                        built, _ = _build(book, chunks, qwen=qwen)
+                        try:
+                            built, _ = _build(book, chunks, qwen=qwen)
+                        except ValueError as error:
+                            self.fail(f'NCX title should synchronize and publish: {error}')
                         self.assertEqual(['Alpha.'], [clip[1] for clip in _clips(built)[0]])
                         with zipfile.ZipFile(io.BytesIO(built)) as archive:
                             output_nav = archive.read('OEBPS/nav.xhtml')
                             self.assertIn(b'Chapter One', output_nav)
                             if version == 3:
                                 self.assertIn(b'Keep me.', output_nav)
+                                self.assertIn(f'<html xmlns="{X}"'.encode(), output_nav)
+                                toc = ET.fromstring(output_nav).find(f'.//{{{X}}}nav')
+                                self.assertEqual(1, len(toc.findall(f'{{{X}}}ol')))
+                                self.assertEqual(['Chapter One'], [a.text for a in toc.iter(f'{{{X}}}a')])
+                                if book is unlabeled:
+                                    self.assertEqual('contents', toc.find(f'{{{X}}}ol').get('id'))
                 with self.assertRaisesRegex(ValueError, 'synchronization'):
                     _build(book, ['Wrong title Alpha.'])
+        external = _put_member(fallback, 'OEBPS/nav.xhtml', nav.replace(
+            '<ol/>', '<ol><li><a href="https://example.org/">External</a></li></ol>'))
+        text, report = extract_epub_text('test.epub', archive_bytes=external, include_report=True)
+        self.assertEqual('Chapter One\n\nAlpha.', text)
+        self.assertIn('nav link is external', report.get('readaloud_warning', ''))
+        with self.assertRaisesRegex(ValueError, 'nav link is external'):
+            _build(external, [text])
+
+    def test_spine_selects_the_second_ncx_for_every_reader(self):
+        raw = make_epub2(body='<p>Alpha.</p>')
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            package = archive.read('OEBPS/content.opf')
+            ncx = archive.read('OEBPS/toc.ncx')
+        first = b'<item id="other" href="other.ncx" media-type="application/x-dtbncx+xml"/>'
+        raw = _put_member(raw, 'OEBPS/content.opf', package.replace(b'<manifest>', b'<manifest>' + first))
+        raw = _put_member(raw, 'OEBPS/other.ncx', ncx.replace(b'Chapter One', b'Wrong title'))
+        text = extract_epub_text('test.epub', archive_bytes=raw)
+        self.assertEqual('Chapter One\n\nAlpha.', text)
+        self.assertEqual(['Chapter One'], [link.title for link in alignment.read_epub_book(io.BytesIO(raw)).toc])
+        self.assertEqual(['Chapter One'], [row['label'] for row in get_spine_documents(raw)[-1]['toc']])
+        built, _ = _build(raw, [text])
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            nav = archive.read('OEBPS/nav.xhtml')
+            self.assertIn(b'Chapter One', nav)
+            self.assertNotIn(b'Wrong title', nav)
+
+    def test_unsafe_package_refused_with_and_without_report(self):
+        raw = make_epub3(opf_path='OEBPS/./content.opf')
+        for report in (False, True):
+            with self.subTest(report=report), self.assertRaisesRegex(ValueError, 'Unsafe EPUB package member'):
+                extract_epub_text('test.epub', archive_bytes=raw, include_report=report)
+        with self.assertRaisesRegex(ValueError, 'Unsafe EPUB package member'):
+            alignment.read_epub_book(io.BytesIO(raw))
+
+    def test_unsafe_nav_requires_a_usable_ncx_and_is_never_retained(self):
+        odd = r'n\nav.xhtml'
+        control = navigation_epub(include_ncx=True)
+        with zipfile.ZipFile(io.BytesIO(control)) as archive:
+            ncx = archive.read('toc.ncx').replace(b'A Cold Morning', b'NCX title')
+        control = _put_member(control, 'toc.ncx', ncx)
+        self.assertTrue(extract_epub_text('test.epub', archive_bytes=control).startswith('A Cold Morning'))
+        self.assertEqual('A Cold Morning', alignment.read_epub_book(io.BytesIO(control)).toc[0].title)
+        self.assertFalse(get_spine_documents(control)[-1]['ncx_selected'])
+        for has_ncx in (False, True):
+            raw = navigation_epub(include_ncx=has_ncx, omit_nav_member=True)
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                package = archive.read('book.opf').replace(b'nav.xhtml', odd.encode())
+            raw = _put_member(_put_member(raw, 'book.opf', package), odd, b'never parse this')
+            if has_ncx:
+                usable = _put_member(raw, 'toc.ncx', ncx)
+                raw = _put_member(raw, 'toc.ncx', b'<ncx><navMap/></ncx>')
+            for read in (lambda: extract_epub_text('test.epub', archive_bytes=raw),
+                         lambda: alignment.read_epub_book(io.BytesIO(raw)),
+                         lambda: _build(raw, ['Story begins.', 'Story ends.'])):
+                with self.subTest(ncx=has_ncx), self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                    read()
+        # Even when several nav documents preclude replacement, the reader
+        # must never open the unsafe first member to look for a title.
+        second = b'<item id="next" href="next.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+        multiple = _put_member(usable, 'book.opf', package.replace(b'</manifest>', second + b'</manifest>'))
+        with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+            extract_epub_text('test.epub', archive_bytes=multiple)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'unsafe-nav.epub'
+            source.write_bytes(usable)
+            aligned = alignment.load_epub(str(source))
+            self.assertIn('Story begins.', aligned)
+            self.assertIn('Story ends.', aligned)
+        text, report = extract_epub_text('test.epub', archive_bytes=usable, include_report=True)
+        self.assertEqual('NCX title\n\nStory begins.\n\nThe Bridge\n\nStory ends.', text)
+        self.assertIn(odd, report.get('readaloud_warning', ''))
+        self.assertNotIn('unavailable', report['readaloud_warning'])
+        self.assertEqual('NCX title', alignment.read_epub_book(io.BytesIO(usable)).toc[0].title)
+        self.assertEqual('en', get_epub_language_from_path(io.BytesIO(usable)))
+        self.assertIn('Story begins.', get_xhtml_segments(usable, 'one.xhtml')[2])
+        for qwen in (False, True):
+            built, _ = _build(usable, text.split('\n\n'), qwen=qwen)
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                self.assertNotIn(odd, archive.namelist())
+                self.assertNotIn(odd.encode(), archive.read('book.opf'))
+                self.assertIn(b'NCX title', archive.read('nav.xhtml'))
+        extra = _put_member(usable, 'extra/./style.css', b'')
+        self.assertIn('unavailable', extract_epub_text('test.epub', archive_bytes=extra,
+                                                       include_report=True)[1]['readaloud_warning'])
+        with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+            _build(extra, text.split('\n\n'))
+
+    def test_structure_refusals_warn_without_changing_extraction(self):
+        raw = make_epub3()
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            package = archive.read('OEBPS/content.opf')
+            page = archive.read('OEBPS/nav.xhtml')
+        repeated = _put_member(raw, 'OEBPS/content.opf', package.replace(
+            b'</spine>', b'<itemref idref="c1"/></spine>'))
+        second = b'<item id="extra" href="more.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+        two = _put_member(raw, 'OEBPS/content.opf', package.replace(b'</manifest>', second + b'</manifest>'))
+        two = _put_member(two, 'OEBPS/more.xhtml', page)
+        normal = 'Chapter One\n\nHello synthetic world.'
+        for book, reason, expected in (
+                (repeated, 'duplicate itemrefs', normal + '\n\n' + normal),
+                (two, 'exactly one nav item', normal),
+                (make_epub3(nav_href='gone.xhtml'), 'nav link is unresolved', normal),
+                (make_epub2(ncx_src='gone.xhtml'), 'nav link is unresolved', normal),
+                (make_epub3(nav_href='https://example.org/'), 'nav link is external', normal)):
+            with self.subTest(reason=reason):
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                self.assertEqual(expected, text)
+                self.assertIn(reason, report.get('readaloud_warning', ''))
+                captured = extract_epub_text('test.epub', archive_bytes=book, include_navigation_only=True)
+                self.assertEqual(report['readaloud_warning'], (captured[1] or {}).get('readaloud_warning'))
+                with self.assertRaisesRegex(ValueError, reason):
+                    _build(book, text.split('\n\n'))
 
     def test_case_recovery_uses_container_identity_even_with_declared_paths(self):
         raw = make_epub3(opf_path='OEBPS/package.xml', zip_path='OEBPS/story.opf', href='STORY.OPF')
@@ -95,9 +222,16 @@ class EpubStructureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Spine document is missing'):
             get_xhtml_segments(raw, 'OEBPS/PACKAGE.XML', **options)
         for chapter in ('OEBPS/story.opf', 'OEBPS/STORY.OPF'):
-            self.assertIn('Hello synthetic world.', get_xhtml_segments(raw, chapter, **options)[2])
+            try:
+                prose = get_xhtml_segments(raw, chapter, **options)[2]
+            except ValueError as error:
+                self.fail(f'Chapter {chapter} should resolve: {error}')
+            self.assertIn('Hello synthetic world.', prose)
         self.assertEqual('OEBPS/story.opf', get_spine_documents(raw)[4][0]['path'])
-        book = alignment.read_epub_book(io.BytesIO(raw))
+        try:
+            book = alignment.read_epub_book(io.BytesIO(raw))
+        except KeyError as error:
+            self.fail(f'Alignment should recover the chapter name: {error}')
         self.assertIn(b'Hello synthetic world.', book.get_item_with_id('c1').content)
         self.assertIn('Hello synthetic world.', extract_epub_text('test.epub', archive_bytes=raw))
         _build(raw, ['Chapter One Hello synthetic world.'])
@@ -113,27 +247,23 @@ class EpubStructureTests(unittest.TestCase):
                 with self.subTest(filename=filename, member=member):
                     changed = package.replace(filename.encode(), member.encode())
                     book = _put_member(_put_member(raw, 'book.opf', changed), member, navigation)
-                    with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                    with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member') as caught:
                         extract_epub_text('test.epub', archive_bytes=book)
+                    self.assertTrue(_load_fuzz_common().is_expected_epub_extract_value_error(caught.exception))
                     with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
                         _build(book, ['Story begins.', 'Story ends.'])
 
     def test_unused_member_names_match_publication_rules(self):
         raw = make_epub3()
-        fuzz_common = _load_fuzz_common()
-        for member in ('.', '..', '/', '//'):
-            with self.subTest(member=member):
-                book = _put_member(raw, member, b'')
-                with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member') as caught:
-                    extract_epub_text('test.epub', archive_bytes=book)
-                # The weekly fuzz job must read this refusal as expected.
-                self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(caught.exception))
-                with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
-                    _build(book, ['Chapter One Hello synthetic world.'])
-        for member in ('OEBPS/..', '/abs.txt', 'C:/x', 'OEBPS/./x', 'a//b', r'OEBPS\img\a.png'):
+        for member in ('.', '..', '/', '//', './', 'OEBPS/..', '/abs.txt', 'C:/x',
+                       'OEBPS/./x', 'a//b', r'OEBPS\img\a.png'):
             with self.subTest(member=member):
                 book = _put_member(raw, member, b'')
                 self.assert_export_warning(book, 'Unsafe EPUB archive member')
+                with tempfile.TemporaryDirectory() as tmp:
+                    source = Path(tmp) / 'unused.epub'
+                    source.write_bytes(book)
+                    self.assertIn('Hello synthetic world.', alignment.load_epub(str(source)))
         book = _put_member(raw, 'OEBPS/', b'')
         text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
         self.assertNotIn('readaloud_warning', report)
@@ -141,10 +271,13 @@ class EpubStructureTests(unittest.TestCase):
         _build(book, [text])
 
     def assert_export_warning(self, book, reason):
-        text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+        try:
+            text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+        except ValueError as error:
+            self.fail(f'Unused member should warn and allow extraction: {error}')
         self.assertEqual('Chapter One\n\nHello synthetic world.', text)
         self.assertEqual(text, extract_epub_text('test.epub', archive_bytes=book))
-        self.assertIn(reason, report['readaloud_warning'])
+        self.assertIn(reason, report.get('readaloud_warning', ''))
         with self.assertRaisesRegex(ValueError, reason):
             _build(book, [text])
 
@@ -288,7 +421,8 @@ class EpubStructureTests(unittest.TestCase):
                         _build(raw, wrong)
 
     def test_alias_spine_members_are_refused_by_every_reader(self):
-        for href, member in (('../.', '.'), ('..', '.'), ('.', '.'), ('/', '.'), ('/.', '.'),
+        for href, member in ((r'sub\ch1.xhtml', r'OEBPS/sub\ch1.xhtml'),
+                             ('../.', '.'), ('..', '.'), ('.', '.'), ('/', '.'), ('/.', '.'),
                              ('../..', '..'), ('/..', '..'), ('%2e%2e/%2e', '.')):
             opf = 'content.opf' if href == '.' else 'OEBPS/content.opf'
             raw = make_epub3(zip_path=member, href=href, opf_path=opf)

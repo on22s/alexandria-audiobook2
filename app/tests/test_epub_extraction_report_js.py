@@ -18,7 +18,8 @@ const preview=document.getElementById('epub-extraction-report-json');
 Object.defineProperty(preview,'innerHTML',{set(){throw Error('HTML sink');}});
 context.ensureCastListEditsDiscardable=async()=>true;
 context.enqueueBookSelection=async(request,action)=>action();
-context.escapeHtml=value=>String(value);context.getActionErrorMessage=()=> 'Upload failed';
+vm.runInContext(source.slice(source.indexOf('function escapeHtml('),source.indexOf('function getInlineStringArgument(')),context);
+context.getActionErrorMessage=()=> 'Upload failed';
 context.clearCastListEditor=()=>{};context.loadCastList=async()=>{};context.loadExistingScriptUploads=async()=>{};
 context.window._bookSelectionEpoch=0;
 const pending=[];context.API={upload:(file,options)=>new Promise((resolve,reject)=>pending.push({file,options,resolve,reject}))};
@@ -52,8 +53,15 @@ pending[3].reject(Error('failure'));await bad;assert.equal(preview.textContent,'
 file.files=[{name:'plain.txt'}];const plain=listener();await settle();assert.equal(pending[4].options.includeExtractionReport,false);
 pending[4].resolve({stored_filename:'plain.txt'});await plain;assert.equal(panel.hidden,true);
 file.files=[{name:'off.epub'}];enabled.checked=false;const off=listener();await settle();assert.equal(pending[5].options.includeExtractionReport,false);
-pending[5].resolve({stored_filename:'off.txt',readaloud_warning:'Read-along export unavailable'});await off;assert.equal(panel.hidden,true);
-assert.ok(document.getElementById('upload-status').innerHTML.includes('Read-along export unavailable'));
+const translate=context.t;
+context.t=(key,english,values)=>key==='script.upload.unsafe-member'?'Aviso '+values.member:translate(key,english,values);
+const member='OPS/./<b>unsafe</b>&.css';
+pending[5].resolve({stored_filename:'off.txt',readaloud_warning:'Unsafe '+member,
+    readaloud_warning_key:'script.upload.unsafe-member',readaloud_warning_values:{member}});
+await off;assert.equal(panel.hidden,true);
+const status=document.getElementById('upload-status').innerHTML;
+assert.ok(status.includes('Aviso OPS/./&lt;b&gt;unsafe&lt;/b&gt;&amp;.css'),status);
+assert.ok(!status.includes('<b>'),status);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
         result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True, timeout=15)

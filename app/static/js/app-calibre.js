@@ -1266,7 +1266,7 @@ async function importCalibreCapture() {
                 renderEpubExtractionReport(result.upload.extraction_report);
             }
             const imported = t('calibre.status.imported', 'Imported {file}. Choose it from existing uploads to select it; importing did not select a book.', {file: result.upload.stored_filename});
-            calibreSetStatus(joinUiSentences([imported, result.upload.readaloud_warning || '']));
+            calibreSetStatus(joinUiSentences([imported, result.upload.readaloud_warning ? getReadaloudWarning(result.upload) : '']));
             clearCalibreConfirmationPanel();
             renderCalibreJobPanel();
         } else {

@@ -187,8 +187,10 @@ class EpubNonLinearSpineTests(unittest.TestCase):
                              for row in report['rows'] if row['kind'] == 'spine'))
 
     def test_in_spine_navigation_with_linear_no_keeps_the_navigation_reason(self):
-        text, report = _extract(_epub(
-            spine_refs=NON_LINEAR_SPINE, nav_in_spine=True, nav_linear='no'))
+        raw = _epub(spine_refs=NON_LINEAR_SPINE, nav_in_spine=True, nav_linear='no')
+        text, report = _extract(raw)
+        _, built = _build(raw, [PROSE['one'], PROSE['three']])
+        self.assertEqual(['OPS/two.xhtml'], [item['resource'] for item in built['skipped_spine_items']])
         self.assertNotIn(PROSE['two'], text)
         nav_row = next(row for row in report['rows']
                        if row['kind'] == 'spine' and row['item_id'] == 'nav')
@@ -267,6 +269,12 @@ class EpubNonLinearSpineTests(unittest.TestCase):
         raw = _put_member(raw, 'OPS/content.opf', package.replace(
             b'</metadata>', b'<itemref idref="two"/></metadata>'))
         self.assertEqual(PROSE['one'], _extract(raw)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'stray.epub'
+            source.write_bytes(raw)
+            aligned = alexandria_alignment.load_epub(str(source))
+            self.assertIn(PROSE['one'], aligned)
+            self.assertNotIn(PROSE['two'], aligned)
         self.assertEqual(['one'], [row['idref'] for row in get_spine_documents(raw)[4]])
         _build(raw, [PROSE['one']])
 

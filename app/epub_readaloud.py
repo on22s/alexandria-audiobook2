@@ -68,7 +68,8 @@ from alexandria_alignment import (
     is_xhtml_skipped_tag,
     split_xml_tokens,
 )
-from epub_package import (EpubAmbiguousResourceError,
+from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember,
+                          get_epub_manifest, get_epub_nav_replacement, get_package_without_nav,
                           preflight_retained_members as _preflight_retained_members,
                           validate_retained_member_name as _validate_retained_member_name,
                           EpubMissingSpineResourceError, EpubResourceResolver,
@@ -261,8 +262,7 @@ def _get_declared_manifest_paths(archive_bytes):
     where ``main`` read the exact member. No production caller takes this path.
     """
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-        opf_path, package = get_epub_package(
-            archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
+        opf_path, package, _ = _get_retained_package(archive)
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
         manifest_items = _read_manifest_items(opf_path, package, namespace)
     declared_paths = [declared_path
@@ -271,14 +271,42 @@ def _get_declared_manifest_paths(archive_bytes):
     return opf_path, declared_paths
 
 
+def _get_retained_package(archive):
+    """Check all ZIP limits and types before allowing one replaceable nav name."""
+    infos = archive.infolist()
+    try:
+        _preflight_retained_members(infos)
+    except UnsafeEpubMember as error:
+        # Defer this name only. No bytes from it may be opened or copied.
+        _preflight_retained_members(infos, omitted_nav=error.member)
+        opf_path, package = get_epub_package(
+            archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
+        namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
+        items = package.findall(namespace + 'manifest/' + namespace + 'item')
+        manifest, ids = get_epub_manifest(opf_path, items)
+        if len(ids) != len(items):
+            raise
+        resolver = EpubResourceResolver(
+            archive.namelist(), get_declared_manifest_paths(manifest), package_path=opf_path)
+        replacement = get_epub_nav_replacement(
+            archive, package, namespace, manifest, resolver,
+            read_member=partial(_read_archive_member_bounded, archive,
+                                max_bytes=_get_retained_xml_limit(), member_index=_get_archive_member_index(infos)))
+        if not replacement or replacement[1] != error.member:
+            raise
+        return opf_path, get_package_without_nav(package, namespace, replacement[0]), error.member
+    opf_path, package = get_epub_package(
+        archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
+    return opf_path, package, None
+
+
 def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES):
     """Parse spine, manifest and navigation without extracting to disk."""
     if not isinstance(archive_bytes, bytes) or not archive_bytes:
         raise ValueError("Retained EPUB bytes are missing.")
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        opf_path, package, replaced_nav = _get_retained_package(archive)
         member_index = _get_archive_member_index(archive.infolist())
-        opf_path, package = get_epub_package(
-            archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
         if package.tag != namespace + 'package':
             raise ValueError("Retained EPUB root is not a publication package.")
@@ -393,7 +421,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
         return (opf_path, package, namespace, manifest, spine,
                 {"title": title, "author": author, "language": language or "und", "toc": toc,
                  "ncx_selected": decisions[-1][1] == 'selected_epub2_navigation',
-                 "source_version": major})
+                 "source_version": major, "replaced_nav": replaced_nav})
 
 
 def _is_xhtml_break(tag, excluded_tags):
@@ -1859,9 +1887,7 @@ def get_epub_language_from_path(retained_path):
         source_context = nullcontext(retained_path)
     try:
         with source_context as source, _zf.ZipFile(source) as archive:
-            _preflight_retained_members(archive.infolist())
-            opf_path, package = get_epub_package(
-                archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
+            opf_path, package, _ = _get_retained_package(archive)
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
         metadata = package.find(namespace + 'metadata')
         return _get_validated_epub_language(metadata) or ""
@@ -2609,6 +2635,28 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
     return rows, clone_bytes
 
 
+def validate_retained_nav_count(nav_items):
+    if len(nav_items) > 1:
+        raise ValueError("Retained EPUB must declare exactly one nav item.")
+
+
+def validate_readaloud_spine(spine_refs):
+    if len(spine_refs) != len(set(spine_refs)):
+        raise ValueError("Built EPUB spine has duplicate itemrefs.")
+
+
+def validate_readaloud_link(nav_path, href, names, *, resolver=None):
+    """Check the original link, allowing case recovery only before publication."""
+    parsed = split_epub_navigation_href(href)
+    if parsed is None:
+        raise ValueError("Built EPUB nav link is external.")
+    target = _resolve_uri_path(parsed.path, posixpath.dirname(nav_path), "nav href")
+    if resolver is not None:
+        target, _ = resolver.resolve(target, context='navigation target')
+    if target not in names:
+        raise ValueError(f"Built EPUB nav link is unresolved: {href}")
+
+
 def validate_epub_readaloud(archive_bytes):
     """Re-parse a built EPUB and validate SMIL/manifest/XHTML bindings.
 
@@ -2675,8 +2723,7 @@ def validate_epub_readaloud(archive_bytes):
             if idref not in manifest:
                 raise ValueError("Built EPUB spine references a missing manifest item.")
             spine_refs.append(idref)
-        if len(spine_refs) != len(set(spine_refs)):
-            raise ValueError("Built EPUB spine has duplicate itemrefs.")
+        validate_readaloud_spine(spine_refs)
         xhtml_to_smil = {}
         smil_id_to_path = {}
         for item_id, (path, media, _props, overlay, _href) in manifest.items():
@@ -2741,14 +2788,7 @@ def validate_epub_readaloud(archive_bytes):
         for a in toc_nav.iter():
             if _local(a.tag) == 'a' and (a.get('href') or ''):
                 href = a.get('href') or ''
-                parsed = split_epub_navigation_href(href)
-                if parsed is None:
-                    raise ValueError("Built EPUB nav link is external.")
-                target = _resolve_uri_path(parsed.path,
-                                           str(PurePosixPath(nav_path).parent),
-                                           "nav href")
-                if target not in names:
-                    raise ValueError(f"Built EPUB nav link is unresolved: {href}")
+                validate_readaloud_link(nav_path, href, names)
                 toc_links += 1
                 if ''.join(a.itertext()).strip():
                     labelled_toc_entries += 1
@@ -3201,11 +3241,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         rate = entry.get("sample_rate")
         if rate is not None and rate != sample_rate:
             raise ValueError("Script entries must share one PCM sample rate.")
-    # Archive-wide preflight BEFORE any spine decompression/probe:
-    # count/byte/name/duplicate/encrypted/symlink bounds refuse
-    # here, so an oversized/unsafe archive is never scanned first.
-    with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _pre:
-        _preflight_retained_members(_pre.infolist())
+    # get_spine_documents preflights the directory before opening the package.
     (opf_path, package, namespace, manifest, spine, meta) = get_spine_documents(retained_epub_bytes)
     if not spine:
         raise ValueError("Retained EPUB has no spine documents.")
@@ -3502,8 +3538,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     # Preserve the existing page when filling an empty TOC from the NCX.
     nav_items = [item for item in manifest_el.findall(namespace + 'item')
                  if is_navigation_document(item.get('properties'))]
-    if len(nav_items) > 1:
-        raise ValueError("Retained EPUB must declare exactly one nav item.")
+    validate_retained_nav_count(nav_items)
     if not nav_items or meta["ncx_selected"]:
         points = get_ncx_points(
             retained_epub_bytes, manifest, opf_path, ncx_id=ncx_id)
@@ -3633,8 +3668,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     ET.register_namespace('', CONTAINER_NS)
     output_members['META-INF/container.xml'] = ET.tostring(
         container, encoding="utf-8", xml_declaration=True)
-    # Retained-member preflight BEFORE any decompression: unsafe,
-    # duplicate, encrypted or symlink members refuse the whole build.
+    # Never copy the source nav that the NCX replaced.
     retained_stream = []
     with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as source:
         infos = source.infolist()
@@ -3645,6 +3679,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         for info in infos:
             if info.filename == "mimetype" or info.filename in output_members \
                     or info.filename == opf_path:
+                continue
+            if info.filename == meta.get("replaced_nav"):
                 continue
             if info.filename in old_smil_paths or info.filename in omitted_paths:
                 continue
@@ -3666,9 +3702,12 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 # asset-size cap is invented; bytes are preserved.
                 retained_stream.append(info.filename)
     if nav_item_info and nav_item_info["path"] in output_members:
+        nav_resolver = EpubResourceResolver(
+            (info.filename for info in infos),
+            declared_paths=get_declared_manifest_paths(manifest), package_path=opf_path)
         if meta["ncx_selected"]:
-            # Keep the existing page, landmarks, and IDs. Fill an empty TOC
-            # without replacing links the output validator must still check.
+            # Validate links before replacing the unusable list. Keep the
+            # page, landmarks, heading and list ID.
             path = nav_item_info["path"]
             root = parse_epub_xml(output_members[path], path)
             toc = get_toc_navigation(root)
@@ -3676,19 +3715,24 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 body = root.find(f"{{{XHTML_NS}}}body")
                 if body is not None:
                     body.append(nav)
-            elif not any(_local(link.tag) == 'a' and link.get('href') for link in toc.iter()):
-                existing = toc.find(f"{{{XHTML_NS}}}ol")
-                if existing is None:
+            else:
+                for link in toc.iter():
+                    if _local(link.tag) == 'a' and link.get('href'):
+                        validate_readaloud_link(path, link.get('href'), member_index, resolver=nav_resolver)
+                # Some nav pages put the links directly under nav.
+                for link in toc.findall(f"{{{XHTML_NS}}}a"):
+                    toc.remove(link)
+                lists = toc.findall(f"{{{XHTML_NS}}}ol")
+                if not lists:
                     toc.append(ol)
                 else:
-                    existing.extend(ol)
+                    lists[0][:] = ol
+                    for extra in lists[1:]:
+                        toc.remove(extra)
+            ET.register_namespace('', XHTML_NS)
             output_members[path] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
         output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
-            output_members[nav_item_info["path"]], nav_item_info["path"],
-            EpubResourceResolver(
-                (info.filename for info in infos),
-                declared_paths=get_declared_manifest_paths(manifest),
-                package_path=opf_path))
+            output_members[nav_item_info["path"]], nav_item_info["path"], nav_resolver)
     for item in manifest.values():
         if item.get('media_type') == XHTML_MEDIA_TYPE \
                 and item["path"] in output_members \
