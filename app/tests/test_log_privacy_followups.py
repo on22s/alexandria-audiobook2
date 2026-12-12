@@ -171,6 +171,7 @@ class DiagnosticLogs(unittest.TestCase):
                 ("host = 'x' failed at x", '<redacted> failed at <redacted>'),
                 ('HOST = "x" failed at x', '<redacted> failed at <redacted>'),
                 ("host='/' failed opening /srv/Zq7Private/a.mp3", '<redacted> failed opening a.mp3'),
+                ("host='/' failed opening /srv/Zq7Private!/.cover.png", '<redacted> failed opening .cover.png'),
                 ("host=' ' failed at chunk 3/4", '<redacted> failed at chunk 3/4'),
                 ('host=api error: rapid api failure', '<redacted> error: rapid <redacted> failure'),
                 ('host=api api-v2 my_api api2', '<redacted> api-v2 my_api api2'),
