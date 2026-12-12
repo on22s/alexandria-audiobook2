@@ -252,8 +252,8 @@ class DiagnosticLogs(unittest.TestCase):
         # The tail of a multiline string or an unterminated quote is text, so
         # the whole line is cleaned. An unfinished call is still code.
         for line, expected in [
-                ('/home/alice/Zq7 Dir/a.epub""" + 1/0', '0'),
-                ("x = '/home/alice/Zq7 Dir/a.epub", "x = 'a.epub"),
+                ('/srv/alice/Zq7 Dir/a.epub""" + 1/0', '0'),
+                ("x = '/srv/alice/Zq7 Dir/a.epub", "x = 'a.epub"),
                 ("f(a/b, 'Zq7 Dir/a.epub", 'a.epub'),
                 ("and/or the Zq7 Dir/a.epub'''", "a.epub'''"),
                 ('x = compute(total/count,', 'x = compute(total/count,'),
