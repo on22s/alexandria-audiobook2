@@ -92,6 +92,66 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
                 with self.subTest(outer=label, gate=path):
                     self.assertTrue(report["passed"], report["findings"])
 
+    def test_split_speech_keeps_its_nested_marks_in_either_row(self):
+        for opener, closer in OUTER.values():
+            for first, second in ((FIRST, SECOND), (SECOND, FIRST)):
+                for gap in (" ", "\u2029"):
+                    for follow in ("", TAIL):
+                        source = f"{opener}{first}{gap}{second}{closer}{follow}"
+                        rows = [{"type": "SPOKEN", "text": part} for part in (first, second)]
+                        if follow:
+                            rows.extend(ENDING)
+                        with self.subTest(source=source):
+                            for report in self._gate(source, rows):
+                                self.assertTrue(report["passed"], report["findings"])
+                            # A real delimiter on a different row is still an error.
+                            extra = [{**rows[0], "text": f"“{first}”"}, *rows[1:]]
+                            for report in self._gate(source, extra):
+                                self.assertIn("mixed_quote_region", _codes(report))
+
+    def test_repeated_nested_words_do_not_license_outer_delimiters(self):
+        for source, index, rows in (
+                ("‘I said “go” before dawn. Another.’ “go”", 1,
+                 [{"type": "SPOKEN", "text": "I said “go” before dawn. Another."},
+                  {"type": "SPOKEN", "text": "go"}]),
+                (f"“go” he cried. ‘{FIRST}’{TAIL}", 0,
+                 [{"type": "SPOKEN", "text": "go"},
+                  {"type": "NARRATOR", "text": "he cried."},
+                  {"type": "SPOKEN", "text": "I told him"},
+                  {"type": "SPOKEN", "text": "“go” before dawn."}] + ENDING)):
+            with self.subTest(source=source):
+                for report in self._gate(source, rows):
+                    self.assertTrue(report["passed"], report["findings"])
+                marked = rows.copy()
+                marked[index] = {"type": "SPOKEN", "text": "“go”"}
+                for report in self._gate(source, marked):
+                    self.assertFalse(report["passed"])
+                    self.assertIn(("mixed_quote_region", index + 1),
+                                  [(f["code"], f.get("entry_number")) for f in report["findings"]])
+
+    def test_speech_after_a_tag_colon_or_ending_inside_a_pair(self):
+        for opener, closer in OUTER.values():
+            for lead, words in (("She said: ", "I told him “go”."),
+                                ("Mara whispered: ", "I told him “go”."),
+                                ("", "I told him “go.”"), ("", 'I told him "go."')):
+                source = f"{lead}{opener}{words}{closer}{TAIL}"
+                with self.subTest(source=source):
+                    analysis, decisions = _decide(source)
+                    self.assertTrue(analysis["adopted_single_quote_spans"])
+                    prefix = [{"type": "NARRATOR", "text": lead.strip()}] if lead else []
+                    correct = prefix + [{"type": "SPOKEN", "text": words}] + ENDING
+                    stripped = prefix + [{"type": "SPOKEN", "text": "I told him go."}] + ENDING
+                    self.assertEqual((stripped, "quote_presegmented"), decisions["quotes"])
+                    for mode in ("auto", "lexical"):
+                        self.assertEqual((None, None), decisions[mode])
+                    for report in self._gate(source, correct):
+                        self.assertTrue(report["passed"], report["findings"])
+                    wrong = [{"type": "NARRATOR", "text": lead + "I told him"},
+                             {"type": "SPOKEN", "text": "go."}] + ENDING
+                    for report in self._gate(source, wrong):
+                        self.assertFalse(report["passed"])
+                        self.assertIn("quote_region_misclassified", _codes(report))
+
     def test_the_unclosed_variant_refuses_both_competing_splits(self):
         for label, (opener, closer) in OUTER.items():
             source = _source(opener, closer, closed=False)
@@ -147,6 +207,9 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
             "Later, ‘the sign said “closed”’ was all he read." + TAIL,
             "Room 9 ‘the sign said “closed” first.’ was shut." + TAIL,
             # Text quoted after a colon may be an inscription (#2690).
+            "The sign said: ‘Use the “East” door!’" + TAIL,
+            "Mara\n\nsaid: ‘Use the “East” door!’" + TAIL,
+            "She said nothing. The sign read: ‘Use the “East” door!’" + TAIL,
             "The sign read: \u2018Use the \u201cEast\u201d door!\u2019" + TAIL,
             # A plain single-quoted speech nests no pair: still unadopted (#2331).
             "‘Wait here.’" + TAIL,
@@ -161,7 +224,8 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
         # A blank line or U+2029 ends the heading's paragraph, so the speech
         # opens at a paragraph start, not after the word `One`.
         for label, gap in (("blank line", "\n\n"), ("CRLF blank line", "\r\n\r\n"),
-                           ("whitespace line", "\n \t\n"), ("U+2029", "\u2029")):
+                           ("whitespace line", "\n \t\n"), ("U+2029", "\u2029"),
+                           ("line separators", "\u2028\u2028"), ("NBSP line", "\n\xa0\n")):
             with self.subTest(gap=label):
                 lead = "Chapter One" + gap
                 source = f"{lead}‘{FIRST}’{TAIL}"
@@ -248,20 +312,6 @@ class KnownLimitTests(unittest.TestCase):
         self.assertFalse(validate_segment_quality(
             source, narration, quote_analysis=analysis)["passed"])
 
-    def test_a_speech_ending_on_its_nested_closer_stays_unadopted(self):
-        # Undecided: the ending check keeps `the sign said “closed”` in
-        # narration, and the same check leaves this speech unadopted, so
-        # `quotes` and `lexical` still certify the inside-out split.
-        source = "‘I told him “go.”’" + TAIL
-        analysis, decisions = _decide(source)
-        self.assertEqual([], analysis["adopted_single_quote_spans"])
-        inside_out = [{"type": "NARRATOR", "text": "‘I told him"},
-                      {"type": "SPOKEN", "text": "go."},
-                      {"type": "NARRATOR", "text": "’"}] + ENDING
-        self.assertEqual(inside_out, analysis["regions"])
-        self.assertEqual((inside_out, "quote_presegmented"), decisions["quotes"])
-        self.assertEqual((None, None), decisions["auto"])
-
 
 class SpeechShapePredicateTests(unittest.TestCase):
     """`is_speech_shaped_single_span` at each edge of its two conditions."""
@@ -279,6 +329,7 @@ class SpeechShapePredicateTests(unittest.TestCase):
             ("he said; ", True), ("At last: ", False), ("At last:\t", False),
             ("He left. ", True),
             ("“No,” ", True), ("He read ", False), ("He read\t", False),
+            ("He read\xa0", False), ("He read\x85", False),
             ("He read", False), ("Room 9 ", False), ("I ", False),
             # A single line break is a hard wrap: still after a word.
             ("He read\n", False), ("He read\r\n", False), ("He read \n\t", False),
@@ -301,14 +352,14 @@ class SpeechShapePredicateTests(unittest.TestCase):
             ("", False), (";", False), (":", False), ("”", False),
             # The plain-text dash ends speech; a lone hyphen before the
             # closer is usually an elision (`a-’owling`), so it does not.
-            ("--", True), (" --", True), ("---", True), ("-", False),
+            ("--so", False), ("--a", False), ("--", True), (" --", True), ("---", True), ("-", False),
         ):
             with self.subTest(ending=ending):
                 self.assertEqual(
                     accepted, self._accepts(f"‘I told him “go” first{ending}’"))
         self.assertFalse(self._accepts("‘I told him “go”’"))
-        # The nested closer is the last mark, even after speech punctuation.
-        self.assertFalse(self._accepts("‘I told him “go.”’"))
+        self.assertTrue(self._accepts("‘I told him “go.”’"))
+        self.assertFalse(self._accepts("‘I told him “go” later.”’"))
 
 
 class PastedRecoveryTests(unittest.TestCase):

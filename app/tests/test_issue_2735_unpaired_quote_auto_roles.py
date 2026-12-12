@@ -363,7 +363,7 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
 
     def test_a_blank_line_is_dialogue_spans_blank_line(self):
         """L2: whitespace-only and CRLF blank lines start a paragraph, as in #2709."""
-        for blank in ("\n \n", "\n\t\n", "\r\n\r\n", "\n\n\n"):
+        for blank in ("\n \n", "\n\t\n", "\r\n\r\n", "\n\n\n", "\n\xa0\n", "\u2028\u2028", "\u2029"):
             text = f"“We walked.{blank}“Then we stopped,” Tom said. He was known as “the Butcher” in the north."
             with self.subTest(blank=blank):
                 self.assertTrue(pq._is_paragraph_continuation_opener(text, text.index("“", 1)))
@@ -371,7 +371,7 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 self.assertEqual([], analysis["repairs"])
                 self.assertIn(("the Butcher", "NARRATOR"), get_roles(text, analysis))
                 self.assertEqual((None, None, "auto_quote_roles_disagree"), decide(text, analysis))
-        for text, index in (("A“", 1), ("A\n“", 2), ("A\n\nB “", 4), ("A  “", 3)):
+        for text, index in (("A“", 1), ("A\n“", 2), ("A\n\nB “", 4), ("A\u2028“", 2)):
             with self.subTest(text=text):
                 self.assertFalse(pq._is_paragraph_continuation_opener(text, index))
         self.assertTrue(pq._is_paragraph_continuation_opener("  “", 2))

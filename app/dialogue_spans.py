@@ -28,6 +28,7 @@ import logging
 import re
 import unicodedata
 
+from source_normalization import PARAGRAPH_BREAK as BLANK_LINE
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters)
 
@@ -806,7 +807,6 @@ QUOTE_OPENERS = "".join(dict.fromkeys(opener for opener, _closer in PAIRED))
 # read a single CRLF hard wrap as a blank line (#2507). A pattern string, the
 # same reading as `pass_quality._LINE_BREAK`, so that module can share it.
 LINE_BREAK = r"(?:\r\n|\r(?!\n)|\n)"
-BLANK_LINE = re.compile(rf"{LINE_BREAK}[ \t]*{LINE_BREAK}")
 _LINE_BREAK_RE = re.compile(LINE_BREAK)
 # One non-whitespace character. An unclosed opener whose paragraph body holds
 # none of these is not speech: there are no words to speak.
@@ -826,16 +826,13 @@ def _paragraph_breaks(text):
     quadratic. Offsets only: a one-character slice per break copied the entire
     break list on a pathological text, which is a measured property here.
     """
-    breaks, search = [], 0
-    while True:
-        found = BLANK_LINE.search(text, search)
-        if found is None:
-            return breaks
-        at, after = found.start(), found.end()
-        while after < len(text) and text[after] in " \t\r\n":
+    breaks, after = [], 0
+    while found := BLANK_LINE.search(text, after):
+        after = found.end()
+        while after < len(text) and text[after].isspace():
             after += 1
-        breaks.append((at, after))
-        search = at + 1
+        breaks.append((found.start(), after))
+    return breaks
 
 
 def _next_blank_line(text, start):
@@ -1649,18 +1646,9 @@ def _ends_paragraph(text, position):
 
 def _paragraph_start(text, position):
     """-> offset where the paragraph holding `position` begins."""
-    index = position
-    while index > 0:
-        found = text.rfind("\n", 0, index)
-        if found == -1:
-            return 0
-        probe = found + 1
-        while probe < position and text[probe] in " \t":
-            probe += 1
-        if probe < position and text[probe] in "\r\n":
-            return probe + 1
-        index = found
-    return 0
+    offsets = _paragraph_break_offsets(text)
+    index = bisect_left(offsets, position)
+    return BLANK_LINE.match(text, offsets[index - 1]).end() if index else 0
 
 
 def _odd_earlier_marks(text, position, mark):
