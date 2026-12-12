@@ -2028,7 +2028,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False):
             if _get_contradicted_declaration_refusal(page) is None:
                 return
         if target is None:
-            warning = {'resource': resource, 'reason': 'mixed_navigation_title'}
+            warning = {'resource': resource, 'reason': 'mixed_navigation_title', 'label_position': None}
         else:
             warning = {'resource': resource, 'reason': 'mixed_navigation_label',
                        'label_position': position}
@@ -2103,7 +2103,7 @@ def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=No
             if begin < cursor:
                 continue  # The containing label already replaced this title.
             title = replacement_title(target.get('href', ''), warning) if replacement_title else None
-            if 'label_position' in warning:
+            if warning['label_position'] is not None:
                 title = title or f"Section {warning['label_position']}"
             else:
                 title = 'Navigation'

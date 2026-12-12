@@ -1378,8 +1378,12 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                             data = archive.read(path)
                             self.assertNotIn(b'Caf', data)
                             self.assertNotIn('Ã', ET.tostring(ET.fromstring(data), encoding='unicode'))
-                    self.assertEqual(expected, [r['label_position'] for r in report['encoding_warnings']
+                    warnings = report['encoding_warnings']
+                    self.assertEqual(expected, [r['label_position'] for r in warnings
                                                 if r['reason'] == 'mixed_navigation_label'])
+                    self.assertEqual([] if position else [(member, None)], [
+                        (r['resource'], r['label_position']) for r in warnings
+                        if r['reason'] == 'mixed_navigation_title'])
                     self.assertNotIn('Caf', str(report))
 
     def test_remaining_mixed_ncx_prose_names_the_member(self):
@@ -1419,6 +1423,11 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         empty = nav.replace(b'<ol>', b'<ol><li><a/></li>').replace(b'Chapter One', bad)
         self.assertEqual([2], [r['label_position'] for *_, r in
                                alignment.get_epub_mixed_navigation_labels(declaration + empty, 'nav')])
+        # In this legacy file the first label alone is also valid UTF-8.
+        # It has no invalid byte of its own, so keep the actual Windows text.
+        legacy = nav.replace(b'Chapter One', 'Gruß…'.encode('cp1252')).replace(
+            b'Chapter Two', 'Un été Noël à'.encode('cp1252'))
+        self.assertEqual([], alignment.get_epub_mixed_navigation_labels(declaration + legacy, 'nav'))
         # A stray byte outside the label makes the whole file mixed.
         separate = nav.replace(b'Chapter One', 'Café Noël'.encode()).replace(b'</ol>', b'\x92</ol>')
         self.assertTrue(alignment.get_epub_mixed_navigation_labels(declaration + separate, 'nav'))
