@@ -9280,6 +9280,7 @@
   ]
   , "test_issue_2568_nested_double_after_single": [
     "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_a_confirmed_sibling_is_not_adopted_beside_double_speech"
+    , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_a_paragraph_initial_quotation_is_not_read_as_narration"
     , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_a_plain_sibling_of_the_adopted_speech_stays_unadopted"
     , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_a_quotation_in_narration_stays_unadopted_beside_a_speech"
     , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_a_speech_broken_off_on_an_ascii_dash_is_adopted"

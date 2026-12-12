@@ -331,6 +331,17 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
                         self.assertFalse(report["passed"])
 
 
+    def test_a_paragraph_initial_quotation_is_not_read_as_narration(self):
+        # A quotation that opens a paragraph is speech-shaped, so the relaxed
+        # nested reading must not let the model narrate it.
+        for sentence in ("He wrote,\n\n‘never say “never,”’ was gone.",
+                         "She paused,\n\n‘I told you “never,”’ was gone.",
+                         "His motto—\n\n‘never say “never,”’ was gone."):
+            with self.subTest(sentence=sentence):
+                for report in self._gate(sentence + TAIL,
+                                         [{"type": "NARRATOR", "text": sentence}] + ENDING):
+                    self.assertFalse(report["passed"])
+
     def test_nested_quotation_keeps_an_identical_speech_separate(self):
         sentence = "His motto, ‘never say “Go!”’ was gone."
         source = sentence + " “Go!” Mara said."
