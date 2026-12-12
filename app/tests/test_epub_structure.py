@@ -91,7 +91,7 @@ class EpubStructureTests(unittest.TestCase):
         for name, content in (('two lists', f'<ol>{old}</ol><ol>{old}</ol>'),
                               ('wrapped', f'<div><ol>{old}</ol></div>'),
                               ('nested', f'<div> <section><ul>{old}</ul></section> </div>'),
-                              ('unordered', f'<ul>{old}</ul>')):
+                              ('unordered', f'<ul><li><span>Part</span></li>{old}</ul>')):
             variants[name] = _put_member(fallback, 'OEBPS/nav.xhtml', nav.replace('<ol/>', content))
         for name, book in variants.items():
             with self.subTest(nav=name):
