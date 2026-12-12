@@ -568,6 +568,23 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
                 self.assertEqual((None, None), decisions["auto"])
                 self.assertEqual("quote_forced", decisions["quotes"][1])
 
+    def test_an_english_title_at_either_end_of_a_low_high_speech(self):
+        # Score 1 L1: a title that opens the speech must not close the `„`.
+        for source, spoken in (
+                ("„“Home” is what we read,” Jem called.", "Home is what we read,"),
+                ("„“Home” is what we read,“ Jem called.", "Home is what we read,"),
+                ("„We read the book “Home”,” Jem called.", "We read the book Home,"),
+                ("„We read the book “Home”,“ Jem called.", "We read the book Home,")):
+            with self.subTest(source=source):
+                analysis, decisions = _decide(source)
+                close = source.index(" Jem") - 1
+                self.assertEqual([(0, close)], pq._paired_quote_intervals(source, 0, len(source)))
+                expected = [{"type": "SPOKEN", "text": spoken},
+                            {"type": "NARRATOR", "text": "Jem called."}]
+                self.assertEqual(expected, analysis["regions"])
+                for mode, decision in decisions.items():
+                    self.assertEqual((expected, "quote_presegmented"), decision, mode)
+
     def test_a_term_inside_one_speech_keeps_mains_regions(self):
         # Review 4 L1 and L2: the certified split is main's, read by hand.
         expected = {

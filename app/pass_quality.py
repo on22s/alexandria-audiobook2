@@ -309,7 +309,9 @@ def _get_open_pairs_after_mark(text, mark_at, open_pairs):
     only its own level, and the outer speech stays open. A mark closes only
     the most recently opened level among the openers it pairs with: the `”`
     of `“He read „Wojna”, then…”` closes the title, not the speech around it.
-    An inch mark changes nothing. A mark that closes nothing opens a level
+    A `“` that `dialogue_spans.classify_german_high_marks` reads as an English
+    opener inside a `„` speech closes nothing (#2775). An inch mark changes
+    nothing. A mark that closes nothing opens a level
     when it is an opener. A straight mark cannot say which way it faces, so
     one that closes a speech opened before the walk began (`tonight," he
     said`) opens a level only when `dialogue_spans.is_speech_opener_shaped`
@@ -1479,7 +1481,9 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None)
     speech that never reopens is read as the strict stack reads it, so a
     quoted verse or letter keeps its blank lines. In this reading a `”` after
     a number is an inch mark where `analyze_outer_quote_regions` reads one:
-    outside speech, or by the shared predicate inside it.
+    outside speech, or by the shared predicate inside it. A `“` that
+    `dialogue_spans.classify_german_high_marks` reads as an English opener
+    inside a `„` speech opens a title and does not close the speech (#2775).
 
     When `unpaired` is a list, an unbalanced text is not given up (#2815).
     The list receives `(begin, end)` for each stretch the walk cannot pair,
