@@ -95,6 +95,10 @@ class SubsetRunReceiptTests(unittest.TestCase):
                     flag.write_bytes(flag.name.encode())
                 result = self.run_script("run_subset.sh", **settings)
                 self.assertNotEqual(0, result.returncode)
+                for key in settings:
+                    field = key.removesuffix("_DIR").lower()
+                    self.assertEqual(f"Invalid run_subset.local.list line 1 {field}. Set {key}.\n",
+                                     result.stderr)
                 self.assertFalse(self.calls.exists())
                 for flag in flags:
                     self.assertTrue(flag.exists(), flag.name)

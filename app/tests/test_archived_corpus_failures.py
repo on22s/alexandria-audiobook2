@@ -86,6 +86,19 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
             interpreter = root / "app/env/bin/python"
             interpreter.parent.mkdir(parents=True)
             interpreter.symlink_to(sys.executable)
+            cache = root / "dedup_analysis/embeddings_cache.pkl"
+            cache.parent.mkdir()
+            cache.write_bytes(b"fixture")
+            env = get_isolated_git_environment({"ALEXANDRIA_SIBLING_PYTHON": str(root / "missing")})
+
+            def run_chain(chain):
+                result = subprocess.run(["bash", str(chain)], cwd=root, capture_output=True,
+                                        text=True, timeout=10, env=env)
+                self.assertEqual(1, result.returncode)
+                self.assertNotIn("no embedding cache", result.stderr)
+                self.assertNotIn("Sample Orbit", result.stderr + result.stdout)
+                return result.stderr
+
             rows = [{"dataset": "sample_local_book_a.zip", "book": "local_book_a"},
                     {"dataset": "other_local_book_b.zip", "book": "local_book_b"},
                     {"dataset": "plain.zip", "book": "plain"}]
@@ -105,15 +118,21 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
                         if missing != "local_book_a":
                             mapping.write_text("local_book_a\tSample Orbit\n" +
                                                ("" if missing else "local_book_b\tBlue Moon\n"))
-                        result = subprocess.run(["bash", str(chain)], cwd=root, capture_output=True,
-                                                text=True, timeout=10, env=get_isolated_git_environment())
-                        self.assertEqual(1, result.returncode)
+                        error = run_chain(chain)
                         if missing:
-                            self.assertIn(".local_books.tsv", result.stderr)
-                            self.assertIn(missing, result.stderr)
+                            self.assertIn(".local_books.tsv", error)
+                            self.assertIn(missing, error)
+                            self.assertNotIn("no speechbrain interpreter", error)
                         else:
-                            self.assertIn("no embedding cache", result.stderr)
-                        self.assertNotIn("Sample Orbit", result.stderr + result.stdout)
+                            self.assertIn("no speechbrain interpreter", error)
+                if not name.startswith("regate"):
+                    for content, failure in (("{", "JSONDecodeError"), ("{}", "KeyError")):
+                        with self.subTest(chain=name, failure=failure):
+                            selection.write_text(content)
+                            error = run_chain(chain)
+                            self.assertIn(failure, error)
+                            self.assertNotIn("no speechbrain interpreter", error)
+                    selection.write_text(json.dumps({"books": rows}))
             for source in (selection, regate):
                 result = subprocess.run(["bash", "-c", 'source run_chains/lib/local_books.sh && '
                                          'get_local_dataset_rows "$PWD" "$1" "$2"', "test", str(source), sys.executable],

@@ -43,15 +43,17 @@ if [[ $(trap -p HUP) == "trap -- '' SIGHUP" ]]; then
     if env --default-signal=HUP true 2>/dev/null; then
         exec env --default-signal=HUP "$BASH" "$0" "$@"
     fi
-    # Python ignores PIPE and XFSZ at startup. Do not pass that on to Bash.
+    # Python ignores PIPE and XFSZ at startup. Capture inherited ignores
+    # before exec so we reset only the ones Python added.
     exec python3 -I -S -c '
 import os, signal, sys
 signal.signal(signal.SIGHUP, signal.SIG_DFL)
-signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-if hasattr(signal, "SIGXFSZ"):
+if not sys.argv[1]:
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+if not sys.argv[2] and hasattr(signal, "SIGXFSZ"):
     signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
-os.execv(sys.argv[1], sys.argv[1:])
-' "$BASH" "$0" "$@"
+os.execv(sys.argv[3], sys.argv[3:])
+' "$(trap -p PIPE)" "$(trap -p XFSZ)" "$BASH" "$0" "$@"
 fi
 
 set -u

@@ -13,7 +13,8 @@ MAPPING = ".local_books.tsv"
 
 
 def normalize_name(data):
-    return re.sub(r"[\s_-]+", " ", data.decode("utf-8", "surrogateescape").lower()).strip()
+    text = data.decode("utf-8", "surrogateescape").lower().replace("&", " and ")
+    return re.sub(r"[\W_]+", " ", text).strip()
 
 
 def count_tracked_matches(root, *, titles_only=False):
@@ -31,15 +32,27 @@ def count_tracked_matches(root, *, titles_only=False):
                 names.add(normalize_name(os.path.splitext(name)[0]))
     if not names or "" in names:
         raise ValueError("Empty local book mapping or path")
+    # Slugs can omit the conjunction entirely. Keep the spelled-out form too.
+    names |= {name.replace(" and ", " ") for name in names}
+    compact = {name.replace(" ", "") for name in names}
+    # Allow joins inside a title, but don't match a prefix of a longer word.
+    joined = {name: re.compile(r"\b" + " ?".join(name) + r"\b")
+              for name in compact if len(name) >= 7}
+
+    def matches(raw):
+        text = normalize_name(raw)
+        if any(name in text for name in names):
+            return True
+        compact_text = text.replace(" ", "")
+        return any(name in compact_text and pattern.search(text) for name, pattern in joined.items())
+
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root,
                                     env=get_isolated_git_environment()).split(b"\0")
     hits = 0
     for raw in filter(None, paths):
         path = root / os.fsdecode(raw)
         data = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes()
-        data = normalize_name(data)
-        filename = normalize_name(raw)
-        hits += any(name in filename or name in data for name in names)
+        hits += matches(raw) or matches(data)
     return hits
 
 
@@ -74,6 +87,9 @@ class LocalBookNameTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
             (root / MAPPING).write_bytes(
                 b"local_book_a\tSample  Orbit\n"
+                b"local_book_a_alias\tLion's Sun & Moon\n"
+                b"local_book_d\tRock and Reed\n"
+                b"local_book_c\tToy [2]\n"
                 b"local_book_b_pair\tBlue_Moon.wav|Silver-Trail.epub\n"
                 b"collect_7\t$APP/uploads/Outer Rim.txt\n")
             records = {
@@ -81,14 +97,24 @@ class LocalBookNameTests(unittest.TestCase):
                 "dash": b"sample-orbit",
                 "lines": b"sample \r\n\t orbit",
                 "mixed": b"sample_ -\t__orbit",
+                "dropped": b"lions sun moon",
+                "separated": b"lion_s_sun__moon",
+                "conjunction": b"lions_sun_and_moon",
+                "joined": b"LionsSunMoon",
+                "prefix_LionsSunAndMoon_suffix.json": b"",
+                "punctuation": b"lion.s/sun&moon",
+                "reverse": b"rock&reed",
+                "short": b"toy.2",
                 "audio": b"blue moon",
                 "source": b"silver trail",
                 "upload": b"/elsewhere/Outer Rim.txt",
                 "key": b"outer_rim",
-                "safe": b"SampleOrbital local_book_a $APP/uploads/Other.txt",
             }
             for name, data in records.items():
                 (root / name).write_bytes(data)
             subprocess.run(["git", "add", "--", *records], cwd=root, env=env, check=True)
-            self.assertEqual(8, count_tracked_matches(root))
-            self.assertEqual(4, count_tracked_matches(root, titles_only=True))
+            self.assertEqual(len(records), count_tracked_matches(root))
+            self.assertEqual(len(records) - 4, count_tracked_matches(root, titles_only=True))
+            (root / "safe").write_bytes(b"SampleOrbital toy2 local_book_a $APP/uploads/Other.txt")
+            subprocess.run(["git", "add", "safe"], cwd=root, env=env, check=True)
+            self.assertEqual(len(records), count_tracked_matches(root))
