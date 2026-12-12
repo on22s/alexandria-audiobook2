@@ -1,0 +1,2 @@
+# Developer and CI lint only. Review the baseline before changing this pin.
+ruff==0.14.10

@@ -1,0 +1,6 @@
+# Install app/requirements-lint.txt in a tool environment on PATH, then run
+# python app/ruff_gate.py. The gate applies the reviewed per-file baseline.
+target-version = "py310"
+
+[lint]
+select = ["F", "B", "BLE001", "S110", "S112"]

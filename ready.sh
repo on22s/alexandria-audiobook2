@@ -118,5 +118,9 @@ fi
 echo "   nothing unstaged"
 
 echo
+echo "== Ruff =="
+"$python" app/ruff_gate.py || exit 1
+
+echo
 echo "== release verifier =="
 ( cd "$REPO/app" && "$python" verify_release.py --skip-evidence-recheck --local-units "$@" )
