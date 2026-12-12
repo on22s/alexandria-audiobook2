@@ -65,19 +65,20 @@ from core import (
     run_process,
 )
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
+from voice_storage import translate_voice_storage_errors
 from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, get_resolved_adapter_id_mapping, validate_adapter_name
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
                  get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
                  validate_ensemble_members, voice_category, voice_is_set)
 from delivery_clips import (DELIVERY_CLIP_NAMES, MAX_DELIVERY_LINES, DeliveryClipRecordError,
                             get_delivery_clip_record, get_delivery_line_index,
-                            get_validated_delivery_lines, is_delivery_version_id)
+                            get_validated_delivery_lines, is_delivery_version_id, is_orphaned_delivery_line)
 from delivery_clip_design import (DESIGN_IDENTITY_KEYS, get_catalogue_clip, get_clip_record_users,
                                   get_delivery_clip_filename, get_delivery_design_description,
                                   get_delivery_phrase, get_design_availability, get_designed_row,
                                   get_validated_delivery_phrase, is_child_voice)
 from timeline_anchors import (TIMELINE_KEYS, TIMELINE_VIEW_FIELDS, ambiguous_uids, build_uid_index, delete_style_points,
-                              canonical_point_payload,
+                              canonical_point_payload, normalize_anchor_uid,
                               get_anchor_uid, get_timeline_index_spelling, replace_style_point,
                               resolve_timeline_index, validate_write_anchor)
 from speaker_traits import (get_age_distance, get_library_age_group,
@@ -105,20 +106,6 @@ router = APIRouter()
 
 NarratorStrategy = Literal["global", "focus", "chapter", "character", "gender", "age",
                            "gender_age", "character_gender", "character_age", "character_gender_age"]
-
-
-def _normalize_anchor_uid(value):
-    """Validate an optional stable chunk anchor carried by a timeline point."""
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError("from_uid must be a string")
-    if not value or value != value.strip():
-        raise ValueError("from_uid must be a non-empty string without surrounding whitespace")
-    if len(value) > 128:
-        raise ValueError("from_uid is too long")
-    value.encode("utf-8")
-    return value
 
 
 class VoiceStylePoint(BaseModel):
@@ -410,7 +397,7 @@ def _require_book_token(root, book_token):
 def _mutate_book_voice_entry(speaker, mutator, book_token=None):
     timeline_edit = isinstance(mutator, _TimelineMutation)
     root = os.path.dirname(VOICE_CONFIG_PATH)
-    with ensure_book_state(root):
+    with translate_voice_storage_errors(book=True), ensure_book_state(root):
         expected_book_token = mutator.expected_book_token if timeline_edit else None
         if expected_book_token is not None and get_book_operation_token(root) != expected_book_token:
             raise AppError(409, 'Active book changed; reload Editor before saving',
@@ -468,7 +455,7 @@ def require_current_state_target(speaker, version_id, book_token, *, script=None
         raise HTTPException(status_code=409, detail="State actions require the current book token")
     if snapshot_token is None:
         data_dir = os.path.dirname(SCRIPT_PATH)
-        with ensure_book_state(data_dir):
+        with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
             snapshot_token = get_book_snapshot_token(
                 get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False))
     if snapshot_token != book_token:
@@ -828,7 +815,7 @@ def _enter_read_admission(stack, *factories):
     """Enter read-admission managers, mapping entry failures honestly.
 
     Factories are called inside the try so entry-stage construction
-    failures are mapped too. Entry-stage TimeoutError is a busy 503;
+    failures are mapped too. Entry-stage TimeoutError is a busy 409;
     entry-stage OSError/ValueError (filesystem, lock, invalid
     journal/root admission) is a 409 integrity refusal. Body-stage
     corrupt JSON/domain errors are mapped separately by each facade
@@ -837,9 +824,8 @@ def _enter_read_admission(stack, *factories):
     """
     for factory in factories:
         try:
-            stack.enter_context(factory())
-        except TimeoutError as exc:
-            raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy') from exc
+            with translate_voice_storage_errors(book=True):
+                stack.enter_context(factory())
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=409, detail=(
                 "Active book could not be verified while reading voices. "
@@ -1515,6 +1501,7 @@ def _get_stored_delivery_lines(entry):
 async def save_delivery_lines(speaker: str, request: DeliveryLinesRequest):
     """Assign a clone voice's delivery clip to lines, or clear lines (clip null).
 
+    Clear a deleted line by sending its stored from_uid with clip null.
     A keyword match on Delivery only suggests; this stored choice decides.
     Lines whose clip cannot be used are refused by generation, by name.
     """
@@ -1526,7 +1513,17 @@ async def save_delivery_lines(speaker: str, request: DeliveryLinesRequest):
         uid_index = build_uid_index(chunks)
         lines = list(stored)
         for item in request.lines:
-            index, uid = validate_write_anchor(chunks, item.from_index, _request_anchor_uid(item))
+            requested_uid = _request_anchor_uid(item)
+            if (item.clip is None and requested_uid and chunks is not None and requested_uid not in uid_index):
+                # A deleted line may share its former index with a live assignment.
+                validate_write_anchor(chunks, item.from_index, requested_uid, exact=True)
+                kept = [point for point in lines if point.get("from_uid") != requested_uid
+                        or not is_orphaned_delivery_line(point, uid_index, chunks)]
+                if len(kept) == len(lines):
+                    _refuse_timeline_write_conflict()
+                lines = kept
+                continue
+            index, uid = validate_write_anchor(chunks, item.from_index, requested_uid)
             if uid is None and chunks is not None and 0 <= index < len(chunks):
                 uid = _ensure_timeline_uid(chunks[index])
             # An assignment whose line is gone matches no index and stays stored:
@@ -1557,7 +1554,10 @@ class DeliveryClipRequest(BaseModel):
 
 
 def _refuse_delivery_clip_record(exc):
-    """One keyed 422 per reason get_delivery_clip_record refuses a clip file."""
+    """One keyed error per reason get_delivery_clip_record refuses a clip file."""
+    if exc.reason == "audio_invalid":
+        raise AppError(400, "Choose a delivery clip with valid, non-empty audio.",
+                       key="error.voice.delivery_clip_invalid_file") from exc
     if exc.reason == "not_clone":
         raise AppError(422, "Delivery clips need a clone voice with a reference recording.",
                        key="error.voice.delivery_clip_not_clone") from exc
@@ -1607,7 +1607,8 @@ def _get_entry_with_clip_record(speaker, entry, version_id, clip, ref_audio, ref
     if design_row_id is not None and (row is None or row.get("id") != design_row_id):
         _refuse_changed_design()
     try:
-        record = get_delivery_clip_record(voice, ref_audio, ref_text)
+        record = get_delivery_clip_record(voice, ref_audio, ref_text,
+                                          staged_audio_validated=design_row_id is not None)
     except DeliveryClipRecordError as exc:
         _refuse_delivery_clip_record(exc)
     catalogued = get_catalogue_clip(row, record["ref_audio"])
@@ -1690,7 +1691,7 @@ def _get_delivery_design(speaker, clip, request):
     """Validation shared by preview and freeze: no GPU, and no lock kept."""
     from routers.voice_design import DESIGNED_VOICES_MANIFEST, MAX_DESIGN_SEED
     root = os.path.dirname(VOICE_CONFIG_PATH)
-    with ensure_book_state(root):
+    with translate_voice_storage_errors(book=True), ensure_book_state(root):
         _require_book_token(root, request.book_token)
         if speaker == "NARRATOR":
             speaker = get_script_narrator_speaker()
@@ -1877,7 +1878,8 @@ async def freeze_delivery_clip(speaker: str, clip: DeliveryClipName, request: De
     Publishes the preview's file, catalogues it on the Designer row, and
     binds it to the voice or version.
     """
-    return await asyncio.to_thread(_freeze_delivery_clip, speaker, clip, request)
+    with translate_voice_storage_errors():
+        return await asyncio.to_thread(_freeze_delivery_clip, speaker, clip, request)
 
 
 @router.delete("/api/voices/{speaker}/delivery_clips/{clip}")
@@ -1954,7 +1956,7 @@ async def remove_style_point(speaker: str, from_index: int = Path(ge=0, le=2**53
                              delete_key: str | None = None):
     """Remove a style change by live index or by its exact saved badge identity."""
     try:
-        uid = _normalize_anchor_uid(from_uid)
+        uid = normalize_anchor_uid(from_uid)
     except ValueError as exc:
         _refuse_invalid_timeline_uid(exc)
     display = None
@@ -2114,7 +2116,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
 
     def check_book():
         # Snapshot, parse and state lookup are blocking: off the event loop (C31).
-        with ensure_book_state(data_dir):
+        with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
             snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
             token = get_book_snapshot_token(snapshot)
             with open(SCRIPT_PATH, "r", encoding="utf-8") as f:
@@ -2137,7 +2139,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
         raise HTTPException(status_code=503, detail=f"Active script is unavailable: {exc}") from exc
 
     def _save():
-        with ensure_book_state(data_dir):
+        with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
             current = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
             if get_book_snapshot_token(current) != book_token:
                 raise HTTPException(status_code=409, detail="Active book changed; recover this persona again for the current book")
@@ -2228,7 +2230,7 @@ def _voice_adapter_identity_same(old_type, old_adapter_id, new_type, new_adapter
 
 def _request_anchor_uid(request):
     try:
-        return _normalize_anchor_uid(getattr(request, "from_uid", None))
+        return normalize_anchor_uid(getattr(request, "from_uid", None))
     except ValueError as exc:
         _refuse_invalid_timeline_uid(exc)
 
@@ -2318,7 +2320,7 @@ def _get_replayable_version_timeline(entry):
         for point in stored:
             if point is not None:
                 VoiceVersionPoint.model_validate(point)
-                _normalize_anchor_uid(point.get("from_uid"))
+                normalize_anchor_uid(point.get("from_uid"))
     except (ValidationError, ValueError) as exc:
         _refuse_invalid_timeline_voice_document(exc)
     return stored
@@ -2343,7 +2345,7 @@ def _get_authoritative_chunks_locked(manager):
         for row in rows:
             uid = row.get("uid")
             if uid is not None and uid != "":
-                _normalize_anchor_uid(uid)
+                normalize_anchor_uid(uid)
         return rows
     except FileNotFoundError:
         return None
@@ -2516,7 +2518,7 @@ def _normalize_submitted_timeline(points, kind, stored, chunks, uid_index, ambig
     submissions = []
     for item in points:
         try:
-            uid = _normalize_anchor_uid(item.get("from_uid")) if item is not None else None
+            uid = normalize_anchor_uid(item.get("from_uid")) if item is not None else None
         except ValueError as exc:
             _refuse_invalid_timeline_uid(exc)
         submissions.append((item, uid, False))
@@ -2556,7 +2558,7 @@ def _normalize_submitted_timeline(points, kind, stored, chunks, uid_index, ambig
 
 
 def _apply_voice_save(config_data, expected_revision=None, book_token=None):
-    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
+    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
         if book_token is not None:
             snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH),
                                          allow_missing_script=True, include_voices=False)
@@ -2665,8 +2667,6 @@ async def save_voice_config(config_data: Dict[str, Optional[VoiceConfigItem]],
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except TimeoutError:
-        raise AppError(503, 'Voice config is busy (locked by another operation); please try again.', key='error.voice.config_busy')
     return {"status": "saved"}
 
 
@@ -2763,10 +2763,8 @@ def _ensure_voice_snapshot():
 
 @router.get("/api/voice_config/snapshot")
 async def get_guarded_voice_snapshot():
-    try:
+    with translate_voice_storage_errors(book=True):
         return await asyncio.to_thread(_ensure_voice_snapshot)
-    except TimeoutError:
-        raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy')
 
 
 @router.post("/api/voice_config/save")
@@ -2778,8 +2776,6 @@ async def save_guarded_voice_config(request: GuardedVoiceSaveRequest):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except TimeoutError:
-        raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy')
 
 
 class SingleVoicePreviewRequest(BaseModel):
@@ -3212,7 +3208,8 @@ def _ensure_single_voice_preview(request):
 @router.post("/api/voice_config/single-voice-preview")
 async def preview_single_voice(request: SingleVoicePreviewRequest):
     try:
-        return await asyncio.to_thread(_ensure_single_voice_preview, request)
+        with translate_voice_storage_errors(book=True):
+            return await asyncio.to_thread(_ensure_single_voice_preview, request)
     except VoiceConfigConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
@@ -3226,8 +3223,6 @@ async def preview_single_voice(request: SingleVoicePreviewRequest):
         raise HTTPException(status_code=400, detail=(
             "Active book data is corrupt and cannot be previewed. "
             "Restore the book state or reload the script, then preview again.")) from exc
-    except TimeoutError:
-        raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy')
     except OSError as exc:
         # Filesystem admission/read failures (lock, state, voice files) are
         # honest 409 refusals matching the source-preview sibling, never
@@ -3244,7 +3239,7 @@ class VoiceSeedRepairRequest(BaseModel):
 
 
 def _apply_voice_seed_repair(request):
-    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
+    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
         with file_lock(VOICE_CONFIG_PATH):
             snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH), allow_missing_script=True)
             if get_book_snapshot_token(snapshot) != request.book_token:
@@ -3270,8 +3265,6 @@ async def apply_voice_seed_repair(request: VoiceSeedRepairRequest):
         return await asyncio.to_thread(_apply_voice_seed_repair, request)
     except VoiceConfigConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except TimeoutError:
-        raise AppError(503, 'Book or voices are busy; please try again.', key='error.voice.busy')
 
 
 # --- Auto-suggest best LoRA voice per character -------------------------------
@@ -3559,7 +3552,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     # Sync implementation that makes a blocking LLM call and file I/O.
     # Called via asyncio.to_thread from the async endpoint above.
     data_dir = os.path.dirname(SCRIPT_PATH)
-    with ensure_book_state(data_dir):
+    with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
         if not os.path.exists(SCRIPT_PATH):
             raise HTTPException(status_code=400, detail="No script found. Generate a script first.")
 
@@ -3934,7 +3927,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
     catalog = _build_lora_candidates()
     identities = get_lora_candidate_id_map(catalog)
     candidates = {c["adapter_id"]: c for c in catalog}
-    with ensure_book_state(os.path.dirname(SCRIPT_PATH)):
+    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(SCRIPT_PATH)):
         counts = _script_line_counts()
         book_id = get_active_book_id()
         if cast_name and not book_id:

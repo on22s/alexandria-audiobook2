@@ -493,6 +493,39 @@ class FrontendTests(unittest.TestCase):
         self.assertIn("API.post('/api/voice_library/save'", keep)
         self.assertIn("return false;", keep)
 
+    def test_keep_current_voices_stops_on_a_busy_library_but_not_on_an_existing_cast(self):
+        """Both answers are 409. Only the unkeyed duplicate-cast refusal means
+        the cast exists; a keyed busy refusal must not go on to save."""
+        import subprocess
+        script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const source=fs.readFileSync(process.argv[1],'utf8');
+const body=source.slice(source.indexOf('async function keepCurrentVoicesIfAsked()'),source.indexOf('async function generatePersonas()'));
+async function run(castError){
+ const posts=[],errors=[];
+ const el={style:{display:''},checked:true};
+ const ctx={document:{getElementById:()=>el},_voicesScopeState:()=>({have:['ALICE']}),_keepCastName:()=>'Keep',
+  t:(k,f)=>f,showToast(){},showActionError:(...a)=>errors.push(a),
+  API:{post:async(url,data)=>{posts.push(url);if(url.endsWith('/casts')&&castError){throw castError;}return {ok:true};}}};
+ vm.createContext(ctx);vm.runInContext(body+';this.keep=keepCurrentVoicesIfAsked;',ctx);
+ return {result:await ctx.keep(),posts,errors};
+}
+(async()=>{
+ const dup=Object.assign(new Error("Cast 'Keep' already exists."),{status:409});
+ let r=await run(dup);
+ assert.strictEqual(r.result,true);
+ assert.deepStrictEqual(r.posts,['/api/voice_library/casts','/api/voice_library/save']);
+ const busy=Object.assign(new Error('busy'),{status:409,messageKey:'error.voice.library_busy'});
+ r=await run(busy);
+ assert.strictEqual(r.result,false);
+ assert.deepStrictEqual(r.posts,['/api/voice_library/casts']);
+ assert.strictEqual(r.errors.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result = subprocess.run(['node', '-e', script, str(_STATIC_DIR / 'js/app-core.js')],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
     def test_snapshot_button_shows_with_the_run_and_posts_a_name(self):
         html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
         js = _read_frontend_source()

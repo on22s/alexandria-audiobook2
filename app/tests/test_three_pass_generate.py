@@ -186,9 +186,9 @@ class PassHelperTests(unittest.TestCase):
         self.assertTrue(tp.validate_segment_quality(source, entries)["passed"])
 
     def test_prose_before_a_quoted_term_stays_in_the_narration(self):
-        for gap in ("\n\n", "\n \n", "\n\xa0\n", "\u2029"):
+        for gap in ("\n\n", "\n \n", "\n\xa0\n", "\u2028\u2028", "\u2029"):
             for word in ("The", "An", "Those", "My", "Then", "Each", "Tom’s", "When", "By",
-                         "Or", "Thus", "Therefore"):
+                         "Or", "Thus", "Therefore", "Rusty"):
                 lead = f"It's here.{gap}{word}"
                 source = f"{lead} “weatherproof” crate leaked."
                 analysis = tp.analyze_outer_quote_regions(source)
@@ -201,6 +201,83 @@ class PassHelperTests(unittest.TestCase):
             with self.subTest(name=name):
                 explicit = tp.split_outer_quote_regions(f"{name}: “Aye!”")
                 self.assertEqual([{"type": "SPOKEN", "text": "Aye!", "source_label": name}], explicit)
+
+    def test_label_depends_on_the_whole_quote(self):
+        for prefix, quote, after in (
+                ("Chapter II\n\n", "Go!", " She left."),
+                ("XXVII\n", "Pieces of Eight", ""),
+                ("Anne ", "came there,", " But paused."),
+                ("More ", "evidence", " appeared."),
+                ("Anne ", "Come!", " she called."),
+                ("Anne ", "Come!", ", she called."),
+                ("Then: ", "We must leave.", ""),
+                ("Then：", "We must leave.", ""),
+                ("Then—", "We must leave.", ""),
+                ("And Kurt:\n\n", "We must leave.", ""),
+                ("Then ", "We must leave.", "")):
+            for left, right in (("“", "”"), ('"', '"')):
+                source = f"{prefix}{left}{quote}{right}{after}"
+                analysis = tp.analyze_outer_quote_regions(source)
+                for mode in ("quotes", "lexical"):
+                    with self.subTest(source=source, mode=mode):
+                        rows, _ = tp.quote_regions_decision(mode, source, analysis)
+                        self.assertTrue(rows)
+                        self.assertEqual({"type": "NARRATOR", "text": prefix.strip()}, rows[0])
+                        self.assertFalse(any("source_label" in row for row in rows))
+        for name, gap, quote in (("Coroner", ": ", "Yes"), ("The Judge", ":\n\n", "Yes"),
+                                 ("Coroner", "：", "Yes"),
+                                 ("Subaru", " ", "My plan to “impress everyone” has failed."),
+                                 ("Beatrice", " ", "Took it? …"), ("Anne", " ", "Go!"),
+                                 ("Anne", " ", "Go?"), ("Anne", " ", "Wait—"),
+                                 ("Anne", " ", "Wait--")):
+            with self.subTest(name=name, quote=quote):
+                rows = tp.split_outer_quote_regions(f"{name}{gap}“{quote}” Emilia nodded.")
+                self.assertEqual(name, rows[0].get("source_label"))
+
+    def test_corner_labels_include_groups_and_pronouns(self):
+        for name in ("Mara", "Kazuma", "All", "Everyone", "???", "Both",
+                     "He", "She", "We", "They", "It", "You", "I"):
+            for quote in ("「Wait」", "『Wait』"):
+                with self.subTest(name=name, quote=quote):
+                    rows = tp.split_outer_quote_regions(f"{name}{quote}")
+                    self.assertEqual([{"type": "SPOKEN", "text": "Wait", "source_label": name}], rows)
+
+    def test_chunk_cut_after_a_title_keeps_the_name_in_narration(self):
+        chunk = 'Vale: “Wait!”'
+        for before in ("He returned Mr.", "She asked", "The captain turned to Dr."):
+            with self.subTest(before=before):
+                analysis = list(tp.iter_chunk_quote_analyses([before, chunk]))[1]
+                self.assertEqual({"type": "NARRATOR", "text": "Vale:"}, analysis["regions"][0])
+                self.assertEqual((None, None), tp.quote_regions_decision("auto", chunk, analysis))
+        analysis = list(tp.iter_chunk_quote_analyses(["He returned.", chunk]))[1]
+        self.assertEqual("Vale", analysis["regions"][0].get("source_label"))
+
+        for tail, expected in (("she called.", None), ("She left.", "Vale")):
+            analysis = next(tp.iter_chunk_quote_analyses(['Vale “Go!”', tail]))
+            self.assertEqual(expected, analysis["regions"][0].get("source_label"))
+
+    def test_auto_leaves_the_uncertain_label_to_the_model(self):
+        for lead in ("Rusty “weatherproof” crates leaked.", "Anne “came there,” but stayed.",
+                     "Then: “We must leave.”", "Chapter II\n\n“Go!”"):
+            source = lead + ' “Wait,” Mara said.'
+            with self.subTest(lead=lead):
+                analysis = tp.analyze_outer_quote_regions(source)
+                self.assertEqual((None, None), tp.quote_regions_decision("auto", source, analysis))
+                narrated = [{"type": "NARRATOR", "text": lead}, {"type": "SPOKEN", "text": "Wait,"},
+                            {"type": "NARRATOR", "text": "Mara said."}]
+                for supplied in (None, analysis):
+                    def accepts(rows):
+                        return tp.validate_segment_quality(source, rows, supplied, auto_quote_roles=True)["passed"]
+                    self.assertTrue(accepts(narrated))
+                    self.assertTrue(accepts(analysis["regions"]))
+                    self.assertFalse(accepts([{"type": "NARRATOR", "text": source}]))
+                    self.assertFalse(accepts([{**narrated[0], "text": lead.split(maxsplit=1)[1]}, *narrated[1:]]))
+
+        tagged = "Chapter II\n\n“Go!” she said."
+        analysis = tp.analyze_outer_quote_regions(tagged)
+        self.assertEqual((None, None), tp.quote_regions_decision("auto", tagged, analysis))
+        self.assertFalse(tp.validate_segment_quality(
+            tagged, [{"type": "NARRATOR", "text": tagged}], analysis, auto_quote_roles=True)["passed"])
 
     def test_reporting_clause_is_not_treated_as_source_speaker_label(self):
         source = 'She said “Come home.”'

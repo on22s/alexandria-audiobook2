@@ -27,7 +27,7 @@ import re
 import threading
 from typing import NamedTuple
 
-from timeline_anchors import build_uid_index, get_style_timeline_index, resolve_timeline_index
+from timeline_anchors import build_uid_index, get_style_timeline_index, normalize_anchor_uid, resolve_timeline_index
 
 DELIVERY_CLIP_NAMES = ("whisper", "shout")
 DELIVERY_VERSION_PREFIX = "delivery:"
@@ -92,9 +92,7 @@ def get_validated_delivery_lines(lines):
         raise ValueError("delivery_lines must be a list of points")
     for point in lines:
         get_style_timeline_index(point)
-        uid = point.get("from_uid")
-        if uid is not None and (not isinstance(uid, str) or not uid):
-            raise ValueError("delivery_lines from_uid must be a non-empty string")
+        normalize_anchor_uid(point.get("from_uid"))
     return lines
 
 
@@ -406,6 +404,12 @@ def get_delivery_clip_views(voice_config, chunks):
     return views
 
 
+def is_orphaned_delivery_line(point, uid_index, chunks):
+    """An empty uid index still uses recorded positions in legacy books."""
+    index = get_delivery_line_index(point, uid_index)
+    return index is None or index >= len(chunks)
+
+
 def get_orphaned_delivery_lines(voice_config, chunks):
     """-> {voice name: count} of assignments that apply to no line of the book.
 
@@ -423,8 +427,7 @@ def get_orphaned_delivery_lines(voice_config, chunks):
             lines = get_validated_delivery_lines(entry.get("delivery_lines"))
         except ValueError:
             continue
-        indices = [get_delivery_line_index(point, uid_index) for point in lines]
-        count = sum(1 for index in indices if index is None or index >= len(chunks))
+        count = sum(is_orphaned_delivery_line(point, uid_index, chunks) for point in lines)
         if count:
             counts[name] = count
     return counts
@@ -471,13 +474,13 @@ class DeliveryClipRecordError(ValueError):
         self.reason = reason
 
 
-def get_delivery_clip_record(voice, ref_audio, ref_text):
+def get_delivery_clip_record(voice, ref_audio, ref_text, *, staged_audio_validated=False):
     """-> the stored record for a clip file registered against one clone voice.
 
     The clip must be a file directly inside designed_voices/ or clone_voices/,
     the same depth as an ordinary reference. Refusals raise
     ``DeliveryClipRecordError`` with reason not_clone, path, symlink,
-    file_missing, reference_unreadable or clip_unreadable.
+    file_missing, reference_unreadable, audio_invalid or clip_unreadable.
     """
     from tts import voice_category
     if voice_category(voice) != "clone" or not isinstance(voice.get("ref_audio"), str) or not voice["ref_audio"]:
@@ -499,8 +502,16 @@ def get_delivery_clip_record(voice, ref_audio, ref_text):
         reference = get_voice_asset_sha256(voice["ref_audio"])
     except (OSError, ValueError) as exc:
         raise DeliveryClipRecordError("reference_unreadable") from exc
+    from audio_validation import GeneratedAudioError, validate_generated_audio
     try:
+        if not staged_audio_validated:
+            before = _get_file_key(path)
+            validate_generated_audio(path, "delivery clip")
         digest = get_voice_asset_sha256(relative)
+        if not staged_audio_validated and before != _get_file_key(path):
+            raise ValueError("Delivery clip changed during registration")
+    except GeneratedAudioError as exc:
+        raise DeliveryClipRecordError("audio_invalid") from exc
     except (OSError, ValueError) as exc:
         raise DeliveryClipRecordError("clip_unreadable") from exc
     return {"ref_audio": relative, "ref_text": ref_text, "sha256": digest,

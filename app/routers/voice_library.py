@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from core import (
+    AppError,
     DESIGNED_VOICES_DIR,
     LORA_MODELS_DIR,
     CAST_MAJOR_LINE_THRESHOLD,
@@ -41,6 +42,7 @@ from core import (
 from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
+from voice_storage import translate_voice_storage_errors
 from routers.voices import _apply_book_voice_update, _refuse_reserved_delivery_version, _voice_asset_summary
 from delivery_clips import is_delivery_version_id
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
@@ -115,12 +117,9 @@ def _mutate_voice_library(mutator, companion_paths=()):
 
 
 async def _mutate_voice_library_async(mutator):
-    """Offload _mutate_voice_library to a worker thread so file_lock's wait loop
-    can't block the event loop; turns lock-contention timeouts into a 503."""
-    try:
+    """Keep the library lock wait off the event loop."""
+    with translate_voice_storage_errors(library=True):
         return await asyncio.to_thread(_mutate_voice_library, mutator)
-    except TimeoutError:
-        raise HTTPException(status_code=503, detail="Voice library is busy (locked by another operation); please try again.")
 
 
 def _load_character_aliases() -> dict:
@@ -302,8 +301,7 @@ def _apply_cast_to_config_file(config_path: str, lib: dict, cast_name: str,
     lock, write it back atomically if anything changed, and return the list of
     characters that were applied.
 
-    Raises TimeoutError if the lock can't be acquired - callers should map that
-    to a 503 (single-book) or a per-book error entry (bulk).
+    The route translates lock timeouts and full disks after the locks unwind.
     """
     with file_lock(config_path):
         current_config = safe_load_json(config_path, default={})
@@ -465,10 +463,8 @@ def save_catalog_member(request: CatalogMemberRequest):
         members[key] = _make_library_entry(name, config, 0, voice['book_id'])
         return {"cast": cast_name, "key": key, "name": name}
 
-    try:
+    with translate_voice_storage_errors(library=True):
         return _mutate_voice_library(save, companion_paths=(get_casting_marks_path(VOICE_LIBRARY_PATH),))
-    except TimeoutError as error:
-        raise HTTPException(status_code=503, detail="Voice library is busy; try again.") from error
 
 
 @router.post("/api/voice_library/favorites/{adapter_id}")
@@ -572,17 +568,16 @@ def _save_voice_library_sync(request):
 @router.post("/api/voice_library/save")
 async def voice_library_save(request: LibrarySaveRequest):
     """Save selected current-book characters into a cast (NARRATOR -> shared by default)."""
-    try:
+    with translate_voice_storage_errors(book=True):
         return await asyncio.to_thread(_save_voice_library_sync, request)
-    except TimeoutError:
-        raise HTTPException(status_code=503, detail="Voice library or current book is busy; please try again.")
 
 
 @router.post("/api/voice_library/match")
 async def voice_library_match(request: CastCreateRequest):
     """Fuzzy-match the current book's characters against a cast (+shared pool).
     Returns proposals for the user to confirm before applying. `name` = cast name."""
-    return await asyncio.to_thread(_build_cast_match_response, request)
+    with translate_voice_storage_errors(book=True):
+        return await asyncio.to_thread(_build_cast_match_response, request)
 
 
 def _build_cast_match_response(request: CastCreateRequest):
@@ -606,7 +601,8 @@ async def voice_library_match_bulk(request: CastMatchBulkRequest):
     """Fuzzy-match the union of characters across several saved books against a
     cast (+shared pool). Same proposal shape as /api/voice_library/match, but
     `line_count` is the sum across all selected books."""
-    return await asyncio.to_thread(_build_bulk_cast_match_response, request)
+    with translate_voice_storage_errors(book=True):
+        return await asyncio.to_thread(_build_bulk_cast_match_response, request)
 
 
 def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
@@ -648,6 +644,24 @@ def get_cast_label_persistence_warning(cast_name: str) -> str:
             "mappings when applying this cast to another book.")
 
 
+def _remember_labels_with_warning(cast_name, mapping, applied):
+    """A label write cannot undo an assignment that has already committed."""
+    if not applied:
+        return []
+    try:
+        with translate_voice_storage_errors(library=True):
+            _remember_applied_labels(cast_name, mapping, applied)
+    except AppError as error:
+        logger.warning("Applied cast '%s' but could not record the labels: %s", cast_name, error.detail)
+        if error.message_key == "error.voice.library_busy":
+            return [get_cast_label_persistence_warning(cast_name)]
+        if error.message_key == "error.voice.disk_full":
+            return [f"Voices from cast '{cast_name}' were applied, but learned character labels "
+                    f"could not be saved. {error.detail}"]
+        raise
+    return []
+
+
 @router.post("/api/voice_library/apply")
 async def voice_library_apply(request: LibraryApplyRequest):
     """Apply confirmed cast members onto the current voice_config by the given mapping."""
@@ -656,18 +670,10 @@ async def voice_library_apply(request: LibraryApplyRequest):
     # Offload to a worker thread so file_lock's wait loop can't block the event loop.
     # Hold the lock across the read-modify-write so this can't race a batch
     # review's concurrent speaker-rename remap of the same file.
-    try:
+    with translate_voice_storage_errors(book=True):
         applied = await asyncio.to_thread(
             _apply_cast_to_current_book, cast_name, request.mapping, request.book_token)
-    except TimeoutError:
-        raise HTTPException(status_code=503, detail="Voice config is busy (locked by another operation); please try again.")
-    warnings = []
-    try:
-        await asyncio.to_thread(_remember_applied_labels, cast_name, request.mapping, applied)
-    except TimeoutError:
-        logger.warning("Applied cast '%s' but could not record the labels (library locked).", cast_name)
-        if applied:
-            warnings.append(get_cast_label_persistence_warning(cast_name))
+    warnings = await asyncio.to_thread(_remember_labels_with_warning, cast_name, request.mapping, applied)
 
     return {"status": "applied", "cast": cast_name, "applied": applied, "count": len(applied),
             "warnings": warnings}
@@ -682,9 +688,10 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
 
     def _apply_all():
         # Preserve the existing request-level error for an initially absent cast.
-        with file_lock(VOICE_LIBRARY_PATH):
+        with translate_voice_storage_errors(library=True), file_lock(VOICE_LIBRARY_PATH):
             _get_cast_library(cast_name)
         results = []
+        storage_error = None
         seen = set()
         for name in request.script_names:
             if not _is_safe_saved_script_name(name) or name in seen:
@@ -693,20 +700,24 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
                 continue
             seen.add(name)
             try:
-                applied = _apply_cast_to_saved_book(name, cast_name, request.mapping)
-            except (TimeoutError, HTTPException) as error:
-                detail = error.detail if isinstance(error, HTTPException) else str(error)
-                results.append({"name": name, "applied": [], "count": 0, "error": detail})
+                with translate_voice_storage_errors(book=True):
+                    applied = _apply_cast_to_saved_book(name, cast_name, request.mapping)
+            except HTTPException as error:
+                result = {"name": name, "applied": [], "count": 0, "error": error.detail}
+                if isinstance(error, AppError) and isinstance(error.__cause__, OSError):
+                    result.update(status_code=error.status_code, message_key=error.message_key)
+                    storage_error = error
+                results.append(result)
                 continue
 
             results.append({"name": name, "applied": applied, "count": len(applied)})
         applied_union = sorted({c for r in results for c in r["applied"]})
-        try:
-            _remember_applied_labels(cast_name, request.mapping, applied_union)
-        except TimeoutError:
-            logger.warning("Applied cast '%s' in bulk but could not record the labels (library locked).", cast_name)
-            warning = get_cast_label_persistence_warning(cast_name)
-            results = [{**result, "warnings": [warning]} if result["applied"] else result
+        # A uniform storage failure can be retried as one request. Keep mixed outcomes per book.
+        if storage_error and all(r.get("message_key") == storage_error.message_key for r in results):
+            raise storage_error
+        warnings = _remember_labels_with_warning(cast_name, request.mapping, applied_union)
+        if warnings:
+            results = [{**result, "warnings": warnings} if result["applied"] else result
                        for result in results]
         return results
 
