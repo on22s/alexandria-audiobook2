@@ -103,11 +103,14 @@ class XhtmlVisibilityTests(unittest.TestCase):
                       '<section>Alpha.</section>', '<article>Alpha.</article>',
                       '<table><tr><td>Alpha.</td></tr></table>'):
             for namespace in ('', f' xmlns="{XHTML_NS}"'):
-                doc = (f'<html{namespace} xmlns:x="urn:book"><body>{block}'
-                       '<x:t>Gamma.</x:t></body></html>')
-                with self.subTest(block=block, namespace=namespace):
-                    raw = make_epub('', raw_document=doc, toc_links=[])
-                    self.assertEqual('Alpha.\n\nGamma.', extract_epub_text('test.epub', archive_bytes=raw))
+                # Whitespace between the block and the prefixed element keeps the paragraph break.
+                for gap in ('', '\n'):
+                    doc = (f'<html{namespace} xmlns:x="urn:book"><body>{block}{gap}'
+                           '<x:t>Gamma.</x:t></body></html>')
+                    with self.subTest(block=block, namespace=namespace, gap=gap):
+                        raw = make_epub('', raw_document=doc, toc_links=[])
+                        self.assertEqual('Alpha.\n\nGamma.',
+                                         extract_epub_text('test.epub', archive_bytes=raw))
         for markup, expected in (
                 ('Al<x:b>pha</x:b> beta.', 'Alpha beta.'),
                 ('Alpha <x:b>beta</x:b>.', 'Alpha beta.'),
