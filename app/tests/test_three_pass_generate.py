@@ -256,6 +256,29 @@ class PassHelperTests(unittest.TestCase):
             analysis = next(tp.iter_chunk_quote_analyses(['Vale “Go!”', tail]))
             self.assertEqual(expected, analysis["regions"][0].get("source_label"))
 
+    def test_only_a_label_at_the_cut_depends_on_the_previous_chunk(self):
+        chunks = ['He returned Mr.', '“Hi.” Vale: “Wait!”']
+        analysis = list(tp.iter_chunk_quote_analyses(chunks))[1]
+        self.assertEqual([{"type": "SPOKEN", "text": "Hi."},
+                          {"type": "SPOKEN", "text": "Wait!", "source_label": "Vale"}],
+                         analysis["regions"])
+
+    def test_a_lowercase_next_paragraph_keeps_the_speaker_label(self):
+        rows = tp.split_outer_quote_regions('It began.\n\nAnne “Wait!”\n\nshe was gone.')
+        self.assertEqual({"type": "SPOKEN", "text": "Wait!", "source_label": "Anne"}, rows[1])
+        self.assertEqual({"type": "NARRATOR", "text": "she was gone."}, rows[2])
+
+    def test_only_current_auto_records_a_label_hint_before_a_reversed_opener(self):
+        source = 'Chapter II\n\n”Wait!”'
+        for policy in (True, False, tp.LEGACY_AUTO_QUOTE_ROLES):
+            with self.subTest(policy=policy):
+                analysis = tp.analyze_outer_quote_regions(source, auto_quote_roles=policy)
+                self.assertEqual({"type": "NARRATOR", "text": "Chapter II"}, analysis["regions"][0])
+                if policy is True:
+                    self.assertEqual([source.index("”")], analysis["source_label_hints"])
+                else:
+                    self.assertNotIn("source_label_hints", analysis)
+
     def test_auto_leaves_the_uncertain_label_to_the_model(self):
         for lead in ("Rusty “weatherproof” crates leaked.", "Anne “came there,” but stayed.",
                      "Then: “We must leave.”", "Chapter II\n\n“Go!”"):
