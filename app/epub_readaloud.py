@@ -59,6 +59,9 @@ from alexandria_alignment import (
     encode_epub_markup_as_utf8,
     get_epub_markup_refusal,
     get_epub_navigation_export_bytes,
+    get_toc_navigation,
+    is_toc_navigation,
+    is_safe_epub_member_name,
     html_hidden_handling_applies,
     is_html_hidden_attrs,
 )
@@ -74,8 +77,7 @@ from epub_package import (EpubAmbiguousResourceError,
                           is_html_document, is_linear_spine_item,
                           is_navigation_document, is_ncx_document,
                           parse_epub_xhtml_chapter, parse_epub_xml,
-                          split_epub_href, split_epub_navigation_href,
-                          split_xml_tokens)
+                          split_epub_href, split_epub_navigation_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -162,36 +164,6 @@ def _decode_uri_fragment(raw, what, *, optional=False):
             return None
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
     return decoded
-
-
-def is_toc_navigation(element):
-    """Return whether ``element`` is a nav typed EPUB 3 ``toc``.
-
-    ``epub:type`` is a token list split on XML whitespace
-    (:func:`epub_package.split_xml_tokens`), so ``epub:type="landmarks toc"``
-    names the toc (#2652); ``TOC``, ``tocx``, ``landmarks&#160;toc`` and a
-    non-nav element do not. One rule for the spine reader, the nav-link
-    repair and the output validator (Rule 15).
-    """
-    if _local(element.tag) != 'nav':
-        return False
-    epub_type = element.get('{%s}type' % OPS_NS) or element.get('epub:type') or ''
-    return 'toc' in split_xml_tokens(epub_type)
-
-
-def get_toc_navigation(root):
-    """Return the nav document's table of contents, or ``None``.
-
-    The first nav typed ``toc`` in document order is the table of contents,
-    as the spine reader reads it. A later nav typed ``toc`` (non-conforming:
-    EPUB 3.3 allows one) is advisory and is neither checked nor counted by the
-    output validator, so it cannot refuse an export or inflate ``toc_entries``.
-    Conversely, an empty or link-less first ``toc`` nav (empty ``<ol>`` or
-    ``<a>`` without ``href``) refuses the export even when a valid ``toc`` nav
-    follows. Export and import pick differently here: import takes the first
-    ``toc`` nav with a usable link (import leftover).
-    """
-    return next((element for element in root.iter() if is_toc_navigation(element)), None)
 
 
 def _decode_nav_href_fragment(href):
@@ -413,7 +385,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                         continue
                     label = ' '.join(''.join(link.itertext()).split())
                     href = link.get('href') or ''
-                    if not label:
+                    if not label or not href:
                         continue
                     parsed = split_epub_navigation_href(href)
                     if parsed is None:
@@ -564,13 +536,12 @@ def _get_extracted_segment_texts(raw, path, root, segments):
     return {element: _visible_text(shadow, _EXCLUDE_METADATA) for element, shadow in segment_roots.items()}
 
 
-def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets, chunk):
+def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets):
     """Map real insertion offsets to segment starts in the unlabelled chapter."""
     if _first_visible_body(root)[1] is None:
         return {}
     targets = get_targets().get(path, ())
-    if not any(len(words) < len(chunk) and words == chunk[:len(words)]
-               for _, label in targets if (words := get_spoken_words(label))):
+    if not targets:
         return {}
     from routers.script import _get_epub_toc_title_decisions, get_epub_resource_text_with_anchors
     from speech_policy import SCENE_BREAK_MARKER
@@ -982,7 +953,7 @@ def get_word_alignment_score(source_words, script_words):
 
 
 def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
-                    title_words=None, allow_open_end=False, spine_segments=None,
+                    title_words=None, interior_titles=None, allow_open_end=False, spine_segments=None,
                     source_normalizations=None, initial_consumed=None):
     """Smallest segment run from ``first`` that ends with a chunk boundary.
 
@@ -1006,7 +977,9 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
     ``title_words`` (#2560) are a navigation label's words spoken at the
     start of the group's first chunk ahead of any segment: they must match
     those chunk words, no member owns them, and a lone segment they lead is
-    returned as a group so its word window leaves them out.
+    returned as a group so its word window leaves them out. On a retry,
+    interior_titles supplies extraction's exact insertions between segments.
+    These words also fall outside both adjacent highlight windows.
     """
     if carried is not None:
         group_start, matched = carried
@@ -1037,6 +1010,10 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
         words = segment_words[index]
         if not words:
             continue
+        if interior_titles and index > first:
+            for label in interior_titles.get(index, ()):
+                if not _try_words(get_spoken_words(label)):
+                    return None, cursor, False, (), {}
         saved_book, saved_spoken, saved_end, saved_checked = (
             len(book), len(spoken), end, checked)
         if not _try_words(words):
@@ -1072,7 +1049,7 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
     return None, cursor, False, (), {}
 
 
-def _get_title_prefixed_groups(labels, skipped_labels, segment_index, segment_words,
+def _get_title_prefixed_groups(insertions, skipped_labels, segment_index, segment_words,
                                script_words, cursor, *, allow_span, spine_segments,
                                source_normalizations, initial_consumed):
     """Navigation labels spoken at the start of the chunk before their segment (#2560).
@@ -1083,7 +1060,7 @@ def _get_title_prefixed_groups(labels, skipped_labels, segment_index, segment_wo
     """
     chunk = script_words[cursor]
     found = []
-    remaining = (tuple(get_spoken_words(label)) for label in labels)
+    remaining = (tuple(get_spoken_words(label)) for label in insertions.get(segment_index, ()))
     # Earlier whole title chunks can consume separate insertions at this
     # boundary. The combined chunk needs an insertion still ahead of them.
     for skipped in skipped_labels:
@@ -1094,6 +1071,7 @@ def _get_title_prefixed_groups(labels, skipped_labels, segment_index, segment_wo
             continue
         members, end, _is_open, used, overrides = _get_span_group(
             segment_words, segment_index, script_words, cursor, title_words=words,
+            interior_titles=insertions,
             spine_segments=spine_segments, source_normalizations=source_normalizations,
             initial_consumed=initial_consumed)
         if members and (allow_span or len(members) == 1):
@@ -1135,7 +1113,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     that segment fails to map, and the chunk at the cursor is exactly one
     of those labels, is the chunk consumed with no highlight and the
     segment retried; a heading that is really in the text always maps
-    first. For the first words of a longer chunk, ``get_inserted_titles``
+    first. For labels within a longer chunk, ``get_inserted_titles``
     supplies actual insertions at the segment start. When a label fits
     (#2560), the segment, or the smallest run of segments that ends on a
     chunk boundary, takes the whole chunk range; its rows carry
@@ -1283,6 +1261,18 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                                 source_normalizations=source_normalizations,
                                 initial_consumed=consumed)
                 if allow_span else (None, cursor, False, (), {}))
+            if not members and inserted_titles is None and get_inserted_titles is not None:
+                # A span can reach a label several chunks past the cursor.
+                # Cache the document's insertions independently of that cursor.
+                inserted_titles = get_inserted_titles()
+            if not members and allow_span and inserted_titles:
+                # A single chunk can cover the preceding paragraph, an
+                # inserted title and its paragraph. Require exact book order
+                # and a real chunk boundary within this file.
+                members, group_end, still_open, used, group_overrides = _get_span_group(
+                    segment_words, segment_index, script_words, cursor,
+                    interior_titles=inserted_titles, spine_segments=spine_segments,
+                    source_normalizations=source_normalizations, initial_consumed=consumed)
             if members:
                 consumed.update(used)
                 _append_group(members, cursor, group_end, still_open, still_open,
@@ -1293,17 +1283,18 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                     break
                 continue
             titles = (optional_titles or {}).get(segment_index, ())
-            if any(get_spoken_words(label) == script_words[cursor] for label in titles):
+            actual_titles = (inserted_titles or {}).get(segment_index, ())
+            skipped = skipped_labels.get(segment_index, ())
+            if any(get_spoken_words(label) == script_words[cursor]
+                   for label in (actual_titles or titles)[len(skipped):]):
                 # An inserted navigation title was spoken here: its audio
                 # plays without a highlight, then this segment is retried.
                 skipped_labels.setdefault(segment_index, []).append(tuple(script_words[cursor]))
                 cursor += 1
                 segment_index -= 1
                 continue
-            if inserted_titles is None and get_inserted_titles is not None:
-                inserted_titles = get_inserted_titles(script_words[cursor])
             prefixed = _get_title_prefixed_groups(
-                (inserted_titles or {}).get(segment_index, ()), skipped_labels.get(segment_index, ()),
+                inserted_titles or {}, skipped,
                 segment_index, segment_words, script_words, cursor, allow_span=allow_span,
                 spine_segments=spine_segments,
                 source_normalizations=source_normalizations, initial_consumed=consumed)
@@ -1759,7 +1750,6 @@ def _read_archive_member_bounded(archive, name, max_bytes, *, member_index=None)
     refused without ever holding more than ``max_bytes + 1``
     decompressed bytes.
     """
-    from pathlib import PureWindowsPath
     from archive_utils import read_zip_member_bounded
     if not isinstance(name, str) or not name:
         raise ValueError("Invalid EPUB archive member.")
@@ -1769,10 +1759,7 @@ def _read_archive_member_bounded(archive, name, max_bytes, *, member_index=None)
     info = members[name]
     if info is None:
         raise ValueError("EPUB archive member is ambiguous: %s" % name)
-    path = PurePosixPath(name)
-    if (not path.parts or "\\" in name or "\0" in name or path.is_absolute()
-            or PureWindowsPath(name).drive or ".." in path.parts
-            or name != path.as_posix()):
+    if not is_safe_epub_member_name(name):
         raise ValueError("Unsafe EPUB archive member: %s" % name)
     if info.is_dir() or (info.flag_bits & 0x1):
         raise ValueError("EPUB archive member is unsafe or encrypted: %s" % name)
@@ -1971,13 +1958,9 @@ def _validate_retained_member_name(name):
     member names byte-identically; refuses only traversal, absolute,
     drive/backslash, duplicate, encrypted or symlink members.
     """
-    from pathlib import PureWindowsPath
     if not isinstance(name, str) or not name:
         raise ValueError("Invalid EPUB archive member.")
-    path = PurePosixPath(name)
-    if (not path.parts or "\\" in name or "\0" in name or path.is_absolute()
-            or PureWindowsPath(name).drive or ".." in path.parts
-            or name not in (path.as_posix(), path.as_posix() + "/")):
+    if not is_safe_epub_member_name(name, allow_directory=True):
         raise ValueError("Unsafe EPUB archive member: %s" % name)
 
 

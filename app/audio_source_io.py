@@ -2,7 +2,14 @@
 import hashlib
 
 
-def read_bounded_audio_hash(stream, limit, check_active):
+class EpubSizeLimitError(ValueError):
+    """An EPUB grew while we read its admitted descriptor."""
+
+    def __init__(self):
+        super().__init__('EPUB grew beyond its size limit.')
+
+
+def read_bounded_audio_hash(stream, limit, check_active, *, epub=False):
     digest, size = hashlib.sha256(), 0
     stream.seek(0)
     while True:
@@ -12,6 +19,8 @@ def read_bounded_audio_hash(stream, limit, check_active):
             break
         size += len(block)
         if size > limit:
+            if epub:
+                raise EpubSizeLimitError()
             raise ValueError('Take audio grew beyond its size limit.')
         digest.update(block)
     return digest.hexdigest(), size

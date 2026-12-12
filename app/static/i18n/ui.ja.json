@@ -6647,6 +6647,7 @@
   "error.voice.timeline_point_object": "新しい声の変更点はオブジェクトで指定してください。",
   "error.voice.timeline_null_speaker": "すでに声が未設定の話者に限り、未設定の値を保存できます。",
   "error.voice.timeline_null_clear": "声の変更点を消去するには、空のリストを指定してください。",
+  "error.epub.size_limit": "EPUB ファイルのサイズが上限を超えました。",
   "error.generation.delivery_clips_unusable": "次の行では演技クリップを使用できません: {lines}。クリップを修正するか、これらの割り当てを解除してから、もう一度生成してください。",
   "error.voice.delivery_clip_missing": "演技クリップのファイルが存在しません。",
   "error.voice.delivery_clip_not_clone": "演技クリップには、参照録音のあるクローン音声が必要です。",
