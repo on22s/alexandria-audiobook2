@@ -304,6 +304,24 @@ class RecoveryRouteTests(unittest.TestCase):
         self._assert_kept(harness, path, checkpoint, response,
                           expected=[("quote_region_misclassified", "displayed_object")])
 
+    def test_a_comma_in_the_first_reply_survives_paste_and_skip(self):
+        source = NO_LEAD_IN.replace("Yes", "Yes,")
+        rows = [{"type": "SPOKEN", "text": "Yes,"}, *NO_LEAD_IN_READINGS["truthful"][1:]]
+        for action in ("inject", "skip"):
+            with self.subTest(action=action):
+                harness, path, checkpoint = self._failed(source)
+                body = {"chunk": checkpoint["failed"]["chunk"]}
+                if action == "inject":
+                    body["entries"] = rows
+                response = harness.api("post", f"/api/generate_script/{action}", body)
+                self.assertEqual(200, response.status_code, response.text)
+                saved = json.loads(path.read_text())["segmented"]
+                self.assertEqual(rows, [{"type": row["type"], "text": row["text"]} for row in saved])
+        bad = source.replace("‘Run!’ Mara shouted.", "Mara yelled ‘Run!’ and left.")
+        harness, path, checkpoint = self._failed(bad)
+        response = harness.api("post", "/api/generate_script/skip", {"chunk": 1})
+        self._assert_kept(harness, path, checkpoint, response)
+
     def test_skip_keeps_the_checkpoint_for_rejected_displays_with_a_later_tag(self):
         for report in REJECTED_REPORTS:
             with self.subTest(report=report):

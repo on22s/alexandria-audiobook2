@@ -3316,6 +3316,16 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 ("'Go,' she said, 'home.' She ran. " + single, 2)):
             self._assert_exact_capacity(source, ["go", "home"], capacity)
 
+    def test_a_later_closer_and_tag_support_an_interrupted_copy(self):
+        for start in ("Go to the Smiths' house", "The dogs’ bones are here",
+                      "I was goin' home", "Visit St. James' school"):
+            left, right = ("‘", "’") if "’" in start else ("'", "'")
+            source = f'{left}{start},{right} she said, {left}now.{right} "{start} now," he said.'
+            with self.subTest(start=start):
+                self._assert_capacity(source, start + " now.", 2, 2)
+                self._assert_capacity(source, start + " now.", 3, 2)
+                self._assert_capacity(source.replace("she said,", "the heading,"), start + " now.", 2, 1)
+
     def test_an_apostrophe_never_bounds_a_single_quoted_body(self):
         """Apostrophes stay inside a single-quoted body (#2887).
 

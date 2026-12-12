@@ -153,6 +153,15 @@ class InchOrCloserTests(unittest.TestCase):
                 self.assertFalse(pq._has_inch_or_reopen_mark(text))
                 self.assertEqual(rows, certified(text))
 
+    def test_a_number_alone_before_a_comma_is_not_an_inch_phrase(self):
+        for left, right in (("“", "”"), ('"', '"'), ("＂", "＂")):
+            text = f"He saw the big black number {left}21{right}, and crosses.\n\n{left}Oh, kisses,{right} he laughed."
+            with self.subTest(text=text):
+                self.assertFalse(pq._has_inch_or_reopen_mark(text))
+                self.assertFalse(analyze(text).get("auto_quote_unverified"))
+                self.assertTrue(pq._has_inch_or_reopen_mark(text.replace("21", "It was 21")))
+                self.assertTrue(pq._has_inch_or_reopen_mark(text.replace(", and crosses.", " long.")))
+
     def test_the_next_paragraph_must_reopen_with_the_same_opener(self):
         for text, expected in (
                 ("“It was 8” long.\n\n“Then.”", True),

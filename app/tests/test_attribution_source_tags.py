@@ -188,6 +188,17 @@ class SourceTagTests(unittest.TestCase):
                     self.assertEqual(name, source[slice(*proof[0]['name_bounds'])])
                     self.assertEqual(f' said {name}', source[slice(*proof[0]['reporting_tag_bounds'])])
 
+    def test_a_titled_name_cannot_prove_the_short_roster_name(self):
+        for rank in ("Gen", "Col", "St"):
+            names = {rank.upper(), "VALE"}
+            for tail in ("Vale, smiling.", "Vale.", "Vale with a nod.", "Vale with a little smile."):
+                source = f'Vale came. “{self.TEXT}” said {rank}. {tail}'
+                with self.subTest(source=source):
+                    self.assertEqual({}, get_attribution_tag_evidence(self.FROZEN, source, names))
+                    self.assertTrue(self.report(source, "VALE", names)["passed"])
+            source = f'Vale came. “{self.TEXT}” said {rank}. Vale left.'
+            self.assertEqual({0: rank.upper()}, get_attribution_tag_evidence(self.FROZEN, source, names))
+
     def test_a_short_tail_keeps_only_same_speaker_continuations(self):
         names = {'VALE', 'BEN'}
         frozen = [{'type': 'SPOKEN', 'text': 'go on,'}]

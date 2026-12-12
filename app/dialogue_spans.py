@@ -2149,7 +2149,7 @@ def _paired_spans(text):
             claimed = {position for position in positions if curly and _is_claimed_by_curly(
                 text, position, get_marks(), curly, closes)}
 
-            def count_failures(pairs, positions, unit):
+            def count_failures(pairs, positions, unit, owned=claimed):
                 """-> {unit: its marks the pairs fail}.
 
                 A mark fails when no pair covers it, unless an unpaired curly
@@ -2161,7 +2161,7 @@ def _paired_spans(text):
                 for position in positions:
                     covering = bisect_right(opens, position + 1) - 1
                     covered = covering >= 0 and pairs[covering][1] >= position
-                    if covered == (position in claimed):
+                    if covered == (position in owned):
                         failed[unit(position)] += 1
                 return failed
 
@@ -2187,35 +2187,65 @@ def _paired_spans(text):
                     return firsts[index] if index >= 0 and paragraph <= lasts[index] else paragraph
                 return unit
 
-            # The first pass is main's pairing, which read every CRLF as a
-            # blank line. A paragraph it pairs fully, with no owned mark,
-            # keeps it.
-            line_starts = {position: _get_breaks_before(text, position)[1]
-                           for position in positions}
+            def is_nested_line_term(index, crlf_wrap):
+                # Both the term and its speech close on this line. In
+                # damaged text require a later opener on the same line,
+                # or unrelated lines can look like nesting (#2943, #2944).
+                if not 0 < index < len(positions) - 2:
+                    return False
+                previous, at, inner, outer = positions[index - 1:index + 3]
+                if not (is_opener_shaped(text, previous) and is_opener_shaped(text, at)
+                        and _is_closer_shaped(text, inner) and _is_closer_shaped(text, outer)
+                        and not _LINE_BREAK_RE.search(text, at, outer)):
+                    return False
+                return crlf_wrap or (index + 3 < len(positions)
+                                     and is_opener_shaped(text, positions[index + 3])
+                                     and not _LINE_BREAK_RE.search(text, outer, positions[index + 3]))
+
+            line_starts = {at: _get_breaks_before(text, at)[1] for at in positions}
+            paragraphs, paragraph_starts = prepare()
+            reopens = paragraph_starts.copy()
+            line_reopens = set()
+            verse = []
+            for index, at in enumerate(positions):
+                if line_starts[at] and at not in paragraph_starts:
+                    crlf_wrap = "\r\n" in line_starts[at]
+                    if is_nested_line_term(index, crlf_wrap):
+                        verse.clear()
+                        continue
+                    line_reopens.add(at)
+                    if crlf_wrap:
+                        reopens.add(at)
+                    if is_opener_shaped(text, at):
+                        verse.append(at)
+                        continue
+                # Consecutive line openers after an opener and before a
+                # mid-line closer keep the middle lines spoken (#2947).
+                first = index - len(verse) - 1
+                if (len(verse) >= 2 and first >= 0 and is_opener_shaped(text, positions[first])
+                        and _is_closer_shaped(text, at)):
+                    reopens.update(verse)
+                verse.clear()
             crlf = [found.start() for found in re.finditer("\r\n", text)]
             reopened = re.compile("[ \t\r\n]*" + re.escape(opener))
             stops = sorted(blank_lines + crlf)
-            reopens = prepare()[1] | {at for at, found in line_starts.items() if "\r\n" in found}
-            pairs = pair(
-                positions, reopens, stops,
-                sorted(runs + [at for at in crlf if not reopened.match(text, at)]))
+            pairs = pair(positions, reopens, stops,
+                         sorted(runs + [at for at in crlf if not reopened.match(text, at)]))
             if count_failures(pairs, positions, lambda position: 0):
                 # #2507 repairs only a paragraph whose marks main cannot all
                 # pair, or where an unpaired curly mark owns a straight one.
-                # There every line reads like a paragraph and an owned mark is
-                # dropped. That reading replaces main's only in a group of
+                # Reopen at line starts outside nested terms and drop owned
+                # marks unless they close an earlier speech. Repair only groups of
                 # paragraphs where it leaves fewer marks failing, and never
                 # where it re-reads a mark of paragraphs main pairs fully.
                 kept = [position for position in positions if position not in claimed]
-                again = prepare()[1] | {at for at in kept if line_starts[at]}
-                # Keep completed pairs before a speech whose continuation
-                # has mismatched marks (#2719). A line-start nested quote in
-                # those pairs would otherwise become a reopening.
+                again = reopens | line_reopens
+                # A mismatched continuation still ends at its own closer
+                # even without a nested term before the speech (#2945).
                 if claimed:
-                    paragraphs, paragraph_starts = prepare()
                     plain = [at for at in positions if at not in paragraph_starts or at in claimed]
                     ends = [end for _start, end in pairs]
-                    extra_closers = set()
+                    extra_closers, continued = set(), set()
                     for damaged in claimed:
                         paragraph = bisect_right(blank_lines, damaged)
                         index = bisect_left(plain, damaged)
@@ -2224,32 +2254,24 @@ def _paired_spans(text):
                         boundary, after = paragraphs[paragraph - 1]
                         tail = plain[index - 1]
                         if (tail >= boundary or tail in claimed or not is_opener_shaped(text, tail)
-                                or _has_break_between(runs, tail, boundary)
-                                or (damaged != after and not text.startswith("“", after))):
+                                or _has_break_between(runs, tail, boundary)):
                             continue
-                        # A pair ending at a line start may be a reprise.
-                        # A mid-line closer keeps the first reading, even
-                        # when that reading splits verse into separate pairs.
                         last = bisect_left(ends, tail) - 1
-                        if last < 0 or line_starts[ends[last]]:
+                        if last >= 0 and line_starts[ends[last]]:
                             continue
-                        first = bisect_right(blank_lines, tail)
-                        left = paragraphs[first - 1][1] if first else 0
-                        prefix = positions[bisect_left(positions, left):bisect_left(positions, ends[last])]
-                        nested = [at for at in prefix if at in again and at not in reopens]
-                        if not nested:
-                            continue
-                        again.difference_update(nested)
-                        if damaged == after:
-                            # The reopening belongs to the next curly closer.
-                            # Keep that closer so the speech stops before the tag.
+                        if damaged == after and not text.startswith("”", after + 1):
                             extra_closers.add(get_marks()[bisect_right(get_marks(), damaged)])
+                        elif (text.startswith("“", after) and _is_closer_shaped(text, damaged)
+                              and get_marks()[bisect_left(get_marks(), damaged) - 1] == after):
+                            extra_closers.add(damaged)
+                            continued.add(boundary)
                     if extra_closers:
                         kept = sorted(kept + list(extra_closers))
+                        runs = [at for at in runs if at not in continued]
                 repaired = pair(kept, again, stops, runs)
                 unit, own_unit = get_unit(pairs, repaired), get_unit(pairs)
                 failing = count_failures(pairs, positions, unit)
-                left = count_failures(repaired, kept, unit)
+                left = count_failures(repaired, kept, unit, owned=())
                 own = count_failures(pairs, positions, own_unit)
                 sound = {unit(at) for at in again - reopens if not own[own_unit(at)]}
                 fixed = {group for group, count in failing.items()
@@ -2343,7 +2365,7 @@ def _paired_spans(text):
         low_high = [pair for pair in votes if pair[0] - 1 in used_de]
         count = len(low_high)
         others = len(votes) - count
-        if len(votes) >= MIN_CONVENTION_PAIRS and (count < MIN_CONVENTION_PAIRS or count < others):
+        if len(votes) >= MIN_CONVENTION_PAIRS and count < others:
             # A lone low-high quote in a book whose dialogue uses another mark
             # is usually a sign, foreign term or title — not speech. Surface it
             # as other speech instead of giving it a character voice.
