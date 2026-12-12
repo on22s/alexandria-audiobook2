@@ -260,6 +260,15 @@ class CancelledRunTests(RecoveryCase):
         self.assertEqual(['selection.book_token'], [record['field'] for record in self.refusals()])
         self.assertEqual([], self.scheduled)
 
+    def test_identical_bytes_at_another_upload_path_cannot_resume(self):
+        (self.root / 'uploads' / 'copy.txt').write_bytes(self.upload.read_bytes())
+        self.assertNotEqual(self.token, self.select('copy.txt'))
+        before = self.run_files()
+        response = self.retry()
+        self.assertEqual((409, SELECTION_DETAIL), (response.status_code, response.json()['detail']))
+        self.assertEqual([], self.scheduled)
+        self.assertEqual(before, self.run_files())
+
     def test_another_upload_still_refuses(self):
         (self.root / 'uploads' / 'other.txt').write_text(OTHER_SOURCE, encoding='utf-8')
         self.assertNotEqual(self.token, self.select('other.txt'))

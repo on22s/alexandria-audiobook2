@@ -100,6 +100,7 @@
             'tp-segment-output-ratio': {what: 'Step 1’s reply budget as a multiple of the text sent. Raise it for models that write a lot of formatting around the text.'},
             'tp-segmentation': {what: 'How Step 1 finds the dialogue: from quote marks, from the model, or both.', recommend: 'Quote marks first, model for the rest. Every three-pass result was measured with it, and books with em-dash or unmarked dialogue need it.', source: 'RECIPES.md → Pass 1: dialogue detection'},
             'tp-pass1-format': {what: 'For chunks the quote marks don’t settle: rewrite the text (Full) or label numbered sentences (Compact, experimental, which falls back to Full on any unusable reply).', recommend: 'Full text. Compact used fewer tokens but scored a little lower on clean books.', source: '#744 / #1123'},
+            'tp-bracket-roles': {what: 'For a paragraph that is only a bracketed line ([…], <…>, 《…》, 【…】): read it as narration, as speech with a speaker from Step 2, or with the SYSTEM voice.', recommend: 'Narration. Change a shape only for a book that uses it for one thing, for example dialogue in a fan translation, or game windows in a LitRPG book. Each book keeps its own choice; a new book starts at Narration.', source: '#2808'},
             'tp-delivery-direction': {what: 'For the Step 3 notes: keep today’s notes (Current) or ask the model to also say how each line answers the one before it and to mark pauses (a beat, a cut-off, trailing off) that become silence between lines. The experimental modes are being evaluated in a blind listening test and are off by default.', recommend: 'Current notes. The experimental modes need the default Step 3 prompt preset, and changing this restarts an unfinished book instead of resuming it.', source: '#1258'},
             'tp-quoted-must-be-spoken': {what: 'Rejects a Step 1 reply that types quoted text as narration.'},
             'tp-unquoted-must-be-narrator': {what: 'Rejects a Step 1 reply that types unquoted text as speech.'},
@@ -869,6 +870,7 @@
             if (control.type === 'hidden') { return ''; }
             if (control.type === 'file' && (control.hidden || control.style.display === 'none')) { return ''; }
             if (control.id === 'theme-toggle' && control.getAttribute('aria-label')) { return control.getAttribute('aria-label'); }
+            if (control.id.startsWith('tp-bracket-role-')) { return getFieldHelpText(FIELD_HELP['tp-bracket-roles'], 'tp-bracket-roles', locale); }
             if (getHelpEntry(FIELD_HELP, control.id)) { return getFieldHelpText(FIELD_HELP[control.id], control.id, locale); }
             if (getHelpEntry(ITEM_HELP, control.id)) { return formatHelpText(getHelpCatalogKey('ITEM_HELP', control.id), ITEM_HELP[control.id], locale); }
             if (control.dataset.helpKey && getHelpEntry(ACTION_HELP, control.dataset.helpKey)) { return formatHelpText(getHelpCatalogKey('ACTION_HELP', control.dataset.helpKey), ACTION_HELP[control.dataset.helpKey], locale); }
