@@ -1422,7 +1422,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             for item_id in spine_ids)
 
         # 3. Read EPUB3 navigation, falling back to EPUB2 NCX.
-        from epub_readaloud import (validate_readaloud_link, validate_readaloud_spine,
+        from epub_readaloud import (get_readaloud_navigation_points, get_readaloud_toc_status,
+                                    validate_readaloud_link, validate_readaloud_spine,
                                     validate_retained_nav_count)
         omitted = get_epub_navigation_omissions(zf, opf, opf_ns, manifest, resolver)
         toc_manifest = {key: item for key, item in manifest.items() if key not in omitted}
@@ -1447,10 +1448,19 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 except ValueError as error:
                     blocker = error
 
+        tocs = []
         toc_entries, navigation = get_epub_toc_entries(
             zf, opf, opf_ns, toc_manifest, resolver=resolver, report=report,
-            spine_index_by_key=spine_index_by_key, on_link=check_link)
+            spine_index_by_key=spine_index_by_key, on_link=check_link, on_toc=tocs.append)
         used_ncx = navigation[-1][1] == 'selected_epub2_navigation'
+        if blocker is None and (report is not None or include_navigation_only):
+            try:
+                get_readaloud_navigation_points(
+                    zf, toc_manifest, opf_path, opf.find(opf_ns + 'spine'),
+                    toc_status=get_readaloud_toc_status(tocs, navigation),
+                    ncx_selected=used_ncx, omitted=omitted_names, resolver=resolver)
+            except ValueError as error:
+                blocker = error
         skipped = []
         for key, member in omitted.items():
             if is_ncx_document(manifest[key]['media_type']):

@@ -756,7 +756,6 @@ def get_epub_navigation_omissions(archive, package, namespace, manifest, resolve
     omitted = {}
     unsafe_nav = []
     safe_nav = False
-    unsafe_ncx = False
     names = set(archive.namelist())
     for key, item in manifest.items():
         ncx = is_ncx_document(item['media_type'])
@@ -775,21 +774,19 @@ def get_epub_navigation_omissions(archive, package, namespace, manifest, resolve
                 safe_nav = True
             continue
         omitted[key] = member
-        if ncx:
-            unsafe_ncx = True
-        else:
+        if not ncx:
             unsafe_nav.append(member)
     if not unsafe_nav or safe_nav:
         return omitted
 
-    # An unsafe NCX is advisory even when it was the only fallback.
     remaining = {key: item for key, item in manifest.items() if key not in omitted}
-    if unsafe_ncx and get_ncx_id(remaining) is None:
-        return omitted
-    # A lone unsafe nav still requires a usable NCX. A missing second
-    # declaration cannot supply the safe alternative.
+    # An unresolved second declaration cannot supply a safe alternative.
     if any(is_navigation_document(item['properties']) for item in remaining.values()):
         raise UnsafeEpubMember(unsafe_nav[0])
+    # Without a retained NCX, import the chapters without titles. A retained
+    # NCX must still supply a usable chapter before it can replace the nav.
+    if get_ncx_id(remaining) is None:
+        return omitted
     entries, _ = _get_epub2_toc_entries(
         archive, package, namespace, remaining, resolver=resolver, read_member=read_member)
     chapters = set()

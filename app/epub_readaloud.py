@@ -410,14 +410,16 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 _resolve_uri_path(parsed.path, posixpath.dirname(path), "nav href")
                 _decode_nav_href_fragment(href)
 
+        tocs = []
         entries, decisions = get_epub_toc_entries(
             archive, package, namespace, manifest, resolver=resolver,
             spine_index_by_key=spine_index_by_key, read_member=read_member,
-            validate_link=validate_link)
+            validate_link=validate_link, on_toc=tocs.append)
         toc = [{"path": path, "fragment": fragment, "label": label}
                for path, fragment, label in entries]
         return (opf_path, package, namespace, manifest, spine,
                 {"title": title, "author": author, "language": language or "und", "toc": toc,
+                 "toc_status": get_readaloud_toc_status(tocs, decisions),
                  "ncx_selected": decisions[-1][1] == 'selected_epub2_navigation',
                  "source_version": major, "omitted_navigation": omitted_navigation})
 
@@ -2638,6 +2640,39 @@ def validate_retained_nav_count(nav_items):
         raise ValueError("Retained EPUB must declare exactly one nav item.")
 
 
+def get_readaloud_toc_status(tocs, decisions):
+    """An unlabelled link still counts in a retained nav, even without a spoken title."""
+    if tocs:
+        return 'links' if any(_local(a.tag) == 'a' and a.get('href') for a in tocs[0].iter()) else 'empty'
+    return decisions[0][1]
+
+
+def get_readaloud_navigation_points(archive, manifest, opf_path, spine, *, toc_status,
+                                    ncx_selected, omitted, resolver=None):
+    """Return the points to convert, or an empty list when the existing TOC works."""
+    nav = next((item for item in manifest.values() if is_navigation_document(item['properties'])), None)
+    if nav and toc_status == 'missing_or_malformed_navigation':
+        path = nav['path']
+        if resolver is not None:
+            path, _ = resolver.resolve(path, context='navigation document')
+        if path not in archive.namelist():
+            raise ValueError(f"Built EPUB manifest references a missing file: {nav['path']}")
+        # Leave encoding and malformed XML diagnostics to the retained XHTML reader.
+    skipped = " Skipped unsafe navigation: " + ", ".join(sorted(omitted)) if omitted else ""
+    if nav and not ncx_selected:
+        if toc_status == 'empty':
+            raise ValueError("Built EPUB nav document has no toc links." + skipped)
+        if toc_status == 'no_usable_toc_entries':
+            raise ValueError("Built EPUB nav document has no epub:type toc nav element." + skipped)
+        return []
+    points = _read_ncx_points(archive, manifest, opf_path, get_ncx_id(manifest, spine), resolver)
+    if not points:
+        raise ValueError(
+            "Retained EPUB has no navigation document and no NCX to convert; "
+            "cannot produce a valid EPUB 3 package." + skipped)
+    return points
+
+
 def validate_readaloud_spine(spine_refs):
     if len(spine_refs) != len(set(spine_refs)):
         raise ValueError("Built EPUB spine has duplicate itemrefs.")
@@ -2778,6 +2813,10 @@ def validate_epub_readaloud(archive_bytes):
         nav_root = xhtml_roots.get(nav_path)
         if nav_root is None:
             raise ValueError("Built EPUB nav document is not an XHTML manifest item.")
+        for _, landmarks in _iter_landmarks(nav_root):
+            for link in landmarks.iter():
+                if _local(link.tag) == 'a':
+                    _validate_landmark_link(nav_path, link, names)
         toc_links = 0
         labelled_toc_entries = 0
         toc_nav = get_toc_navigation(nav_root)
@@ -2980,22 +3019,26 @@ def get_ncx_points(archive_bytes, manifest, opf_path, *, ncx_id=None):
     """Return nested NCX toc as [{label, href(path+fragment), children}] or []."""
     if ncx_id is None:
         ncx_id = get_ncx_id(manifest)
-    ncx_path = manifest[ncx_id]['path'] if ncx_id else None
-    if ncx_path is None:
-        return []
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-        member_index = _get_archive_member_index(archive.infolist())
+        return _read_ncx_points(archive, manifest, opf_path, ncx_id)
+
+
+def _read_ncx_points(archive, manifest, opf_path, ncx_id, resolver=None):
+    if ncx_id is None:
+        return []
+    ncx_path = manifest[ncx_id]['path']
+    if resolver is None:
+        # Publication already resolved every declared manifest path.
         resolver = EpubResourceResolver(
-            archive.namelist(),
-            declared_paths=get_declared_manifest_paths(manifest),
-            package_path=opf_path)
-        # ``manifest`` comes from get_spine_documents, where every item path is
-        # already the resolved archive member. Re-resolving it here could only
-        # re-run the same decision, so the membership check is the whole test.
-        if ncx_path not in member_index:
-            return []
-        raw = _read_archive_member_bounded(
-            archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
+            archive.namelist(), declared_paths=get_declared_manifest_paths(manifest), package_path=opf_path)
+    else:
+        # Import still has the spelling from the manifest.
+        ncx_path, _ = resolver.resolve(ncx_path, context='navigation document')
+    member_index = _get_archive_member_index(archive.infolist())
+    if ncx_path not in member_index:
+        return []
+    raw = _read_archive_member_bounded(
+        archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
     try:
         # The bounded NCX uses the same strict multi-byte retry as a nav.
         root = parse_epub_xhtml_chapter(
@@ -3046,7 +3089,10 @@ def get_ncx_points(archive_bytes, manifest, opf_path, *, ncx_id=None):
                 "fragment": _decode_uri_fragment(parsed_href.fragment, "NCX href") or None,
                 "children": children}
 
-    return _parse_points(nav_map)
+    try:
+        return _parse_points(nav_map)
+    except RecursionError as error:
+        raise ValueError("Retained EPUB NCX nesting is too deep to convert.") from error
 
 
 def _nav_links_href(full, fragment, nav_dir):
@@ -3055,8 +3101,22 @@ def _nav_links_href(full, fragment, nav_dir):
     return f"{encoded}#{_encode_uri_fragment(fragment)}" if fragment else encoded
 
 
-def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
-    """Rewrite toc links whose path matched an archive member only by case.
+def _iter_landmarks(root):
+    for parent in list(root.iter()):
+        for nav in list(parent):
+            if (_local(nav.tag) == 'nav' and not is_toc_navigation(nav)
+                    and 'landmarks' in split_xml_tokens(nav.get(f'{{{OPS_NS}}}type'))):
+                yield parent, nav
+
+
+def _validate_landmark_link(nav_path, link, names):
+    href = link.get('href') or ''
+    if not href.startswith('#'):
+        validate_readaloud_link(nav_path, href, names)
+
+
+def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names=None):
+    """Drop broken landmarks and repair TOC links that matched only by case.
 
     Every nav typed ``toc`` is repaired, not only the table of contents
     (:func:`get_toc_navigation`): fixing a link in a later one changes no
@@ -3069,6 +3129,27 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
     nav_dir = str(PurePosixPath(nav_path).parent)
     nav_dir = '' if nav_dir == '.' else nav_dir
     changed = False
+    if retained_names is not None:
+        # Keep combined toc/landmarks under the strict TOC checks.
+        for parent, nav in _iter_landmarks(root):
+            removed = set()
+            for container in reversed(list(nav.iter())):
+                before = len(container)
+                for child in list(container):
+                    if child in removed:
+                        container.remove(child)
+                    elif _local(child.tag) == 'a':
+                        try:
+                            _validate_landmark_link(nav_path, child, retained_names)
+                        except ValueError:
+                            container.remove(child)
+                            removed.add(child)
+                if before and not len(container) and _local(container.tag) in ('li', 'ol'):
+                    removed.add(container)
+            if removed:
+                changed = True
+                if not any(_local(a.tag) == 'a' for a in nav.iter()):
+                    parent.remove(nav)
     for el in root.iter():
         if not is_toc_navigation(el):
             continue
@@ -3441,6 +3522,12 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     base_dir = _opf_dir(opf_path)
     with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _src:
         taken = {info.filename for info in _src.infolist()}
+        nav_items = [item for item in package.findall(namespace + 'manifest/' + namespace + 'item')
+                     if is_navigation_document(item.get('properties'))]
+        validate_retained_nav_count(nav_items)
+        points = get_readaloud_navigation_points(
+            _src, manifest, opf_path, package.find(namespace + 'spine'), toc_status=meta["toc_status"],
+            ncx_selected=meta["ncx_selected"], omitted=meta["omitted_navigation"])
     old_smil_paths = set()
     for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
         if item.get('media-type') == SMIL_MEDIA_TYPE:
@@ -3525,16 +3612,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     existing_ids = {item.get('id') for item in manifest_el.findall(namespace + 'item')
                     if item.get('id')}
     # Preserve the existing page when filling an empty TOC from the NCX.
-    nav_items = [item for item in manifest_el.findall(namespace + 'item')
-                 if is_navigation_document(item.get('properties'))]
-    validate_retained_nav_count(nav_items)
-    if not nav_items or meta["ncx_selected"]:
-        points = get_ncx_points(
-            retained_epub_bytes, manifest, opf_path, ncx_id=ncx_id)
-        if not points:
-            raise ValueError(
-                "Retained EPUB has no navigation document and no NCX to convert; "
-                "cannot produce a valid EPUB 3 package.")
+    if points:
         nav_path = (f"{base_dir}/nav.xhtml" if base_dir else "nav.xhtml")
         nav_path = (manifest[nav_items[0].get('id')]['path'] if nav_items
                     else _stepped_path(nav_path, taken))
@@ -3711,10 +3789,15 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 # Keep direct ordered list attributes. A wrapper or an
                 # unordered list must not leave stale links beside the new TOC.
                 lists = toc.findall(f"{{{XHTML_NS}}}ol")
-                for parent in list(toc.iter()):
+                emptied = set()
+                for parent in reversed(list(toc.iter())):
+                    before = len(parent)
                     parent[:] = [child for child in parent
                                  if _local(child.tag) not in ('a', 'ul')
+                                 and child not in emptied
                                  and (parent is toc or _local(child.tag) != 'ol')]
+                    if before and not len(parent) and not (parent.text or '').strip() and _local(parent.tag) != 'ol':
+                        emptied.add(parent)
                 if not lists:
                     toc.append(ol)
                 else:
@@ -3724,7 +3807,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             ET.register_namespace('', XHTML_NS)
             output_members[path] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
         output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
-            output_members[nav_item_info["path"]], nav_item_info["path"], nav_resolver)
+            output_members[nav_item_info["path"]], nav_item_info["path"], nav_resolver,
+            retained_names=set(output_members).union(retained_stream))
     for item in manifest.values():
         if item.get('media_type') == XHTML_MEDIA_TYPE \
                 and item["path"] in output_members \
