@@ -2146,6 +2146,11 @@
                                         </select>
                                         <div data-i18n="setup.strategy.tp-delivery-direction.help" class="form-text">The experimental modes ask the model to direct how each line answers the one before it and to mark pauses (a beat, a cut-off, trailing off) that become silence between lines. They are being evaluated in a blind listening test and are off by default. They need the default Step 3 prompt preset. Changing this restarts an unfinished book instead of resuming it.</div>
                                     </div>
+                                    <fieldset id="tp-bracket-roles" data-field-help class="col-md-4" disabled>
+                                        <legend class="form-label small mb-1" data-i18n="setup.strategy.tp-bracket-roles.label">Bracketed paragraphs</legend>
+                                        <div id="tp-bracket-fields"></div>
+                                        <div id="tp-bracket-help" class="form-text" data-i18n="setup.strategy.tp-bracket-roles.help">A paragraph that is only a bracketed line. Narration keeps today's behaviour. Speech sends it to Step 2 to find the speaker. System voice gives it the SYSTEM voice in the Voices tab. Brackets inside a sentence or a quotation are not changed. Changing this restarts an unfinished book instead of resuming it.</div>
+                                    </fieldset>
                                     <div class="col-md-4">
                                         <label data-i18n="setup.strategy.label" class="form-label small mb-1">Fidelity gate controls</label>
                                         <div class="form-check form-switch">

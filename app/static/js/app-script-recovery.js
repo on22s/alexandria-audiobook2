@@ -17,6 +17,11 @@ function getStartOverRefusalKind(key) {
         case 'safety.generation.recovery_setup_changed': return 'setup';
         case 'safety.generation.recovery_source_cut': return 'source';
         case 'script.recovery.cast-changed-detail': return 'cast';
+        case 'safety.generation.recovery_identity_refusal':
+        case 'safety.generation.recovery_evidence_refusal':
+        case 'safety.generation.recovery_proof_refusal':
+        case 'safety.generation.recovery_destination_refusal':
+        case 'safety.generation.recovery_shape_refusal': return 'refused';
         default: return null;
     }
 }

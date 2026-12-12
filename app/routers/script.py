@@ -3444,6 +3444,10 @@ def _snapshot_script_sync(request):
         from script_selection_binding import capture_generation_selection
         source_state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), default={})
         try:
+            options = source_state.get('script_generation_options', {})
+            if not isinstance(options, dict):
+                raise ValueError('Generation options are unreadable')
+            bracket_roles = get_bracket_roles(options.get('bracket_roles'))
             expected = source_state.get('script_generation_selection')
             captured = capture_generation_selection(DATA_DIR, source_state.get('input_file_path'))
             if not isinstance(expected, dict) or expected != captured:
@@ -3497,6 +3501,8 @@ def _snapshot_script_sync(request):
         except (OSError, ValueError) as error:
             logger.warning("Snapshot cannot read recorded source normalizations: %s", error)
             recorded_normalizations = []
+        if bracket_roles:
+            snapshot_meta[BRACKET_ROLES_KEY] = bracket_roles
         snapshot_meta.update(get_saved_script_normalization_metadata(
             recorded_normalizations, script_bytes))
         replacements[os.path.basename(metadata)] = json.dumps(
@@ -4541,6 +4547,7 @@ def _refuse_recovery_evidence(cause=None, *, field=None, expected=_NOT_COMPARED,
 # Run-spec settings that have no row in GENERATION_SETUP_FIELDS, by the Setup
 # element whose label names them. Any other setting is named by its own key.
 _SETUP_SETTING_ELEMENTS = {
+    'bracket_roles': 'tp-bracket-roles',
     'segment_output_ratio': 'tp-segment-output-ratio',
     'quoted_must_be_spoken': 'tp-quoted-must-be-spoken',
     'unquoted_must_be_narrator': 'tp-unquoted-must-be-narrator',
@@ -4553,6 +4560,9 @@ _SETUP_SETTING_ELEMENTS = {
 
 
 def _format_setup_value(value):
+    if isinstance(value, dict):
+        labels = {'narration': 'Narration (default)', 'speech': 'Speech', 'system': 'System voice'}
+        return ', '.join(f"{pair} {labels[role]}" for pair, role in value.items())
     if isinstance(value, bool):
         return 'on' if value else 'off'
     if value is None:
@@ -4564,6 +4574,14 @@ def _get_setup_value(value):
     """A shown setting value: a switch or blank stays as it is, for the browser
     to localize; anything else is its text, so both sides print the same digits."""
     return value if value is None or isinstance(value, bool) else str(value)
+
+
+def _get_bracket_setup_values(before, after):
+    """Only show changed shapes, in the same order as Step 1."""
+    default = dict.fromkeys(BRACKET_SHAPES, 'narration')
+    saved, current = get_bracket_roles(before) or default, get_bracket_roles(after) or default
+    return tuple({''.join(pairs[0]): roles[shape] for shape, pairs in BRACKET_SHAPES.items()
+                  if saved[shape] != current[shape]} for roles in (saved, current))
 
 
 def get_setup_changes(saved_spec, current_spec):
@@ -4592,6 +4610,15 @@ def get_setup_changes(saved_spec, current_spec):
                 for key in [*saved, *(key for key in current if key not in saved)]]
     entries, lines = [], []
     for key, element, before, after in changes:
+        # The resolver copies a set ceiling to max_tokens. Only hide that derived change.
+        if key == 'max_tokens' and saved.get('profile_output_ceiling') != current.get('profile_output_ceiling'):
+            if all(not spec.get('profile_output_ceiling') or spec['profile_output_ceiling'] == spec.get('max_tokens')
+                   for spec in (saved, current)):
+                continue
+        if key == 'cast_aliases':
+            before, after = before is True, after is True
+        elif key == 'keep_scope':
+            before, after = before == 'batch', after == 'batch'
         if before == after:
             continue
         entry = {'setting': key, 'label_key': get_setup_label_key(element) if element else None,
@@ -4599,7 +4626,14 @@ def get_setup_changes(saved_spec, current_spec):
         shown = all(value is None or type(value) in (bool, int, float)
                     or (isinstance(value, str) and len(value) <= 40 and '\n' not in value)
                     for value in (before, after))
-        if shown and key != 'model_name':
+        if key == 'bracket_roles':
+            try:
+                entry['was'], entry['now'] = _get_bracket_setup_values(before, after)
+                if not entry['was']:
+                    continue
+            except ValueError:
+                pass  # Name the control without printing invalid stored data.
+        elif shown and key != 'model_name':
             entry['was'], entry['now'] = _get_setup_value(before), _get_setup_value(after)
         line = format_setup_change(entry)
         if line not in lines:
