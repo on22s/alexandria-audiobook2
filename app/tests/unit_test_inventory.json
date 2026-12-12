@@ -13776,6 +13776,18 @@
     , "tests.test_publication_js.PublicationJSTests.test_readonly_refresh_preserves_accepted_cover_until_its_revision_changes"
     , "tests.test_publication_js.PublicationJSTests.test_stale_review_uploaded_precedence_and_untrusted_preview_image"
   ]
+  , "test_publication_keeps_work": [
+    "tests.test_publication_keeps_work.PublicationTests.test_ambiguous_pair_resets_even_when_count_is_unchanged"
+    , "tests.test_publication_keeps_work.PublicationTests.test_changed_line_only_starts_fresh"
+    , "tests.test_publication_keeps_work.PublicationTests.test_changed_source_or_old_binding_never_lends_its_rows"
+    , "tests.test_publication_keeps_work.PublicationTests.test_old_book_evidence_is_never_rebound"
+    , "tests.test_publication_keeps_work.PublicationTests.test_publication_rolls_back_snapshot_and_journal_with_script"
+    , "tests.test_publication_keeps_work.PublicationTests.test_real_take_proof_survives_only_with_matching_dependencies"
+    , "tests.test_publication_keeps_work.PublicationTests.test_remapped_voice_only_invalidates_affected_line"
+    , "tests.test_publication_keeps_work.PublicationTests.test_stale_rule_or_missing_audio_resets_only_its_row"
+    , "tests.test_publication_keeps_work.PublicationTests.test_timeline_is_resolved_at_the_final_position"
+    , "tests.test_publication_keeps_work.PublicationTests.test_unchanged_keeps_whole_journal_rows"
+  ]
   , "test_publication_preview_api": [
     "tests.test_publication_preview_api.PublicationPreviewAPITests.test_companion_changed_during_resolution_refuses_the_partially_read_snapshot"
     , "tests.test_publication_preview_api.PublicationPreviewAPITests.test_every_changed_book_source_companion_or_cover_refuses_old_preview"
