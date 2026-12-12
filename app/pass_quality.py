@@ -2854,8 +2854,10 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
                 return "AMBIGUOUS"
         # Preserve sentence punctuation and explicit voice reports even
         # where the particle could introduce a name or comparison.
-        elif (tail.startswith(("という", "といった", "として", "とする", "とせ", "とでも",
-                               "と呼ばれる", "と名付けた")) or re.match(r"と(?:言う|云う|いふ|云ふ)\w", tail)):
+        # In the older spellings, と云うと and と言うのです report
+        # what someone said rather than introducing a name.
+        elif (tail.startswith(("という", "といった", "として", "とする", "とせ", "とでも", "と呼ばれる", "と名付けた"))
+              or re.match(r"と(?:言う|云う|いふ|云ふ)(?!と|の(?:だ|です))\w", tail)):
             if (body.rstrip()[-1:] not in _SENTENCE_END
                     and not re.match(r"と(?:いう|言う|云う|いふ|云ふ)声(?:です|だ|が|を|は|に|で|[。、]|$)", tail)):
                 return "AMBIGUOUS"
