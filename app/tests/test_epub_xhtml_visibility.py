@@ -84,6 +84,103 @@ class XhtmlVisibilityTests(unittest.TestCase):
                 raw = _make_epub({'ch1.xhtml': doc}, [])
                 self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=raw))
 
+    def test_foreign_text_after_a_paragraph_has_a_boundary(self):
+        for root, expected in (('<html>', 'Alpha.\n\nGamma.'),
+                               ('<html xmlns="urn:book">', 'Alpha.\n\nGamma.'),
+                               (f'<html xmlns="{XHTML_NS}">', 'Alpha.')):
+            for tag in ('script', 'style', 'title'):
+                doc = (root + '<body><p>Al<em>pha</em>.</p>'
+                       f'<x:{tag} xmlns:x="urn:book">Gamma.</x:{tag}></body></html>')
+                with self.subTest(root=root, tag=tag):
+                    raw = make_epub('', raw_document=doc, toc_links=[])
+                    self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=raw))
+                    html = make_epub('', raw_document=doc, media_type='text/html', toc_links=[])
+                    self.assertEqual('Alpha.Gamma.', extract_epub_text('test.epub', archive_bytes=html))
+
+    def test_prefixed_prose_after_block_ends_and_inside_words(self):
+        for block in ('<h1>Alpha.</h1>', '<h6>Alpha.</h6>', '<div>Alpha.</div>',
+                      '<ul><li>Alpha.</li></ul>', '<blockquote>Alpha.</blockquote>',
+                      '<section>Alpha.</section>', '<article>Alpha.</article>',
+                      '<table><tr><td>Alpha.</td></tr></table>'):
+            for namespace in ('', f' xmlns="{XHTML_NS}"'):
+                # Whitespace between the block and the prefixed element keeps the paragraph break.
+                for gap in ('', '\n'):
+                    doc = (f'<html{namespace} xmlns:x="urn:book"><body>{block}{gap}'
+                           '<x:t>Gamma.</x:t></body></html>')
+                    with self.subTest(block=block, namespace=namespace, gap=gap):
+                        raw = make_epub('', raw_document=doc, toc_links=[])
+                        self.assertEqual('Alpha.\n\nGamma.',
+                                         extract_epub_text('test.epub', archive_bytes=raw))
+        for markup, expected in (
+                ('Al<x:b>pha</x:b> beta.', 'Alpha beta.'),
+                ('Alpha <x:b>beta</x:b>.', 'Alpha beta.'),
+                ('<em>Al</em><x:b>pha</x:b> beta.', 'Alpha beta.'),
+                ('Alpha<br/><x:b>beta</x:b>.', 'Alpha\nbeta.')):
+            with self.subTest(markup=markup):
+                doc = f'<html xmlns:x="urn:b"><body><p>One.</p><p>{markup}</p></body></html>'
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                self.assertEqual('One.\n\n' + expected, extract_epub_text('test.epub', archive_bytes=raw))
+
+    def test_malformed_chapter_omits_only_the_real_subset(self):
+        for prolog in ('', '<!DOCTYPE html [<!ENTITY e "x">]>',
+                       '<!-- é --> <!DOCTYPE html [<!ENTITY e "x]> y"> <!-- ]> -->]>'):
+            doc = prolog + f'<html xmlns="{XHTML_NS}"><body><p hidden="">Go on. ]></body></html>'
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(prolog=prolog):
+                self.assertEqual('Go on. ]>', extract_epub_text('test.epub', archive_bytes=raw))
+                with self.assertRaisesRegex(ValueError, r'Spine document is malformed: OEBPS/ch1\.xhtml'):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+
+    def test_qualified_attributes_survive_both_overlays(self):
+        for attrs in ('h:id="x"', 'h:id="x" id="real"', 'h:class="x" class="plain"'):
+            raw = make_epub(f'<p {attrs}>Alpha.</p>', extra_html_attrs=f' xmlns:h="{XHTML_NS}"',
+                            toc_links=[('ch1.xhtml', 'Alpha')])
+            for qwen in (False, True):
+                with self.subTest(attrs=attrs, qwen=qwen):
+                    rows, root = _clips(_build(raw, ['Alpha.'], qwen=qwen)[0])
+                    self.assertEqual([('p', 'Alpha.')], [row[:2] for row in rows])
+                    p = root.find(f'.//{{{XHTML_NS}}}p')
+                    name = 'class' if 'class' in attrs else 'id'
+                    self.assertEqual('x', p.get(f'{{{XHTML_NS}}}{name}'))
+                    self.assertEqual('real' if ' id=' in attrs else 'aa2-p-0001', p.get('id'))
+                    if name == 'class':
+                        self.assertEqual('plain', p.get('class'))
+
+    def test_line_breaks_keep_words_and_original_smil_targets(self):
+        for tag, markup, script in (
+                ('p', 'Alpha line<br/>Beta line.', 'Alpha line\nBeta line.'),
+                ('h1', 'Blue sky<h:br/>Bright stars.', 'Blue sky\nBright stars.'),
+                ('p', 'Alpha line<x:br xmlns:x="urn:other"/>age ends now.', 'Alpha lineage ends now.'),
+                ('p', 'Dear Lee,<br/><br/>Come home.', 'Dear Lee,\nCome home.'),
+                ('p', 'Blue sky<BR/>Bright stars.', 'Blue sky\nBright stars.'),
+                ('p', 'Al<em>pha</em> line<br hidden=""/>age ends now.', 'Alpha lineage ends now.')):
+            raw = make_epub(f'<{tag}>{markup}</{tag}>', extra_html_attrs=f' xmlns:h="{XHTML_NS}"',
+                            toc_links=[('ch1.xhtml', script.split()[0])])
+            with self.subTest(markup=markup):
+                extracted = extract_epub_text('test.epub', archive_bytes=raw)
+                self.assertEqual(script, extracted)
+                self.assertEqual(script.replace('\n', ' '), get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+                for qwen in (False, True):
+                    rows, root = _clips(_build(raw, [extracted], qwen=qwen)[0])
+                    self.assertEqual([tag], [row[0] for row in rows])
+                    self.assertEqual('00:00:00.000', rows[0][2])
+                    self.assertEqual('00:00:01.000' if qwen else '00:00:01.050', rows[0][3])
+                    self.assertEqual(markup.count('<x:br'), len(list(root.iter('{urn:other}br'))))
+                    self.assertEqual(markup.count('<br') + markup.count('<h:br'),
+                                     len(list(root.iter(f'{{{XHTML_NS}}}br'))))
+
+    def test_line_break_between_sentences_uses_word_times(self):
+        raw = make_epub('<p>First<br/>verse.<br id="line"/>Last verse.</p>',
+                        toc_links=[('ch1.xhtml', 'First')])
+        script = extract_epub_text('test.epub', archive_bytes=raw)
+        self.assertEqual('First\nverse.\nLast verse.', script)
+        rows, root = _clips(_build(raw, [script], qwen=True)[0])
+        self.assertEqual([('span', 'First verse.', '00:00:00.000', '00:00:00.500'),
+                          ('span', 'Last verse.', '00:00:00.500', '00:00:01.000')], rows)
+        p = root.find(f'.//{{{XHTML_NS}}}p')
+        self.assertEqual('Firstverse.Last verse.', ''.join(p.itertext()))
+        self.assertEqual([None, 'line'], [br.get('id') for br in p.iter(f'{{{XHTML_NS}}}br')])
+
     def test_entity_rewrite_preserves_the_spine_error(self):
         dtd = '<!DOCTYPE html [<!ENTITY e "x">]>'
         for case, prolog, body, spoken in (

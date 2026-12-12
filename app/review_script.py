@@ -15,7 +15,6 @@ if __name__ == '__main__':
         _startup_sys.stderr.write(_startup_traceback(error))
     _startup_sys.excepthook = _startup_exception
 
-from chunk_status_journal import remove_chunk_snapshot
 import bisect
 import errno
 import os
@@ -4984,13 +4983,6 @@ def main():
                        'output_sha256': committed_output_sha, 'fingerprint': completion_fingerprint,
                        'review_pass': direction})
         clear_checkpoint(output_path)
-
-    # Delete chunks.json so editor regenerates — only when we reviewed the
-    # working script (batch review of saved scripts must not touch it).
-    if not active_review and os.path.abspath(output_path) == os.path.abspath(default_script):
-        chunks_path = os.path.join(data_dir, "chunks.json")
-        if remove_chunk_snapshot(chunks_path):
-            print("Cleared old chunks.json")
 
     accounting_unverified = accounting['metadata']['inherited_unverified']
     _emit_json_marker('REVIEW_ACCOUNTING_JSON', {'inherited_unverified': accounting_unverified})
