@@ -239,7 +239,13 @@ class EuropeanDialogueTests(unittest.TestCase):
                      "— Oui.\nIl a dit “Bonjour.”", "-- Il a lu « Le livre »."):
             with self.subTest(text=text):
                 analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
-                self.assertEqual("quote_presegmented", quote_regions_decision("auto", text, analysis)[1])
+                _, decision, why = quote_regions_decision("auto", text, analysis, with_reason=True)
+                # The dash guard must not fire. A guillemet title goes to the
+                # model as an undecided quote role instead (#3076).
+                if "“" in text:
+                    self.assertEqual("quote_presegmented", decision)
+                else:
+                    self.assertEqual("auto_quote_role_undecided", why)
 
     def test_a_dash_joining_two_words_does_not_close_a_comma_tag(self):
         from three_pass_generate import quote_regions_decision
