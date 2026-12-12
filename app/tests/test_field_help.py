@@ -26,9 +26,9 @@ class FieldInventory(HTMLParser):
         self.ids = []
 
     def handle_starttag(self, tag, attributes):
-        if tag not in {"input", "select", "textarea"}:
-            return
         attrs = dict(attributes)
+        if tag not in {"input", "select", "textarea"} and not (tag == "fieldset" and "data-field-help" in attrs):
+            return
         hidden_proxy = (attrs.get("type") == "file"
                         and re.search(r"display\s*:\s*none", attrs.get("style", "")))
         if attrs.get("type") == "hidden" or "hidden" in attrs or hidden_proxy:
