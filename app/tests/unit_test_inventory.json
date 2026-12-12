@@ -1002,6 +1002,22 @@
     , "tests.test_audio_judge_probe.RequestTests.test_request_sends_only_instruction_and_audio"
     , "tests.test_audio_judge_probe.TranscriptTests.test_json_transcript_and_raw_text"
   ]
+  , "test_audio_log_privacy": [
+    "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_backend_and_compiler_failures_omit_configuration_paths"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_batch_failures_return_the_original_diagnostic_without_printing_it"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_batch_publication_and_decode_keep_names_even_on_file_errors"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_cached_model_retry_and_lora_switch_keep_only_names"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_chapter_progress_omits_heading_and_encoder_logs_omit_stderr"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_chunk_and_parallel_results_keep_private_inputs_out_of_stdout"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_cleanup_logs_keep_filenames_and_error_types"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_design_and_mlx_errors_omit_description_and_worker_payload"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_external_connection_and_worker_failure_omit_url_and_traceback_text"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_external_missing_empty_and_failed_predictions"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_failed_builtin_adapter_in_single_and_batch"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_local_generation_and_empty_audio_preserve_provider_text"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_project_recovery_omits_backup_directory_and_staging_errors"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_retry_decision_failure_keeps_the_previous_audio_and_omits_error_text"
+  ]
   , "test_audio_m4b_pcm": [
     "tests.test_audio_m4b_pcm.M4BPCMTests.test_large_moov_cover_faststart_reopen_preserves_exact_cover"
     , "tests.test_audio_m4b_pcm.M4BPCMTests.test_native_and_mastered_full_output_and_quota_rejection"
@@ -4690,6 +4706,7 @@
     , "tests.test_dataset_builder_generation_revision.DatasetGenerationRevisionTests.test_legacy_status_only_rows_recover_full_definitions"
     , "tests.test_dataset_builder_generation_revision.DatasetGenerationRevisionTests.test_nonregular_and_corrupt_state_fail_without_writes_or_reservation"
     , "tests.test_dataset_builder_generation_revision.DatasetGenerationRevisionTests.test_partial_or_countless_binding_is_controlled_4xx"
+    , "tests.test_dataset_builder_generation_revision.DatasetGenerationRevisionTests.test_preview_cleanup_and_state_failures_keep_filenames_private"
     , "tests.test_dataset_builder_generation_revision.DatasetGenerationRevisionTests.test_repeated_valid_generation_follows_persisted_edits_and_token_chain"
     , "tests.test_dataset_builder_generation_revision.DatasetGenerationRevisionTests.test_root_and_global_edits_drive_generation_and_ack_exact_tokens"
     , "tests.test_dataset_builder_generation_revision.DatasetGenerationRevisionTests.test_single_placeholder_recovery_uses_requested_text"
@@ -10933,7 +10950,7 @@
     , "tests.test_luar_character_selector.LuarCharacterSelectorTests.test_profiles_use_only_explicit_baseline_predictions"
   ]
   , "test_m4b_cancellation": [
-    "tests.test_m4b_cancellation.M4bCancellationTests.test_cancel_after_encoder_exit_refuses_publication_and_failure_retains_stderr"
+    "tests.test_m4b_cancellation.M4bCancellationTests.test_cancel_after_encoder_exit_refuses_publication_and_failure_reports_stderr_size"
     , "tests.test_m4b_cancellation.M4bCancellationTests.test_default_deadline_scales_with_audio_duration"
     , "tests.test_m4b_cancellation.M4bCancellationTests.test_native_http_cancel_keeps_claim_until_worker_finishes"
     , "tests.test_m4b_cancellation.M4bCancellationTests.test_prelaunch_cancellation_preserves_prior_output_without_starting_encoder"
@@ -12804,6 +12821,19 @@
   ]
   , "test_preset_editor_modal_js": [
     "tests.test_preset_editor_modal_js.PresetEditorModalJsTests.test_validation_cancel_duplicate_open_and_cleanup"
+  ]
+  , "test_private_task_logs": [
+    "tests.test_private_task_logs.EditorLogs.test_edit_reports_fields_and_lengths_without_either_instruction"
+    , "tests.test_private_task_logs.EditorLogs.test_epub_refusal_and_exception_logs_omit_folders"
+    , "tests.test_private_task_logs.NicknameLogs.test_loader_keeps_only_first_diagnostic_line"
+    , "tests.test_private_task_logs.NicknameLogs.test_runtime_settings_hide_remote_output_and_model_paths"
+    , "tests.test_private_task_logs.PersonaLogs.test_advanced_recovery_and_state_errors_omit_source_text"
+    , "tests.test_private_task_logs.PersonaLogs.test_basic_generation_integrity_and_provider_errors_omit_source_text"
+    , "tests.test_private_task_logs.PersonaLogs.test_discovery_alias_and_compilation_errors_keep_only_error_types"
+    , "tests.test_private_task_logs.PersonaLogs.test_persona_save_and_denial_reach_both_logs_without_private_paths"
+    , "tests.test_private_task_logs.PersonaLogs.test_preview_failures_and_missing_script_hide_paths_and_provider_output"
+    , "tests.test_private_task_logs.ValidationLogs.test_bad_indexes_never_become_speaker_labels_or_prose"
+    , "tests.test_private_task_logs.ValidationLogs.test_rejected_value_is_hidden_before_its_quotes_are_hashed"
   ]
   , "test_producer_provenance": [
     "tests.test_producer_provenance.ProducerProvenanceTest.test_new_producers_stamp_their_artifacts"
@@ -20569,6 +20599,7 @@
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_oversized_sample_is_skipped_before_decoder_and_exact_boundary_is_accepted"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_reference_exact_native_limit_survives_resampling_frame_rounding"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_same_audioread_fallback_supplies_duration_and_bounded_pcm"
+    , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_skipped_audio_logs_names_and_reasons_without_folders"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_standalone_compressed_audio_keeps_native_duration_admission"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_stereo_first_sample_and_explicit_later_reference_keep_the_matching_transcript"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_stereo_mp3_checkpoint_reference_matches_independent_seekable_decode"
@@ -20657,6 +20688,7 @@
     , "tests.test_training_oom_recovery.TrainingNumericalRefusalTests.test_nonfinite_loss_refuses_before_optimizer_and_preserves_prior_output"
     , "tests.test_training_oom_recovery.TrainingNumericalRefusalTests.test_nonfinite_optimizer_weights_never_publish_a_successful_adapter"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_boundary_coverage_normal_training_and_actual_early_stop_metadata"
+    , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_completed_training_logs_only_the_adapter_name"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_existing_zero_success_and_consecutive_oom_caps_stay_fail_loud"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_failed_backward_contributes_nothing_and_partial_window_is_flushed"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_failed_intermediates_are_dead_before_cache_and_gc_reclamation"
@@ -22323,8 +22355,11 @@
   ]
   , "test_voicelab_cpu_admission": [
     "tests.test_voicelab_cpu_admission.VoiceLabCpuAdmissionTests.test_actual_http_name_apply_finishes_without_claiming_gpu_while_audio_stays_owned"
+    , "tests.test_voicelab_cpu_admission.VoiceLabCpuAdmissionTests.test_history_and_diagnostics_errors_do_not_dump_traceback_paths"
     , "tests.test_voicelab_cpu_admission.VoiceLabCpuAdmissionTests.test_pending_name_claim_allows_reverse_gpu_admission_but_duplicate_and_mixed_stages_stay_blocked"
     , "tests.test_voicelab_cpu_admission.VoiceLabCpuAdmissionTests.test_stage_cleanup_failure_during_cancel_retains_failed_ownership"
+    , "tests.test_voicelab_cpu_admission.VoiceLabCpuAdmissionTests.test_stage_failures_and_log_header_omit_private_paths"
+    , "tests.test_voicelab_cpu_admission.VoiceLabCpuAdmissionTests.test_zip_resolution_warning_omits_the_configured_folder"
   ]
   , "test_voicelab_diagnostics": [
     "tests.test_voicelab_diagnostics.BundleTests.test_bundle_is_versioned_and_wraps_sections"
