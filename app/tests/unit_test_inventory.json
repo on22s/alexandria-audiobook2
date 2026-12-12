@@ -2975,6 +2975,9 @@
     , "tests.test_cast_label_warnings.CastLabelWarningTests.test_bulk_warns_only_committed_books_and_preserves_errors_and_empty_books"
     , "tests.test_cast_label_warnings.CastLabelWarningTests.test_secondary_timeout_preserves_committed_single_assignment"
     , "tests.test_cast_label_warnings.CastLabelWarningTests.test_successful_label_recording_has_no_warning"
+    , "tests.test_cast_label_warnings.CastStorageTests.test_bulk_storage_errors_keep_the_successful_book_and_redact_the_other"
+    , "tests.test_cast_label_warnings.CastStorageTests.test_full_disk_recording_labels_warns_after_committing_assignment"
+    , "tests.test_cast_label_warnings.CastStorageTests.test_library_writes_and_book_admission_translate_storage_errors"
   ]
   , "test_cast_library_request_order_js": [
     "tests.test_cast_library_request_order_js.CastLibraryRequestOrderJsTests.test_creation_and_current_book_keep_newer_library_despite_old_response"
@@ -3044,6 +3047,7 @@
   ]
   , "test_casting_api": [
     "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
+    , "tests.test_casting_api.CastingApiTests.test_catalog_member_storage_errors_leave_the_cast_intact"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_stores_a_new_member_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_clone_config_for_a_voice_with_audio_and_refusals"
     , "tests.test_casting_api.CastingApiTests.test_collection_refusals_preserve_library"
@@ -5058,6 +5062,7 @@
     , "tests.test_delivery_clip_design.DesignerLifecycleTests.test_an_edit_with_a_new_waveform_removes_every_file_it_froze_that_no_other_voice_reads"
     , "tests.test_delivery_clip_design.DesignerLifecycleTests.test_deleting_the_designed_voice_removes_every_file_it_froze_that_no_other_voice_reads"
     , "tests.test_delivery_clip_design.DesignerLifecycleTests.test_deleting_the_designed_voice_removes_its_clips_and_bound_lines_refuse"
+    , "tests.test_delivery_clip_design.DesignerLifecycleTests.test_designer_save_reports_a_busy_manifest"
     , "tests.test_delivery_clip_design.DesignerLifecycleTests.test_the_sweep_never_removes_a_link_under_a_clip_name"
     , "tests.test_delivery_clip_design.DesignerLifecycleTests.test_the_sweep_takes_only_this_row_s_clip_names_that_nothing_else_reads"
     , "tests.test_delivery_clip_design.DesignerLifecycleTests.test_voice_delete_keeps_every_clip_file_when_a_book_cannot_be_read"
@@ -5091,6 +5096,14 @@
     , "tests.test_delivery_clip_design.SplitTests.test_an_aliased_speaker_line_falls_back_like_generation"
     , "tests.test_delivery_clip_design.SweepFailSafeTests.test_a_remaining_row_with_a_non_object_clip_entry_does_not_fail_a_delete"
     , "tests.test_delivery_clip_design.SweepFailSafeTests.test_a_saved_book_too_deep_to_parse_keeps_every_file"
+    , "tests.test_delivery_clip_design.VoiceStorageTests.test_book_busy_uses_the_fault_detail_and_key"
+    , "tests.test_delivery_clip_design.VoiceStorageTests.test_book_timeout_is_retryable_before_preview_or_voice_mutation"
+    , "tests.test_delivery_clip_design.VoiceStorageTests.test_config_writes_report_busy_and_full_without_publishing"
+    , "tests.test_delivery_clip_design.VoiceStorageTests.test_delete_preserves_the_design_when_manifest_publication_fails"
+    , "tests.test_delivery_clip_design.VoiceStorageTests.test_failed_receipt_removes_only_the_new_preview"
+    , "tests.test_delivery_clip_design.VoiceStorageTests.test_freeze_reports_manifest_timeout_and_full_disk_after_cleanup"
+    , "tests.test_delivery_clip_design.VoiceStorageTests.test_read_worker_timeouts_return_the_same_key_as_lock_entry"
+    , "tests.test_delivery_clip_design.VoiceStorageTests.test_state_design_and_suggestion_admission_report_busy"
   ]
   , "test_delivery_clips": [
     "tests.test_delivery_clips.ClipRecordTests.test_record_refuses_a_symbolic_link"
@@ -5129,13 +5142,21 @@
     , "tests.test_delivery_clips.TakeAndPortabilityTests.test_portability_cast_mapping_and_scope_rebase"
     , "tests.test_delivery_clips.TakeAndPortabilityTests.test_take_digests_follow_assignments"
     , "tests.test_delivery_clips.ViewDigestCacheTests.test_a_changed_file_is_read_again_by_the_view"
+    , "tests.test_delivery_clips.ViewDigestCacheTests.test_cache_hit_protects_the_least_recently_inserted_file_from_eviction"
     , "tests.test_delivery_clips.ViewDigestCacheTests.test_generation_checks_read_every_file_on_every_call"
+    , "tests.test_delivery_clips.ViewDigestCacheTests.test_mtime_alone_invalidates_the_view"
     , "tests.test_delivery_clips.ViewDigestCacheTests.test_only_files_in_a_clip_folder_are_cached_and_the_cache_is_bounded"
+    , "tests.test_delivery_clips.ViewDigestCacheTests.test_rewrite_during_read_cannot_cache_old_bytes_under_the_new_key"
+    , "tests.test_delivery_clips.ViewDigestCacheTests.test_same_size_rewrite_with_restored_mtime_invalidates_the_view"
     , "tests.test_delivery_clips.ViewDigestCacheTests.test_two_view_calls_read_each_file_once"
     , "tests.test_delivery_clips.VoiceRouteTests.test_assignment_backfills_a_missing_line_uid_and_refuses_malformed_storage"
     , "tests.test_delivery_clips.VoiceRouteTests.test_bulk_save_neither_drops_nor_accepts_client_delivery_keys"
+    , "tests.test_delivery_clips.VoiceRouteTests.test_clear_by_uid_removes_only_the_named_orphan_and_frees_capacity"
     , "tests.test_delivery_clips.VoiceRouteTests.test_delivery_lines_route_validation"
+    , "tests.test_delivery_clips.VoiceRouteTests.test_orphan_clear_refuses_ambiguous_uids_and_keeps_legacy_index_assignments"
     , "tests.test_delivery_clips.VoiceRouteTests.test_register_clip_route_binds_the_current_reference"
+    , "tests.test_delivery_clips.VoiceRouteTests.test_register_refuses_a_file_replaced_between_validation_and_binding"
+    , "tests.test_delivery_clips.VoiceRouteTests.test_register_rejects_empty_and_undecodable_clips_without_rebinding"
     , "tests.test_delivery_clips.VoiceRouteTests.test_reserved_delivery_version_ids_are_refused"
     , "tests.test_delivery_clips.VoiceRouteTests.test_saving_a_line_keeps_an_orphan_recorded_at_the_same_index"
     , "tests.test_delivery_clips.VoiceRouteTests.test_saving_and_clearing_an_assignment_invalidates_exactly_that_line"
@@ -6263,6 +6284,7 @@
     , "tests.test_editor_review_js.EditorReviewJsTests.test_malformed_or_changed_facts_and_failures_disable_old_links"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_markup_preserves_handlers_separates_whole_book_actions_and_loads_before_restore"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_mismatched_selected_take_receipt_cannot_show_details"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_orphans_alone_open_the_editor_review_and_clear_on_refresh"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_outlier_findings_details_and_book_bound_start_cancel"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_outlier_input_error_keeps_unrelated_findings_visible"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_outlier_reload_restores_cancel_and_refreshes_once_on_matching_book"
@@ -8139,6 +8161,7 @@
     , "tests.test_frontend_regressions.FrontendTests.test_frontend_renders_config_warnings_as_text_and_refreshes_after_save"
     , "tests.test_frontend_regressions.FrontendTests.test_frontend_wires_preparer_duration_and_lora_cancel"
     , "tests.test_frontend_regressions.FrontendTests.test_issue_templates_link_only_to_this_repository"
+    , "tests.test_frontend_regressions.FrontendTests.test_keep_current_voices_stops_on_a_busy_library_but_not_on_an_existing_cast"
     , "tests.test_frontend_regressions.FrontendTests.test_keep_whole_batch_switch_is_off_by_default_and_saved"
     , "tests.test_frontend_regressions.FrontendTests.test_launcher_contracts_cover_dynamic_ports_failures_and_rocm_constraints"
     , "tests.test_frontend_regressions.FrontendTests.test_lora_candidate_comparison_is_advisory_and_separate_from_promotion"
@@ -13135,6 +13158,7 @@
     "tests.test_project_scope_api.ScopeAPITests.test_busy_requests_refuse_and_stale_undo_can_be_explicitly_discarded"
     , "tests.test_project_scope_api.ScopeAPITests.test_preview_apply_generation_fence_and_exact_undo_through_http"
     , "tests.test_project_scope_api.ScopeReadContentionTests.test_entries_read_is_refused_while_the_book_lock_is_held"
+    , "tests.test_project_scope_api.ScopeReadContentionTests.test_scope_voice_publication_errors_keep_the_previous_state"
   ]
   , "test_project_scope_apply": [
     "tests.test_project_scope_apply.ScopeApplyTests.test_book_lock_alone_does_not_authorize_mutation"
@@ -16705,6 +16729,7 @@
     , "tests.test_saved_book_publication.SavedBookPublicationTests.test_saved_mutation_does_not_relabel_body_timeout_as_admission_error"
     , "tests.test_saved_book_publication.SavedBookPublicationTests.test_saved_mutations_do_not_wait_for_book_while_holding_task_mutex"
     , "tests.test_saved_book_publication.SavedBookPublicationTests.test_saved_mutations_do_not_wait_for_saved_book_lock"
+    , "tests.test_saved_book_publication.SavedBookPublicationTests.test_voice_companion_writes_report_busy_and_full_disk"
   ]
   , "test_saved_book_source_reselection": [
     "tests.test_saved_book_source_reselection.ReporterFlowTests.test_missing_companion_and_source_offers_the_reupload"
@@ -21216,6 +21241,7 @@
   , "test_ui_api_error_js": [
     "tests.test_ui_api_error_js.ApiErrorTranslationJsTests.test_a_placeholder_mismatch_falls_back_to_english_and_records_a_miss"
     , "tests.test_ui_api_error_js.ApiErrorTranslationJsTests.test_a_present_key_wins_and_message_values_are_substituted"
+    , "tests.test_ui_api_error_js.ApiErrorTranslationJsTests.test_delivery_refusals_translate_each_reason_and_keep_line_identity"
     , "tests.test_ui_api_error_js.ApiErrorTranslationJsTests.test_english_is_used_when_no_key_or_no_catalog_is_available"
     , "tests.test_ui_api_error_js.ApiErrorTranslationJsTests.test_safety_messages_keep_the_english_beneath_the_translation"
     , "tests.test_ui_api_error_js.ApiErrorTranslationJsTests.test_show_action_error_displays_the_translation_without_losing_the_detail"
@@ -21245,6 +21271,7 @@
     "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_changed_server_text_is_harvested_without_a_javascript_copy"
     , "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_incomplete_or_dynamic_server_messages_are_rejected"
     , "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_only_exact_server_capability_pairs_allow_dynamic_translation"
+    , "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_voice_storage_harvest_follows_the_book_fault"
     , "tests.test_ui_catalog_parity.CheckerFixtureTests.test_a_dropped_placeholder_is_rejected"
     , "tests.test_ui_catalog_parity.CheckerFixtureTests.test_a_help_source_may_stay_english_but_a_message_may_not"
     , "tests.test_ui_catalog_parity.CheckerFixtureTests.test_a_key_with_uppercase_or_spaces_is_rejected"
