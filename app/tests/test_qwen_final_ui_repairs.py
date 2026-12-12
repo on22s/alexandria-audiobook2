@@ -427,6 +427,7 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
             with self.assertRaises(HTTPException) as caught:
                 editor._validated_epub_bytes()
         self.assertEqual(size + 1, source.stat().st_size)
+        self.assertEqual("EPUB grew beyond its size limit.", str(caught.exception.__cause__))
         self.assertEqual(409, caught.exception.status_code)
         self.assertEqual("EPUB grew beyond its size limit.", caught.exception.detail)
         self.assertEqual("error.epub.size_limit", caught.exception.message_key)
