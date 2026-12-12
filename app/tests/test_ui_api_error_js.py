@@ -43,6 +43,29 @@ class ApiErrorTranslationJsTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         return result
 
+    def test_delivery_refusals_translate_each_reason_and_keep_line_identity(self):
+        self.run_js(r'''
+const messages = JSON.parse(fs.readFileSync(process.argv[1].replace('js/app-i18n.js', 'i18n/ui.zh-CN.json')));
+setUiCatalog('zh-CN', catalog(messages));
+context.applyUiLocale('zh-CN');
+const error = new Error('English refusal');
+error.messageKey = 'error.generation.delivery_clips_unusable';
+error.messageValues = {lines: 'old English lines'};
+error.data = {delivery_problems: {
+  2: [{speaker:'Ada', clip:'whisper', reason:'clip_changed'}, {speaker:'Al', clip:null, reason:'lines_invalid'}],
+  5: [{speaker:'Bo', clip:'shout', reason:'file_missing'}]
+}};
+const result = context.describeApiError(error);
+for (const name of ['2', '5', 'Ada', 'Al', 'Bo', 'whisper', 'shout']) { assert(result.includes(name), result); }
+for (const reason of ['clip_changed','lines_invalid','file_missing']) {
+  assert(result.includes(messages['delivery.reason.' + reason]), result);
+}
+assert(!result.includes('old English lines'));
+assert.strictEqual(error.messageValues.lines, 'old English lines');
+error.data.delivery_problems[2][0].reason = 'future_code';
+assert(context.describeApiError(error).includes('old English lines'));
+''')
+
     def test_english_is_used_when_no_key_or_no_catalog_is_available(self):
         self.run_js(r'''
 context.applyUiLocale('zh-CN');

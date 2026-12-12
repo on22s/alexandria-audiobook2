@@ -132,7 +132,7 @@ from alexandria_alignment import (
     XHTML_HEAD_OPEN_RE,
     Html5CommentMixin,
     is_extraction_doctype_hazard,
-    EpubMarkupRefusal,
+    EPUB_CORRUPT_ARCHIVE_ERRORS, EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
@@ -225,6 +225,7 @@ from review_script import (get_review_batching, get_review_entry_windows,
                            get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
                            DEFAULT_CONTEXT_ENTRIES)
 from utils import atomic_json_write, safe_load_json, secure_filename
+from voice_storage import translate_voice_storage_errors
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -2540,6 +2541,9 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 # The extractor's own spine classification: no second pass over
                 # the same bytes on the refusal path.
                 text, extraction_report, navigation_only = extracted
+            except EPUB_CORRUPT_ARCHIVE_ERRORS as error:
+                raise AppError(400, 'Failed to process EPUB: the archive is corrupt.',
+                               key='error.upload.epub_corrupt') from error
             except FileNotFoundError as error:
                 # Captured archive bytes are the parser's only input. A
                 # missing-path error here describes a malformed internal EPUB
@@ -3606,10 +3610,8 @@ async def snapshot_script(request: SnapshotRequest):
     same shape /api/scripts/save produces. The run keeps going; when it
     finishes it becomes the active script as usual, and the snapshot stays
     in the library."""
-    try:
+    with translate_voice_storage_errors(book=True):
         return await asyncio.to_thread(_snapshot_script_sync, request)
-    except TimeoutError as error:
-        raise AppError(409, 'Book or saved snapshot is busy; retry shortly.', key='error.book.snapshot_busy') from error
 
 
 def _snapshot_script_sync(request):

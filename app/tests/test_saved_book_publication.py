@@ -21,6 +21,40 @@ from tests.test_support import book_publication_mutations, intercept_book_public
 
 
 class SavedBookPublicationTests(unittest.TestCase):
+    def test_voice_companion_writes_report_busy_and_full_disk(self):
+        import errno
+        import hashlib
+        from routers import script
+        with self.fixture() as (root, api):
+            api.include_router(script.router)
+            api.add_exception_handler(core.AppError, core.handle_app_error)
+            with TestClient(api, raise_server_exceptions=False) as client:
+                book = {'name': 'book'}
+                client.post('/api/scripts/save', json=book).raise_for_status()
+                before = self.artifacts(root)
+                active = (root / 'voice_config.json').read_bytes()
+                repair = {'expected_sha256': hashlib.sha256(before['book.json']).hexdigest(),
+                          'selections': [{'entry_number': 1, 'expected_speaker': 'Alice', 'new_speaker': 'Bob'}]}
+                for url, body in (('/api/scripts/save', book), ('/api/scripts/load', book),
+                                  ('/api/scripts/book/repair/speakers/apply', repair),
+                                  ('/api/scripts/book', None), ('/api/generate_script/snapshot', book)):
+                    for error, status, key in ((TimeoutError('private path'), 409, 'error.book.busy'),
+                                               (OSError(errno.ENOSPC, 'private path'), 507, 'error.voice.disk_full')):
+                        module = script if url.endswith('/snapshot') else routes
+                        method = 'ensure_book_state' if status == 409 else 'apply_book_state_locked'
+                        if module is script:
+                            method = '_snapshot_script_sync'
+                        with self.subTest(url=url, key=key), patch.object(module, method, side_effect=error) as fault:
+                            response = client.post(url, json=body) if body else client.delete(url)
+                            self.assertTrue(fault.called, response.text)
+                            if url.endswith('/load') and status == 409:
+                                key = 'safety.book.switch_unconfirmed'
+                            self.assertEqual(status, response.status_code, response.text)
+                            self.assertEqual(key, response.json().get('message_key'), response.text)
+                            self.assertNotIn('private path', response.text)
+                            self.assertEqual(before, self.artifacts(root))
+                            self.assertEqual(active, (root / 'voice_config.json').read_bytes())
+
     def test_load_reports_busy_saved_file_as_conflict(self):
         from utils import file_lock
         with self.fixture() as (root, api), TestClient(api) as client:

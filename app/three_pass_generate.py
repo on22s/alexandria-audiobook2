@@ -2003,6 +2003,8 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         if not matches_auto_quote_roles(chunk, analysis["regions"], spans,
                                         analysis.get("auto_quote_continuations", ())):
             return None, None, "auto_quote_roles_disagree"
+    if policy is True and analysis.get("source_label_hints"):
+        return None, None, "auto_quote_role_undecided"
     if mode != "quotes" and (analysis.get("nested_single_quoted_speech")
                              or analysis.get("uncertain_single_quoted_speech")):
         # Speech in another convention sits inside matched single-quoted

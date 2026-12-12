@@ -76,6 +76,29 @@ class ScopeReadContentionTests(unittest.TestCase):
         app.add_exception_handler(AppError, handle_app_error)
         self.client = TestClient(app)
 
+    def test_scope_voice_publication_errors_keep_the_previous_state(self):
+        import errno
+        import project_scope_apply
+        plan = self.client.post('/api/project/scope/preview', json={'start_entry': 1}).json()
+        apply = {'start_entry': 1, 'expected_revision': plan['revision']}
+        for operation in ('apply', 'undo'):
+            if operation == 'undo':
+                self.client.post('/api/project/scope/apply', json=apply).raise_for_status()
+                body = {'expected_revision': self.client.get('/api/project/scope/undo').json()['revision']}
+            else:
+                body = apply
+            before = fixtures.get_bytes(self.root)
+            for error, status, key in ((TimeoutError('private path'), 409, 'safety.book.switch_unconfirmed'),
+                                       (OSError(errno.ENOSPC, 'private path'), 507, 'error.voice.disk_full')):
+                with self.subTest(operation=operation, key=key), patch.object(
+                        project_scope_apply, 'apply_book_state_locked', side_effect=error) as publish:
+                    response = self.client.post('/api/project/scope/' + operation, json=body)
+                    self.assertTrue(publish.called, response.text)
+                    self.assertEqual(status, response.status_code, response.text)
+                    self.assertEqual(key, response.json()['message_key'])
+                    self.assertNotIn('private path', response.text)
+                    self.assertEqual(before, fixtures.get_bytes(self.root))
+
     def test_entries_read_is_refused_while_the_book_lock_is_held(self):
         import book_state_transaction as books
         with books.book_operator_locked(str(self.root), timeout=5):

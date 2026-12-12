@@ -49,6 +49,7 @@ class BookTransactionError(ValueError):
     DETAIL = 'The book transaction journal is damaged; the log has the details.'
 
 
+BOOK_STATE_BUSY_KEY = 'error.book.busy'
 BOOK_STATE_BUSY_DETAIL = 'The book is busy; retry in a moment.'
 
 
@@ -103,6 +104,7 @@ class BookFaultResponse:
 
     status_code: int
     detail: str
+    key: str | None = None
 
 
 def get_book_fault_response(error):
@@ -115,7 +117,7 @@ def get_book_fault_response(error):
     message is already path-free and is reported unchanged by the caller.
     """
     if isinstance(error, TimeoutError):
-        return BookFaultResponse(409, BOOK_STATE_BUSY_DETAIL)
+        return BookFaultResponse(409, BOOK_STATE_BUSY_DETAIL, BOOK_STATE_BUSY_KEY)
     if isinstance(error, BookTransactionError):
         return BookFaultResponse(500, BookTransactionError.DETAIL)
     if isinstance(error, BookJournalMigrationRequired):

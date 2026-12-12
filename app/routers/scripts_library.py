@@ -64,6 +64,7 @@ from sound_design_registry import (ACTIVE_CUES, get_saved_sound_design_path,
                                    MAX_REGISTRY_BYTES)
 from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES, MAX_SCRIPT_BYTES
 from collection_overview import MAX_OVERVIEW_BOOKS
+from voice_storage import translate_voice_storage_errors
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, DATE_ORDER_CHOICES
 from bracket_roles import BRACKET_ROLES_KEY, get_book_bracket_roles
 from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditions_path,
@@ -155,9 +156,10 @@ def _saved_mutation_admission():
     """Book locks then the task mutex: never wait on a journal under the GPU lock."""
     with contextlib.ExitStack() as admission:
         try:
-            admission.enter_context(ensure_book_state(DATA_DIR, timeout=0.25))
-            admission.enter_context(ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR, timeout=0.25))
-            admission.enter_context(_gpu_lock)
+            with translate_voice_storage_errors(book=True):
+                admission.enter_context(ensure_book_state(DATA_DIR, timeout=0.25))
+                admission.enter_context(ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR, timeout=0.25))
+                admission.enter_context(_gpu_lock)
         except (TimeoutError, OSError, ValueError) as error:
             _raise_book_fault(error, 'Book is busy; try again.')
         yield
@@ -684,10 +686,8 @@ def _save_script_sync(request):
 @router.post("/api/scripts/save")
 async def save_script(request: ScriptSaveRequest):
     """Save the current annotated_script.json (and voice_config.json) under a name."""
-    try:
+    with translate_voice_storage_errors(book=True):
         return await asyncio.to_thread(_save_script_sync, request)
-    except TimeoutError as exc:
-        raise HTTPException(status_code=409, detail="Book is busy; try saving again.") from exc
 
 
 class ScriptLoadRequest(BaseModel):
@@ -701,10 +701,8 @@ def _refuse_inspection(detail):
 @router.post("/api/scripts/load")
 async def load_script(request: ScriptLoadRequest):
     'Load a saved script, replacing the current annotated_script.json and chunks.'
-    try:
+    with translate_voice_storage_errors(book=True):
         return await asyncio.to_thread(_load_script_sync, request)
-    except TimeoutError as exc:
-        raise HTTPException(status_code=409, detail="Book is busy; try loading again.") from exc
 
 
 def _load_script_sync(request: ScriptLoadRequest):
@@ -1114,7 +1112,7 @@ def _apply_speaker_repair_sync(name: str, request: SpeakerRepairRequest):
             raise HTTPException(status_code=400, detail="expected_sha256 from preview is required.")
         safe_name = _require_saved_book_name(name)
         path = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
-        try:
+        with translate_voice_storage_errors(book=True):
             with file_lock(path, timeout=0.25), contextlib.ExitStack() as locks:
                 for companion in _get_saved_book_companions(path):
                     locks.enter_context(file_lock(companion, timeout=0.25))
@@ -1170,8 +1168,6 @@ def _apply_speaker_repair_sync(name: str, request: SpeakerRepairRequest):
                                                  get_saved_sound_design_path(path),
                                                  get_saved_sound_renditions_path(path))]
                 apply_book_state_locked(SCRIPTS_DIR, replacements, removals)
-        except TimeoutError as exc:
-            raise HTTPException(status_code=409, detail="Script is busy; preview it again.") from exc
         return {"status": "repaired", "backup": os.path.basename(backup),
                 "changes": repair["changes"],
                 "voice_config_invalidated": bool(voice_backup),
@@ -1250,7 +1246,5 @@ def _delete_script_sync(name):
 @router.delete("/api/scripts/{name}")
 async def delete_script(name: str):
     """Delete a saved script."""
-    try:
+    with translate_voice_storage_errors(book=True):
         return await asyncio.to_thread(_delete_script_sync, name)
-    except TimeoutError as exc:
-        raise HTTPException(status_code=409, detail="Book is busy; try deleting again.") from exc
