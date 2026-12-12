@@ -747,7 +747,9 @@ class DeterministicAccentTagEvidenceTests(unittest.TestCase):
         # reproduces main's JOSÉ.
         copied_roster = {'ANNA', 'MR. JOSE'}
         copied_aliases = {'MR. JOSE': 'ANNA'}
-        accented_source = '“Yes,” said José.'
+        # An undotted mention supplies the name evidence needed by both
+        # the differential and the exact-shift repair (#2918).
+        accented_source = '“Yes,” said José. José waited.'
         self.assertEqual(
             {0: _main_tag_proof('José', copied_roster, copied_aliases)},
             get_attribution_tag_evidence(
