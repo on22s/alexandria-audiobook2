@@ -1343,11 +1343,13 @@ def classify_german_high_marks(text):
                         if not stray:
                             opener = de_stack[-1] + 1
                             stray = opener >= len(text) or text[opener].isspace()
-                        # `„“Title” …`: a `“` directly after the pending `„`
-                        # with content before its `”` opens an English title;
-                        # it does not close an empty German speech (#2775).
+                        # `„“Title” …”`: a `“` directly after the pending `„`
+                        # with content before its `”`, and a later `”` to
+                        # close the speech, opens an English title; it does
+                        # not close an empty German speech (#2775).
                         opens_english = stray or (pos == de_stack[-1] + 1
-                                                  and closer > pos + 1)
+                                                  and closer > pos + 1
+                                                  and text.find("”", closer + 1) >= 0)
                     else:
                         opens_english = True
                 elif later_closer_in_segment(pos, after):
