@@ -60,6 +60,24 @@ def split_units(chunk):
     return units
 
 
+def get_compact_units(chunk, analysis):
+    """Give each recognized angle line a label and keep attribute quotes literal."""
+    lines = (analysis or {}).get("html_lines")
+    if not lines:
+        return split_units(chunk), set()
+    units, tags = [], set()
+    cursor = 0
+    for start in lines:
+        units.extend(split_units(chunk[cursor:start]))
+        end = chunk.find("\n", start)
+        cursor = len(chunk) if end < 0 else end
+        tag = chunk[start:cursor].strip()
+        units.append(tag)
+        tags.add(tag)
+    units.extend(split_units(chunk[cursor:]))
+    return units, tags
+
+
 def norm(t):
     return re.sub(r"\W+", "", t or "").lower()
 
@@ -152,7 +170,7 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
     import three_pass_generate as TPG
 
     quote_analysis = TPG.get_segment_analysis(chunk, params, quote_analysis)
-    units = split_units(chunk)
+    units, tags = get_compact_units(chunk, quote_analysis)
     if not units:
         return []
     sys_prompt, user_prompt = build_compact_prompt(
@@ -172,11 +190,16 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
         if attempt_sink is not None:
             attempt_sink.append(attempt)
 
+    def analyze_unit(unit):
+        if unit in tags:
+            return {"regions": []}
+        return analyze_outer_quote_regions(unit)
+
     use_analysis = TPG.get_segment_auto_quote_policy(params) or quote_analysis.get("html_lines")
     return call_llm_for_entries(
         client, model_name, sys_prompt, user_prompt, bounded,
         log_name="llm_responses.log", label="SEGMENT_COMPACT", max_retries=0,
-        transform_entries=lambda rows: get_compact_entries(rows, units, analyze_outer_quote_regions),
+        transform_entries=lambda rows: get_compact_entries(rows, units, analyze_unit),
         validate_entries=lambda entries: TPG.validate_segment_for_params(
             chunk, entries, params, quote_analysis=quote_analysis if use_analysis else None),
         attempt_observer=observe) or []

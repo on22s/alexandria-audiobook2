@@ -1061,6 +1061,20 @@ class HtmlContextTests(unittest.TestCase):
         self.assertIn("target lines 2, 3", request.call_args.args[2])
         self.assertIn("N2: <input disabled>", request.call_args.args[3])
 
+        # A single newline still separates two choices. Attribute quotes
+        # must survive the rebuild from the compact model's numbered labels.
+        stacked = '<input title="Ready">\n<audio muted>'
+        with patch("generate_script.call_llm_for_entries", return_value=[]) as request:
+            compact.segment_chunk_compact(None, "stub", stacked, params)
+        self.assertIn("target lines 1, 2", request.call_args.args[2])
+        self.assertIn("N2: <audio muted>", request.call_args.args[3])
+        options = request.call_args.kwargs
+        labels = [{"n": 1, "type": "SPOKEN"}, {"n": 2, "type": "NARRATOR"}]
+        rows = options["transform_entries"](labels)["entries"]
+        self.assertEqual([{"type": label["type"], "text": line}
+                          for line, label in zip(stacked.splitlines(), labels)], rows)
+        self.assertTrue(options["validate_entries"](rows)["passed"])
+
     def test_attributes_do_not_turn_into_dialogue(self):
         for opening, end, speaker in (('<A HREF="x">', 'The gate closed.', 'SYSTEM'),
                                       ('<A HREF="x">', '</a>', 'NARRATOR')):

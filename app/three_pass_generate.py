@@ -3030,9 +3030,10 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
             resolve_completion_ceiling(
                 max(1, len(chunk.split())), params, source_text=chunk))
         if params.pass1_format == "compact":
-            from compact_pass1 import build_compact_prompt, split_units, COMPACT_MAX_TOKENS
+            from compact_pass1 import build_compact_prompt, get_compact_units, COMPACT_MAX_TOKENS
+            units, _ = get_compact_units(chunk, analysis)
             compact_system, compact_user = build_compact_prompt(
-                split_units(chunk), params.compact_system_prompt, params.compact_user_prompt_template,
+                units, params.compact_system_prompt, params.compact_user_prompt_template,
                 chunk=chunk, quote_analysis=analysis)
             add_request("segment_compact", compact_system, compact_user, min(completion, COMPACT_MAX_TOKENS))
         segment_system, segment_template = get_segment_request_prompts(params, chunk=chunk, quote_analysis=analysis)
