@@ -4,7 +4,6 @@ instruct enforce a hard per-entry text freeze (they may only add fields)."""
 
 import bisect
 import copy
-import functools
 import hashlib
 import json
 import math
@@ -3108,8 +3107,9 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                           default_sink=None, label_hints=()):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
-    The list is empty when every role is the default, and None when a single
-    span and a paired one cross. `default_sink` receives `(open, close, role)`
+    The list is empty when all defaults bind and no rule changes the split.
+    It is None when a single span and a paired one cross.
+    `default_sink` receives `(open, close, role)`
     for each span whose role no rule decided: the quote mark's default, or
     None where Auto leaves a term-shaped guess to the model (#2759).
     """
@@ -3181,6 +3181,10 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                         # "the infamous 'Hell' mode". The gate must not hold
                         # the model to the guess.
                         role = None
+                    # Keep the whole partition even if every mark agrees with
+                    # the literal split. A hint still needs a model decision.
+                    if auto_quote_roles is True and _is_auto_quote_hint(text, start, end):
+                        changed = True
                     if default_sink is not None:
                         default_sink.append((start, end, role))
         changed |= role != ("NARRATOR" if single else "SPOKEN")
@@ -3294,18 +3298,17 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
     return previous_row + 1, None
 
 
-# #2791: the term shapes whose guessed role is only a hint. On PDNC the
-# narrate-everything stub lost no speech line when these stopped binding.
-# They were measured on English text only, so a paragraph with a letter
-# outside the Latin script keeps every guess, and CJK and full-width marks
-# count as clause marks and sentence ends.
+# #3076: the same evidence applies in every script. Explicit written
+# frames can introduce a complete sentence, including its punctuation.
+_AUTO_WRITTEN_LEAD = re.compile(
+    r"\b(?:called(?:\s+(?:in\s+the\s+(?:printed\s+)?volume|the\s+(?:book|sermon|story)))?,?"
+    r"|(?:the|these|those)\s+words(?:\s+appended,?)?|words\s+appended,?"
+    r"|the\s+(?:signification|meaning)\s+of"
+    r"|the\s+title(?:\s+of\s+the\s+book)?\s*(?:[,—–-]+\s*(?:it\s+)?)?(?:was|is))\s*$", re.I)
 _AUTO_HINT_LETTER = re.compile(r"[A-Z][+\-−]{0,2}")
-_AUTO_HINT_NAME_WORD = re.compile(r"[A-Z][a-z0-9'’]*(?:[A-Z][a-z0-9'’]*)*(?:-[A-Za-z][A-Za-z0-9'’]*)*")
-_AUTO_HINT_WORD_MARK = re.compile(rf"[{_AUTO_CLAUSE_MARKS}.\-~*；：「」『』]")
 _AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
 _AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
-# With a dash or bracket (Unicode Pd, Ps, Pe), the marks before a lowercase
-# phrase that keep its guess bound.
+# These marks and a dash or bracket can introduce a continued utterance.
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
 # shapes below build on the same list (Rule 15, #2893).
@@ -3319,60 +3322,29 @@ _AUTO_HINT_SPEECH_VERB = re.compile(
     r"added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
 
 
-def _is_latin_script(text):
-    """Whether every letter in `text` is in the Latin script (#2791, #2892).
-
-    The Unicode name of each letter decides. A Latin letter's name starts with
-    LATIN, so IPA letters (ɐ), Latin Extended-B (ș) and the ligatures (ﬁ)
-    count. A spacing modifier letter (ʻ, ʼ, ʰ) marks a sound or an apostrophe
-    in Latin text and belongs to no script of its own, so it is skipped, as a
-    combining mark is. Full-width Latin (FULLWIDTH LATIN) is typeset inside CJK
-    text and does not count, nor does any other letter.
-    """
-    return all(char < "\x80" or _is_latin_or_modifier_letter(char) for char in text if char.isalpha())
-
-
-@functools.lru_cache(maxsize=None)
-def _is_latin_or_modifier_letter(char):
-    return unicodedata.name(char, "").startswith(("LATIN ", "MODIFIER LETTER "))
-
-
 def _is_auto_quote_hint(text, start, end):
-    """Whether a guessed role on the quote at text[start:end + 1] is only a
-    hint to the model (#2791).
-
-    It is for a capital letter not followed by a dash, and, inside a sentence,
-    for a name of two to four capitalised words or a plain lowercase phrase
-    not led by a speech verb and for one bare word, in a paragraph written in
-    the Latin script. Every other guess binds.
-    """
+    """Can the model choose the role of this otherwise undecided mention?"""
     line_end = text.find("\n", end + 1)
     before = text[text.rfind("\n", 0, start) + 1:start]
     after = text[end + 1:len(text) if line_end < 0 else line_end]
-    body = text[start + 1:end]
-    if not _is_latin_script(before + body + after):
-        return False
-    if (_AUTO_HINT_LETTER.fullmatch(body.strip()) and (before.strip() or after.strip())
+    body = text[start + 1:end].strip()
+    if _AUTO_WRITTEN_LEAD.search(before):
+        return True
+    if (_AUTO_HINT_LETTER.fullmatch(body) and (before.strip() or after.strip())
             and not _AUTO_HINT_DASH_AFTER.match(after)):
         return True
     lead = before.rstrip()
     if not lead or lead[-1] in _AUTO_HINT_SENTENCE_END:
         return False
-    words = body.split(" ")
-    if (2 <= len(words) <= 4 and all(_AUTO_HINT_NAME_WORD.fullmatch(word) for word in words)
-            and not _AUTO_HINT_SPEECH_VERB.search(before)):
+    # Keep clause endings, interruptions and continuations after a tag
+    # bound. A bare word retains its existing exception after a speech verb.
+    if not body or _AUTO_CLAUSE_SHAPED_BODY.search(body) or any(c in body for c in ".；：「」『』~*"):
+        return False
+    if len(body.split()) == 1 and "-" not in body:
         return True
-    # A plain lowercase phrase (owner decision, lane Q-D, 2026-12-11). The
-    # guard keeps a line that goes on after its tag bound, as in `said the
-    # clerk; “and the rest can wait”`: the body holds no punctuation, and the
-    # text before it ends in no comma, semicolon, colon, dash or bracket.
-    if (len(body.split()) >= 2 and body.lstrip()[:1].islower()
-            and all(char.isalnum() or char.isspace() for char in body)
-            and lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
+    return (lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
             and unicodedata.category(lead[-1]) not in ("Pd", "Ps", "Pe")
-            and not _AUTO_HINT_SPEECH_VERB.search(before)):
-        return True
-    return len(body.split()) == 1 and not _AUTO_HINT_WORD_MARK.search(body.strip())
+            and not _AUTO_HINT_SPEECH_VERB.search(before))
 
 
 def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
