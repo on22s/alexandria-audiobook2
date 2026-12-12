@@ -36,7 +36,6 @@ mismatched pair; recovery is a fresh rebuild. Rollback covers ordinary
 exceptions (second-target failure, stale admission, cancellation) where
 the process survives to restore prior bytes.
 """
-import copy
 import hashlib
 import json
 import logging
@@ -316,9 +315,7 @@ def get_validated_epub_receipt(raw):
     timing = {"timing_mode", "timing_device", "timing_dtype", "timing_language",
               "timing_provider"}
     timing_v3 = timing | {"timing_model", "timing_qwen_asr_version"}
-    if set(doc) == legacy:
-        timing_resolved = "chunk"
-    elif set(doc) in (legacy | timing, legacy | timing_v3):
+    if set(doc) in (legacy | timing, legacy | timing_v3):
         if doc.get("timing_mode") not in ("qwen", "chunk"):
             raise ValueError("EPUB read-aloud receipt timing mode is invalid.")
         for key in ("timing_device", "timing_dtype", "timing_language"):
@@ -336,8 +333,7 @@ def get_validated_epub_receipt(raw):
             if (not isinstance(version, str) or not version
                     or len(version) > 64 or version == "unknown"):
                 raise ValueError("EPUB read-aloud receipt qwen-asr version is invalid.")
-        timing_resolved = doc["timing_mode"]
-    else:
+    elif set(doc) != legacy:
         raise ValueError("EPUB read-aloud receipt is malformed.")
     for key in doc:
         if key in timing_v3:
@@ -975,7 +971,6 @@ def build_sidecar_export(manager, cancel_check, progress_callback=None, *,
                          book_token=None, runtime=None):
     """Build the sidecar bound to a freshly encoded MP3. Returns (ok, msg)."""
     from export_staging import create_export_staging
-    from project import _loading_progress
     audio_path = audio_path or os.path.join(manager.root_dir, "cloned_audiobook.mp3")
     output_path = get_sidecar_output_path(manager.root_dir)
     staging = create_export_staging(manager.root_dir, "sidecar")
@@ -1920,7 +1915,6 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
     any alignment failure fails the whole build without publication.
     """
     from export_staging import create_export_staging
-    from project import _loading_progress
     audio_path = audio_path or os.path.join(manager.root_dir, "cloned_audiobook.mp3")
     output_path = get_epub_output_path(manager.root_dir)
     receipt_output_path = get_epub_receipt_output_path(manager.root_dir)

@@ -331,6 +331,15 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
                         self.assertFalse(report["passed"])
 
 
+    def test_nested_narration_exception_needs_both_quote_controls(self):
+        sentence = "His motto, ‘never say “never”,’ was gone."
+        rows = [{"type": "NARRATOR", "text": sentence}] + ENDING
+        for analysis in (None, analyze_outer_quote_regions(sentence + TAIL)):
+            with self.subTest(supplied=analysis is not None):
+                report = validate_segment_quality(sentence + TAIL, rows, analysis,
+                                                  unquoted_must_be_narrator=False)
+                self.assertEqual({"crosses_quote_boundary"}, _codes(report))
+
     def test_a_paragraph_initial_quotation_is_not_read_as_narration(self):
         # A quotation that opens a paragraph is speech-shaped, so the relaxed
         # nested reading must not let the model narrate it.
