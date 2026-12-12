@@ -250,12 +250,24 @@
             return formatUiMessage(translated, translated, values);
         }
 
+        function getBracketRoleLabels() {
+            return {
+                narration: uiMessage('setup.strategy.tp-bracket-role.option.narration', 'Narration (default)'),
+                speech: uiMessage('setup.strategy.tp-bracket-role.option.speech', 'Speech'),
+                system: uiMessage('setup.strategy.tp-bracket-role.option.system', 'System voice'),
+            };
+        }
+
         // The changed Setup settings a recovery refusal sends as data (#2798),
         // in the UI language. Each names its Setup label by catalog key with
         // the English label beside it, so a missing translation shows English,
         // never a key. The server selects the short key for labels with units.
         function formatSetupChanges(changes) {
             const formatValue = value => {
+                if (value && typeof value === 'object') {
+                    const labels = getBracketRoleLabels();
+                    return Object.entries(value).map(([pair, role]) => pair + ' ' + labels[role]).join(', ');
+                }
                 if (value === true) { return t('script.recovery.setup-value-on', 'on'); }
                 if (value === false) { return t('script.recovery.setup-value-off', 'off'); }
                 if (value === null) { return t('script.recovery.setup-value-blank', 'blank'); }
@@ -2466,6 +2478,73 @@
             }
         }
 
+        // Save this selection with the book, independently of the global config.
+        async function loadBracketRoles() {
+            const group = document.getElementById('tp-bracket-roles');
+            const fields = document.getElementById('tp-bracket-fields');
+            const request = {};
+            loadBracketRoles.request = request;
+            group.disabled = true;
+            fields.replaceChildren();
+            group.onchange = null;
+            const url = '/api/generate_script/bracket_roles';
+            try {
+                let view = await API.get(url);
+                if (loadBracketRoles.request !== request) { return; }
+                const labels = {
+                    square: uiMessage('setup.strategy.tp-bracket-role-square.label', 'Square brackets [ ]'),
+                    angle: uiMessage('setup.strategy.tp-bracket-role-angle.label', 'Angle brackets < >'),
+                    double_angle: uiMessage('setup.strategy.tp-bracket-role-double-angle.label', 'Double angle brackets 《 》'),
+                    lenticular: uiMessage('setup.strategy.tp-bracket-role-lenticular.label', 'Lenticular brackets 【 】'),
+                };
+                const roles = getBracketRoleLabels();
+                const controls = new Map();
+                for (const shape of view.shapes) {
+                    const label = document.createElement('label');
+                    const select = document.createElement('select');
+                    const id = 'tp-bracket-role-' + shape.replaceAll('_', '-');
+                    label.setAttribute('for', id);
+                    label.className = 'form-label small mb-1 mt-1';
+                    renderUiMessage(label, Object.hasOwn(labels, shape) ? labels[shape] : shape);
+                    select.setAttribute('id', id);
+                    select.setAttribute('aria-describedby', 'tp-bracket-help');
+                    select.className = 'form-select form-select-sm';
+                    for (const role of view.roles) {
+                        const option = document.createElement('option');
+                        option.value = role;
+                        renderUiMessage(option, roles[role]);
+                        select.appendChild(option);
+                    }
+                    select.value = view.bracket_roles[shape];
+                    controls.set(shape, select);
+                    fields.append(label, select);
+                }
+                group.disabled = !currentBookFilename;
+                group.onchange = async () => {
+                    if (group.disabled || loadBracketRoles.request !== request) { return; }
+                    group.disabled = true;
+                    const choices = Object.fromEntries(Array.from(controls, ([shape, select]) => [shape, select.value]));
+                    try {
+                        const saved = await API.post(url, {bracket_roles: choices, expected_book_token: view.book_token});
+                        if (loadBracketRoles.request !== request) { return; }
+                        view = saved;
+                        for (const [shape, select] of controls) {
+                            select.value = view.bracket_roles[shape];
+                        }
+                        group.disabled = false;
+                    } catch (error) {
+                        if (loadBracketRoles.request !== request) { return; }
+                        showToast(describeApiError(error), 'warning');
+                        // A changed book (409) needs a new token. Never replay a write.
+                        await loadBracketRoles();
+                    }
+                };
+            } catch (error) {
+                if (loadBracketRoles.request !== request) { return; }
+                fields.textContent = describeApiError(error);
+            }
+        }
+
         const generationControlFields = {
             'max-tokens': 'max_tokens', 'temperature': 'temperature', 'top-p': 'top_p',
             'top-k': 'top_k', 'min-p': 'min_p', 'presence-penalty': 'presence_penalty',
@@ -2533,6 +2612,7 @@
             window.renderPendingCount?.(null);
             window.resetEditorReview?.();
             window.resetPronunciationBook?.();
+            window.loadBracketRoles?.();
             // A reloaded script can change even when its filename stays the same.
             window.resetSpeakerLabelReview?.();
             window.clearCharacterAliases?.();
@@ -2630,7 +2710,8 @@
             const placementBaseline = window.llmGpuPlacement?.baseline;
             const isCurrent = () => loadConfig.request === request;
             const getDraftSnapshot = () => JSON.stringify(Array.from(document.getElementById('config-form').elements || [])
-                .filter(field => !['button', 'submit', 'reset'].includes(field.type))
+                .filter(field => !['button', 'submit', 'reset'].includes(field.type)
+                    && !field.id?.startsWith('tp-bracket-'))
                 .map(field => [field.id, field.value, field.checked]));
             const snapshot = getDraftSnapshot();
             const showKeptDraft = () => {
@@ -4404,17 +4485,20 @@
             const kind = getStartOverRefusalKind(recovery.message_key);
             const sourceCut = kind === 'source';
             const setupChanged = kind === 'setup';
+            const refused = kind === 'refused';
             const title = sourceCut
                 ? t('script.recovery.source-cut-title', 'Saved chunk boundary splits a phrase')
                 : setupChanged
                     ? t('script.recovery.setup-changed-title', 'Setup changed since this run started')
-                    : t('script.recovery.cast-changed-title', 'Approved cast changed');
+                    : refused
+                        ? t('script.recovery.refused-title', 'This run cannot resume')
+                        : t('script.recovery.cast-changed-title', 'Approved cast changed');
             const explanation = sourceCut
                 ? t('safety.generation.recovery_source_cut', 'A saved chunk boundary splits a destination. Use Start over with a chunk size that keeps the phrase together.')
-                : setupChanged
+                : setupChanged || refused
                     ? recovery.detail
                     : recovery.detail || t('script.recovery.cast-changed-detail', 'The approved cast changed since this run started, so it cannot resume; start a new run. The saved checkpoint was preserved.');
-            const guidance = sourceCut || setupChanged ? '' : t('script.recovery.cast-changed-guidance', 'Your checkpoint, manifest and cast were preserved. Use Start over to generate again with the approved cast.');
+            const guidance = sourceCut || setupChanged || refused ? '' : t('script.recovery.cast-changed-guidance', 'Your checkpoint, manifest and cast were preserved. Use Start over to generate again with the approved cast.');
             showToast(explanation, 'warning', 12000);
             panel.style.display = '';
             panel.innerHTML = `
@@ -6626,7 +6710,7 @@
                     <div class="card-body">
                         <div class="row">
                             <div class="col-md-3">
-                                <h5 class="card-title">${escapeHtml(label)} ${getEffectiveVoiceAlias(config) ? `<span class="badge bg-info ms-2" title="${escapeHtml(t('voice.card.alias-of', 'Alias of {alias}', {alias: getEffectiveVoiceAlias(config)}))}">${escapeHtml(getEffectiveVoiceAlias(config))}</span>` : ''}${(!voice.version_id && window._lineCounts && window._lineCounts[voice.name] != null) ? getVoiceLineCountMarkup(window._lineCounts[voice.name]) : ''}${(voice.version_id && Number.isInteger(voice.state_line_count)) ? getVoiceLineCountMarkup(voice.state_line_count, true) : ''}${getTraitBadgeHtml(voice.traits)}</h5>
+                                <h5 class="card-title">${escapeHtml(label)} ${voice.reserved_role === 'system' ? `<span class="badge bg-secondary ms-2" title="${escapeHtml(getFieldHelpText(FIELD_HELP['tp-bracket-roles'], 'tp-bracket-roles'))}">${uiMessageMarkup('voice.card.system-role', 'System voice')}</span>` : ''}${getEffectiveVoiceAlias(config) ? `<span class="badge bg-info ms-2" title="${escapeHtml(t('voice.card.alias-of', 'Alias of {alias}', {alias: getEffectiveVoiceAlias(config)}))}">${escapeHtml(getEffectiveVoiceAlias(config))}</span>` : ''}${(!voice.version_id && window._lineCounts && window._lineCounts[voice.name] != null) ? getVoiceLineCountMarkup(window._lineCounts[voice.name]) : ''}${(voice.version_id && Number.isInteger(voice.state_line_count)) ? getVoiceLineCountMarkup(voice.state_line_count, true) : ''}${getTraitBadgeHtml(voice.traits)}</h5>
                                 <div class="form-check form-switch small">
                                     <input class="form-check-input voice-ready" aria-label="${escapeHtml(t('voice.card.ready-aria', 'Ready for audio generation for {name}', {name: label}))}" type="checkbox" id="voice-ready-${index}" ${ready ? 'checked' : ''} onchange="onVoiceReadyChange(this)">
                                     <label class="form-check-label" for="voice-ready-${index}">${uiMessageMarkup('voice.card.ready', 'Ready')}</label>
