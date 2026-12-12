@@ -11,7 +11,6 @@ import uuid
 
 from adapter_publication import save_adapter_publication_bytes, sync_adapter_directory
 from audio_take_history import _ensure_metadata_depth
-from utils import file_lock
 from take_retention import (KEY as RETAINED_TAKE_KEY, get_retained_audio_paths,
     get_retained_take_bytes, MAX_BOOK_RECEIPT_BYTES)
 
@@ -47,19 +46,6 @@ def is_active_script_output(data_dir, output_path):
     except FileNotFoundError:
         return (os.path.normcase(os.path.realpath(parent))
                 == os.path.normcase(os.path.realpath(data_dir)))
-
-
-def remove_chunk_snapshot(chunks_path):
-    """Retire generation state when its script has been replaced."""
-    removed = False
-    with file_lock(chunks_path):
-        for path in (Path(chunks_path), Path(get_chunk_status_journal_path(chunks_path))):
-            if path.exists():
-                path.unlink()
-                removed = True
-        if removed:
-            sync_adapter_directory(str(Path(chunks_path).parent))
-    return removed
 
 
 def get_chunk_state_file_version(path):

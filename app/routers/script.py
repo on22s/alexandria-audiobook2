@@ -131,12 +131,11 @@ from alexandria_alignment import (
     HTML_SKIP_OPEN_RE,
     XHTML_HEAD_OPEN_RE,
     needs_xhtml_projection,
+    get_tolerant_xhtml_markup,
     Html5CommentMixin,
-    is_extraction_doctype_hazard,
+    get_xhtml_text_cut,
     EPUB_CORRUPT_ARCHIVE_ERRORS, EpubMarkupRefusal,
-    cut_xml_subtrees,
     decode_epub_markup,
-    encode_epub_markup_as_utf8,
     get_toc_navigation,
     is_safe_epub_member_name,
     validate_epub_manifest_ids,
@@ -602,6 +601,7 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         self._xhtml = not html_rcdata
         self.parts = []
         self._pending_newline = 0
+        self._after_block = False
         # Skipped-element names are kept on a stack only so the EOF
         # diagnostic can name the pending element. End tags pop count-wise
         # (the original tolerant balancing): on the qualified raw/RCDATA
@@ -641,7 +641,9 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
-        if self._xhtml and tag == 'body':
+        # Foreign prefixes can survive the XML walk even in an XHTML root.
+        # Separate their text after a block, but keep inline words whole.
+        if self._xhtml and (tag == 'body' or (self._after_block and ':' in tag)):
             self._pending_newline = 2
         if tag == RUBY_TAG and self._ruby is None and not self._skip_stack:
             self._ruby = RubyCollector()
@@ -691,10 +693,11 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
                 # Tolerant balancing for a mismatched close, matching the
                 # extractor's existing no-name-mismatch policy.
                 self._footnote_stack.remove(tag)
-        if (tag in self.BLOCK_TAGS and tag not in ('br', 'hr')
-                and self._scene_break_text_seen):
-            # The block that followed the rule has ended.
-            self._resolve_pending_scene_break()
+        if tag in self.BLOCK_TAGS and tag not in ('br', 'hr'):
+            self._after_block = True
+            if self._scene_break_text_seen:
+                # The block that followed the rule has ended.
+                self._resolve_pending_scene_break()
         if self._ruby is not None:
             if tag == RUBY_READING_TAG:
                 self._ruby.end_reading()
@@ -883,6 +886,7 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():
+            self._after_block = False
             self._saw_text = True
             self._last_text_was_heading = self._heading_depth > 0
             self._paragraph_tail = (self._paragraph_tail + data)[-400:]
@@ -1017,12 +1021,9 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
                               keep_subtree_at=None) -> str:
     """Omit true XML ignored subtrees, preserving everything outside them.
 
-    The walk itself is :func:`alexandria_alignment.cut_xml_subtrees`, shared
-    with ``load_epub``'s hidden scan (Rule 15): ``xmlns`` stack, self-closing
-    detection, subtree cut and the one hidden predicate. This function keeps
-    only extraction's extra work - its exact lowercased ``SKIP_TAGS``, PI
-    omission, the DOCTYPE prolog hazard, and the anchor / hidden-content
-    report - and the actionable error messages.
+    :func:`alexandria_alignment.get_xhtml_text_cut` shares the XML walk and
+    omission rules with ``load_epub``. Extraction also tracks anchors, reports
+    hidden content and names the resource on failure.
 
     WHY THE WALK MATTERS. Well-formed XHTML can carry literal skipped-element
     markup inside CDATA sections, comments and processing instructions (only
@@ -1061,7 +1062,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     if (not HTML_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
             and not omit_head and not (needs_xhtml_projection(html_content)
                                        and is_well_formed_xml(html_content))):
-        return html_content
+        return get_tolerant_xhtml_markup(html_content)
 
     def track_hidden(name, attrs, line, inside_ignored, in_hidden, hidden_start):
         # Extraction's own extra work: anchors inside a hidden subtree and the
@@ -1095,14 +1096,9 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
         return None
 
     try:
-        cut = cut_xml_subtrees(
-            html_content,
-            skip_tags=_HTMLTextExtractor.SKIP_TAGS,
-            omit_hidden=omit_hidden,
-            omit_processing_instructions=True,
-            doctype_hazard=is_extraction_doctype_hazard,
+        cut = get_xhtml_text_cut(
+            html_content, omit_hidden=omit_hidden, omit_head=omit_head,
             on_element=track_hidden if stats is not None else None,
-            omit_xhtml_head=omit_head,
             keep_subtree_at=keep_subtree_at,
             relocate_element=keep_anchor if anchor_ids else None,
         )
@@ -1488,13 +1484,8 @@ def _is_head_body_chapter(content, href, text):
     the words test read-aloud applies: the head body is the chapter when the
     rest of the extracted ``text`` says nothing.
     """
-    from epub_readaloud import get_literal_xhtml_markup, get_spoken_words, is_head_body_chapter
-    try:
-        root = parse_epub_xml(
-            encode_epub_markup_as_utf8(get_literal_xhtml_markup(content), preserve_declaration_limit=True), href)
-        return is_head_body_chapter(root)
-    except (ET.ParseError, EpubXmlEncodingError, RecursionError):
-        return not get_spoken_words(text)
+    from epub_readaloud import get_head_body_chapter_decision
+    return get_head_body_chapter_decision(content, href, get_fallback_text=lambda: text)
 
 
 def _get_new_xml_stats():
@@ -3678,6 +3669,10 @@ def _snapshot_script_sync(request):
         from script_selection_binding import capture_generation_selection
         source_state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), default={})
         try:
+            options = source_state.get('script_generation_options', {})
+            if not isinstance(options, dict):
+                raise ValueError('Generation options are unreadable')
+            bracket_roles = get_bracket_roles(options.get('bracket_roles'))
             expected = source_state.get('script_generation_selection')
             captured = capture_generation_selection(DATA_DIR, source_state.get('input_file_path'))
             if not isinstance(expected, dict) or expected != captured:
@@ -3731,6 +3726,8 @@ def _snapshot_script_sync(request):
         except (OSError, ValueError) as error:
             logger.warning("Snapshot cannot read recorded source normalizations: %s", error)
             recorded_normalizations = []
+        if bracket_roles:
+            snapshot_meta[BRACKET_ROLES_KEY] = bracket_roles
         snapshot_meta.update(get_saved_script_normalization_metadata(
             recorded_normalizations, script_bytes))
         replacements[os.path.basename(metadata)] = json.dumps(
@@ -4775,6 +4772,7 @@ def _refuse_recovery_evidence(cause=None, *, field=None, expected=_NOT_COMPARED,
 # Run-spec settings that have no row in GENERATION_SETUP_FIELDS, by the Setup
 # element whose label names them. Any other setting is named by its own key.
 _SETUP_SETTING_ELEMENTS = {
+    'bracket_roles': 'tp-bracket-roles',
     'segment_output_ratio': 'tp-segment-output-ratio',
     'quoted_must_be_spoken': 'tp-quoted-must-be-spoken',
     'unquoted_must_be_narrator': 'tp-unquoted-must-be-narrator',
@@ -4787,6 +4785,9 @@ _SETUP_SETTING_ELEMENTS = {
 
 
 def _format_setup_value(value):
+    if isinstance(value, dict):
+        labels = {'narration': 'Narration (default)', 'speech': 'Speech', 'system': 'System voice'}
+        return ', '.join(f"{pair} {labels[role]}" for pair, role in value.items())
     if isinstance(value, bool):
         return 'on' if value else 'off'
     if value is None:
@@ -4798,6 +4799,14 @@ def _get_setup_value(value):
     """A shown setting value: a switch or blank stays as it is, for the browser
     to localize; anything else is its text, so both sides print the same digits."""
     return value if value is None or isinstance(value, bool) else str(value)
+
+
+def _get_bracket_setup_values(before, after):
+    """Only show changed shapes, in the same order as Step 1."""
+    default = dict.fromkeys(BRACKET_SHAPES, 'narration')
+    saved, current = get_bracket_roles(before) or default, get_bracket_roles(after) or default
+    return tuple({''.join(pairs[0]): roles[shape] for shape, pairs in BRACKET_SHAPES.items()
+                  if saved[shape] != current[shape]} for roles in (saved, current))
 
 
 def get_setup_changes(saved_spec, current_spec):
@@ -4826,6 +4835,15 @@ def get_setup_changes(saved_spec, current_spec):
                 for key in [*saved, *(key for key in current if key not in saved)]]
     entries, lines = [], []
     for key, element, before, after in changes:
+        # The resolver copies a set ceiling to max_tokens. Only hide that derived change.
+        if key == 'max_tokens' and saved.get('profile_output_ceiling') != current.get('profile_output_ceiling'):
+            if all(not spec.get('profile_output_ceiling') or spec['profile_output_ceiling'] == spec.get('max_tokens')
+                   for spec in (saved, current)):
+                continue
+        if key == 'cast_aliases':
+            before, after = before is True, after is True
+        elif key == 'keep_scope':
+            before, after = before == 'batch', after == 'batch'
         if before == after:
             continue
         entry = {'setting': key, 'label_key': get_setup_label_key(element) if element else None,
@@ -4833,7 +4851,14 @@ def get_setup_changes(saved_spec, current_spec):
         shown = all(value is None or type(value) in (bool, int, float)
                     or (isinstance(value, str) and len(value) <= 40 and '\n' not in value)
                     for value in (before, after))
-        if shown and key != 'model_name':
+        if key == 'bracket_roles':
+            try:
+                entry['was'], entry['now'] = _get_bracket_setup_values(before, after)
+                if not entry['was']:
+                    continue
+            except ValueError:
+                pass  # Name the control without printing invalid stored data.
+        elif shown and key != 'model_name':
             entry['was'], entry['now'] = _get_setup_value(before), _get_setup_value(after)
         line = format_setup_change(entry)
         if line not in lines:

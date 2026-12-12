@@ -1077,7 +1077,7 @@ def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
     return _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
 
 
-def get_unambiguous_single_quoted_speech_spans(text):
+def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=()):
     """-> the `get_single_quoted_speech_spans` spans that cannot be apostrophes.
 
     The duplicate gate reads these spans as quotation bodies, and a body cut
@@ -1092,13 +1092,39 @@ def get_unambiguous_single_quoted_speech_spans(text):
       plural possessive or a dialect elision that could also close it), and a
       curly opener does not start an elision (`‘Tis`) that the scan already
       refuses for the straight mark.
+
+    For an interrupted copy the scan may also find a later orphan
+    closer. Use it only when the intervening mark is a possessive or
+    elision and the next speech follows a reporting tag (#2912). The
+    duplicate gate supplies the openers of its trusted paired quotes,
+    so the next speech can use either convention.
     """
-    spans, _failed, ambiguous, _elision, _settled = _scan_single_quoted_speech_spans(text)
+    spans, _failed, ambiguous, elisions, _settled = _scan_single_quoted_speech_spans(text)
     marks = sorted(ambiguous)
-    return [span for span in spans
-            if bisect.bisect_left(marks, span[0]) == bisect.bisect_right(marks, span[3])
-            and not _STRAIGHT_SINGLE_ELISION.match(text, span[1])
-            and is_speech_shaped_single_span(text, span)]
+    bodies = [span for span in spans
+              if bisect.bisect_left(marks, span[0]) == bisect.bisect_right(marks, span[3])
+              and not _STRAIGHT_SINGLE_ELISION.match(text, span[1])
+              and is_speech_shaped_single_span(text, span)]
+    if not elisions or not (bodies or paired_openers):
+        return bodies
+    ends = {span[0]: span[3] for span in spans}
+    starts = sorted([span[0] for span in bodies] + list(paired_openers))
+    for span in elisions:
+        opener, start, _end, closer = span
+        mark = ends.get(opener)
+        if mark is None:
+            continue
+        following = bisect.bisect_right(starts, closer)
+        if following == len(starts) or starts[following] - closer > _ATTRIBUTION_WINDOW:
+            continue
+        next_opener = starts[following]
+        gap = text[closer + 1:next_opener]
+        if ((_is_possessive_shaped_mark(text, mark) or _is_elided_word_before(text, mark))
+                and not _STRAIGHT_SINGLE_ELISION.match(text, start)
+                and is_speech_shaped_single_span(text, span)
+                and not _BLANK_LINE.search(gap) and _is_mixed_sibling_reporting_tag(gap)):
+            bodies.append(span)
+    return sorted(bodies)
 
 
 def is_double_quote_inside_span(text, start, end):
@@ -3014,6 +3040,14 @@ def _has_inch_or_reopen_mark(text):
         end, following = blanks[at]
         before = text[start:position].count(opener)
         if not before or (opener == mark and before % 2 == 0):
+            continue
+        # Only the first curly opener can isolate a number here (#2931).
+        # A later one may nest inside speech. Straight marks have no
+        # direction, so parity alone cannot settle that reading.
+        left = text.rfind(opener, start, position)
+        if (before == 1 and opener != mark
+                and all(_is_number_char(char) for char in text[left + 1:position])
+                and (position + 1 == end or text[position + 1] in ",.;:!?")):
             continue
         if any(char in _QUOTE_CHARS for char in text[position + 1:end]):
             continue
@@ -6759,8 +6793,11 @@ _AUTO_FRESH_SILENCE = re.compile(_AUTO_HOST_SILENCE.pattern.replace(_AUTO_SOURCE
 # "played by the radio" can also mean "played beside the radio". Leave
 # that attachment, an intervening owner or a damaged aside undecided (#2925).
 _AUTO_UNCERTAIN_EMISSION = re.compile(
-    rf"\b{_AUTO_FRESH_EMISSION_VERB}\s+by\s+(?:[\w-]+\s+){{0,4}}{_AUTO_FRESH_SOURCE}\b|"
-    rf"\b{_AUTO_FRESH_SOURCE}\b(?:\s+of\s+(?:[\w’'-]+\x00?\s+){{1,5}}|"
+    rf"\b(?:{_AUTO_FRESH_EMISSION_VERB}\s+(?:by|over)|came\s+over)\s+"
+    rf"(?:[\w-]+\s+){{0,4}}{_AUTO_FRESH_SOURCE}s?\b|"
+    rf"\b{_AUTO_FRESH_SOURCE}s\s+{_AUTO_FRESH_EMISSION_VERB}\b|"
+    rf"\b{_AUTO_FRESH_SOURCE}s?\b(?:\s+(?:then|[\w-]+ly)\s+|"
+    rf"\s+(?:of|in|near|on|at|by|from|under|behind)\s+(?:[\w’'-]+\x00?\s+){{1,5}}|"
     rf"\s*(?:[\[(—{_AUTO_ASIDE_BARS}]|{_AUTO_HYPHEN_DASH})[^.;!?\n]*?\b){_AUTO_FRESH_EMISSION_VERB}\b", re.I)
 _AUTO_COMMA_INTERRUPTED_EMISSION = re.compile(
     rf"\b{_AUTO_FRESH_SOURCE},(?:[^,.;:!?]*,)+\s+{_AUTO_FRESH_EMISSION_VERB}\b", re.I)
@@ -8638,7 +8675,7 @@ _CO_PRESENCE_PHRASE_RE = re.compile(
 )
 _IDIOMATIC_STOOD_TO_RE = re.compile(r"\bstood\s+to\s+[^\W\d_]+\b", re.IGNORECASE)
 _DISPLAYED_OBJECT = re.compile(
-    rf"(?P<open>['‘])(?P<speech>[^\s'‘’\"“”«»「」『』.,;:!?…]+)(?P<close>['’]) "
+    rf"(?P<open>['‘])(?P<speech>[^\s'‘’\"“”«»「」『』.,;:!?…]+,?)(?P<close>['’]) "
     rf"(?P<report>(?P<head>[^,\r\n]{{1,60}}?) (?i:{_REPORTING_VERBS}), "
     r"(?P<action>holding(?: up)?) "
     r"(?P<object_open>['‘])(?P<object_body>[^'‘’\r\n]{2,80})(?P<object_close>['’])"
@@ -14198,7 +14235,7 @@ def _match_displayed_object(text):
     if not (match and match["open"] != match["object_open"]
             and _SINGLE_QUOTE_OPEN_CLOSE[match["open"]] == match["close"]
             and _SINGLE_QUOTE_OPEN_CLOSE[match["object_open"]] == match["object_close"]
-            and _is_evidence_word(match["speech"], allow_period=False)):
+            and _is_evidence_word(match["speech"].removesuffix(","), allow_period=False)):
         return None
     object_body = match["object_body"]
     if (any(c in _SENTENCE_END for c in object_body)
@@ -14488,11 +14525,18 @@ def _get_direct_speech_tag(tail, roster_keys):
     tag = _SOURCE_SPEECH_TAG.match(tail)
     if tag and tag["after"]:
         name = tag["after"]
-        if title := _TAG_OTHER_TITLE_START.match(name):
+        if title := _TAG_OTHER_TITLE_START.match(tail, tag.start("after")):
+            # The tag pattern can back off to the rank before a long
+            # modifier. Read the following name from the source tail.
+            subject = _SIBLING_TAG_INV_SUBJECT_SPLIT.split(tail[title.end():].strip(), 1)[0]
+            if _is_valid_tag_name(subject):
+                # A complete titled name needs its own roster match. The
+                # title alone cannot prove the speaker (#2953).
+                return tag if tag.end("after") > title.end() else None
             # "said Gen. Vale left." ends at the roster name. Match again
             # up to its period so both proof offsets end there too.
             if title[0][:-1].casefold() in roster_keys:
-                return _SOURCE_SPEECH_TAG.match(tail, 0, tag.start("after") + title.end())
+                return _SOURCE_SPEECH_TAG.match(tail, 0, title.end())
             return tag
         words = name.split()
         # A capital after a particle may still belong to the name
