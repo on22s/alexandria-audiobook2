@@ -10,3 +10,13 @@ function getScriptRecoveryAction(status) {
     return status.start_over_required === true ? 'restart'
         : status.recoverable === true ? 'retry' : 'none';
 }
+
+/** @param {string | undefined} key */
+function getStartOverRefusalKind(key) {
+    switch (key) {
+        case 'safety.generation.recovery_setup_changed': return 'setup';
+        case 'safety.generation.recovery_source_cut': return 'source';
+        case 'script.recovery.cast-changed-detail': return 'cast';
+        default: return null;
+    }
+}
