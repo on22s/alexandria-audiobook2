@@ -50,6 +50,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             get_guillemet_direction as _get_guillemet_direction,
                             has_strong_dash_line as _has_strong_dash_line,
                             is_inch_mark as _is_inch_mark,
+                            is_measurement_continuation as _is_measurement_continuation,
                             is_number_char as _is_number_char,
                             is_speech_opener_shaped
                             as _is_straight_opener_shaped,
@@ -1781,21 +1782,33 @@ def _is_nested_straight_term(text, index, outer_opener):
     glued to the speech's words (`“Hello," she said`) closes the speech as
     before.
     """
-    mark = text[index]
-    if not _is_straight_opener_shaped(text, index):
+    if outer_opener == text[index] or not _is_straight_opener_shaped(text, index):
         return False
     paragraph = _BLANK_LINE.search(text, index + 1)
     end = len(text) if paragraph is None else paragraph.start()
+    return _get_straight_term_close(text, index, end) is not None
+
+
+def _get_straight_term_close(text, index, end):
+    mark = text[index]
     closer = text.find(mark, index + 1, end)
-    if closer <= index + 1 or not _is_straight_closer_shaped(text, closer) or _is_inch_mark(text, closer, mark):
-        return False
-    if outer_opener != mark:
-        return True
-    # With the same mark inside and out, require a separate speech
-    # closer and an inner opener that cannot itself close the speech.
-    last = text.find(mark, closer + 1, end)
-    return (not _is_straight_closer_shaped(text, index)
-            and last >= 0 and _is_straight_closer_shaped(text, last))
+    if (closer > index + 1 and _is_straight_closer_shaped(text, closer)
+            and not _is_inch_mark(text, closer, mark)):
+        return closer
+    return None
+
+
+def _get_same_mark_terms_end(text, index, end):
+    """Return the end of the inner terms only if a separate speech closer follows (#3023)."""
+    mark = text[index]
+    while index >= 0 and _is_straight_opener_shaped(text, index) and not _is_straight_closer_shaped(text, index):
+        close = _get_straight_term_close(text, index, end)
+        if close is None:
+            return None
+        index = text.find(mark, close + 1, end)
+        if index >= 0 and _is_straight_closer_shaped(text, index):
+            return close + 1
+    return None
 
 
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
@@ -2156,9 +2169,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 continue
             if char == '”' and depth == 1:
                 # The only possible closer can also be a measurement in
-                # an unfinished speech. A reporting tag supports a close.
+                # an unfinished speech. Require measurement evidence so
+                # a name ending in a number keeps its role (#2791).
                 if (_is_inch_mark(text, index, char)
-                        and not _is_mixed_sibling_reporting_tag(text[index + 1:index + 1 + _ATTRIBUTION_WINDOW])):
+                        and _is_measurement_continuation(text, index, allow_unfinished=True)):
                     doubtful_close = index
                 next_close = closers_after(index, 1)
                 if (next_close and text.find('“', index + 1, next_close[0]) < 0
@@ -2259,10 +2273,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if depth and _is_paragraph_continuation_opener(text, index):
                 saw_quote = True
                 continue
-            if depth == 1 and outer_opener == char and _is_nested_straight_term(text, index, outer_opener):
+            if (depth == 1 and outer_opener == char
+                    and (terms_end := _get_same_mark_terms_end(text, index, paragraph_end_after(index + 1)))):
                 # Keep the term verbatim for a model reply, but do not
                 # certify either reading of the straight marks (#3023).
-                skip_until = text.index(char, index + 1) + 1
+                skip_until = terms_end
                 current.append(text[index:skip_until])
                 nested_straight = True
                 continue

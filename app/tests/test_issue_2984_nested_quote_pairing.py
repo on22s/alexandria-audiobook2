@@ -313,15 +313,17 @@ class AmbiguousQuoteTests(unittest.TestCase):
                 self.assertEqual(before, harness.snapshot())
 
     def test_a_straight_term_can_stay_in_the_spoken_row(self):
-        for following in ("", ' "Wait!" he said.'):
-            source = self.STRAIGHT + following
+        for term, following in (('"go"', ""), ('"go"', ' "Wait!" he said.'), ('"go" and "run"', "")):
+            speech = f"He said {term} now,"
+            source = f'"{speech}" she said.' + following
             rest = rows("Wait!", "he said.") if following else []
-            for analysis in (None, pq.analyze_outer_quote_regions(source)):
-                truth = rows('He said "go" now,', "she said.") + rest
-                self.assertTrue(pq.validate_segment_quality(source, truth, analysis)["passed"])
-                wrong = rows('He said "go" now, she said.') + rest
-                self.assertFalse(pq.validate_segment_quality(source, wrong, analysis)["passed"])
-            self.assert_deferred(source)
+            with self.subTest(source=source):
+                for analysis in (None, pq.analyze_outer_quote_regions(source)):
+                    truth = rows(speech, "she said.") + rest
+                    self.assertTrue(pq.validate_segment_quality(source, truth, analysis)["passed"])
+                    wrong = rows(speech + " she said.") + rest
+                    self.assertFalse(pq.validate_segment_quality(source, wrong, analysis)["passed"])
+                self.assert_deferred(source)
 
     def test_narration_can_split_at_unspaced_punctuation_inside_one_region(self):
         for first, second, bracket, question, tag in (
