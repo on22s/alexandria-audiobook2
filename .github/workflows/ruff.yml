@@ -1,0 +1,29 @@
+name: Python lint
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  ruff:
+    name: ruff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+          cache: pip
+          cache-dependency-path: app/requirements-lint.txt
+      - name: Install pinned Ruff
+        run: python -m pip install -r requirements-lint.txt
+      - name: Reject new findings
+        run: python ruff_gate.py
+      - name: Exercise the gate with the pinned executable
+        run: python -m unittest -v tests.ruff_checks
