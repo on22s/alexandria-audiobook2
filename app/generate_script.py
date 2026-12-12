@@ -251,7 +251,7 @@ def validate_generation_output_path(input_path, output_path):
 
 def publish_completed_generation(output_path, entries, manifest, input_path, input_sha256, *,
                                  data_dir=None, expected_token=None):
-    """Publish the verified output before binding its completion evidence."""
+    """Publish verified output. Active scripts require the token captured before generation."""
     validate_generation_output_path(input_path, output_path)
     if manifest.get('status') != 'verified':
         raise ValueError('Cannot publish an unverified generation')
@@ -265,11 +265,10 @@ def publish_completed_generation(output_path, entries, manifest, input_path, inp
     if data_dir is None:
         data_dir = get_runtime_data_dir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if is_active_script_output(data_dir, output_path):
-        from book_state_transaction import get_book_operation_token
         from script_selection_binding import publish_active_cli_generation
         publish_active_cli_generation(
             data_dir, json.dumps(entries, ensure_ascii=False, indent=2, allow_nan=False).encode(),
-            input_path, input_sha256, expected_token=expected_token or get_book_operation_token(data_dir),
+            input_path, input_sha256, expected_token=expected_token,
             before_replace=lambda: require_unchanged_source(input_path, input_sha256))
     else:
         atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)

@@ -132,7 +132,7 @@ def get_publication_chunks(manager, rows, before, after, token, new_voices):
         try:
             if not _can_keep_row(manager, candidate, token):
                 continue
-        except (FileNotFoundError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError):
             continue
         retained[index] = old_index, fresh
         result[index] = candidate
