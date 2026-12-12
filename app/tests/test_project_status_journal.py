@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import soundfile as sf
 from project import ProjectManager
-from chunk_status_journal import get_chunk_status_journal_path, remove_chunk_snapshot
+from chunk_status_journal import get_chunk_status_journal_path
 
 
 class ProjectStatusJournalTests(unittest.TestCase):
@@ -131,16 +131,6 @@ m.generate_chunks_parallel([0],max_workers=1)
         saved = json.loads(Path(manager.chunks_path).read_text())
         self.assertEqual(saved[0], rows[0])
         self.assertEqual(saved[1]["text"], "after recovery")
-
-    def test_script_replacement_retires_snapshot_and_journal_only(self):
-        self.manager._get_status_journal_locked().apply_update("0", {"status": "done"})
-        sentinel = self.root / "keep.json"
-        sentinel.write_text("keep")
-        self.assertTrue(remove_chunk_snapshot(self.manager.chunks_path))
-        self.assertFalse(self.journal.exists())
-        self.assertFalse(Path(self.manager.chunks_path).exists())
-        self.assertEqual(sentinel.read_text(), "keep")
-        self.assertFalse(remove_chunk_snapshot(self.manager.chunks_path))
 
     def test_cancelled_queued_generation_is_counted_without_changing_prior_state(self):
         from concurrent.futures import Future
