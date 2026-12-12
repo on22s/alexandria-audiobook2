@@ -130,6 +130,7 @@ from alexandria_alignment import (
     HTML_SKIPPED_TAGS,
     HTML_SKIP_OPEN_RE,
     XHTML_HEAD_OPEN_RE,
+    needs_xhtml_projection,
     Html5CommentMixin,
     is_extraction_doctype_hazard,
     EPUB_CORRUPT_ARCHIVE_ERRORS, EpubMarkupRefusal,
@@ -598,6 +599,7 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
             # its structure is already owned by the XML pass above.
             self.CDATA_CONTENT_ELEMENTS = (HTMLParser.CDATA_CONTENT_ELEMENTS
                                            + tuple(sorted(self.RCDATA_TAGS)))
+        self._xhtml = not html_rcdata
         self.parts = []
         self._pending_newline = 0
         # Skipped-element names are kept on a stack only so the EOF
@@ -639,6 +641,8 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
+        if self._xhtml and tag == 'body':
+            self._pending_newline = 2
         if tag == RUBY_TAG and self._ruby is None and not self._skip_stack:
             self._ruby = RubyCollector()
         elif tag == RUBY_READING_TAG and self._ruby is not None:
@@ -674,6 +678,8 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
 
     def handle_endtag(self, tag):
         tag = tag.lower()
+        if self._xhtml and tag == 'body':
+            self._pending_newline = 2
         if tag in self.SKIP_TAGS and self._skip_stack:
             self._skip_stack.pop()
         if tag in self.HEADING_TAGS and self._heading_depth:
@@ -1027,9 +1033,8 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     no entity expansion) locates the real ignored elements in a UTF-8 copy of
     the already-decoded resource; the untouched outside slices - CRLF,
     whitespace, anchors and all - are fed to the HTML extractor instead.
-    Ignored tag names match the HTML extractor's exact lowercased SKIP_TAGS:
-    prefixed names such as <x:script> are ordinary elements and are never
-    omitted. ``omit_hidden`` additionally omits subtrees whose attributes
+    In XHTML-rooted documents the XML walk matches skip tags by local name.
+    ``omit_hidden`` additionally omits subtrees whose attributes
     match :func:`alexandria_alignment.is_html_hidden_attrs`; the shared
     predicate :func:`html_hidden_handling_applies` answers it for the caller,
     and it is True only for well-formed ``application/xhtml+xml`` resources.
@@ -1054,7 +1059,8 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     """
     has_hidden_attr = omit_hidden and _HIDDEN_MARKUP_HINT in html_content
     if (not HTML_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
-            and not omit_head):
+            and not omit_head and not (needs_xhtml_projection(html_content)
+                                       and is_well_formed_xml(html_content))):
         return html_content
 
     def track_hidden(name, attrs, line, inside_ignored, in_hidden, hidden_start):
@@ -1482,10 +1488,10 @@ def _is_head_body_chapter(content, href, text):
     the words test read-aloud applies: the head body is the chapter when the
     rest of the extracted ``text`` says nothing.
     """
-    from epub_readaloud import get_spoken_words, is_head_body_chapter
+    from epub_readaloud import get_literal_xhtml_markup, get_spoken_words, is_head_body_chapter
     try:
         root = parse_epub_xml(
-            encode_epub_markup_as_utf8(content, preserve_declaration_limit=True), href)
+            encode_epub_markup_as_utf8(get_literal_xhtml_markup(content), preserve_declaration_limit=True), href)
         return is_head_body_chapter(root)
     except (ET.ParseError, EpubXmlEncodingError, RecursionError):
         return not get_spoken_words(text)
