@@ -140,7 +140,20 @@ for script in audit_experiment_artifacts audit_legacy_attribution collect_result
         echo "regen_derived: $script FAILED" >&2; exit 1; }
     say "   $script"
 done
-( cd "$REPO" && "$python" "$REPO/app/experiments/goal_evidence_audit.py" >/dev/null 2>&1 ) || {
+# Assume origin/main is the merge target. A squash drops private parents,
+# so keep a dirty audit only if its parent is already on that branch.
+# Verifying a kept dirty audit needs a full clone. In a shallow clone,
+# ready.sh rebuilds the audit when the parent is missing.
+goal_audit="$REPO/app/experiments/goal_evidence_audit.py"
+(
+    cd "$REPO" || exit 1
+    if [ -f "$goal_audit" ] && "$python" "$goal_audit" --check; then
+        if "$python" "$REPO/tools/audit/check_goal_audit_base.py" main; then
+            exit 0
+        fi
+    fi
+    "$python" "$goal_audit"
+) >/dev/null 2>&1 || {
     echo "regen_derived: goal_evidence_audit FAILED" >&2; exit 1; }
 say "   goal evidence audit"
 ( cd "$REPO" && "$python" "$REPO/tools/i18n/extract_ui_catalog.py" ) || {

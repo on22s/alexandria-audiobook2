@@ -467,25 +467,61 @@ class DerivedMetadataTests(unittest.TestCase):
             self.assertEqual('resolved\n',(target/'RESULTS_INDEX.md').read_text())
             self.assertIn('NOT READY: regeneration changed',result.stdout)
 
+    def make_pointer_conflict(self, root):
+        def git(*args):
+            return subprocess.run(['git', *args], cwd=root, capture_output=True, text=True,
+                                  env=get_isolated_git_environment(), check=args[0] != 'merge')
+
+        def goals(number):
+            (root / 'GOALS.md').write_text(''.join(f'header{i}\n' for i in range(29)) +
+                                           f'met goals begin at line {number}\n\n# Part II\nreal prose\n')
+
+        goals(10)
+        git('add', '-A')
+        git('commit', '-qm', 'base')
+        git('checkout', '-qb', 'side')
+        goals(11)
+        git('commit', '-qam', 'side')
+        git('checkout', '-q', 'main')
+        goals(12)
+        git('commit', '-qam', 'main')
+        self.assertEqual(1, git('merge', 'side').returncode)
+        self.assertIn('<<<<<<<', (root / 'GOALS.md').read_text())
+
+    def test_pointer_only_resolver_refuses_empty_paths_before_editing(self):
+        for extra in ('', '\\n   \\n'):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                python = self.fixture(root)
+                helper = root / 'tools/regen_derived.sh'
+                helper.write_text(
+                    '#!/bin/bash\n'
+                    'printf "%s\\n" "$*" >> queries\n'
+                    f'printf "%s\\n{extra}" {shell_quote(shell_path(python))}\n')
+                self.make_pointer_conflict(root)
+                before = (root / 'GOALS.md').read_bytes()
+                result = self.run_script(root, 'resolve_generated.sh')
+                self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                self.assertIn('derived file paths were empty', result.stderr)
+                self.assertEqual(before, (root / 'GOALS.md').read_bytes())
+                self.assertEqual(['--metadata'], (root / 'queries').read_text().splitlines())
+                self.assertFalse((root / 'calls').exists())
+
     def test_pointer_only_resolver_queries_metadata_once_and_regenerates_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);self.fixture(root)
             helper=root/'tools/regen_derived.sh';helper.rename(root/'tools/regen_real.sh')
             helper.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> '+repr(str(root/'queries'))+'\nexec bash '+repr(str(root/'tools/regen_real.sh'))+' "$@"\n');helper.chmod(0o755)
-            def git(*args):return subprocess.run(['git','-C',tmp,*args],capture_output=True,text=True, env=get_isolated_git_environment())
-            def goals(number):
-                (root/'GOALS.md').write_text(''.join(f'header{i}\n' for i in range(29))+f'met goals begin at line {number}\n\n# Part II\nreal prose\n')
-            goals(10);self.assertEqual(0,git('add','-A').returncode);self.assertEqual(0,git('commit','-qm','base').returncode)
-            self.assertEqual(0,git('checkout','-qb','side').returncode);goals(11);git('add','GOALS.md');git('commit','-qm','side')
-            git('checkout','-q','main');goals(12);git('add','GOALS.md');git('commit','-qm','main')
-            self.assertNotEqual(0,git('merge','side').returncode)
+            self.make_pointer_conflict(root)
             result=self.run_script(root,'resolve_generated.sh')
             self.assertEqual(0,result.returncode,result.stdout+result.stderr)
             self.assertEqual(['--metadata',''],(root/'queries').read_text().splitlines())
             calls=[json.loads(line) for line in (root/'calls').read_text().splitlines()]
             self.assertEqual(8,len(calls))
             self.assertEqual(['-', '-'], [args[0] for args in calls[:2]])
-            self.assertEqual('',git('diff','--name-only','--diff-filter=U').stdout)
+            self.assertEqual('', subprocess.check_output(
+                ['git', 'diff', '--name-only', '--diff-filter=U'], cwd=root,
+                text=True, env=get_isolated_git_environment()))
             self.assertNotIn('<<<<<<<',(root/'GOALS.md').read_text())
             self.assertIn('met goals begin at line 32',(root/'GOALS.md').read_text())
             self.assertIn('real prose',(root/'GOALS.md').read_text())

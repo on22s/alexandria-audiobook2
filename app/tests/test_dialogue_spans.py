@@ -3684,15 +3684,8 @@ class DashDialogueTagTests(unittest.TestCase):
         self.assertNotIn("dialogue_ambiguity", row)
         self.assertEqual(1, len(mapped["narration_changes"]))
 
-    def test_comma_tag_tail_is_spoken_in_a_weak_dash_book_like_the_em_form(self):
-        """#2447 r9 LOW 1: the inherited tag-resume tail is parity, not new.
-
-        `--Sí --dijo Juan, y salió de la casa` certifies the trailing narration
-        as spoken, because the comma-introduced tag resumes the speech. Main
-        does the same on the `—` form, so the weak form keeps that behaviour
-        and the limit is disclosed in the body. No speaker is changed: `spoken
-        True` never rewrites a speaker.
-        """
+    def test_comma_tag_tail_is_unverified_in_weak_and_strong_dash_books(self):
+        """A comma after a dash-opened tag leaves the tail to the model."""
         base = ["--¿Vienes mañana a la feria? --preguntó Juan.",
                 "--No lo sé todavía --dijo Ana--. Depende del tiempo.",
                 "--¿Y si llueve? --insistió él.",
@@ -3710,8 +3703,8 @@ class DashDialogueTagTests(unittest.TestCase):
                       "text": "y salió de la casa sin mirar atrás."}], book)
                 row = mapped["entries"][0]
                 self.assertEqual("JOHN", row["speaker"])
-                self.assertIs(True, row["spoken"])
-                self.assertNotIn("dialogue_ambiguity", row)
+                self.assertNotIn("spoken", row)
+                self.assertEqual("unverified_dash_tail", row["dialogue_ambiguity"])
                 self.assertEqual([], mapped["narration_changes"])
 
     def test_confident_comma_tag_keeps_the_source_map(self):
@@ -4896,8 +4889,8 @@ class DashDialogueTagTests(unittest.TestCase):
     def test_ru_pl_statement_dialogue_without_anchor_stays_none(self):
         """#2447 gate 3 nit 3 (safe direction, disclosed in Limits).
 
-        `_DASH_VERB` holds English, Spanish and French reporting verbs only,
-        so a Russian or Polish `--` book whose lines carry no `?`/`!` has no
+        Only English, Spanish and French forms anchor weak dialogue.
+        A Russian or Polish `--` book whose lines carry no `?`/`!` has no
         dialogue anchor and stays `None`, exactly as main. The em-dash rewrite
         is strong and detects, which is the asymmetry stated in the body.
         """
