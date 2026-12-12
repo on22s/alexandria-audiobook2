@@ -99,7 +99,7 @@ def get_preflight_report(manifest_path: str, model_path: str,
     try:
         get_voice_manifest(manifest_path)
     except (OSError, ValueError) as e:
-        errors.append(f"manifest unreadable: {type(e).__name__}")
+        errors.append(f"manifest unreadable: {get_safe_error(e)}")
     if not os.path.isfile(model_path):
         errors.append(f"model not found: {get_safe_file_name(model_path)}")
     output_dir = os.path.dirname(os.path.abspath(output_csv))
@@ -704,7 +704,7 @@ def main() -> int:
     try:
         manifest = get_voice_manifest(args.manifest)
     except (OSError, ValueError) as e:
-        print(f"ERROR: manifest unreadable: {type(e).__name__}", flush=True)
+        print(f"ERROR: manifest unreadable: {get_safe_error(e)}", flush=True)
         return 1
 
     batch = [e for e in manifest if e.get('zip_source')]
