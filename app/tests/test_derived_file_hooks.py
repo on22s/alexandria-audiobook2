@@ -1959,7 +1959,7 @@ class GoalAuditHookTests(unittest.TestCase):
         interpreter = root / "fixture-python"
         interpreter.write_text(
             '#!/bin/sh\ncase "$1" in\n'
-            '  */goal_evidence_audit.py) exec %s -I -B "$@" ;;\n'
+            '  -|*/goal_evidence_audit.py) exec %s -I -B "$@" ;;\n'
             'esac\n' % bash_path(sys.executable), encoding="utf-8")
         interpreter.chmod(0o755)
         self.env = get_isolated_git_environment({"AA2_PYTHON": posix_path(interpreter)})
@@ -1989,6 +1989,7 @@ class GoalAuditHookTests(unittest.TestCase):
         self.regenerate()
         self.git("add", "-f", self.AUDIT)
         self.git("commit", "-qm", "initial audit")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("config", "core.hooksPath", ".githooks")
 
     def regenerate(self):
@@ -2007,6 +2008,8 @@ class GoalAuditHookTests(unittest.TestCase):
                     (self.repo / "app/tests").mkdir()
                     (self.repo / paths[1]).write_text("# fixture\n", encoding="utf-8")
                 self.git("add", *paths)
+                # Each edit is the first commit after the published parent.
+                self.git("update-ref", "refs/remotes/origin/main", "HEAD")
                 self.git("commit", "-qm", "edit experiment")
                 recorded = json.loads(self.git("show", "HEAD:" + self.AUDIT))["provenance"]["git"]
                 self.assertEqual(_source_fingerprint(self.repo / "app/experiments"),
@@ -2015,6 +2018,16 @@ class GoalAuditHookTests(unittest.TestCase):
                 self.assertEqual(self.git("rev-parse", "HEAD^"), recorded["commit"])
                 self.regenerate()
                 self.assertEqual("", self.git("status", "--porcelain"))
+
+    def test_non_python_experiment_commit_ignores_untracked_notes(self):
+        notes = self.repo / "app/experiments/notes.txt"
+        notes.write_text("saved\n", encoding="utf-8")
+        self.git("add", "app/experiments/notes.txt")
+        (notes.parent / "local.txt").write_text("local\n", encoding="utf-8")
+        self.git("commit", "-qm", "save notes")
+        self.assertEqual("saved", self.git("show", "HEAD:app/experiments/notes.txt"))
+        self.assertEqual("?? app/experiments/local.txt", self.git("status", "--porcelain"))
+        self.assertEqual("", self.git("diff", "HEAD^", "HEAD", "--", self.AUDIT))
 
     def test_experiment_commit_refuses_a_different_worktree_fingerprint(self):
         probe = self.repo / self.PROBE
@@ -2047,28 +2060,97 @@ class GoalAuditHookTests(unittest.TestCase):
     def test_merge_keeps_verified_origin_but_repairs_stale_rows(self):
         import json
 
-        # A real dirty origin still verifies once the edited sources are committed.
+        original = self.git("rev-parse", "HEAD:" + self.AUDIT)
+        self.git("checkout", "-qb", "unrelated")
+        self.git("commit", "--allow-empty", "-qm", "unrelated")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "--no-ff", "--no-edit", "unrelated")
+        self.assertEqual(original, self.git("rev-parse", "HEAD:" + self.AUDIT))
+        self.assertEqual(2, len(self.git("show", "-s", "--format=%P").split()))
+
+        # The recorded parent survives as a strict ancestor of origin/main.
+        self.git("checkout", "-qb", "published")
+        self.git("commit", "--allow-empty", "-qm", "main advanced")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "main")
         (self.repo / "GOALS.md").write_text("### 1.1 Second\n`fixture.json`\n", encoding="utf-8")
         self.regenerate()
         self.git("add", "GOALS.md", self.AUDIT)
         self.git("commit", "--no-verify", "-qm", "edited goal and audit")
         original = self.git("show", "HEAD:" + self.AUDIT)
         self.assertTrue(json.loads(original)["provenance"]["git"]["dirty"])
-        for changed in (False, True):
-            branch = "changed" if changed else "unrelated"
-            self.git("checkout", "-qb", branch)
-            if changed:
-                (self.repo / "GOALS.md").write_text("### 1.1 Third\n`fixture.json`\n", encoding="utf-8")
-            self.git("commit", "--allow-empty", "--no-verify", "-qam", branch)
-            self.git("checkout", "-q", "main")
-            self.git("merge", "--no-ff", "--no-edit", branch)
-            current = self.git("show", "HEAD:" + self.AUDIT)
-            if changed:
-                self.assertEqual("Third", json.loads(current)["rows"][0]["title"])
-            else:
-                self.assertEqual(original, current)
-                self.assertEqual(2, len(self.git("show", "-s", "--format=%P").split()))
-            self.assertEqual("", self.git("status", "--porcelain"))
+        self.git("merge", "--no-ff", "--no-edit", "published")
+        self.assertEqual(original, self.git("show", "HEAD:" + self.AUDIT))
+        self.assertEqual(2, len(self.git("show", "-s", "--format=%P").split()))
+        self.assertEqual("", self.git("status", "--porcelain"))
+
+        self.git("checkout", "-qb", "changed")
+        (self.repo / "GOALS.md").write_text("### 1.1 Third\n`fixture.json`\n", encoding="utf-8")
+        self.git("commit", "--no-verify", "-qam", "changed")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "--no-ff", "--no-edit", "changed")
+        current = json.loads(self.git("show", "HEAD:" + self.AUDIT))
+        self.assertEqual("Third", current["rows"][0]["title"])
+        self.assertEqual("", self.git("status", "--porcelain"))
+
+    def test_missing_origin_main_rebuilds_dirty_audit_with_clean_proof(self):
+        import json
+
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        (self.repo / self.PROBE).write_text("VALUE = 2\n", encoding="utf-8")
+        self.git("commit", "-qam", "edit without a remote")
+        original = json.loads(self.git("show", "HEAD:" + self.AUDIT))["provenance"]["git"]
+        self.assertIs(True, original["dirty"])
+        self.regenerate()
+        current = json.loads((self.repo / self.AUDIT).read_bytes())["provenance"]["git"]
+        self.assertIs(False, current["dirty"])
+        self.assertTrue(current["harness_commit_proof"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), current["commit"])
+
+    def check_squashed_audit(self, path, edit):
+        import json
+        import sys
+        import tempfile
+
+        self.git("checkout", "-qb", "lane")
+        self.git("commit", "--allow-empty", "-qm", "first")
+        parent = self.git("rev-parse", "HEAD")
+        (self.repo / path).write_text(edit, encoding="utf-8")
+        self.git("commit", "-qam", "change the audit")
+        dirty = json.loads(self.git("show", "HEAD:" + self.AUDIT))["provenance"]["git"]
+        self.assertIs(True, dirty["dirty"])
+        self.assertEqual(parent, dirty["commit"])
+
+        self.git("checkout", "-q", "main")
+        self.git("commit", "--allow-empty", "-qm", "main advanced")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "lane")
+        self.git("merge", "--no-ff", "--no-edit", "main")
+        self.git("config", "core.hooksPath", "no-hooks")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "--squash", "lane")
+        self.git("commit", "-qm", "squashed lane")
+        self.git("branch", "-D", "lane")
+
+        # A local clone would copy even unreachable objects from the lane.
+        with tempfile.TemporaryDirectory() as fresh:
+            self.git("clone", "-q", "--no-local", "--single-branch", ".", fresh)
+            missing = subprocess.run(["git", "cat-file", "-e", parent], cwd=fresh,
+                                     env=self.env, capture_output=True, timeout=30)
+            self.assertNotEqual(0, missing.returncode)
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "app/experiments/goal_evidence_audit.py", "--check"],
+                cwd=fresh, env=self.env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            clean = json.loads((Path(fresh) / self.AUDIT).read_bytes())["provenance"]["git"]
+            self.assertIs(False, clean["dirty"])
+            self.assertTrue(clean["harness_commit_proof"])
+
+    def test_goal_audit_survives_squash_after_goal_edit(self):
+        self.check_squashed_audit("GOALS.md", "### 1.1 Second\n`fixture.json`\n")
+
+    def test_goal_audit_survives_squash_after_experiment_edit(self):
+        self.check_squashed_audit(self.PROBE, "VALUE = 2\n")
 
 
 class ResultsPublicationTests(unittest.TestCase):
@@ -2087,6 +2169,8 @@ class ResultsPublicationTests(unittest.TestCase):
             for path in outputs:
                 with self.subTest(output=path.name):
                     path.write_bytes(b"previous complete file\n")
+                    path.chmod(0o640)
+                    mode = path.stat().st_mode & 0o777
                     before = set(root.iterdir())
                     replace = os.replace
 
@@ -2105,6 +2189,7 @@ class ResultsPublicationTests(unittest.TestCase):
                     self.assertEqual(before, set(root.iterdir()))
                     fixture.run_collector(root, *inputs)
                     self.assertEqual(expected[path], path.read_bytes())
+                    self.assertEqual(mode, path.stat().st_mode & 0o777)
 
 
 class PreCommitCommitFormTests(unittest.TestCase):

@@ -140,14 +140,28 @@ for script in audit_experiment_artifacts audit_legacy_attribution collect_result
         echo "regen_derived: $script FAILED" >&2; exit 1; }
     say "   $script"
 done
-# A pre-commit audit records the parent and the edited source fingerprint.
-# Once committed, --check can verify those bytes in the descendant. Keep that
-# origin across merges and repeated builds unless the rows or source changed.
+# A dirty pre-commit audit depends on its parent. A squash drops private
+# parents even when --check can still find them locally. If origin/main is
+# missing or does not contain the parent, rebuild for a clean commit proof.
 goal_audit="$REPO/app/experiments/goal_evidence_audit.py"
 (
     cd "$REPO" || exit 1
     if [ -f "$goal_audit" ] && "$python" "$goal_audit" --check; then
-        exit 0
+        origin=$("$python" - <<'PY'
+import json
+
+with open("ab_test_runtime/audit/goal_evidence_audit.json", encoding="utf-8") as audit:
+    git = json.load(audit)["provenance"]["git"]
+if git.get("dirty") is False:
+    print("clean")
+elif git.get("dirty") is True:
+    print(git["commit"])
+PY
+        ) || origin=""
+        if [ "$origin" = clean ] ||
+           { [ -n "$origin" ] && git merge-base --is-ancestor "$origin" refs/remotes/origin/main; }; then
+            exit 0
+        fi
     fi
     "$python" "$goal_audit"
 ) >/dev/null 2>&1 || {
