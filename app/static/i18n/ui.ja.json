@@ -8,7 +8,7 @@
   "setup.strategy.tp-bracket-role.option.narration": "ナレーション（既定）",
   "setup.strategy.tp-bracket-role.option.speech": "セリフ",
   "setup.strategy.tp-bracket-role.option.system": "システムの声",
-  "help.field.tp-bracket-roles.what": "括弧で囲まれた行（[…]、<…>、 《…》、【…】）だけの段落を、ナレーション、ステップ 2 で話者を決めるセリフ、または SYSTEM の声で読みます。",
+  "help.field.tp-bracket-roles.what": "括弧で囲まれた行（[…]、<…>、《…》、【…】）だけの段落を、ナレーション、ステップ 2 で話者を決めるセリフ、または SYSTEM の声で読みます。",
   "help.field.tp-bracket-roles.recommend": "ナレーション。ファン翻訳のセリフや LitRPG のゲーム画面など、その本で特定の括弧を一つの用途にしか使わない場合にだけ変更してください。選択は本ごとに保存され、新しい本はナレーションで始まります。",
   "help.field.tp-bracket-roles.source": "#2808",
   "voice.card.system-role": "システムの声",

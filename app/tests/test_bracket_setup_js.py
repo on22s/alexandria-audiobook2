@@ -7,10 +7,7 @@ from tests import test_ui_api_error_js as ui
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 
-
-class BracketSetupTests(unittest.TestCase):
-    def test_book_switch_and_save_use_the_server_order_and_current_token(self):
-        ui.ApiErrorTranslationJsTests.run_js(self, r"""
+BRACKET_SETUP = r"""
 context.window = context;
 const group = body.appendChild(new Element('fieldset', {id:'tp-bracket-roles'}));
 const fields = group.appendChild(new Element('div', {id:'tp-bracket-fields'}));
@@ -33,6 +30,12 @@ const slice=(start,end)=>vm.runInContext(core.slice(core.indexOf(start),core.ind
 slice('async function loadBracketRoles()', 'const generationControlFields');
 slice('let currentBookFilename =', 'function enqueueBookSelection(');
 const switchBook = async name => { context.applyCurrentBookFilename(name); await new Promise(setImmediate); };
+"""
+
+
+class BracketSetupTests(unittest.TestCase):
+    def test_book_switch_and_save_use_the_server_order_and_current_token(self):
+        ui.ApiErrorTranslationJsTests.run_js(self, BRACKET_SETUP + r"""
 await switchBook('A.json');
 assert.deepStrictEqual(fields.querySelectorAll('select').map(node=>node.id),
     ['angle','double-angle','square','lenticular'].map(shape=>'tp-bracket-role-'+shape));
@@ -69,10 +72,12 @@ await switchBook('E.json');
 release(view('D'));
 await new Promise(setImmediate);
 assert.strictEqual(select('square').value,'speech');
-let finish;
-context.API.post=()=>new Promise(resolve=>{finish=resolve;});
+let finish, saves=0;
+context.API.post=()=>new Promise(resolve=>{saves++; finish=resolve;});
 const pending=group.onchange();
 assert(group.disabled);
+group.onchange();
+assert.strictEqual(saves,1);
 response=new Promise(resolve=>{release=resolve;});
 await switchBook('F.txt');
 finish(view('E','system'));
@@ -82,10 +87,64 @@ release(view('F'));
 await new Promise(setImmediate);
 assert.strictEqual(select('square').value,'narration');
 assert(!group.disabled);
+await switchBook('');
+assert(select('square') && group.disabled);
 context.API.get = async () => { throw Error('Unreadable state'); };
 await switchBook('bad.json');
 assert(group.disabled && !select('square'));
 assert.strictEqual(fields.textContent,'Unreadable state');
+""")
+
+    def test_unknown_server_shape_has_a_readable_label_and_keeps_its_choice(self):
+        ui.ApiErrorTranslationJsTests.run_js(self, BRACKET_SETUP + r"""
+response.shapes.push('curly');
+response.bracket_roles.curly='speech';
+await switchBook('A.json');
+assert.strictEqual(fields.querySelectorAll('label').length,response.shapes.length);
+assert.strictEqual(fields.querySelectorAll('label').at(-1).textContent,'curly');
+assert.strictEqual(select('curly').value,'speech');
+await group.onchange();
+assert.strictEqual(posts[0][1].bracket_roles.curly,'speech');
+""")
+
+    def test_loading_brackets_between_config_loads_does_not_create_a_setup_draft(self):
+        ui.ApiErrorTranslationJsTests.run_js(self, BRACKET_SETUP + r"""
+slice('async function loadConfig()', '// Reset prompts and generation settings to factory defaults');
+const lookup=document.getElementById;
+const el=document.getElementById=id=>lookup(id) || body.appendChild(new Element('input',{id}));
+const globalField=el('parallel-workers');
+Object.defineProperty(el('config-form'),'elements',{get:()=>[globalField,...fields.querySelectorAll('select')]});
+for (const name of ['renderConfigWarnings','applyPauseSupport','renderActiveLlmModeBadge','populateLlmInputs',
+                    'onLlmModeChange','toggleSubBatchFields','toggleTTSMode','renderPromptPresets',
+                    'loadMissingPromptDefaults']) {
+    context[name]=()=>{};
+}
+Object.assign(context,{llmProfiles:{},passPromptDefaults:{}});
+const banner=el('config-warning-banner');
+banner.style.display='none';
+let confirms=0, configs=0, release;
+context.showConfirm=async ()=>{confirms++; return false;};
+context.API.get=async path=>{
+    if (path==='/api/config') { configs++; return {current_file:'A.json',tts:{}}; }
+    assert.strictEqual(path,url);
+    return new Promise(resolve=>{release=resolve;});
+};
+await context.loadConfig();
+assert.strictEqual(fields.querySelectorAll('select').length,0);
+assert.strictEqual(typeof release,'function');
+release(response);
+await new Promise(setImmediate);
+assert.strictEqual(fields.querySelectorAll('select').length,4);
+await context.loadConfig();
+assert.strictEqual(confirms,0);
+assert.strictEqual(configs,2);
+assert.strictEqual(banner.style.display,'none',el('config-warning-msg').textContent);
+release(response);
+await new Promise(setImmediate);
+globalField.value='edited';
+await context.loadConfig();
+assert.strictEqual(confirms,1);
+assert.strictEqual(configs,2);
 """)
 
     def test_restart_help_and_per_book_recommendation(self):

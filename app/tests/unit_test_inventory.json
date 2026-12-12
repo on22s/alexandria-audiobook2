@@ -2743,6 +2743,7 @@
     , "tests.test_bracket_roles.DetectionTests.test_nested_spans_do_not_consume_adjacent_prose"
     , "tests.test_bracket_roles.DetectionTests.test_only_the_chosen_shapes_count"
     , "tests.test_bracket_roles.DetectionTests.test_ornaments_and_markup_do_not_get_voices"
+    , "tests.test_bracket_roles.DetectionTests.test_stats_are_messages_unless_both_tag_and_attributes_are_html"
     , "tests.test_bracket_roles.GateTests.test_auto_path_with_quote_mark_spans"
     , "tests.test_bracket_roles.GateTests.test_llm_path"
     , "tests.test_bracket_roles.PipelineTests.test_a_dropped_paragraph_keeps_the_following_quote_with_mara"
@@ -2785,8 +2786,10 @@
   ]
   , "test_bracket_setup_js": [
     "tests.test_bracket_setup_js.BracketSetupTests.test_book_switch_and_save_use_the_server_order_and_current_token"
+    , "tests.test_bracket_setup_js.BracketSetupTests.test_loading_brackets_between_config_loads_does_not_create_a_setup_draft"
     , "tests.test_bracket_setup_js.BracketSetupTests.test_only_the_reserved_role_gets_a_badge"
     , "tests.test_bracket_setup_js.BracketSetupTests.test_restart_help_and_per_book_recommendation"
+    , "tests.test_bracket_setup_js.BracketSetupTests.test_unknown_server_shape_has_a_readable_label_and_keeps_its_choice"
   ]
   , "test_bug_report_logging": [
     "tests.test_bug_report_logging.BugReportLoggingTests.test_background_failure_retains_history_and_releases_state"
@@ -9702,6 +9705,7 @@
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeFormattingJsTests.test_no_named_setting_reads_as_other_run_settings"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_each_change_is_a_label_key_label_and_values"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_every_label_key_resolves_in_every_catalog"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_independent_max_tokens_change_is_not_hidden_by_a_ceiling_change"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_recovery_names_changed_brackets_in_english_and_japanese"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_recovery_prints_switches_and_only_one_profile_ceiling"
     , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_server_refusal_has_an_english_fallback_for_an_unnamed_change"
@@ -18140,6 +18144,7 @@
   , "test_snapshot_publication_source": [
     "tests.test_snapshot_publication_source.SnapshotPublicationSourceTests.test_batch_review_destination_ownership_is_preserved"
     , "tests.test_snapshot_publication_source.SnapshotPublicationSourceTests.test_corrupt_source_provenance_or_voices_refuse_before_library_changes"
+    , "tests.test_snapshot_publication_source.SnapshotPublicationSourceTests.test_damaged_generation_options_refuse_before_snapshot_publication"
     , "tests.test_snapshot_publication_source.SnapshotPublicationSourceTests.test_finished_prefix_and_provenance_commit_together_without_changing_the_run"
     , "tests.test_snapshot_publication_source.SnapshotPublicationSourceTests.test_load_snapshot_restores_admitted_brackets_even_if_setup_changed"
     , "tests.test_snapshot_publication_source.SnapshotPublicationSourceTests.test_orphan_companion_collision_refuses_without_overwriting_it"
@@ -21470,6 +21475,7 @@
     , "tests.test_ui_catalog_parity.FileExtensionTokenTests.test_abbreviations_are_not_extensions_but_real_extensions_are"
     , "tests.test_ui_catalog_parity.RealCatalogTests.test_every_locale_carries_exactly_the_english_key_set"
     , "tests.test_ui_catalog_parity.RealCatalogTests.test_every_real_catalog_passes_every_rule"
+    , "tests.test_ui_catalog_parity.RealCatalogTests.test_japanese_help_keeps_the_four_examples_together"
     , "tests.test_ui_catalog_parity.RealCatalogTests.test_no_locale_claims_a_review_it_does_not_have"
     , "tests.test_ui_catalog_parity.RealCatalogTests.test_the_auto_configure_flow_keys_are_used_and_translated"
     , "tests.test_ui_catalog_parity.RealCatalogTests.test_the_cast_changed_recovery_keys_are_used_and_translated"

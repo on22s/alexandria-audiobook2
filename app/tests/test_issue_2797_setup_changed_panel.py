@@ -290,6 +290,8 @@ assert.strictEqual(element('btn-retry-script').style.display, 'none');
 assert(panel.innerHTML.includes('The recovery artifacts do not belong to the same saved run.'), panel.innerHTML);
 assert(!panel.innerHTML.includes('Check recovery status'));
 assert(!panel.innerHTML.includes('Approved cast changed'));
+assert(!panel.innerHTML.includes('Your checkpoint, manifest and cast were preserved'), panel.innerHTML);
+assert(!panel.innerHTML.includes('approved cast'), panel.innerHTML);
 assert(panel.innerHTML.includes('Start over'));
 assert(panel.innerHTML.includes('btn-gen-script-fresh'));
 getError = Object.assign(new Error('Book busy'), {status: 409, messageKey: 'error.book.busy'});
@@ -352,13 +354,24 @@ class SetupChangeListTests(unittest.TestCase):
                                        f'Output ceiling ({ceiling})'],
                                       script.get_changed_setup_settings(first, second))
 
+    def test_independent_max_tokens_change_is_not_hidden_by_a_ceiling_change(self):
+        saved = self.spec(max_tokens=4000, profile_output_ceiling=6000)
+        current = self.spec(max_tokens=2000, profile_output_ceiling=2000)
+        self.assertCountEqual(['max_tokens (was 4000, now 2000)', 'Output ceiling (was 6000, now 2000)'],
+                              script.get_changed_setup_settings(saved, current))
+        self.assertCountEqual(['max_tokens (was 2000, now 4000)', 'Output ceiling (was 2000, now 6000)'],
+                              script.get_changed_setup_settings(current, saved))
+
     def test_recovery_names_changed_brackets_in_english_and_japanese(self):
         current = self.spec(bracket_roles={'square': 'speech', 'angle': 'narration',
                                            'double_angle': 'system', 'lenticular': 'narration'})
         changes = script.get_setup_changes(self.spec(), current)
-        self.assertEqual(['Bracketed paragraphs (was [] Narration, 《》 Narration, now [] Speech, 《》 System voice)'],
+        self.assertEqual(['Bracketed paragraphs (was [] Narration (default), 《》 Narration (default), '
+                          'now [] Speech, 《》 System voice)'],
                          [script.format_setup_change(change) for change in changes])
         self.assertEqual('setup.strategy.tp-bracket-roles.label', changes[0]['label_key'])
+        run_api_error_js(self, real_catalog_js('en') + 'assert.strictEqual(context.formatSetupChanges('
+                         + json.dumps(changes) + '), ' + json.dumps(script.format_setup_change(changes[0])) + ');')
         run_api_error_js(self, real_catalog_js('ja') + 'const shown=context.formatSetupChanges('
                          + json.dumps(changes) + ');'
                          + 'assert(shown.includes("括弧だけの段落") && shown.includes("[] セリフ")'

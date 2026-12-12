@@ -40,23 +40,135 @@ _SPAN_PATTERNS = tuple(
 # What may stand beside the spans in a whole-bracket paragraph.
 _RESIDUE = re.compile(r"[\s.,!?;:…—–\-~*]+")
 _TOKEN = re.compile(r"\S+")
-# Bare HTML tags (including older book markup) are not dialogue. Other
-# single words such as <Hello> can be telepathy. Only lowercase bare tag
-# names count: <Mark> can be a name and <MENU> a game message.
-_TAG_NAMES = (
-    r"a|abbr|acronym|address|applet|area|article|aside|audio|b|base|basefont|bdi|bdo|big|"
-    r"blockquote|body|br|button|canvas|caption|center|cite|code|col|colgroup|data|datalist|"
-    r"dd|del|details|dfn|dialog|dir|div|dl|dt|em|embed|fieldset|figcaption|figure|font|footer|"
-    r"form|frame|frameset|h[1-6]|head|header|hgroup|hr|html|i|iframe|img|input|ins|kbd|"
-    r"label|legend|li|link|main|map|mark|marquee|menu|meta|meter|nav|nobr|noframes|noscript|"
-    r"object|ol|optgroup|option|output|p|param|picture|pre|progress|q|rb|rp|rt|rtc|ruby|s|"
-    r"samp|script|search|section|select|selectedcontent|slot|small|source|span|strike|strong|"
-    r"style|sub|summary|sup|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|"
-    r"track|tt|u|ul|var|video|wbr|xmp|svg|math")
+# WHATWG HTML attribute index (https://html.spec.whatwg.org/multipage/indices.html#attributes-3).
+# Keep older book tags and table-cell nowrap. A tag with no entry beyond
+# the globals still counts as markup, but <menu open> is a game message.
+_GLOBAL_ATTRIBUTES = frozenset("""
+    accesskey autocapitalize autocorrect autofocus class contenteditable dir draggable enterkeyhint
+    hidden id inert inputmode is itemid itemprop itemref itemscope itemtype lang nonce part popover
+    role slot spellcheck style tabindex title translate writingsuggestions
+    aria-activedescendant aria-atomic aria-autocomplete aria-braillelabel aria-brailleroledescription
+    aria-busy aria-checked aria-colcount aria-colindex aria-colindextext aria-colspan aria-controls
+    aria-current aria-describedby aria-description aria-details aria-disabled aria-dropeffect
+    aria-errormessage aria-expanded aria-flowto aria-grabbed aria-haspopup aria-hidden aria-invalid
+    aria-keyshortcuts aria-label aria-labelledby aria-level aria-live aria-modal aria-multiline
+    aria-multiselectable aria-orientation aria-owns aria-placeholder aria-posinset aria-pressed
+    aria-readonly aria-relevant aria-required aria-roledescription aria-rowcount aria-rowindex
+    aria-rowindextext aria-rowspan aria-selected aria-setsize aria-sort aria-valuemax aria-valuemin
+    aria-valuenow aria-valuetext
+    onabort onauxclick onbeforeinput onbeforematch onbeforetoggle onblur oncancel oncanplay
+    oncanplaythrough onchange onclick onclose oncommand oncontextlost oncontextmenu oncontextrestored
+    oncopy oncuechange oncut ondblclick ondrag ondragend ondragenter ondragleave ondragover ondragstart
+    ondrop ondurationchange onemptied onended onerror onfocus onformdata oninput oninvalid onkeydown
+    onkeypress onkeyup onload onloadeddata onloadedmetadata onloadstart onmousedown onmouseenter
+    onmouseleave onmousemove onmouseout onmouseover onmouseup onpaste onpause onplay onplaying
+    onprogress onratechange onreset onresize onscroll onscrollend onsecuritypolicyviolation onseeked
+    onseeking onselect onslotchange onstalled onsubmit onsuspend ontimeupdate ontoggle onvolumechange
+    onwaiting onwheel
+""".split())
+_TAG_ATTRIBUTES = {
+    **dict.fromkeys("""
+        abbr acronym address applet article aside b basefont bdi bdo big br caption center cite code
+        datalist dd dfn dir div dl dt em figcaption figure footer frameset h1 h2 h3 h4 h5 h6 head
+        header hgroup hr html i kbd legend main mark menu nav nobr noframes noscript p picture pre
+        rb rp rt rtc ruby s samp search section selectedcontent small span strike strong sub summary
+        sup table tbody tfoot thead title tr tt u ul var wbr xmp
+    """.split(), frozenset()),
+    "a": {"href", "target", "download", "ping", "rel", "hreflang", "type", "referrerpolicy"},
+    "area": {"alt", "coords", "shape", "href", "target", "download", "ping", "rel", "referrerpolicy"},
+    "audio": {"src", "crossorigin", "preload", "autoplay", "loading", "loop", "muted", "controls"},
+    "base": {"href", "target"},
+    "blockquote": {"cite"},
+    "body": {"onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange",
+             "onmessage", "onmessageerror", "onoffline", "ononline", "onpageswap", "onpagehide",
+             "onpagereveal", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage",
+             "onunhandledrejection", "onunload"},
+    "button": {"command", "commandfor", "disabled", "form", "formaction", "formenctype", "formmethod",
+               "formnovalidate", "formtarget", "name", "popovertarget", "popovertargetaction", "type", "value"},
+    "canvas": {"width", "height"},
+    "col": {"span"},
+    "colgroup": {"span"},
+    "data": {"value"},
+    "del": {"cite", "datetime"},
+    "details": {"name", "open"},
+    "dialog": {"open", "closedby"},
+    "embed": {"src", "type", "width", "height"},
+    "fieldset": {"disabled", "form", "name"},
+    "font": {"color", "face", "size"},
+    "form": {"accept-charset", "action", "autocomplete", "enctype", "method", "name", "novalidate", "rel", "target"},
+    "frame": {"src", "name", "frameborder", "marginwidth", "marginheight", "noresize", "scrolling"},
+    "iframe": {"src", "srcdoc", "name", "sandbox", "allow", "allowfullscreen", "width", "height",
+               "referrerpolicy", "loading"},
+    "img": {"alt", "src", "srcset", "sizes", "crossorigin", "usemap", "ismap", "controls", "width",
+            "height", "referrerpolicy", "decoding", "loading", "fetchpriority"},
+    "input": {"accept", "alpha", "alt", "autocomplete", "checked", "colorspace", "dirname", "disabled",
+              "form", "formaction", "formenctype", "formmethod", "formnovalidate", "formtarget",
+              "height", "list", "max", "maxlength", "min", "minlength", "multiple", "name", "pattern",
+              "placeholder", "popovertarget", "popovertargetaction", "readonly", "required", "size",
+              "src", "step", "switch", "type", "value", "width"},
+    "ins": {"cite", "datetime"},
+    "label": {"for"},
+    "li": {"value"},
+    "link": {"href", "crossorigin", "rel", "as", "media", "hreflang", "type", "sizes", "imagesrcset",
+             "imagesizes", "referrerpolicy", "integrity", "blocking", "color", "disabled", "fetchpriority"},
+    "map": {"name"},
+    "marquee": {"behavior", "direction", "height", "loop", "scrollamount", "scrolldelay", "width"},
+    "math": {"display", "xmlns"},
+    "meta": {"name", "http-equiv", "content", "charset", "media"},
+    "meter": {"value", "min", "max", "low", "high", "optimum"},
+    "object": {"data", "type", "name", "form", "width", "height"},
+    "ol": {"reversed", "start", "type"},
+    "optgroup": {"disabled", "label"},
+    "option": {"disabled", "label", "selected", "value"},
+    "output": {"for", "form", "name"},
+    "param": {"name", "value"},
+    "progress": {"value", "max"},
+    "q": {"cite"},
+    "script": {"src", "type", "nomodule", "async", "defer", "crossorigin", "integrity",
+               "referrerpolicy", "blocking", "fetchpriority"},
+    "select": {"autocomplete", "disabled", "form", "multiple", "name", "required", "size"},
+    "slot": {"name"},
+    "source": {"type", "media", "src", "srcset", "sizes", "width", "height"},
+    "style": {"media", "blocking"},
+    "svg": {"xmlns", "viewbox", "width", "height", "preserveaspectratio"},
+    "td": {"colspan", "rowspan", "headers", "nowrap"},
+    "template": {"for", "shadowrootmode", "shadowrootdelegatesfocus", "shadowrootserializable",
+                 "shadowrootslotassignment", "shadowrootclonable", "shadowrootcustomelementregistry"},
+    "textarea": {"autocomplete", "cols", "dirname", "disabled", "form", "maxlength", "minlength",
+                 "name", "placeholder", "readonly", "required", "rows", "wrap"},
+    "th": {"colspan", "rowspan", "headers", "scope", "abbr", "nowrap"},
+    "time": {"datetime"},
+    "track": {"default", "kind", "label", "src", "srclang"},
+    "video": {"src", "crossorigin", "poster", "preload", "autoplay", "playsinline", "loading",
+              "loop", "muted", "controls", "width", "height"},
+}
 _MARKUP = re.compile(
-    r"<(?:!--.*--|(?i:!doctype\s+.+)|\?xml\s+.*\?|"
-    r"(?:" + _TAG_NAMES + r")(?:\s+[\w:-]+)*\s*/?\s*|"
-    r"/[\w:-]+\s*|[\w:-]+\s*/|[A-Za-z][\w:-]*\s+[\w:-]+\s*=.+)>")
+    r"<(?:!--.*--|(?i:!doctype\s+.+)|\?xml\s+.*\?|!ENTITY\s+.+|!\[CDATA\[.*\]\]|"
+    r"/[\w:-]+\s*|[\w:-]+\s*/)>")
+_TAG = re.compile(r"<([a-z][a-z0-9]*)")
+_ATTRIBUTE = re.compile(r"""\s+([\w:-]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?""")
+
+
+def _is_markup(span):
+    if _MARKUP.fullmatch(span):
+        return True
+    # A bare name must be lowercase. <Mark> and <MENU> are story text.
+    tag = _TAG.match(span)
+    if not tag or tag[1] not in _TAG_ATTRIBUTES:
+        return False
+    attributes = _TAG_ATTRIBUTES[tag[1]]
+    body = span[:-1].rstrip().removesuffix("/").rstrip()
+    pos = tag.end()
+    while pos < len(body):
+        match = _ATTRIBUTE.match(body, pos)
+        if not match:
+            return False
+        name = match[1].lower()
+        custom_data = name.startswith("data-") and len(name) > len("data-")
+        if name not in attributes and name not in _GLOBAL_ATTRIBUTES and not custom_data:
+            return False
+        pos = match.end()
+    return True
 
 
 def get_bracket_roles(value):
@@ -101,7 +213,7 @@ def _get_whole_bracket_shape(paragraph):
     for start, end, shape in spans:
         if start >= last:
             span = paragraph[start:end]
-            if not any(char.isalnum() for char in span) or _MARKUP.fullmatch(span):
+            if not any(char.isalnum() for char in span) or _is_markup(span):
                 return None
             kept.append((start, end, shape))
             last = end

@@ -350,6 +350,9 @@ class RealCatalogTests(unittest.TestCase):
         cls.english = messages_of(json.loads(ENGLISH_PATH.read_text(encoding='utf-8')))
         cls.catalogs = {locale: load(locale) for locale in LOCALES}
 
+    def test_japanese_help_keeps_the_four_examples_together(self):
+        self.assertIn('[…]、<…>、《…》、【…】', self.catalogs['ja']['help.field.tp-bracket-roles.what'])
+
     def test_the_english_catalog_matches_a_fresh_harvest_of_the_source(self):
         spec = importlib.util.spec_from_file_location(
             'extract_ui_catalog', ROOT / 'tools' / 'i18n' / 'extract_ui_catalog.py')

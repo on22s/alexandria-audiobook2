@@ -75,6 +75,16 @@ class SnapshotPublicationSourceTests(unittest.TestCase):
                     self.assertEqual(dict(dict.fromkeys(BRACKET_SHAPES, "narration"), square=expected),
                                      client.get("/api/generate_script/bracket_roles").json()["bracket_roles"])
 
+    def test_damaged_generation_options_refuse_before_snapshot_publication(self):
+        with self.fixture() as (root, api, _), TestClient(api, raise_server_exceptions=False) as client:
+            state = root / 'state.json'
+            state.write_text(json.dumps({**json.loads(state.read_bytes()), 'script_generation_options': []}))
+            before = self.artifacts(root)
+            response = client.post('/api/generate_script/snapshot', json={'name': 'snapshot'})
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertIn('Generation options are unreadable', response.json()['detail'])
+            self.assertEqual(before, self.artifacts(root))
+
     def test_finished_prefix_and_provenance_commit_together_without_changing_the_run(self):
         with self.fixture() as (root, api, states), TestClient(api) as client:
             before = json.dumps(states, sort_keys=True)

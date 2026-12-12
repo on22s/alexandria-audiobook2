@@ -99,13 +99,35 @@ class DetectionTests(unittest.TestCase):
         for text in ("<p>", "<i>", "<div>", "<span>", "<em>", "<b>", "<a>", "<center>",
                      "<h2>", "<table>", "<img>", "<script>", "<!-- note -->", "<p> <Hello>",
                      "<p >", "<p class>", "<td nowrap>", "<option selected>", "<input checked disabled>",
-                     "<!DOCTYPE html>", '<?xml version="1.0"?>', "<svg>", "<math>"):
+                     "<details open>", "<dialog open>", "<th nowrap>", "<audio controls autoplay>",
+                     "<input readonly required>", "<img src alt>", "<a href>",
+                     "<p id hidden>", "<script defer async>", "<select required multiple>",
+                     "<textarea readonly>", "<video controls autoplay>", "<td NOWRAP>",
+                     "<!ENTITY x>", "<![CDATA[x]]>", "<!DOCTYPE html>", '<?xml version="1.0"?>', "<svg>", "<math>"):
             with self.subTest(text=text):
                 self.assertIsNone(br._get_whole_bracket_shape(text))
         for text in ("<Hello>", "<Mark>", "<Ruby>", "<Em>", "<Search>", "<Map>",
+                     "<i see you>", "<a little closer>", "<time to go>", "<search the cave>",
+                     "<select a skill>", "<map updated>", "<menu open>", "<i know>",
+                     "<i open>", "<p nowrap>", "<td selected>", "<input selected>", "<option checked>",
+                     "<a src>", "<img href>", "<menu class open>", "<video controls selected>",
                      "<MENU>", "<MAP>", "<STATUS WINDOW>", "<P>", "<BR>", "<H2>"):
             with self.subTest(text=text):
                 self.assertEqual("angle", br._get_whole_bracket_shape(text))
+
+    def test_stats_are_messages_unless_both_tag_and_attributes_are_html(self):
+        for text in ("<Max HP=120>", "<Level up = 5>", "<STR = 14>", "<map hp=50>",
+                     '<p href="x">', '<img href="x">', '<a src="x">', '<menu open="yes">',
+                     '<a href="x" hp=20>', '<input class="hero" selected>', '<time left = 10>',
+                     "<div data-=20>", "<a aria-hp=5>", "<quest id=18>", "<MENU id=1>", '<A HREF="x">'):
+            with self.subTest(text=text):
+                self.assertEqual("angle", br._get_whole_bracket_shape(text))
+        for text in ('<p class="x">', '<a href="y">', "<a HREF = 'two words'>", "<img src=x />",
+                     '<input checked type="checkbox">', '<span lang="en" id="note">',
+                     '<p style="color: red" dir="ltr" title="a title">', '<video muted loop>',
+                     '<div data-id="1">', '<button aria-label="Close">', '<time datetime="12:00">'):
+            with self.subTest(text=text):
+                self.assertIsNone(br._get_whole_bracket_shape(text))
 
     def test_nested_spans_do_not_consume_adjacent_prose(self):
         self.assertEqual([], _paragraphs("<〈x〉>end", ALL_SPEECH))

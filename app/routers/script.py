@@ -4795,8 +4795,8 @@ _SETUP_SETTING_ELEMENTS = {
 
 def _format_setup_value(value):
     if isinstance(value, dict):
-        return ', '.join(f"{pair} {role.capitalize() if role != 'system' else 'System voice'}"
-                         for pair, role in value.items())
+        labels = {'narration': 'Narration (default)', 'speech': 'Speech', 'system': 'System voice'}
+        return ', '.join(f"{pair} {labels[role]}" for pair, role in value.items())
     if isinstance(value, bool):
         return 'on' if value else 'off'
     if value is None:
@@ -4844,9 +4844,11 @@ def get_setup_changes(saved_spec, current_spec):
                 for key in [*saved, *(key for key in current if key not in saved)]]
     entries, lines = [], []
     for key, element, before, after in changes:
-        # max_tokens follows the profile ceiling whenever one is set.
+        # The resolver copies a set ceiling to max_tokens. Only hide that derived change.
         if key == 'max_tokens' and saved.get('profile_output_ceiling') != current.get('profile_output_ceiling'):
-            continue
+            if all(not spec.get('profile_output_ceiling') or spec['profile_output_ceiling'] == spec.get('max_tokens')
+                   for spec in (saved, current)):
+                continue
         if key == 'cast_aliases':
             before, after = before is True, after is True
         elif key == 'keep_scope':

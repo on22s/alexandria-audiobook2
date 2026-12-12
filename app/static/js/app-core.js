@@ -2505,7 +2505,7 @@
                     const id = 'tp-bracket-role-' + shape.replaceAll('_', '-');
                     label.setAttribute('for', id);
                     label.className = 'form-label small mb-1 mt-1';
-                    renderUiMessage(label, labels[shape]);
+                    renderUiMessage(label, Object.hasOwn(labels, shape) ? labels[shape] : shape);
                     select.setAttribute('id', id);
                     select.setAttribute('aria-describedby', 'tp-bracket-help');
                     select.className = 'form-select form-select-sm';
