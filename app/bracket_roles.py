@@ -17,7 +17,7 @@ sentence or a quotation keep today's handling. The brackets stay in the text.
 """
 import re
 
-from dialogue_spans import BLANK_LINE, PAIRED
+from dialogue_spans import BLANK_LINE
 
 BRACKET_SHAPES = {
     "square": (("[", "]"), ("［", "］")),
@@ -40,12 +40,20 @@ _SPAN_PATTERNS = tuple(
 # What may stand beside the spans in a whole-bracket paragraph.
 _RESIDUE = re.compile(r"[\s.,!?;:…—–\-~*]+")
 _TOKEN = re.compile(r"\S+")
-_QUOTE_MARKS = "".join(opener + closer for opener, closer in PAIRED) + "'‘’‚‹›"
-_TOKEN_INTERIOR = rf"[^\s{re.escape(_QUOTE_MARKS)}]"
-# A bare word such as <Hello> can be dialogue. Exclude line breaks and
-# explicit markup such as </a>, <img/> and <a href=x>.
-_MARKUP = re.compile(r"<(?:(?:br|hr)\s*|/[\w:-]+\s*|[\w:-]+\s*/|[a-z][\w:-]*\s+[\w:-]+\s*=.+)>",
-                     re.IGNORECASE)
+# Bare HTML tags (including older book markup) are not dialogue. Other
+# single words such as <Hello> can be telepathy.
+_MARKUP = re.compile(
+    r"<(?:!--.*--|"
+    r"(?:a|abbr|acronym|address|applet|area|article|aside|audio|b|base|basefont|bdi|bdo|big|"
+    r"blockquote|body|br|button|canvas|caption|center|cite|code|col|colgroup|data|datalist|"
+    r"dd|del|details|dfn|dialog|dir|div|dl|dt|em|embed|fieldset|figcaption|figure|font|footer|"
+    r"form|frame|frameset|h[1-6]|head|header|hgroup|hr|html|i|iframe|img|input|ins|kbd|"
+    r"label|legend|li|link|main|map|mark|marquee|menu|meta|meter|nav|nobr|noframes|noscript|"
+    r"object|ol|optgroup|option|output|p|param|picture|pre|progress|q|rb|rp|rt|rtc|ruby|s|"
+    r"samp|script|search|section|select|selectedcontent|slot|small|source|span|strike|strong|"
+    r"style|sub|summary|sup|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|"
+    r"track|tt|u|ul|var|video|wbr|xmp)\s*|/[\w:-]+\s*|[\w:-]+\s*/|[a-z][\w:-]*\s+[\w:-]+\s*=.+)>",
+    re.IGNORECASE)
 
 
 def get_bracket_roles(value):
@@ -129,10 +137,8 @@ def _find_collapsed(chunk, text, start):
     words = text.split()
     if not words:
         return None
-    # A later quote can repeat the words of an omitted bracket paragraph.
-    # Match only at whitespace, quotation marks or the ends of the chunk.
     body = r"\s+".join(re.escape(word) for word in words)
-    match = re.compile(rf"(?<!{_TOKEN_INTERIOR}){body}(?!{_TOKEN_INTERIOR})").search(chunk, start)
+    match = re.compile(body).search(chunk, start)
     return (match.start(), match.end()) if match else None
 
 
@@ -174,18 +180,32 @@ def get_bracket_paragraphs(chunk, quote_analysis, roles):
     return paragraphs
 
 
-def _get_row_role(row_span, paragraphs):
-    """-> the paragraph a located row lies wholly inside, or None."""
-    if row_span is None:
-        return None
-    return next((paragraph for paragraph in paragraphs
-                 if paragraph[0] <= row_span[0] and row_span[1] <= paragraph[1]), None)
+def _get_paragraph_rows(chunk, spans, paragraph):
+    """Return the row holding the paragraph and the rows that cover it exactly.
+
+    Located spans are ordered and disjoint. A later quote can repeat the
+    words inside an omitted paragraph, so require both paragraph edges and
+    only whitespace between consecutive rows before retyping them.
+    """
+    start, end = paragraph[:2]
+    indices = [i for i, span in enumerate(spans)
+               if span is not None and span[0] < end and start < span[1]]
+    if not indices:
+        return None, []
+    first, last = indices[0], indices[-1]
+    holder = first if first == last and spans[first][0] <= start and end <= spans[last][1] else None
+    if spans[first][0] != start or spans[last][1] != end:
+        return holder, []
+    for left, right in zip(indices, indices[1:]):
+        if right != left + 1 or not chunk[spans[left][1]:spans[right][0]].isspace():
+            return None, []
+    return holder, indices
 
 
 def get_bracket_gate_rows(chunk, rows, paragraphs):
     """-> a copy of `rows` for the Step 1 gate to check.
 
-    A SPOKEN row that lies wholly inside a Speech paragraph is typed NARRATOR,
+    A SPOKEN row in a complete Speech paragraph is typed NARRATOR,
     which is what the gate expects outside quotations. Rows are never split,
     merged or renumbered, so the gate's entry numbers still name the reply's
     rows. The rows the caller keeps are not changed (Rule 17).
@@ -193,12 +213,13 @@ def get_bracket_gate_rows(chunk, rows, paragraphs):
     speech = [paragraph for paragraph in paragraphs if paragraph[3] == "speech"]
     if not speech:
         return list(rows)
-    view = []
-    for row, span in zip(rows, _locate_rows(chunk, rows)):
-        if (isinstance(row, dict) and row.get("type") == "SPOKEN"
-                and _get_row_role(span, speech) is not None):
-            row = {**row, "type": "NARRATOR"}
-        view.append(row)
+    spans = _locate_rows(chunk, rows)
+    view = list(rows)
+    for paragraph in speech:
+        _, inside = _get_paragraph_rows(chunk, spans, paragraph)
+        for index in inside:
+            if rows[index].get("type") == "SPOKEN":
+                view[index] = {**rows[index], "type": "NARRATOR"}
     return view
 
 
@@ -245,18 +266,11 @@ def get_bracket_role_rows(chunk, rows, paragraphs):
     spans = _locate_rows(chunk, rows)
     splits, retypes = {}, {}
     for paragraph in paragraphs:
-        start, end = paragraph[0], paragraph[1]
-        overlapping = [index for index, span in enumerate(spans)
-                       if span is not None and span[0] < end and start < span[1]]
-        holder = (overlapping[0] if len(overlapping) == 1
-                  and spans[overlapping[0]][0] <= start and end <= spans[overlapping[0]][1] else None)
-        inside = [index for index in overlapping if _get_row_role(spans[index], [paragraph])]
-        words = len(chunk[start:end].split())
+        holder, inside = _get_paragraph_rows(chunk, spans, paragraph)
         if (holder is not None and rows[holder].get("type") == "NARRATOR"
                 and holder not in retypes):
             splits.setdefault(holder, []).append(paragraph)
-        elif (overlapping and inside == overlapping and not any(index in splits for index in inside)
-              and sum(len(rows[index]["text"].split()) for index in inside) == words):
+        elif inside:
             retypes.update((index, paragraph[3]) for index in inside)
         else:
             counts["unapplied"] += 1

@@ -5964,14 +5964,12 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                                key='safety.generation.recovery_quote_depth_unknown')
             quoted = failed.get("quoted_must_be_spoken", True)
             unquoted = failed.get("unquoted_must_be_narrator", True)
-            analysis = chunk_analysis = marks = None
+            chunk_analysis = marks = None
             policy = get_spec_auto_quote_policy(spec)
             if admitted_records:
                 analyses = iter_chunk_quote_analyses(
                     [record["text"] for record in admitted_records], auto_quote_roles=policy or False)
                 chunk_analysis = next(item for number, item in enumerate(analyses, 1) if number == failed["chunk"])
-                if policy and chunk_analysis.get("auto_quote_spans"):
-                    analysis = chunk_analysis
             if pass_fallback:
                 # Skip saves the marks' own split. A chunk the run entered
                 # inside a quotation is read with that depth, as generation
@@ -5986,14 +5984,13 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             bracket_paragraphs = (get_bracket_paragraphs(
                 failed["source"], chunk_analysis or analyze_outer_quote_regions(failed["source"]),
                 bracket_roles) if bracket_roles and isinstance(entries, list) else [])
-            # A chunk the run entered inside a quotation is checked at that
-            # depth, as generation checks it, for Skip and paste alike (#2713).
+            # Step 1's analysis carries the opening depth and limits unpaired
+            # stretches to Auto, with the same book-end handling (#2713, #2815).
             report = validate_segment_quality(
                 failed["source"], get_bracket_gate_rows(failed["source"], entries, bracket_paragraphs)
                 if bracket_paragraphs else entries, source_cut=source_cut,
-                quote_analysis=analysis or (
-                    chunk_analysis if chunk_analysis and chunk_analysis["initial_depth"] else None),
-                auto_quote_roles=policy if analysis is not None else False,
+                quote_analysis=chunk_analysis,
+                auto_quote_roles=policy if chunk_analysis and chunk_analysis.get("auto_quote_spans") else False,
                 quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
             # A dropped run of words (#1921) triggers retries during generation;
             # a pasted recovery reply with only that finding is accepted as before.

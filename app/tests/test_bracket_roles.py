@@ -70,7 +70,7 @@ class DetectionTests(unittest.TestCase):
                     "double_angle": ("《》", "≪≫"), "lenticular": ("【】", "〖〗")}
         for shape, pairs in variants.items():
             for opener, closer in pairs:
-                for body in (f"{opener}Hello?{closer}", f"{opener}A{closer} {opener}B{closer}",
+                for body in (f"{opener}Hello?{closer}", f"{opener}Hi{closer} {opener}Bye{closer}",
                              f"{opener}Hello?{closer}...", f"*{opener}Run!{closer}*"):
                     chunk = f"He waited.\n\n{body}\n\nNothing moved."
                     with self.subTest(shape=shape, body=body):
@@ -88,12 +88,20 @@ class DetectionTests(unittest.TestCase):
         for role in ("speech", "system"):
             roles = dict.fromkeys(br.BRACKET_SHAPES, role)
             for text in ("[...]", "[*]", "[?]", "[ ]", "[_]", "[A] [*]", "【…】", "《！》",
-                         "<br>", "<BR />", "<hr>", "<a href=x>", "</a>"):
+                         "<br>", "<BR>", "<BR />", "<hr>", "<a href=x>", "</a>"):
                 with self.subTest(role=role, text=text):
                     self.assertEqual([], _paragraphs(text, roles))
             for text in ("[1]", "【声】", "<Hello>", "<Over here.>", "<〈x〉>", "<2 + 2 = 4>"):
                 with self.subTest(role=role, text=text):
                     self.assertEqual([role], [p[3] for p in _paragraphs(text, roles)])
+
+    def test_html_tags_and_comments_are_not_angle_messages(self):
+        for text in ("<p>", "<i>", "<div>", "<span>", "<em>", "<b>", "<a>", "<center>",
+                     "<h2>", "<table>", "<img>", "<script>", "<!-- note -->", "<p> <Hello>"):
+            for variant in (text, text.upper()):
+                with self.subTest(text=variant):
+                    self.assertIsNone(br._get_whole_bracket_shape(variant))
+        self.assertEqual("angle", br._get_whole_bracket_shape("<Hello>"))
 
     def test_nested_spans_do_not_consume_adjacent_prose(self):
         self.assertEqual([], _paragraphs("<〈x〉>end", ALL_SPEECH))
@@ -187,12 +195,41 @@ class RowTests(unittest.TestCase):
                 self.assertEqual((rows, {"applied": 0, "unapplied": 1}),
                                  br.get_bracket_role_rows(self.CHUNK, rows, paragraphs))
 
-    def test_row_search_skips_partial_matches_and_finds_quote_edges(self):
-        for left, right in ('""', "“”", "‘’", "«»", "「」", "『』"):
-            with self.subTest(left=left):
-                text = f"[Hi.] Hi.] [Hi. {left}Hi.{right}"
-                start = text.rindex("Hi.")
-                self.assertEqual((start, start + 3), br._find_collapsed(text, "Hi.", 0))
+    def test_gate_and_retyping_require_the_whole_paragraph_across_rows(self):
+        chunk = "[‘Hi.’] [Wait.] [Run.]"
+        paragraphs = _paragraphs(chunk, {"square": "speech"})
+        for parts in (["Hi."], ["[‘Hi.’]", "[Run.]"], ["[‘Hi.’]", "[Wait.", "[Run.]"],
+                      ["[‘Hi.’]", "extra", "[Wait.]", "[Run.]"], ["[‘Hi.’]", "[Wait.]", "[Run.]"]):
+            with self.subTest(parts=parts):
+                rows = [{"type": "SPOKEN", "text": text} for text in parts]
+                covered = " ".join(parts) == chunk
+                view = br.get_bracket_gate_rows(chunk, rows, paragraphs)
+                self.assertEqual([dict(row, type="NARRATOR") for row in rows] if covered else rows, view)
+                out, counts = br.get_bracket_role_rows(chunk, rows, paragraphs)
+                self.assertEqual([dict(row, bracket_role="speech") for row in rows] if covered else rows, out)
+                self.assertEqual({"applied": int(covered), "unapplied": int(not covered)}, counts)
+
+    def test_a_holder_row_can_split_at_punctuation_without_a_space(self):
+        for first, second, paragraph, shape in (
+                ("彼は走った。", "彼は止まった。", "【レベルアップ】", "lenticular"),
+                ("He ran—", "and stopped.", "[Hello?]", "square"),
+                ("He ran…", "and stopped.", "[Hello?]", "square"),
+                ("He ran.", "And stopped.", "[Hello?]", "square")):
+            with self.subTest(first=first):
+                chunk = f"{first}{second}\n\n{paragraph}"
+                rows = [{"type": "NARRATOR", "text": first},
+                        {"type": "NARRATOR", "text": f"{second} {paragraph}"}]
+                out, counts = br.get_bracket_role_rows(chunk, rows, _paragraphs(chunk, {shape: "system"}))
+                self.assertEqual([rows[0], {"type": "NARRATOR", "text": second},
+                                  {"type": "NARRATOR", "text": paragraph, "bracket_role": "system"}], out)
+                self.assertEqual({"applied": 1, "unapplied": 0}, counts)
+
+        chunk = "[Hello?]\n\nHe ran—and stopped."
+        rows = [{"type": "NARRATOR", "text": "[Hello?] He ran—"}, {"type": "NARRATOR", "text": "and stopped."}]
+        out, counts = br.get_bracket_role_rows(chunk, rows, _paragraphs(chunk, {"square": "speech"}))
+        self.assertEqual([{"type": "SPOKEN", "text": "[Hello?]", "bracket_role": "speech"},
+                          {"type": "NARRATOR", "text": "He ran—"}, rows[1]], out)
+        self.assertEqual({"applied": 1, "unapplied": 0}, counts)
 
     def test_duplicate_paragraphs_are_located_in_reply_order(self):
         chunk = "“Run,” she said.\n\n[Hello?]\n\nThey ran.\n\n[Hello?]\n\nIt followed."
@@ -327,24 +364,32 @@ class DefaultParityTests(unittest.TestCase):
 class PipelineTests(unittest.TestCase):
     def test_a_dropped_paragraph_keeps_the_following_quote_with_mara(self):
         filler = " ".join(["The road wound on past the old mill and the quiet farms."] * 30)
-        source = f"{filler}\n\n[Hi.]\n\n“Hi.” Mara waved.\n\n{filler}"
+        for paragraph, words, shape in (
+                ("[Hi.]", "Hi.", "square"), ("[Warning. Hi. Run.]", "Hi.", "square"),
+                ("[‘Hi.’]", "Hi.", "square"), ("<‘Over here.’>", "Over here.", "angle"),
+                ("[Don't go.]", "t go.", "square"), ("【Hi!】", "Hi!", "lenticular"),
+                ("[Hi.] [Run.]", "Hi.", "square")):
+            self._check_mara(filler, paragraph, words, shape)
+
+    def _check_mara(self, filler, paragraph, words, shape):
+        source = f"{filler}\n\n{paragraph}\n\n“{words}” Mara waved.\n\n{filler}"
         narration = {"type": "NARRATOR", "text": filler}
         for role in ("system", "speech"):
             for present in (False, True):
-                with self.subTest(role=role, present=present):
-                    reply = [narration, {"type": "SPOKEN", "text": "Hi."},
+                with self.subTest(paragraph=paragraph, role=role, present=present):
+                    reply = [narration, {"type": "SPOKEN", "text": words},
                              {"type": "NARRATOR", "text": "Mara waved."}, narration]
                     if present:
-                        reply.insert(1, {"type": "NARRATOR", "text": "[Hi.]"})
-                    roles = br.get_bracket_roles({"square": role})
+                        reply.insert(1, {"type": "NARRATOR", "text": paragraph})
+                    roles = br.get_bracket_roles({shape: role})
                     gate = tp.validate_segment_for_params(source, reply, support.get_params("llm", bracket_roles=roles))
                     self.assertTrue(gate["passed"], gate["findings"])
                     with contextlib.redirect_stdout(io.StringIO()) as log:
                         entries, _ = support.run_book("llm", source, reply, bracket_roles=roles)
-                    quote = _row(entries, "Hi.")
+                    quote = _row(entries, words)
                     self.assertEqual("MARA", quote["speaker"])
                     self.assertNotIn("bracket_role", quote)
-                    self.assertEqual([("[Hi.]", role)] if present else [],
+                    self.assertEqual([(paragraph, role)] if present else [],
                                      [(e["text"], e["bracket_role"]) for e in entries if "bracket_role" in e])
                     self.assertIn(f"Step 1: chunk 1: bracketed paragraphs: {int(present)} given the book's "
                                   f"choice, {int(not present)} left as the rows read", log.getvalue())
