@@ -185,12 +185,14 @@
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_manifest_write_failure_rolls_back_all_renames_and_previous_backup"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_missing_source_and_occupied_target_refuse_before_any_rename"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_naming_benchmark_executes_actual_stage_and_preserves_existing_contract"
+    , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_naming_refusal_and_missing_manifest_hide_private_paths"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_naming_refuses_pending_promotion_without_modifying_resources"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_pending_naming_blocks_promotion_and_actual_http_writer"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_recovery_survives_more_hard_exits_in_gather_restore_metadata_and_cleanup"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_root_manifest_lock_admits_no_plan_reads_until_other_writer_releases"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_stage_runs_without_site_packages_or_ml_dependencies"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_unsafe_and_symlinked_source_ids_never_move_external_data"
+    , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_verify_fingerprints_full_profile_and_keeps_mismatch_count"
   ]
   , "test_adapter_provenance": [
     "tests.test_adapter_provenance.BackfillTest.test_a_correct_digest_is_left_alone"
@@ -266,6 +268,7 @@
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_editor_returns_flat_aliases_while_busy_or_awaiting_recovery"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_foreign_task_claim_refuses_before_book_lock"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_interrupted_alias_edit_prunes_before_the_registry_changes"
+    , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_nickname_worker_saves_pairs_without_recovering_a_pending_journal"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_pending_recovery_refuses_alias_save_without_touching_artifacts"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_save_succeeds_after_normal_recovery"
   ]
@@ -853,6 +856,7 @@
     , "tests.test_attribution_source_tags.SourceTagTests.test_tag_with_more_name_words_than_the_prediction_is_not_joined"
     , "tests.test_attribution_source_tags.SourceTagTests.test_title_stripping_preserves_separate_accented_roster_identities"
     , "tests.test_attribution_source_tags.SourceTagTests.test_uncertain_sources_abstain"
+    , "tests.test_attribution_source_tags.SourceTagTests.test_undotted_names_need_a_whole_word_at_the_folded_offset"
     , "tests.test_attribution_source_tags.SourceTagTests.test_unestablished_title_surname_abstains_against_a_first_name"
     , "tests.test_attribution_source_tags.SourceTagTests.test_unnamed_sibling_join_discloses_silenced_wrong_sibling"
     , "tests.test_attribution_source_tags.SourceTagTests.test_unnamed_sibling_negative_case_contradicts"
@@ -2986,6 +2990,7 @@
   , "test_cancellable_audio_export": [
     "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_cancel_during_native_worker_reaps_child_and_preserves_previous_chapter"
     , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_encoder_failure_preserves_previous_output_and_cleans_staging"
+    , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_failed_forced_stop_preserves_export_cancellation_but_not_owner_failure"
     , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_fresh_wav_worker_needs_no_application_or_model_import"
     , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_full_and_incremental_chapter_encoder_cancel_preserves_outputs_and_manifest"
     , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_real_mp3_encoding_produces_decodable_audio"
@@ -7002,9 +7007,12 @@
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_declarations_that_already_match_or_are_not_encodings_are_unchanged"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_every_declaration_in_a_page_names_utf8"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_labels_that_are_utf8_or_not_declarations_stay_put"
+    , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_manifest_properties_use_xml_whitespace_for_overlay_and_cover"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_namespace_and_prefix_scoping_for_meta_elements"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_non_ascii_whitespace_around_utf8_label_is_rewritten"
+    , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_unicode_namespace_scopes_and_meta_only_rewrites"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_unterminated_markup_is_consumed_by_one_match"
+    , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_validator_refuses_stale_xhtml_charset_after_build"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_generated_navigation_report_includes_unlabelled_nested_points"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_legacy_auxiliary_pages_export_like_the_utf8_control"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_legacy_navigation_document_exports_in_the_same_copy_path"
@@ -9424,6 +9432,7 @@
     , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_the_analysis_itself_certifies_the_truthful_split"
     , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_truthful_row_passes_both_gate_paths"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_refusal_keeps_the_checkpoint_then_accepts_the_truthful_paste"
+    , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_unclosed_single_quote_refuses_both_pastes_without_advancing"
   ]
   , "test_issue_2568_nested_double_after_single": [
     "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_a_confirmed_sibling_is_not_adopted_beside_double_speech"
@@ -9433,6 +9442,7 @@
     , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_a_speech_broken_off_on_an_ascii_dash_is_adopted"
     , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_a_speech_that_starts_a_paragraph_is_adopted"
     , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_a_title_or_narration_quotation_in_a_double_quoted_book_stays_unadopted"
+    , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_nested_narration_exception_needs_both_quote_controls"
     , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_nested_narration_quotation_allows_either_whole_role"
     , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_nested_quotation_keeps_an_identical_speech_separate"
     , "tests.test_issue_2568_nested_double_after_single.NestedQuoteBesideDoubleSpeechTests.test_punctuation_against_the_opener_opens_speech"
@@ -9488,6 +9498,7 @@
     , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_the_exhibit_label_stays_in_the_narrator_row"
     , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_without_the_guard_the_repair_splits_the_label"
     , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_a_chunk_without_quotes_is_refused_too"
+    , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_legacy_chunk_one_cannot_inherit_auto_exemptions"
     , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_paste_refuses_truthful_and_wrong_rows_alike"
     , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_skip_refuses_every_continuation_shape"
     , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_the_first_chunk_has_a_known_depth"
@@ -9818,7 +9829,17 @@
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_the_no_lead_in_paste_and_skip_save_the_truthful_rows"
   ]
   , "test_issue_2984_nested_quote_pairing": [
-    "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_guillemet_title_settles_the_term_but_not_the_unclosed_speech"
+    "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_damaged_low_quote_cannot_turn_its_words_into_a_label"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_doubtful_closer_keeps_the_title_in_the_spoken_reply"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_measurement_cannot_supply_the_only_closer"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_straight_term_can_stay_in_the_spoken_row"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unclosed_guillemet_or_title_cannot_swallow_a_tag"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unpunctuated_tag_can_also_end_a_guillemet_speech"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unpunctuated_tag_ends_the_low_quote_continuation"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_auto_checks_other_roles_beside_a_nested_straight_term"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_narration_can_split_at_unspaced_punctuation_inside_one_region"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_skip_keeps_the_failed_checkpoint_for_ambiguous_marks"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_guillemet_title_settles_the_term_but_not_the_unclosed_speech"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_lost_closer_cannot_turn_a_tag_into_speech"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_an_unclosed_title_cannot_borrow_the_next_speech_closer"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_auto_checks_clear_straight_pairs_and_defers_on_ambiguous_marks"
@@ -10840,7 +10861,8 @@
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_worker_report_carries_skip_reasons_to_the_verdict"
   ]
   , "test_log_privacy_followups": [
-    "tests.test_log_privacy_followups.DiagnosticLogs.test_llama_server_context_stays_visible_without_the_url"
+    "tests.test_log_privacy_followups.DiagnosticLogs.test_connection_errors_hide_host_fields_and_ports_but_keep_file_names"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_llama_server_context_stays_visible_without_the_url"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_loader_handles_quotes_fractions_and_tabs"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_local_and_remote_failures_keep_only_safe_reasons"
     , "tests.test_log_privacy_followups.EditorLogs.test_drift_failure"
@@ -10997,11 +11019,13 @@
   , "test_lora_observed_serving": [
     "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_cli_failure_cleanup_tracks_report_publication"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_comparison_hashes_each_evaluation_once"
+    , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_evaluation_and_cleanup_failures_hide_checkpoint_paths"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_evaluator_refuses_mid_probe_serving_drift"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_explicit_expected_identity_enforces_matching_without_a_second_flag"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_failed_attempt_cleanup_does_not_leak_own_audio_with_malformed_report"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_http_promotion_survives_owned_claim_model_release"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_identity_validation_refuses_malformed_records_and_copies_valid_records"
+    , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_incomplete_candidate_keeps_failure_reason_without_folder"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_malformed_retained_records_refuse_without_changes"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_matching_observed_mode_permits_real_promotion_and_retains_backup"
     , "tests.test_lora_observed_serving.ObservedServingEvidenceTests.test_missing_evaluation_and_engine_are_historical_without_settings_diagnosis"
@@ -14491,7 +14515,9 @@
     , "tests.test_readalong_player_js.ReadalongPlayerJsTests.test_wrong_audio_generic_playback_but_sync_gated"
   ]
   , "test_readalong_qwen": [
-    "tests.test_readalong_qwen.QwenBuildTests.test_builder_accepts_canonical_capability_runtime_identity"
+    "tests.test_readalong_qwen.ExportOwnerTests.test_failed_encoder_close_retains_the_registered_export_until_job_exit"
+    , "tests.test_readalong_qwen.ExportOwnerTests.test_finished_media_probe_preserves_owner_failure_and_wraps_ordinary_io"
+    , "tests.test_readalong_qwen.QwenBuildTests.test_builder_accepts_canonical_capability_runtime_identity"
     , "tests.test_readalong_qwen.QwenBuildTests.test_chunk_build_unchanged"
     , "tests.test_readalong_qwen.QwenBuildTests.test_model_language_subset_refuses_before_assembly"
     , "tests.test_readalong_qwen.QwenBuildTests.test_qwen_build_sentence_pars_and_receipt"
@@ -16666,6 +16692,7 @@
     , "tests.test_run_info_logging.RefusalRecordTests.test_generation_main_raises_no_bare_message_exit"
     , "tests.test_run_info_logging.RefusalRecordTests.test_message_exits_resolve_to_the_status_the_process_returns"
     , "tests.test_run_info_logging.RefusalRecordTests.test_message_refusals_record_a_reason_code_and_exit_1"
+    , "tests.test_run_info_logging.RefusalRecordTests.test_pickled_refusal_keeps_the_reason_and_exit_message"
     , "tests.test_run_info_logging.RefusalRecordTests.test_refusal_before_the_checkpoint_decision_is_recorded"
     , "tests.test_run_info_logging.RefusalRecordTests.test_refusal_before_the_config_loads_names_no_provider"
     , "tests.test_run_info_logging.RefusalRecordTests.test_review_refusal_is_recorded_once"
@@ -16676,6 +16703,7 @@
     , "tests.test_run_info_logging.ReviewRunInfoTests.test_retry_after_failed_or_skipped_batches_is_recovered"
     , "tests.test_run_info_logging.RunEndTests.test_batch_refused_before_its_log_leaves_the_previous_log_alone"
     , "tests.test_run_info_logging.RunEndTests.test_batch_runs_end_with_their_status"
+    , "tests.test_run_info_logging.RunEndTests.test_failed_batch_log_write_keeps_run_end_out_of_the_previous_log"
     , "tests.test_run_info_logging.RunEndTests.test_other_tasks_write_no_run_end"
     , "tests.test_run_info_logging.RunEndTests.test_quiet_worker_flush_failure_warns_and_stops_writing"
     , "tests.test_run_info_logging.RunEndTests.test_quiet_worker_lines_reach_the_file"
@@ -20489,6 +20517,7 @@
     , "tests.test_three_pass_generate.Pass2Tests.test_provider_response_without_choices_is_bounded_error"
     , "tests.test_three_pass_generate.Pass3Tests.test_adds_instruct_and_freezes"
     , "tests.test_three_pass_generate.Pass3Tests.test_falls_back_to_default_instruct_on_exhaustion"
+    , "tests.test_three_pass_generate.PassHelperTests.test_a_lowercase_next_paragraph_keeps_the_speaker_label"
     , "tests.test_three_pass_generate.PassHelperTests.test_all_caps_heading_is_not_treated_as_source_speaker_label"
     , "tests.test_three_pass_generate.PassHelperTests.test_ambiguous_stray_closing_quote_drops_only_delimiter"
     , "tests.test_three_pass_generate.PassHelperTests.test_attribute_specific_prompt_does_not_override_other_passes"
@@ -20514,6 +20543,8 @@
     , "tests.test_three_pass_generate.PassHelperTests.test_nested_curly_quotes_keep_outer_dialogue_boundary"
     , "tests.test_three_pass_generate.PassHelperTests.test_nested_japanese_quotes_keep_outer_boundary"
     , "tests.test_three_pass_generate.PassHelperTests.test_nonverbal_spoken_entry_bypasses_attribution"
+    , "tests.test_three_pass_generate.PassHelperTests.test_only_a_label_at_the_cut_depends_on_the_previous_chunk"
+    , "tests.test_three_pass_generate.PassHelperTests.test_only_current_auto_records_a_label_hint_before_a_reversed_opener"
     , "tests.test_three_pass_generate.PassHelperTests.test_outer_quote_regions_and_preflight_selection"
     , "tests.test_three_pass_generate.PassHelperTests.test_outer_quote_regions_support_curly_quotes"
     , "tests.test_three_pass_generate.PassHelperTests.test_oversized_quoted_paragraph_carries_quote_state"
@@ -22070,6 +22101,7 @@
   ]
   , "test_voice_analysis_checkpoint_shards": [
     "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_actual_phases_write_linear_embedding_bytes_and_preserve_full_pickle"
+    , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_cache_read_error_keeps_disk_reason_without_exception_path"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_clock_rollback_cannot_reverse_checkpoint_updates"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_compaction_interruption_replays_latest_updates_without_mutating_inputs"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_compaction_keeps_a_malformed_shard_whose_quarantine_rename_fails"
@@ -22081,6 +22113,7 @@
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_interrupted_group_checkpoint_resumes_without_base_or_reextracting_prior_groups"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_malformed_shard_record_is_quarantined_and_valid_shards_still_merge"
     , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_quarantine_does_not_overwrite_an_existing_corrupt_copy"
+    , "tests.test_voice_analysis_checkpoint_shards.VoiceCheckpointShardTests.test_rebuild_and_quarantine_hide_cache_folders_and_invalid_keys"
   ]
   , "test_voice_analysis_identity": [
     "tests.test_voice_analysis_identity.CollectedModelArtifactTests.test_active_local_and_collected_paths_match_pretrainer_contract"
