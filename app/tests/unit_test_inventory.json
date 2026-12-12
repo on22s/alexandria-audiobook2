@@ -5323,6 +5323,8 @@
     , "tests.test_derived_file_hooks.GitAttributesTest.test_every_derived_file_is_marked_merge_ours"
     , "tests.test_derived_file_hooks.GitAttributesTest.test_gitattributes_is_actually_tracked"
     , "tests.test_derived_file_hooks.GitAttributesTest.test_gitattributes_is_not_swallowed_by_the_dotfile_ignore_rule"
+    , "tests.test_derived_file_hooks.HookExcludeAndLoudFailureTests.test_detached_merge_warns_without_rebuilding_or_committing"
+    , "tests.test_derived_file_hooks.HookExcludeAndLoudFailureTests.test_detached_rebase_warns_but_amend_stays_silent"
     , "tests.test_derived_file_hooks.HookExcludeAndLoudFailureTests.test_post_merge_commits_excluded_derived_path_after_real_merge"
     , "tests.test_derived_file_hooks.HookExcludeAndLoudFailureTests.test_post_merge_commits_newly_created_excluded_derived_path"
     , "tests.test_derived_file_hooks.HookExcludeAndLoudFailureTests.test_post_merge_hook_has_no_xtrace_and_no_redirect"
@@ -9659,6 +9661,10 @@
     , "tests.test_issue_2791_guessed_roles_are_hints.RecoveryPolicyTests.test_an_older_plan_keeps_binding_the_guess"
     , "tests.test_issue_2791_guessed_roles_are_hints.RecoveryPolicyTests.test_the_current_plan_accepts_a_narrated_hint"
   ]
+  , "test_issue_2794_noun_modifier": [
+    "tests.test_issue_2794_noun_modifier.NounModifierTests.test_auxiliary_root_and_first_word_after_the_noun"
+    , "tests.test_issue_2794_noun_modifier.NounModifierTests.test_lead_filter_admits_every_article_and_only_one_intervening_word"
+  ]
   , "test_issue_2797_setup_changed_panel": [
     "tests.test_issue_2797_setup_changed_panel.OtherRecoveryRefusalPanelTests.test_a_late_refusal_cannot_replace_an_active_run"
     , "tests.test_issue_2797_setup_changed_panel.OtherRecoveryRefusalPanelTests.test_other_recovery_409s_keep_the_unreadable_status_panel"
@@ -9786,6 +9792,24 @@
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_skip_is_refused_and_the_checkpoint_kept"
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_skip_keeps_the_checkpoint_for_rejected_displays_with_a_later_tag"
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_the_no_lead_in_paste_and_skip_save_the_truthful_rows"
+  ]
+  , "test_issue_2984_nested_quote_pairing": [
+    "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_guillemet_title_settles_the_term_but_not_the_unclosed_speech"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_lost_closer_cannot_turn_a_tag_into_speech"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_an_unclosed_title_cannot_borrow_the_next_speech_closer"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_auto_checks_clear_straight_pairs_and_defers_on_ambiguous_marks"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_auto_checks_only_the_plain_straight_speech_as_a_default"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_deferred_speech_keeps_the_mechanical_failure_checkpoint"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_deferred_speech_keeps_the_mechanical_prompt"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_deferred_speech_keeps_the_mechanical_repair_and_forecast"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_each_polish_speech_keeps_its_own_closer"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_empty_and_digit_ended_low_high_pairs_stay_unvouched"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_nested_titles_leave_the_tag_outside"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_paste_and_skip_store_separate_tags"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_scene_continuation_keeps_the_title_and_measurement_inside"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_evidence_walk_keeps_the_whole_quote"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_padded_closer_leaves_both_measurements_in_speech"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_source_map_counts_each_outer_speech_once"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
@@ -19537,7 +19561,16 @@
   ]
   , "test_subset_run_receipts": [
     "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_both_completion_receipts_preserve_full_zip_name_and_actual_size"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_duplicate_outputs_report_only_line_numbers_before_dispatch"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_each_run_clears_prior_status_and_preserves_prior_zip_artifacts"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_invalid_fields_explain_separator_and_stop_before_dispatch"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_invalid_list_never_starts_a_partial_run"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_literal_pairs_reach_worker_in_order"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_missing_list_explains_format_before_requiring_directories"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_only_the_local_list_is_ignored"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_refused_start_preserves_both_receipts"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_skip_blank_lines_and_comments_but_require_a_pair"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_strip_initial_bom_and_trim_both_fields"
   ]
   , "test_suggestion_audio_invalidation": [
     "tests.test_suggestion_audio_invalidation.SuggestionAudioInvalidationTests.test_damaged_cast_library_refuses_suggestions_before_any_audio_invalidation"
