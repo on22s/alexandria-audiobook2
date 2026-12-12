@@ -149,6 +149,26 @@ class NestedQuotePairingTests(unittest.TestCase):
                 self.assertEqual("BASE", tp.apply_segment_gate_controls("BASE", params, chunk=source))
                 self.assertIsNone(pq.get_auto_quote_reply_spans(source, analysis, True))
 
+    def test_deferred_speech_keeps_the_mechanical_repair_and_forecast(self):
+        from unittest.mock import patch
+        params = tp.LLMGenParams(segmentation="auto")
+        for source in ('"Run!"', "\u201cRun!\u201d"):
+            with self.subTest(source=source):
+                with patch.object(tp, "get_forecast_quote_entries",
+                                  wraps=tp.get_forecast_quote_entries) as forecast:
+                    plan = tp.get_three_pass_planning_entries(
+                        source, {"chunk_size": 3000, "segmentation": "auto"}, params)
+                self.assertEqual(0, forecast.call_count)
+                self.assertEqual([{"type": "SPOKEN", "text": source}], plan[1])
+
+                def reply(*args, **kwargs):
+                    return kwargs["transform_entries"]([{"text": source, "type": "SPOKEN"}])
+                with patch.object(tp, "call_llm_for_entries", side_effect=reply):
+                    result = tp._call_segment(None, "stub", source, "BASE", source, params, "SEGMENT", 0,
+                                              None, quote_analysis=pq.analyze_outer_quote_regions(source))
+                self.assertEqual([{"text": "Run!", "type": "SPOKEN"}], result["entries"])
+                self.assertEqual(["stripped_dialogue_delimiters"], [c["code"] for c in result["changes"]])
+
     def test_deferred_speech_keeps_the_mechanical_failure_checkpoint(self):
         for source in ('"Run!"', "“Run!”"):
             with self.subTest(source=source):
