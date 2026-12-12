@@ -9305,7 +9305,8 @@
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_unclosed_openers_keep_the_pair_cache_small"
   ]
   , "test_issue_2713_recovery_quote_depth": [
-    "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_the_speech_tail_as_narration_is_refused"
+    "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_a_cut_inside_speech_is_not_an_unpaired_stretch"
+    , "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_the_speech_tail_as_narration_is_refused"
     , "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_the_truthful_rows_pass"
     , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_the_exhibit_label_stays_in_the_narrator_row"
     , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_without_the_guard_the_repair_splits_the_label"
@@ -9465,6 +9466,22 @@
     , "tests.test_issue_2760_recovery_refusals.SettingNameTests.test_each_changed_setting_is_named_by_its_setup_label_saved_value_first"
     , "tests.test_issue_2760_recovery_refusals.UnchangedSelectionTests.test_only_the_recorded_path_bytes_book_and_generation_match"
   ]
+  , "test_issue_2768_auto_quote_reopen_edges": [
+    "tests.test_issue_2768_auto_quote_reopen_edges.InchOrCloserTests.test_auto_defers_when_the_mark_has_two_readings"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.InchOrCloserTests.test_one_reading_is_still_certified"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.InchOrCloserTests.test_the_next_paragraph_must_reopen_with_the_same_opener"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.LostCloserBeforeTagTests.test_a_continued_speech_without_a_tag_is_still_certified"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.LostCloserBeforeTagTests.test_a_long_tag_is_left_out_of_the_continued_speech"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.LostCloserBeforeTagTests.test_auto_no_longer_certifies_the_tag_as_speech"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.LostCloserBeforeTagTests.test_straight_marks_defer_and_keep_the_walker_reading"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.LostCloserBeforeTagTests.test_the_broken_speech_is_left_to_the_model_and_the_rest_is_checked"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.LostCloserBeforeTagTests.test_the_tag_must_be_the_last_clause_of_the_paragraph"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.NestedStraightTermTests.test_a_straight_closer_glued_to_the_speech_still_closes_it"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.NestedStraightTermTests.test_an_inch_mark_cannot_close_a_nested_term"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.NestedStraightTermTests.test_the_narrated_term_is_rejected"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.NestedStraightTermTests.test_the_predicate"
+    , "tests.test_issue_2768_auto_quote_reopen_edges.NestedStraightTermTests.test_the_term_stays_in_the_speech"
+  ]
   , "test_issue_2787_paragraph_tail_lookups": [
     "tests.test_issue_2787_paragraph_tail_lookups.ParagraphTailLookupTests.test_generated_text_gets_the_old_analysis"
     , "tests.test_issue_2787_paragraph_tail_lookups.ParagraphTailLookupTests.test_long_paragraphs_get_the_old_analysis"
@@ -9523,6 +9540,22 @@
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_the_position_rule_at_its_edges"
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_words_compare_no_looser_than_normalize_text"
   ]
+  , "test_issue_2815_unpaired_quote_stretch": [
+    "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_a_reply_that_narrates_the_mirrored_speech_is_rejected"
+    , "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_an_inch_mark_is_skipped_on_the_way_to_the_closer"
+    , "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_both_pairings_read_the_mark_as_an_opener"
+    , "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_only_that_shape_reads_as_an_opener"
+    , "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_the_issue_repro_pairs_and_certifies_the_truthful_reading"
+    , "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_the_repair_helper_takes_the_mirror_predicate"
+    , "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_the_repair_splits_a_narrator_row_at_the_mark"
+    , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_a_closer_after_a_number_cannot_exempt_the_speech_or_its_tag"
+    , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_a_number_closer_inside_a_nested_quote_keeps_the_outer_stretch"
+    , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_no_stretch_when_a_pairing_balances"
+    , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_rows_outside_the_stretch_keep_full_validation"
+    , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_the_stretch_is_left_to_the_model"
+    , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_the_stretch_needs_the_whole_chunk"
+    , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_the_walk_records_each_stretch_and_keeps_the_pairs_after_it"
+  ]
   , "test_issue_2839_light_novel_quote_shapes": [
     "tests.test_issue_2839_light_novel_quote_shapes.LightNovelQuoteShapeTests.test_a_nested_pair_in_a_speech_that_reopens_a_paragraph"
     , "tests.test_issue_2839_light_novel_quote_shapes.LightNovelQuoteShapeTests.test_a_quotation_and_a_contraction_inside_a_straight_speech"
@@ -9539,7 +9572,6 @@
     , "tests.test_issue_2852_inverted_paste_gate.ClippedDestinationTests.test_both_pastes_of_a_clipped_chunk_are_refused"
     , "tests.test_issue_2852_inverted_paste_gate.ClippedDestinationTests.test_the_clippable_destination_is_the_planner_cut_rule"
     , "tests.test_issue_2852_inverted_paste_gate.KnownLimitNestedSpeechTests.test_a_nested_speech_ending_on_a_plural_possessive_is_refused"
-    , "tests.test_issue_2852_inverted_paste_gate.KnownLimitTests.test_a_closer_before_punctuation_is_not_in_doubt"
     , "tests.test_issue_2852_inverted_paste_gate.LeadInSpeechTests.test_a_lead_in_speech_settles_nothing"
     , "tests.test_issue_2852_inverted_paste_gate.LeadInSpeechTests.test_both_readings_of_a_lead_in_speech_are_refused"
     , "tests.test_issue_2852_inverted_paste_gate.LeadInTagTests.test_a_lead_in_is_a_whole_sentence_of_speaker_and_verb"
@@ -9578,6 +9610,22 @@
     , "tests.test_issue_2852_inverted_paste_gate.UnsettledCloserTests.test_the_predicate_reads_the_closer_and_the_span_content"
     , "tests.test_issue_2852_inverted_paste_gate.UnsettledCloserTests.test_the_quote_controls_still_govern_the_refusal"
     , "tests.test_issue_2852_inverted_paste_gate.UnsettledCloserTests.test_where_the_closer_counts_as_unsettled"
+  ]
+  , "test_issue_2901_single_quote_doubts": [
+    "tests.test_issue_2901_single_quote_doubts.AnalysisTests.test_a_possessive_closer_may_stand_before_punctuation"
+    , "tests.test_issue_2901_single_quote_doubts.AnalysisTests.test_a_sentence_opens_at_the_start_a_paragraph_or_after_a_stop"
+    , "tests.test_issue_2901_single_quote_doubts.AnalysisTests.test_a_title_shaped_span_follows_a_word_and_ends_without_speech_punctuation"
+    , "tests.test_issue_2901_single_quote_doubts.AnalysisTests.test_every_reading_is_refused_by_both_gate_paths"
+    , "tests.test_issue_2901_single_quote_doubts.AnalysisTests.test_nested_single_marks_alone_do_not_make_the_closer_uncertain"
+    , "tests.test_issue_2901_single_quote_doubts.AnalysisTests.test_the_controls_stay_settled"
+    , "tests.test_issue_2901_single_quote_doubts.NoLeadInTests.test_a_later_tag_cannot_rescue_a_rejected_target_or_weak_subject"
+    , "tests.test_issue_2901_single_quote_doubts.NoLeadInTests.test_a_later_tagged_speech_settles_the_exhibit"
+    , "tests.test_issue_2901_single_quote_doubts.NoLeadInTests.test_the_exhibit_stays_unsettled_without_a_later_tagged_speech"
+    , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_every_paste_is_refused_and_the_checkpoint_kept"
+    , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_paste_checks_only_the_rows_outside_an_unpairable_stretch"
+    , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_skip_is_refused_and_the_checkpoint_kept"
+    , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_skip_keeps_the_checkpoint_for_rejected_displays_with_a_later_tag"
+    , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_the_no_lead_in_paste_and_skip_save_the_truthful_rows"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
