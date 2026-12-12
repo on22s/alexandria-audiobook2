@@ -61,7 +61,7 @@ const setup="\nwindow.calls=[];window.confirmed=true;window.confirmations=[];win
 let assertions=0;const passed=[],errors=[];
 const settle=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));};
 function fresh(extra=''){
- const w=makeWindow(panel);w.eval(fs.readFileSync(require('path').join(root,'app/static/js/app-i18n.js'),'utf8'));w.eval(book+setup+extra+script);w.applyCurrentBookFilename('book-a.json');
+ const w=makeWindow(panel);w.eval(fs.readFileSync(require('path').join(root,'app/static/js/app-i18n.js'),'utf8'));w.eval(book+setup+extra+script);w.applyCurrentBookFilename('book-a.json');w.clearedAliases=0;
  w.document.querySelector('summary').click();return w;
 }
 const $=(w,id)=>w.document.querySelector(id);

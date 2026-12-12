@@ -60,6 +60,50 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
         self.assertTrue(journal.exists())
         return journal
 
+    def test_editor_returns_flat_aliases_while_busy_or_awaiting_recovery(self):
+        with self.fixture() as (root, aliases, client):
+            editor = '/api/character_aliases?include_reasons=true'
+            expected = {'aliases': {'EXISTING': 'ROOT'}, 'discovered_aliases': []}
+            with books.ensure_book_state(root), patch.object(
+                    script, 'ensure_book_state', wraps=books.ensure_book_state) as admission:
+                response = client.get(editor)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(expected, response.json())
+                self.assertEqual(0, admission.call_args.kwargs['timeout'])
+            journal = self._leave_journal(root)
+            before = journal.read_bytes()
+            self.assertEqual(expected, client.get(editor).json())
+            self.assertEqual(before, journal.read_bytes())
+
+    def test_alias_edit_survives_a_failed_prune_without_reviving_old_evidence(self):
+        with self.fixture() as (root, aliases, client):
+            original = json.loads(aliases.read_text())
+            companion = aliases.with_suffix('.reasons.json')
+            atomic_json_write({'EXISTING': {'book': 'book', 'canonical': 'ROOT',
+                                            'evidence': 'Old clue'}}, companion)
+            with patch.object(script, 'save_alias_reasons', side_effect=OSError('read only')):
+                response = client.post('/api/character_aliases', json={'EXISTING': 'OTHER'})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual({'EXISTING': 'OTHER'}, json.loads(aliases.read_text()))
+            self.assertEqual(200, client.post('/api/character_aliases', json=original).status_code)
+            self.assertEqual({}, json.loads(companion.read_text()))
+
+    def test_interrupted_alias_edit_prunes_before_the_registry_changes(self):
+        with self.fixture() as (root, aliases, client):
+            companion = aliases.with_suffix('.reasons.json')
+            atomic_json_write({'EXISTING': {'book': 'book', 'canonical': 'ROOT',
+                                            'evidence': 'Old clue'}}, companion)
+
+            def interrupt_after_write(*args, **kwargs):
+                atomic_json_write(*args, **kwargs)
+                raise RuntimeError('interrupted')
+
+            with patch.object(script, 'atomic_json_write', side_effect=interrupt_after_write), \
+                 self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                client.post('/api/character_aliases', json={})
+            self.assertEqual({}, json.loads(aliases.read_text()))
+            self.assertEqual({}, json.loads(companion.read_text()))
+
     def test_pending_recovery_refuses_alias_save_without_touching_artifacts(self):
         with self.fixture() as (root, aliases, client):
             journal = self._leave_journal(root)

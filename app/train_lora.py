@@ -18,6 +18,10 @@ Usage:
         --epochs 50 --lr 1e-6 --lora_r 64 --lora_alpha 128
 """
 
+if __name__ == '__main__':
+    from review_startup import install_path_free_excepthook
+    install_path_free_excepthook()
+
 import argparse
 import gc
 import hashlib
@@ -30,7 +34,6 @@ import shutil
 import subprocess
 import sys
 import time
-import traceback
 
 from device_utils import (enable_rocm_optimizations, is_oom_failure,
                           normalize_device, resolve_device)
@@ -1080,6 +1083,7 @@ if __name__ == "__main__":
     try:
         train(args)
     except Exception as e:
-        print(f"[ERROR] {e}", flush=True)
-        traceback.print_exc()
+        from review_startup import get_path_free_text
+        print(f"[ERROR] {get_path_free_text(e)}", flush=True)
+        sys.excepthook(*sys.exc_info())
         sys.exit(1)
