@@ -1959,7 +1959,7 @@ class GoalAuditHookTests(unittest.TestCase):
         interpreter = root / "fixture-python"
         interpreter.write_text(
             '#!/bin/sh\ncase "$1" in\n'
-            '  -|*/goal_evidence_audit.py) exec %s -I -B "$@" ;;\n'
+            '  -|*/goal_evidence_audit.py|*/check_goal_audit_base.py) exec %s -I -B "$@" ;;\n'
             'esac\n' % bash_path(sys.executable), encoding="utf-8")
         interpreter.chmod(0o755)
         self.env = get_isolated_git_environment({"AA2_PYTHON": posix_path(interpreter)})
@@ -1970,6 +1970,7 @@ class GoalAuditHookTests(unittest.TestCase):
         self.git("config", "core.hooksPath", "no-hooks")
         self.git("config", "core.autocrlf", "false")
         for rel in (".githooks/pre-commit", ".githooks/post-merge", "gpu_job.sh",
+                    "tools/audit/check_goal_audit_base.py",
                     "tools/regen_derived.sh", "tools/regen_derived_commit.sh", STAGING_HELPER,
                     "app/experiments/__init__.py", "app/experiments/manifest.py",
                     "app/experiments/provenance.py", "app/experiments/goal_evidence_audit.py"):
@@ -2106,6 +2107,90 @@ class GoalAuditHookTests(unittest.TestCase):
         self.assertIs(False, current["dirty"])
         self.assertTrue(current["harness_commit_proof"])
         self.assertEqual(self.git("rev-parse", "HEAD"), current["commit"])
+
+    def check_base(self, expected, base="main"):
+        import sys
+
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "tools/audit/check_goal_audit_base.py", base],
+            cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
+        if expected:
+            self.assertIn("./ready.sh in a clean tree and commit", result.stderr)
+            self.assertIn("merge main", result.stderr)
+
+    def test_pr_guard_checks_the_target_after_two_audit_edits(self):
+        self.git("checkout", "-qb", "lane")
+        (self.repo / self.PROBE).write_text("VALUE = 2\n", encoding="utf-8")
+        self.git("commit", "-qam", "first edit")
+        self.check_base(0)
+        (self.repo / "GOALS.md").write_text("### 1.1 Second\n`fixture.json`\n", encoding="utf-8")
+        self.git("commit", "-qam", "second edit")
+        self.check_base(1)
+
+        # The fork contains the parent, but the PR targets a different branch.
+        self.git("update-ref", "refs/remotes/origin/release/v1", "main")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.regenerate()
+        self.assertEqual("", self.git("status", "--porcelain"))
+        self.check_base(0)
+        self.check_base(1, "release/v1")
+
+    def test_pr_guard_refuses_an_unreadable_record(self):
+        (self.repo / self.AUDIT).write_text("{}", encoding="utf-8")
+        self.check_base(1)
+
+    def test_pr_guard_rejects_dirty_merge_until_clean_regeneration(self):
+        import json
+
+        self.git("checkout", "-qb", "lane")
+        self.git("commit", "--allow-empty", "-qm", "private parent")
+        (self.repo / self.PROBE).write_text("VALUE = 2\n", encoding="utf-8")
+        self.git("commit", "-qam", "second edit")
+        self.check_base(1)
+        self.git("checkout", "-q", "main")
+        self.git("commit", "--allow-empty", "-qm", "main advanced")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "lane")
+        notes = self.repo / "scratch.txt"
+        notes.write_text("local\n", encoding="utf-8")
+        self.git("merge", "--no-ff", "--no-edit", "main")
+        notes.unlink()
+        recorded = json.loads(self.git("show", "HEAD:" + self.AUDIT))["provenance"]["git"]
+        self.assertIs(True, recorded["dirty"])
+        self.assertEqual(self.git("rev-parse", "HEAD^"), recorded["commit"])
+        self.check_base(1)
+        self.regenerate()
+        self.git("commit", "-qam", "clean proof")
+        self.check_base(0)
+
+    def test_unknown_dirty_state_rebuilds_even_when_private_parent_verifies(self):
+        import json
+        import sys
+
+        self.git("checkout", "-qb", "lane")
+        self.git("commit", "--allow-empty", "-qm", "private parent")
+        parent = self.git("rev-parse", "HEAD")
+        (self.repo / "GOALS.md").write_text("### 1.1 Second\n`fixture.json`\n", encoding="utf-8")
+        self.git("commit", "-qam", "change goal without changing the experiment")
+        path = self.repo / self.AUDIT
+        audit = json.loads(path.read_bytes())
+        recorded = audit["provenance"]["git"]
+        self.assertEqual(parent, recorded["commit"])
+        recorded["dirty"] = None
+        path.write_text(json.dumps(audit), encoding="utf-8")
+        self.git("commit", "--no-verify", "-qam", "unknown source state")
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "app/experiments/goal_evidence_audit.py", "--check"],
+            cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        with self.subTest(check="pull request"):
+            self.check_base(1)
+        self.regenerate()
+        rebuilt = json.loads(path.read_bytes())["provenance"]["git"]
+        self.assertIs(False, rebuilt["dirty"])
+        self.assertTrue(rebuilt["harness_commit_proof"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), rebuilt["commit"])
 
     def check_squashed_audit(self, path, edit):
         import json
