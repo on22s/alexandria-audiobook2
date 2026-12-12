@@ -261,8 +261,11 @@
     , "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_unrelated_rows_produce_no_ledger_entry"
   ]
   , "test_alias_registry_admission": [
-    "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_busy_book_file_lock_is_translated_without_writing"
+    "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_alias_edit_survives_a_failed_prune_without_reviving_old_evidence"
+    , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_busy_book_file_lock_is_translated_without_writing"
+    , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_editor_returns_flat_aliases_while_busy_or_awaiting_recovery"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_foreign_task_claim_refuses_before_book_lock"
+    , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_interrupted_alias_edit_prunes_before_the_registry_changes"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_pending_recovery_refuses_alias_save_without_touching_artifacts"
     , "tests.test_alias_registry_admission.AliasRegistryAdmissionTests.test_save_succeeds_after_normal_recovery"
   ]
@@ -19810,6 +19813,7 @@
     , "tests.test_task_log_redaction.NicknameLineTests.test_alias_evidence_stays_out_of_the_nickname_task_log"
     , "tests.test_task_log_redaction.NicknameLineTests.test_batch_reasons_survive_review_but_not_correction_or_deletion"
     , "tests.test_task_log_redaction.NicknameLineTests.test_batch_review_report_keeps_the_evidence_its_log_drops"
+    , "tests.test_task_log_redaction.NicknameLineTests.test_discovery_keeps_safe_pairs_when_book_admission_fails"
     , "tests.test_task_log_redaction.NicknameLineTests.test_nickname_claim_and_publication_refusal_clear_the_previous_result"
     , "tests.test_task_log_redaction.NicknameLineTests.test_nickname_lines_name_files_and_model_only"
     , "tests.test_task_log_redaction.NicknameLineTests.test_nickname_reasons_follow_the_saved_book_and_survive_a_restart"

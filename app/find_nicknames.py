@@ -24,6 +24,7 @@ import re
 import time
 import unicodedata
 import argparse
+from contextlib import ExitStack
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from config_settings import load_app_config, get_llm_retry_delay_settings
@@ -587,8 +588,14 @@ def main():
         print("\nNo new nicknames found.")
 
     roster = collect_context(entries, max_cooccur=0)[0]
-    with ensure_book_state(data_dir):
-        book_key = get_nickname_book_key(data_dir, script_path, entries)
+    with ExitStack() as locks:
+        try:
+            locks.enter_context(ensure_book_state(data_dir, recover=False))
+            book_key = get_nickname_book_key(data_dir, script_path, entries)
+        except (OSError, ValueError, RecursionError):
+            # The registry is shared. Only the evidence needs a verified book.
+            book_key = None
+            print("WARNING: Book unavailable. Saving aliases without nickname reasons.")
         merged = save_discovered_aliases(aliases_path, aliases, roster=roster,
                                          book_key=book_key, evidence=reasons)
     print(f"\nAlias file saved to: {get_safe_file_name(aliases_path)} ({len(merged)} total entries)")

@@ -491,8 +491,10 @@ def get_path_free_text(text, *, syntax_source=False):
     """Free text with every path in it cut to its file name (#2744)."""
     text = _QUOTED_PATH.sub(lambda match: match.group(1) + get_safe_file_name(match.group(2))
                             + match.group(1), str(text))
-    # Split at standalone division operators only after filtering quoted paths.
-    # An unterminated string can still expose a path, so filter each part too.
+    # An unterminated string can contain a spaced slash in a folder name.
+    # Keep the whole path together for the bare path filter in that case.
+    if syntax_source and (text.count('"') % 2 or text.count("'") % 2):
+        syntax_source = False
     parts = re.split(r'(?<=\s)/(?=\s)', text) if syntax_source else [text]
     return '/'.join(_BARE_PATH.sub(lambda match: get_safe_file_name(match.group(0)), part)
                     for part in parts)

@@ -6528,9 +6528,10 @@ async def get_character_aliases(include_reasons: bool = False):
     if include_reasons:
         try:
             return await asyncio.to_thread(_get_alias_editor)
-        except (OSError, ValueError, RecursionError) as error:
-            _raise_script_book_fault(error)
-            raise
+        except (OSError, ValueError, RecursionError):
+            # A busy or unrecovered book cannot supply evidence. The flat
+            # registry is independent and still safe to read as usual.
+            return {'aliases': _get_visible_aliases(), 'discovered_aliases': []}
     return _get_visible_aliases()
 
 
@@ -6545,7 +6546,7 @@ def _get_visible_aliases():
 
 
 def _get_alias_editor():
-    with ensure_book_state(DATA_DIR), file_lock(CHARACTER_ALIASES_PATH):
+    with ensure_book_state(DATA_DIR, timeout=0, recover=False), file_lock(CHARACTER_ALIASES_PATH, timeout=0):
         aliases = _get_visible_aliases()
         saved = get_alias_reasons(CHARACTER_ALIASES_PATH, aliases)
         discoveries = []
@@ -6569,8 +6570,15 @@ async def save_character_aliases(aliases: Dict[str, str]):
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         with file_lock(CHARACTER_ALIASES_PATH):
+            # Prune first so a crash cannot leave evidence for a removed pair.
+            # Check the old map too in case an earlier prune failed.
+            try:
+                previous = _get_visible_aliases()
+                unchanged = {k: v for k, v in cleaned.items() if previous.get(k) == v}
+                save_alias_reasons(CHARACTER_ALIASES_PATH, unchanged)
+            except (OSError, ValueError, RecursionError) as error:
+                logger.warning('Could not prune nickname reasons (%s)', type(error).__name__)
             atomic_json_write(cleaned, CHARACTER_ALIASES_PATH, allow_nonatomic_fallback=False)
-            save_alias_reasons(CHARACTER_ALIASES_PATH, cleaned)
     return {"status": "saved", "count": len(cleaned)}
 
 

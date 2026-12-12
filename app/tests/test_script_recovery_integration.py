@@ -114,6 +114,13 @@ context.confirmIfRemote = async () => true;
 context._showTaskRecoveryPanel = () => {};
 statuses = {nicknames: {running: true}};
 const get = context.API.get;
+const errors = [];
+context.showActionError = (...args) => errors.push(args);
+context.API.get = async () => { throw Error('offline'); };
+await context.loadCharacterAliases(false);
+assert.strictEqual(errors.length, 0);
+await context.loadCharacterAliases(true);
+assert.strictEqual(errors.length, 1);
 const aliases = {QV: 'QUILL', JT: 'JANE'};
 const saved = {aliases, discovered_aliases: [
     {variant: 'QV', canonical: 'QUILL', evidence: 'Called <Q> & V'},
@@ -135,11 +142,26 @@ for (const start of [context.findNicknames, context.reattachRunningPollers]) {
     Function(handler).call({querySelector: selector => selector === '.nick-reason'
         ? {remove() { removed = true; }} : null});
     assert(removed);
-    await done({running: false, status: 'failed', discovered_aliases: saved.discovered_aliases});
-    assert(panel.innerHTML.includes('QUILL'));
+    for (const status of ['failed', 'cancelled']) {
+        await done({running: false, status, discovered_aliases: saved.discovered_aliases});
+        assert(panel.innerHTML.includes('QUILL'));
+        assert(!panel.innerHTML.includes('Called'), status);
+    }
+    await done({running: false, status: 'done', discovered_aliases: {}});
     assert(!panel.innerHTML.includes('Called'));
     await context.loadCharacterAliases(true);
     assert(panel.innerHTML.includes('Reason: Called &lt;Q&gt; &amp; V'));
+    const rows = el('nick-alias-rows');
+    rows.querySelector = () => null;
+    let added = '';
+    rows.insertAdjacentHTML = (where, html) => { assert.strictEqual(where, 'beforeend'); added = html; };
+    context.document.createElement = () => ({});
+    rows.appendChild = div => { added = '<div class="' + div.className + '">' + div.innerHTML + '</div>'; };
+    context.addAliasRow();
+    const group = /<div class="mb-1 nick-alias-row"[^>]*>\s*<div class="input-group input-group-sm">/;
+    assert.match(panel.innerHTML, group);
+    assert.match(added, group);
+    assert(added.includes('Remove new alias'));
 }
 ''')
 

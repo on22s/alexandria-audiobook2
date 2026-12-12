@@ -498,6 +498,22 @@ class NicknameLineTests(unittest.TestCase):
             self.assertNotIn('discovered_aliases', status)
             self.assertNotIn(SENTENCE, str(status['logs']))
 
+    def test_discovery_keeps_safe_pairs_when_book_admission_fails(self):
+        import find_nicknames
+        from book_state_transaction import BookTransactionError
+        for error in (TimeoutError(), BookTransactionError('damaged journal')):
+            with self.subTest(error=type(error)), tempfile.TemporaryDirectory() as tmp:
+                root = make_root(tmp)
+                book = root / 'annotated_script.json'
+                book.write_text('[{"speaker":"QUILL","text":"Hello."}]')
+                aliases = root / 'character_aliases.json'
+                aliases.write_text('{"Doc":"OTHER"}')
+                found = ({'QV': 'QUILL', 'Doc': 'QUILL'}, {'QV': self.EVIDENCE, 'Doc': 'A title.'})
+                with patch.object(find_nicknames, 'ensure_book_state', side_effect=error):
+                    self.run_main(root, book, aliases, found=found)
+                self.assertEqual({'QV': 'QUILL', 'Doc': 'OTHER'}, json.loads(aliases.read_text()))
+                self.assertFalse(aliases.with_suffix('.reasons.json').exists())
+
     def test_nickname_reasons_follow_the_saved_book_and_survive_a_restart(self):
         from fastapi.testclient import TestClient
         from routers import script, scripts_library
@@ -505,6 +521,10 @@ class NicknameLineTests(unittest.TestCase):
         with publication.SavedBookPublicationTests().fixture() as (root, api), ExitStack() as stack:
             book = root / 'annotated_script.json'
             aliases = root / 'character_aliases.json'
+            companion = aliases.with_suffix('.reasons.json').name
+            ignored = subprocess.run(['git', 'check-ignore', '--no-index', companion, 'app/' + companion],
+                                     cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True)
+            self.assertEqual([companion, 'app/' + companion], ignored.stdout.splitlines(), ignored.stderr)
             for name in ('AUDIOBOOK_PATH', 'M4B_PATH', 'CHUNKS_PATH'):
                 stack.enter_context(patch.object(scripts_library, name, str(root / Path(getattr(scripts_library, name)).name)))
             stack.enter_context(patch.multiple(script, DATA_DIR=str(root), SCRIPT_PATH=str(book),
@@ -514,9 +534,30 @@ class NicknameLineTests(unittest.TestCase):
             editor = '/api/character_aliases?include_reasons=true'
             expected = [{'variant': 'QV', 'canonical': 'Alice', 'evidence': self.EVIDENCE}]
             self.assertEqual({'aliases': {}, 'discovered_aliases': []}, client.get(editor).json())
-            self.run_main(root, book, aliases, found=({'QV': 'Alice'}, {'QV': self.EVIDENCE}))
+            import find_nicknames
+            from book_state_transaction import is_book_state_admitted
+            from utils import file_lock
+
+            def locked_registry(path, **kwargs):
+                self.assertTrue(is_book_state_admitted(root))
+                return file_lock(path, **kwargs)
+
+            for module in (find_nicknames, script):
+                with patch.object(module, 'file_lock', side_effect=locked_registry) as lock:
+                    if module is find_nicknames:
+                        self.run_main(root, book, aliases, found=({'QV': 'Alice'}, {'QV': self.EVIDENCE}))
+                    else:
+                        self.assertEqual(expected, client.get(editor).json()['discovered_aliases'])
+                    self.assertEqual(aliases, Path(lock.call_args.args[0]))
             self.assertEqual({'QV': 'Alice'}, client.get('/api/character_aliases').json())
-            self.assertEqual(expected, client.get(editor).json()['discovered_aliases'])
+            state = root / 'state.json'
+            published = state.read_bytes()
+            state.write_text(json.dumps(dict(json.loads(published), script_selection_pending=True)))
+            self.assertEqual([], client.get(editor).json()['discovered_aliases'])
+            state.write_bytes(published)
+            aliases.write_text('{"QV":"OTHER"}')
+            self.assertEqual([], client.get(editor).json()['discovered_aliases'])
+            aliases.write_text('{"QV":"Alice"}')
             self.assertEqual(200, client.post('/api/scripts/save', json={'name': 'copy'}).status_code)
             # Same text and same alias pair, but a different book id and no saved reasons.
             (root / 'scripts' / 'other.json').write_bytes(book.read_bytes())
@@ -548,7 +589,11 @@ class NicknameLineTests(unittest.TestCase):
             editor = '/api/character_aliases?include_reasons=true'
             with patch.object(core, 'SCRIPTS_DIR', str(library)), patch.object(script, 'SCRIPT_PATH', str(active)):
                 found = ({'QV': 'QUILL', 'Doc': 'QUILL'}, {'QV': self.EVIDENCE, 'Doc': 'A title.'})
-                self.run_main(root, saved, aliases, found=found)
+                # Another writer already set EXISTING to ROOT. A refused proposal
+                # for QUILL must never become evidence for that human choice.
+                self.run_main(root, saved, aliases, found=(
+                    dict(found[0], EXISTING='QUILL'), dict(found[1], EXISTING='Rejected clue')))
+                self.assertNotIn('EXISTING', json.loads(aliases.with_suffix('.reasons.json').read_text()))
                 pairs = client.get('/api/character_aliases').json()
                 self.assertEqual(200, client.post('/api/character_aliases', json=pairs).status_code)
                 self.assertEqual([{'variant': v, 'canonical': 'QUILL', 'evidence': why}
@@ -670,6 +715,8 @@ runpy.run_path('train_lora.py', run_name='__main__')
     def test_syntax_error_source_hides_quoted_paths(self):
         for source, shown in (('open("/home/tester/My Books/book.txt" +', 'open("book.txt" +'),
                               (r'open(r"C:\tester\My Books\book.txt" +', 'open(r"book.txt" +'),
+                              ('x = /home/tester/book.txt +', 'x = book.txt +'),
+                              ('open("/home/tester/My Books / Old/book.txt', 'open("book.txt'),
                               ('open("/home/tester/book.txt', 'open("book.txt')):
             with self.subTest(source=source):
                 try:

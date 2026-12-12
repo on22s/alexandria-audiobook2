@@ -111,6 +111,19 @@ for (const text of ['could not be read', 'Check recovery status', 'does not mean
     assert(!toasts.some(toast => String(toast[0]).includes(text)), text);
 }
 assert(toasts.some(toast => String(toast[0]).includes('Step 1: text per request')));
+for (const [messageKey, title] of [
+    ['safety.generation.recovery_source_cut', 'Saved chunk boundary splits a phrase'],
+    ['script.recovery.cast-changed-detail', 'Approved cast changed'],
+]) {
+    reset();
+    getError = Object.assign(Error('Cannot resume'), {status: 409, messageKey});
+    await context.refreshScriptRecovery();
+    const refusal = element('script-recovery-panel');
+    assert.strictEqual(element('btn-retry-script').style.display, 'none');
+    assert(refusal.innerHTML.includes(title), refusal.innerHTML);
+    assert(refusal.innerHTML.includes('btn-gen-script-fresh'));
+    assert(!refusal.innerHTML.includes('Check recovery status'));
+}
 ''')
 
     def test_japanese_start_over_panel_and_refused_generate_use_the_route_advice(self):

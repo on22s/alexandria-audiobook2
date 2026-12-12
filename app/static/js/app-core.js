@@ -5657,7 +5657,9 @@
             } catch (e) {
                 if (request !== characterAliasesRequest) { return; }
                 console.error('Failed to load character aliases:', e);
-                showActionError(t('script.aliases.load-failed', 'Could not load character aliases'), e, t('script.aliases.load-recovery', 'Retry loading aliases before editing or saving them. The displayed list may be out of date.'));
+                if (show) {
+                    showActionError(t('script.aliases.load-failed', 'Could not load character aliases'), e, t('script.aliases.load-recovery', 'Retry loading aliases before editing or saving them. The displayed list may be out of date.'));
+                }
                 return;
             }
             if (request !== characterAliasesRequest) { return; }
@@ -5665,25 +5667,11 @@
             const entries = Object.entries(aliases || {});
             if (show || discoveries.length) { panel.style.display = 'block'; }
             const reasons = new Map(discoveries.map(item => [item.variant, item]));
-            const rowHtml = (a, c) => {
-                const found = reasons.get(a);
-                const reason = found?.canonical === c && found.evidence;
-                return `
-                <div class="mb-1 nick-alias-row" oninput="this.querySelector('.nick-reason')?.remove()">
-                    <div class="input-group input-group-sm">
-                        <input type="text" class="form-control nick-alias" aria-label="${escapeHtml(t('script.aliases.alias-aria', 'Alias or nickname'))}" placeholder="${escapeHtml(t('script.aliases.alias-placeholder', 'alias / nickname'))}" value="${escapeHtml(a)}">
-                        <span class="input-group-text">&rarr;</span>
-                        <input type="text" class="form-control nick-canonical" aria-label="${escapeHtml(t('script.aliases.canonical-aria', 'Canonical character name'))}" placeholder="${escapeHtml(t('script.aliases.canonical-placeholder', 'canonical name'))}" value="${escapeHtml(c)}">
-                        <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(t('script.aliases.remove-aria', 'Remove alias {alias}', {alias: a}))}" onclick="this.closest('.nick-alias-row').remove()"><i class="fas fa-times"></i></button>
-                    </div>
-                    ${reason ? `<small class="nick-reason d-block text-break">${escapeHtml(t('script.aliases.reason', 'Reason: {reason}', {reason}))}</small>` : ''}
-                </div>`;
-            };
             panel.innerHTML = `
                 <div class="border rounded p-2">
                     <div class="small fw-bold mb-1">${t('script.aliases.title', 'Character aliases')} <span class="text-muted">${t('script.aliases.help', '(applied automatically when you run Review)')}</span></div>
                     <div id="nick-alias-rows">
-                        ${entries.length ? entries.map(([a, c]) => rowHtml(a, c)).join('') : `<div class="text-muted small mb-1">${t('script.aliases.none', 'No aliases yet. Run "Find Nicknames" or add rows manually.')}</div>`}
+                        ${entries.length ? entries.map(([a, c]) => getAliasRowHtml(a, c, reasons.get(a))).join('') : `<div class="text-muted small mb-1">${t('script.aliases.none', 'No aliases yet. Run "Find Nicknames" or add rows manually.')}</div>`}
                     </div>
                     <div class="d-flex gap-2 mt-1">
                         <button class="btn btn-sm btn-outline-secondary" type="button" onclick="addAliasRow()"><i class="fas fa-plus me-1"></i>${t('script.aliases.add', 'Add')}</button>
@@ -5692,18 +5680,27 @@
                 </div>`;
         }
 
+        function getAliasRowHtml(a, c, found) {
+            const reason = found?.canonical === c && found.evidence;
+            const removeLabel = a ? t('script.aliases.remove-aria', 'Remove alias {alias}', {alias: a})
+                : t('script.aliases.remove-new-aria', 'Remove new alias');
+            return `
+                <div class="mb-1 nick-alias-row" oninput="this.querySelector('.nick-reason')?.remove()">
+                    <div class="input-group input-group-sm">
+                        <input type="text" class="form-control nick-alias" aria-label="${escapeHtml(t('script.aliases.alias-aria', 'Alias or nickname'))}" placeholder="${escapeHtml(t('script.aliases.alias-placeholder', 'alias / nickname'))}" value="${escapeHtml(a)}">
+                        <span class="input-group-text">&rarr;</span>
+                        <input type="text" class="form-control nick-canonical" aria-label="${escapeHtml(t('script.aliases.canonical-aria', 'Canonical character name'))}" placeholder="${escapeHtml(t('script.aliases.canonical-placeholder', 'canonical name'))}" value="${escapeHtml(c)}">
+                        <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(removeLabel)}" onclick="this.closest('.nick-alias-row').remove()"><i class="fas fa-times"></i></button>
+                    </div>
+                    ${reason ? `<small class="nick-reason d-block text-break">${escapeHtml(t('script.aliases.reason', 'Reason: {reason}', {reason}))}</small>` : ''}
+                </div>`;
+        }
+
         window.addAliasRow = () => {
             const rows = document.getElementById('nick-alias-rows');
             const placeholder = rows.querySelector('.text-muted');
             if (placeholder) { placeholder.remove(); }
-            const div = document.createElement('div');
-            div.className = 'input-group input-group-sm mb-1 nick-alias-row';
-            div.innerHTML = `
-                <input type="text" class="form-control nick-alias" aria-label="${escapeHtml(t('script.aliases.alias-aria', 'Alias or nickname'))}" placeholder="${escapeHtml(t('script.aliases.alias-placeholder', 'alias / nickname'))}">
-                <span class="input-group-text">&rarr;</span>
-                <input type="text" class="form-control nick-canonical" aria-label="${escapeHtml(t('script.aliases.canonical-aria', 'Canonical character name'))}" placeholder="${escapeHtml(t('script.aliases.canonical-placeholder', 'canonical name'))}">
-                <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(t('script.aliases.remove-new-aria', 'Remove new alias'))}" onclick="this.closest('.nick-alias-row').remove()"><i class="fas fa-times"></i></button>`;
-            rows.appendChild(div);
+            rows.insertAdjacentHTML('beforeend', getAliasRowHtml('', ''));
         };
 
         async function saveCharacterAliases() {
