@@ -1329,7 +1329,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
 
         # Checked before the larger inputs run: without the memo, one
         # 300-character call took 73 s (#2787).
-        self.assertLess(best(short), 0.5)
+        self.assertLess(best(short, 1), 0.5)
         mid_time = best(mid)
         long_time = best(long, 2)
         self.assertLess(long_time, mid_time * 15)
@@ -1346,6 +1346,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         speech_mid = best((speech * 2000)[:30000])
         speech_long = best((speech * 8000)[:150000], 2)
         self.assertLess(speech_long, speech_mid * 10)
+        # Each inner opener also looks ahead for two closers (#2788).
+        # End both samples on a whole sentence so neither scan bails out early.
+        nested = "“He said “run” and went” she said. "
+        nested_mid = best(nested * 800)
+        nested_long = best(nested * 4000, 2)
+        self.assertLess(nested_long, nested_mid * 10)
 
     def test_straight_elision_guard_without_an_outside_pair(self):
         # Rev2 finding 6: the earlier straight-elision cases all had a second
