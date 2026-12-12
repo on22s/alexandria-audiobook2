@@ -992,6 +992,22 @@
     , "tests.test_audio_judge_probe.RequestTests.test_request_sends_only_instruction_and_audio"
     , "tests.test_audio_judge_probe.TranscriptTests.test_json_transcript_and_raw_text"
   ]
+  , "test_audio_log_privacy": [
+    "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_backend_and_compiler_failures_omit_configuration_paths"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_batch_failures_return_the_original_diagnostic_without_printing_it"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_batch_publication_and_decode_keep_names_even_on_file_errors"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_cached_model_retry_and_lora_switch_keep_only_names"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_chapter_progress_omits_heading_and_encoder_logs_omit_stderr"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_chunk_and_parallel_results_keep_private_inputs_out_of_stdout"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_cleanup_logs_keep_filenames_and_error_types"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_design_and_mlx_errors_omit_description_and_worker_payload"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_external_connection_and_worker_failure_omit_url_and_traceback_text"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_external_missing_empty_and_failed_predictions"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_failed_builtin_adapter_in_single_and_batch"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_local_generation_and_empty_audio_preserve_provider_text"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_project_recovery_omits_backup_directory_and_staging_errors"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_retry_decision_failure_keeps_the_previous_audio_and_omits_error_text"
+  ]
   , "test_audio_m4b_pcm": [
     "tests.test_audio_m4b_pcm.M4BPCMTests.test_large_moov_cover_faststart_reopen_preserves_exact_cover"
     , "tests.test_audio_m4b_pcm.M4BPCMTests.test_native_and_mastered_full_output_and_quota_rejection"
@@ -10894,7 +10910,7 @@
     , "tests.test_luar_character_selector.LuarCharacterSelectorTests.test_profiles_use_only_explicit_baseline_predictions"
   ]
   , "test_m4b_cancellation": [
-    "tests.test_m4b_cancellation.M4bCancellationTests.test_cancel_after_encoder_exit_refuses_publication_and_failure_retains_stderr"
+    "tests.test_m4b_cancellation.M4bCancellationTests.test_cancel_after_encoder_exit_refuses_publication_and_failure_reports_stderr_size"
     , "tests.test_m4b_cancellation.M4bCancellationTests.test_default_deadline_scales_with_audio_duration"
     , "tests.test_m4b_cancellation.M4bCancellationTests.test_native_http_cancel_keeps_claim_until_worker_finishes"
     , "tests.test_m4b_cancellation.M4bCancellationTests.test_prelaunch_cancellation_preserves_prior_output_without_starting_encoder"

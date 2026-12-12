@@ -23,6 +23,7 @@ import numpy as np
 import soundfile as sf
 
 import device_utils
+from review_startup import get_exception_evidence, get_safe_file_name
 from tts_diagnostics import (capture_tts_operation, measure_tts_stage, record_tts_audio,
                              record_tts_cache, record_tts_failure, measure_tts_stage_time,
                              record_tts_reference_cache)
@@ -204,7 +205,8 @@ def _remove_staging_audio(staging_path):
         return None
     except OSError as error:
         diagnostic = f"Pending audio cleanup failed at {staging_path}: {error}"
-        logging.getLogger(__name__).warning(diagnostic)
+        logging.getLogger(__name__).warning(
+            "Pending audio cleanup failed at %s: %s", get_safe_file_name(staging_path), type(error).__name__)
         return diagnostic
     return None
 
@@ -1655,7 +1657,7 @@ class TTSEngine:
             print(f"Warmup done in {time.time()-t0:.1f}s")
             return True
         except Exception as e:
-            print(f"Warmup failed (non-fatal): {e}")
+            print(f"Warmup failed (non-fatal): {type(e).__name__}")
             return False
 
     @ensure_local_tts_serialized
@@ -1839,7 +1841,7 @@ class TTSEngine:
             delta = vram_after.get("allocated_gb", 0) - vram_before.get("allocated_gb", 0)
             print(f"Codec compiled OK in {compile_time:.1f}s (VRAM delta: {delta:+.2f} GB).")
         except Exception as e:
-            print(f"Codec compilation FAILED after {time.time()-t0:.1f}s: {type(e).__name__}: {e}")
+            print(f"Codec compilation FAILED after {time.time()-t0:.1f}s: {type(e).__name__}")
 
     @staticmethod
     def _resolve_local_model_path(model_id):
@@ -1885,7 +1887,7 @@ class TTSEngine:
         """
         local_path = TTSEngine._resolve_local_model_path(model_id)
         if local_path:
-            print(f"  Loading from local cache: {local_path}")
+            print(f"  Loading from local cache: {get_safe_file_name(local_path)}")
             from synthesis_recovery_native import (capture_native_recovery_load,
                 complete_native_recovery_load)
             from synthesis_recovery_identity import RecoveryIdentityUnavailable
@@ -1903,9 +1905,7 @@ class TTSEngine:
                 if device_utils.is_allocation_failure(e):
                     raise
                 proposal = None
-                import traceback
-                print(f"  Warning: Failed to load from local cache: {e}")
-                traceback.print_exc()
+                print(f"  Warning: Failed to load from local cache: {get_exception_evidence(e)}")
                 print(f"  Retrying with model ID (may download missing files)...")
                 model = model_cls.from_pretrained(model_id, **load_kwargs)
             if proposal is not None:
@@ -1914,7 +1914,7 @@ class TTSEngine:
                 except (RecoveryIdentityUnavailable, OSError, ValueError, RecursionError) as error:
                     print(f"  Recovery loaded model is unproven: {type(error).__name__}")
         else:
-            print(f"  Model not cached locally, downloading {model_id}...")
+            print(f"  Model not cached locally, downloading {get_safe_file_name(model_id)}...")
             model = model_cls.from_pretrained(model_id, **load_kwargs)
         codec = getattr(getattr(model, "model", None), "speech_tokenizer", None)
         codec_model = getattr(codec, "model", None)
@@ -2071,7 +2071,7 @@ class TTSEngine:
                 if free * 0.8 >= required:
                     return
             except Exception as exc:
-                print(f"Cannot size local model capacity: {exc}; releasing inactive families.")
+                print(f"Cannot size local model capacity: {type(exc).__name__}; releasing inactive families.")
         on_mps = any(self._local_model_devices.get(name) == "mps" for name in inactive)
         if on_mps:
             torch.mps.synchronize()
@@ -2216,7 +2216,7 @@ class TTSEngine:
 
             # Unload previous adapter if switching
             if self._local_lora_model is not None:
-                print(f"Unloading previous LoRA adapter ({self._lora_adapter_path})...")
+                print(f"Unloading previous LoRA adapter ({get_safe_file_name(self._lora_adapter_path)})...")
                 del self._local_lora_model
                 self._local_lora_model = None
                 self._lora_adapter_path = None
@@ -2290,7 +2290,7 @@ class TTSEngine:
             self._local_model_devices["lora"] = device
             self._lora_adapter_path = source_adapter_path
             self._lora_generation_sha256 = generation_sha256
-            print(f"LoRA adapter loaded from {source_adapter_path}")
+            print(f"LoRA adapter loaded from {get_safe_file_name(source_adapter_path)}")
             return model
 
     def external_endpoints(self):
@@ -2319,7 +2319,7 @@ class TTSEngine:
             with lock:
                 client = self._gradio_clients.get(key)
                 if client is None:
-                    print(f"Connecting to TTS server at {url}...")
+                    print("Connecting to TTS server...")
                     client = create_external_client(url, self._external_timeout)
                     with self._external_pool_lock:
                         closed = self._external_closed
@@ -2330,7 +2330,7 @@ class TTSEngine:
                         if close is not None:
                             close()
                         raise RuntimeError("External TTS engine is closed")
-                    print(f"External TTS client ready for {url}.")
+                    print("External TTS client ready.")
         return client, lock
 
     def _ensure_external_executor(self):
@@ -2608,7 +2608,7 @@ class TTSEngine:
                        model=self._mlx_settings["models"]["clone" if family == "lora" else family],
                        max_tokens=self._max_new_tokens, output=staging_path)
         try:
-            print(f"TTS [mlx {family}] generating for text='{text[:50]}...'")
+            print(f"TTS [mlx {family}] generating for text={len(text)} chars")
             started = time.time()
             with measure_tts_stage_time("inference_decode"):
                 reply = self._get_mlx_client().request(payload, cancel_check=is_audio_generation_cancelled)
@@ -2626,12 +2626,12 @@ class TTSEngine:
         except MLXGenerationCancelled:
             return None
         except MLXBackendUnavailable as error:
-            print(f"MLX TTS unavailable: {error}")
+            print(f"MLX TTS unavailable: {type(error).__name__}")
             apply_tts_failure(error, "missing_asset",
                               "Re-run Install on this Apple Silicon Mac to create mlx_env, or switch TTS mode to Local.")
             return None
         except Exception as error:
-            print(f"Error generating MLX {family} voice: {error}")
+            print(f"Error generating MLX {family} voice: {type(error).__name__}")
             apply_tts_failure(error)
             return None
         finally:
@@ -2734,8 +2734,7 @@ class TTSEngine:
                     proof = get_captured_speech_input(staging_path) if success else None
                     return success, time.monotonic(), proof
             except Exception as error:
-                import traceback
-                traceback.print_exc()
+                print(f"External TTS request failed: {get_exception_evidence(error)}")
                 apply_tts_failure(error)
                 return False, time.monotonic(), None
             finally:
@@ -2890,7 +2889,7 @@ class TTSEngine:
         try:
             self.get_voice_backend(category)
         except UnsupportedVoiceBackendError as error:
-            print(f"Error: {error}")
+            print(f"Error: unsupported TTS backend for {category} voice")
             apply_tts_failure(error)
             return False
 
@@ -3007,7 +3006,7 @@ class TTSEngine:
         import time
 
         lang = language or self._language
-        print(f"VoiceDesign: generating preview for description='{description[:80]}...'"
+        print(f"VoiceDesign: generating preview for description={len(description)} chars"
               f"{f', seed={seed}' if seed >= 0 else ''}")
 
         # Save to the requested registered path, or to the Designer previews
@@ -3111,7 +3110,8 @@ class TTSEngine:
                 except FileNotFoundError:
                     pass
                 except OSError as error:
-                    logging.getLogger(__name__).warning("Design staging cleanup failed at %s: %s", staging_path, error)
+                    logging.getLogger(__name__).warning("Design staging cleanup failed at %s: %s",
+                        get_safe_file_name(staging_path), type(error).__name__)
                 # A generated preview is throwaway even when output copying fails.
                 if os.path.abspath(wav_path) != os.path.abspath(output_path):
                     try:
@@ -3119,7 +3119,8 @@ class TTSEngine:
                     except FileNotFoundError:
                         pass
                     except OSError as error:
-                        logging.getLogger(__name__).warning("Design preview cleanup failed at %s: %s", wav_path, error)
+                        logging.getLogger(__name__).warning("Design preview cleanup failed at %s: %s",
+                            get_safe_file_name(wav_path), type(error).__name__)
 
         from synthesis_workspace import ensure_synthesis_workspace, get_synthesis_workspace_parent
         from synthesis_recovery_context import get_synthesis_recovery_parent
@@ -3182,7 +3183,7 @@ class TTSEngine:
                 # Auto-download built-in adapters from HF
                 adapter_id = os.path.basename(adapter_path)
                 if adapter_id.startswith("builtin_"):
-                    print(f"Adapter {adapter_id} not downloaded, attempting auto-download...")
+                    print(f"Adapter {get_safe_file_name(adapter_id)} not downloaded, attempting auto-download...")
                     try:
                         try:
                             from .hf_utils import download_builtin_adapter
@@ -3191,7 +3192,7 @@ class TTSEngine:
                         builtin_dir = os.path.dirname(adapter_path)
                         download_builtin_adapter(adapter_id, builtin_dir)
                     except Exception as e:
-                        print(f"Error: Auto-download failed for {adapter_id}: {e}")
+                        print(f"Error: Auto-download failed for {get_safe_file_name(adapter_id)}: {type(e).__name__}")
                         apply_tts_failure(e)
                         return False
 
@@ -3201,8 +3202,8 @@ class TTSEngine:
             # User adapters are checked inside snapshot admission, where an ID
             # renamed after the lookup above can still resolve to its bundle.
             model, prompt = self._ensure_local_lora_generation(adapter_path, voice_data.get("adapter_generation_sha256"))
-            print(f"TTS [local lora] generating for adapter={os.path.basename(adapter_path)}, "
-                  f"text='{text[:50]}...'")
+            print(f"TTS [local lora] generating for adapter={get_safe_file_name(adapter_path)}, "
+                  f"text={len(text)} chars")
 
             # Build instruct_ids so the Base model can follow style prompts
             gen_extra = {}
@@ -3243,7 +3244,7 @@ class TTSEngine:
             gen_time = time.time() - t_start
 
             if wavs is None or len(wavs) == 0:
-                print(f"Error: No audio generated for: '{text[:50]}...'")
+                print(f"Error: No audio generated for {len(text)} chars")
                 apply_tts_failure("TTS returned no audio.", "invalid_audio")
                 return False
 
@@ -3256,9 +3257,7 @@ class TTSEngine:
             return True
 
         except Exception as e:
-            import traceback
-            print(f"Error generating LoRA voice: {e}")
-            traceback.print_exc()
+            print(f"Error generating LoRA voice: {get_exception_evidence(e)}")
             apply_tts_failure(e)
             return False
 
@@ -3586,7 +3585,7 @@ class TTSEngine:
 
             import time
 
-            print(f"TTS [local] generating with instruct='{instruct}' for text='{text[:50]}...'")
+            print(f"TTS [local] generating for speaker='{speaker}', instruct={len(instruct)} chars, text={len(text)} chars")
 
             model = self._init_local_custom()
 
@@ -3607,7 +3606,7 @@ class TTSEngine:
             gen_time = time.time() - t_start
 
             if wavs is None or len(wavs) == 0:
-                print(f"Error: No audio generated for: '{text[:50]}...'")
+                print(f"Error: No audio generated for {len(text)} chars")
                 apply_tts_failure("TTS returned no audio.", "invalid_audio")
                 return False
 
@@ -3623,9 +3622,7 @@ class TTSEngine:
         except SynthesisRecoveryDependencyChanged:
             raise
         except Exception as e:
-            import traceback
-            print(f"Error generating custom voice for '{speaker}': {e}")
-            traceback.print_exc()
+            print(f"Error generating custom voice for '{speaker}': {get_exception_evidence(e)}")
             apply_tts_failure(e)
             return False
 
@@ -3646,7 +3643,7 @@ class TTSEngine:
 
             import time
 
-            print(f"TTS [local clone] generating for speaker='{speaker}', text='{text[:50]}...'")
+            print(f"TTS [local clone] generating for speaker='{speaker}', text={len(text)} chars")
 
             prompt = self._get_clone_prompt(speaker, voice_config)
             model = self._init_local_clone()
@@ -3666,7 +3663,7 @@ class TTSEngine:
             gen_time = time.time() - t_start
 
             if wavs is None or len(wavs) == 0:
-                print(f"Error: No audio generated for: '{text[:50]}...'")
+                print(f"Error: No audio generated for {len(text)} chars")
                 apply_tts_failure("TTS returned no audio.", "invalid_audio")
                 return False
 
@@ -3679,9 +3676,7 @@ class TTSEngine:
             return True
 
         except Exception as e:
-            import traceback
-            print(f"Error generating clone voice for '{speaker}': {e}")
-            traceback.print_exc()
+            print(f"Error generating clone voice for '{speaker}': {get_exception_evidence(e)}")
             apply_tts_failure(e)
             return False
 
@@ -3705,7 +3700,7 @@ class TTSEngine:
                 if log_saved:
                     print(f"    Chunk {index} saved: {os.path.getsize(path)} bytes ({clip_duration:.1f}s audio)")
             except Exception as error:
-                print(f"    Error saving chunk {index}: {error}")
+                print(f"    Error saving chunk {index}: {type(error).__name__}")
                 result["failed"].append((index, str(error)))
         return result, duration
 
@@ -3842,7 +3837,7 @@ class TTSEngine:
                 print(f"  Sub-batch {sb_idx+1} done: {gen_time:.1f}s -> {sb_audio_duration:.1f}s audio ({sb_rtf:.2f}x RT)")
 
             except Exception as e:
-                print(f"  Sub-batch {sb_idx+1} failed: {e}")
+                print(f"  Sub-batch {sb_idx+1} failed: {type(e).__name__}")
                 for idx in sb_indices:
                     results["failed"].append((idx, f"Batch error: {e}"))
 
@@ -3898,7 +3893,7 @@ class TTSEngine:
             try:
                 prompt = self._get_clone_prompt(speaker, selected)
             except Exception as e:
-                print(f"  Error building clone prompt for '{speaker}': {e}")
+                print(f"  Error building clone prompt for '{speaker}': {type(e).__name__}")
                 for chunk in group:
                     results["failed"].append((chunk["index"], str(e)))
                 continue
@@ -3966,7 +3961,7 @@ class TTSEngine:
                     print(f"  Sub-batch {sb_idx+1} done: {gen_time:.1f}s -> {sb_audio_duration:.1f}s audio ({sb_rtf:.2f}x RT)")
 
                 except Exception as e:
-                    print(f"  Sub-batch {sb_idx+1} failed: {e}")
+                    print(f"  Sub-batch {sb_idx+1} failed: {type(e).__name__}")
                     for idx in sb_indices:
                         results["failed"].append((idx, f"Batch error: {e}"))
 
@@ -4032,7 +4027,7 @@ class TTSEngine:
                 adapter_id = os.path.basename(adapter_path)
                 downloaded = False
                 if adapter_id.startswith("builtin_"):
-                    print(f"  Adapter {adapter_id} not downloaded, attempting auto-download...")
+                    print(f"  Adapter {get_safe_file_name(adapter_id)} not downloaded, attempting auto-download...")
                     try:
                         try:
                             from .hf_utils import download_builtin_adapter
@@ -4041,9 +4036,9 @@ class TTSEngine:
                         download_builtin_adapter(adapter_id, os.path.dirname(adapter_path))
                         downloaded = os.path.isdir(adapter_path)
                     except Exception as e:
-                        print(f"  Error: Auto-download failed for {adapter_id}: {e}")
+                        print(f"  Error: Auto-download failed for {get_safe_file_name(adapter_id)}: {type(e).__name__}")
                 if not downloaded:
-                    print(f"  Error: adapter path not found: {adapter_path}")
+                    print(f"  Error: adapter path not found: {get_safe_file_name(adapter_path)}")
                     for chunk in group:
                         results["failed"].append((chunk["index"], f"Adapter not found: {adapter_path}"))
                     continue
@@ -4055,7 +4050,7 @@ class TTSEngine:
                 model, prompt = self._ensure_local_lora_generation(adapter_path, expected_generation)
                 measure_gpu_peak = torch.cuda.is_available() and self.get_memory_device(model) is not None
             except Exception as e:
-                print(f"  Error loading LoRA adapter {os.path.basename(adapter_path)}: {e}")
+                print(f"  Error loading LoRA adapter {get_safe_file_name(adapter_path)}: {type(e).__name__}")
                 for chunk in group:
                     results["failed"].append((chunk["index"], str(e)))
                 continue
@@ -4083,7 +4078,7 @@ class TTSEngine:
             sub_batches = self._build_seeded_sub_batches(
                 texts, sorted_chunks, voice_config, batch_seed, max_items)
 
-            print(f"Batch [lora] adapter='{os.path.basename(adapter_path)}': {len(texts)} chunks "
+            print(f"Batch [lora] adapter='{get_safe_file_name(adapter_path)}': {len(texts)} chunks "
                   f"in {len(sub_batches)} sub-batch(es)")
 
             for sb_idx, (start, end, seed) in enumerate(sub_batches):
@@ -4147,7 +4142,7 @@ class TTSEngine:
                     print(f"  Sub-batch {sb_idx+1} done: {gen_time:.1f}s -> {sb_audio_duration:.1f}s audio ({sb_rtf:.2f}x RT)")
 
                 except Exception as e:
-                    print(f"  Sub-batch {sb_idx+1} failed: {e}")
+                    print(f"  Sub-batch {sb_idx+1} failed: {type(e).__name__}")
                     for idx in sb_indices:
                         results["failed"].append((idx, f"Batch error: {e}"))
 
@@ -4189,13 +4184,13 @@ class TTSEngine:
         try:
             generated_audio_filepath = result[0]
             if not generated_audio_filepath or not os.path.exists(generated_audio_filepath):
-                print(f"Error: No audio file generated for: '{text[:50]}...'")
+                print(f"Error: No audio file generated for {len(text)} chars")
                 apply_tts_failure("External TTS returned no audio file.", "invalid_audio",
                                   "Check the TTS server logs before retrying.")
                 return False
 
             if os.path.getsize(generated_audio_filepath) == 0:
-                print(f"Error: Generated audio file is empty for: '{text[:50]}...'")
+                print(f"Error: Generated audio file is empty for {len(text)} chars")
                 apply_tts_failure("External TTS returned an empty audio file.", "invalid_audio",
                                   "Check the TTS server logs before retrying.")
                 return False
@@ -4224,7 +4219,7 @@ class TTSEngine:
 
             instruct = anchored_instruct(voice_data, instruct_text)
 
-            print(f"TTS [external] generating with instruct='{instruct}' for text='{text[:50]}...'")
+            print(f"TTS [external] generating for speaker='{speaker}', instruct={len(instruct)} chars, text={len(text)} chars")
 
             client, lock = self._external_endpoint(endpoint)
 
@@ -4248,9 +4243,7 @@ class TTSEngine:
                 return success
 
         except Exception as e:
-            import traceback
-            print(f"Error generating custom voice for '{speaker}': {e}")
-            traceback.print_exc()
+            print(f"Error generating custom voice for '{speaker}': {get_exception_evidence(e)}")
             apply_tts_failure(e)
             return False
 
@@ -4285,7 +4278,7 @@ class TTSEngine:
             try:
                 ref_audio, reference_bytes = get_adapter_asset_snapshot(ref_audio)
             except FileNotFoundError:
-                print(f"Warning: Reference audio not found for '{speaker}': {ref_audio}")
+                print(f"Warning: Reference audio not found for '{speaker}': {get_safe_file_name(ref_audio)}")
                 apply_tts_failure(f"Reference audio not found for '{speaker}': {ref_audio}", "missing_asset",
                                   "Restore the clone reference audio before retrying.")
                 return False
@@ -4323,9 +4316,7 @@ class TTSEngine:
                 return success
 
         except Exception as e:
-            import traceback
-            print(f"Error generating clone voice for '{speaker}': {e}")
-            traceback.print_exc()
+            print(f"Error generating clone voice for '{speaker}': {get_exception_evidence(e)}")
             apply_tts_failure(e)
             return False
 
