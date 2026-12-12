@@ -239,6 +239,7 @@ class CiEnvParityTests(unittest.TestCase):
         self.assertIn("${{ !inputs.linux_only && needs.windows-portability.result != 'success' }}", test_conditions)
         derived_runs = "\n".join(step.get("run", "") for step in jobs["derived-files"]["steps"])
         steps = jobs["derived-files"]["steps"]
+        self.assertEqual(0, steps[0]["with"]["fetch-depth"])
         guards = [step for step in steps if "check_goal_audit_base.py" in step.get("run", "")]
         self.assertEqual(1, len(guards))
         self.assertEqual("${{ !cancelled() && github.event_name == 'pull_request' }}", guards[0]["if"])

@@ -2117,7 +2117,7 @@ class GoalAuditHookTests(unittest.TestCase):
         self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
         if expected:
             self.assertIn("./ready.sh in a clean tree and commit", result.stderr)
-            self.assertIn("merge main", result.stderr)
+            self.assertIn(f"merge origin/{base} locally", result.stderr)
 
     def test_pr_guard_checks_the_target_after_two_audit_edits(self):
         self.git("checkout", "-qb", "lane")
@@ -2139,6 +2139,41 @@ class GoalAuditHookTests(unittest.TestCase):
     def test_pr_guard_refuses_an_unreadable_record(self):
         (self.repo / self.AUDIT).write_text("{}", encoding="utf-8")
         self.check_base(1)
+
+    def test_pr_guard_treats_an_option_shaped_commit_as_a_commit(self):
+        import json
+
+        path = self.repo / self.AUDIT
+        audit = json.loads(path.read_bytes())
+        audit["provenance"]["git"].update(dirty=True, commit="--help")
+        path.write_text(json.dumps(audit), encoding="utf-8")
+        self.check_base(1)
+
+    def test_clean_record_without_commit_proof_needs_an_ancestor_commit(self):
+        import json
+
+        self.git("checkout", "-qb", "lane")
+        self.git("commit", "--allow-empty", "-qm", "private parent")
+        (self.repo / self.PROBE).write_text("VALUE = 2\n", encoding="utf-8")
+        self.git("commit", "-qam", "edit on the lane")
+        self.regenerate()
+        self.git("commit", "-qam", "clean proof")
+        self.check_base(0)
+        path = self.repo / self.AUDIT
+        audit = json.loads(path.read_bytes())
+        recorded = audit["provenance"]["git"]
+        self.assertIs(False, recorded["dirty"])
+        self.assertNotEqual("", self.git("rev-list", "origin/main.." + recorded["commit"]))
+        del recorded["harness_commit_proof"]
+        path.write_text(json.dumps(audit), encoding="utf-8")
+        self.git("commit", "--no-verify", "-qam", "strip the proof")
+        self.check_base(1)
+        self.regenerate()
+        rebuilt = json.loads(path.read_bytes())["provenance"]["git"]
+        self.assertIs(False, rebuilt["dirty"])
+        self.assertTrue(rebuilt["harness_commit_proof"])
+        self.git("commit", "-qam", "rebuilt proof")
+        self.check_base(0)
 
     def test_pr_guard_rejects_dirty_merge_until_clean_regeneration(self):
         import json

@@ -12,9 +12,10 @@ def is_goal_audit_safe_to_squash(base):
         commit = git["commit"]
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    if git.get("dirty") is False:
+    # A clean record survives a squash only through its commit proof.
+    if git.get("dirty") is False and isinstance(git.get("harness_commit_proof"), dict):
         return True
-    if git.get("dirty") is not True or not isinstance(commit, str):
+    if git.get("dirty") not in (True, False) or not isinstance(commit, str):
         return False
     return subprocess.run(
         ["git", "merge-base", "--is-ancestor", "--", commit, f"refs/remotes/origin/{base}"]
@@ -24,4 +25,4 @@ def is_goal_audit_safe_to_squash(base):
 if __name__ == "__main__":
     if not is_goal_audit_safe_to_squash(sys.argv[1]):
         sys.exit(f"Cannot verify that the goal audit will survive a squash onto origin/{sys.argv[1]}. "
-                 "Run ./ready.sh in a clean tree and commit the rebuilt audit, or merge main locally.")
+                 f"Run ./ready.sh in a clean tree and commit the rebuilt audit, or merge origin/{sys.argv[1]} locally.")
