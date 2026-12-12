@@ -381,6 +381,142 @@ class PreviewAdmissionTests(unittest.TestCase):
             self.assertEqual("Chinese", book.rows()[0]["delivery_clips"]["whisper"]["language"])
 
 
+class VoiceStorageTests(unittest.TestCase):
+    def test_delete_preserves_the_design_when_manifest_publication_fails(self):
+        with design_book() as book:
+            wav = book.root / NEUTRAL
+            before = book.manifest.read_bytes(), wav.read_bytes()
+            for method, error, status, key in (
+                    ("file_lock", TimeoutError("private path"), 409, "error.voice.design.busy"),
+                    ("_save_manifest", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full")):
+                with self.subTest(method=method), patch.object(voice_design, method, side_effect=error):
+                    response = book.client.delete(f"/api/voice_design/{ROW_ID}")
+                    self.assertEqual(before, (book.manifest.read_bytes(), wav.read_bytes()))
+                    self.assertEqual(status, response.status_code, response.text)
+                    self.assertEqual(key, response.json()["message_key"])
+                    self.assertNotIn("private path", response.text)
+
+    def test_failed_receipt_removes_only_the_new_preview(self):
+        with design_book() as book:
+            kept = book.engine.directory / book.preview_file()
+            before = kept.read_bytes()
+            for action in (book.preview, lambda: book.client.post("/api/voice_design/preview", json={
+                    "description": DESCRIPTION, "sample_text": SAMPLE})):
+                for method, error, status, key in (
+                        ("file_lock", TimeoutError("private path"), 409, "error.voice.design.busy"),
+                        ("atomic_json_write", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full")):
+                    with self.subTest(action=action, method=method), patch.object(voice_design, method, side_effect=error):
+                        response = action()
+                        self.assertEqual(status, response.status_code, response.text)
+                        self.assertEqual(key, response.json()["message_key"])
+                        self.assertNotIn("private path", response.text)
+                        self.assertEqual([kept], list(book.engine.directory.iterdir()))
+                        self.assertEqual(before, kept.read_bytes())
+                        self.assertNotIn("voice_design", core._task_claims)
+
+    def test_book_busy_uses_the_fault_detail_and_key(self):
+        import book_state_transaction as books
+        fault = SimpleNamespace(status_code=409, detail="Synthetic retry.", key="error.synthetic.retry")
+        with design_book() as book, patch.object(books, "get_book_fault_response", return_value=fault), \
+                patch.object(voice_routes, "ensure_book_state", side_effect=TimeoutError("private path")):
+            response = book.preview()
+            self.assertEqual(409, response.status_code)
+            self.assertEqual({"detail": fault.detail, "message_key": fault.key}, response.json())
+
+    def test_config_writes_report_busy_and_full_without_publishing(self):
+        import voice_config_store
+        from book_state_transaction import BOOK_STATE_BUSY_DETAIL
+        with design_book({"ALICE": {"type": "custom", "voice": "Ryan"}}) as book:
+            before = book.config.read_bytes()
+            guards = {"book_token": book.token, "revision": voice_routes._ensure_voice_snapshot()["revision"]}
+            voices = {"ALICE": {"type": "custom", "voice": "Serena"}}
+            suggestion = {"adapter_id": "synthetic", "book_id": "book"}
+            cases = (
+                ("/api/save_voice_config", voices, guards),
+                ("/api/voice_config/save", {"voices": voices, **guards}, {}),
+                ("/api/voice_config/seed_unseeded", guards, {}),
+                ("/api/suggest_voices/apply", {"character": "ALICE", "suggestion": suggestion}, {}),
+                ("/api/suggest_voices/apply_bulk", {"suggestions": {"ALICE": suggestion}}, {}),
+                ("/api/persona/recover", {"speaker": "ALICE", "persona_json": json.dumps({
+                    "description": DESCRIPTION, "ref_text": SAMPLE})}, {}),
+            )
+            for url, body, params in cases:
+                for module, method, error, status, key in (
+                        (voice_routes, "ensure_book_state", TimeoutError("private path"), 409, "error.book.busy"),
+                        (voice_config_store, "atomic_json_write", OSError(errno.ENOSPC, "private path"),
+                         507, "error.voice.disk_full")):
+                    with self.subTest(url=url, method=method), ExitStack() as stack:
+                        stack.enter_context(patch.object(voice_routes, "_build_lora_candidates",
+                                                         return_value=[{"adapter_id": "synthetic", "type": "lora"}]))
+                        stack.enter_context(patch.object(voice_routes, "_script_line_counts", return_value={"ALICE": 4}))
+                        failed = stack.enter_context(patch.object(module, method, side_effect=error))
+                        response = book.client.post(url, json=body, params=params)
+                        self.assertTrue(failed.called, response.text)
+                        self.assertEqual(status, response.status_code, response.text)
+                        self.assertEqual(key, response.json()["message_key"])
+                        if status == 409:
+                            self.assertEqual(BOOK_STATE_BUSY_DETAIL, response.json()["detail"])
+                        self.assertNotIn("private path", response.text)
+                        self.assertEqual(before, book.config.read_bytes())
+
+    def test_read_worker_timeouts_return_the_same_key_as_lock_entry(self):
+        from book_state_transaction import BOOK_STATE_BUSY_DETAIL
+        with design_book() as book:
+            guards = {"book_token": book.token, "revision": voice_routes._ensure_voice_snapshot()["revision"]}
+            for method, action in (
+                    ("_ensure_voice_snapshot", lambda: book.client.get("/api/voice_config/snapshot")),
+                    ("_ensure_single_voice_preview", lambda: book.client.post(
+                        "/api/voice_config/single-voice-preview", json={"source_speaker": "ALICE", **guards}))):
+                with self.subTest(method=method), patch.object(voice_routes, method, side_effect=TimeoutError("private")):
+                    response = action()
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertEqual({"detail": BOOK_STATE_BUSY_DETAIL, "message_key": "error.book.busy"},
+                                     response.json())
+
+    def test_state_design_and_suggestion_admission_report_busy(self):
+        with design_book() as book, patch.object(voice_routes, "ensure_book_state",
+                                                 side_effect=TimeoutError("private path")):
+            for response in (book.client.get("/api/voices/ALICE/design_lines",
+                                              params={"version_id": "state", "book_token": book.token}),
+                             book.client.post("/api/suggest_voices", json={})):
+                with self.subTest(url=response.url):
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertEqual("error.book.busy", response.json()["message_key"])
+
+
+    def test_book_timeout_is_retryable_before_preview_or_voice_mutation(self):
+        from book_state_transaction import BOOK_STATE_BUSY_DETAIL
+        with design_book() as book:
+            preview = book.preview_file()
+            original = book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)
+            with patch.object(voice_routes, "ensure_book_state", side_effect=TimeoutError("private path")):
+                for action in (book.preview, lambda: book.freeze(preview), book.delete,
+                               lambda: book.client.post("/api/voices/ALICE/delivery_clips/whisper", json={
+                                   "book_token": book.token, "ref_audio": NEUTRAL, "ref_text": SAMPLE})):
+                    with self.subTest(action=action):
+                        response = action()
+                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual({"detail": BOOK_STATE_BUSY_DETAIL, "message_key": "error.book.busy"},
+                                         response.json())
+            self.assertEqual(1, len(book.engine.calls))
+            self.assertEqual(original, (book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)))
+
+    def test_freeze_reports_manifest_timeout_and_full_disk_after_cleanup(self):
+        with design_book() as book:
+            preview = book.preview_file()
+            original = book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)
+            for target, method, error, status, key in (
+                    (voice_routes, "file_lock", TimeoutError(), 409, "error.voice.design.busy"),
+                    (voice_routes, "_save_manifest", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full"),
+                    (voice_routes.shutil, "copy2", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full")):
+                with self.subTest(method=method), patch.object(target, method, side_effect=error):
+                    response = book.freeze(preview)
+                    self.assertEqual(status, response.status_code, response.text)
+                    self.assertEqual(key, response.json()["message_key"])
+                    self.assertNotIn("private path", response.text)
+                    self.assertEqual(original, (book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)))
+
+
 class FreezeTests(unittest.TestCase):
     def test_freeze_publishes_catalogues_and_binds_the_preview(self):
         # Plan test 5.
@@ -1047,6 +1183,20 @@ class DesignerLifecycleTests(unittest.TestCase):
         return book.client.post("/api/voice_design/save", json={
             "name": name, "description": DESCRIPTION, "sample_text": SAMPLE, "voice_id": ROW_ID,
             "preview_file": response.json()["audio_url"].rsplit("/", 1)[-1]})
+
+    def test_designer_save_reports_a_busy_manifest(self):
+        with design_book() as book:
+            original = book.manifest.read_bytes()
+            lock = voice_design.file_lock
+            def busy(path):
+                if path == str(book.manifest):
+                    raise TimeoutError("private path")
+                return lock(path)
+            with patch.object(voice_design, "file_lock", busy):
+                response = self.designer_save(book, "Ada", SEED)
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual("error.voice.design.busy", response.json()["message_key"])
+            self.assertEqual(original, book.manifest.read_bytes())
 
     def test_an_edit_keeps_clips_only_while_the_design_is_unchanged(self):
         # Plan test 10, first two cases.
@@ -1737,7 +1887,8 @@ class CrashLeftoverBoundaryTests(unittest.TestCase):
                 raise OSError(errno.ENOSPC, "synthetic: disk full")
             with patch.object(voice_routes, "_save_manifest", side_effect=failing):
                 response = book.freeze(preview)
-            self.assertEqual(500, response.status_code)
+            self.assertEqual(507, response.status_code)
+            self.assertEqual("error.voice.disk_full", response.json()["message_key"])
             self.assertFalse((book.designed / name).exists())
 
 
