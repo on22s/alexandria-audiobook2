@@ -501,18 +501,6 @@ class UnsettledCloserTests(unittest.TestCase):
         self.assertFalse(pass_quality._is_possessive_shaped_mark("dogs’", 4))
 
 
-class KnownLimitTests(unittest.TestCase):
-    def test_a_closer_before_punctuation_is_not_in_doubt(self):
-        # The walker reads `jurors’,` as a closer, not a possessive, so only
-        # `Yes’` is in doubt and the scan keeps its nested reading. The marks'
-        # split is still certified here; filed as a leftover of #2852.
-        source = "‘Yes’ she said, holding «Q» up to the jurors’, and left. Mara yelled ‘Run!’ and left."
-        analysis = analyze_outer_quote_regions(source)
-        self.assertEqual([(0, 1, 44, 44)], analysis["adopted_single_quote_spans"])
-        self.assertNotIn("unresolved_single_boundary", analysis)
-        self.assertEqual("Yes’ she said, holding Q up to the jurors", analysis["regions"][0]["text"])
-
-
 class KnownLimitNestedSpeechTests(unittest.TestCase):
     def test_a_nested_speech_ending_on_a_plural_possessive_is_refused(self):
         # Known limit (#2852 review finding 2): `Smiths’` and `Joneses’` can

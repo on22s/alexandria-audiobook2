@@ -86,7 +86,10 @@ UNVOUCHED_SOURCES = {
 UNRESOLVED_SOURCES = frozenset({"2569 clipped", "2569 completed", "uncertain only", "2709 exhibit",
                                 "2571a clipped", "2571b clipped", "lead-in title", "lead-in title ending ?",
                                 "lead-in title ending ,", "lead-in title ending !", "2700", "2571a completed",
-                                "2571b completed", "nested speech ending s’"})
+                                "2571b completed", "nested speech ending s’",
+                                # #2903: the span the analysis did not adopt opens the
+                                # sentence and its closer is unsettled too.
+                                "2708"})
 
 # Correct Skips main saves; the rows are main's. Titles, nicknames, scare
 # quotes, elisions and dialect in double-quote dialogue, and nested speech
