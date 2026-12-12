@@ -66,6 +66,13 @@ class AudioLogPrivacyTests(unittest.TestCase):
         self.assertEqual([0], result["completed"])
         self.assertCountEqual([(1, "CUDA out of memory " + TEXT), (2, str(self.error))], result["failed"])
 
+        # A failure that is not out-of-memory keeps its reason for the caller only.
+        with patch.object(manager, "_generate_captured_chunk_audio",
+                          return_value=(False, "Voice file unreadable " + TEXT)), \
+                self.capture("Chunk 1 failed"):
+            result = manager.generate_chunks_parallel([1], max_workers=1)
+        self.assertEqual([(1, "Voice file unreadable " + TEXT)], result["failed"])
+
     def test_batch_publication_and_decode_keep_names_even_on_file_errors(self):
         manager = project.ProjectManager(str(self.root))
         with patch.object(manager, "get_existing_chunk_audio_path", side_effect=self.error), \
