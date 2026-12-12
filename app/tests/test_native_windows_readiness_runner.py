@@ -112,6 +112,15 @@ def _report_hub_offline(path, started):
     Path(path).write_text(json.dumps(huggingface_hub.constants.HF_HUB_OFFLINE), encoding='utf-8')
 
 
+def _report_hub_home(path):
+    from huggingface_hub.constants import HF_HOME
+    Path(path).write_text(HF_HOME, encoding='utf-8')
+
+
+def _report_parent(path):
+    Path(path).write_text(str(os.getppid()), encoding='ascii')
+
+
 class AdapterFixtureStartupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -124,11 +133,116 @@ class AdapterFixtureStartupTests(unittest.TestCase):
     def test_start_method_is_forkserver_on_linux_only(self):
         from tests import test_support
         for platform, expected in (('linux', 'forkserver'), ('darwin', 'spawn'), ('win32', 'spawn')):
-            with self.subTest(platform=platform), patch.object(test_support.sys, 'platform', platform), \
+            with self.subTest(platform=platform), patch.object(test_support, '_ADAPTER_PLATFORM', platform), \
                  patch('multiprocessing.get_all_start_methods', return_value=['fork', 'spawn', 'forkserver']), \
-                 patch('multiprocessing.get_context') as get_context:
-                test_support.ensure_adapter_fixture_context()
-            get_context.assert_called_once_with(expected)
+                 patch.object(test_support, '_get_adapter_forkserver_context', return_value='forkserver'), \
+                 patch('multiprocessing.get_context', side_effect=lambda method: method):
+                self.assertEqual(expected, test_support.ensure_adapter_fixture_context())
+
+    def test_ordinary_child_uses_private_forkserver_on_linux(self):
+        import multiprocessing
+        from tests.test_support import start_adapter_fixture_process
+        linux_server = sys.platform.startswith('linux') and 'forkserver' in multiprocessing.get_all_start_methods()
+        if linux_server:
+            from multiprocessing import forkserver
+            preload = list(forkserver._forkserver._preload_modules)
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / 'parent'
+            child = start_adapter_fixture_process(_report_parent, report)
+            child.join(60)
+            self.assertEqual(0, child.exitcode)
+            parent = int(report.read_text(encoding='ascii'))
+            if linux_server:
+                from tests import adapter_forkserver
+                self.assertEqual(adapter_forkserver._server._forkserver_pid, parent)
+                self.assertNotEqual(os.getpid(), parent)
+                self.assertEqual(['peft', 'safetensors'], adapter_forkserver._server._preload_modules)
+                self.assertEqual(preload, forkserver._forkserver._preload_modules)
+                other = multiprocessing.get_context('forkserver').Process(target=_report_parent, args=(report,))
+                other.start()
+                other.join(60)
+                self.assertEqual(0, other.exitcode)
+                self.assertNotEqual(parent, int(report.read_text(encoding='ascii')))
+            else:
+                self.assertEqual(os.getpid(), parent)
+
+    def test_import_settings_detect_changes_additions_and_removals(self):
+        from tests.test_support import get_stale_preload_variables
+        names = ('HOME', 'XDG_CACHE_HOME', 'DO_NOT_TRACK', 'DISABLE_TELEMETRY',
+                 'USE_TORCH', 'USE_TF', 'USE_FLAX', 'ACCELERATE_USE_CPU')
+        settings = dict.fromkeys(names, '1')
+        for before, after in (({}, settings), (settings, {}), (settings, dict.fromkeys(names, '0'))):
+            self.assertEqual(sorted(names), get_stale_preload_variables(before, after))
+        self.assertEqual([], get_stale_preload_variables(settings, dict(settings, HOMETOWN='here')))
+
+    def test_changed_home_recomputes_hub_cache_in_child(self):
+        from tests.test_support import get_stale_preload_variables, start_adapter_fixture_process
+        # The real child below proves the outcome only when the developer
+        # shell has no XDG_CACHE_HOME or HF_HOME, as in CI: clearing either
+        # alone forces the spawn fallback. Pin the HOME check directly too.
+        self.assertEqual(['HOME'], get_stale_preload_variables({'HOME': '/a'}, {'HOME': '/b'}))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
+            report = Path(tmp) / 'hub-home'
+            warm = start_adapter_fixture_process(_report_hub_home, report)
+            warm.join(60)
+            self.assertEqual(0, warm.exitcode)
+            # Start the server with the ordinary environment. Only the second
+            # caller needs HOME to take precedence over explicit cache paths.
+            os.environ.pop('HF_HOME', None)
+            os.environ.pop('XDG_CACHE_HOME', None)
+            home = Path(tmp) / 'home'
+            os.environ['HOME'] = os.environ['USERPROFILE'] = str(home)
+            child = start_adapter_fixture_process(_report_hub_home, report)
+            child.join(60)
+            self.assertEqual(0, child.exitcode)
+            self.assertEqual(home / '.cache/huggingface', Path(report.read_text(encoding='utf-8')))
+
+    def test_spawn_exit_75_before_ready_is_a_failure(self):
+        from tests.test_support import start_adapter_fixture_process
+        context = Mock()
+        context.get_start_method.return_value = 'spawn'
+        context.Event.return_value.wait.return_value = False
+        process = context.Process.return_value
+        process.is_alive.return_value = False
+        process.exitcode = 75
+        with patch('tests.test_support.ensure_adapter_fixture_context', return_value=context), \
+             patch('multiprocessing.get_context', return_value=context):
+            with self.assertRaisesRegex(AssertionError, 'spawn exited before initialization.*exitcode=75'):
+                start_adapter_fixture_process(_wait_to_be_killed)
+        process.start.assert_called_once_with()
+        process.join.assert_called_once_with(5)
+
+    def test_spawn_fallback_shares_forkserver_startup_deadline(self):
+        from tests import test_support
+        for elapsed in (59.95, 60):
+            server, spawn = Mock(), Mock()
+            server.get_start_method.return_value = 'forkserver'
+            spawn.get_start_method.return_value = 'spawn'
+            first = server.Process.return_value
+            first.is_alive.return_value = False
+            first.exitcode = 75
+            second = spawn.Process.return_value
+            second.is_alive.return_value = True
+            with self.subTest(elapsed=elapsed), patch.object(test_support, 'time') as clock, \
+                 patch.object(test_support, 'ensure_adapter_fixture_context', return_value=server), \
+                 patch('multiprocessing.get_context', return_value=spawn):
+                clock.monotonic.return_value = 0
+
+                def advance(seconds):
+                    clock.monotonic.return_value += seconds
+                    return False
+
+                server.Event.return_value.wait.side_effect = lambda timeout: advance(elapsed)
+                spawn.Event.return_value.wait.side_effect = advance
+                with self.assertRaisesRegex(AssertionError, 'forkserver.*spawn|spawn.*forkserver'):
+                    test_support.start_adapter_fixture_process(_wait_to_be_killed, startup_timeout=60)
+                first.join.assert_called_once_with(5)
+                if elapsed == 60:
+                    second.start.assert_not_called()
+                else:
+                    second.kill.assert_called_once_with()
+                    second.join.assert_called_once_with(5)
+                    self.assertAlmostEqual(60, clock.monotonic())
 
     def test_stale_preload_environment_falls_back_to_a_spawned_child(self):
         # The server's huggingface_hub read HF_HUB_OFFLINE when it started. A
@@ -238,7 +352,7 @@ class AdapterFixtureStartupTests(unittest.TestCase):
         context.Event.return_value.wait.return_value = False
         process = context.Process.return_value
         process.exitcode = -1
-        with patch('multiprocessing.get_context', return_value=context), \
+        with patch('tests.test_support.ensure_adapter_fixture_context', return_value=context), \
              patch('time.monotonic', side_effect=[0, 60, 60]):
             with self.assertRaisesRegex(AssertionError, 'timed out initializing'):
                 start_adapter_fixture_process(_wait_to_be_killed)
@@ -250,7 +364,7 @@ class AdapterFixtureStartupTests(unittest.TestCase):
         from tests.test_support import start_adapter_fixture_process
         context = Mock()
         context.Event.return_value.wait.return_value = True
-        with patch('multiprocessing.get_context', return_value=context):
+        with patch('tests.test_support.ensure_adapter_fixture_context', return_value=context):
             process = start_adapter_fixture_process(_wait_to_be_killed)
         self.assertIs(process, context.Process.return_value)
         process.join.assert_not_called()
@@ -282,7 +396,7 @@ class EvidenceWriteFailureTests(unittest.TestCase):
         process = context.Process.return_value
         process.is_alive.return_value = False
         process.exitcode = 1
-        with patch('multiprocessing.get_context', return_value=context):
+        with patch('tests.test_support.ensure_adapter_fixture_context', return_value=context):
             with self.assertRaisesRegex(AssertionError, 'exited before initialization.*exitcode=1'):
                 start_adapter_fixture_process(_wait_to_be_killed)
         process.kill.assert_not_called()
