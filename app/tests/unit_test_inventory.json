@@ -10809,6 +10809,30 @@
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_worker_receipt_records_each_skipped_test_id"
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_worker_report_carries_skip_reasons_to_the_verdict"
   ]
+  , "test_log_privacy_followups": [
+    "tests.test_log_privacy_followups.DiagnosticLogs.test_llama_server_context_stays_visible_without_the_url"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_loader_handles_quotes_fractions_and_tabs"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_local_and_remote_failures_keep_only_safe_reasons"
+    , "tests.test_log_privacy_followups.EditorLogs.test_drift_failure"
+    , "tests.test_log_privacy_followups.EditorLogs.test_drift_flag_keeps_score_and_reference_name"
+    , "tests.test_log_privacy_followups.EditorLogs.test_epub_progress_is_safe_in_live_and_saved_logs"
+    , "tests.test_log_privacy_followups.EditorLogs.test_every_fixed_tts_failure_in_tts_py_logs_a_category_or_its_text"
+    , "tests.test_log_privacy_followups.EditorLogs.test_export_workers_keep_progress_and_terminal_results"
+    , "tests.test_log_privacy_followups.EditorLogs.test_outlier_worker_does_not_log_private_paths"
+    , "tests.test_log_privacy_followups.EditorLogs.test_render_logs_distinguish_fixed_reasons_and_private_tts_failures"
+    , "tests.test_log_privacy_followups.EditorLogs.test_render_workers_keep_raw_error_only_in_status"
+    , "tests.test_log_privacy_followups.EditorLogs.test_report_failure"
+    , "tests.test_log_privacy_followups.EditorLogs.test_restore_refusal_has_frame_evidence_without_a_traceback"
+    , "tests.test_log_privacy_followups.EditorLogs.test_word_timing_and_speech_keep_the_http_detail"
+    , "tests.test_log_privacy_followups.WorkerLogs.test_alias_refusals_keep_the_reason_without_the_proposal"
+    , "tests.test_log_privacy_followups.WorkerLogs.test_history_failures_preserve_the_worker_result"
+    , "tests.test_log_privacy_followups.WorkerLogs.test_launch_command_and_missing_interpreter"
+    , "tests.test_log_privacy_followups.WorkerLogs.test_malformed_manifest_keeps_valid_entries"
+    , "tests.test_log_privacy_followups.WorkerLogs.test_storage_and_report_warnings_keep_the_failure_type"
+    , "tests.test_log_privacy_followups.WorkerLogs.test_storage_warnings_keep_parse_location_and_disk_reason"
+    , "tests.test_log_privacy_followups.WorkerLogs.test_stream_cleanup_failure_keeps_frames_and_raises_original_error"
+    , "tests.test_log_privacy_followups.WorkerLogs.test_unreadable_and_unbound_saved_metadata"
+  ]
   , "test_lora_adapter_dir_leak_2110": [
     "tests.test_lora_adapter_dir_leak_2110.LoraAdapterDirLeak2110Tests.test_claim_failure_400_removes_reserved_adapter_dir"
     , "tests.test_lora_adapter_dir_leak_2110.LoraAdapterDirLeak2110Tests.test_claim_failure_409_removes_reserved_adapter_dir"
@@ -13143,6 +13167,7 @@
   ]
   , "test_profiler_archive_budget": [
     "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_a_package_document_its_utf8_contradicts_still_yields_a_passage"
+    , "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_missing_reference_archive_logs_the_error_without_its_directory"
     , "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_oversize_epub_chapter_is_rejected_before_decompression"
     , "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_oversize_reference_is_rejected_before_decompression"
     , "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_small_reference_roundtrips_exact_bytes"
@@ -14910,9 +14935,11 @@
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_actual_preparer_training_readers_checkpoint_and_profiler_full_and_dry"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_explicit_separated_adapter_and_alias_use_served_pair_not_zip_pair"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_incomplete_or_hash_mismatched_trained_reference_refuses_zip_fallback"
+    , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_invalid_adapter_id_stays_out_of_reference_failure"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_legacy_optional_hashes_remain_supported"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_missing_explicit_adapter_path_refuses_even_when_valid_legacy_zip_exists"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_native_generation_change_during_capture_refuses_and_releases_admission"
+    , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_profile_writes_report_disk_reason_without_private_paths"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_serving_audio_and_utf8_text_caps_refuse_before_acoustic_or_zip_fallback"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_standard_manifest_resolves_historical_id_before_zip_fallback"
   ]
@@ -22039,6 +22066,7 @@
     , "tests.test_voice_analysis_phase_completion.VoiceAnalysisPhaseCompletionTests.test_old_plots_cannot_mask_changed_source_or_missing_replacement"
     , "tests.test_voice_analysis_phase_completion.VoiceAnalysisPhaseCompletionTests.test_partial_dedup_preserves_stale_outputs_and_retries_incomplete_cache"
     , "tests.test_voice_analysis_phase_completion.VoiceAnalysisPhaseCompletionTests.test_partial_extraction_retries_missing_coverage_before_completion"
+    , "tests.test_voice_analysis_phase_completion.VoiceAnalysisPhaseCompletionTests.test_phase_output_keeps_artifacts_without_parent_paths"
     , "tests.test_voice_analysis_phase_completion.VoiceAnalysisPhaseCompletionTests.test_unique_narrator_without_plot_is_done_using_actual_output_group_key"
   ]
   , "test_voice_analysis_small_projection": [
@@ -22578,6 +22606,7 @@
     , "tests.test_voicelab_pipeline_scripts.VoiceLabPipelineScriptTests.test_batch_manifest_keeps_entry_written_during_training"
     , "tests.test_voicelab_pipeline_scripts.VoiceLabPipelineScriptTests.test_batch_rejects_colliding_normalized_dataset_ids"
     , "tests.test_voicelab_pipeline_scripts.VoiceLabPipelineScriptTests.test_batch_returns_failure_after_processing_all_archives"
+    , "tests.test_voicelab_pipeline_scripts.VoiceLabPipelineScriptTests.test_batch_zip_root_stays_out_of_stdout_and_streamed_log"
     , "tests.test_voicelab_pipeline_scripts.VoiceLabPipelineScriptTests.test_batch_zip_validation_rejects_unsafe_and_oversized_archives"
     , "tests.test_voicelab_pipeline_scripts.VoiceLabPipelineScriptTests.test_clean_replacement_refuses_an_archive_inside_the_destination"
     , "tests.test_voicelab_pipeline_scripts.VoiceLabPipelineScriptTests.test_completed_profiles_rebuild_csv_without_loading_model"
