@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from adapter_publication import NAMING_PUBLICATION_JOURNAL, CLI_PUBLICATION_JOURNAL
+from validation_reporting import get_text_fingerprint
 from adapter_naming_transaction import _apply_adapter_changes_locked, apply_adapter_naming_locked, lock_adapter_naming, recover_adapter_naming_locked
 from tests.test_support import (use_private_cpu_fixture_lock, write_test_adapter,
                                 can_symlink, get_fixture_process_context,
@@ -108,6 +109,39 @@ def _crash_recovery(models, point):
 
 
 class NamingTransactionTests(unittest.TestCase):
+    def test_verify_fingerprints_full_profile_and_keeps_mismatch_count(self):
+        profile = 'Secretword Zq7Private ' + 'synthetic prose ' * 8
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp, 'Zq7Private')
+            models.mkdir()
+            manifest = models / 'manifest.json'
+            manifest.write_text(json.dumps([{'id': 'stable', 'voice_profile': profile}]))
+            before = manifest.read_bytes()
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(1, _invoke(models, '--verify'))
+            self.assertEqual(before, manifest.read_bytes())
+            self.assertIn('1 mismatch', out.getvalue())
+            self.assertIn(get_text_fingerprint(profile), out.getvalue())
+            self.assertNotIn('Zq7Private', out.getvalue() + err.getvalue())
+            self.assertNotIn('secretword', (out.getvalue() + err.getvalue()).lower())
+
+    def test_naming_refusal_and_missing_manifest_hide_private_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp, 'Zq7Private')
+            models.mkdir()
+            manifest = models / 'manifest.json'
+            for missing in (True, False):
+                with self.subTest(missing=missing), contextlib.redirect_stdout(io.StringIO()) as out, \
+                     contextlib.redirect_stderr(io.StringIO()) as err:
+                    if not missing:
+                        manifest.write_text(json.dumps([{'id': 'Zq7Private/invalid'}]))
+                    self.assertEqual(1, _invoke(models, '--apply'))
+                    if missing:
+                        self.assertIn('manifest not found: manifest.json', out.getvalue())
+                    else:
+                        self.assertIn('naming refused: ValueError', err.getvalue())
+                    self.assertNotIn('Zq7Private', out.getvalue() + err.getvalue())
+
     def fixture(self, root):
         models = root/'models'; models.mkdir()
         rows = [{'id':'raw_a', 'dataset_id':'raw_a', 'name':'raw_a', 'voice_profile':'Warm baritone in his 30s; best for fantasy.', 'extra':{'keep':[1]}},

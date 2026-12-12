@@ -482,28 +482,46 @@ def get_safe_file_name(path):
 # A directory can contain spaces and either quote. Keep everything between
 # the first and last path separators private, even if quotes are unbalanced.
 _URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
+# Connection pools quote the host separately from the port. Remove the
+# quotes too, so a later URL path cannot swallow the intervening reason.
+_HOST = re.compile(
+    r"""\bhost[ \t]*=[ \t]*(?:'[^'\n]*'|"[^"\n]*"|[^\s,)]+)"""
+    # Keep clocks and Python source locations such as worker.py:42:.
+    r"|(?<![\w.-])(?!\d+:|[\w.-]+\.py:\d+:)"
+    r"(?:\[[\w:.%-]+\]|[\w-][\w.-]*):[0-9]{1,5}\b",
+    re.I)
 _COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$", re.M)
-_SLASH_TOKEN = re.compile(r"""(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$))|['"\\/\n]""")
+_SLASH_TOKEN = re.compile(
+    r"(?P<apostrophe>(?<=[^\W\d_])'(?=[^\W\d_]))"
+    r"""|(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$))|['"\\/\n]""")
 _QUOTED_PATH = re.compile(r"""(['"])([^'"\n]*[\\/][^'"\n]*)\1""")
 _PATH = re.compile(
     r"""(?:(?<=['"])[^'"\n\\/]*|(?<![^\s'"])[^\s'"\\/]*)[\\/](?:[^\n]*[\\/])?[^\s'"]*""")
 
 
 def get_path_free_text(text, *, syntax_source=False):
-    """Free text with paths cut to file names and endpoint URLs removed."""
+    """Free text with paths cut to file names and endpoints removed."""
     text = _URL.sub('<redacted>', str(text).replace('\0', '<redacted>'))
+    text = _HOST.sub('<redacted>', text)
     # Protect the result in "expected N/M entries in <file>, got K/L".
-    # Otherwise, once a path or quote starts, treat "Disc 1/01 Intro.mp3"
+    # Inside quotes or after a separator, treat "Disc 1/01 Intro.mp3"
     # as a folder and file even when the slash looks like a fraction.
     text = _COUNT_RESULT.sub(lambda m: m[1] + '\0' + m[2], text)
     in_path = False
+    quote = None
 
     def protect_counter(match):
-        nonlocal in_path
+        nonlocal in_path, quote
         token = match.group()
-        if len(token) == 1:
+        if match['apostrophe']:
+            return token
+        if token in ("'", '"'):
+            quote = None if quote == token else quote or token
+        elif len(token) == 1:
             in_path = token != '\n'
-        elif not in_path:
+            if token == '\n':
+                quote = None
+        elif not in_path and not quote:
             return token.replace('/', '\0')
         return token
 

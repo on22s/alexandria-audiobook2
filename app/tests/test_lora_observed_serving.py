@@ -22,6 +22,65 @@ from tests.test_support import SyntheticEvaluationEngine, write_test_serving_ada
 
 
 class ObservedServingEvidenceTests(unittest.TestCase):
+    def test_incomplete_candidate_keeps_failure_reason_without_folder(self):
+        evaluation = evaluation_fixture.evaluation
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp, 'Zq7Private')
+            root.mkdir()
+            adapter, _valid, engine_type = evaluation_fixture.EvaluationCacheShapeTests().make_valid_evidence(root)
+            candidate = adapter / 'candidates' / 'epoch_002'
+            candidate.mkdir(parents=True)
+            (root / 'manifest.json').write_text(json.dumps([{'id': 'voice'}]))
+            (root / 'config.json').write_text('{}')
+            validate = evaluation.validate_adapter_checkpoint_generation
+
+            def reject_candidate(path):
+                if Path(path) == candidate:
+                    raise ValueError(f'missing {candidate / "adapter.json"}')
+                return validate(path)
+
+            with patch.object(evaluation, 'validate_adapter_checkpoint_generation', side_effect=reject_candidate), \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                output = self.run_cli(root, engine_type, 0)
+            self.assertTrue(candidate.is_dir())
+            self.assertIn('epoch_002 — incomplete, preserved: missing adapter.json', output)
+            self.assertNotIn('Zq7Private', output + err.getvalue())
+
+    def test_evaluation_and_cleanup_failures_hide_checkpoint_paths(self):
+        evaluation = evaluation_fixture.evaluation
+        for phase in ('production', 'candidate', 'cleanup'):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp, 'Zq7Private')
+                root.mkdir()
+                adapter, _valid, engine_type = evaluation_fixture.EvaluationCacheShapeTests().make_valid_evidence(root)
+                candidate = adapter / 'candidates' / 'epoch_002'
+                write_test_serving_adapter(candidate, value=2.0)
+                (root / 'manifest.json').write_text(json.dumps([{'id': 'voice'}]))
+                (root / 'config.json').write_text('{}')
+                evaluate = evaluation.evaluate_adapter
+
+                def fail_evaluation(*args, **kwargs):
+                    if phase == 'production' or (phase == 'candidate' and kwargs.get('adapter_dir_override')):
+                        raise RuntimeError(f'private failure in {candidate}')
+                    return evaluate(*args, **kwargs)
+
+                def fail_cleanup(attempt, checkpoint):
+                    if phase == 'cleanup' and Path(checkpoint) == candidate:
+                        raise PermissionError(f'locked {checkpoint}')
+
+                with patch.object(evaluation, 'evaluate_adapter', side_effect=fail_evaluation), \
+                     patch.object(evaluation, 'remove_unpublished_probe_audio', side_effect=fail_cleanup), \
+                     contextlib.redirect_stderr(io.StringIO()) as err:
+                    output = self.run_cli(root, engine_type, 1)
+                self.assertNotIn('Zq7Private', output + err.getvalue())
+                if phase == 'cleanup':
+                    self.assertIn('PROBE CLEANUP FAILED', output)
+                    self.assertIn('epoch_002: PermissionError', output)
+                    self.assertNotIn('EVALUATION FAILED', output)
+                else:
+                    target = 'production' if phase == 'production' else 'epoch_002'
+                    self.assertIn(f'EVALUATION FAILED — {target}: RuntimeError', output)
+
     def run_cli(self, root, engine_type, expected_return, *, overwrite=True):
         evaluation = evaluation_fixture.evaluation
         classifier = SimpleNamespace(from_hparams=Mock(return_value=SimpleNamespace(eval=Mock())))

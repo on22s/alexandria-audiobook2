@@ -46,6 +46,8 @@ from adapter_naming_transaction import (
     recover_adapter_naming_locked, validate_naming_manifest,
 )
 from adapter_publication import get_adapter_publication_recovery_command, get_adapter_publication_owner
+from review_startup import get_safe_file_name
+from validation_reporting import get_text_fingerprint
 from voice_manifest import is_adapter_named, get_voice_manifest, get_adapter_alias_registry, get_reserved_adapter_ids, get_resolved_adapter_manifest_rows_locked
 from voice_acoustics import get_pitch_gender_estimate
 
@@ -170,11 +172,12 @@ def cmd_verify(manifest):
         derived = derive_base_slug(e.get("voice_profile"), _mean_f0(e))
         actual_base = _strip_suffix(e["id"])
         if derived != actual_base:
-            mismatches.append((e["id"], derived, (e.get("voice_profile") or "")[:80]))
+            # The derived slug can contain the first word of the profile.
+            mismatches.append(get_text_fingerprint(e["voice_profile"]))
     if mismatches:
         print(f"✗ {len(mismatches)} mismatch(es):")
-        for actual, derived, prof in mismatches:
-            print(f"  id={actual}\n  derived_base={derived}\n    {prof}\n")
+        for fingerprint in mismatches:
+            print(f"  profile={fingerprint}")
         return 1
     print(f"✓ All {len(named)} names reproduce exactly from their profile.")
     return 0
@@ -225,13 +228,13 @@ def main():
                 recover_adapter_naming_locked(args.models_dir, args.manifest)
             return _run_naming(args)
     except (OSError, ValueError) as error:
-        print(f"ERROR: naming refused: {error}", file=sys.stderr)
+        print(f"ERROR: naming refused: {type(error).__name__}", file=sys.stderr)
         return 1
 
 
 def _run_naming(args):
     if not os.path.exists(args.manifest):
-        print(f"ERROR: manifest not found: {args.manifest}")
+        print(f"ERROR: manifest not found: {get_safe_file_name(args.manifest)}")
         return 1
     manifest = get_resolved_adapter_manifest_rows_locked(
         args.models_dir, get_voice_manifest(args.manifest))

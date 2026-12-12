@@ -15,6 +15,7 @@ import readalong_export
 import speaker_identity
 import tts
 from project import GENERATION_INPUTS_CHANGED
+from review_startup import get_path_free_text, get_safe_error
 from routers import editor
 from tests import test_private_task_logs
 from validation_reporting import get_text_fingerprint
@@ -62,8 +63,10 @@ class WorkerLogs(unittest.TestCase):
              patch.object(core.shutil, 'disk_usage', side_effect=OSError(28, 'No space left on device', PATH)):
             core._warn_corrupted_json('config', PATH, 'using default', error)
             self.assertEqual((False, 0), core.check_disk_space(PATH, 1))
+            core._warn_corrupted_json('config', PATH, 'using default', ValueError(SENTENCE))
         self.assertIn('line 2 column 3', captured.output[0])
         self.assertIn('No space left on device', captured.output[1])
+        self.assertTrue(captured.output[2].endswith('using default: ValueError'))
         self.assertNotIn(PRIVATE, str(captured.output))
         self.assertNotIn(SENTENCE, str(captured.output))
 
@@ -142,8 +145,45 @@ class WorkerLogs(unittest.TestCase):
 class DiagnosticLogs(unittest.TestCase):
     run_worker = test_private_task_logs.NicknameLogs.run_worker
 
+    def test_connection_errors_hide_host_fields_and_ports_but_keep_file_names(self):
+        for message, reason in [
+                ("HTTPConnectionPool(host='zq7host.example', port=7860): Max retries exceeded with url: /v1/chat",
+                 'Max retries exceeded with url: chat'),
+                ('HTTPSConnectionPool(host="zq7host.example", port=443): timed out', 'timed out'),
+                ('connect to zq7host.example:7860 refused', 'refused'),
+                ('connect to zq7host:80 refused', 'refused'),
+                ('connect to 9zq7host.example.:7860 refused', 'refused'),
+                ('connect to 192.0.2.7:7860 refused', 'refused'),
+                ('connect to [2001:db8::7]:7860 refused', 'refused')]:
+            with self.subTest(message=message):
+                log = get_safe_error(ConnectionError(message))
+                self.assertIn('ConnectionError', log)
+                self.assertIn(reason, log)
+                self.assertIn('<redacted>', log)
+                for private in ('zq7host', '192.0.2.7', '2001:db8'):
+                    self.assertNotIn(private, log)
+        for text in ('cannot open host.json: invalid', 'read zq7host.example failed', 'worker.py:42: bad value',
+                     'file voice.wav: invalid at 12:34', 'manifest.json.lock'):
+            self.assertEqual(text, get_path_free_text(text))
+
     def test_loader_handles_quotes_fractions_and_tabs(self):
+        # The final component can be a file name. We deliberately keep it
+        # when the line has the complete expected/got count format.
+        self.assertEqual('expected 3/4 entries in Zq7Private, got 1/2', get_path_free_text(
+            'expected 3/4 entries in /srv/Zq7Private, got 1/2'))
+        self.assertEqual('cannot open x.json\nchunk 3/4 done', get_path_free_text(
+            'cannot open /srv/Zq7Private/x.json\nchunk 3/4 done'))
+        self.assertEqual('loading\nexpected 3/4 entries in x.json, got 1/2', get_path_free_text(
+            'loading\nexpected 3/4 entries in /srv/Zq7Private/x.json, got 1/2'))
         for message, expected in [
+                ('cannot open /srv/Zq7Private, got 1/2 expected 3/4 in /srv/Zq7Other Disc, got 5/6',
+                 'cannot open 6'),
+                ("Speaker O'Brien finished 3/4", "Speaker O'Brien finished 3/4"),
+                ("Speaker 'O'Brien' finished 3/4", "Speaker 'O'Brien' finished 3/4"),
+                ("lock on 'O'Brien Zq7Private Disc 1/01 Intro.mp3'", "lock on '"),
+                ('Chapter "One" progress 3/4', 'Chapter "One" progress 3/4'),
+                ("speaker 'Alice' got 3/4 lines", "speaker 'Alice' got 3/4 lines"),
+                ('ratio 3/4 too high and/or wrong', 'ratio 3/4 too high or wrong'),
                 ("Timed out on '/srv/O'Brien/PrivateShelf/a.lock' after 5s", "Timed out on 'a.lock' after 5s"),
                 (r"lock on C:\Users\Jane's Audiobooks\a.lock within 5s", "lock on a.lock within 5s"),
                 ('lock on /srv/The "Gull" Books/a.lock within 5s', 'lock on a.lock within 5s'),
@@ -164,7 +204,9 @@ class DiagnosticLogs(unittest.TestCase):
                 (f'cannot connect {URL}', 'cannot connect <redacted>')]:
             with self.subTest(message=message), tempfile.TemporaryDirectory() as tmp, \
                  patch('find_nicknames.get_existing_aliases', side_effect=ValueError(message)):
-                self.assertIn('invalid alias registry: ' + expected, self.run_worker(Path(tmp)))
+                log = self.run_worker(Path(tmp))
+                self.assertIn('invalid alias registry: ' + expected, log)
+                self.assertNotIn('Zq7', log)
 
     def test_llama_server_context_stays_visible_without_the_url(self):
         with patch.object(settings, 'get_current_status', return_value={
