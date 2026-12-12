@@ -192,10 +192,10 @@ class HintShapeTests(unittest.TestCase):
         "a name inside a sentence": ("They marched toward “Iron Wastes” at dawn.", "Iron Wastes", True),
         "a four-word name": ("They marched toward “Old North Iron Road” at dawn.", "Old North Iron Road", True),
         "a five-word name": ("They marched toward “Old North Iron Toll Road” at dawn.", "Old North Iron Toll Road",
-                             False),
+                             True),
         "a name after a speech verb": ("Then he went “Mister Grey” and laughed.", "Mister Grey", False),
         "a name with a clause mark": ("They marched toward “Iron Wastes,” at dawn.", "Iron Wastes,", False),
-        "a name with a lowercase word": ("They marched toward “Iron wastes” at dawn.", "Iron wastes", False),
+        "a name with a lowercase word": ("They marched toward “Iron wastes” at dawn.", "Iron wastes", True),
         "a bare word inside a sentence": ("He beat the boss “Grimfang” at last.", "Grimfang", True),
         "a bare word opening its paragraph": ("\n\n“Grimfang” was gone.", "Grimfang", False),
         "a bare word after a sentence end": ("He looked up. “Grimfang” was gone.", "Grimfang", False),
@@ -210,11 +210,11 @@ class HintShapeTests(unittest.TestCase):
         "a capital letter, then an en dash": ("\n\n“I” – he coughed.", "I", False),
         "a capital letter, then a hyphen": ("\n\n“I”-he coughed.", "I", False),
         "a hyphenated name": ("They marched toward “Iron-Gate Wastes” at dawn.", "Iron-Gate Wastes", True),
-        "a name with two spaces": ("They marched toward “Iron  Wastes” at dawn.", "Iron  Wastes", False),
-        "a name with a number after a hyphen": ("They took “Old Route-7” north at dawn.", "Old Route-7", False),
-        "a name ending in a hyphen": ("They marched toward “Iron Wastes-” at dawn.", "Iron Wastes-", False),
+        "a name with two spaces": ("They marched toward “Iron  Wastes” at dawn.", "Iron  Wastes", True),
+        "a name with a number after a hyphen": ("They took “Old Route-7” north at dawn.", "Old Route-7", True),
+        "a name ending in a hyphen": ("They marched toward “Iron Wastes-” at dawn.", "Iron Wastes-", True),
         "a name after saying": ("He kept saying “Mister Grey” to everyone.", "Mister Grey", False),
-        "a capitalised hyphenated word": ("He signed it “AS-IS” and left.", "AS-IS", False),
+        "a capitalised hyphenated word": ("He signed it “AS-IS” and left.", "AS-IS", True),
         "a word in asterisks": ("He kept saying “*Help*” to everyone.", "*Help*", False),
         "a word in tildes": ("He kept saying “~Help~” to everyone.", "~Help~", False),
         "a word with a full-width semicolon": ("He kept saying “Hullo；” to everyone.", "Hullo；", False),
@@ -224,32 +224,29 @@ class HintShapeTests(unittest.TestCase):
         "a word after an ellipsis": ("He waited… “Run” was all.", "Run", False),
         "a word after a CJK full stop": ("He looked up。“Grimfang” was gone.", "Grimfang", False),
         "a word after a full-width exclamation mark": ("He looked up！“Grimfang” was gone.", "Grimfang", False),
-        # The shapes were measured on English text only. A paragraph with a
-        # letter outside the Latin script keeps every guess (#2791 F1).
+        # #3076: a change of script no longer binds an uncertain mention.
         "a Chinese line after a colon": ("他看着她说：“我们走吧。”她点了点头。", "我们走吧。", False),
         "a Chinese exclamation after a comma": ("他看着她，“快跑！”然后转身离开。", "快跑！", False),
         "a Chinese line after a full stop": ("她笑了。“走吧”他说。", "走吧", False),
-        "a Chinese line with no mark": ("他看着她“走吧”然后转身离开。", "走吧", False),
+        "a Chinese line with no mark": ("他看着她“走吧”然后转身离开。", "走吧", True),
         "a Japanese line in corner brackets": ("彼は「行こう。」と言った。", "行こう。", False),
-        "a Japanese line with no mark": ("彼は「行こう」と言った。", "行こう", False),
-        "a Latin word in a Chinese sentence": ("他说“OK”然后走了。", "OK", False),
-        "a Latin word before Chinese text": ("Then he heard “OK” 然后走了。", "OK", False),
-        "a Latin word closing a Chinese paragraph": ("他说：“OK”", "OK", False),
-        "a capital letter in a Chinese sentence": ("他在纸上写了“A”两次。", "A", False),
-        "a Latin name in a Chinese sentence": ("他们走向“Iron Wastes”然后停下。", "Iron Wastes", False),
-        "a Cyrillic word": ("He heard “Привет” from the door.", "Привет", False),
+        "a Japanese line with no mark": ("彼は「行こう」と言った。", "行こう", True),
+        "a Latin word in a Chinese sentence": ("他说“OK”然后走了。", "OK", True),
+        "a Latin word before Chinese text": ("Then he heard “OK” 然后走了。", "OK", True),
+        "a Latin word closing a Chinese paragraph": ("他说：“OK”", "OK", True),
+        "a capital letter in a Chinese sentence": ("他在纸上写了“A”两次。", "A", True),
+        "a Latin name in a Chinese sentence": ("他们走向“Iron Wastes”然后停下。", "Iron Wastes", True),
+        "a Cyrillic word": ("He heard “Привет” from the door.", "Привет", True),
         "an accented Latin word": ("He heard “Olá” from the door.", "Olá", True),
         "a Latin word with a Vietnamese letter": ("He heard “Ngọc” from the door.", "Ngọc", True),
-        "a Greek word": ("He heard “Γεια” from the door.", "Γεια", False),
-        # #2892: the Unicode name decides. IPA, Latin Extended-B and ligatures
-        # are Latin; a spacing modifier letter is skipped; full-width Latin is not.
+        "a Greek word": ("He heard “Γεια” from the door.", "Γεια", True),
+        # Neither typography nor the surrounding letters decide the role.
         "an IPA letter elsewhere": ("He wrote [ɐ] and beat the boss “Grimfang” at last.", "Grimfang", True),
         "a Latin Extended-B letter elsewhere": ("He beat the boss “Grimfang” in Brașov.", "Grimfang", True),
         "a ligature elsewhere": ("He ﬁnally beat the boss “Grimfang” at last.", "Grimfang", True),
         "an okina elsewhere": ("In Hawaiʻi he beat the boss “Grimfang” at last.", "Grimfang", True),
         "a modifier apostrophe elsewhere": ("He didnʼt beat the boss “Grimfang” yet.", "Grimfang", True),
-        "a full-width Latin word": ("He beat the boss “Ｇｒｉｍｆａｎｇ” at last.", "Ｇｒｉｍｆａｎｇ", False),
-        # #2893: the Latin check reads the quote's own paragraph, not the chunk.
+        "a full-width Latin word": ("He beat the boss “Ｇｒｉｍｆａｎｇ” at last.", "Ｇｒｉｍｆａｎｇ", True),
         "a Chinese paragraph after the quote's paragraph": (
             "They marched toward “Iron Wastes” at dawn.\n\n他点了点头。", "Iron Wastes", True),
         # #2893: the hint verbs build on _AUTO_SPEECH_VERB.
@@ -276,11 +273,11 @@ class HintShapeTests(unittest.TestCase):
         # #2793 lists one-word quotes the #2759 parse frees although they are
         # speech. Each one is also a bare word mid-sentence, which #2791 made a
         # hint, so a rule that binds them after the parse could not change the
-        # reply the gate accepts. A longer body is the only shape left to the parse.
+        # reply the gate accepts. This now includes longer unpunctuated phrases (#3076).
         cases = {"He said a quick “Thanks” sir.": True, "He heard a faint “Help” mum.": True,
                  "He muttered a quiet “Thanks” verdict.": True, "He shouted an angry “No” verdict.": True,
                  "She called a cheerful “Hello” upstairs.": True, "They shouted the same “Help” hour after hour.": True,
-                 "He shouted an angry “No way” verdict.": False}
+                 "He shouted an angry “No way” verdict.": True}
         for middle, hint in cases.items():
             text = LEAD + middle + TAIL
             rows = [{"type": "NARRATOR", "text": text.split("\n\n")[0]}] + TAIL_CORRECT
@@ -310,10 +307,8 @@ class HintShapeTests(unittest.TestCase):
                 self.assertEqual(hint, pq._is_auto_quote_hint(text, start, start + 1 + len(body)))
 
     def test_a_plain_lowercase_phrase_inside_a_sentence_is_a_hint(self):
-        # Owner decision, lane Q-D (2026-12-11): a guess on a lowercase phrase
-        # of two or more words inside a sentence is a hint. It is not one when
-        # the quote holds any punctuation or the text before it ends in a
-        # comma, semicolon, colon, dash or bracket.
+        # Keep the clause and reporting lead controls. Case, apostrophes and
+        # hyphenation alone no longer turn a phrase into speech (#3076).
         self.assert_hints({
             "She expected him to “live like a pig” all winter.": True,
             "He called it “a fine mess” and left.": True,
@@ -329,9 +324,9 @@ class HintShapeTests(unittest.TestCase):
             "She expected him to “live like a pig?” all winter.": False,
             "She expected him to “live like a pig…” all winter.": False,
             "She expected him to “live like a pig.” all winter.": False,
-            "She expected him to “live like a pig-dog” all winter.": False,
-            "She expected him to “live like a dog's pup” all winter.": False,
-            "She expected him to “live like a pig (or worse)” all winter.": False,
+            "She expected him to “live like a pig-dog” all winter.": True,
+            "She expected him to “live like a dog's pup” all winter.": True,
+            "She expected him to “live like a pig (or worse)” all winter.": True,
             # The text before the quote.
             "She expected him, “live like a pig” all winter.": False,
             "She expected him; “live like a pig” all winter.": False,
@@ -345,8 +340,8 @@ class HintShapeTests(unittest.TestCase):
             "She expected him (“live like a pig”) all winter.": False,
             "She expected him [“live like a pig”] all winter.": False,
             "She expected him (twice) “live like a pig” all winter.": False,
-            # The other limits: a capital first, and a speech verb right before.
-            "She expected him to “Live like a pig” all winter.": False,
+            # A speech verb still matters. An initial capital does not.
+            "She expected him to “Live like a pig” all winter.": True,
             "He kept saying “come in” to everyone.": False,
         })
 
