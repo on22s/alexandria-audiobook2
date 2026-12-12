@@ -50,6 +50,31 @@ class SnapshotPublicationSourceTests(unittest.TestCase):
     def artifacts(self, root):
         return saved.SavedBookPublicationTests().artifacts(root)
 
+    def test_load_snapshot_restores_admitted_brackets_even_if_setup_changed(self):
+        from routers import scripts_library
+        from bracket_roles import BRACKET_ROLES_KEY, BRACKET_SHAPES
+        for options, expected in (({"bracket_roles": {"square": "speech"}}, "speech"), ({}, "narration")):
+            with self.subTest(options=options), self.fixture() as (root, api, states):
+                api.include_router(scripts_library.router)
+                state = root / "state.json"
+                state.write_text(json.dumps({**json.loads(state.read_bytes()),
+                                             "script_generation_options": options,
+                                             BRACKET_ROLES_KEY: {"square": "system"}}))
+                path = Path(script.three_pass_checkpoint_path(script.SCRIPT_PATH))
+                checkpoint = json.loads(path.read_bytes())
+                checkpoint["annotated"][0].update(text="[Hello?]", speaker="MARA")
+                path.write_text(json.dumps(checkpoint))
+                with TestClient(api) as client:
+                    book = {"name": "snapshot"}
+                    response = client.post("/api/generate_script/snapshot", json=book)
+                    self.assertEqual(200, response.status_code, response.text)
+                    states["script"]["running"] = False
+                    core._task_claims.clear()
+                    response = client.post("/api/scripts/load", json=book)
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual(dict(dict.fromkeys(BRACKET_SHAPES, "narration"), square=expected),
+                                     client.get("/api/generate_script/bracket_roles").json()["bracket_roles"])
+
     def test_finished_prefix_and_provenance_commit_together_without_changing_the_run(self):
         with self.fixture() as (root, api, states), TestClient(api) as client:
             before = json.dumps(states, sort_keys=True)

@@ -41,8 +41,8 @@ _SPAN_PATTERNS = tuple(
 _RESIDUE = re.compile(r"[\s.,!?;:…—–\-~*]+")
 _TOKEN = re.compile(r"\S+")
 # Bare HTML tags (including older book markup) are not dialogue. Other
-# single words such as <Hello> can be telepathy. Tag names match in lower case
-# or all capitals only: a title-case <Mark> or <Ruby> is a name or a word.
+# single words such as <Hello> can be telepathy. Only lowercase bare tag
+# names count: <Mark> can be a name and <MENU> a game message.
 _TAG_NAMES = (
     r"a|abbr|acronym|address|applet|area|article|aside|audio|b|base|basefont|bdi|bdo|big|"
     r"blockquote|body|br|button|canvas|caption|center|cite|code|col|colgroup|data|datalist|"
@@ -52,9 +52,10 @@ _TAG_NAMES = (
     r"object|ol|optgroup|option|output|p|param|picture|pre|progress|q|rb|rp|rt|rtc|ruby|s|"
     r"samp|script|search|section|select|selectedcontent|slot|small|source|span|strike|strong|"
     r"style|sub|summary|sup|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|"
-    r"track|tt|u|ul|var|video|wbr|xmp")
+    r"track|tt|u|ul|var|video|wbr|xmp|svg|math")
 _MARKUP = re.compile(
-    r"<(?:!--.*--|(?:" + _TAG_NAMES + "|" + _TAG_NAMES.upper() + r")\s*|"
+    r"<(?:!--.*--|(?i:!doctype\s+.+)|\?xml\s+.*\?|"
+    r"(?:" + _TAG_NAMES + r")(?:\s+[\w:-]+)*\s*/?\s*|"
     r"/[\w:-]+\s*|[\w:-]+\s*/|[A-Za-z][\w:-]*\s+[\w:-]+\s*=.+)>")
 
 

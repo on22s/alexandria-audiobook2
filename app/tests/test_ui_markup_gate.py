@@ -77,6 +77,9 @@ KEEP_ENGLISH = frozenset({
     # #2884 compares these message keys to select the Start over view.
     'safety.generation.recovery_setup_changed', 'safety.generation.recovery_source_cut',
     'script.recovery.cast-changed-detail',
+    'safety.generation.recovery_identity_refusal', 'safety.generation.recovery_shape_refusal',
+    'safety.generation.recovery_proof_refusal', 'safety.generation.recovery_destination_refusal',
+    'safety.generation.recovery_evidence_refusal',
     # #2313 credential-store refusal reason compared in app-audiobookshelf.js;
     # status vocabulary, not copy (the sentence shown to the user is keyed).
     'credential-store-insecure',

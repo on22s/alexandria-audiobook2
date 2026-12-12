@@ -116,7 +116,13 @@ def validate(payload, english, locale):
             errors.append(f'{locale}: {key} is empty or padded with whitespace')
         if '${' in value:
             errors.append(f'{locale}: {key} contains template interpolation')
-        if '<' in value and key not in HTML_KEYS:
+        # Literal bracket examples in plain text must stay exact. They do not
+        # authorize markup or add any key to the innerHTML allowlist.
+        example = {'setup.strategy.tp-bracket-role-angle.label': '< >',
+                   'help.field.tp-bracket-roles.what': '<…>'}.get(key)
+        if example and value.count(example) != 1:
+            errors.append(f'{locale}: {key} changed its bracket example')
+        if '<' in (value.replace(example, '') if example else value) and key not in HTML_KEYS:
             errors.append(f'{locale}: {key} contains markup outside the HTML allowlist')
         if key in HTML_KEYS and sorted(TAG.findall(value)) != sorted(TAG.findall(source)):
             errors.append(f'{locale}: {key} changed the inline markup tags')
@@ -205,6 +211,15 @@ class CheckerFixtureTests(unittest.TestCase):
     def test_markup_in_a_plain_text_value_is_rejected(self):
         broken = dict(ZH_FIXTURE, **{'setup.finder.label': '<b>查找设置</b>'})
         self.assertRejected(catalog('zh-CN', broken), ENGLISH_FIXTURE, 'zh-CN', 'contains markup')
+
+    def test_literal_angle_examples_never_allow_tags(self):
+        for key, example in (('setup.strategy.tp-bracket-role-angle.label', '< >'),
+                             ('help.field.tp-bracket-roles.what', '<…>')):
+            source = {key: 'Angle ' + example}
+            good = {key: '尖括号 ' + example}
+            self.assertEqual([], validate(catalog('zh-CN', good), source, 'zh-CN'))
+            for broken in ('<b>尖括号</b>' + example, '<i>尖括号</i>'):
+                self.assertRejected(catalog('zh-CN', {key: broken}), source, 'zh-CN', 'contains markup')
 
     def test_an_html_key_must_keep_its_tags(self):
         key = 'setup.strategy.tp-segmentation.help'

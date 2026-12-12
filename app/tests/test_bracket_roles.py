@@ -88,7 +88,7 @@ class DetectionTests(unittest.TestCase):
         for role in ("speech", "system"):
             roles = dict.fromkeys(br.BRACKET_SHAPES, role)
             for text in ("[...]", "[*]", "[?]", "[ ]", "[_]", "[A] [*]", "【…】", "《！》",
-                         "<br>", "<BR>", "<BR />", "<hr>", "<a href=x>", "</a>"):
+                         "<br>", "<BR />", "<hr>", "<a href=x>", "</a>"):
                 with self.subTest(role=role, text=text):
                     self.assertEqual([], _paragraphs(text, roles))
             for text in ("[1]", "【声】", "<Hello>", "<Over here.>", "<〈x〉>", "<2 + 2 = 4>"):
@@ -97,13 +97,13 @@ class DetectionTests(unittest.TestCase):
 
     def test_html_tags_and_comments_are_not_angle_messages(self):
         for text in ("<p>", "<i>", "<div>", "<span>", "<em>", "<b>", "<a>", "<center>",
-                     "<h2>", "<table>", "<img>", "<script>", "<!-- note -->", "<p> <Hello>"):
-            for variant in (text, text.upper()):
-                with self.subTest(text=variant):
-                    self.assertIsNone(br._get_whole_bracket_shape(variant))
-        self.assertEqual("angle", br._get_whole_bracket_shape("<Hello>"))
-        # A title-case tag name is a name or a word in a novel, not markup.
-        for text in ("<Mark>", "<Ruby>", "<Em>", "<Search>", "<Map>"):
+                     "<h2>", "<table>", "<img>", "<script>", "<!-- note -->", "<p> <Hello>",
+                     "<p >", "<p class>", "<td nowrap>", "<option selected>", "<input checked disabled>",
+                     "<!DOCTYPE html>", '<?xml version="1.0"?>', "<svg>", "<math>"):
+            with self.subTest(text=text):
+                self.assertIsNone(br._get_whole_bracket_shape(text))
+        for text in ("<Hello>", "<Mark>", "<Ruby>", "<Em>", "<Search>", "<Map>",
+                     "<MENU>", "<MAP>", "<STATUS WINDOW>", "<P>", "<BR>", "<H2>"):
             with self.subTest(text=text):
                 self.assertEqual("angle", br._get_whole_bracket_shape(text))
 
@@ -147,6 +147,10 @@ class DetectionTests(unittest.TestCase):
 
 class RowTests(unittest.TestCase):
     CHUNK = "The goblin tilted its head.\n\n[Hello?]\n\nIt was the only word it knew."
+
+    def test_collapsed_words_need_whitespace_in_the_source(self):
+        self.assertIsNone(br._find_collapsed("Hi.Run.", "Hi. Run.", 0))
+        self.assertEqual((0, 9), br._find_collapsed("Hi.\n\nRun.", "Hi. Run.", 0))
 
     def test_a_narration_row_is_split_at_the_paragraph(self):
         rows = [{"type": "NARRATOR", "text": self.CHUNK}]
