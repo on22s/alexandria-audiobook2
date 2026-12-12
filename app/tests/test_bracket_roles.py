@@ -88,7 +88,7 @@ class DetectionTests(unittest.TestCase):
         for role in ("speech", "system"):
             roles = dict.fromkeys(br.BRACKET_SHAPES, role)
             for text in ("[...]", "[*]", "[?]", "[ ]", "[_]", "[A] [*]", "【…】", "《！》",
-                         "<br>", "<BR>", "<BR />", "<hr>", "<a href=x>", "</a>"):
+                         "<br>", "<BR />", "<hr>", "<a href=x>", "</a>"):
                 with self.subTest(role=role, text=text):
                     self.assertEqual([], _paragraphs(text, roles))
             for text in ("[1]", "【声】", "<Hello>", "<Over here.>", "<〈x〉>", "<2 + 2 = 4>"):
@@ -97,15 +97,46 @@ class DetectionTests(unittest.TestCase):
 
     def test_html_tags_and_comments_are_not_angle_messages(self):
         for text in ("<p>", "<i>", "<div>", "<span>", "<em>", "<b>", "<a>", "<center>",
-                     "<h2>", "<table>", "<img>", "<script>", "<!-- note -->", "<p> <Hello>"):
-            for variant in (text, text.upper()):
-                with self.subTest(text=variant):
-                    self.assertIsNone(br._get_whole_bracket_shape(variant))
-        self.assertEqual("angle", br._get_whole_bracket_shape("<Hello>"))
-        # A title-case tag name is a name or a word in a novel, not markup.
-        for text in ("<Mark>", "<Ruby>", "<Em>", "<Search>", "<Map>"):
+                     "<h2>", "<table>", "<img>", "<script>", "<!-- note -->", "<p> <Hello>",
+                     "<p >", "<p class>", "<td nowrap>", "<option selected>", "<input checked disabled>",
+                     "<details open>", "<dialog open>", "<th nowrap>", "<audio controls autoplay>",
+                     "<input readonly required>", "<img src alt>", "<a href>",
+                     "<p id hidden>", "<script defer async>", "<select required multiple>",
+                     "<textarea readonly>", "<video controls autoplay>", "<td NOWRAP>",
+                     "<!ENTITY x>", "<![CDATA[x]]>", "<!DOCTYPE html>", '<?xml version="1.0"?>', "<svg>", "<math>"):
+            with self.subTest(text=text):
+                self.assertIsNone(br._get_whole_bracket_shape(text))
+        for text in ("<Hello>", "<Mark>", "<Ruby>", "<Em>", "<Search>", "<Map>",
+                     "<i see you>", "<a little closer>", "<time to go>", "<search the cave>",
+                     "<select a skill>", "<map updated>", "<menu open>", "<i know>",
+                     "<i open>", "<p nowrap>", "<td selected>", "<input selected>", "<option checked>",
+                     "<a src>", "<img href>", "<menu class open>", "<video controls selected>",
+                     "<MENU>", "<MAP>", "<STATUS WINDOW>", "<P>", "<BR>", "<H2>"):
             with self.subTest(text=text):
                 self.assertEqual("angle", br._get_whole_bracket_shape(text))
+
+    def test_stats_are_messages_unless_both_tag_and_attributes_are_html(self):
+        for text in ("<Max HP=120>", "<Level up = 5>", "<STR = 14>", "<map hp=50>",
+                     '<p href="x">', '<img href="x">', '<a src="x">', '<menu open="yes">',
+                     '<a href="x" hp=20>', '<input class="hero" selected>', '<time left = 10>',
+                     "<div data-=20>", "<a aria-hp=5>", "<quest id=18>", "<MENU id=1>", '<A HREF="x">',
+                     "<p xmlns:=1>", '<p align="center" hp=20>', '<span epub:hp="3">'):
+            with self.subTest(text=text):
+                self.assertEqual("angle", br._get_whole_bracket_shape(text))
+        for text in ('<p class="x">', '<a href="y">', "<a HREF = 'two words'>", "<img src=x />",
+                     '<input checked type="checkbox">', '<span lang="en" id="note">',
+                     '<p style="color: red" dir="ltr" title="a title">', '<video muted loop>',
+                     '<div data-id="1">', '<button aria-label="Close">', '<time datetime="12:00">',
+                     # XML, EPUB and WHATWG section 16 obsolete attributes.
+                     '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="x">', '<p xml:lang="ja">',
+                     '<section epub:type="chapter">', '<a name="chap01">', '<p align="center">',
+                     '<br clear="all">', '<hr size="2" noshade>', '<table border="0" cellpadding="2">',
+                     '<td valign="top" align="left" width="50%">',
+                     # One row each from the per-tag table.
+                     '<td colspan="2">', '<label for="name">', '<blockquote cite="x">',
+                     '<progress value="1" max="2">', '<div role="note">', '<p onclick="go()">'):
+            with self.subTest(text=text):
+                self.assertIsNone(br._get_whole_bracket_shape(text))
 
     def test_nested_spans_do_not_consume_adjacent_prose(self):
         self.assertEqual([], _paragraphs("<〈x〉>end", ALL_SPEECH))
@@ -147,6 +178,10 @@ class DetectionTests(unittest.TestCase):
 
 class RowTests(unittest.TestCase):
     CHUNK = "The goblin tilted its head.\n\n[Hello?]\n\nIt was the only word it knew."
+
+    def test_collapsed_words_need_whitespace_in_the_source(self):
+        self.assertIsNone(br._find_collapsed("Hi.Run.", "Hi. Run.", 0))
+        self.assertEqual((0, 9), br._find_collapsed("Hi.\n\nRun.", "Hi. Run.", 0))
 
     def test_a_narration_row_is_split_at_the_paragraph(self):
         rows = [{"type": "NARRATOR", "text": self.CHUNK}]
