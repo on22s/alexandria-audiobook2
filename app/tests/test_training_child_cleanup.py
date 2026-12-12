@@ -116,6 +116,7 @@ class TrainingChildCleanupTests(unittest.TestCase):
                     + "from safetensors.numpy import save_file;import numpy as np\n"
                     + "(out/'adapter_config.json').write_text(json.dumps({'peft_type':'LORA','r':2,'lora_alpha':4,'target_modules':['q_proj']}))\n"
                     + "save_file({'layer.lora_A.weight':np.ones((2,3),dtype=np.float32)},str(out/'adapter_model.safetensors'))\n"
+                    + "print('[ERROR] reading /srv/PrivateShelf/voice.wav at https://private.invalid/source')\n"
                     + f"print({log!r},flush=True)\n")
                 archive = root / 'speaker.zip'
                 with zipfile.ZipFile(archive, 'w') as output:
@@ -128,6 +129,9 @@ class TrainingChildCleanupTests(unittest.TestCase):
                 with contextlib.redirect_stdout(logs):
                     result = batch_train.train_one(str(archive), 'speaker', 'new', args)
                 self.assertIsNotNone(result)
+                self.assertIn('[ERROR] reading voice.wav at <redacted>', logs.getvalue())
+                self.assertNotIn('PrivateShelf', logs.getvalue())
+                self.assertNotIn('private.invalid', logs.getvalue())
                 self.assertEqual(expected, result['epochs_run'])
                 self.assertEqual({} if expected is None else {2:2.5}, result['epoch_losses'])
                 self.assertEqual(2.5, result['best_loss'])

@@ -226,7 +226,8 @@ class CorpusOwnershipTests(fixtures.OwnedCorpusFixture):
             _, _, message = lmstudio_settings.ensure_ideal_settings('remote', url, 'fixture')
         for secret in secrets:
             self.assertNotIn(secret, message)
-        self.assertIn('[REDACTED]@host.example/v1', message)
+        self.assertNotIn('host.example', message)
+        self.assertIn('context 8192', message)
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
             lock = root / 'gpu.lock'
@@ -250,7 +251,8 @@ class CorpusOwnershipTests(fixtures.OwnedCorpusFixture):
             body = output.read_text() + log.getvalue()
             for secret in secrets:
                 self.assertNotIn(secret, body)
-            self.assertIn('[REDACTED]@host.example/v1', report['settings_message'])
+            self.assertNotIn('host.example', report['settings_message'])
+            self.assertIn('context 8192', report['settings_message'])
             self.assertEqual(1, report['summary']['passed'])
             self.assertFalse(gpu_is_busy(str(lock)))
             self.assertNotIn('script', core._task_claims)

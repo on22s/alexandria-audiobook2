@@ -279,6 +279,9 @@ class InventoryTest(unittest.TestCase):
         # Pre-segments raw SOURCE quote regions before entries (and therefore
         # before a dialogue-map `spoken` fact) exist.
         "three_pass_generate.py",
+        # get_path_free_text counts quotes around file paths in log and error
+        # text to find path boundaries; it never decides speech (#2876).
+        "review_startup.py",
     }
 
     def test_every_speech_decider_consults_the_fact_or_is_listed(self):

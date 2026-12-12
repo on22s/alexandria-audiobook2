@@ -140,6 +140,8 @@ class NicknameLogs(unittest.TestCase):
                  patch.object(lmstudio_settings, 'apply_remote_lmstudio_settings', return_value=(ok, SENTENCE)):
                 log = self.run_worker(make_root(tmp), f'/srv/{DIR_MARK}/fixture.gguf')
                 self.assertIn(expected, log)
+                if not ok:
+                    self.assertIn('reload_failed', log)
                 self.assertIn('fixture.gguf', log)
                 self.assertNotIn(DIR_MARK, log)
                 self.assertNotIn(SENTENCE, log)

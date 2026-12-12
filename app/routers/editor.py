@@ -1,7 +1,8 @@
 from audio_generation_owner import AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled
 from merge_integrity import get_source_integrity, is_source_integrity_admitted
 from pathlib import Path
-from review_startup import get_path_free_text, get_safe_error
+from review_startup import get_exception_evidence, get_path_free_text, get_safe_error, get_safe_file_name
+from validation_reporting import get_log_safe_value
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
 from book_state_transaction import (ensure_book_state, reuse_book_state,
@@ -76,13 +77,14 @@ from editor_poll_snapshot import EditorPollSnapshots, get_snapshot_digest
 from editor_review_facts import get_editor_review_facts
 from speech_verification_receipt import get_speech_verification_chunk_view
 from utils import safe_load_json, is_path_inside, is_windows_reserved_device_name
-from project import (CHAPTER_EXPORT_DIR, CHAPTER_TEMPLATE_FIELDS, NARRATOR_GENERATION_FIELDS,
+from project import (GENERATION_INPUTS_CHANGED, CHAPTER_EXPORT_DIR, CHAPTER_TEMPLATE_FIELDS, NARRATOR_GENERATION_FIELDS,
                      DEFAULT_CHAPTER_TEMPLATE, get_chapter_export_rows, get_chapter_selection, get_index_selection,
                      get_chunk_generation_requests, get_playback_pause_plan,
                      get_playback_trim_plan, get_speaker)
 from runtime_estimate import get_book_runtime_estimate
 from routers.voices import get_script_speaker
-from tts import (get_configured_narrator_spelling, get_voice_config_key, is_narrator_name,
+from tts import (GeneratedAudioError, UnsupportedVoiceBackendError, get_tts_failure_classification,
+                 get_configured_narrator_spelling, get_voice_config_key, is_narrator_name,
                  iter_dispatch_voice_names, voice_category, get_chunk_render_voice_selection, get_ensemble_member_names,
                  ExportCancelled, ensure_audio_export_active, get_pause_duration_ms)
 from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
@@ -162,7 +164,7 @@ async def create_chunk_word_timing(index: int, request: WordTimingRequest):
                                  else 'Timing ready. ASR spans do not certify pronunciation.')
             return result
         except (ValueError, OSError, KeyError, TypeError) as error:
-            state['logs'].append('Timing failed: ' + str(error))
+            state['logs'].append('Timing failed: ' + get_safe_error(error))
             raise HTTPException(status_code=409, detail=str(error)) from error
     # Both the bounded ffmpeg decode and whisper.cpp --no-gpu provider are CPU
     # work. Keep the per-task lease and cancellation ownership through cleanup.
@@ -254,10 +256,10 @@ async def restore_take_snapshot(index: int, request: TakeRestoreRequest, backgro
                 state['status'] = 'cancelled'
                 state['logs'].append('Restoration cancelled. Selected line audio was preserved.')
             except Exception as error:
-                logger.exception('Saved take restoration failed')
+                logger.error("Saved take restoration failed: %s", get_exception_evidence(error))
                 state['status'] = 'failed'
                 state['error'] = str(error)
-                state['logs'].append('Restoration refused: ' + str(error))
+                state['logs'].append('Restoration refused: ' + get_path_free_text(error))
             finally:
                 state['running'] = False
 
@@ -340,7 +342,7 @@ async def recheck_chunk_speech(index: int, request: SpeechVerificationRequest):
             state['logs'].append('Speech check: '+result['receipt']['status']+'. Listening review is still needed.')
             return result
         except (ValueError,OSError,KeyError,TypeError,RuntimeError) as error:
-            state['logs'].append('Speech check failed: '+str(error))
+            state['logs'].append('Speech check failed: '+get_safe_error(error))
             raise HTTPException(status_code=409,detail=str(error)) from error
     return await run_claimed_task_worker('speech_verification',run,cpu_only=True)
 
@@ -1222,7 +1224,7 @@ async def drift_check_endpoint(request: DriftCheckRequest, background_tasks: Bac
                 indices=indices, resolve_alias=project_manager._resolve_alias,
                 resolve_asset_path=_resolve_asset_path)
             if report["error"]:
-                state["logs"].append(f"NOT MEASURED: {report['error']}")
+                state["logs"].append(f"NOT MEASURED: {get_path_free_text(report['error'])}")
                 return
             flagged = voice_drift.apply_drift_results(
                 project_manager, report["results"], threshold, expected_chunks=chunks)
@@ -1231,10 +1233,10 @@ async def drift_check_endpoint(request: DriftCheckRequest, background_tasks: Bac
                 f"Checked {scored} chunk(s) at threshold {threshold}: {flagged} flagged.")
             for r in report["results"]:
                 if r["flagged"]:
-                    state["logs"].append(f"  Chunk {r['index']} drifted: {r['score']} vs {r['reference']}")
+                    state["logs"].append(f"  Chunk {r['index']} drifted: {r['score']} vs {get_safe_file_name(r['reference'])}")
         except Exception as e:
-            logger.exception("Voice-drift check error")
-            state["logs"].append(f"Voice-drift check error: {e}")
+            logger.error("Voice-drift check error: %s", get_exception_evidence(e))
+            state["logs"].append(f"Voice-drift check error: {get_safe_error(e)}")
         finally:
             state["running"] = False
 
@@ -1289,12 +1291,12 @@ async def outlier_check_endpoint(request: OutlierCheckRequest, background_tasks:
             state['status'] = 'done'
         except OutlierCheckCancelled as exc:
             state.update(status='cancelled', error=None)
-            state['logs'].append(str(exc))
+            state['logs'].append(get_path_free_text(exc))
         except OutlierCheckError as exc:
             state.update(status='failed', error=str(exc))
-            state['logs'].append(state['error'])
+            state['logs'].append(get_path_free_text(exc))
         except Exception as exc:
-            logger.exception('Outlier check failed')
+            logger.error("Outlier check failed: %s", get_exception_evidence(exc))
             state.update(status='failed', error='Outlier check failed; no results saved. Refresh and try again.')
             state['logs'].append(state['error'])
         finally:
@@ -1408,11 +1410,14 @@ async def generate_chunk_endpoint(index: int, background_tasks: BackgroundTasks,
                 _set_audio_task_state(
                     status="cancelled" if cancelled else ("done" if success else "failed"),
                     error=None if success or cancelled else message)
-                log(f"Generation {'complete' if success else 'failed'}: {message}")
+                if success:
+                    log(f"Generation complete: {get_safe_file_name(message)}")
+                else:
+                    log(f"Generation failed: {_get_render_log_reason(message)}")
             except Exception as exc:
-                logger.exception("Single-chunk generation error")
+                logger.error("Single-chunk generation error: %s", get_exception_evidence(exc))
                 _set_audio_task_state(status="failed", error=str(exc))
-                log(f"Generation failed: {exc}")
+                log(f"Generation failed: {type(exc).__name__}")
             finally:
                 _set_audio_task_state(running=False)
 
@@ -1860,7 +1865,7 @@ def _start_merge_audio(background_tasks, request):
             quality_attempt = None
 
             def log(message):
-                _set_audio_task_state(logs_append=message)
+                _set_audio_task_state(logs_append=get_path_free_text(message))
 
             try:
                 with ensure_book_state(DATA_DIR):
@@ -1876,20 +1881,20 @@ def _start_merge_audio(background_tasks, request):
                 quality_attempt.finish(success, msg)
                 if success:
                     _set_audio_task_state(status="done",
-                                              logs_append=f"Merge complete: {msg}")
+                                              logs_append=f"Merge complete: {get_path_free_text(msg)}")
                 elif msg == "Merge cancelled":
                     _set_audio_task_state(status="cancelled",
                                               logs_append="Merge cancelled")
                 else:
                     _set_audio_task_state(status="failed", error=msg,
-                                              logs_append=f"Merge failed: {msg}")
+                                              logs_append=f"Merge failed: {get_path_free_text(msg)}")
             except Exception as e:
                 record_export_quality_error(quality_attempt, e)
                 cancelled = isinstance(e, (ExportCancelled, AudioGenerationCancelled))
                 _set_audio_task_state(
                     status="cancelled" if cancelled else "failed",
                     error=None if cancelled else str(e),
-                    logs_append='Merge cancelled' if cancelled else f"Merge error: {e}")
+                    logs_append='Merge cancelled' if cancelled else f"Merge error: {get_safe_error(e)}")
             finally:
                 # Release owns running-state removal only for the live claim;
                 # clearing cancel here must not erase a successor's request.
@@ -1898,6 +1903,51 @@ def _start_merge_audio(background_tasks, request):
         # Keep the existing atomic owned GPU/TTS admission after integrity approval.
     schedule_claimed_background_task(background_tasks, "audio", task)
     return {"status": "started"}
+
+# Project returns the formatted TTSFailure message. Recover the category
+# from its fixed action without copying the classifier's wording here.
+_RENDER_ACTIONS = {
+    action: category
+    for category, action in map(get_tts_failure_classification, (
+        UnsupportedVoiceBackendError(), MemoryError(), GeneratedAudioError(),
+        FileNotFoundError(), TimeoutError()))
+    if action
+}
+# Actions tts.py passes to apply_tts_failure explicitly. A test parses tts.py
+# and fails when a literal action is missing here.
+_RENDER_ACTIONS.update({
+    "Assign a voice to this speaker before retrying.": "missing_configuration",
+    "Give this voice a reference clip and its transcript before retrying.": "missing_configuration",
+    "Assign a trained adapter before retrying.": "missing_configuration",
+    "Set both clone reference audio and its transcript before retrying.": "missing_configuration",
+    "Re-run Install on this Apple Silicon Mac to create mlx_env, or switch TTS mode to Local.":
+        "missing_asset",
+    "Restore the clone reference audio before retrying.": "missing_asset",
+    "Check the TTS server logs before retrying.": "invalid_audio",
+})
+# Whole messages that hold no book text or speaker name, logged as written.
+_FIXED_RENDER_REASONS = frozenset({
+    AUDIO_GENERATION_CANCELLED, GENERATION_INPUTS_CHANGED,
+    "TTS engine not initialized", "Invalid chunk index", "Generation returned False",
+    "Batch returned no waveform for this chunk", "Row voice generation failed",
+    "Design voice generation failed", "Internal synthesis window generation failed",
+    "TTS returned no audio. Check the TTS logs and voice settings before retrying.",
+    # Bare literal details, as batch paths report failure.detail alone.
+    "TTS returned no audio.", "LoRA voice has no adapter_path.",
+    "External TTS returned no audio file.", "External TTS returned an empty audio file.",
+})
+
+
+def _get_render_log_reason(message):
+    if message in _FIXED_RENDER_REASONS:
+        return message
+    fingerprint = get_log_safe_value(message, allow_label=False)
+    if isinstance(message, str):
+        for action, category in _RENDER_ACTIONS.items():
+            if message.endswith(" " + action):
+                return f"{category} {fingerprint}"
+    return fingerprint
+
 
 def _set_audio_task_state(*, logs_append=None, **fields):
     """Publish audio worker state only while its exact claim is current.
@@ -1942,18 +1992,18 @@ async def export_audacity_endpoint(background_tasks: BackgroundTasks):
             quality_attempt = get_export_quality_attempt(None, process_state["audacity_export"],
                 audacity=True, expected_token=admission.token)
             success, msg = project_manager.export_audacity(
-                progress_callback=lambda m: process_state["audacity_export"]["logs"].append(m),
+                progress_callback=lambda m: process_state["audacity_export"]["logs"].append(get_path_free_text(m)),
                 **quality_attempt.kwargs)
             quality_attempt.finish(success, msg)
             process_state["audacity_export"]["result"] = get_export_task_result(success, msg)
             if success:
-                process_state["audacity_export"]["logs"].append(f"Export complete: {msg}")
+                process_state["audacity_export"]["logs"].append(f"Export complete: {get_path_free_text(msg)}")
             else:
-                process_state["audacity_export"]["logs"].append(f"Export failed: {msg}")
+                process_state["audacity_export"]["logs"].append(f"Export failed: {get_path_free_text(msg)}")
         except Exception as e:
             record_export_quality_error(quality_attempt, e)
             process_state["audacity_export"]["result"] = get_export_task_error(e)
-            process_state["audacity_export"]["logs"].append(f"Export error: {e}")
+            process_state["audacity_export"]["logs"].append(f"Export error: {get_safe_error(e)}")
         finally:
             process_state["audacity_export"]["running"] = False
 
@@ -2158,20 +2208,20 @@ async def merge_m4b_endpoint(request: M4bExportRequest, background_tasks: Backgr
             success, msg = project_manager.merge_m4b(
                 per_chunk_chapters=request.per_chunk_chapters, metadata=meta,
                 cancel_check=lambda: process_state["m4b_export"].get("cancel", False),
-                progress_callback=lambda message: process_state["m4b_export"]["logs"].append(message),
+                progress_callback=lambda message: process_state["m4b_export"]["logs"].append(get_path_free_text(message)),
                 **ensure_export_mastering_context(request, process_state["m4b_export"]),
                 **publication_options,
                 **quality_attempt.kwargs)
             quality_attempt.finish(success, msg)
             process_state["m4b_export"]["result"] = get_export_task_result(success, msg)
             if success:
-                process_state["m4b_export"]["logs"].append(f"Export complete: {msg}")
+                process_state["m4b_export"]["logs"].append(f"Export complete: {get_path_free_text(msg)}")
             else:
-                process_state["m4b_export"]["logs"].append(f"Export failed: {msg}")
+                process_state["m4b_export"]["logs"].append(f"Export failed: {get_path_free_text(msg)}")
         except Exception as e:
             record_export_quality_error(quality_attempt, e)
             process_state["m4b_export"]["result"] = get_export_task_error(e)
-            process_state["m4b_export"]["logs"].append(f"Export error: {e}")
+            process_state["m4b_export"]["logs"].append(f"Export error: {get_safe_error(e)}")
         finally:
             process_state["m4b_export"]["running"] = False
 
@@ -2255,6 +2305,7 @@ async def export_chapters(request: ChapterExportRequest, background_tasks: Backg
                 state.update(fields)
 
         def log(message):
+            message = get_path_free_text(message)
             if update_claimed_task_state("chapter_export", logs_append=message) is None:
                 state.setdefault("logs", []).append(message)
 
@@ -2283,7 +2334,7 @@ async def export_chapters(request: ChapterExportRequest, background_tasks: Backg
         except Exception as e:
             record_export_quality_error(quality_attempt, e)
             publish(result=get_export_task_error(e))
-            log(f"Export error: {e}")
+            log(f"Export error: {get_safe_error(e)}")
         finally:
             publish(running=False, cancel=False)
 
@@ -2739,20 +2790,21 @@ def _start_readalong_sidecar(background_tasks, request):
                 success, msg = build_sidecar_export(
                     project_manager,
                     lambda: state.get("cancel", False),
-                    lambda m: state["logs"].append(m) if _is_current_readalong_generation(
+                    lambda m: state["logs"].append(get_path_free_text(m)) if _is_current_readalong_generation(
                         "readalong_sidecar", generation) else None,
                     includes_text=include_text, chunks=chunks)
                 if not _is_current_readalong_generation("readalong_sidecar", generation):
                     return
                 state["result"] = get_export_task_result(success, msg)
-                state["logs"].append(f"Read-along sidecar complete: {msg}" if success else f"Read-along sidecar failed: {msg}")
+                outcome = "complete" if success else "failed"
+                state["logs"].append(f"Read-along sidecar {outcome}: {get_path_free_text(msg)}")
             except Exception as e:
                 if not _is_current_readalong_generation("readalong_sidecar", generation):
                     return
                 state["result"] = _readalong_task_error(e)
                 state["logs"].append('Read-along sidecar cancelled' if isinstance(
                     e, (ExportCancelled, AudioGenerationCancelled))
-                    else f"Read-along sidecar error: {e}")
+                    else f"Read-along sidecar error: {get_safe_error(e)}")
             finally:
                 if _is_current_readalong_generation("readalong_sidecar", generation):
                     state["running"] = False
@@ -3178,7 +3230,7 @@ def _start_readaloud_epub(background_tasks, request):
                     success, msg = build_epub_export(
                         project_manager,
                         lambda: state.get("cancel", False),
-                        lambda m: state["logs"].append(m) if _is_current_readalong_generation(
+                        lambda m: state["logs"].append(get_path_free_text(m)) if _is_current_readalong_generation(
                             "readaloud_epub", generation) else None,
                         chunks=chunks, timing=active_timing)
                     if not _is_current_readalong_generation("readaloud_epub", generation):
@@ -3497,11 +3549,11 @@ async def generate_batch_endpoint(request: BatchGenerateRequest, background_task
                                           logs_append=msg)
                 if results["failed"]:
                     for idx, err in results["failed"]:
-                        _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {err}")
+                        _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {_get_render_log_reason(err)}")
             except Exception as e:
-                logger.exception("Batch generation error")
+                logger.error("Batch generation error: %s", get_exception_evidence(e))
                 _set_audio_task_state(status="failed", error=str(e),
-                                          logs_append=f"Batch generation error: {e}")
+                                          logs_append=f"Batch generation error: {type(e).__name__}")
             finally:
                 _set_audio_task_state(running=False, cancel=False)
 
@@ -3567,11 +3619,11 @@ async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background
                                           logs_append=msg)
                 if results["failed"]:
                     for idx, err in results["failed"]:
-                        _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {err}")
+                        _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {_get_render_log_reason(err)}")
             except Exception as e:
-                logger.exception("Batch generation error")
+                logger.error("Batch generation error: %s", get_exception_evidence(e))
                 _set_audio_task_state(status="failed", error=str(e),
-                                          logs_append=f"Batch generation error: {e}")
+                                          logs_append=f"Batch generation error: {type(e).__name__}")
             finally:
                 _set_audio_task_state(running=False, cancel=False)
 
@@ -3737,7 +3789,7 @@ async def explain_report(filename: str, background_tasks: BackgroundTasks):
         except Exception as exc:
             state["status"] = "failed"
             state["error"] = str(exc)
-            state["logs"].append(str(exc))
+            state["logs"].append(f"Report explanation failed: {type(exc).__name__}")
 
     run_id = schedule_claimed_background_task(background_tasks, "report_explanation", run)
     process_state["report_explanation"].update(run_id=run_id, filename=filename,

@@ -51,6 +51,7 @@ from voicelab_settings import get_deduped_zip_name
 from voice_dataset_merge import merge_voice_datasets
 from voice_clustering import cluster_voices, load_cluster_overrides
 from utils import atomic_json_write
+from review_startup import get_safe_file_name, install_path_free_excepthook
 from lora_evidence import get_file_sha256
 from voice_analysis_cache import (get_voice_analysis_model_state_sha256,
                                  get_voice_analysis_model_files,
@@ -193,7 +194,7 @@ def get_completed_analysis_phase(path):
         document = json.loads(path.read_text())
     except (OSError, ValueError) as exc:
         if path.exists():
-            print(f"Warning: unreadable phase evidence {path}: {exc}")
+            print(f"Warning: unreadable phase evidence {get_safe_file_name(path)}: {type(exc).__name__}")
         return {}
     return document if isinstance(document, dict) and document.get("status") == "complete" else {}
 
@@ -267,7 +268,7 @@ def run_dedup(model, device, zips2_root, output_dir, seed=42):
         if d.is_dir() and not d.name.startswith("_")
     )
     if not narrator_dirs:
-        print(f"No narrator folders found under {zips2_root}")
+        print("No narrator folders found in the ZIP input directory")
         atomic_json_write({"status": "failed", "narrators": {},
                            "error": "No narrator folders found"}, str(state_file), allow_nonatomic_fallback=False)
         return
@@ -323,7 +324,7 @@ def run_dedup(model, device, zips2_root, output_dir, seed=42):
                     except Exception as e:
                         incomplete = True
                         folder_incomplete = True
-                        tqdm.write(f"  Warning: extraction failed for {wn}: {e}")
+                        tqdm.write(f"  Warning: extraction failed for {get_safe_file_name(wn)}: {type(e).__name__}")
 
             if embs:
                 if get_file_sha256(zp) != source_sha256:
@@ -421,7 +422,7 @@ def run_dedup(model, device, zips2_root, output_dir, seed=42):
         # clusters are merged with exact decoded-PCM deduplication and source
         # provenance instead of silently discarding every ZIP but the largest.
         label_to_path = {zp.stem: zp for zp in zips}
-        print(f"\n  ── Copying representatives to {deduped_dir} ──")
+        print("\n  ── Copying representatives to _deduped ──")
         for ci, cluster in enumerate(clusters):
             # The largest member supplies the stable, readable destination
             # name; it no longer determines which training data survives.
@@ -452,7 +453,7 @@ def run_dedup(model, device, zips2_root, output_dir, seed=42):
         plot_path = output_dir / f"dedup_{folder_name}.png"
         plt.savefig(str(plot_path), dpi=150)
         plt.close()
-        print(f"\n  Plot saved: {plot_path}")
+        print(f"\n  Plot saved: {get_safe_file_name(plot_path)}")
 
         results[folder_name] = {
             "labels": zip_labels, "short_labels": short_labels,
@@ -500,7 +501,7 @@ def run_dedup(model, device, zips2_root, output_dir, seed=42):
                 print(f"  REDUNDANT: {' ↔ '.join(names)}")
             else:
                 print(f"  UNIQUE:    {names[0]}")
-    print(f"\nOutput: {output_dir}")
+    print(f"\nDedup complete: {len(narrator_records)} narrator folders")
 
 
 # ─── Phase 2: Analyze ────────────────────────────────────────────────────────
@@ -567,7 +568,7 @@ def run_analyze(model, device, deduped_root, output_dir, seed=42):
     if not deduped_root.is_dir():
         error = f"{deduped_root} not found — run the dedup phase first (--phase dedup, or --phase both)."
         atomic_json_write({"status": "failed", "groups": {}, "error": error}, str(state_file), allow_nonatomic_fallback=False)
-        print(f"WARNING: {error}")
+        print("WARNING: Deduplicated ZIP directory not found. Run the dedup phase first.")
         return
 
     zip_groups = {}
@@ -581,13 +582,13 @@ def run_analyze(model, device, deduped_root, output_dir, seed=42):
     if not zip_groups:
         error = f"No ZIPs found in {deduped_root}"
         atomic_json_write({"status": "failed", "groups": {}, "error": error}, str(state_file), allow_nonatomic_fallback=False)
-        print(error)
+        print("No ZIPs found in the deduplicated directory")
         return
 
     from voice_analysis_cache import save_voice_analysis_checkpoint, compact_voice_analysis_checkpoints
     # Load both completed caches and interrupted extraction checkpoints.
     if cache_file.exists() or cache_file.with_suffix(cache_file.suffix + ".parts").exists():
-        print(f"Loading cached embeddings from {cache_file}")
+        print(f"Loading cached embeddings from {get_safe_file_name(cache_file)}")
         cache_data    = _load_pickle_cache(cache_file, {})
         all_embs      = cache_data.get("embeddings", {})
         all_prosody   = cache_data.get("prosody", {})
@@ -638,7 +639,7 @@ def run_analyze(model, device, deduped_root, output_dir, seed=42):
                         g_wavs.append((zp, wname))
                     except Exception as e:
                         incomplete = True
-                        tqdm.write(f"  Warning: extraction failed for {wname}: {e}")
+                        tqdm.write(f"  Warning: extraction failed for {get_safe_file_name(wname)}: {type(e).__name__}")
 
         if g_embs:
             if identity != get_voice_analysis_stage_identity(
@@ -657,7 +658,7 @@ def run_analyze(model, device, deduped_root, output_dir, seed=42):
                  "wav_names": {group_name: cached_wavs[group_name]},
                  "identities": {group_name: identity}}, cache_file, nested=True)
     compact_voice_analysis_checkpoints(cache_file)
-    print(f"\nCache saved to {cache_file}")
+    print(f"\nCache saved to {get_safe_file_name(cache_file)}")
 
     group_names = sorted(all_embs.keys())
     n_groups    = len(group_names)
@@ -691,12 +692,12 @@ def run_analyze(model, device, deduped_root, output_dir, seed=42):
     plt.tight_layout()
     plt.savefig(str(output_dir / "speaker_similarity_matrix.png"), dpi=150)
     plt.close()
-    print(f"  Saved heatmap to {output_dir / 'speaker_similarity_matrix.png'}")
+    print("  Saved heatmap to speaker_similarity_matrix.png")
 
     pd.DataFrame(sim_matrix, index=short_names, columns=short_names).to_csv(
         str(output_dir / "speaker_similarity_table.csv")
     )
-    print(f"  Saved CSV to {output_dir / 'speaker_similarity_table.csv'}")
+    print("  Saved CSV to speaker_similarity_table.csv")
 
     # Top pairs
     pairs = [
@@ -744,7 +745,7 @@ def run_analyze(model, device, deduped_root, output_dir, seed=42):
     plt.tight_layout()
     plt.savefig(str(output_dir / "prosody_divergence_matrix.png"), dpi=150)
     plt.close()
-    print(f"\n  Saved prosody heatmap to {output_dir / 'prosody_divergence_matrix.png'}")
+    print("\n  Saved prosody heatmap to prosody_divergence_matrix.png")
 
     # ── Prosody box plots ──
     print("\n─── Generating prosody distribution plots ───")
@@ -758,7 +759,7 @@ def run_analyze(model, device, deduped_root, output_dir, seed=42):
         plt.tight_layout()
         plt.savefig(str(output_dir / f"prosody_{metric}.png"), dpi=100)
         plt.close()
-    print(f"  Saved {len(PROSODY_METRICS[:6])} box plots to {output_dir}")
+    print(f"  Saved {len(PROSODY_METRICS[:6])} box plots")
 
     # ── UMAP projection ──
     print("\n─── Computing UMAP projection ───")
@@ -788,7 +789,7 @@ def run_analyze(model, device, deduped_root, output_dir, seed=42):
     plt.tight_layout()
     plt.savefig(str(output_dir / "umap_embedding_projection.png"), dpi=150)
     plt.close()
-    print(f"  Saved UMAP to {output_dir / 'umap_embedding_projection.png'}")
+    print("  Saved UMAP to umap_embedding_projection.png")
 
     # ── Summary ──
     print(f"\n{'='*60}")
@@ -797,7 +798,7 @@ def run_analyze(model, device, deduped_root, output_dir, seed=42):
     print(f"\nGroups analyzed: {n_groups}")
     for g in group_names:
         print(f"  {g:25s}  {len(all_embs[g]):5d} samples")
-    print(f"\nOutput directory: {output_dir}")
+    print("\nOutput files:")
     for f in sorted(output_dir.glob("*")):
         if f.suffix in (".png", ".csv", ".pkl"):
             print(f"  {f.name}")
@@ -853,7 +854,6 @@ def write_pipeline_summary(zips2_root, dedup_dir, analyze_dir):
 
     lines = [
         f"# Alexandria Pipeline Summary — {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        f"# zips2: {zips2_root}",
         f"",
         f"=== DONE: deduped + analyzed ({len(done)}) ===",
     ]
@@ -889,12 +889,12 @@ def write_pipeline_summary(zips2_root, dedup_dir, analyze_dir):
         f"{len(pending_dedup)} pending dedup | {len(no_zips)} empty/failed",
         f"#",
         f"# To process all pending in one pass:",
-        f"#   python voice_analysis.py --device cpu --phase dedup --then-analyze --zips2 {zips2_root}",
+        '#   python voice_analysis.py --device cpu --phase dedup --then-analyze --zips2 "ZIP_DIRECTORY"',
     ]
 
     log_path = dedup_dir / "pipeline_summary.log"
     log_path.write_text("\n".join(lines) + "\n")
-    print(f"\nPipeline summary written → {log_path}")
+    print(f"\nPipeline summary written → {get_safe_file_name(log_path)}")
 
 
 # ─── Entry point ─────────────────────────────────────────────────────────────
@@ -970,4 +970,5 @@ def main():
 
 
 if __name__ == "__main__":
+    install_path_free_excepthook()
     sys.exit(main())

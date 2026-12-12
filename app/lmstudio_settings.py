@@ -24,7 +24,6 @@ from weakref import WeakValueDictionary
 from copy import deepcopy
 from urllib.parse import urlparse
 
-from diagnostics import sanitize_url_for_display
 from review_startup import get_safe_model_name
 from utils import run_rocm_smi_json
 from lmstudio_endpoint import get_lmstudio_endpoint_status, open_no_redirect
@@ -1178,6 +1177,15 @@ def get_remote_gpu_name_and_backend(ssh_alias):
     return _gpu_name_from_probes(_run)
 
 
+class _SettingsFailure(str):
+    """Keep the original CLI message for the settings UI and a category for logs."""
+
+    def __new__(cls, message, category):
+        result = super().__new__(cls, message)
+        result.category = category
+        return result
+
+
 def apply_lmstudio_settings(model_name, ideal=True, ttl=3600):
     """Reload model_name with either the VRAM-safe (ideal) or default settings.
 
@@ -1185,7 +1193,7 @@ def apply_lmstudio_settings(model_name, ideal=True, ttl=3600):
     """
     lms = find_lms_binary()
     if not lms:
-        return False, "lms CLI not found on PATH"
+        return False, _SettingsFailure("lms CLI not found on PATH", "lms_missing")
 
     if ideal:
         status = get_lmstudio_status(model_name)
@@ -1220,14 +1228,14 @@ def apply_lmstudio_settings(model_name, ideal=True, ttl=3600):
                 capture_output=True, text=True, timeout=180
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, FileNotFoundError) as e:
-            return False, f"Failed to run lms load: {e}"
+            return False, _SettingsFailure(f"Failed to run lms load: {e}", f"lms_load_error:{type(e).__name__}")
 
         if result.returncode != 0:
             msg = result.stderr.strip() or result.stdout.strip() or "lms load failed"
             if unload_failed:
                 msg += (" (unloading the previously-loaded model also failed - "
                         "it may still be running with different settings)")
-            return False, msg
+            return False, _SettingsFailure(msg, f"lms_load_exit_{result.returncode}")
 
         label = "VRAM-safe" if ideal else "default"
         detail = (f" ({settings['context_length']} context, parallel {settings['parallel']}; "
@@ -1253,7 +1261,7 @@ def apply_remote_lmstudio_settings(ssh_alias, model_name, ideal=True, port=1234)
     """
     server_ok, server_msg = ensure_remote_server_running(ssh_alias, port)
     if not server_ok:
-        return False, f"Could not start remote server: {server_msg}"
+        return False, _SettingsFailure(f"Could not start remote server: {server_msg}", "remote_server_start_failed")
     settings = REMOTE_IDEAL_SETTINGS if ideal else REMOTE_DEFAULT_SETTINGS
     # model_name is shlex.quote()'d (not hand-wrapped in '...') since it comes
     # from user-editable config with no character restrictions - a bare
@@ -1269,10 +1277,10 @@ def apply_remote_lmstudio_settings(ssh_alias, model_name, ideal=True, port=1234)
     try:
         result = _ssh_run(ssh_alias, remote_cmd, timeout=200, connect_timeout=15)
     except (subprocess.TimeoutExpired, OSError) as e:
-        return False, f"SSH to '{ssh_alias}' failed: {e}"
+        return False, _SettingsFailure(f"SSH to '{ssh_alias}' failed: {e}", f"ssh_error:{type(e).__name__}")
     if result.returncode != 0:
-        return False, (result.stderr.strip() or result.stdout.strip()
-                       or f"ssh exited {result.returncode}")
+        message = result.stderr.strip() or result.stdout.strip() or f"ssh exited {result.returncode}"
+        return False, _SettingsFailure(message, f"ssh_exit_{result.returncode}")
     label = f"best ({REMOTE_IDEAL_SETTINGS['context_length']} ctx)" if ideal else "default"
     invalidate_remote_status_cache(ssh_alias)
     return True, f"Reloaded {model_name} on '{ssh_alias}' with {label} settings"
@@ -1593,10 +1601,9 @@ def ensure_ideal_settings(llm_mode, base_url, model_name, ssh_alias=None, api_ke
         authorization=authorization)
     if initial_status.get("runtime") == "llama.cpp":
         return (is_remote, initial_status,
-                "llama.cpp server at %s - context %s, %s slot(s), fixed at "
+                "llama.cpp server - context %s, %s slot(s), fixed at "
                 "launch. No LM Studio settings to apply."
-                % (sanitize_url_for_display(base_url),
-                   initial_status.get("context_length"),
+                % (initial_status.get("context_length"),
                    initial_status.get("parallel")))
 
     if not initial_status.get("management_verified"):
@@ -1639,14 +1646,15 @@ def ensure_ideal_settings(llm_mode, base_url, model_name, ssh_alias=None, api_ke
         return is_remote, status, f"{label}: {model_label} already loaded with ideal settings."
 
     # CLI output can include remote paths and arbitrary provider text.
-    ok, _ = apply_settings()
+    ok, message = apply_settings()
     status = get_status()
     if ok:
         if not (status.get("management_verified") and status.get("loaded") and status.get("optimized")):
             return is_remote, status, f"{label}: CLI reported reload, but fresh status did not verify ideal settings. {status.get('management_reason', '')}"
         return is_remote, status, f"{label}: Reloaded {model_label} with ideal settings."
+    reason = message.category if isinstance(message, _SettingsFailure) else "reload_failed"
     if status["loaded"] and status["optimized"]:
         return (is_remote, status,
-                f"{label}: could not reload, but {model_label} is "
+                f"{label}: could not reload ({reason}), but {model_label} is "
                 f"already loaded with ideal settings - continuing.")
-    return is_remote, status, f"{label}: WARNING - could not apply ideal settings. {ok_warning}"
+    return is_remote, status, f"{label}: WARNING - could not apply ideal settings ({reason}). {ok_warning}"

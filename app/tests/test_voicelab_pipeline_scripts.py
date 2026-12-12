@@ -51,6 +51,19 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
         self.assertEqual(ids[0], batch_train.sanitize("---.zip"))
         self.assertEqual("valid_voice", batch_train.sanitize("Valid Voice.zip"))
 
+    def test_batch_zip_root_stays_out_of_stdout_and_streamed_log(self):
+        from tests.test_task_log_redaction import run_task
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zips = root / "PrivateShelf" / "zips"
+            argv = ["batch_train_lora.py", "--zips_dir", str(zips)]
+            for expected in ("--zips_dir not found", "No .zip files found"):
+                with self.subTest(expected=expected), patch.object(sys, "argv", argv):
+                    log = run_task("voicelab", root, argv, batch_train.main)
+                    self.assertGreaterEqual(log.count(expected), 2)
+                    self.assertNotIn("PrivateShelf", log)
+                zips.mkdir(parents=True, exist_ok=True)
+
     def test_batch_bad_zip_cannot_clean_the_datasets_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             zips = Path(tmp, "zips")
@@ -253,19 +266,20 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
             original = '[{"id":"voice","zip_source":"voice.zip"}]'
             Path(manifest_path).write_text(original, encoding="utf-8")
             Path(model_path).write_bytes(b"model")
-            fake_llama = SimpleNamespace(Llama=lambda **kwargs: (_ for _ in ()).throw(
-                RuntimeError("HIP out of memory")))
             argv = ["voice_profiler.py", "--manifest", manifest_path,
                     "--model", model_path, "--output_csv", csv_path]
-            output = io.StringIO()
-            with patch.object(sys, "argv", argv), \
-                 patch.dict(sys.modules, {"llama_cpp": fake_llama}), \
-                 redirect_stdout(output):
-                rc = voice_profiler.main()
-
-            self.assertEqual(1, rc)
-            self.assertIn("insufficient GPU memory", output.getvalue())
-            self.assertEqual(original, Path(manifest_path).read_text(encoding="utf-8"))
+            for message, reason in [("HIP out of memory", "insufficient GPU memory"),
+                                    ("cannot open /srv/PrivateShelf/model.bin",
+                                     "profiler model initialization failed: RuntimeError")]:
+                def fail(**kwargs):
+                    raise RuntimeError(message)
+                with self.subTest(reason=reason), patch.object(sys, "argv", argv), \
+                     patch.dict(sys.modules, {"llama_cpp": SimpleNamespace(Llama=fail)}), \
+                     redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(1, voice_profiler.main())
+                    self.assertIn(reason, output.getvalue())
+                    self.assertNotIn("PrivateShelf", output.getvalue())
+                    self.assertEqual(original, Path(manifest_path).read_text(encoding="utf-8"))
 
     def test_profiler_defaults_are_checkout_and_data_root_relative(self):
         with tempfile.TemporaryDirectory() as checkout, tempfile.TemporaryDirectory() as data:
@@ -573,8 +587,10 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
             self.assertEqual([], result.skipped)
             output.flush()
             text = raw.getvalue().decode("cp1252")
-            self.assertIn("new profile", text)
-            self.assertIn("offline", text)
+            self.assertIn("Voice profile: 11 chars", text)
+            self.assertNotIn("new profile", text)
+            self.assertIn("LLM error (RuntimeError)", text)
+            self.assertNotIn("offline", text)
         finally:
             output.close()
 
@@ -928,6 +944,8 @@ class BatchTrainingEtaTests(unittest.TestCase):
                     code=batch_train.main()
                 self.assertEqual(int(fail_first),code)
                 self.assertEqual(3,len(attempted))
+                self.assertIn("Adapters in:", log.getvalue())
+                self.assertNotIn(str(root), log.getvalue())
                 progress=[line.strip() for line in log.getvalue().splitlines() if 'Progress:' in line]
                 if fail_first:
                     self.assertEqual('Progress: 1 done, 9 skipped, 1 errors — ETA: 5 min for 1 remaining',progress[0])
@@ -1029,7 +1047,8 @@ class ProfilerEpubNavigationTests(unittest.TestCase):
                     self.assertEqual("", voice_profiler.extract_epub_passage(str(path)))
                 message = logs.getvalue()
                 self.assertIn("UTF-32", message)
-                self.assertIn(member, message)
+                self.assertIn(Path(member).name, message)
+                self.assertNotIn(member, message)
                 self.assertNotIn("\x00", message)
 
     def test_a_legal_bomless_utf16_member_returns_the_passage(self):
@@ -1078,7 +1097,7 @@ class ProfilerEpubNavigationTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as logs:
                 self.assertEqual(expected, voice_profiler.extract_epub_passage(str(path)))
             message = logs.getvalue()
-            self.assertIn("skipping EPUB chapter OEBPS/c2.xhtml", message)
+            self.assertIn("skipping EPUB chapter c2.xhtml", message)
             self.assertIn("unreadable encoding", message)
             self.assertNotIn("\ufffd", message)
 
@@ -1123,7 +1142,7 @@ class ProfilerEpubNavigationTests(unittest.TestCase):
                 self.assertIn('Chapter 4.', passage)
                 self.assertNotIn('Chapter two.', passage)
                 message = logs.getvalue()
-                self.assertIn("skipping EPUB chapter OEBPS/c2.xhtml", message)
+                self.assertIn("skipping EPUB chapter c2.xhtml", message)
                 self.assertIn(warning, message)
                 self.assertNotIn("\x00", message)
 
@@ -1150,7 +1169,8 @@ class ProfilerEpubNavigationTests(unittest.TestCase):
                     self.assertEqual("", voice_profiler.extract_epub_passage(str(path)))
                 message = logs.getvalue()
                 self.assertIn("contains U+0000", message)
-                self.assertIn("OEBPS/chapter.xhtml", message)
+                self.assertIn("chapter.xhtml", message)
+                self.assertNotIn("OEBPS/", message)
                 self.assertNotIn("\x00", message)
 
 

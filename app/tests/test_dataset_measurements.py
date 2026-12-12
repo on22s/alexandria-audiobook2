@@ -226,7 +226,7 @@ print('[EPOCH] 1/1 avg_loss=2.5000',flush=True)
             self.assertEqual(1, row['sample_count'])
             self.assertEqual(4, row['metadata_count'])
             self.assertIn('Prepared 1 samples (2 skipped: 1 missing, 1 too long)', logs)
-            self.assertIn('1 held out in val/ and NOT trained on', logs)
+            self.assertIn('Found 3 training entries (1 held out for validation and NOT trained on)', logs)
             registration.apply_batch_registration_intent(args.models_dir, 'reader', 'reader_100', str(source),
                 {'lora_r': 2, 'lr': 1e-6, 'target_loss': 4})
             recovered = registration.get_batch_registration_entry(args.models_dir, 'reader', str(source))
@@ -241,6 +241,7 @@ print('[EPOCH] 1/1 avg_loss=2.5000',flush=True)
             _source, _args, row, logs = self.run_native_training(Path(tmp), split=False)
             self.assertEqual(2, row['sample_count'])
             self.assertEqual(2, row['metadata_count'])
+            self.assertIn('no training split in this dataset, nothing is held out', logs)
             self.assertIn('Prepared 2 samples (0 skipped', logs)
 
     def test_missing_or_invalid_completed_count_refuses_before_result_or_manifest(self):
