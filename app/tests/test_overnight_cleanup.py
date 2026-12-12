@@ -59,7 +59,7 @@ stage_summary overnight_fixture
     def test_cleanup_keeps_lease_until_server_shutdown_finishes(self):
         process=self.launch_cleanup(FIXTURE_BLOCK='1')
         try:
-            self.wait_marker('reclaimed')
+            self.wait_marker('reclaimed', process)
             with open(self.env['GPU_LOCK'],'a') as lock:
                 with self.assertRaises(BlockingIOError):fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         finally:

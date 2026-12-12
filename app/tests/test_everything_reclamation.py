@@ -40,7 +40,7 @@ stage_summary fixture
             fcntl.flock(lock, fcntl.LOCK_EX)
             process = self.launch()
             try:
-                self.wait_marker('entered')
+                self.wait_marker('entered', process)
                 deadline = time.monotonic() + .25
                 while time.monotonic() < deadline:
                     self.assertFalse((self.root / 'reclaimed').exists(), 'chain interrupted the current lease holder')

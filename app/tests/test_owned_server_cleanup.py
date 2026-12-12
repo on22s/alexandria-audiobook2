@@ -48,24 +48,23 @@ class OwnedServerCleanupRaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / 'race.sh'
             script.write_text('source "$1/run_chains/lib/server_cleanup.sh"\n'
-                # A short-lived child: the mocked ownership query below waits on
-                # it, so a 60s sleep made the whole fixture depend on SIGTERM
-                # timing (measured 23s idle, >20s under a loaded shard).
-                'sleep 2 & pid=$!\n'
+                # Inherit ignored TERM from launch. Only the second query
+                # releases the child, even if the parent is descheduled.
+                'trap "" TERM\n'
+                '(while [ ! -e "$0.release" ] && kill -0 "$$" 2>/dev/null; do sleep .01; done) & pid=$!\n'
+                'trap - TERM\n'
                 'queries=0\n'
                 'is_owned_server_child() {\n'
                 ' queries=$((queries + 1))\n'
                 ' if [ "$queries" = 1 ]; then return 0; fi\n'
-                ' wait "$1" 2>/dev/null || true\n'
+                ' : > "$0.release" || exit 96\n'
+                ' wait "$1" || exit 95\n'
                 ' return 1\n'
                 '}\n'
                 'stop_owned_server "$pid" 0; rc=$?\n'
                 'if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid"; wait "$pid"; exit 99; fi\n'
                 '[ "$queries" = 2 ] || exit 98\n'
                 'exit "$rc"\n')
-            # Bounded but ample: the fixture now uses a 2s child instead of a
-            # 60s one, so it finishes in well under a second even on a loaded
-            # shard; the timeout only guards a genuinely hung Git Bash.
             result = run_bash_fixture([str(script), str(ROOT)],
                 capture_output=True, text=True, timeout=20)
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)

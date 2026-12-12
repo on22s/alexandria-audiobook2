@@ -73,7 +73,8 @@ r=pathlib.Path(os.environ['FIXTURE_ROOT'])
 assert (r/'server.pid').exists()
 with (r/'evaluators').open('a') as f: f.write(json.dumps(sys.argv[1:])+'\\n')
 if os.environ.get('FIXTURE_EVALUATOR_BLOCK') == '1':
- (r/'blocked').write_text(json.dumps({'owner':int(os.environ['ALEXANDRIA_GPU_LOCK_PID']),'evaluator':os.getpid()}))
+ (r/'blocked.tmp').write_text(json.dumps({'owner':int(os.environ['ALEXANDRIA_GPU_LOCK_PID']),'evaluator':os.getpid()}))
+ os.replace(r/'blocked.tmp', r/'blocked')
  while not (r/'release').exists(): time.sleep(.01)
 rc=int(os.environ.get('FIXTURE_EVALUATOR_RC','0'))
 if rc: raise SystemExit(rc)
@@ -255,7 +256,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_CLEANUP_FAIL') == '1' else 0)
         process = self.launch(CHAINS[1], FIXTURE_EVALUATOR_BLOCK='1')
         owner = None
         try:
-            self.wait_marker('blocked')
+            self.wait_marker('blocked', process)
             identities = json.loads((self.root / 'blocked').read_text())
             owner = identities['owner']
             server = int((self.root / 'server.pid').read_text())

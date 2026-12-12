@@ -66,7 +66,7 @@ STAGE_RESULT[spread_build]=ok
     def test_cleanup_holds_lease_until_shutdown_finishes(self):
         process=self.launch_generation(FIXTURE_BLOCK='1')
         try:
-            self.wait_marker('reclaimed')
+            self.wait_marker('reclaimed', process)
             with open(self.env['GPU_LOCK'],'a') as lock:
                 with self.assertRaises(BlockingIOError):fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         finally:

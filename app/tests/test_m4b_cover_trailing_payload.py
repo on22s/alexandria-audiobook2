@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from routers import editor
 from tests import test_chapter_export as fixtures
-from tests.test_m4b_cover_admission import image_bytes
+from tests.test_m4b_cover_admission import COVER_TOOL_TIMEOUT, image_bytes
 
 
 def get_minimal_jpeg():
@@ -52,7 +52,7 @@ class M4bCoverTrailingPayloadTests(unittest.TestCase):
             self.assertTrue(ok, message)
             exported = subprocess.run(['ffprobe', '-v', 'error', '-show_streams',
                                        '-of', 'json', str(root / 'audiobook.m4b')],
-                                      capture_output=True, text=True, check=True, timeout=10)
+                                      capture_output=True, text=True, check=True, timeout=COVER_TOOL_TIMEOUT)
             pictures = [row for row in json.loads(exported.stdout)['streams']
                         if row.get('disposition', {}).get('attached_pic')]
             self.assertEqual(1, len(pictures))
@@ -65,7 +65,7 @@ class M4bCoverTrailingPayloadTests(unittest.TestCase):
             subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi',
                             '-i', 'color=c=black:s=16x16:r=5:d=1', '-c:v', 'libx264',
                             '-threads', '1', '-preset', 'ultrafast', '-f', 'mpegts', str(tail)],
-                           check=True, capture_output=True, timeout=10)
+                           check=True, capture_output=True, timeout=COVER_TOOL_TIMEOUT)
             video = tail.read_bytes()
             pm, chunks = fixtures._project(str(root))
             pm.save_chunks(chunks)
@@ -82,7 +82,7 @@ class M4bCoverTrailingPayloadTests(unittest.TestCase):
                         self.assertFalse(video in cover.read_bytes(), 'published cover retained video payload')
                         probe = subprocess.run(['ffprobe', '-v', 'error', '-show_streams',
                                                 '-show_format', '-of', 'json', str(cover)],
-                                               capture_output=True, text=True, check=True, timeout=10)
+                                               capture_output=True, text=True, check=True, timeout=COVER_TOOL_TIMEOUT)
                         details = json.loads(probe.stdout)
                         self.assertNotEqual('mpegts', details['format']['format_name'])
                         self.assertEqual(['mjpeg' if fmt == 'JPEG' else 'png'],
@@ -91,7 +91,7 @@ class M4bCoverTrailingPayloadTests(unittest.TestCase):
                         self.assertTrue(ok, message)
                         exported = subprocess.run(['ffprobe', '-v', 'error', '-show_streams',
                                                    '-of', 'json', str(root / 'audiobook.m4b')],
-                                                  capture_output=True, text=True, check=True, timeout=10)
+                                                  capture_output=True, text=True, check=True, timeout=COVER_TOOL_TIMEOUT)
                         streams = json.loads(exported.stdout)['streams']
                         pictures = [row for row in streams if row.get('disposition', {}).get('attached_pic')]
                         self.assertEqual(1, len(pictures))
