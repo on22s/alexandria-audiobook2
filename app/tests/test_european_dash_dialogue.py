@@ -110,3 +110,107 @@ class EuropeanDialogueTests(unittest.TestCase):
                 parts, _ = ds.split_dash_line(line, 1, len(line))
                 self.assertEqual([("SPOKEN", 2, len(line))], parts)
                 self.check_line(f"— Ah, {tag}.", [("SPOKEN", "Ah,"), ("NARRATOR", tag + ".")])
+
+    def test_dash_tag_comma_tail_is_unverified_narration(self):
+        from three_pass_generate import quote_regions_decision
+
+        for speech, tag, tail in (
+                ("Sono io!", "rispose il burattino,", "ridendo."),
+                ("¡Soy yo!", "respondió el muñeco,", "riendo."),
+                ("C'est moi !", "répondit le pantin,", "en riant."),
+                ("Ja", "sagte er,", "lachend."), ("Tak", "powiedział Jan,", "śmiejąc się.")):
+            with self.subTest(tag=tag):
+                line = f"— {speech} —{tag} {tail}"
+                parts, ambiguous = ds.split_dash_line(line, 1, len(line))
+                self.assertEqual([("SPOKEN", speech), ("NARRATOR", f"{tag} {tail}")],
+                                 [(kind, line[a:b]) for kind, a, b in parts])
+                self.assertTrue(ambiguous)
+                self.assertEqual([(line.index(tail), len(line))], ds.dash_line_unverified_tails(line))
+                analysis = pq.analyze_outer_quote_regions(line, auto_quote_roles=True)
+                self.assertEqual((None, None), quote_regions_decision("auto", line, analysis))
+                rows, resolution = quote_regions_decision("quotes", line, analysis)
+                self.assertEqual("quote_forced", resolution)
+                self.assertEqual([speech], [r["text"] for r in rows if r["type"] == "SPOKEN"])
+
+        line = "— Sì — disse Marco,"
+        self.assertTrue(ds.split_dash_line(line, 1, len(line))[1])
+
+    def test_dash_tag_comma_waits_for_next_dash(self):
+        self.check_line("— Sì — rispose Luca, ridendo, e si alzò.\xa0—\u202fVieni.",
+                        [("SPOKEN", "Sì"), ("NARRATOR", "rispose Luca, ridendo, e si alzò."),
+                         ("SPOKEN", "Vieni.")])
+        self.check_line("— Я не понимаю,\xa0— сказал он тихо,\xa0— что же ты хочешь?",
+                        [("SPOKEN", "Я не понимаю,"), ("NARRATOR", "сказал он тихо,"),
+                         ("SPOKEN", "что же ты хочешь?")])
+        self.check_line("— Sí —dijo Juan, sonriendo—. Vamos.",
+                        [("SPOKEN", "Sí"), ("NARRATOR", "dijo Juan, sonriendo"), ("SPOKEN", "Vamos.")])
+        self.check_line("— Oui, répondit-il,\xa0je viens demain.",
+                        [("SPOKEN", "Oui,"), ("NARRATOR", "répondit-il,"), ("SPOKEN", "je viens demain.")])
+
+    def test_gate_without_analysis_protects_each_split_opening(self):
+        line = "— Non lo so — disse Marco —, forse domani."
+        wrong = [{"type": "NARRATOR", "text": "Non lo so disse Marco, forse domani."}]
+        gold = [{"type": "SPOKEN", "text": "Non lo"}, {"type": "SPOKEN", "text": "so"},
+                {"type": "NARRATOR", "text": "disse Marco"}, {"type": "SPOKEN", "text": "forse domani."}]
+        for prefix in ("", "— Oui, dit Luc.\n"):
+            with self.subTest(prefix=prefix):
+                rows = ([{"type": "SPOKEN", "text": "Oui,"}, {"type": "NARRATOR", "text": "dit Luc."}]
+                        if prefix else [])
+                report = pq.validate_segment_quality(prefix + line, rows + wrong)
+                self.assertFalse(report["passed"])
+                self.assertIn("quote_region_misclassified", [f["code"] for f in report["findings"]])
+                self.assertTrue(pq.validate_segment_quality(prefix + line, rows + gold)["passed"])
+
+    def test_ellipsis_starts_speech_after_a_breadcrumb(self):
+        for dots in ("…", "..."):
+            with self.subTest(dots=dots):
+                text = f"Menu » Chapitre\n«{dots}Oui», dit-il. «{dots}Non», dit-elle."
+                self.assertEqual(("«", "»"), ds.get_guillemet_direction(text))
+                self.assertEqual(0, ds._count_guillemet_shapes(text, "»", "«"))
+                self.assertEqual(4, ds._count_guillemet_shapes(text, "«", "»"))
+                self.assertEqual([dots + "Oui", dots + "Non"],
+                                 [text[a:b] for a, b in ds.spoken_spans(text, "paired_quotes")])
+        self.assertEqual(("«", "»"), ds.get_guillemet_direction("Menu » Chapitre\n« … Oui », dit-il."))
+        self.assertEqual(("»", "«"), ds.get_guillemet_direction("Menü « Kapitel\n»…Ja«, sagte er."))
+
+    def test_guillemet_votes_distinguish_padding_and_punctuation(self):
+        for mark in ("…", ","):
+            self.assertEqual(0, ds._count_guillemet_shapes(f"Voir « {mark} » ici.", "«", "»"))
+        self.assertEqual(1, ds._count_guillemet_shapes("\xa0« Bonjour", "«", "»"))
+        self.assertEqual(1, ds._count_guillemet_shapes("Fin », dit-il.", "«", "»"))
+
+    def test_horizontal_spaces_in_turns_abbreviations_and_measurements(self):
+        for pad in (" ", "\t", "\xa0", "\u202f"):
+            with self.subTest(pad=pad):
+                text = f"Il se tut un moment.{pad}—{pad}Bonjour,{pad}—{pad}dit Paul en riant."
+                self.assertEqual([(23, 31)], ds.get_interior_dash_ambiguities(text, "dash_lines"))
+                self.check_line(f"— Oui, dit M{pad}. Homais,{pad}je viens.",
+                                [("SPOKEN", "Oui,"), ("NARRATOR", f"dit M{pad}. Homais,"),
+                                 ("SPOKEN", "je viens.")])
+                self.assertTrue(ds.is_measurement_continuation(f'6"{pad}by{pad}8"', 1))
+                self.assertFalse(ds.is_measurement_continuation(f'6"{pad}and{pad}8 people', 1))
+
+    def test_weak_dash_space_and_continuation_offsets(self):
+        text = "Fin.\xa0\n\u202f--Bonjour tout le monde !\n\xa0Voici Luc."
+        self.assertEqual(["Bonjour tout le monde !"], [m.group(1) for m in ds._weak_dash_evidence(text)])
+        self.assertEqual([(text.index("Voici"), len(text))], ds._weak_dash_continuation_ranges(text))
+        self.assertFalse(ds._has_weak_dash_speech_opener("\xa0--\xa0", 0, 4))
+
+    def test_crlf_and_inverted_russian_tag(self):
+        line = "— Да, громко сказал Иван.\r\n— Нет."
+        self.assertEqual([("SPOKEN", 2, 5), ("NARRATOR", 6, line.index("\r"))],
+                         ds.split_dash_line(line, 1, line.index("\n"))[0])
+
+    def test_padded_earlier_speaker_controls_continuation(self):
+        for name, expected in (("Paul", {0: "PAUL"}), ("Jean", {})):
+            source = f"«\xa0Oui,\xa0» said {name}. «Non,» said Paul. «Demain.»"
+            row = {"type": "SPOKEN", "text": "Demain."}
+            self.assertEqual(({}, expected), pq.get_attribution_tag_proofs([row], source, {"PAUL", "JEAN"}))
+
+    def test_italian_conjunction_and_first_person_are_speech(self):
+        line = "— Sì, ma Luca disse."
+        self.assertEqual([("SPOKEN", 2, len(line))], ds.split_dash_line(line, 1, len(line))[0])
+        # Even if a later table adds the first-person form, the guard must veto it.
+        from unittest.mock import patch
+        with patch.object(ds, "_dash_tag_verb", return_value=(0, 1)):
+            self.assertEqual(ds._DASH_NOT_TAG, ds._get_dash_tag_verdict("dissi.", 0, 6, ","))

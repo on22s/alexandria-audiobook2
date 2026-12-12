@@ -43,6 +43,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             LINE_BREAK as _LINE_BREAK,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
                             classify_german_high_marks as _classify_german_high_marks,
+                            dash_line_opening_prefixes as _dash_openings,
                             dash_line_unverified_prefixes as _dash_prefixes,
                             dash_line_unverified_ranges as _dash_ranges,
                             digit_ended_german_speech_closes
@@ -3730,9 +3731,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         quote_analysis = None
     if not quote_analysis and unverified_prefixes is None and \
             not any(char in source_text for char in _QUOTE_CHARS):
-        # A dash book with no evidenced split is unchecked, as before. An
-        # unverified dash line is not: its opening speech is still checked.
-        unverified_prefixes = _dash_prefixes(source_text) or None
+        # Without analysis, protect the opening speech even when a known
+        # tag made the split confident. Leave the rest to the model.
+        unverified_prefixes = _dash_openings(source_text) or None
         if unverified_prefixes is None:
             try:
                 from dialogue_spans import detect_convention
@@ -3775,7 +3776,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             findings.append({
                 "code": "quote_region_misclassified", "entry_number": entry_number,
                 "rule": "unverified_dash_speech",
-                "message": "The opening speech of an unverified dash line must be SPOKEN; the rest of the line is unchecked."})
+                "message": "The opening speech of a dash line must be SPOKEN."})
     if not quote_analysis:
         if unverified_prefixes is not None:
             return findings, "ran"
@@ -14995,7 +14996,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     def get_following_tag_speaker(span_pos):
         """Speaker named by the tag immediately after a span, or None."""
         span_end = spans[span_pos][1]
-        after_span = source_text[span_end:span_end + 160].lstrip(_HORIZONTAL_SPACE)
+        # Raw pair bounds already include the padding inside the closer.
+        after_span = source_text[span_end:span_end + 160]
         if not after_span:
             return None
         direct = _get_direct_speech_tag(

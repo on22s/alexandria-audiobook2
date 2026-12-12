@@ -223,7 +223,7 @@ def _weak_dash_is_hard_wrap(text, start):
     table, so a fourth form cannot be missed here (Rule 15, #2447 gate 3 nit 2).
     """
     line_start = text.rfind("\n", 0, start) + 1
-    previous = text[:max(0, line_start - 1)].rsplit("\n", 1)[-1].rstrip(" \t")
+    previous = text[:max(0, line_start - 1)].rsplit("\n", 1)[-1].rstrip(HORIZONTAL_SPACE)
     if not previous:
         return False
     if _line_dash_mark(previous)[0]:
@@ -343,9 +343,9 @@ def _has_weak_dash_speech_opener(text, start, end):
         if _weak_dash_run_joins_words(text, run.start(), run.end()):
             continue
         body = run.end()
-        while body < end and text[body] in " \t":
+        while body < end and text[body] in HORIZONTAL_SPACE:
             body += 1
-        if body < end or text[start:run.start()].strip(" \t"):
+        if body < end or text[start:run.start()].strip(HORIZONTAL_SPACE):
             return True
     return False
 
@@ -538,10 +538,9 @@ def get_dash_mark_length(text, index):
 
 
 # The paired-quote repair in pass_quality uses a separate English vocabulary.
-# Dash tags share this table. Forms before "said" need a subject, since
-# disse, sagte and сказал can also mean "I said". They cannot establish
-# weak -- dialogue by themselves (#2447).
-_DASH_REPORTING_VERBS = (
+# These forms need a subject because disse, sagte and сказал can also
+# mean "I said". They cannot establish weak -- dialogue by themselves.
+_DASH_SUBJECT_VERBS = (
     # Italian and Portuguese share disse.
     "disse|dissero|rispose|risposero|chiese|domandò|aggiunse|esclamò|"
     "gridò|sussurrò|mormorò|continuò|replicò|spiegò|"
@@ -558,7 +557,9 @@ _DASH_REPORTING_VERBS = (
     # Polish
     "powiedział|powiedziała|powiedzieli|odparł|odparła|odpowiedział|"
     "odpowiedziała|zapytał|zapytała|spytał|spytała|dodał|dodała|"
-    "zawołał|zawołała|szepnął|szepnęła|krzyknął|krzyknęła|"
+    "zawołał|zawołała|szepnął|szepnęła|krzyknął|krzyknęła"
+)
+_DASH_ANCHOR_VERBS = (
     # English (past and 3sg present; bare infinitives omitted so spoken
     # imperatives like "don't ask" do not trigger a split)
     "said|says|replied|replies|answered|answers|asked|asks|"
@@ -626,10 +627,9 @@ _DASH_REPORTING_VERBS = (
     "pensa|pensait|pensaient|songea|songeait|"
     "objecta|objectait|objectaient|objecte|objectent"
 )
+_DASH_REPORTING_VERBS = _DASH_SUBJECT_VERBS + "|" + _DASH_ANCHOR_VERBS
 _DASH_TAG_FORMS = tuple(_DASH_REPORTING_VERBS.split("|"))
-_DASH_ANCHOR_START = _DASH_TAG_FORMS.index("said")
-_DASH_REQUIRES_SUBJECT = frozenset(_DASH_TAG_FORMS[:_DASH_ANCHOR_START])
-_DASH_ANCHOR_VERBS = "|".join(_DASH_TAG_FORMS[_DASH_ANCHOR_START:])
+_DASH_REQUIRES_SUBJECT = frozenset(_DASH_SUBJECT_VERBS.split("|"))
 # Spanish compound tags: auxiliary `ha`/`había` + participle (`ha dicho Ana`)
 # is one verb phrase, not the auxiliary alone (#2390 review 3 finding 5).
 # First-person `he`/`hemos` stay out, like every other first-person form.
@@ -648,7 +648,7 @@ _WEAK_DASH_VERB = re.compile(
     rf"(?:{_DASH_ANCHOR_VERBS})(?:les|le|me|te|se|lo|la)?(?!\w)",
     re.IGNORECASE)
 _DASH_VERB = re.compile(
-    rf"(?:{'|'.join(_DASH_TAG_FORMS[:_DASH_ANCHOR_START])})(?!\w)|{_WEAK_DASH_VERB.pattern}",
+    rf"(?:{_DASH_SUBJECT_VERBS})(?!\w)|{_WEAK_DASH_VERB.pattern}",
     re.IGNORECASE)
 # Words before a reporting verb may name a subject but never an object,
 # conjunction, relative, adverb or determiner (#2329 review finding 2).
@@ -678,6 +678,10 @@ _DASH_OTHER_PERSON = frozenset(
 # `se disait-elle`, `me dijo`).
 _DASH_CLITICS = frozenset(
     "me te se nos os lui leur le les en mi ti gli ci vi lhe lhes".split())
+# Italian lui can also be the subject. Russian manner adverbs can precede
+# an inverted tag (тихо сказал Алексей).
+_DASH_SUBJECT_CLITICS = frozenset({"lui"})
+_DASH_MANNER_ADVERBS = frozenset({"тихо", "громко"})
 # Complementizers that begin a reported clause (`dice Pepe que…`, `dijo que
 # sí`). Relative pronouns (`qui`, `who`, `which`, `dont`) are deliberately
 # absent: `replicó un viejo ladino que montaba…` and `interrompit Charles qui
@@ -761,14 +765,15 @@ _DASH_IMPERATIVE_OBJECT_PREPOSITIONS = frozenset(
 # continuing their command (`— Allons! avoue.`, `— ¡Vamos! contesta.`;
 # #2390 gate 2 G1-c).
 _DASH_IMPERATIVE_INTRODUCERS = (",", "!", "?", "…", "...")
+_DASH_MARK_RE = re.compile(_DASH_MARK_PATTERN)
 _DASH_BREAK = re.compile(rf"\.{{3}}|{_DASH_MARK_PATTERN}|[,!?…]")
 _DASH_TAG_INTRODUCERS = "!?…"
 # A possible turn after narration, with a second dash introducing its tag.
 # Its formatting establishes uncertainty, not speech or a speaker identity.
 INTERIOR_DASH_TURN = re.compile(
-    rf"[.!?。！？…][ \t]+{_DASH_MARK_PATTERN}[ \t]*"
-    rf"(\S(?:(?!{_DASH_MARK_PATTERN})[^\r\n])*?[,!?！？…])[ \t]+"
-    rf"{_DASH_MARK_PATTERN}[ \t]+\S")
+    rf"[.!?。！？…][{HORIZONTAL_SPACE}]+{_DASH_MARK_PATTERN}[{HORIZONTAL_SPACE}]*"
+    rf"(\S(?:(?!{_DASH_MARK_PATTERN})[^\r\n])*?[,!?！？…])[{HORIZONTAL_SPACE}]+"
+    rf"{_DASH_MARK_PATTERN}[{HORIZONTAL_SPACE}]+\S")
 # Script form: a speaker label, a colon, then the line.
 LABEL_LINE = re.compile(r"^[ \t]*([A-Z][A-Z .'’-]{1,30}):[ \t]+(\S.*)$", re.M)
 
@@ -1513,14 +1518,16 @@ def _count_guillemet_shapes(text, opener, closer):
     A padded pair votes together. A lone mid-line breadcrumb ("Menu »
     Next") casts no vote. Closing punctuation cannot start a speech.
     """
+    # An ellipsis introducing a word belongs to the opening speech.
+    closing_punct = r"(?!…\w|\.\.\.\w)[.,;:!?…]"
     opened = re.findall(
         rf"(?m)(?:^[{HORIZONTAL_SPACE}]*{opener}|(?<!\S){opener}(?=\S))"
-        rf"(?![{HORIZONTAL_SPACE}]*[.,;:!?…])"
+        rf"(?![{HORIZONTAL_SPACE}]*{closing_punct})"
         rf"|(?<!\S){opener}(?=[{HORIZONTAL_SPACE}]+[^\s{opener}{closer}.,;:!?…]"
         rf"[^{opener}{closer}\r\n]*[{HORIZONTAL_SPACE}]{closer}(?:{_CLOSE_FOLLOW}|$))", text)
     closed = re.findall(
         rf"(?m)(?<=\S){closer}(?={_CLOSE_FOLLOW}|$)"
-        rf"|{closer}(?=[,.;:!?…]|[{HORIZONTAL_SPACE}]*$)", text)
+        rf"|{closer}(?={closing_punct}|[{HORIZONTAL_SPACE}]*$)", text)
     return len(opened) + len(closed)
 
 
@@ -1621,7 +1628,7 @@ def _is_closer_shaped(text, position):
 
 def _skip_spaces(text, index):
     """-> offset of the first non-space at or after `index`."""
-    while index < len(text) and text[index] in " \t":
+    while index < len(text) and text[index] in HORIZONTAL_SPACE:
         index += 1
     return index
 
@@ -2454,7 +2461,7 @@ def _dash_tag_clause_end(text, start, limit):
             if text.startswith("...", index):
                 return index + 3, "..."
             before = index - 1
-            while before >= start and text[before] in " \t":
+            while before >= start and text[before] in HORIZONTAL_SPACE:
                 before -= 1
             word_end = before
             while before >= start and text[before].isalpha():
@@ -2690,13 +2697,11 @@ def _get_dash_tag_verdict(text, pos, limit, introducer):
         if (tail and tail[0].lower() in _DASH_CLITICS
                 and text[words[verb_index].end():words[subject_index].start()] == "-"):
             tail = tail[1:]
-        # Italian lui is also a subject. A Russian manner adverb can
-        # introduce an inverted tag, as in тихо сказал Алексей.
-        if before in (["тихо"], ["громко"]) or (
-                tail and len(before) == 1 and before[0].lower() in _DASH_CLITICS):
+        if len(before) == 1 and (before[0] in _DASH_MANNER_ADVERBS
+                                 or (tail and before[0].lower() in _DASH_CLITICS)):
             before = []
         subject = before[-1] if before else tail[0] if tail else ""
-        if subject.lower() != "lui" and not _dash_word_looks_like_subject(subject):
+        if subject.lower() not in _DASH_SUBJECT_CLITICS and not _dash_word_looks_like_subject(subject):
             return _DASH_NOT_TAG
     if not before:
         if (introducer in _DASH_IMPERATIVE_INTRODUCERS
@@ -2825,6 +2830,12 @@ def _split_dash_line_with_break(text, start, end):
         pending_unverified = False
         parts.append(("SPOKEN", speech_start, speech_end))
         clause_end, delimiter = _dash_tag_clause_end(text, after, limit)
+        if delimiter == "," and sep in _DASH_SEPS:
+            # A comma inside a dash-opened tag can introduce more narration.
+            # Only another dash on this line resumes speech.
+            closing = _DASH_MARK_RE.search(text, clause_end, limit)
+            if closing:
+                clause_end, delimiter = closing.end(), closing.group()
         if delimiter in _DASH_SEPS:
             # A closing dash ends the tag and the same character resumes
             # speech (`—Hola —dijo Ana—. Vamos.`).
@@ -2838,7 +2849,7 @@ def _split_dash_line_with_break(text, start, end):
                 resume += 1
             speech_start = scan = resume
             continue
-        if delimiter == ",":
+        if delimiter == "," and sep not in _DASH_SEPS:
             # An incise: speech resumes after the comma
             # (`— Oui, répondit-il, je viens demain.`). The tag span keeps the
             # comma so the line's text stays accounted for.
@@ -2863,8 +2874,9 @@ def _split_dash_line_with_break(text, start, end):
                 resume += 1
             speech_start = scan = resume
             continue
-        if resume < limit:
+        if resume < limit or delimiter == ",":
             unverified = True
+        if resume < limit:
             unverified_ranges.append((resume, limit))
         parts.append(("NARRATOR", after, limit))
         speech_start = limit
@@ -2872,8 +2884,6 @@ def _split_dash_line_with_break(text, start, end):
     if not split_any:
         return [("SPOKEN", start, end)], pending_unverified, first_break, []
     close_unverified(limit)
-    while speech_start < limit and text[speech_start] in HORIZONTAL_SPACE:
-        speech_start += 1
     if speech_start < limit:
         parts.append(("SPOKEN", speech_start, limit))
     return parts, unverified, first_break, unverified_ranges
@@ -2902,11 +2912,18 @@ def dash_line_unverified_prefixes(text, convention=None, weak_dash=None):
     `iter_dash_lines`: a whole-book caller passes them so a weak `--` line is
     scanned under the same per-line predicate as labelling (Rule 15).
     """
+    return dash_line_opening_prefixes(text, convention, weak_dash, ambiguous_only=True)
+
+
+def dash_line_opening_prefixes(text, convention=None, weak_dash=None, *, ambiguous_only=False):
+    """Return the speech before each line's first interior break."""
     prefixes = []
     for match in iter_dash_lines(text, convention, weak_dash):
         _parts, ambiguous, first_break, _ranges = _split_dash_line_with_break(
             text, match.start(1), match.end(1))
-        if ambiguous and first_break is not None and first_break[0] < first_break[1]:
+        if ambiguous_only and not ambiguous:
+            continue
+        if first_break is not None and first_break[0] < first_break[1]:
             prefixes.append(text[first_break[0]:first_break[1]].strip())
     return prefixes
 
