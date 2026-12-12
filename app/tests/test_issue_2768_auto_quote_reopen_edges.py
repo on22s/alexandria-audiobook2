@@ -159,9 +159,14 @@ class InchOrCloserTests(unittest.TestCase):
         # The quoted number may end its paragraph.
         self.assertFalse(pq._has_inch_or_reopen_mark(
             "He saw the number “21”\n\n“Oh, kisses,” he laughed."))
-        self.assertEqual([("NARRATOR", "He saw the big black number"), ("SPOKEN", "21"),
-                          ("NARRATOR", ", and crosses."), ("SPOKEN", "Oh, kisses,"),
-                          ("NARRATOR", "he laughed.")], certified(text))
+        # The marks settle the boundaries. The number itself may be a
+        # mention (#3076), so Auto asks the model for its role.
+        rows = [("NARRATOR", "He saw the big black number"), ("SPOKEN", "21"),
+                ("NARRATOR", ", and crosses."), ("SPOKEN", "Oh, kisses,"), ("NARRATOR", "he laughed.")]
+        self.assertEqual(_rows(*rows), analyze(text)["regions"])
+        self.assertEqual([], certified(text))
+        self.assertEqual([], codes(text, rows))
+        self.assertEqual([], codes(text, [("NARRATOR", "He saw the big black number “21”, and crosses."), *rows[3:]]))
         for left, right in (("“", "”"), ('"', '"'), ("＂", "＂")):
             source = text.replace("“", left).replace("”", right)
             with self.subTest(source=source):
