@@ -339,17 +339,6 @@ jobs:
           if-no-files-found: warn
       - name: Verify materialized Git gold links and repeat scoring on Windows
         run: python -m unittest tests.test_legacy_attribution_audit tests.test_pipeline_repeat_scoring -v
-      - name: Verify native Windows subprocess ownership
-        env:
-          PYTHONPATH: .
-        run: python tests/native_windows_owner_checks.py
-      - name: Verify native ownership through a real Python virtual environment
-        env:
-          PYTHONPATH: .
-        run: |
-          python -m venv --system-site-packages .native-owner-venv
-          .native-owner-venv/Scripts/python.exe -c "import sys; assert sys.executable != sys._base_executable; assert sys.prefix != sys.base_prefix"
-          .native-owner-venv/Scripts/python.exe tests/native_windows_owner_checks.py
       - name: Verify native Windows resource admission and mutation locks
         run: python -m unittest tests.test_task_resources -v
       - name: Verify native Windows export staging ownership and cleanup
@@ -379,6 +368,18 @@ jobs:
         run: python -c "import subprocess; subprocess.run(['ffmpeg', '-version'], check=True); subprocess.run(['ffprobe', '-version'], check=True)"
       - name: Install pinned encoding dependencies for native Windows sound delivery
         run: python -m pip install 'av==17.0.0' 'Pillow==12.3.0'
+      # The read-aloud retry builds a synthetic EPUB through the Editor and FFmpeg.
+      - name: Verify native Windows subprocess ownership
+        env:
+          PYTHONPATH: .
+        run: python tests/native_windows_owner_checks.py
+      - name: Verify native ownership through a real Python virtual environment
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m venv --system-site-packages .native-owner-venv
+          .native-owner-venv/Scripts/python.exe -c "import sys; assert sys.executable != sys._base_executable; assert sys.prefix != sys.base_prefix"
+          .native-owner-venv/Scripts/python.exe tests/native_windows_owner_checks.py
       - name: Verify native Windows sound snapshot, staging, and complete delivery exports
         run: >-
           python -m unittest tests.test_sound_design_publication tests.test_sound_design_delivery

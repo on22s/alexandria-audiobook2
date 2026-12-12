@@ -600,8 +600,15 @@ class FinalPunctuationPlannerTests(unittest.TestCase):
             for index, value in builtins.enumerate(values, start):
                 yield CountedIndex(index), value
 
-        with patch.object(qa, 'enumerate', enumerate_indexes, create=True):
+        # A C-level list copy at each lookup costs no extra Python comparisons.
+        import bisect
+        with patch.object(qa, 'enumerate', enumerate_indexes, create=True), \
+                patch.object(bisect, 'bisect_left', wraps=bisect.bisect_left) as lookup:
             windows = qa.get_aligner_windows(60.0, sentences, text=text)
+        self.assertGreater(lookup.call_count, 1)
+        candidates = lookup.call_args_list[0].args[0]
+        for call in lookup.call_args_list:
+            self.assertIs(candidates, call.args[0], 'each lookup must reuse the spoken index')
         self.assertGreater(comparisons[0], 0, 'cost instrumentation must observe actual index work')
         self.assertLessEqual(comparisons[0], 4 * len(sentences),
                              'punctuation folding repeatedly compares all spoken candidates')
@@ -613,8 +620,8 @@ class FinalPunctuationPlannerTests(unittest.TestCase):
 
     def test_planner_work_grows_linearly_whatever_the_fold_compares(self):
         # The index monitor above misses a rescan keyed on character offsets
-        # (#1874 F4). Count every bytecode qwen_align executes instead, so any
-        # quadratic fold shows up whatever values it compares.
+        # (#1874 F4). Count Python opcodes to catch rescans by other keys.
+        # Work inside C functions is invisible to this counter.
         def planner_opcodes(pairs):
             text = 'w. ! ' * pairs
             ranges = qa.cover_ranges(text, qa.split_sentences(text))
@@ -641,6 +648,7 @@ class FinalPunctuationPlannerTests(unittest.TestCase):
                 sys.settrace(previous)
             return count[0]
 
+        planner_opcodes(4)  # Python 3.12+ can undercount the first traced call.
         small, large = planner_opcodes(16), planner_opcodes(128)
         self.assertGreater(small, 0, 'cost instrumentation must observe planner work')
         # Eight times the input runs about 7.3 times the bytecode when linear;

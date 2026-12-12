@@ -136,6 +136,107 @@ while not pathlib.Path(sys.argv[4]).exists():
     def test_closed_pipe_retains_detached_child_ownership(self):
         self.check_detached_child(True)
 
+    def test_readaloud_retains_live_job_until_exit_and_allows_fresh_build(self):
+        from unittest.mock import Mock
+        from tests.test_readalong_qwen import _CaptureTasks, _FixtureMixin
+        fixture = _FixtureMixin()
+        self.addCleanup(fixture.doCleanups)
+        tmp = fixture._mkdtmp()
+        environment = patch.dict(os.environ, ALEXANDRIA_DATA_DIR=tmp)
+        environment.start()
+        self.addCleanup(environment.stop)
+        import core
+        import qwen_runtime
+
+        editor, _manager = fixture._fixture(tmp)
+        capability = fixture._ready_capability(fixture._mkdtmp())
+        capability["runtime_identity"] = capability.pop("runtime")
+        capability["devices"] = [dict(device="cuda:0", capability=[8, 6],
+                                      free_bytes=6 * 1024**3, total_bytes=8 * 1024**3)]
+        name = "readaloud_epub"
+        state = dict(running=False, cancel=False)
+        tasks = _CaptureTasks()
+        gate = Path(tmp) / "release-worker"
+        worker = """import pathlib, sys, time
+deadline = time.monotonic() + 60
+while not pathlib.Path(sys.argv[1]).exists():
+    if time.monotonic() >= deadline:
+        sys.exit(1)
+    time.sleep(.02)
+"""
+
+        def deny_termination(handle, code):
+            ctypes.set_last_error(5)
+            return 0
+
+        def launch(*args, **kwargs):
+            # Cancel after launch so the real alignment cleanup closes the job.
+            state["cancel"] = True
+            return process
+
+        acquire = core.acquire_gpu_lock
+        with patch.object(core, "API_LOG_DIR", tmp), \
+                patch.dict(core.process_state, {name: state}), \
+                patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \
+                patch.object(core, "acquire_gpu_lock", lambda: acquire(Path(tmp) / "gpu.lock")), \
+                patch.object(core, "release_gpu_lock", wraps=core.release_gpu_lock) as release, \
+                patch.object(core.project_manager, "ensure_idle_local_models_released", return_value=True), \
+                patch.object(qwen_runtime, "get_qwen_capability", return_value=capability):
+            with patch.object(core, "_reap_gpu_leases"):
+                editor._start_readaloud_epub(tasks, editor.ReadaloudEpubRequest(
+                    timing_mode="qwen", timing_device="cuda:0"))
+            claim = core._task_claims[name]
+            gpu = core._gpu_leases[name]
+            lease = claim["lease"]
+            claim["lease"] = Mock(wraps=lease)
+            process = start_windows_owned_subprocess([sys.executable, "-c", worker, str(gate)])
+            control = process._alexandria_windows_owner
+            try:
+                function, args, kwargs = tasks.registered[0]
+                with patch.object(qwen_runtime, "start_owned_subprocess", side_effect=launch) as start, \
+                        patch.object(control.job, "request_termination"), \
+                        patch.object(control.job.api, "TerminateJobObject", side_effect=deny_termination) as deny, \
+                        self.assertLogs(level="ERROR"), self.assertRaises(owner.WindowsOwnerCleanupError) as raised:
+                    function(*args, **kwargs)
+                start.assert_called_once()
+                deny.assert_called_with(control.job.handle, 1)
+                self.assertIs(control, raised.exception.owner)
+                self.assertEqual(5, raised.exception.errno)
+                self.assertIsNone(process.poll())
+                self.assertTrue(set(control.job.get_process_ids()) - {process.pid})
+                self.assertEqual("cleanup_failed", claim["phase"])
+                self.assertIs(gpu, core._gpu_leases[name])
+                self.assertTrue(core.get_task_lifecycle(name)["ownership_unconfirmed"])
+                with self.assertRaises(core.HTTPException) as busy:
+                    core.check_global_gpu_lock("audio")
+                self.assertIn("readaloud epub", busy.exception.detail)
+                release.assert_not_called()
+                claim["lease"].close.assert_not_called()
+                gate.touch()
+                self.assertEqual(0, process.wait(timeout=10))
+                control.job.ensure_stopped(deadline=time.monotonic() + 10)
+                control._cleanup_retry_at = 0
+                with patch.object(core.time, "sleep", side_effect=AssertionError("job still held")):
+                    core._reap_gpu_leases()
+                self.assertIsNone(control.job.handle)
+                self.assertFalse(core.release_gpu_task_claim(name, claim["id"]))
+                release.assert_called_once_with(gpu)
+                claim["lease"].close.assert_called_once_with()
+                core.check_global_gpu_lock("audio")
+
+                retry = _CaptureTasks()
+                editor._start_readaloud_epub(retry, editor.ReadaloudEpubRequest(timing_mode="chunk"))
+                self.assertEqual("running", core.get_task_lifecycle(name)["status"])
+                function, args, kwargs = retry.registered[0]
+                function(*args, **kwargs)
+                self.assertEqual("done", state["result"]["status"], state["result"])
+                self.assertEqual("idle", core.get_task_lifecycle(name)["status"])
+                release.assert_called_once_with(gpu)
+            finally:
+                control.close()
+                process.wait(timeout=10)
+                core.release_gpu_task_claim(name)
+
     def test_current_python_environment_override_and_explicit_handle_are_preserved(self):
         import msvcrt
         cases = ((worker, prefix, override)
@@ -377,7 +478,7 @@ def main():
         unittest.defaultTestLoader.loadTestsFromTestCase(NativeWindowsRetirementTests),
     ])
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    return 0 if result.wasSuccessful() and result.testsRun == 9 and not result.skipped else 1
+    return 0 if result.wasSuccessful() and result.testsRun == 10 and not result.skipped else 1
 
 
 if __name__ == '__main__':
