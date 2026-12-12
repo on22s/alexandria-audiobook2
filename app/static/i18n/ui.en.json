@@ -1727,6 +1727,7 @@
   "error.task.already_running": "{task} is already running.",
   "error.task.gpu_busy": "Cannot start {task}: {running} is currently running. Please wait for it to finish or cancel it to free up GPU VRAM.",
   "error.upload.docx_text_too_large": "Extracted DOCX text exceeds source upload limits.",
+  "error.upload.epub_corrupt": "Failed to process EPUB: the archive is corrupt.",
   "error.upload.epub_empty": "No readable text content found in EPUB.",
   "error.upload.epub_navigation_only": "The only text document in this EPUB is the navigation document (contents page), which was skipped because a table of contents is not story text.",
   "error.upload.epub_text_too_large": "Extracted EPUB text exceeds source upload storage limits.",

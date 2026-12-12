@@ -18,6 +18,10 @@ from project import ProjectManager
 from tests import test_chapter_export as fixtures
 
 
+# Allow three times the old 10 s budget for tool startup on loaded runners.
+COVER_TOOL_TIMEOUT = 30
+
+
 def image_bytes(fmt):
     data = io.BytesIO()
     Image.new('RGB', (32, 24), (30, 100, 170)).save(data, format=fmt)
@@ -88,7 +92,7 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                         ok, message = pm.merge_m4b(metadata={'cover_path': str(cover), 'title': 'Cover fixture'})
                         self.assertTrue(ok, message)
                         probe = subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(root / 'audiobook.m4b')],
-                                               capture_output=True, text=True, check=True, timeout=10)
+                                               capture_output=True, text=True, check=True, timeout=COVER_TOOL_TIMEOUT)
                         streams = json.loads(probe.stdout)['streams']
                         pictures = [row for row in streams if row.get('disposition', {}).get('attached_pic')]
                         self.assertEqual(1, len(pictures))

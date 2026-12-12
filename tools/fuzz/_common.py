@@ -338,7 +338,7 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # alexandria_alignment.get_epub_markup_refusal's documented refusals
     # (#2448): EPUB 3.3 forbids UTF-32, XML 1.0 forbids a leading U+0000, and
     # a BOM-first UTF-16 member that decodes to U+0000 is not well-formed; a
-    # whole BOM-less UTF-16 member cut mid code unit is truncated UTF-16
+    # whole BOM-less UTF-16 member cut mid code unit is malformed UTF-16
     # (review 6 NIT-2). All may be raised at a package member
     # (container/OPF) as well as inside the per-resource wrapper below.
     "EPUB resource is UTF-32 encoded",
@@ -347,7 +347,8 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # A BOM-less UTF-16 member whose real text contains another C0 control is
     # named for that control (review 7 NIT-D).
     "EPUB resource is not well-formed: it contains U+",
-    "EPUB resource is truncated UTF-16",
+    "EPUB resource is malformed UTF-16",
+    "EPUB resource looks mostly UTF-8 but declares ",
     # A lone surrogate is named for itself (#2654), and bytes a usable or
     # absent declaration's codec cannot decode are refused by codec instead
     # of being narrated as U+FFFD (#2449).
@@ -377,7 +378,8 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
     # A BOM-less UTF-16 member whose real text contains another C0 control is
     # named for that control (review 7 NIT-D).
     "EPUB resource is not well-formed: it contains U+",
-    "EPUB resource is truncated UTF-16",
+    "EPUB resource is malformed UTF-16",
+    "EPUB resource looks mostly UTF-8 but declares ",
     # A lone surrogate is named for itself (#2654), and bytes a usable or
     # absent declaration's codec cannot decode are refused by codec instead
     # of being narrated as U+FFFD (#2449).
@@ -398,7 +400,8 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # A BOM-less UTF-16 member whose real text contains another C0 control is
     # named for that control (review 7 NIT-D).
     "EPUB resource is not well-formed: it contains U+",
-    "EPUB resource is truncated UTF-16",
+    "EPUB resource is malformed UTF-16",
+    "EPUB resource looks mostly UTF-8 but declares ",
     # A lone surrogate is named for itself (#2654), and bytes a usable or
     # absent declaration's codec cannot decode are refused by codec instead
     # of being narrated as U+FFFD (#2449).

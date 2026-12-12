@@ -58,6 +58,7 @@ from alexandria_alignment import (
     decode_epub_markup,
     encode_epub_markup_as_utf8,
     get_epub_markup_refusal,
+    get_epub_navigation_export_bytes,
     get_toc_navigation,
     is_toc_navigation,
     is_safe_epub_member_name,
@@ -1686,7 +1687,7 @@ def _normalize_meta_charset_to_utf8(text):
     return ''.join(pieces) + text[kept:]
 
 
-def _normalize_retained_xhtml(raw, path):
+def _normalize_retained_xhtml(raw, path, *, navigation=False):
     """Return retained XHTML bytes as UTF-8 with a matching declaration.
 
     The builder preserves auxiliary XHTML (an image-only cover page, a
@@ -1704,14 +1705,14 @@ def _normalize_retained_xhtml(raw, path):
     A member the decoder cannot read keeps its original bytes; the output
     validator then reports its existing malformed-XHTML refusal instead of
     this copy changing the verification contract. A member the shared
-    decision refuses by name (UTF-32, U+0000, truncated UTF-16) fails here
+    decision refuses by name (UTF-32, U+0000, malformed UTF-16) fails here
     with that name: the raw copy would gain a UTF-8 declaration from
     :func:`_ensure_html5_doctype` and be named for that copy instead (#2471).
-    No retained resource is narrated, so a declaration its UTF-8 bytes
-    contradict is read as declared, as main exported it, rather than failing
-    an export whose import already succeeded: import loses only the table of
-    contents of such a navigation document (#2707 review 4 L3).
+    Recover mislabelled UTF-8 only in the navigation document. Auxiliary
+    pages keep their declared codec.
     """
+    if navigation:
+        raw = get_epub_navigation_export_bytes(raw)
     try:
         return encode_epub_markup_as_utf8(
             _normalize_meta_charset_to_utf8(
@@ -2940,11 +2941,10 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
         raw = _read_archive_member_bounded(
             archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
     try:
-        # size-bounded archive member. No reader narrates an NCX, so a
-        # declaration its UTF-8 labels contradict is read as declared, as main
-        # exported it, like the retained navigation document (#2707 reviews 4
-        # L3 and 5 F1).
-        root = parse_epub_xml(raw, ncx_path, package=True)
+        # The bounded NCX uses the same strict multi-byte retry as a nav.
+        root = parse_epub_xhtml_chapter(
+            get_epub_navigation_export_bytes(raw), ncx_path,
+            errors='strict', package=True)
     except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, in the spine or out of it (#2461's rule; review
         # gate 2 MEDIUM-1): an NCX the shared decode refuses, or that does not
@@ -3607,6 +3607,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as source:
         infos = source.infolist()
         member_index = _get_archive_member_index(infos)
+        nav_item_info = manifest.get(nav_items[0].get('id')) if nav_items else None
         xhtml_paths = {item["path"] for item in manifest.values()
                        if item.get('media_type') == XHTML_MEDIA_TYPE}
         for info in infos:
@@ -3625,21 +3626,20 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                     _read_archive_member_bounded(
                         source, info.filename, _get_retained_xml_limit(),
                         member_index=member_index),
-                    info.filename)
+                    info.filename, navigation=bool(
+                        nav_item_info and info.filename == nav_item_info["path"]))
             else:
                 # Non-XML assets are streamed at write time below, so a
                 # large member is never materialized in memory. No new
                 # asset-size cap is invented; bytes are preserved.
                 retained_stream.append(info.filename)
-    if len(nav_items) == 1:
-        nav_item_info = manifest.get(nav_items[0].get('id'))
-        if nav_item_info and nav_item_info["path"] in output_members:
-            output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
-                output_members[nav_item_info["path"]], nav_item_info["path"],
-                EpubResourceResolver(
-                    (info.filename for info in infos),
-                    declared_paths=get_declared_manifest_paths(manifest),
-                    package_path=opf_path))
+    if nav_item_info and nav_item_info["path"] in output_members:
+        output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
+            output_members[nav_item_info["path"]], nav_item_info["path"],
+            EpubResourceResolver(
+                (info.filename for info in infos),
+                declared_paths=get_declared_manifest_paths(manifest),
+                package_path=opf_path))
     for item in manifest.values():
         if item.get('media_type') == XHTML_MEDIA_TYPE \
                 and item["path"] in output_members \

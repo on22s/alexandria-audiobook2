@@ -101,7 +101,7 @@ class ProviderRequestSettingsTest(unittest.TestCase):
         self.assertTrue(classify_llm_error(rate_limited)["retryable"])
         self.assertEqual("content_policy", classify_llm_error(policy)["category"])
         self.assertFalse(classify_llm_error(policy)["retryable"])
-        self.assertEqual(4, get_retry_delay(1, 2, 10, 3))
+        self.assertEqual([1, 2, 4], [get_retry_delay(1, 2, 10, n) for n in (1, 2, 3)])
         self.assertEqual(10, get_retry_delay(1, 2, 10, 8))
 
     def test_retry_jitter_stays_inside_its_band_and_under_the_cap(self):
@@ -110,6 +110,8 @@ class ProviderRequestSettingsTest(unittest.TestCase):
         seen = {get_retry_delay(1, 2, 10, 3, jitter=0.25, rng=rng) for _ in range(200)}
         self.assertTrue(all(3.0 <= d <= 5.0 for d in seen), sorted(seen)[:3] + sorted(seen)[-3:])
         self.assertGreater(len(seen), 50)  # it does vary
+        self.assertLess(min(seen), 3.1)
+        self.assertGreater(max(seen), 4.9)
         self.assertTrue(all(get_retry_delay(1, 2, 10, 8, jitter=0.5, rng=rng) <= 10 for _ in range(50)))
         self.assertEqual(4, get_retry_delay(1, 2, 10, 3, jitter=0, rng=rng))
 

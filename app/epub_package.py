@@ -20,6 +20,7 @@ from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
                                   get_epub_markup_refusal,
                                   is_epub_declaration_usable,
                                   is_unusable_epub_codec,
+                                  read_epub_member_chunk,
                                   repair_sigil_opf_identifier, split_xml_tokens)
 
 # ET.fromstring(bytes) refuses an XML encoding declaration it cannot process in
@@ -31,8 +32,8 @@ from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
 # refused before parsing by the one unusable-codec decision
 # (:func:`alexandria_alignment.is_unusable_epub_codec`), not caught here. All
 # mean the same thing - the declaration cannot be honoured - and every reader
-# here except the read-aloud chapter parser and the two EPUB 3 navigation
-# readers (#2451) treats such a document as malformed. The multi-byte class
+# here except chapter, EPUB 3 navigation and NCX export readers
+# treats such a document as malformed. The multi-byte class
 # is a valid text codec, so :func:`parse_epub_xhtml_chapter` retries exactly
 # that class through the shared chapter decode (#2450). The ValueError is
 # matched by its exact message; ValueError is also the channel for unrelated
@@ -130,8 +131,9 @@ def parse_epub_xml(raw, resource=None, *, package=False):
     (#2452, review 3 N5). ``raw`` is read by the caller, so the member read
     stays size-bounded; ``resource`` names the member in a refusal.
     ``package`` is True for a member no reader narrates (the container, the
-    package document, the NCX), which every reader reads as declared when
-    UTF-8 contradicts the declaration (#2707 reviews 3 L2 and 5 F1).
+    package document, the NCX at export). The exporter recovers UTF-8
+    navigation labels before parsing. Import may narrate labels and checks
+    the original declaration.
     """
     refusal = get_epub_markup_refusal(raw, resource, package=package)
     if refusal is not None:
@@ -153,7 +155,7 @@ def parse_epub_xml(raw, resource=None, *, package=False):
         raise
 
 
-def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace'):
+def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace', package=False):
     """Parse bounded XHTML chapter markup under its declared text codec.
 
     Expat streams only ASCII-compatible encodings, so :func:`parse_epub_xml`
@@ -162,17 +164,16 @@ def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace'):
     BOM-carrying UTF-16 chapter whose declaration spells the codec ``utf_16``.
     Text extraction already decodes every chapter with
     :func:`alexandria_alignment.decode_epub_markup`; this parser (read-aloud
-    chapters and, since #2451, EPUB 3 navigation documents) asks that same
+    chapters, EPUB 3 navigation documents and exported NCX files) asks that same
     shared decision and hands Expat UTF-8.
 
     Every earlier refusal keeps its behavior. The first parse is
     :func:`parse_epub_xml` unchanged, so a malformed document, an unusable or
-    misplaced declaration and the shared UTF-32/NUL/truncated-UTF-16 refusals
+    misplaced declaration and the shared UTF-32/NUL/malformed-UTF-16 refusals
     all take their existing path. The exact Expat multi-byte refusal is
-    retried through the shared decode; if that decode refuses the member, the
-    original declaration refusal is re-raised so callers keep their documented
-    malformed-input outcome. :func:`split_epub_href`, resource resolution and
-    every size bound stay with the caller.
+    retried through the shared decode. An EpubMarkupRefusal from this retry
+    propagates. Other decode errors restore the original declaration refusal.
+    Resource resolution and size limits stay with the caller.
 
     A parse error is retried the same way, because Expat and the shared
     decode can read the same bytes differently: Expat reads ``iso-2022-jp``
@@ -184,18 +185,20 @@ def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace'):
     retried, so it keeps its malformed refusal here (#2368).
 
     ``errors`` is passed to that decode. Narrated chapters keep the default
-    replacement behavior; the EPUB 3 navigation reader passes ``'strict'`` so
+    replacement behavior. Navigation and NCX readers pass ``'strict'`` so
     an undecodable byte refuses the document instead of becoming a U+FFFD in
-    a chapter label (#2451).
+    a chapter label (#2451). NCX export passes ``package=True`` to both
+    attempts because it cannot change the narration.
     """
     try:
-        return parse_epub_xml(raw, resource)
+        return parse_epub_xml(raw, resource, package=package)
     except ET.ParseError as error:
         if not is_epub_declaration_usable(raw):
             raise
         try:
             markup = encode_epub_markup_as_utf8(
-                decode_epub_markup(raw, resource=resource, errors=errors))
+                decode_epub_markup(raw, resource=resource, errors=errors,
+                                   package=package))
             # reviewed: the caller bounds the member read; this is the same
             # XML parser as parse_epub_xml, with only the declaration rewritten.
             return ET.fromstring(markup)  # nosec B314
@@ -206,7 +209,8 @@ def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace'):
         if str(error) != _EXPAT_MULTIBYTE_REFUSAL:
             raise
         try:
-            text = decode_epub_markup(raw, resource=resource, errors=errors)
+            text = decode_epub_markup(raw, resource=resource, errors=errors,
+                                      package=package)
             # A decoded lone surrogate is not XML text and cannot be encoded
             # as UTF-8; it is malformed input, not an unhandled UnicodeError.
             markup = encode_epub_markup_as_utf8(text)
@@ -314,7 +318,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
         if info.is_dir() or info.file_size > max_xml_bytes:
             raise ValueError('EPUB package XML exceeds the review limit')
         with archive.open(info) as source:
-            raw = source.read(max_xml_bytes + 1)
+            raw = read_epub_member_chunk(source, info, max_xml_bytes + 1)
         if len(raw) > max_xml_bytes or len(raw) != info.file_size:
             raise ValueError('EPUB package XML exceeds the review limit or changed')
         return raw
