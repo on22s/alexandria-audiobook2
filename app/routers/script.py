@@ -224,6 +224,7 @@ from review_script import (get_review_batching, get_review_entry_windows,
                            get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
                            DEFAULT_CONTEXT_ENTRIES)
 from utils import atomic_json_write, safe_load_json, secure_filename
+from voice_storage import translate_voice_storage_errors
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -3555,10 +3556,8 @@ async def snapshot_script(request: SnapshotRequest):
     same shape /api/scripts/save produces. The run keeps going; when it
     finishes it becomes the active script as usual, and the snapshot stays
     in the library."""
-    try:
+    with translate_voice_storage_errors(book=True):
         return await asyncio.to_thread(_snapshot_script_sync, request)
-    except TimeoutError as error:
-        raise AppError(409, 'Book or saved snapshot is busy; retry shortly.', key='error.book.snapshot_busy') from error
 
 
 def _snapshot_script_sync(request):

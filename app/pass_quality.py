@@ -1138,7 +1138,7 @@ def is_speech_shaped_single_span(text, span):
     The marks alone cannot tell a narration quotation that follows a comma, a
     dash or a bracket and ends on that punctuation (`His motto, ‘never say
     “never”,’ was gone.`) from speech, so such a quotation is adopted. No
-    measured corpus holds that shape.
+    rule binds its role when the quotation sits in narration (#2861).
     """
     opener, start, end, _closer = span
     before = opener
@@ -1252,6 +1252,7 @@ _REPORTING_VERBS = (
 # not change the other, by design.
 _REPORTING_VERB_TAIL = re.compile(
     rf"\b{_REPORTING_VERBS},?\s+([^\n]{{1,120}})$", re.IGNORECASE)
+_NEXT_LABEL_WORD = re.compile(r"\w")
 _SOURCE_LABEL_TAIL = re.compile(r"[^\r\n\u2028\u2029]{1,60}")
 _METADATA_PARAGRAPH = re.compile(
     r"^(?:Light Novel Adaptation found in|Original Web Novel Chapter|"
@@ -1263,8 +1264,8 @@ def _is_metadata_paragraph(current):
     return bool(_METADATA_PARAGRAPH.match(paragraph))
 
 
-def _pop_source_label(current):
-    value = "".join(current).rstrip()
+def _get_source_label_candidate(prefix, mark):
+    value = prefix.rstrip()
     tail = _BLANK_LINE.split(value)[-1]
     # A lone wrap after a previous quote is not a paragraph start. Strip
     # extra blank lines only after finding a real break.
@@ -1272,23 +1273,50 @@ def _pop_source_label(current):
         tail = tail.lstrip()
     if not _SOURCE_LABEL_TAIL.fullmatch(tail):
         return None
-    candidate = remove_silent_word_characters(tail.strip().rstrip(":"))
-    # A paragraph-initial capital can belong to prose before a quoted
-    # term. A printed colon makes the label explicit (#2771).
-    word = candidate.casefold()
-    if not tail.endswith(":") and (word.capitalize() in _SENTENCE_STARTERS
-                                   or word in _SENTENCE_OPENING_WORDS
-                                   or re.fullmatch(_AUTO_REPORT_DET, word)
-                                   or re.fullmatch(_AUTO_CLAUSE_PREPS, word)):
-        return None
+    candidate = remove_silent_word_characters(tail.strip().rstrip(":："))
     words = candidate.split()
     if (not 1 <= len(words) <= 5 or
             not all(word == "???" or word[:1].isupper() for word in words) or
             (len(words) > 2 and candidate.isupper()) or
             any(char in candidate for char in ".!,;")):
         return None
-    del current[len(value) - len(tail):]
-    return candidate
+    # A determiner can precede a term even when the term ends a sentence.
+    # Explicit cues and corner brackets also allow pronouns and groups.
+    word = candidate.casefold().rstrip("—–-")
+    if (mark not in "「『" and not tail.endswith((":", "："))
+            and (word.capitalize() in _SENTENCE_STARTERS or word in _SENTENCE_OPENING_WORDS
+                 or re.fullmatch(_AUTO_REPORT_DET, word) or re.fullmatch(_AUTO_CLAUSE_PREPS, word))):
+        return None
+    return candidate, value[:-len(tail)].strip()
+
+
+def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next_head):
+    """Check the actual outer quote before removing its printed cue (#2771)."""
+    before = raw.rstrip()
+    if previous_tail and opener == len(raw) and not _BLANK_LINE.search(before):
+        # A cut can separate a reporting clause from its last name, even
+        # after a period in a title such as "returned Mr. Vale:".
+        prior = previous_tail.rstrip().rstrip(_SENTENCE_CLOSERS)
+        if (prior and not _BLANK_LINE.search(previous_tail, len(previous_tail.rstrip()))
+                and (prior[-1] not in _SENTENCE_END
+                     or prior.endswith(".") and not _is_auto_sentence_dot(prior, len(prior) - 1))):
+            return False
+    if before.endswith((":", "：")):
+        return name.split()[0].casefold() not in _SENTENCE_OPENING_WORDS
+    if _SINGLE_LINE_BREAK.search(raw, len(before)):
+        return False
+    if text[opener] in "「『":
+        return True
+    if (close >= len(text) or text[close].isspace()
+            or not speech.endswith((".", "!", "?", "…", "—", "–", "--"))):
+        return False
+    word = _NEXT_LABEL_WORD.search(text, close + 1)
+    if word:
+        return not word[0].islower() or bool(_BLANK_LINE.search(text, close + 1, word.start()))
+    if not next_head or _BLANK_LINE.search(text, close + 1):
+        return True
+    word = _NEXT_LABEL_WORD.search(next_head)
+    return not word or not word[0].islower() or bool(_BLANK_LINE.search(next_head, 0, word.start()))
 
 
 _PAIRED_CLOSERS = frozenset(closer for _opener, closer in _PAIRED)
@@ -1901,15 +1929,30 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     open_single_close = None
     opened_single_spans = []  # only spans the analysis actually adopted
 
-    def flush():
+    label_hints = set()
+
+    def flush(*, opening=None):
         nonlocal pending_source_label
-        part = "".join(current).strip()
+        raw = "".join(current)
+        part = raw.strip()
         if part:
             entry = {"type": "SPOKEN" if depth else "NARRATOR", "text": part}
             if depth and pending_source_label:
-                entry["source_label"] = pending_source_label
-                pending_source_label = None
+                opener, name, prefix, lead = pending_source_label
+                if _is_source_label(text, opener, index, name, lead, part, previous_tail, next_head):
+                    entry["source_label"] = name
+                    if prefix:
+                        regions[-1]["text"] = prefix
+                    else:
+                        regions.pop()
+                elif index < len(text):
+                    label_hints.add(opener)
             regions.append(entry)
+        pending_source_label = None
+        if opening is not None and part:
+            candidate = _get_source_label_candidate(raw, text[opening])
+            if candidate:
+                pending_source_label = (opening, *candidate, raw)
         current.clear()
 
     # The depth before each character, kept only when the scan settled a
@@ -2019,9 +2062,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # 『 』 (and straight quotes). For low-high, full-width and
                 # guillemets a preceding capital word is a reporting verb
                 # ("Powiedział", "Nein"), not a speaker name.
-                if char in ('"', '“', '「', '『'):
-                    pending_source_label = _pop_source_label(current)
-                flush()
+                flush(opening=index if char in ('"', '“', '「', '『') else None)
                 depth = 1
                 outer_opener = char
                 saw_quote = True
@@ -2121,8 +2162,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             continue
         if char == '”' and is_paragraph_initial_opener(text, index):
             # An opener printed as a closer opens the speech (#2815).
-            pending_source_label = _pop_source_label(current)
-            flush()
+            flush(opening=index)
             depth = 1
             outer_opener = '“'
             open_stack.append('“')
@@ -2193,9 +2233,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     depth += 1
                     open_stack.append(char)
                 continue
-            if depth == 0:
-                pending_source_label = _pop_source_label(current)
-            flush()
+            flush(opening=index if not depth else None)
             if depth:
                 depth = 0
                 outer_opener = None
@@ -2205,6 +2243,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             saw_quote = True
             continue
         current.append(char)
+    index = len(text)  # No closing delimiter at the final flush.
     if depth and not allow_open_end:
         flush()
         repairs.append({"code": "inferred_missing_close_quote",
@@ -2308,13 +2347,19 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # The gate can still vouch for the opening speech of each unverified
         # line (#2329 finding 5); the rest of the line is unchecked.
         result["unverified_dash_prefixes"] = _dash_prefixes(text)
+    if label_hints and auto_quote_roles is True:
+        # Auto still checks independent speech tags. Only a guessed role
+        # at one of these openers becomes the model's choice.
+        result["source_label_hints"] = sorted(label_hints)
     if (auto_quote_roles and not unverified_dash
             and not result.get("uncertain_single_quoted_speech") and not nested_single
             and (_all_single_spans or repairs or any(r["type"] == "SPOKEN" for r in regions))):
         if not initial_depth and not depth and not repairs:
             abstentions = []
+            hint_options = {"label_hints": label_hints} if "source_label_hints" in result else {}
             result.update(_get_auto_quote_reading(text, _all_single_spans, auto_quote_roles, previous_tail,
-                                                  next_head, abstention_sink=abstentions))
+                                                  next_head, abstention_sink=abstentions,
+                                                  **hint_options))
             if abstentions:
                 # The quotes the parse gate left to the Step 1 model (#2625), with the reason.
                 result["auto_quote_abstentions"] = abstentions
@@ -2826,7 +2871,8 @@ def _has_inch_or_reopen_mark(text):
     return False
 
 
-def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None):
+def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
+                            label_hints=()):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
 
     The strict pairing is the one every build before #2735 used. The
@@ -2849,7 +2895,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     if (paired is not None and (strict is None or (paired == strict and not continuations))
             and not _has_inch_or_reopen_mark(text)):
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
-                                      abstention_sink=abstention_sink, default_sink=defaults)
+                                      abstention_sink=abstention_sink, default_sink=defaults, label_hints=label_hints)
         if spans is None:
             return {"auto_quote_unverified": True}
         if not spans:
@@ -2864,20 +2910,12 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         return reading
     spans = None if strict is None else _get_auto_quote_spans(
         text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
-        default_sink=defaults)
+        default_sink=defaults, label_hints=label_hints)
     return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
 
 
-def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
-                          default_sink=None):
-    """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
-
-    The list is empty when every role is the default, and None when a single
-    span and a paired one cross. `default_sink` receives `(open, close, role)`
-    for each span whose role no rule decided: the quote mark's default, or
-    None where Auto leaves a term-shaped guess to the model (#2759).
-    """
+def _get_outer_quote_intervals(paired, single_spans):
     # Work on outer siblings only. The single-quote scanner also sees inner
     # quotes in double-quoted dialogue, and conversely a single can nest a pair.
     intervals = sorted(paired + [(a, b) for a, _, _, b in single_spans])
@@ -2888,6 +2926,21 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 return None  # crossing, unverified boundaries
             continue
         outer.append((start, end))
+    return outer
+
+
+def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
+                          default_sink=None, label_hints=()):
+    """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
+
+    The list is empty when every role is the default, and None when a single
+    span and a paired one cross. `default_sink` receives `(open, close, role)`
+    for each span whose role no rule decided: the quote mark's default, or
+    None where Auto leaves a term-shaped guess to the model (#2759).
+    """
+    outer = _get_outer_quote_intervals(paired, single_spans)
+    if outer is None:
+        return None
     result = []
     changed = False
     window = _AUTO_BOUND_CONTEXT if auto_quote_roles in _AUTO_BOUND_POLICIES else _AUTO_CONTEXT
@@ -2942,7 +2995,9 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 # established convention and all other spans keep the older evidence.
                 role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
                 if is_default:
-                    if (auto_quote_roles is True and role == "SPOKEN" and _AUTO_TERM_MODIFIER_LEAD.search(prefix)
+                    if start in label_hints:
+                        role = None
+                    elif (auto_quote_roles is True and role == "SPOKEN" and _AUTO_TERM_MODIFIER_LEAD.search(prefix)
                             and _AUTO_TERM_MODIFIER_HEAD.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)
                             and not _AUTO_CLAUSE_SHAPED_BODY.search(body)
                             and _is_auto_quoted_noun_modifier(text, start, end)):
@@ -3449,6 +3504,36 @@ def _get_unverified_entry_numbers(source_text, entries, ranges):
 _ROW_PLACEMENT_WORDS = re.compile(rf"\w+(?:[{re.escape(_APOSTROPHE_VARIANTS)}-]\w+)*")
 
 
+def _matches_nested_narration_reading(text, entries, adopted):
+    """A comma, dash or bracket can introduce a quotation in prose (#2861).
+
+    Match by position so the inner phrase cannot trade roles with a separate
+    speech, even if both have the same words. Keep explicit speech tags.
+    """
+    undecided = set()
+    for opener, start, end, closer in adopted:
+        lead = text[max(0, opener - _AUTO_CONTEXT):opener].rstrip()
+        if (lead.endswith((",", "—", "–", "--", "(", "[", "{"))
+                and not _is_paragraph_continuation_opener(text, opener)
+                and not _AUTO_REPORTED_LEAD.search(lead)
+                and not _AUTO_SPEECH_TAIL.match(text[closer + 1:closer + 1 + _AUTO_CONTEXT])
+                and _ends_on_speech_punctuation(text, start, end)):
+            undecided.add(opener)
+    if not undecided:
+        return False
+    paired = _paired_quote_intervals(text, 0, len(text))
+    outer = _get_outer_quote_intervals(paired, adopted) if paired else None
+    if not outer:
+        return False
+    spans = [(start, end, None if start in undecided else "SPOKEN") for start, end in outer]
+    if matches_auto_quote_roles(text, entries, spans):
+        return True
+    # The marks-only split also omits inner delimiters. Skip just those
+    # positions, never the words inside them or a neighbouring speech.
+    inner_marks = {pos for pair in set(paired).difference(outer) for pos in pair}
+    return matches_auto_quote_roles(text, entries, spans, inner_marks)
+
+
 def _quote_region_findings(source_text, entries, quote_analysis=None,
                            quoted_must_be_spoken=True,
                            unquoted_must_be_narrator=True):
@@ -3565,6 +3650,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # The spans the analyzer actually adopted (Rule 15): a span it could
         # not open is not speech, so its marks are not content either.
         adopted_spans = source_analysis.get("adopted_single_quote_spans", [])
+    if (adopted_spans and enforce_both
+            and _matches_nested_narration_reading(source_text, entries, adopted_spans)):
+        return findings, "ran"
     # Complete single-quoted speeches the analysis did not adopt (#2331
     # review 2). Only a targeted chunk reports them.
     unadopted_spans = source_analysis.get("unadopted_single_quote_spans") or []
