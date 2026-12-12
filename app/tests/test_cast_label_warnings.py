@@ -81,8 +81,11 @@ class CastStorageTests(unittest.TestCase):
                     body['script_names'] = ['one']
                 else:
                     body['book_token'] = client.post('/api/voice_library/match', json={'name': 'series'}).json()['book_token']
-                with patch.object(routes, '_remember_applied_labels', side_effect=OSError(errno.ENOSPC, 'private path')):
+                with patch.object(routes, '_remember_applied_labels', side_effect=OSError(errno.ENOSPC, 'private path')), \
+                        self.assertLogs(routes.logger, 'WARNING') as logs:
                     response = client.post('/api/voice_library/apply_bulk' if bulk else '/api/voice_library/apply', json=body)
+                self.assertEqual(1, len(logs.records), logs.output)
+                self.assertIn('could not record the labels', logs.output[0])
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertNotIn('private path', response.text)
                 self.assertIn('disk is full', response.json()['warnings'][0])

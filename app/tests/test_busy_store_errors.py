@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import errno
 import json
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -161,7 +162,8 @@ class BusyStoreTests(unittest.TestCase):
             view = client.get(url).json()
             body = {'choice': 'dmy', 'expected_book_token': view['book_token']}
             for method, target in [('GET', root / books.JOURNAL), ('POST', root / books.JOURNAL), ('POST', state)]:
-                with self.subTest(method=method, target=target.name), file_lock(target):
+                with self.subTest(method=method, target=target.name), file_lock(target), \
+                        self.assertNoLogs(voice_storage.logger, 'WARNING'):
                     response = client.get(url) if method == 'GET' else client.post(url, json=body)
                     self.assertEqual(409, response.status_code, response.text)
                     self.assertEqual(BOOK_BUSY, response.json())
@@ -242,8 +244,10 @@ class BusyStoreTests(unittest.TestCase):
                 with patch.object(utils, 'open', side_effect=error, create=True):
                     return remember(*args)
 
-            with patch.object(voice_library, '_remember_applied_labels', lose_access):
+            with patch.object(voice_library, '_remember_applied_labels', lose_access), \
+                    self.assertLogs(voice_library.logger, 'WARNING') as logs:
                 response = client.post('/api/voice_library/apply', json={**MAPPING, 'book_token': token})
+            self.assertEqual(1, len(logs.records), logs.output)
             self.assertEqual(200, response.status_code, response.text)
             self.assertIn(LIBRARY_UNAVAILABLE['detail'], response.json()['warnings'][0])
             self.assertNotIn(str(root), response.text)
@@ -329,7 +333,28 @@ class BusyStoreTests(unittest.TestCase):
                     config.write_text(content)
                     check_refusal(kind)
                     self.assertEqual(content, config.read_text())
+            with self.subTest(content='deeply nested'):
+                config.write_text('[' * 200000 + ']' * 200000)
+                check_refusal(RecursionError)
             config.write_bytes(original)
+            scripts = str(root / 'scripts')
+            listdir = os.listdir
+
+            def deny_scripts(path='.'):
+                if os.fspath(path) == scripts:
+                    raise PermissionError(errno.EACCES, 'private', scripts)
+                return listdir(path)
+
+            with self.subTest(cause='unlistable scripts'), patch.object(lora.os, 'listdir', deny_scripts):
+                check_refusal(PermissionError)
+            with self.subTest(cause='symlink'):
+                target = root / 'voices.target.json'
+                target.write_bytes(original)
+                config.unlink()
+                config.symlink_to(target)
+                check_refusal(ValueError)
+                config.unlink()
+                config.write_bytes(original)
             response = client.delete(url)
             self.assertEqual(200, response.status_code, response.text)
             self.assertFalse(adapter.exists())

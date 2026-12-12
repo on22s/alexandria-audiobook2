@@ -1330,7 +1330,13 @@ def ensure_lora_reference_snapshot():
             locks.enter_context(_lock_voice_library(VOICE_LIBRARY_PATH))
             locks.enter_context(ensure_saved_book_state(data_dir, SCRIPTS_DIR))
         paths = [VOICE_LIBRARY_PATH, VOICE_CONFIG_PATH]
-        paths.extend(os.path.join(SCRIPTS_DIR, name) for name in sorted(os.listdir(SCRIPTS_DIR))
+        try:
+            names = sorted(os.listdir(SCRIPTS_DIR))
+        except OSError as error:
+            logger.exception("Could not list saved books for LoRA adapter references in %s", SCRIPTS_DIR)
+            raise AppError(409, "Could not check LoRA adapter references. Check the server log and try again.",
+                           key="error.voice.lora_references_unavailable") from error
+        paths.extend(os.path.join(SCRIPTS_DIR, name) for name in names
                      if name.endswith('.voice_config.json'))
         documents = {}
         for path in paths:
@@ -1349,7 +1355,7 @@ def ensure_lora_reference_snapshot():
                 documents[path] = value
             except FileNotFoundError:
                 continue
-            except (ValueError, OSError) as error:
+            except (ValueError, OSError, RecursionError) as error:
                 logger.exception("Could not check LoRA adapter references in %s", path)
                 raise AppError(409, "Could not check LoRA adapter references. Check the server log and try again.",
                                key="error.voice.lora_references_unavailable") from error
