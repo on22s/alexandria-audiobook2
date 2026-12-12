@@ -153,6 +153,46 @@ class InchOrCloserTests(unittest.TestCase):
                 self.assertFalse(pq._has_inch_or_reopen_mark(text))
                 self.assertEqual(rows, certified(text))
 
+    def test_only_a_first_curly_opener_settles_a_quoted_number(self):
+        text = "He saw the big black number “21”, and crosses.\n\n“Oh, kisses,” he laughed."
+        self.assertFalse(pq._has_inch_or_reopen_mark(text))
+        # The quoted number may end its paragraph.
+        self.assertFalse(pq._has_inch_or_reopen_mark(
+            "He saw the number “21”\n\n“Oh, kisses,” he laughed."))
+        self.assertEqual([("NARRATOR", "He saw the big black number"), ("SPOKEN", "21"),
+                          ("NARRATOR", ", and crosses."), ("SPOKEN", "Oh, kisses,"),
+                          ("NARRATOR", "he laughed.")], certified(text))
+        for left, right in (("“", "”"), ('"', '"'), ("＂", "＂")):
+            source = text.replace("“", left).replace("”", right)
+            with self.subTest(source=source):
+                self.assertTrue(pq._has_inch_or_reopen_mark(source.replace("21", "It was 21")))
+                self.assertTrue(pq._has_inch_or_reopen_mark(source.replace(", and crosses.", " long.")))
+                if left == right:
+                    self.assertTrue(pq._has_inch_or_reopen_mark(source))
+                    self.assertTrue(analyze(source)["auto_quote_unverified"])
+                    self.assertEqual([], certified(source))
+
+    def test_auto_defers_on_nested_numbers_and_misaligned_straight_marks(self):
+        for text in (
+                "He said, “Take bus “21”, then walk.\n\n“Or a cab,” he added.",
+                "“Cut it at “21”, then stop.\n\n“Oh, kisses,” he laughed.",
+                "“Number “21”. Then go.\n\n“Then.”",
+                "“Room “21”, she said, is empty.\n\n“Go.”",
+                "“It was “6”, she said.\n\n“Then.”",
+                'It measured "21", or so.\n\n"Then," she said.',
+                '"I was sure of it "21" before?" Tom asked. "We waited all night." she said.\n\n'
+                '"We waited all night\n"Look at the sky" she sang.\n\nNobody moved for a\nwhile. The\n'
+                'sign said "21".\n\n"Verse\none\n"You told\nme\n"Go home now" she sang.',
+                '"Bring the lamp.\n\nThe rain kept on. The sign\nsaid\n"21",\n\n"Look at the sky," Tom asked. '
+                '"Bring the lamp "21" again!" Dr. Hale said.\n\n"Verse one." Tom asked. "Keep moving." Dr. Hale said.',
+                '"Look at the sky\n"Then we stopped\n"Go home now\n"Keep moving" she sang.\n\n'
+                '"Go home now\n"You told me\n"Then we stopped\n"Keep\nmoving" she sang.\n\n'
+                'Nobody moved for a while. The sign said "21".\n\n"Keep\nmoving!" Mara\ncalled.'):
+            with self.subTest(text=text):
+                self.assertTrue(pq._has_inch_or_reopen_mark(text))
+                self.assertTrue(analyze(text).get("auto_quote_unverified"))
+                self.assertEqual([], certified(text))
+
     def test_the_next_paragraph_must_reopen_with_the_same_opener(self):
         for text, expected in (
                 ("“It was 8” long.\n\n“Then.”", True),
