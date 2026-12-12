@@ -160,6 +160,14 @@ class SourceTagTests(unittest.TestCase):
                     self.assertTrue(self.report(source, speaker.upper(), names)['passed'])
                     self.assertEqual(({}, {}), get_attribution_tag_proofs(self.FROZEN, source, names))
 
+    def test_undotted_names_need_a_whole_word_at_the_folded_offset(self):
+        for prior, name, expected in (('Jo came.', 'Jo', {0: 'JO'}),
+                                      ('The chil\u00add left.', 'Jo', {}),
+                                      ('2Kit came.', 'Kit', {})):
+            with self.subTest(prior=prior):
+                source = f'{prior} “{self.TEXT}” said {name}. Vale left.'
+                self.assertEqual(expected, get_attribution_tag_evidence(self.FROZEN, source))
+
     def test_only_an_exact_roster_label_can_override_a_period_only_spelling(self):
         source = f'K. arrived. K. waited. “{self.TEXT}” said K. “Go.”'
         entries = self.FROZEN + [{'type': 'SPOKEN', 'text': 'Go.'}]

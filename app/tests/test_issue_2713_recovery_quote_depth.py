@@ -132,6 +132,29 @@ class LegacyCheckpointDepthTests(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.text)
         self.assertEqual(rows, checkpoint["segmented"])
 
+    def test_legacy_chunk_one_cannot_inherit_auto_exemptions(self):
+        source = "She sang “Fall down, fall down . . . “\n\nThe lights went down."
+        narrated = [{"type": "NARRATOR", "text": text} for text in
+                    ("She sang", "Fall down, fall down . . .", "The lights went down.")]
+        for mode in ("quotes", "llm"):
+            for later in ("", "\n\n“We close at ten,” Mara said."):
+                with self.subTest(mode=mode, later=later):
+                    def write(tmp):
+                        path = _legacy_writer(source + later, chunk=1)(tmp)
+                        config = Path(tmp) / "config.json"
+                        data = json.loads(config.read_text(encoding="utf-8"))
+                        data["generation"]["three_pass_segmentation"] = mode
+                        config.write_text(json.dumps(data), encoding="utf-8")
+                        return path
+
+                    rows = narrated + ([{"type": "SPOKEN", "text": "We close at ten,"},
+                                        {"type": "NARRATOR", "text": "Mara said."}] if later else [])
+                    response, unchanged, _ = self._post(
+                        write, "/api/generate_script/inject", {"chunk": 1, "entries": rows})
+                    self.assertEqual(422, response.status_code, response.text)
+                    self.assertEqual([2, 3], [f["entry_number"] for f in response.json()["detail"]["findings"]])
+                    self.assertTrue(unchanged)
+
     def test_the_refusal_is_translated(self):
         for locale in ("en", "ja", "es-419", "zh-CN"):
             with self.subTest(locale=locale):

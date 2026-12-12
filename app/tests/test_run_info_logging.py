@@ -8,6 +8,7 @@ import io
 import itertools
 import json
 import os
+import pickle
 import re
 import subprocess
 import sys
@@ -704,7 +705,8 @@ class RunEndTests(unittest.TestCase):
             stack.enter_context(patch.dict(core.process_state, {task: state}))
             stack.enter_context(patch.object(core, 'API_LOG_DIR', tmp))
             stack.enter_context(patch.object(core, 'RUN_HISTORY_DIR', str(Path(tmp, 'runs'))))
-            stack.enter_context(patch.object(core, 'record_failure'))
+            if error is not None:
+                stack.enter_context(patch.object(core, 'record_failure'))
             core._run_claimed_background_task(task, callback)
             log = Path(tmp, f'{task}-latest.log').read_text(encoding='utf-8').splitlines()
             records = [record['run'] for record in get_run_records(tmp, 'run_end')]
@@ -752,14 +754,42 @@ class RunEndTests(unittest.TestCase):
         self.assertEqual([('batch_script', 'failed')], [(r['task'], r['status']) for r in records])
         self.assertIs(False, state['running'])
 
+    def test_failed_batch_log_write_keeps_run_end_out_of_the_previous_log(self):
+        import core
+        task = 'batch_review'
+        state = {'running': True, 'logs': [], 'cancel': False, 'tasks': []}
+
+        def start_log():
+            with patch.object(core, 'open', create=True) as log:
+                log.return_value.__enter__.return_value.write.side_effect = OSError('disk full')
+                core._init_task_log(task)
+
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': tmp}))
+            stack.enter_context(patch.dict(core.process_state, {task: state}))
+            stack.enter_context(patch.object(core, 'API_LOG_DIR', tmp))
+            stack.enter_context(patch.object(core, 'RUN_HISTORY_DIR', str(Path(tmp, 'runs'))))
+            failure = stack.enter_context(patch.object(core, 'record_failure'))
+            path = Path(tmp, 'batch_review-latest.log')
+            path.write_bytes(b'previous run')
+            core._run_claimed_background_task(task, start_log)
+            self.assertEqual('task_log_create_failed', failure.call_args.args[0])
+            self.assertEqual(b'previous run', path.read_bytes())
+            self.assertEqual([task], [r['run']['task'] for r in get_run_records(tmp, 'run_end')])
+
     def test_run_end_failure_still_releases_the_task(self):
         """#2743: run_end runs ahead of the cleanup, so its failure must not escape."""
+        import core
         for task in ('batch_script', 'script'):
-            with self.subTest(task=task), patch.object(review_startup, 'record_run_event',
-                                                       side_effect=RuntimeError('diagnostics sink')):
+            error = RuntimeError('diagnostics sink')
+            with self.subTest(task=task), patch.object(core, 'record_failure') as failure, \
+                    patch.object(review_startup, 'record_run_event', side_effect=error):
                 # Either helper raises if the failure escapes the task's cleanup.
                 log, records = (self.run_single(task) if task == 'script'
                                 else self.run_batch(task, ('done',)))
+                failure.assert_called_once()
+                self.assertEqual(('task_run_end_failed', error), failure.call_args.args)
+                self.assertEqual(task, failure.call_args.kwargs['task'])
                 self.assertEqual([], records)
                 self.assertFalse(any(line.startswith('# run_end') for line in log))
 
@@ -769,7 +799,7 @@ class RunEndTests(unittest.TestCase):
         import core
         child = [sys.executable, '-u', '-c',
                  "import time\nprint('line A', flush=True)\ntime.sleep(1.0)\nprint('line B', flush=True)"]
-        state = {'running': True, 'logs': [], 'cancel': False}
+        state = {'running': True, 'logs': ['older line'], 'cancel': False}
         handles = []
 
         class FullDisk:
@@ -785,6 +815,7 @@ class RunEndTests(unittest.TestCase):
 
             def close(self):
                 self.closed += 1
+                self.tail = list(state['logs'])
 
         with tempfile.TemporaryDirectory() as tmp, patch.dict(core.process_state, {'flush_fail': state}):
             log = str(Path(tmp, 'probe-latest.log'))
@@ -793,14 +824,18 @@ class RunEndTests(unittest.TestCase):
             def fake_open(path, *args, **kwargs):
                 return FullDisk() if str(path) == log else real_open(path, *args, **kwargs)
 
-            with patch.object(core, 'open', fake_open, create=True), patch.object(core, 'record_failure'):
-                core._stream_subprocess_to_logs(child, tmp, state, log_file=log)
+            with patch.object(core, 'open', fake_open, create=True), patch.object(core, 'record_failure'), \
+                    patch.object(core, 'time', wraps=time) as clock:
+                # Even a slow process launch must leave the first line for the idle flush.
+                clock.time.return_value = 0
+                core._stream_subprocess_to_logs(child, tmp, state, log_file=log, max_logs=2)
         warnings = [line for line in state['logs'] if line.startswith('WARNING: Log file write failed')]
         self.assertEqual(['WARNING: Log file write failed (OSError). Subsequent logs will only appear in memory.'],
                          warnings)
         self.assertEqual(['line A\n'], handles[0].written)
         self.assertEqual(1, handles[0].closed)
-        self.assertIn('line B', state['logs'])
+        self.assertEqual(['line A', *warnings], handles[0].tail)
+        self.assertEqual([*warnings, 'line B'], state['logs'])
 
     def test_quiet_worker_lines_reach_the_file(self):
         """#2736: lines printed before the worker goes quiet are on disk while it waits."""
@@ -947,7 +982,15 @@ class RefusalRecordTests(unittest.TestCase):
     def test_message_exits_resolve_to_the_status_the_process_returns(self):
         self.assertEqual([0, 0, 3, 1], [review_startup.get_exit_code(SystemExit(code))
                                          for code in (None, 0, 3, 'refused')])
+        for flag in (True, False):
+            status = review_startup.get_exit_code(SystemExit(flag))
+            self.assertIs(type(status), int)
+            self.assertEqual(int(flag), status)
+
+    def test_pickled_refusal_keeps_the_reason_and_exit_message(self):
         refusal = review_startup.RunRefusal('saved_layout_unreadable', 'Cannot read layout.json')
+        refusal = pickle.loads(pickle.dumps(refusal))
+        self.assertEqual(('Cannot read layout.json',), refusal.args)
         self.assertEqual(('saved_layout_unreadable', 1, 'Cannot read layout.json'),
                          (review_startup.get_refusal_code(refusal), review_startup.get_exit_code(refusal),
                           str(refusal)))

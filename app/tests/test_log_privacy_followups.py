@@ -2,6 +2,7 @@
 import asyncio
 import io
 import json
+import socket
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,12 +10,18 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import requests
+from urllib3.connection import HTTPConnection
+from urllib3.connectionpool import HTTPConnectionPool
+from urllib3.exceptions import ConnectTimeoutError, MaxRetryError, NameResolutionError, NewConnectionError
+
 import core
 import lmstudio_settings as settings
 import readalong_export
 import speaker_identity
 import tts
 from project import GENERATION_INPUTS_CHANGED
+from review_startup import get_path_free_text, get_safe_error
 from routers import editor
 from tests import test_private_task_logs
 from validation_reporting import get_text_fingerprint
@@ -62,8 +69,10 @@ class WorkerLogs(unittest.TestCase):
              patch.object(core.shutil, 'disk_usage', side_effect=OSError(28, 'No space left on device', PATH)):
             core._warn_corrupted_json('config', PATH, 'using default', error)
             self.assertEqual((False, 0), core.check_disk_space(PATH, 1))
+            core._warn_corrupted_json('config', PATH, 'using default', ValueError(SENTENCE))
         self.assertIn('line 2 column 3', captured.output[0])
         self.assertIn('No space left on device', captured.output[1])
+        self.assertTrue(captured.output[2].endswith('using default: ValueError'))
         self.assertNotIn(PRIVATE, str(captured.output))
         self.assertNotIn(SENTENCE, str(captured.output))
 
@@ -142,8 +151,99 @@ class WorkerLogs(unittest.TestCase):
 class DiagnosticLogs(unittest.TestCase):
     run_worker = test_private_task_logs.NicknameLogs.run_worker
 
-    def test_loader_handles_quotes_fractions_and_tabs(self):
+    def test_connection_errors_hide_host_fields_and_ports_but_keep_file_names(self):
+        host = 'zq7host.example'
+        conn = HTTPConnection(host, 7860)
+        pool = HTTPConnectionPool(host, 7860)
+        for cause, reason in [
+                (NameResolutionError(host, conn, socket.gaierror(-2, 'Name or service not known')),
+                 'Name or service not known'),
+                (ConnectTimeoutError(conn, f'Connection to {host} timed out. (connect timeout=5)'), 'timed out'),
+                (NewConnectionError(conn, 'Failed to establish a new connection: [Errno 111] Connection refused'),
+                 'Connection refused')]:
+            with self.subTest(cause=type(cause).__name__):
+                error = requests.exceptions.ConnectionError(MaxRetryError(pool, '/v1/chat', cause))
+                log = get_safe_error(error)
+                self.assertNotIn(host, log)
+                self.assertIn(reason, log)
+                self.assertIn('Max retries exceeded with url: chat', log)
         for message, expected in [
+                ("host = 'x' failed at x", '<redacted> failed at <redacted>'),
+                ('HOST = "x" failed at x', '<redacted> failed at <redacted>'),
+                ("host='/' failed opening /srv/Zq7Private/a.mp3", '<redacted> failed opening a.mp3'),
+                ("host='/' failed opening /srv/Zq7Private!/.cover.png", '<redacted> failed opening .cover.png'),
+                ("host=' ' failed at chunk 3/4", '<redacted> failed at chunk 3/4'),
+                ('host=api error: rapid api failure', '<redacted> error: rapid <redacted> failure'),
+                ('host=api api-v2 my_api api2', '<redacted> api-v2 my_api api2'),
+                ('host=zq7host.example retry ZQ7HOST.EXAMPLE', '<redacted> retry <redacted>'),
+                ('host=None while loading None', '<redacted> while loading None'),
+                ('host=1 chunk 1/12 of 11', '<redacted> chunk 1/12 of 11'),
+                ("host='zq7host' host='zq7host.example' retry zq7host.example and zq7host",
+                 '<redacted> <redacted> retry <redacted> and <redacted>'),
+                ("host='red' was red", '<redacted> was <redacted>'),
+                ("host='redacted' was redacted", '<redacted> was <redacted>'),
+                ('host=redacted url=https://example.test/path', '<redacted> url=<redacted>'),
+                ("host='[fe80::1%eth0]' retry [fe80::1%eth0]", '<redacted> retry <redacted>'),
+                ("host='fe80::1' retry fe80::1", '<redacted> retry <redacted>'),
+                ('connect to fe80::abcd:7860 refused', 'connect to <redacted> refused'),
+                ('connect to 1:2:3:4:5:6:7:8:443 refused', 'connect to <redacted> refused'),
+                ('connect to ::1:8080 refused', 'connect to <redacted> refused'),
+                ('api.zq7host.com.py:443 refused', '<redacted> refused'),
+                ("host='zq7host.py' retry zq7host.py:443", '<redacted> retry <redacted>:443'),
+                ('name.example:42', '<redacted>'),
+                ('name.example:42.', '<redacted>.'),
+                ('zq7host.example:7', '<redacted>')]:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+        for suffix in ('.)', ".'", '."', '...'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual('failed at <redacted>' + suffix,
+                                 get_path_free_text('failed at zq7host.example:7860' + suffix))
+        for message, reason in [
+                ("HTTPConnectionPool(host='zq7host.example', port=7860): Max retries exceeded with url: /v1/chat",
+                 'Max retries exceeded with url: chat'),
+                ('HTTPSConnectionPool(host="zq7host.example", port=443): timed out', 'timed out'),
+                ('connect to zq7host.example:7860 refused', 'refused'),
+                ('connect to zq7host:80 refused', 'refused'),
+                ('connect to 9zq7host.example.:7860 refused', 'refused'),
+                ('connect to 192.0.2.7:7860 refused', 'refused'),
+                ('connect to [2001:db8::7]:7860 refused', 'refused')]:
+            with self.subTest(message=message):
+                log = get_safe_error(ConnectionError(message))
+                self.assertIn('ConnectionError', log)
+                self.assertIn(reason, log)
+                self.assertIn('<redacted>', log)
+                for private in ('zq7host', '192.0.2.7', '2001:db8'):
+                    self.assertNotIn(private, log)
+        for text in ('cannot open host.json: invalid', 'read zq7host.example failed', 'worker.py:42: bad value',
+                     'File worker.py:42 in run', 'config.json:12', 'main.js:13', 'config.yaml:4', 'config.yml:5',
+                     'loss:0.52 lr:0.0001', 'at 12:30:45 UTC', 'timecode 01:02:03:04 marker',
+                     # A bare two-label .py domain looks like a Python source location.
+                     'worker.py:42', 'zq7host.py:443 refused',
+                     'file voice.wav: invalid at 12:34', 'manifest.json.lock'):
+            with self.subTest(text=text):
+                self.assertEqual(text, get_path_free_text(text))
+
+    def test_loader_handles_quotes_fractions_and_tabs(self):
+        # The final component can be a file name. We deliberately keep it
+        # when the line has the complete expected/got count format.
+        self.assertEqual('expected 3/4 entries in Zq7Private, got 1/2', get_path_free_text(
+            'expected 3/4 entries in /srv/Zq7Private, got 1/2'))
+        self.assertEqual('cannot open x.json\nchunk 3/4 done', get_path_free_text(
+            'cannot open /srv/Zq7Private/x.json\nchunk 3/4 done'))
+        self.assertEqual("Speaker 'Zq7 left\nchunk 3/4 done", get_path_free_text(
+            "Speaker 'Zq7 left\nchunk 3/4 done"))
+        self.assertEqual('loading\nexpected 3/4 entries in x.json, got 1/2', get_path_free_text(
+            'loading\nexpected 3/4 entries in /srv/Zq7Private/x.json, got 1/2'))
+        for message, expected in [
+                ('cannot open /srv/Zq7Private, got 1/2 expected 3/4 in /srv/Zq7Other Disc, got 5/6',
+                 'cannot open 6'),
+                ("Speaker O'Brien finished 3/4", "Speaker O'Brien finished 3/4"),
+                ("Speaker 'O'Brien' finished 3/4", "Speaker 'O'Brien' finished 3/4"),
+                ("lock on 'O'Brien Zq7Private Disc 1/01 Intro.mp3'", "lock on '"),
+                ('Chapter "One" progress 3/4', 'Chapter "One" progress 3/4'),
+                ("speaker 'Alice' got 3/4 lines", "speaker 'Alice' got 3/4 lines"),
+                ('ratio 3/4 too high and/or wrong', 'ratio 3/4 too high or wrong'),
                 ("Timed out on '/srv/O'Brien/PrivateShelf/a.lock' after 5s", "Timed out on 'a.lock' after 5s"),
                 (r"lock on C:\Users\Jane's Audiobooks\a.lock within 5s", "lock on a.lock within 5s"),
                 ('lock on /srv/The "Gull" Books/a.lock within 5s', 'lock on a.lock within 5s'),
@@ -164,7 +264,9 @@ class DiagnosticLogs(unittest.TestCase):
                 (f'cannot connect {URL}', 'cannot connect <redacted>')]:
             with self.subTest(message=message), tempfile.TemporaryDirectory() as tmp, \
                  patch('find_nicknames.get_existing_aliases', side_effect=ValueError(message)):
-                self.assertIn('invalid alias registry: ' + expected, self.run_worker(Path(tmp)))
+                log = self.run_worker(Path(tmp))
+                self.assertIn('invalid alias registry: ' + expected, log)
+                self.assertNotIn('Zq7', log)
 
     def test_llama_server_context_stays_visible_without_the_url(self):
         with patch.object(settings, 'get_current_status', return_value={
