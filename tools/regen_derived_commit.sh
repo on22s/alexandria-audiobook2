@@ -34,7 +34,12 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 [ -n "${REPO:-}" ] || exit 0
-git -C "$REPO" symbolic-ref -q HEAD >/dev/null || exit 0   # detached: not ours to commit on
+if ! git -C "$REPO" symbolic-ref -q HEAD >/dev/null; then
+    if [ "$caller" = "post-merge" ] || [ "${2:-}" = "rebase" ]; then
+        echo "$caller: detached HEAD, derived files may be stale. Run ./ready.sh before pushing." >&2
+    fi
+    exit 0
+fi
 
 # EXACTLY AT UPSTREAM MEANS THERE IS NOTHING TO DO, and this test comes before
 # the regeneration so a pull on the live checkout costs nothing at all.

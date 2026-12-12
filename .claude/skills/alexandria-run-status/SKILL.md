@@ -40,7 +40,7 @@ Per-book wall = `chunks × seconds_per_chunk`. Cross-book this is roughly linear
 
 ## Current subset
 
-Read the book list from `run_subset.sh`. Per-book wall ≈ true audio hours × ~826 chunks per hour × the measured seconds per chunk.
+Read the book list from the ignored `run_subset.local.list` beside `run_subset.sh`. Per-book wall ≈ true audio hours × ~826 chunks per hour × the measured seconds per chunk.
 
 ## Report format
 
