@@ -55,6 +55,7 @@ from readalong_sidecar import (build_readalong_sidecar, get_audio_file_sha256,
                                map_word_spans_to_frames, get_readalong_timing_report)
 from review_startup import get_safe_file_name
 from speech_text import get_speech_preparation
+from windows_subprocess_owner import WindowsOwnerCleanupError
 from script_selection_binding import SELECTION_STATE_RESTORE_ADVICE
 from tts import ExportCancelled, ensure_audio_export_active, iter_timeline, get_trim_bounds_ms
 from audio_generation_owner import AudioGenerationCancelled, ensure_audio_generation_commit_active
@@ -1918,6 +1919,7 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
     "capability": full capability dict for qwen mode}. A qwen build
     aligns the assembled PCM through the owned worker before packaging;
     any alignment failure fails the whole build without publication.
+    WindowsOwnerCleanupError must reach the task runner with its owner intact.
     """
     from export_staging import create_export_staging
     from project import _loading_progress
@@ -1936,6 +1938,8 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
             # _locate_retained_epub). Receipt joins the same transaction below.
             app_receipt = _require_app_source_receipt(source_snapshot)
             captured_source = _captured_source_path(source_snapshot)
+        except WindowsOwnerCleanupError:
+            raise
         except (OSError, ValueError) as error:
             # Capture can fail before the retained-source lookup reaches its
             # recovery guidance. Check the state only to explain that refusal.
@@ -2095,6 +2099,8 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
         if cancel_check():
             return False, "Export cancelled"
         return False, f"EPUB read-aloud failed: {error}"
+    except WindowsOwnerCleanupError:
+        raise
     except Exception as error:
         # Surface fail-closed reasons verbatim; never substitute text-only EPUB.
         return False, f"EPUB read-aloud failed: {error}"
