@@ -3123,6 +3123,8 @@
             switch (upload.readaloud_warning_key) {
                 case 'script.upload.unsafe-member':
                     return t('script.upload.unsafe-member', 'Read-along export is unavailable. Unsafe EPUB archive member: {member}', values);
+                case 'script.upload.rebuilt-nav':
+                    return t('script.upload.rebuilt-nav', 'Could not use EPUB navigation files {members}. Read-along export will rebuild navigation from the NCX.', values);
                 case 'script.upload.replaced-nav':
                     return t('script.upload.replaced-nav', 'Skipped unsafe EPUB navigation file {member}. Using the NCX table of contents.', values);
                 case 'script.upload.skipped-navigation':

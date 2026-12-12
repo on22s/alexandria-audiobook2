@@ -68,6 +68,12 @@ pending[6].resolve({stored_filename:'skip.txt',readaloud_warning:'Skipped '+memb
     readaloud_warning_key:'script.upload.skipped-navigation',readaloud_warning_values:{members:member}});
 await skip;
 assert.ok(document.getElementById('upload-status').innerHTML.includes('Omitido OPS/./&lt;b&gt;unsafe&lt;/b&gt;&amp;.css'));
+context.t=(key,english,values)=>key==='script.upload.rebuilt-nav'?'Reconstruido '+values.members:translate(key,english,values);
+file.files=[{name:'bad-nav.epub'}];const rebuilt=listener();await settle();
+pending[7].resolve({stored_filename:'rebuilt.txt',readaloud_warning:'Rebuilt '+member,
+    readaloud_warning_key:'script.upload.rebuilt-nav',readaloud_warning_values:{members:member}});
+await rebuilt;
+assert.ok(document.getElementById('upload-status').innerHTML.includes('Reconstruido OPS/./&lt;b&gt;unsafe&lt;/b&gt;&amp;.css'));
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
         result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True, timeout=15)

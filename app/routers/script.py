@@ -136,6 +136,7 @@ from alexandria_alignment import (
     decode_epub_markup,
     validate_epub_manifest_ids,
     html_hidden_handling_applies,
+    is_safe_epub_member_name,
     is_well_formed_xml,
     validate_epub_archive,
 )
@@ -1453,9 +1454,10 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             zf, opf, opf_ns, toc_manifest, resolver=resolver, report=report,
             spine_index_by_key=spine_index_by_key, on_link=check_link, on_toc=tocs.append)
         used_ncx = navigation[-1][1] == 'selected_epub2_navigation'
+        replacement = None
         if blocker is None and (report is not None or include_navigation_only):
             try:
-                get_readaloud_navigation_points(
+                _, replacement = get_readaloud_navigation_points(
                     zf, toc_manifest, opf_path, opf.find(opf_ns + 'spine'),
                     toc_status=get_readaloud_toc_status(tocs, navigation),
                     ncx_selected=used_ncx, omitted=omitted_names, resolver=resolver)
@@ -1464,7 +1466,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         skipped = []
         for key, member in omitted.items():
             if is_ncx_document(manifest[key]['media_type']):
-                reason = 'unsafe_ncx_skipped'
+                reason = 'unusable_ncx_skipped' if is_safe_epub_member_name(member) else 'unsafe_ncx_skipped'
             else:
                 reason = 'unsafe_navigation_replaced_by_ncx' if used_ncx else 'unsafe_navigation_skipped'
             skipped.append((member, reason))
@@ -1691,7 +1693,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
     text = normalize_extracted_text('\n\n'.join(chapters))
     navigation_only = bool(navigation_documents) and not text_documents
     extracted = report.get_report(text) if report is not None else None
-    if (blocker or omitted) and (report is not None or include_navigation_only):
+    if (blocker or omitted or replacement) and (report is not None or include_navigation_only):
         if extracted is None:
             extracted = {}
         if blocker:
@@ -1703,6 +1705,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             else:
                 key = 'script.upload.readaloud-warning'
                 values = {'detail': detail}
+        elif replacement:
+            members = ', '.join([replacement, *omitted.values()])[:480]
+            warning = f'Could not use EPUB navigation files {members}. Read-along export will rebuild navigation from the NCX.'
+            key = 'script.upload.rebuilt-nav'
+            values = {'members': members}
         elif len(skipped) == 1 and skipped[0][1] == 'unsafe_navigation_replaced_by_ncx':
             member = skipped[0][0][:480]
             warning = f'Skipped unsafe EPUB navigation file {member}. Using the NCX table of contents.'

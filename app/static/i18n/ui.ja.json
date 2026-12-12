@@ -6508,6 +6508,7 @@
   "script.upload.loading": "ファイルを読み込み中…",
   "script.upload.no-file": "ファイルが読み込まれていません。先にテキストファイルを選択してください。",
   "script.upload.readaloud-warning": "読み上げ同期付きのエクスポートはできません。{detail}",
+  "script.upload.rebuilt-nav": "EPUB のナビゲーションファイル {members} を使用できませんでした。読み上げ付き EPUB の書き出し時に NCX からナビゲーションを再作成します。",
   "script.upload.replaced-nav": "安全でない EPUB ナビゲーションファイル {member} をスキップしました。NCX の目次を使用します。",
   "script.upload.select-file": "先に上のファイル選択からテキストファイルを選んでください。",
   "script.upload.skipped-navigation": "安全でない EPUB ナビゲーションファイルをスキップしました：{members}",

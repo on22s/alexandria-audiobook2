@@ -752,7 +752,7 @@ def get_epub_manifest(opf_path, items):
 
 
 def get_epub_navigation_omissions(archive, package, namespace, manifest, resolver, *, read_member=None):
-    """Return the manifest IDs and ZIP names to omit before opening navigation."""
+    """Return navigation IDs and member names to exclude from all three readers."""
     omitted = {}
     unsafe_nav = []
     safe_nav = False
@@ -783,8 +783,7 @@ def get_epub_navigation_omissions(archive, package, namespace, manifest, resolve
     # An unresolved second declaration cannot supply a safe alternative.
     if any(is_navigation_document(item['properties']) for item in remaining.values()):
         raise UnsafeEpubMember(unsafe_nav[0])
-    # Without a retained NCX, import the chapters without titles. A retained
-    # NCX must still supply a usable chapter before it can replace the nav.
+    # An unsafe nav can be replaced only by a TOC that names a chapter.
     if get_ncx_id(remaining) is None:
         return omitted
     entries, _ = _get_epub2_toc_entries(
@@ -798,7 +797,10 @@ def get_epub_navigation_omissions(archive, package, namespace, manifest, resolve
             if path and is_safe_epub_member_name(path):
                 chapters.add(path)
     if not any(path in chapters for path, _, _ in entries):
-        raise UnsafeEpubMember(unsafe_nav[0])
+        # Import just the chapters. EbookLib opens even a missing NCX, and
+        # removing only the selected one would silently select a different TOC.
+        omitted.update((key, item['path']) for key, item in remaining.items()
+                       if is_ncx_document(item['media_type']))
     return omitted
 
 
