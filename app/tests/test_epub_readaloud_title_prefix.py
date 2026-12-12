@@ -224,7 +224,7 @@ class TitleSharesChunkTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, 'synchronization|spans multiple'):
                             _build(raw, chunks, qwen=qwen)
 
-    def test_omitted_cdata_keeps_the_title_at_its_spoken_boundary(self):
+    def test_cdata_keeps_the_title_at_its_spoken_boundary(self):
         for markup, target, start, chunks in (
                 ('<p><![CDATA[… ]]>Rain falls.</p>', '', '', ['Northern Gate Rain falls.']),
                 ('<p><![CDATA[… ]]><em id="pin">Rain</em> falls.</p>', '#pin', '',
@@ -236,8 +236,8 @@ class TitleSharesChunkTests(unittest.TestCase):
                 ('<p><![CDATA[… ]]>Rain falls.</p>', '', '', ['Rain falls.'])):
             raw = _make_epub({'ch1.xhtml': _chapter(markup)}, [('ch1.xhtml' + target, 'Northern Gate')])
             extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
-            self.assertEqual((start + '\n\n' if start else '') + 'Northern Gate\n\n'
-                             + ('… ' if start or markup.startswith('<p>…') else '') + 'Rain falls.', extracted)
+            self.assertEqual((start + '…\n\n' if start else '') +
+                             'Northern Gate\n\n… Rain falls.', extracted)
             for qwen in (False, True):
                 with self.subTest(markup=markup, chunks=chunks, qwen=qwen):
                     output, _ = _build(raw, chunks, qwen=qwen)
@@ -252,11 +252,11 @@ class TitleSharesChunkTests(unittest.TestCase):
                         end = begin + 0.5
                     self.assertEqual((f'00:00:{begin:06.3f}', f'00:00:{end:06.3f}'), rows[-1][2:])
 
-    def test_omitted_cdata_cannot_change_speech_or_move_the_title(self):
+    def test_cdata_cannot_change_speech_or_move_the_title(self):
         for markup, chunks in (
-                ('<p><![CDATA[Mist ]]><i id="pin"/>Rain falls.</p>', ['Northern Gate Mist Rain falls.']),
+                ('<p><![CDATA[Mist ]]><i id="pin"/>Rain falls.</p>', ['Northern Gate Rain falls.']),
                 ('<p>Mist <i id="pin"/>Rain falls.</p>', ['Mist Northern Gate Rain falls.']),
-                ('<p id="pin">Rain<![CDATA[…]]>fall slows.</p>', ['Northern Gate Rain fall slows.']),
+                ('<p id="pin">Rain<![CDATA[…]]>fall slows.</p>', ['Northern Gate Rainfall slows.']),
                 ('<p><![CDATA[… ]]>Rain.</p><p id="pin">Snow.</p>', ['Northern Gate Rain.', 'Snow.'])):
             raw = _make_epub({'ch1.xhtml': _chapter(markup)}, [('ch1.xhtml#pin', 'Northern Gate')])
             extracted, report = extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=True)
@@ -294,7 +294,7 @@ class TitleSharesChunkTests(unittest.TestCase):
                         rows, _ = _clips(_build(raw, texts, qwen=qwen)[0])
                         self.assertEqual(['Cold rain.'], [row[1] for row in rows])
 
-    def test_bodyless_paragraphs_keep_the_original_joined_title_policy(self):
+    def test_bodyless_paragraphs_accept_only_the_inserted_title(self):
         for title in ('Northern Gate', 'Different'):
             raw = _make_epub({'ch1.xhtml': f'<html xmlns="{XHTML_NS}"><head><title>{title}</title>'
                                           '</head><p>Mira waits.</p><p>Snow falls.</p></html>'},
@@ -303,12 +303,13 @@ class TitleSharesChunkTests(unittest.TestCase):
             self.assertEqual('Northern Gate\n\nMira waits.\n\nSnow falls.', extracted)
             for qwen in (False, True):
                 with self.subTest(title=title, qwen=qwen):
-                    if title == 'Northern Gate' and not qwen:
-                        rows, _ = _clips(_build(raw, [extracted])[0])
-                        self.assertEqual('html', rows[0][0])
+                    rows, _ = _clips(_build(raw, [extracted], qwen=qwen)[0])
+                    if qwen:
+                        self.assertEqual(['Mira waits.', 'Snow falls.'], [row[1] for row in rows])
                     else:
-                        with self.assertRaisesRegex(ValueError, 'synchronization|spans multiple'):
-                            _build(raw, [extracted], qwen=qwen)
+                        self.assertEqual('html', rows[0][0])
+                    with self.assertRaisesRegex(ValueError, 'synchronization|spans multiple'):
+                        _build(raw, ['Wrong title Mira waits. Snow falls.'], qwen=qwen)
 
     def test_repeated_identical_labels_are_one_candidate(self):
         raw = _make_epub({'ch1.xhtml': _chapter('<p>Alpha. Bare tail.</p>')},

@@ -370,13 +370,11 @@ class HeadBodyDecisionTests(unittest.TestCase):
                 self.assertEqual(spoken, full)
                 _export(raw, extracted)
 
-    def test_prefixed_script_beside_spoken_flow_is_unchanged(self):
-        # Leftover: extraction still narrates <x:script>; the fallback must
-        # not make it worse by dropping the flow.
+    def test_prefixed_script_beside_spoken_flow_is_omitted(self):
         raw = _make_epub(f'<html xmlns="{X}" xmlns:x="{X}"><head><body><p>Inner.</p></body>'
                          '</head><p>Alpha.</p><x:script>code</x:script></html>',
                          toc_label='Chapter One')
-        self.assertEqual('Chapter One\n\nAlpha.code', _extract(raw))
+        self.assertEqual('Chapter One\n\nAlpha.', _extract(raw))
 
     def test_without_a_read_aloud_tree_the_extracted_words_decide(self):
         # Read-aloud refuses these documents (undefined entity), so there is
