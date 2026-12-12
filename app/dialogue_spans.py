@@ -951,7 +951,7 @@ def _get_unclosed_openers(text, openers, closers, breaks, marks):
     ends every quote open before it. An opener that re-opens an open quote
     (`_is_reopening`) is not pushed. An opener followed by a space counts as a
     closer: no quote begins with a space, and OCR misreads closers that way.
-    A no-break space is French spacing inside the quote (`«\\xa0Hello`).
+    French guillemets also allow plain spaces inside the quote (`«\\xa0Hello`).
     An opener left open is one main can only pair with a nested quote's
     closer (`«Hello\\nThen she said «Bye»`, #2507).
     """
@@ -963,7 +963,8 @@ def _get_unclosed_openers(text, openers, closers, breaks, marks):
             unclosed.update(stack)
             stack.clear()
         elif kind == 1 and not (at + 1 < len(text) and text[at + 1].isspace()
-                                and text[at + 1] not in _NO_BREAK_SPACES):
+                                and text[at + 1] not in _NO_BREAK_SPACES
+                                and not (text[at] == "«" and text[at + 1] in HORIZONTAL_SPACE)):
             if not (stack and _is_reopening(text, at, marks)):
                 stack.append(at)
         elif stack:
@@ -2634,6 +2635,12 @@ def _dash_tabled_tag_word(words, index):
                 and words[index + 1].group().lower() == "on")
 
 
+def _is_compound_tag_verb(words, index):
+    return (words[index].group().lower() in _DASH_COMPOUND_AUXILIARIES
+            and index + 1 < len(words)
+            and words[index + 1].group().lower() in _DASH_COMPOUND_PARTICIPLES)
+
+
 def _dash_tag_verb(words):
     """-> (verb_index, subject_index) for the tag verb in `words`, or None.
 
@@ -2644,10 +2651,7 @@ def _dash_tag_verb(words):
     for index in range(min(len(words), 4)):
         if _dash_tabled_tag_word(words, index):
             return index, index + 1
-        if (words[index].group().lower() in _DASH_COMPOUND_AUXILIARIES
-                and index + 1 < len(words)
-                and words[index + 1].group().lower()
-                in _DASH_COMPOUND_PARTICIPLES
+        if (_is_compound_tag_verb(words, index)
                 # A compound tag names its subject (`ha dicho Ana`). Without
                 # one, `ha dicho:` is reported speech inside a speech line,
                 # not a tag (#2390 review 3, measured Vergara line).
@@ -2688,6 +2692,29 @@ _DASH_FRENCH_INCISE = "french_incise"
 def _dash_tag_evidence(text, pos, limit, introducer):
     """-> True when a reporting-verb tag starts at `pos`."""
     return _get_dash_tag_verdict(text, pos, limit, introducer) == _DASH_TAG
+
+
+def is_quote_reporting_tag(tail, *, allow_bare=False):
+    """Check a clause beside a low quote with the dash reader's verb and subject rules."""
+    clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—")
+    if allow_bare and _DASH_VERB.fullmatch(clause.rstrip(".!?…")):
+        # Polish can omit the subject. A bare verb adds doubt about a
+        # missing closer, but cannot prove a digit-ended German close.
+        return True
+    return _dash_tag_evidence(clause, 0, len(clause), ",")
+
+
+def has_unverified_dash_tag(text, start, end):
+    """Can an ambiguous spoken part still contain a subjectless tag?"""
+    for mark in _DASH_MARK_RE.finditer(text, start, end):
+        stop, delimiter = _dash_tag_clause_end(text, mark.end(), end)
+        words = _dash_tag_tokens(text, mark.end(), stop)
+        if len(words) == 2 and delimiter in (".", "!", "?", "…") and _is_compound_tag_verb(words, 0):
+            return True
+        if (len(words) == 1 and delimiter in _DASH_SEPS
+                and _get_dash_tag_verdict(text, mark.end(), stop, mark.group()) == _DASH_FRENCH_INCISE):
+            return True
+    return False
 
 
 def _get_dash_tag_verdict(text, pos, limit, introducer):

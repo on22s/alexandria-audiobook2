@@ -50,6 +50,8 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             get_dash_mark as _get_dash_mark,
                             get_guillemet_direction as _get_guillemet_direction,
                             has_strong_dash_line as _has_strong_dash_line,
+                            has_unverified_dash_tag as _has_unverified_dash_tag,
+                            is_quote_reporting_tag as _is_quote_reporting_tag,
                             is_inch_mark as _is_inch_mark,
                             is_measurement_continuation as _is_measurement_continuation,
                             is_number_char as _is_number_char,
@@ -1333,12 +1335,17 @@ def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next
                      or prior.endswith(".") and not _is_auto_sentence_dot(prior, len(prior) - 1))):
             return False
     if before.endswith((":", "：")):
-        return name.split()[0].casefold() not in _SENTENCE_OPENING_WORDS
+        # A heading, introductory phrase or reporting clause is prose.
+        first = name.split()[0].casefold()
+        return (first not in _SENTENCE_OPENING_WORDS
+                and first not in {"translation", "chapter", "volume", "part", "again", "privately", "seriously"}
+                and not re.fullmatch(_AUTO_CLAUSE_PREPS, first)
+                and not _SIBLING_TAG_VERB_RE.match(name))
     if _SINGLE_LINE_BREAK.search(raw, len(before)):
         return False
     if text[opener] in "「『":
         return True
-    if (close >= len(text) or text[close].isspace()
+    if (speech[:1].islower() or close >= len(text) or text[close].isspace()
             or not speech.endswith((".", "!", "?", "…", "—", "–", "--"))):
         return False
     word = _NEXT_LABEL_WORD.search(text, close + 1)
@@ -1454,7 +1461,7 @@ _ATTRIBUTION_CLAUSE_BREAK = re.compile(r"[,!?…—–]")
 _NESTED_CLAUSE_BREAK = re.compile(r"[.,!?…—–“”»]")
 
 
-def _is_reopen_after_attribution(text, index, *, nested=False):
+def _is_reopen_after_attribution(text, index, *, nested=False, opener=None):
     """Does the paragraph before the reopening mark at `index` end on a reporting tag? (#2768)
 
     In `「Go on, Tom asked.\n\n「Then …` the first speech lost its closer
@@ -1466,24 +1473,37 @@ def _is_reopen_after_attribution(text, index, *, nested=False):
     position = index
     while position > 0 and text[position - 1].isspace():
         position -= 1
-    window = text[max(0, position - _ATTRIBUTION_WINDOW):position]
+    window = _BLANK_LINE.split(text[max(0, position - _ATTRIBUTION_WINDOW):position])[-1]
     if not window or window[-1] not in _SENTENCE_END:
         return False
     # A nested closer can itself be the last boundary before the tag.
     breaks = list(_NESTED_CLAUSE_BREAK.finditer(window, 0, len(window) - 1)
                   if nested else _ATTRIBUTION_CLAUSE_BREAK.finditer(window))
+    low = (opener or text[index:index + 1]) == "„"
+
+    def is_tag(tail, before):
+        return (_is_mixed_sibling_reporting_tag(tail, before)
+                or low and _is_quote_reporting_tag(tail, allow_bare=True))
+
     # A continued quote may have lost both the comma and the closer
     # before a short tag ("Go home he said."). Check only the final words.
-    if _is_paragraph_continuation_opener(text, index):
+    if opener is not None or _is_paragraph_continuation_opener(text, index):
         words = window.rsplit(None, 2)
-        if len(words) == 3 and _is_mixed_sibling_reporting_tag(" ".join(words[1:]), words[0]):
-            return True
+        if len(words) == 3 and is_tag(" ".join(words[1:]), words[0]):
+            # A closed inner line owns its following tag (#3081). A
+            # dialect apostrophe or an earlier sentence does not.
+            lead = words[0]
+            if not (any(lead.endswith(right) and left in lead[:-1] for left, right in _PAIRED)
+                    or any(lead.endswith(right) and _is_single_quote_opener(lead, at)
+                           for left, right in _SINGLE_QUOTE_OPEN_CLOSE.items()
+                           for at, char in enumerate(lead[:-1]) if char == left)):
+                return True
     if not breaks:
         return False
     tail = window[breaks[-1].end():]
     if "\n" in tail.strip() or any(char in _QUOTE_CHARS for char in tail):
         return False
-    return _is_mixed_sibling_reporting_tag(tail, window[:breaks[-1].start()])
+    return is_tag(tail, window[:breaks[-1].start()])
 
 
 def is_paragraph_final_closer(text, index):
@@ -1861,6 +1881,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     doubtful_close = -1
     nested_straight = False
     inner_terms = []
+    unverified_split = False
+    crossed_paragraph = False
     unverified_dash = False  # dash line had interior break without tag evidence
     unpaired_opener = False  # stray mid-paragraph opening quote ignored without a repair
 
@@ -1917,7 +1939,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # quadratic (#2787), so the paragraph's end is searched once and reused
     # while the walk is inside it, and the closing marks are bisected.
     paragraph_span = [-1, -1]  # [searched from, paragraph end]
-    close_positions = None
+    close_positions = {}
 
     def paragraph_end_after(start):
         """-> the offset of the first blank line at or after `start`, or len(text).
@@ -1930,15 +1952,33 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             paragraph_span[:] = [start, len(text) if found is None else found.start()]
         return paragraph_span[1]
 
-    def closers_after(index, count):
-        """-> up to `count` offsets of `”` after `index` in its paragraph."""
-        nonlocal close_positions
-        if close_positions is None:
-            close_positions = [at for at, mark in enumerate(text) if mark == '”']
-        from bisect import bisect_right
+    def closers_after(index, count, closer="”"):
+        """Return up to count matching offsets in this paragraph."""
+        if closer not in close_positions:
+            close_positions[closer] = [at for at, mark in enumerate(text) if mark == closer]
+        positions = close_positions[closer]
         end = paragraph_end_after(index + 1)
-        at = bisect_right(close_positions, index)
-        return [pos for pos in close_positions[at:at + count] if pos < end]
+        at = bisect.bisect_right(positions, index)
+        return [pos for pos in positions[at:at + count] if pos < end]
+
+    def is_missing_close(index, mark):
+        if depth != 1 or not current:
+            return False
+        last = next((part[-1] for part in reversed(current) if part and not part.isspace()), "")
+        if mark == "“" and last in _SENTENCE_END and text[index - 1].isspace():
+            return True  # English run-on speech (#624).
+        if mark != outer_opener or mark not in "“「『«»":
+            return False
+        if mark == guillemet_open:
+            # Do not take a nested title's closer in a hard-wrapped line.
+            lines = _SINGLE_LINE_BREAK.split("".join(current))
+            if (len(lines) < 2 or lines[-2].rstrip()[-1:] not in _SENTENCE_END
+                    or (lines[-1].strip() and last not in ":：")):
+                return False
+        elif last not in _SENTENCE_END or (mark == "“" and last not in "。！？"):
+            return False
+        ends = closers_after(index, 2, dict(_PAIRED)[mark])
+        return len(ends) == 1 or (len(ends) == 2 and text.find(mark, ends[0] + 1, ends[1]) >= 0)
 
     # Single-quoted speech that quotes someone in another convention (#2331).
     # Its outer convention is the single quote, so the other marks inside it
@@ -2082,6 +2122,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                         wrapped_dash = True
             if ambiguous:
                 unverified_dash = True
+                unverified_split |= any(kind == "SPOKEN" and _has_unverified_dash_tag(text, start, end)
+                                        for kind, start, end in parts)
             for part_type, part_start, part_end in parts:
                 part_text = text[part_start:part_end].strip()
                 if part_text:
@@ -2089,9 +2131,22 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     saw_quote = True
             skip_until = line_end
             continue
-        if char in "\r\n" and depth and _BLANK_LINE.match(text, index):
+        if not depth:
+            crossed_paragraph = False
+        # A completed single-quoted span may contain a paragraph
+        # separator (#2568). Its known closer still bounds the speech.
+        if (depth and open_single_close is None and char.isspace()
+                and (blank := _BLANK_LINE.match(text, index))):
             flush()
-            current.append(char)
+            following = blank.end()
+            while following < len(text) and text[following].isspace():
+                following += 1
+            if following < len(text):
+                if text[following] == outer_opener:
+                    unverified_split |= _is_reopen_after_attribution(text, following)
+                else:
+                    crossed_paragraph = True
+            skip_until = following
             continue
         if not depth and open_stack:
             # Nothing is open outside speech. A generic close (`”` ending a
@@ -2203,28 +2258,29 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # Only a right double quote inside this speech can close
                 # its title. A later speech needs its own closer (#2777).
                 depth += 1
+            elif (char == "“" and outer_opener in _SELF_PAIRED and (term := closers_after(index, 1))
+                  and text.find(outer_opener, index + 1, term[0]) < 0
+                  and (outer := closers_after(term[0], 1, outer_opener))
+                  and _is_straight_closer_shaped(text, outer[0])):
+                # The term and the straight speech each have a closer.
+                depth += 1
+            elif (char == "“" and depth == 1 and outer_opener == "“" and open_stack == ["“"]
+                  and is_paragraph_final_closer(text, index)):
+                flush()
+                depth = 0
+                outer_opener = None
+                open_stack.pop()
+                continue
+            elif is_missing_close(index, char):
+                # The next opener begins a separate speech. Nesting it
+                # would take the narration after its closer into speech.
+                flush()
+                repairs.append({"code": "inferred_missing_close_quote", "position": index})
+                unverified_split |= _is_reopen_after_attribution(text, index, opener=outer_opener)
+                crossed_paragraph = False
+                saw_quote = True
+                continue
             elif char == '“':
-                if (depth == 1 and outer_opener == '“' and open_stack == ['“']
-                        and is_paragraph_final_closer(text, index)):
-                    # A closer printed as an opener ends the speech (#2807).
-                    flush()
-                    depth = 0
-                    outer_opener = None
-                    open_stack.pop()
-                    continue
-                head = "".join(current).rstrip()
-                if depth == 1 and head and head[-1] in _SENTENCE_END and text[index - 1].isspace():
-                    # The source dropped a closing quote: a second opening
-                    # quote after a finished sentence and a space starts a
-                    # NEW speech (#624). Nesting it swallowed the narration
-                    # up to the next closer as SPOKEN, rejecting the right
-                    # labelling and accepting the wrong one.
-                    flush()
-                    repairs.append({"code": "inferred_missing_close_quote",
-                                    "position": index})
-                    pending_source_label = None
-                    saw_quote = True
-                    continue
                 if len(closers_after(index, 2)) >= 2:
                     depth += 1
                 else:
@@ -2375,6 +2431,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     depth += 1
                     open_stack.append(char)
                 continue
+            if (depth == 1 and outer_opener == "“" and _is_straight_opener_shaped(text, index)
+                    and (possible := closers_after(index, 1, char))
+                    and _is_inch_mark(text, possible[0], char)):
+                unverified_split = True
             flush(opening=index if not depth else None)
             if depth:
                 depth = 0
@@ -2387,6 +2447,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         current.append(char)
     index = len(text)  # No closing delimiter at the final flush.
     if depth and not allow_open_end:
+        unverified_split |= crossed_paragraph or _is_reopen_after_attribution(text, index, opener=outer_opener)
         flush()
         repairs.append({"code": "inferred_missing_close_quote",
                         "offset": len(text)})
@@ -2484,8 +2545,6 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # not adopt can be the speech. The marks settle neither (#2902).
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
-    if split_dash and wrapped_dash:
-        result["unverified_quote_split"] = True
     if unverified_dash:
         result["unverified_dash"] = True
         # The gate can still vouch for the opening speech of each unverified
@@ -2497,13 +2556,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         result["inner_quote_terms"] = inner_terms
     # Repairing an open guillemet or a title within it can carry the
     # reporting clause into the next speech (#3019 to #3022).
-    if doubtful_close >= 0 or (guillemet_open and repairs):
+    if unverified_split or (split_dash and wrapped_dash) or doubtful_close >= 0 or (guillemet_open and repairs):
         result["unverified_quote_split"] = True
     if ("„" in text or (guillemet_open and not balanced_guillemets)) and not initial_depth and not depth:
         # A damaged title can take its speech's only closer. Neither a
         # repaired split nor Skip can then vouch for the surrounding tags.
         paired = _paired_quote_intervals(text, 0, len(text), [])
-        if repairs or paired is None or ("„" in text and _has_ambiguous_low_high_pair(text, paired)):
+        if repairs or paired is None or ("„" in text and _has_ambiguous_low_high_pair(text, paired, german_closes)):
             result["unverified_quote_split"] = True
     if label_hints and auto_quote_roles is True:
         # Auto still checks independent speech tags. Only a guessed role
@@ -3060,15 +3119,17 @@ def _has_inch_or_reopen_mark(text):
 _LOW_HIGH_MARK = re.compile("[„“”]")
 
 
-def _has_ambiguous_low_high_pair(text, paired):
+def _has_ambiguous_low_high_pair(text, paired, german_closes):
     """Does the low-high pairing close on a measurement or swallow a tag?"""
     for start, end in paired:
         if text[start] == "„":
             if end == start + 1:
                 return True  # An empty German speech can be a lost title closer.
-            if _is_number_char(text[end - 1]) and not _is_mixed_sibling_reporting_tag(
-                    text[end + 1:end + 1 + _ATTRIBUTION_WINDOW]):
-                return True
+            if _is_number_char(text[end - 1]):
+                tail = text[end + 1:end + 1 + _ATTRIBUTION_WINDOW]
+                if not (_is_mixed_sibling_reporting_tag(tail)
+                        or end in german_closes and _is_quote_reporting_tag(tail)):
+                    return True
         # A missing closer can turn the next speech into a nested title
         # or continuation. Check its tag even after a nested closer (#2473).
         low = text[start] == "„"
@@ -3461,7 +3522,7 @@ def _region_has_number_mark(region, token):
     return False
 
 
-def _get_allowed_nested_quote_positions(text, content_ranges, source_text):
+def _get_allowed_nested_quote_positions(text, content_ranges, source_text, row_start):
     """-> positions in `text` of quote marks that are content, not delimiters.
 
     Match adopted speech (#2331) or an inner term (#3023, #3017) in a
@@ -3479,8 +3540,8 @@ def _get_allowed_nested_quote_positions(text, content_ranges, source_text):
         if 0 < len(text) < len(content) and text in content:
             # A fragment repeated outside the speech might carry real
             # delimiters. The fragment alone cannot identify that copy.
-            if (source_text.find(text) >= base
-                    and source_text.rfind(text) + len(text) <= base + len(content)):
+            if (row_start is not None and base <= row_start and row_start + len(text) <= base + len(content)
+                    and source_text.startswith(text, row_start)):
                 return {i for i, char in enumerate(text) if char in _QUOTE_CHARS}
         offset = text.find(content)
         while offset != -1:
@@ -3648,7 +3709,7 @@ def _contiguous_spoken_groups(entries):
     return groups
 
 
-def _get_unverified_entry_numbers(source_text, entries, ranges):
+def _get_unverified_entry_numbers(source_text, entries, ranges, *, speech_starts=()):
     """-> the numbers of the entries that lie inside text the segmenter could not vouch for.
 
     Only containment of the ENTRY inside the tail is left to the model: a
@@ -3706,6 +3767,11 @@ def _get_unverified_entry_numbers(source_text, entries, ranges):
                     source[index + offset][2:] == row[offset] for offset in range(1, len(row))):
                 cursor = index + len(row)
                 begin, end = source[index][0], source[cursor - 1][1]
+                # A missing final closer leaves the tag unsettled. Repeated
+                # paragraph openers still establish the start of speech.
+                if (entry.get("type") == "NARRATOR" and speech_starts
+                        and any(begin <= at < end for at in speech_starts)):
+                    break
                 if any(low <= begin and end <= high for low, high in ranges):
                     numbers.add(number)
                 break
@@ -3876,9 +3942,19 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         entries, adopted_spans, source_text) if adopted_spans else set())
     # Only the supplied analysis knows the run's Auto policy. The fallback
     # walk cannot grant Auto exemptions to a legacy paste (#2993).
+    speech_starts = set()
     if range_analysis and range_analysis.get("auto_quote_unpaired_ranges"):
-        unverified_ranges = [*unverified_ranges, *range_analysis["auto_quote_unpaired_ranges"]]
-    unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges)
+        stretches = range_analysis["auto_quote_unpaired_ranges"]
+        unverified_ranges = [*unverified_ranges, *stretches]
+        for (first, stop), (second, end) in zip(stretches, stretches[1:]):
+            if (stop == second and source_text[first] == source_text[second] == "“"
+                    and _is_paragraph_continuation_opener(source_text, second)):
+                for start, limit in ((first, stop), (second, end)):
+                    word = _ROW_PLACEMENT_WORDS.search(source_text, start, limit)
+                    if word:
+                        speech_starts.add(word.start())
+    unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges,
+                                                         speech_starts=speech_starts)
                           if unverified_ranges else set())
     german_inches = {_number_mark_token(source_text, at)
                      for at in _classify_german_high_marks(source_text)[2]}
@@ -3889,15 +3965,19 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # An identical term elsewhere may carry real outer delimiters.
         # The partition vouches only for the marks, never for other roles.
         spoken_ranges = [*content_ranges, *inner_terms]
+    cursor = 0
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             continue
+        text = str(entry.get("text") or "")
+        placed = _place_row(source_text, text, cursor) if spoken_ranges else None
+        if placed:
+            cursor = placed[1]
         entry_type = entry.get("type")
         enforce_entry = (quoted_must_be_spoken if entry_type == "NARRATOR"
                          else unquoted_must_be_narrator)
         if not enforce_entry:
             continue
-        text = str(entry.get("text") or "")
         if number in unverified_numbers:
             continue
         if number in nested_pair_only:
@@ -3909,7 +3989,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         other = outside if entry.get("type") == "SPOKEN" else inside
         ranges = spoken_ranges if entry_type == "SPOKEN" else content_ranges
         if _has_quote_delimiter(text, expected + other,
-                                _get_allowed_nested_quote_positions(text, ranges, source_text), german_inches):
+                                _get_allowed_nested_quote_positions(text, ranges, source_text,
+                                                                    placed[0] if placed else None), german_inches):
             findings.append({"code": "mixed_quote_region", "entry_number": number,
                              "message": "An entry combines quote delimiters with narration or dialogue; split at the quote boundary."})
             continue
@@ -12212,7 +12293,7 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
         if _role_phrases_compatible(tag_cf, src_cf):
             return True
         if source_np["det"] == "the" and tag_det == "the":
-            local_context = re.split(r"[?？]|\r?\n\s*\r?\n|[\u2028\u2029]", nfc)[-1]
+            local_context = re.split(r"[?？]|" + _BLANK_LINE.pattern, nfc)[-1]
             local_statements = [s.strip() for s in _SENTENCE_SPLIT_RE.split(local_context) if s.strip()]
             return _has_role_identity(
                 local_statements,
