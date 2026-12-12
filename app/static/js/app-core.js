@@ -253,8 +253,7 @@
         // The changed Setup settings a recovery refusal sends as data (#2798),
         // in the UI language. Each names its Setup label by catalog key with
         // the English label beside it, so a missing translation shows English,
-        // never a key. The label's trailing unit is dropped, as
-        // review_startup._get_setup_labels drops it from the English label.
+        // never a key. The server selects the short key for labels with units.
         function formatSetupChanges(changes) {
             const formatValue = value => {
                 if (value === true) { return t('script.recovery.setup-value-on', 'on'); }
@@ -264,7 +263,7 @@
             };
             const parts = changes.filter(change => change && typeof change.label === 'string').map(change => {
                 const label = typeof change.label_key === 'string' && change.label_key
-                    ? translateUiMessage(change.label_key, change.label).replace(/\s*[(（][^()（）]*[)）]$/, '')
+                    ? translateUiMessage(change.label_key, change.label)
                     : change.label;
                 if (!Object.hasOwn(change, 'was')) {
                     return label;
@@ -273,7 +272,7 @@
                     {setting: label, was: formatValue(change.was), now: formatValue(change.now)});
             });
             return parts.length
-                ? parts.join('; ')
+                ? parts.reduce((first, rest) => t('script.recovery.setup-change-join', '{first}; {rest}', {first, rest}))
                 : t('script.recovery.setup-change-other', 'other run settings');
         }
 
@@ -2505,6 +2504,7 @@
             window.resetPronunciationBook?.();
             // A reloaded script can change even when its filename stays the same.
             window.resetSpeakerLabelReview?.();
+            window.clearCharacterAliases?.();
             window.resetCharacterRosterBook?.();
             window.resetExportMasteringView?.(); window.resetExportQualityView?.(); window.resetAbsPreview?.();
             window.resetEditorRepairPreview?.();
@@ -2751,6 +2751,7 @@
                 if (!isCurrent()) { return; }
 
                 applyCurrentBookFilename(config.current_file);
+                window.loadCharacterAliases?.(false);
                 // Show previously loaded file
                 if (config.current_file) {
                     document.getElementById('upload-status').innerHTML =
@@ -3650,10 +3651,17 @@
                     cancelBtn.style.display = 'none';
                     pauseBtn.style.display = 'none';
                 }
-                if (detail.includes('No input file') && scriptRecoverySelectionMatches(submittedSelection)) {
-                    statusEl.innerHTML = `<span class="text-danger"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(t('script.upload.no-file', 'No file loaded. Please select a text file first.'))}</span>`;
-                } else if (scriptRecoverySelectionMatches(submittedSelection)) {
-                    statusEl.innerHTML = `<span class="text-danger"><i class="fas fa-times me-1"></i>${escapeHtml(getActionErrorMessage(t('script.start.unconfirmed', 'Script generation start was not confirmed'), e, t('script.start.unconfirmed-recovery', 'Check the Script task state, selected book and Test Connection in Setup before starting again.')))}</span>`;
+                if (scriptRecoverySelectionMatches(submittedSelection)) {
+                    const restart = e?.messageKey && getStartOverRefusalKind(e.messageKey);
+                    if (restart) {
+                        statusEl.innerHTML = `<span class="text-danger" style="white-space: pre-line"><i class="fas fa-times me-1"></i>${escapeHtml(describeApiError(e))}</span>`;
+                    } else if (detail.includes('No input file')) {
+                        statusEl.innerHTML = `<span class="text-danger"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(t('script.upload.no-file', 'No file loaded. Please select a text file first.'))}</span>`;
+                    } else {
+                        const message = getActionErrorMessage(t('script.start.unconfirmed', 'Script generation start was not confirmed'),
+                            e, t('script.start.unconfirmed-recovery', 'Check the Script task state, selected book and Test Connection in Setup before starting again.'));
+                        statusEl.innerHTML = `<span class="text-danger"><i class="fas fa-times me-1"></i>${escapeHtml(message)}</span>`;
+                    }
                 }
             } finally {
                 window._scriptGeneratePending = false;
@@ -4341,8 +4349,8 @@
                 if (window._scriptRecoveryRunActive) { return; }
                 window._scriptRecoveryConfirmed = makeScriptRecoveryStatus(owner.generation, false);
                 window.refreshScriptRetryToolbar?.();
-                if (e?.messageKey === 'safety.generation.recovery_setup_changed') {
-                    // A Setup change is a read answer, not a failed read (#2797).
+                if (getStartOverRefusalKind(e?.messageKey)) {
+                    // A restart refusal is a read answer, not a failed read (#2797).
                     renderStartOverRequired({message_key: e.messageKey, detail: describeApiError(e)});
                     return;
                 }
@@ -4362,8 +4370,9 @@
             const panel = document.getElementById('script-recovery-panel');
             if (!panel) { return; }
             window._scriptRecoveryDetail = null;
-            const sourceCut = recovery.message_key === 'safety.generation.recovery_source_cut';
-            const setupChanged = recovery.message_key === 'safety.generation.recovery_setup_changed';
+            const kind = getStartOverRefusalKind(recovery.message_key);
+            const sourceCut = kind === 'source';
+            const setupChanged = kind === 'setup';
             const title = sourceCut
                 ? t('script.recovery.source-cut-title', 'Saved chunk boundary splits a phrase')
                 : setupChanged
@@ -5362,7 +5371,7 @@
                     btn.disabled = false;
                     document.getElementById('btn-pause-nick').style.display = 'none';
                     document.getElementById('btn-cancel-nick').style.display = 'none';
-                    await loadCharacterAliases(true);  // show what was found for review/edit
+                    await loadCharacterAliases(true, status);
                 });
             } catch (e) {
                 btn.disabled = false;
@@ -5628,35 +5637,41 @@
             document.getElementById('nickname-aliases-panel').innerHTML = '';
         }
 
-        async function loadCharacterAliases(show) {
+        async function loadCharacterAliases(show, status = null) {
             const panel = document.getElementById('nickname-aliases-panel');
             const request = ++characterAliasesRequest;
             characterAliasesLoaded = false;
             let aliases = {};
+            let discoveries = [];
             try {
-                aliases = await API.get('/api/character_aliases');
+                // Only a successful worker publishes a result, even when it found no new pairs.
+                const includeReasons = !status || (Array.isArray(status.discovered_aliases)
+                    && !['failed', 'cancelled'].includes(status.status));
+                const result = await API.get(includeReasons ? '/api/character_aliases?include_reasons=true' : '/api/character_aliases');
+                if (Array.isArray(result?.discovered_aliases)) {
+                    aliases = result.aliases;
+                    discoveries = result.discovered_aliases;
+                } else {
+                    aliases = result;
+                }
             } catch (e) {
                 if (request !== characterAliasesRequest) { return; }
                 console.error('Failed to load character aliases:', e);
-                showActionError(t('script.aliases.load-failed', 'Could not load character aliases'), e, t('script.aliases.load-recovery', 'Retry loading aliases before editing or saving them. The displayed list may be out of date.'));
+                if (show) {
+                    showActionError(t('script.aliases.load-failed', 'Could not load character aliases'), e, t('script.aliases.load-recovery', 'Retry loading aliases before editing or saving them. The displayed list may be out of date.'));
+                }
                 return;
             }
             if (request !== characterAliasesRequest) { return; }
             characterAliasesLoaded = true;
             const entries = Object.entries(aliases || {});
-            if (show) { panel.style.display = 'block'; }
-            const rowHtml = (a, c) => `
-                <div class="input-group input-group-sm mb-1 nick-alias-row">
-                    <input type="text" class="form-control nick-alias" aria-label="${escapeHtml(t('script.aliases.alias-aria', 'Alias or nickname'))}" placeholder="${escapeHtml(t('script.aliases.alias-placeholder', 'alias / nickname'))}" value="${escapeHtml(a)}">
-                    <span class="input-group-text">&rarr;</span>
-                    <input type="text" class="form-control nick-canonical" aria-label="${escapeHtml(t('script.aliases.canonical-aria', 'Canonical character name'))}" placeholder="${escapeHtml(t('script.aliases.canonical-placeholder', 'canonical name'))}" value="${escapeHtml(c)}">
-                    <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(t('script.aliases.remove-aria', 'Remove alias {alias}', {alias: a}))}" onclick="this.closest('.nick-alias-row').remove()"><i class="fas fa-times"></i></button>
-                </div>`;
+            if (show || discoveries.length) { panel.style.display = 'block'; }
+            const reasons = new Map(discoveries.map(item => [item.variant, item]));
             panel.innerHTML = `
                 <div class="border rounded p-2">
                     <div class="small fw-bold mb-1">${t('script.aliases.title', 'Character aliases')} <span class="text-muted">${t('script.aliases.help', '(applied automatically when you run Review)')}</span></div>
                     <div id="nick-alias-rows">
-                        ${entries.length ? entries.map(([a, c]) => rowHtml(a, c)).join('') : `<div class="text-muted small mb-1">${t('script.aliases.none', 'No aliases yet. Run "Find Nicknames" or add rows manually.')}</div>`}
+                        ${entries.length ? entries.map(([a, c]) => getAliasRowHtml(a, c, reasons.get(a))).join('') : `<div class="text-muted small mb-1">${t('script.aliases.none', 'No aliases yet. Run "Find Nicknames" or add rows manually.')}</div>`}
                     </div>
                     <div class="d-flex gap-2 mt-1">
                         <button class="btn btn-sm btn-outline-secondary" type="button" onclick="addAliasRow()"><i class="fas fa-plus me-1"></i>${t('script.aliases.add', 'Add')}</button>
@@ -5665,18 +5680,27 @@
                 </div>`;
         }
 
+        function getAliasRowHtml(a, c, found) {
+            const reason = found?.canonical === c && found.evidence;
+            const removeLabel = a ? t('script.aliases.remove-aria', 'Remove alias {alias}', {alias: a})
+                : t('script.aliases.remove-new-aria', 'Remove new alias');
+            return `
+                <div class="mb-1 nick-alias-row" oninput="this.querySelector('.nick-reason')?.remove()">
+                    <div class="input-group input-group-sm">
+                        <input type="text" class="form-control nick-alias" aria-label="${escapeHtml(t('script.aliases.alias-aria', 'Alias or nickname'))}" placeholder="${escapeHtml(t('script.aliases.alias-placeholder', 'alias / nickname'))}" value="${escapeHtml(a)}">
+                        <span class="input-group-text">&rarr;</span>
+                        <input type="text" class="form-control nick-canonical" aria-label="${escapeHtml(t('script.aliases.canonical-aria', 'Canonical character name'))}" placeholder="${escapeHtml(t('script.aliases.canonical-placeholder', 'canonical name'))}" value="${escapeHtml(c)}">
+                        <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(removeLabel)}" onclick="this.closest('.nick-alias-row').remove()"><i class="fas fa-times"></i></button>
+                    </div>
+                    ${reason ? `<small class="nick-reason d-block text-break">${escapeHtml(t('script.aliases.reason', 'Reason: {reason}', {reason}))}</small>` : ''}
+                </div>`;
+        }
+
         window.addAliasRow = () => {
             const rows = document.getElementById('nick-alias-rows');
             const placeholder = rows.querySelector('.text-muted');
             if (placeholder) { placeholder.remove(); }
-            const div = document.createElement('div');
-            div.className = 'input-group input-group-sm mb-1 nick-alias-row';
-            div.innerHTML = `
-                <input type="text" class="form-control nick-alias" aria-label="${escapeHtml(t('script.aliases.alias-aria', 'Alias or nickname'))}" placeholder="${escapeHtml(t('script.aliases.alias-placeholder', 'alias / nickname'))}">
-                <span class="input-group-text">&rarr;</span>
-                <input type="text" class="form-control nick-canonical" aria-label="${escapeHtml(t('script.aliases.canonical-aria', 'Canonical character name'))}" placeholder="${escapeHtml(t('script.aliases.canonical-placeholder', 'canonical name'))}">
-                <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(t('script.aliases.remove-new-aria', 'Remove new alias'))}" onclick="this.closest('.nick-alias-row').remove()"><i class="fas fa-times"></i></button>`;
-            rows.appendChild(div);
+            rows.insertAdjacentHTML('beforeend', getAliasRowHtml('', ''));
         };
 
         async function saveCharacterAliases() {

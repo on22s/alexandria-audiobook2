@@ -30,6 +30,7 @@ state.json
 voice_config.json
 voice_library.json
 character_aliases.json
+character_aliases.reasons.json
 voicelab_config.json
 voices.json
 annotated_script.json

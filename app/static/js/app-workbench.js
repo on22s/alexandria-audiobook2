@@ -1994,11 +1994,11 @@
                 nicknames: () => {
                     disable('btn-find-nicknames');
                     show('btn-pause-nick'); show('btn-cancel-nick');
-                    pollScriptLogs('nicknames', async () => {
+                    pollScriptLogs('nicknames', async (status) => {
                         const btn = document.getElementById('btn-find-nicknames');
                         if (btn) { btn.disabled = false; }
                         show('btn-pause-nick', 'none'); show('btn-cancel-nick', 'none');
-                        await loadCharacterAliases(true);
+                        await loadCharacterAliases(true, status);
                     });
                 },
                 cast_list: () => {
