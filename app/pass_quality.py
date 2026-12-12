@@ -1855,6 +1855,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # whole book (`dialogue_spans._weak_dash_dialogue_established`) and never
     # from one chunk's shape (#2447 gate 2 blocker 2 / low 1).
     dash_is_dialogue = not any(mark in text for mark in QUOTE_MARKS)
+    split_dash = wrapped_dash = False
     # One shared German low-high role classifier for closer, English opener,
     # and inch-mark `“` offsets (Rule 15, #2357). Empty when `„` is absent.
     german_closes, _german_opens, german_inches = _classify_german_high_marks(text)
@@ -2017,6 +2018,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if line_end == -1:
                 line_end = len(text)
             parts, ambiguous = _split_dash_line(text, index + 1, line_end)
+            # A new tag split must not certify a hard-wrapped speech as
+            # narration on its second physical line, even in another turn.
+            if len(parts) > 1:
+                split_dash = True
+            if parts and line_end < len(text) and text[index:line_end].rstrip()[-1] not in _SENTENCE_END:
+                following = line_end + 1
+                while following < len(text) and text[following] in _HORIZONTAL_SPACE:
+                    following += 1
+                if (following < len(text) and not text[following].isspace()
+                        and not _get_dash_mark(text, following)[0]):
+                    wrapped_dash = True
             if ambiguous:
                 unverified_dash = True
             for part_type, part_start, part_end in parts:
@@ -2421,6 +2433,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # not adopt can be the speech. The marks settle neither (#2902).
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
+    if split_dash and wrapped_dash:
+        result["unverified_quote_split"] = True
     if unverified_dash:
         result["unverified_dash"] = True
         # The gate can still vouch for the opening speech of each unverified

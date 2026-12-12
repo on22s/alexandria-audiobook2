@@ -214,3 +214,22 @@ class EuropeanDialogueTests(unittest.TestCase):
         from unittest.mock import patch
         with patch.object(ds, "_dash_tag_verb", return_value=(0, 1)):
             self.assertEqual(ds._DASH_NOT_TAG, ds._get_dash_tag_verdict("dissi.", 0, 6, ","))
+
+    def test_wrapped_speech_is_not_certified_by_a_dash_tag(self):
+        from three_pass_generate import quote_regions_decision
+
+        for text in ("— Sí —dijo Juan, sonriendo—, pero no\nquiero ir.",
+                     "— Sì — disse Marco — vorrei\n\xa0tornare a casa.",
+                     "— Sì — disse Marco.\n\n— Io voglio\r\ntornare a casa.",
+                     "— No —dijo Ana, pensativa—;\nno quiero ir."):
+            with self.subTest(text=text):
+                analysis = pq.analyze_outer_quote_regions(text)
+                self.assertTrue(analysis.get("unverified_quote_split"))
+                for mode in ("auto", "lexical"):
+                    self.assertEqual((None, None), quote_regions_decision(mode, text, analysis))
+                self.assertEqual("quote_forced", quote_regions_decision("quotes", text, analysis)[1])
+
+        for tail in ("domani.\nLuca uscì.", "domani\n\nLuca uscì.", "domani\n— Certo."):
+            text = "— Sì — disse Marco — " + tail
+            analysis = pq.analyze_outer_quote_regions(text)
+            self.assertEqual("quote_presegmented", quote_regions_decision("auto", text, analysis)[1])

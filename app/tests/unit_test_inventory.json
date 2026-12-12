@@ -7327,6 +7327,7 @@
     , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_padding_preserves_proof_offsets"
     , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_pronouns_and_clitics_do_not_license_speech_clauses"
     , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_weak_dash_space_and_continuation_offsets"
+    , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_wrapped_speech_is_not_certified_by_a_dash_tag"
   ]
   , "test_evaluation_directory_containment": [
     "tests.test_evaluation_directory_containment.EvaluationDirectoryContainmentTests.test_candidate_cleanup_rejects_escape_without_deleting_owned_or_outside_files"
