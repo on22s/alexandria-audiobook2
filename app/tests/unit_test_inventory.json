@@ -1354,6 +1354,15 @@
     , "tests.test_auto_pause_on_api_exhaustion.ReaderMirrorsTheMarkerTests.test_marker_sets_paused_and_the_resume_line_clears_it"
     , "tests.test_auto_pause_on_api_exhaustion.ReaderMirrorsTheMarkerTests.test_ordinary_output_leaves_paused_alone"
   ]
+  , "test_auto_quote_mentions": [
+    "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_a_hint_survives_repair_of_a_different_spoken_row"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_mentions_between_speeches_leave_the_speeches_bound"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_mid_sentence_mentions_in_any_script_can_go_either_way"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_nested_pair_is_content_in_adopted_single_speech"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_pass_one_repairs_mixed_rows_with_shared_pairs"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_pass_one_strips_only_the_outer_pair"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_written_leads_can_introduce_punctuated_mentions"
+  ]
   , "test_auto_quote_roles": [
     "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_admitted_worker_and_pasted_recovery"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_bracketed_chunk_before_a_rules_chunk_keeps_its_saved_prefix"
@@ -9664,7 +9673,7 @@
     , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_step1_accepts_the_correct_reply_on_the_first_attempt"
     , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_term_shaped_roles_with_evidence_still_bind"
     , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_terms_that_modify_a_noun_are_left_to_the_model"
-    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_without_a_parse_the_guess_binds"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_without_a_parse_the_guess_is_stored_but_does_not_bind"
     , "tests.test_issue_2759_auto_quote_default_roles.QuotedNounModifierParseTests.test_a_lexicon_that_cannot_be_read_is_no_lexicon"
     , "tests.test_issue_2759_auto_quote_default_roles.QuotedNounModifierParseTests.test_a_singular_subject_after_its_verb_may_be_a_verb_word"
     , "tests.test_issue_2759_auto_quote_default_roles.QuotedNounModifierParseTests.test_a_term_that_modifies_the_noun_after_it"
