@@ -7210,6 +7210,20 @@
     , "tests.test_epub_scene_break_rule.SceneBreakPauseTests.test_saved_scene_break_chunks_keep_audio_during_scope_and_retry"
     , "tests.test_epub_scene_break_rule.SceneBreakPauseTests.test_trailing_silent_parts_after_a_break_do_not_create_a_chunk"
   ]
+  , "test_epub_structure": [
+    "tests.test_epub_structure.EpubStructureTests.test_a_heading_that_opens_with_the_title_is_not_doubled"
+    , "tests.test_epub_structure.EpubStructureTests.test_alias_spine_members_are_refused_by_every_reader"
+    , "tests.test_epub_structure.EpubStructureTests.test_empty_first_toc_stops_the_search_across_documents"
+    , "tests.test_epub_structure.EpubStructureTests.test_existing_title_is_spoken_and_highlighted_once"
+    , "tests.test_epub_structure.EpubStructureTests.test_first_xml_toc_in_all_readers"
+    , "tests.test_epub_structure.EpubStructureTests.test_inline_and_terminal_targets_start_a_paragraph"
+    , "tests.test_epub_structure.EpubStructureTests.test_interior_label_stays_out_of_both_paragraphs"
+    , "tests.test_epub_structure.EpubStructureTests.test_navigation_aliases_refused_before_import_and_publication"
+    , "tests.test_epub_structure.EpubStructureTests.test_script_copy_recovers_from_package_navigation_refusal"
+    , "tests.test_epub_structure.EpubStructureTests.test_strict_archive_members_and_tolerant_double_slash"
+    , "tests.test_epub_structure.EpubStructureTests.test_title_in_later_chunk_of_a_paragraph_span"
+    , "tests.test_epub_structure.EpubStructureTests.test_unused_member_names_match_publication_rules"
+  ]
   , "test_epub_tolerant_metadata_diagnostics": [
     "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_after_read_callback_failure_is_observed_once"
     , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_alignment_reads_the_same_spine_text_as_the_valid_neighbor"
@@ -14012,6 +14026,8 @@
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_published_epub_hash_read_error_is_409_from_actual_shared_reader"
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_real_named_replacement_refuses_or_windows_prevents_replacement"
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_reset_fences_late_cancel_error_without_resuming_old_status"
+    , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_retained_epub_byte_read_reports_growth_after_admission"
+    , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_retained_epub_growth_names_the_source"
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_source_named_identity_change_after_real_hash_refuses_download"
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_source_reader_exception_without_active_cancel_remains_failed"
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_unrelated_prebuilder_error_is_not_cancelled_by_message_alone"
