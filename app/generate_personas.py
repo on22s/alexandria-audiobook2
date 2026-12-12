@@ -1,3 +1,7 @@
+if __name__ == '__main__':
+    from review_startup import install_path_free_excepthook
+    install_path_free_excepthook()
+
 import os
 from core import llm_timeout_seconds
 import sys
