@@ -1033,7 +1033,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     no entity expansion) locates the real ignored elements in a UTF-8 copy of
     the already-decoded resource; the untouched outside slices - CRLF,
     whitespace, anchors and all - are fed to the HTML extractor instead.
-    The XML walk matches skip tags by local name in every namespace.
+    In XHTML-rooted documents the XML walk matches skip tags by local name.
     ``omit_hidden`` additionally omits subtrees whose attributes
     match :func:`alexandria_alignment.is_html_hidden_attrs`; the shared
     predicate :func:`html_hidden_handling_applies` answers it for the caller,

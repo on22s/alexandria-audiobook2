@@ -7295,6 +7295,7 @@
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_literal_entities_control_the_head_body_fallback"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_loose_text_between_bodies_needs_separate_chunk_targets"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_only_xhtml_starts_a_paragraph_at_the_body"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_prefixed_foreign_prose_is_retained_outside_xhtml"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_utf16_internal_reference_stays_literal_in_both_overlays"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_visible_words_in_both_overlays"
   ]

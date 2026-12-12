@@ -70,6 +70,20 @@ class XhtmlVisibilityTests(unittest.TestCase):
                         self.assertEqual(' '.join(texts), ' '.join(clip[1] for clip in joined))
                         self.assertEqual(len(texts) if qwen else 1, len(joined))
 
+    def test_prefixed_foreign_prose_is_retained_outside_xhtml(self):
+        # Import also accepts XML documents read-aloud cannot map. In those
+        # documents a foreign prefix can carry a whole readable chapter.
+        for root, expected in (('<html>', 'Alpha.\n\nGamma.'),
+                               ('<html xmlns="urn:book">', 'Alpha.\n\nGamma.'),
+                               (f'<h:html xmlns:h="{XHTML_NS}">', 'Alpha.')):
+            closing = '</h:html>' if root.startswith('<h:') else '</html>'
+            doc = (root + '<body><p>Alpha.</p><x:script xmlns:x="urn:book"><p>Gamma.</p>'
+                   '</x:script><s:title xmlns:s="http://www.w3.org/2000/svg">Wrong.</s:title>'
+                   '</body>' + closing)
+            with self.subTest(root=root):
+                raw = _make_epub({'ch1.xhtml': doc}, [])
+                self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=raw))
+
     def test_entity_rewrite_preserves_the_spine_error(self):
         dtd = '<!DOCTYPE html [<!ENTITY e "x">]>'
         for case, prolog, body, spoken in (

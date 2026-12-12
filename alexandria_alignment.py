@@ -1140,10 +1140,15 @@ XHTML_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
 _PREFIXED_TAG = re.compile(r'<[^\s<>/:!?="\']+:')
 
 
-def is_xhtml_skipped_tag(name, *, skip_set=HTML_SKIPPED_TAGS):
-    """Match Expat's qualified name or ElementTree's local name in any namespace."""
+def is_xhtml_skipped_tag(name, namespace='', *, xhtml_root=True, skip_set=HTML_SKIPPED_TAGS):
+    """Match local names throughout XHTML, including embedded vocabularies.
+
+    Import also accepts documents whose root is outside XHTML. Keep their
+    foreign prefixed prose. Read-aloud refuses those documents at the root.
+    """
     is_skip = name.lower() in skip_set or (
-        ':' in name and name.rpartition(':')[2].lower() in skip_set)
+        ':' in name and (xhtml_root or namespace in ('', _XHTML_NS, 'http://www.w3.org/2000/svg'))
+        and name.rpartition(':')[2].lower() in skip_set)
     return is_skip
 
 
@@ -2140,7 +2145,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     self-closing start-tag detection and the subtree cut; each caller keeps
     only its own extra work::
 
-    * ``skip_tags`` - extraction skips these local names in any namespace.
+    * ``skip_tags`` - extraction applies :func:`is_xhtml_skipped_tag`.
       It reads CDATA as literal text.
     * ``literal_entities`` - keep internal entity references literal in
       the retained XML too. Predefined XML references keep their meaning.
@@ -2234,6 +2239,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     ns_stack = [{}]
     prefixed_ends = set()
     seen_root = False
+    xhtml_root = False
     doctype_hazard_found = False
     pending_ignored = None
     # The outermost ignored subtree is an omitted XHTML head, and the depth
@@ -2323,7 +2329,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     def start_element(name, attrs):
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
         nonlocal non_spoken_depth, head_depth, head_title_depth
-        nonlocal omitted, saw_hidden, seen_root, pending_ignored
+        nonlocal omitted, saw_hidden, seen_root, xhtml_root, pending_ignored
         nonlocal saw_visible_element, ignored_head, head_invisible_depth
         nonlocal saw_body, head_body_start, keep_depth, head_hidden
         nonlocal keep_self_closing
@@ -2340,8 +2346,11 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                     updated[key[6:]] = value
             current_ns = updated
         ns_stack.append(current_ns)
+        prefix, _, exact_local = name.rpartition(':')
+        namespace = current_ns.get(prefix, '')
         if not seen_root:
             seen_root = True
+            xhtml_root = namespace == _XHTML_NS
             if doctype_hazard_found:
                 # Omit the whole non-spoken prolog (declaration, DOCTYPE,
                 # comments, PIs, whitespace): Expat does not report the
@@ -2350,16 +2359,14 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                 candidate.clear()
                 cursor = start
                 omitted = True
-        local = name.rpartition(':')[2].lower()
+        local = exact_local.lower()
         if local == 'head':
             head_depth += 1
         elif local == 'title' and head_depth:
             head_title_depth += 1
         if local in _NONSPOKEN_TAGS:
             non_spoken_depth += 1
-        prefix, _, exact_local = name.rpartition(':')
-        namespace = current_ns.get(prefix, '')
-        is_skip = is_xhtml_skipped_tag(name, skip_set=skip_set)
+        is_skip = is_xhtml_skipped_tag(name, namespace, xhtml_root=xhtml_root, skip_set=skip_set)
         if keep_depth:
             keep_depth += 1
         elif keep_subtree_at is not None and start == keep_subtree_at:
