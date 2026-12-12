@@ -101,10 +101,20 @@ def _name_similarity(a: str, b: str) -> float:
     return max(ratio, jaccard, contain * 0.9)
 
 
+@contextlib.contextmanager
+def _lock_voice_library():
+    # Only acquisition belongs to the library. A companion lock can time out
+    # while we hold it, and must keep its own store's refusal.
+    with contextlib.ExitStack() as locks:
+        with translate_voice_storage_errors(library=True):
+            locks.enter_context(file_lock(VOICE_LIBRARY_PATH))
+        yield
+
+
 def _mutate_voice_library(mutator, companion_paths=()):
     """Mutate and publish under the library lock and ordered companion locks."""
     try:
-        with file_lock(VOICE_LIBRARY_PATH), contextlib.ExitStack() as locks:
+        with _lock_voice_library(), contextlib.ExitStack() as locks:
             for path in companion_paths:
                 locks.enter_context(file_lock(path))
             lib = _load_voice_library(for_update=True)
@@ -335,7 +345,7 @@ def _is_safe_saved_script_name(name):
 
 def _apply_cast_to_saved_book(name, cast_name, mapping):
     script_path = os.path.join(SCRIPTS_DIR, f"{name}.json")
-    with file_lock(VOICE_LIBRARY_PATH), ensure_saved_book_state(os.path.dirname(SCRIPT_PATH), SCRIPTS_DIR), file_lock(script_path):
+    with _lock_voice_library(), ensure_saved_book_state(os.path.dirname(SCRIPT_PATH), SCRIPTS_DIR), file_lock(script_path):
         lib = _get_cast_library(cast_name)
         if not os.path.isfile(script_path):
             raise HTTPException(status_code=404, detail="Saved script not found")
@@ -347,7 +357,7 @@ def _apply_cast_to_saved_book(name, cast_name, mapping):
 
 
 def _apply_cast_to_current_book(cast_name, mapping, book_token):
-    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)), file_lock(VOICE_LIBRARY_PATH):
+    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)), _lock_voice_library():
         snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH), include_voices=False)
         if get_book_snapshot_token(snapshot) != book_token:
             raise HTTPException(status_code=409, detail="Active book changed; reopen Apply cast before saving")

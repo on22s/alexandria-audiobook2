@@ -27,6 +27,7 @@ from speech_text import get_prelexicon_speech_normalization
 from tts import (is_voice_config_present, get_chunk_render_voice_selection)
 from timeline_anchors import resolve_timeline_anchors
 from utils import atomic_json_write, file_lock, safe_load_json
+from voice_storage import translate_book_storage_errors
 
 router = APIRouter()
 MAX_DOCUMENT_BYTES = 1024 * 1024
@@ -467,7 +468,7 @@ def get_date_order_view():
     data_dir = os.path.dirname(SCRIPT_PATH)
     # A book switch between reading the status and the token would pair one book's
     # order with another's token, and a save against that token would then succeed.
-    with ensure_book_state(data_dir):
+    with translate_book_storage_errors(), ensure_book_state(data_dir):
         return _get_date_order_view_locked(data_dir)
 
 
@@ -489,7 +490,7 @@ def save_date_order(request):
     """
     data_dir = os.path.dirname(SCRIPT_PATH)
     state_path = os.path.join(data_dir, 'state.json')
-    with ensure_book_state(data_dir), file_lock(state_path):
+    with translate_book_storage_errors(), ensure_book_state(data_dir), file_lock(state_path):
         if _get_date_order_view_locked(data_dir)['book_token'] != request.expected_book_token:
             raise HTTPException(status_code=409, detail='Active book changed; reload before choosing a date order.')
         # Preparation must not change under a render that already prepared its text.

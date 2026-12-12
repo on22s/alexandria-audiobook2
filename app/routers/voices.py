@@ -66,7 +66,7 @@ from core import (
     run_process,
 )
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
-from voice_storage import translate_voice_storage_errors
+from voice_storage import translate_book_storage_errors, translate_voice_storage_errors
 from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, get_resolved_adapter_id_mapping, validate_adapter_name
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
                  get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
@@ -2121,7 +2121,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
 
     def check_book():
         # Snapshot, parse and state lookup are blocking: off the event loop (C31).
-        with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
+        with translate_book_storage_errors(), ensure_book_state(data_dir):
             snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
             token = get_book_snapshot_token(snapshot)
             with open(SCRIPT_PATH, "r", encoding="utf-8") as f:
@@ -2141,10 +2141,12 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
     except HTTPException:
         raise
     except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=503, detail=f"Active script is unavailable: {exc}") from exc
+        logger.exception("Could not read the active script for persona recovery")
+        raise AppError(503, "The active script is unavailable. Check the server log and try again.",
+                       key="error.voice.persona_script_unavailable") from exc
 
     def _save():
-        with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
+        with translate_book_storage_errors(), ensure_book_state(data_dir):
             current = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
             if get_book_snapshot_token(current) != book_token:
                 raise HTTPException(status_code=409, detail="Active book changed; recover this persona again for the current book")

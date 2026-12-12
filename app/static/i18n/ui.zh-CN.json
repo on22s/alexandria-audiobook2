@@ -1363,6 +1363,7 @@
   "error.voice.cast_members_one_speaker": "这些声音阵容成员现在是同一个说话人：{members}。请从声音阵容中移除不需要的成员，然后重试。",
   "error.voice.alias_resolution": "无法解析声音别名。{reason}",
   "error.voice.library_busy": "声音库正忙，请稍后重试。",
+  "error.voice.persona_script_unavailable": "当前脚本不可用。请检查服务器日志后重试。",
   "error.voice.design.inputs_changed": "生成预览后，描述或示例文本已更改。请使用当前内容重新生成预览。",
   "error.voice.design.invalid_preview_file": "预览文件无效",
   "error.voice.design.preview_changed": "预览文件在生成后已更改。请先生成新的预览再保存。",

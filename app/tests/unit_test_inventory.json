@@ -2845,6 +2845,15 @@
     , "tests.test_build_scoring_sheet.ScoringSheetCandidateValidationTests.test_negative_sampling_options_are_cli_errors_before_loading_or_writing"
     , "tests.test_build_scoring_sheet.ScoringSheetCandidateValidationTests.test_zero_size_and_context_window_remain_valid"
   ]
+  , "test_busy_store_errors": [
+    "tests.test_busy_store_errors.BusyStoreTests.test_bulk_library_lock_after_preflight"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_bulk_reserved_version_is_a_row_refusal"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_date_order_book_and_state_locks"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_journal_damage_is_neither_contention_nor_script_unavailability"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_library_lock_is_distinct_from_book_and_companion_locks"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_persona_book_check_logs_the_cause_and_returns_fixed_text"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_preview_engine_timeout_is_not_receipt_contention"
+  ]
   , "test_calibre_catalog": [
     "tests.test_calibre_catalog.BrowseTests.test_cancellation_propagates_and_token_survives"
     , "tests.test_calibre_catalog.BrowseTests.test_cross_origin_next_requires_approval_and_gets_no_credentials"
