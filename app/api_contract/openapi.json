@@ -19196,7 +19196,7 @@
     },
     "/api/voices/{speaker}/delivery_lines": {
       "post": {
-        "description": "Assign a clone voice's delivery clip to lines, or clear lines (clip null).\n\nA keyword match on Delivery only suggests; this stored choice decides.\nLines whose clip cannot be used are refused by generation, by name.",
+        "description": "Assign a clone voice's delivery clip to lines, or clear lines (clip null).\n\nClear a deleted line by sending its stored from_uid with clip null.\nA keyword match on Delivery only suggests; this stored choice decides.\nLines whose clip cannot be used are refused by generation, by name.",
         "operationId": "save_delivery_lines_api_voices__speaker__delivery_lines_post",
         "parameters": [
           {

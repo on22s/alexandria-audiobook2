@@ -1045,7 +1045,8 @@ def _refuse_unusable_delivery_clips(chunks, selected, voices=None):
         lines = get_delivery_clip_refused_lines(problems)
         raise AppError(409, f"Delivery clips cannot be used on {lines}. "
                             "Fix the clip or clear these assignments, then generate again.",
-                       key="error.generation.delivery_clips_unusable", values={"lines": lines})
+                       key="error.generation.delivery_clips_unusable", values={"lines": lines},
+                       data={"delivery_problems": problems})
 
 
 def apply_chunk_update(index, updates, expected_book_token, expected_uid):

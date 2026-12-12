@@ -1,4 +1,6 @@
 import asyncio
+from contextlib import contextmanager
+import errno
 import filecmp
 import hashlib
 import json
@@ -245,10 +247,32 @@ def _generate_voice_design_preview(request):
         logger.exception("Voice design preview failed")
         raise HTTPException(status_code=500, detail="Voice design preview failed — see server logs for details.") from e
 
+
+@contextmanager
+def translate_voice_storage_errors(*, book=False):
+    """Map lock timeouts and disk exhaustion after the write has unwound."""
+    try:
+        yield
+    except TimeoutError as exc:
+        if book:
+            from book_state_transaction import get_book_fault_response
+            fault = get_book_fault_response(exc)
+            raise AppError(fault.status_code, "The book is busy; retry in a moment.",
+                           key="error.book.busy") from exc
+        raise AppError(409, "The Voice Designer is busy. Try again in a moment.",
+                       key="error.voice.design.busy") from exc
+    except OSError as exc:
+        if exc.errno != errno.ENOSPC:
+            raise
+        raise AppError(507, "The disk is full. Free up space and try again.",
+                       key="error.voice.disk_full") from exc
+
+
 @router.post("/api/voice_design/save")
 async def voice_design_save(request: VoiceDesignSaveRequest):
     """Save a preview voice as a permanent designed voice."""
-    return await asyncio.to_thread(_save_voice_design, request)
+    with translate_voice_storage_errors():
+        return await asyncio.to_thread(_save_voice_design, request)
 
 
 def _save_voice_design(request):

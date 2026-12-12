@@ -65,19 +65,20 @@ from core import (
     run_process,
 )
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
+from routers.voice_design import translate_voice_storage_errors
 from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, get_resolved_adapter_id_mapping, validate_adapter_name
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
                  get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
                  validate_ensemble_members, voice_category, voice_is_set)
 from delivery_clips import (DELIVERY_CLIP_NAMES, MAX_DELIVERY_LINES, DeliveryClipRecordError,
                             get_delivery_clip_record, get_delivery_line_index,
-                            get_validated_delivery_lines, is_delivery_version_id)
+                            get_validated_delivery_lines, is_delivery_version_id, is_orphaned_delivery_line)
 from delivery_clip_design import (DESIGN_IDENTITY_KEYS, get_catalogue_clip, get_clip_record_users,
                                   get_delivery_clip_filename, get_delivery_design_description,
                                   get_delivery_phrase, get_design_availability, get_designed_row,
                                   get_validated_delivery_phrase, is_child_voice)
 from timeline_anchors import (TIMELINE_KEYS, TIMELINE_VIEW_FIELDS, ambiguous_uids, build_uid_index, delete_style_points,
-                              canonical_point_payload,
+                              canonical_point_payload, normalize_anchor_uid,
                               get_anchor_uid, get_timeline_index_spelling, replace_style_point,
                               resolve_timeline_index, validate_write_anchor)
 from speaker_traits import (get_age_distance, get_library_age_group,
@@ -105,20 +106,6 @@ router = APIRouter()
 
 NarratorStrategy = Literal["global", "focus", "chapter", "character", "gender", "age",
                            "gender_age", "character_gender", "character_age", "character_gender_age"]
-
-
-def _normalize_anchor_uid(value):
-    """Validate an optional stable chunk anchor carried by a timeline point."""
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError("from_uid must be a string")
-    if not value or value != value.strip():
-        raise ValueError("from_uid must be a non-empty string without surrounding whitespace")
-    if len(value) > 128:
-        raise ValueError("from_uid is too long")
-    value.encode("utf-8")
-    return value
 
 
 class VoiceStylePoint(BaseModel):
@@ -410,7 +397,7 @@ def _require_book_token(root, book_token):
 def _mutate_book_voice_entry(speaker, mutator, book_token=None):
     timeline_edit = isinstance(mutator, _TimelineMutation)
     root = os.path.dirname(VOICE_CONFIG_PATH)
-    with ensure_book_state(root):
+    with translate_voice_storage_errors(book=True), ensure_book_state(root):
         expected_book_token = mutator.expected_book_token if timeline_edit else None
         if expected_book_token is not None and get_book_operation_token(root) != expected_book_token:
             raise AppError(409, 'Active book changed; reload Editor before saving',
@@ -1515,6 +1502,7 @@ def _get_stored_delivery_lines(entry):
 async def save_delivery_lines(speaker: str, request: DeliveryLinesRequest):
     """Assign a clone voice's delivery clip to lines, or clear lines (clip null).
 
+    Clear a deleted line by sending its stored from_uid with clip null.
     A keyword match on Delivery only suggests; this stored choice decides.
     Lines whose clip cannot be used are refused by generation, by name.
     """
@@ -1526,7 +1514,17 @@ async def save_delivery_lines(speaker: str, request: DeliveryLinesRequest):
         uid_index = build_uid_index(chunks)
         lines = list(stored)
         for item in request.lines:
-            index, uid = validate_write_anchor(chunks, item.from_index, _request_anchor_uid(item))
+            requested_uid = _request_anchor_uid(item)
+            if (item.clip is None and requested_uid and chunks is not None and requested_uid not in uid_index):
+                # A deleted line may share its former index with a live assignment.
+                validate_write_anchor(chunks, item.from_index, requested_uid, exact=True)
+                kept = [point for point in lines if point.get("from_uid") != requested_uid
+                        or not is_orphaned_delivery_line(point, uid_index, chunks)]
+                if len(kept) == len(lines):
+                    _refuse_timeline_write_conflict()
+                lines = kept
+                continue
+            index, uid = validate_write_anchor(chunks, item.from_index, requested_uid)
             if uid is None and chunks is not None and 0 <= index < len(chunks):
                 uid = _ensure_timeline_uid(chunks[index])
             # An assignment whose line is gone matches no index and stays stored:
@@ -1557,7 +1555,10 @@ class DeliveryClipRequest(BaseModel):
 
 
 def _refuse_delivery_clip_record(exc):
-    """One keyed 422 per reason get_delivery_clip_record refuses a clip file."""
+    """One keyed error per reason get_delivery_clip_record refuses a clip file."""
+    if exc.reason == "audio_invalid":
+        raise AppError(400, "Choose a delivery clip with valid, non-empty audio.",
+                       key="error.voice.delivery_clip_invalid_file") from exc
     if exc.reason == "not_clone":
         raise AppError(422, "Delivery clips need a clone voice with a reference recording.",
                        key="error.voice.delivery_clip_not_clone") from exc
@@ -1607,7 +1608,8 @@ def _get_entry_with_clip_record(speaker, entry, version_id, clip, ref_audio, ref
     if design_row_id is not None and (row is None or row.get("id") != design_row_id):
         _refuse_changed_design()
     try:
-        record = get_delivery_clip_record(voice, ref_audio, ref_text)
+        record = get_delivery_clip_record(voice, ref_audio, ref_text,
+                                          staged_audio_validated=design_row_id is not None)
     except DeliveryClipRecordError as exc:
         _refuse_delivery_clip_record(exc)
     catalogued = get_catalogue_clip(row, record["ref_audio"])
@@ -1690,7 +1692,7 @@ def _get_delivery_design(speaker, clip, request):
     """Validation shared by preview and freeze: no GPU, and no lock kept."""
     from routers.voice_design import DESIGNED_VOICES_MANIFEST, MAX_DESIGN_SEED
     root = os.path.dirname(VOICE_CONFIG_PATH)
-    with ensure_book_state(root):
+    with translate_voice_storage_errors(book=True), ensure_book_state(root):
         _require_book_token(root, request.book_token)
         if speaker == "NARRATOR":
             speaker = get_script_narrator_speaker()
@@ -1877,7 +1879,8 @@ async def freeze_delivery_clip(speaker: str, clip: DeliveryClipName, request: De
     Publishes the preview's file, catalogues it on the Designer row, and
     binds it to the voice or version.
     """
-    return await asyncio.to_thread(_freeze_delivery_clip, speaker, clip, request)
+    with translate_voice_storage_errors():
+        return await asyncio.to_thread(_freeze_delivery_clip, speaker, clip, request)
 
 
 @router.delete("/api/voices/{speaker}/delivery_clips/{clip}")
@@ -1954,7 +1957,7 @@ async def remove_style_point(speaker: str, from_index: int = Path(ge=0, le=2**53
                              delete_key: str | None = None):
     """Remove a style change by live index or by its exact saved badge identity."""
     try:
-        uid = _normalize_anchor_uid(from_uid)
+        uid = normalize_anchor_uid(from_uid)
     except ValueError as exc:
         _refuse_invalid_timeline_uid(exc)
     display = None
@@ -2228,7 +2231,7 @@ def _voice_adapter_identity_same(old_type, old_adapter_id, new_type, new_adapter
 
 def _request_anchor_uid(request):
     try:
-        return _normalize_anchor_uid(getattr(request, "from_uid", None))
+        return normalize_anchor_uid(getattr(request, "from_uid", None))
     except ValueError as exc:
         _refuse_invalid_timeline_uid(exc)
 
@@ -2318,7 +2321,7 @@ def _get_replayable_version_timeline(entry):
         for point in stored:
             if point is not None:
                 VoiceVersionPoint.model_validate(point)
-                _normalize_anchor_uid(point.get("from_uid"))
+                normalize_anchor_uid(point.get("from_uid"))
     except (ValidationError, ValueError) as exc:
         _refuse_invalid_timeline_voice_document(exc)
     return stored
@@ -2343,7 +2346,7 @@ def _get_authoritative_chunks_locked(manager):
         for row in rows:
             uid = row.get("uid")
             if uid is not None and uid != "":
-                _normalize_anchor_uid(uid)
+                normalize_anchor_uid(uid)
         return rows
     except FileNotFoundError:
         return None
@@ -2516,7 +2519,7 @@ def _normalize_submitted_timeline(points, kind, stored, chunks, uid_index, ambig
     submissions = []
     for item in points:
         try:
-            uid = _normalize_anchor_uid(item.get("from_uid")) if item is not None else None
+            uid = normalize_anchor_uid(item.get("from_uid")) if item is not None else None
         except ValueError as exc:
             _refuse_invalid_timeline_uid(exc)
         submissions.append((item, uid, False))
