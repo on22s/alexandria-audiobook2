@@ -140,7 +140,17 @@ for script in audit_experiment_artifacts audit_legacy_attribution collect_result
         echo "regen_derived: $script FAILED" >&2; exit 1; }
     say "   $script"
 done
-( cd "$REPO" && "$python" "$REPO/app/experiments/goal_evidence_audit.py" >/dev/null 2>&1 ) || {
+# A pre-commit audit records the parent and the edited source fingerprint.
+# Once committed, --check can verify those bytes in the descendant. Keep that
+# origin across merges and repeated builds unless the rows or source changed.
+goal_audit="$REPO/app/experiments/goal_evidence_audit.py"
+(
+    cd "$REPO" || exit 1
+    if [ -f "$goal_audit" ] && "$python" "$goal_audit" --check; then
+        exit 0
+    fi
+    "$python" "$goal_audit"
+) >/dev/null 2>&1 || {
     echo "regen_derived: goal_evidence_audit FAILED" >&2; exit 1; }
 say "   goal evidence audit"
 ( cd "$REPO" && "$python" "$REPO/tools/i18n/extract_ui_catalog.py" ) || {

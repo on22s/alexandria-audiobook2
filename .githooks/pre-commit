@@ -35,21 +35,19 @@ with_commit_index() {
 # these inputs can move a derived file, so only they trigger it. The gate is
 # deliberately generous - ready.sh and CI both still check, so a miss here
 # costs a moment, while regenerating on every one-line fix costs it always.
-staged=$(with_commit_index git diff --cached --name-only)
-if printf '%s\n' "$staged" | grep -qE '^(ab_test_runtime/(experiments|audit)/|app/tests/test.*\.py$|GOALS\.md$|tools/audit/(audit_experiment_artifacts|audit_legacy_attribution|collect_results)\.py$|tools/i18n/extract_ui_catalog\.py$|app/update_test_inventory\.py$|app/tests/test_inventory\.py$)'; then
+staged=$(with_commit_index git diff --cached --name-only --no-renames -- \
+  app/experiments/ ab_test_runtime/experiments/ ab_test_runtime/audit/ \
+  'app/tests/test*.py' GOALS.md tools/audit/{audit_experiment_artifacts,audit_legacy_attribution,collect_results}.py \
+  tools/i18n/extract_ui_catalog.py app/update_test_inventory.py)
+if [ -n "$staged" ]; then
+  source "$ROOT/tools/stage_derived.sh"
+  with_commit_index check_experiment_index pre-commit
   if "$ROOT/tools/regen_derived.sh" --quiet; then
     if ! paths=$("$ROOT/tools/regen_derived.sh" --paths); then
       echo "pre-commit: could not read derived file paths; run ./ready.sh before committing" >&2
       exit 1
     fi
-    derived_paths=()
-    while IFS= read -r path; do
-      path="${path%$'\r'}"
-      if [ -n "${path//[[:space:]]/}" ]; then
-        derived_paths+=("$path")
-      fi
-    done <<< "$paths"
-    if [ "${#derived_paths[@]}" -eq 0 ]; then
+    if ! read_derived_paths "$paths"; then
       echo "pre-commit: derived file paths were empty; run ./ready.sh before committing" >&2
       exit 1
     fi
