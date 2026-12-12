@@ -765,7 +765,14 @@ def main() -> int:
         try:
             wav_bytes, ref_text = get_profile_reference(entry, args.manifest)
         except Exception as e:
-            print(f"  ERROR reading serving reference: {type(e).__name__}", flush=True)
+            # Other validation messages can quote a rejected adapter ID.
+            reason = str(e) if isinstance(e, ValueError) and str(e) in (
+                'Adapter reference audio exceeds the byte limit',
+                'Adapter reference text exceeds the byte limit',
+                'Adapter metadata exceeds the byte limit',
+                'Adapter generation changed during reference capture',
+            ) else type(e).__name__
+            print(f"  ERROR reading serving reference: {reason}", flush=True)
             errors += 1
             continue
         if wav_bytes is None:

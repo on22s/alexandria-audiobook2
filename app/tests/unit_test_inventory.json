@@ -14812,6 +14812,7 @@
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_actual_preparer_training_readers_checkpoint_and_profiler_full_and_dry"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_explicit_separated_adapter_and_alias_use_served_pair_not_zip_pair"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_incomplete_or_hash_mismatched_trained_reference_refuses_zip_fallback"
+    , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_invalid_adapter_id_stays_out_of_reference_failure"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_legacy_optional_hashes_remain_supported"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_missing_explicit_adapter_path_refuses_even_when_valid_legacy_zip_exists"
     , "tests.test_reference_provenance.ProfilerServingReferenceTests.test_native_generation_change_during_capture_refuses_and_releases_admission"

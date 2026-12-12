@@ -474,6 +474,17 @@ class ProfilerServingReferenceTests(unittest.TestCase):
                 acoustic.assert_not_called()
                 describe.assert_not_called()
 
+    def test_invalid_adapter_id_stays_out_of_reference_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rc, acoustic, describe, logs, _ = self.run_profiler(root,
+                [{'id':'PrivateShelf/Private words', 'zip_source':str(root/'dataset.zip')}])
+            self.assertEqual(1, rc, logs)
+            self.assertNotIn('Private', logs)
+            self.assertIn('ERROR reading serving reference: ValueError', logs)
+            acoustic.assert_not_called()
+            describe.assert_not_called()
+
     def test_native_generation_change_during_capture_refuses_and_releases_admission(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
