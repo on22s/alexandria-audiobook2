@@ -1336,6 +1336,7 @@
   "error.task.already_running": "{task} ya se está ejecutando.",
   "error.task.gpu_busy": "No se puede iniciar {task}: {running} se está ejecutando. Espera a que termine o cancélalo para liberar la VRAM de la GPU.",
   "error.upload.docx_text_too_large": "El texto extraído del DOCX supera los límites de subida.",
+  "error.upload.epub_corrupt": "No se pudo procesar el EPUB porque el archivo está dañado.",
   "error.upload.epub_empty": "No se encontró contenido de texto legible en el EPUB.",
   "error.upload.epub_navigation_only": "El único documento de texto de este EPUB es el documento de navegación (página de contenido), que se omitió porque una tabla de contenido no es texto narrativo.",
   "error.upload.epub_text_too_large": "El texto extraído del EPUB supera el límite de almacenamiento de subidas.",
