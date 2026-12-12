@@ -89,10 +89,9 @@ class GuessedTermRoleTests(unittest.TestCase):
                 self.assertIn((start, start + len(body) + 1, None), analysis["auto_quote_defaults"])
                 self.assertTrue(validate(text, narrate(text)[:1] + TAIL_CORRECT, analysis)["passed"])
 
-    def test_without_a_parse_the_guess_binds(self):
-        # The shape filters never free a quote alone. No parser, or a parse
-        # that fails, keeps the guess bound. A bare word like "Hell" is only a
-        # hint to the gate (#2791), so a phrase term shows the binding.
+    def test_without_a_parse_the_guess_is_stored_but_does_not_bind(self):
+        # Without a parse the stored guess stays SPOKEN. The reply gate
+        # still lets the model decide the unpunctuated mention (#3076).
         def broken(text):
             raise RuntimeError("parse failed")
         phrase = LEAD + "Then came the usual “Not again” chant from the back row." + TAIL
@@ -101,7 +100,7 @@ class GuessedTermRoleTests(unittest.TestCase):
                 self.assertEqual("SPOKEN", get_role(REPRO, analyze(REPRO), "Hell"))
                 analysis = analyze(phrase)
                 self.assertEqual("SPOKEN", get_role(phrase, analysis, "Not again"))
-                self.assertFalse(validate(phrase, narrate(phrase)[:1] + TAIL_CORRECT, analysis)["passed"])
+                self.assertTrue(validate(phrase, narrate(phrase)[:1] + TAIL_CORRECT, analysis)["passed"])
 
     def test_clause_shaped_guesses_still_bind(self):
         cases = {
@@ -135,15 +134,10 @@ class GuessedTermRoleTests(unittest.TestCase):
             "an adverb after it": ("She gave the old “Hello” cheerfully to everyone.", "Hello"),
             "a capital letter after it": ("He beat the infamous “Hell” Mode at last.", "Hell"),
         }
-        # The parse frees none of these. Two words with a lowercase one bind;
-        # one bare word inside a sentence is only a hint to the model (#2791).
-        binds = {"Not again", "Come in"}
+        # Keep the guessed role and let the model decide the mention.
         for label, (middle, body) in cases.items():
             with self.subTest(label):
-                if body in binds:
-                    self.assert_guess_binds(LEAD + middle + TAIL, body)
-                else:
-                    self.assert_guess_is_hint(LEAD + middle + TAIL, body)
+                self.assert_guess_is_hint(LEAD + middle + TAIL, body)
 
     # Speech verbs that no rule lists. The ones past "breathed" are in no list
     # in the code at all.
@@ -192,8 +186,7 @@ class GuessedTermRoleTests(unittest.TestCase):
     # narrates the quote passed the gate there and failed on main. The parse
     # keeps every guess here. Since #2791 most of them are one bare word inside
     # a sentence, a known trade-off: the guess is only a hint to the model.
-    # Two words with a lowercase one still bind.
-    REVIEW_SPEECH_THAT_BINDS = {"Come in", "Rain again", "Good morning", " Au secours "}
+    # #3076 extends that choice to unpunctuated phrases.
     REVIEW_SPEECH = {
         "a speech verb after the quote": [
             "Then a voice “Come in” spoke from behind the door.", "Then the clerk “Next” says to the line.",
@@ -246,18 +239,12 @@ class GuessedTermRoleTests(unittest.TestCase):
     }
 
     def test_speech_shapes_from_the_reviews_keep_their_guess(self):
-        bound = set()
         for shape, sentences in self.REVIEW_SPEECH.items():
             for middle in sentences:
                 with self.subTest(shape=shape, sentence=middle):
                     mark = "«" if "«" in middle else "“"
                     body = middle.split(mark)[1].split("»" if mark == "«" else "”")[0]
-                    if body in self.REVIEW_SPEECH_THAT_BINDS:
-                        bound.add(body)
-                        self.assert_guess_binds(LEAD + middle + TAIL, body, mark)
-                    else:
-                        self.assert_guess_is_hint(LEAD + middle + TAIL, body, mark)
-        self.assertEqual(self.REVIEW_SPEECH_THAT_BINDS, bound)
+                    self.assert_guess_is_hint(LEAD + middle + TAIL, body, mark)
 
     def test_each_clause_mark_binds_a_quote_the_parse_would_free(self):
         # For each sentence the parse alone reads the quote as a noun
