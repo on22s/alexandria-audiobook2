@@ -34,6 +34,17 @@ class SegmentOutputBudgetTests(unittest.TestCase):
             segment_system_prompt="Segment the source.",
             segment_user_prompt_template="{chunk}")
 
+    def test_chunk_fit_passes_analysis_only_under_the_auto_gate(self):
+        for quoted, unquoted in ((True, False), (False, True), (True, True)):
+            params = replace(self.params, segmentation="auto", context_length=64000,
+                             quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
+            with self.subTest(quoted=quoted, unquoted=unquoted), patch.object(
+                    tp, "quote_regions_decision", return_value=(None, None)), patch.object(
+                    tp, "get_segment_request_prompts", wraps=tp.get_segment_request_prompts) as prompts:
+                tp.get_segment_chunk_records(self.source, 50000, params, relocate_source_cuts=True)
+                self.assertTrue(prompts.called)
+                self.assertEqual(quoted and unquoted, prompts.call_args.kwargs["quote_analysis"] is not None)
+
     def get_client(self, create):
         return NS(chat=NS(completions=NS(create=create)))
 

@@ -449,6 +449,21 @@ class QualityRetryUsageShapeTest(unittest.TestCase):
                                  [record["completion_tokens"] for record in attempts])
                 self.assertIn("Retry policy: retry_same_budget", output)
 
+    def test_reasoning_experiment_counts_sdk_and_dict_usage_offline(self):
+        from experiments import reasoning_arms
+        client = unittest.mock.Mock()
+        raw = '[{"n": 0, "speaker": "KIT"}]'
+        for usage, expected in (({"completion_tokens_details": {"reasoning_tokens": 14}}, 14),
+                                (NS(completion_tokens_details={"reasoning_tokens": 0}), 0),
+                                (NS(completion_tokens_details=NS(reasoning_tokens=9)), 9),
+                                ({"completion_tokens_details": NS(reasoning_tokens=True)}, None),
+                                (None, None)):
+            with self.subTest(usage=usage):
+                client.chat.completions.create.return_value = NS(
+                    choices=[NS(message=NS(content=raw))], usage=usage)
+                self.assertEqual((json.loads(raw), raw, expected), reasoning_arms.ask(
+                    [0], "thinking", client, [{"type": "SPOKEN", "text": "Go!"}], ["KIT"]))
+
     def test_reasoning_tokens_are_read_from_dict_and_object_usage(self):
         # #2697: dict usage used to record (None, 'unreported') while the
         # same count on an object recorded (15, 'provider').
