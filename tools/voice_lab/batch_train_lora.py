@@ -52,6 +52,7 @@ from device_utils import normalize_device
 from dataset_metadata import get_training_dataset_preflight
 from training_preflight import get_selected_interpreter_preflight, get_training_disk_error
 from utils import file_lock, is_path_inside
+from review_startup import get_path_free_text, get_safe_error, get_safe_file_name, install_path_free_excepthook
 from voice_manifest import get_voice_manifest, validate_adapter_registration_id_locked, validate_adapter_training_output, get_resolved_adapter_manifest_rows_locked
 from adapter_naming_transaction import lock_adapter_naming
 from adapter_publication import get_adapter_publication_recovery_command
@@ -212,7 +213,7 @@ def extract_zip(zip_path: str, dest_dir: str, expected=None):
             try:
                 shutil.rmtree(backup)
             except OSError as error:
-                print(f"Dataset published; previous extraction cleanup failed at {backup}: {error}", flush=True)
+                print(f"Dataset published; previous extraction cleanup failed: {get_safe_error(error)}", flush=True)
 
 
 def get_batch_archive_preflight(zip_paths):
@@ -291,7 +292,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         try:
             validate_adapter_training_output(output_dir)
         except (OSError, ValueError) as error:
-            print(f'  ERROR admitting existing adapter output: {error}', flush=True)
+            print(f'  ERROR admitting existing adapter output: {get_safe_error(error)}', flush=True)
             return None
     if not output_existed:
         try:
@@ -302,7 +303,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
                 validate_adapter_registration_id_locked(args.models_dir, adapter_id, load_manifest(manifest_path))
                 os.mkdir(output_dir)
         except (OSError, ValueError) as error:
-            print(f'  ERROR reserving adapter output: {error}', flush=True)
+            print(f'  ERROR reserving adapter output: {get_safe_error(error)}', flush=True)
             return None
 
     def fail(message: str) -> None:
@@ -319,7 +320,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         extract_zip(zip_path, dataset_dir, expected=getattr(args, '_zip_input_snapshots', {}).get(zip_path))
         dataset_prepared = True
     except Exception as e:
-        fail(f"extracting: {e}")
+        fail(f"extracting: {get_safe_error(e)}")
         return None
 
     # Verify metadata
@@ -332,7 +333,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         with open(meta_path, encoding="utf-8") as metadata_file:
             metadata_count = sum(1 for line in metadata_file if line.strip())
     except (OSError, UnicodeError) as exc:
-        fail(f"reading metadata: {exc}")
+        fail(f"reading metadata: {get_safe_error(exc)}")
         return None
 
     # Build command
@@ -379,7 +380,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
                        ("[EPOCH]", "[DONE]", "[ERROR]", "[TRAIN] Early", "[TRAIN] Safe",
                         "[DATA] Found", "[DATA] Prepared", "[DATA] Duration",
                         "[DATA] Using reference", "[TRAIN] ===", "[TRAIN]   ")):
-                    print(f"  {line}", flush=True)
+                    print(f"  {get_path_free_text(line)}", flush=True)
             proc.wait()
         finally:
             try:
@@ -404,7 +405,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
             return None
 
     except Exception as e:
-        fail(f"running training: {e}")
+        fail(f"running training: {get_safe_error(e)}")
         return None
 
     # Load training_meta.json written by train_lora.py
@@ -423,7 +424,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         if not isinstance(best_loss, (int, float)):
             raise ValueError("training metadata has no numeric best_loss/final_loss")
     except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
-        fail(f"invalid training metadata: {e}")
+        fail(f"invalid training metadata: {get_safe_error(e)}")
         return None
 
     print(f"  Epoch losses: {epoch_losses}", flush=True)
@@ -495,18 +496,18 @@ def main() -> int:
 
     # Find zips
     if not os.path.isdir(args.zips_dir):
-        print(f"ERROR: --zips_dir not found: {args.zips_dir}")
+        print("ERROR: --zips_dir not found")
         return 1
 
     try:
         args._zip_input_snapshots = get_zip_directory_snapshot(args.zips_dir, skip_underscore=True)
     except (OSError, ZipPublicationError) as error:
-        print(f"ERROR: ZIP input collection is busy or unsafe: {error}")
+        print(f"ERROR: ZIP input collection is busy or unsafe: {get_safe_error(error)}")
         return 1
     zips = list(args._zip_input_snapshots)
 
     if not zips:
-        print(f"No .zip files found in {args.zips_dir}")
+        print("No .zip files found in --zips_dir")
         return 1
 
     collisions = get_dataset_id_collisions(zips)
@@ -519,7 +520,7 @@ def main() -> int:
     try:
         manifest = load_manifest(args.manifest)
     except (OSError, ValueError) as e:
-        print(f"ERROR: manifest unreadable: {e}", flush=True)
+        print(f"ERROR: manifest unreadable: {get_safe_error(e)}", flush=True)
         return 1
 
     preflight = get_selected_interpreter_preflight(args.python, zips, args.device)
@@ -531,21 +532,20 @@ def main() -> int:
         except (OSError, ZipPublicationError) as error:
             preflight["errors"].append({'archive': os.path.basename(path), 'error': str(error)})
     for report in preflight["datasets"]:
-        print(f"PREFLIGHT {report['archive']}: {report['sample_count']} samples, "
+        print(f"PREFLIGHT {get_safe_file_name(report['archive'])}: {report['sample_count']} samples, "
               f"{report['audio_count']} validated audio files")
     if preflight["errors"]:
         for error in preflight["errors"]:
-            print(f"ERROR: {error['archive']}: {error['error']}")
+            print(f"ERROR: {get_safe_file_name(error['archive'])}: {get_path_free_text(error['error'])}")
         return 1
 
     if not args.dry_run:
         os.makedirs(args.models_dir, exist_ok=True)
         os.makedirs(args.datasets_dir, exist_ok=True)
 
-    print(f"Found {len(zips)} zip(s) in {args.zips_dir}")
+    print(f"Found {len(zips)} zip(s) in --zips_dir")
     print(f"Target loss: {args.target_loss}  Max epochs: {args.max_epochs}  LR: {args.lr}")
     print(f"LoRA r={args.lora_r} alpha={args.lora_alpha}  Grad accum: {args.grad_accum}")
-    print(f"Models dir: {args.models_dir}")
     if args.dry_run:
         print("[dry-run] No training will run; locked resume checks are deferred to a full run\n")
     print()
@@ -567,7 +567,7 @@ def main() -> int:
             lease = acquire_batch_registration_lease(args.models_dir, dataset_id)
         except (OSError, ValueError, TaskOwnershipBusy) as error:
             err += 1
-            print(f"  ERROR: batch dataset is busy or unsafe: {error}", flush=True)
+            print(f"  ERROR: batch dataset is busy or unsafe: {get_safe_error(error)}", flush=True)
             continue
         args._batch_task_lease_fd = lease.fileno() if sys.platform in ('linux', 'darwin') else None
         args._batch_dataset_path = None
@@ -623,7 +623,7 @@ def main() -> int:
                     result = train_one(zip_path, dataset_id, adapter_id, args)
             except (OSError, ValueError) as error:
                 err += 1
-                print(f"  ERROR: pending registration admission failed: {error}\n", flush=True)
+                print(f"  ERROR: pending registration admission failed: {get_safe_error(error)}\n", flush=True)
                 continue
 
             if result is None:
@@ -633,7 +633,7 @@ def main() -> int:
                         with lock_adapter_naming(args.models_dir, args.manifest):
                             clear_batch_registration_intent(args.models_dir, dataset_id, adapter_id)
                     except (OSError, ValueError) as error:
-                        print(f"  WARNING: failed training intent cleanup: {error}", flush=True)
+                        print(f"  WARNING: failed training intent cleanup: {get_safe_error(error)}", flush=True)
                 print(f"  FAILED\n", flush=True)
                 continue
 
@@ -660,10 +660,10 @@ def main() -> int:
                     try:
                         clear_batch_registration_intent(args.models_dir, dataset_id, adapter_id)
                     except OSError as error:
-                        print(f"  WARNING: adapter registered; intent cleanup failed: {error}", flush=True)
+                        print(f"  WARNING: adapter registered; intent cleanup failed: {get_safe_error(error)}", flush=True)
             except (OSError, ValueError) as e:
                 err += 1
-                print(f"  ERROR: unable to register adapter in manifest: {e}\n", flush=True)
+                print(f"  ERROR: unable to register adapter in manifest: {get_safe_error(e)}\n", flush=True)
                 continue
             if pending_registration is not None:
                 recovered += 1
@@ -677,7 +677,7 @@ def main() -> int:
                                 if not adapter_exists(args.models_dir, sanitize(path), manifest))
             except (OSError, ValueError) as e:
                 print(f"  Progress: {done} done, {skip} skipped, {err} errors — "
-                      f"ETA unavailable: {e}\n", flush=True)
+                      f"ETA unavailable: {get_safe_error(e)}\n", flush=True)
                 continue
             avg_per = elapsed_all / attempted
             eta_s = remaining * avg_per
@@ -705,9 +705,10 @@ def main() -> int:
         print(f"Recovered registrations without retraining: {recovered}")
     print(f"Total time: {total/60:.1f} min")
     if done:
-        print(f"Adapters in: {args.models_dir}")
+        print("Adapters in: --models_dir")
     return 1 if err else 0
 
 
 if __name__ == "__main__":
+    install_path_free_excepthook()
     sys.exit(main())

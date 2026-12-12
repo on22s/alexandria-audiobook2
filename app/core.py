@@ -47,7 +47,8 @@ from run_history import finish_run, prune_runs, record_artifact, start_run
 from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
 from task_ownership import (acquire_task_lease, ensure_startup_recovery, get_task_resource_path,
                             ensure_task_resources_available, TaskOwnershipBusy)
-from review_startup import record_failure
+from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_error,
+                            get_safe_file_name, record_failure)
 from windows_subprocess_owner import WindowsOwnerCleanupError
 
 
@@ -97,7 +98,7 @@ def _warn_corrupted_json(kind: str, path: str, action: str, e: Exception) -> Non
     falling back to some default. Shared by every site that catches a JSON
     parse failure on a config/state/manifest file - keeps the message format
     in one place instead of over a dozen independently-written copies."""
-    logger.warning(f"Corrupted {kind} at {path}, {action}: {e}")
+    logger.warning(f"Corrupted {kind} at {get_safe_file_name(path)}, {action}: {type(e).__name__}")
 
 
 def _load_manifest(path, *, for_update=False, record_diagnostics=True):
@@ -114,7 +115,7 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
         entries = safe_load_json(path, default=[], record_diagnostics=record_diagnostics)
     valid = [entry for entry in entries if isinstance(entry, dict)]
     if len(valid) != len(entries):
-        logger.warning("Ignoring malformed entries in manifest %s", path)
+        logger.warning("Ignoring malformed entries in manifest %s", get_safe_file_name(path))
     return valid
 
 
@@ -174,7 +175,7 @@ def check_disk_space(path, required_gb):
         free_gb = stat.free / (1024 ** 3)
         return free_gb >= required_gb, free_gb
     except (OSError, ValueError) as e:
-        logger.warning(f"Could not check disk space for {path}: {e}")
+        logger.warning(f"Could not check disk space for {get_safe_file_name(path)}: {type(e).__name__}")
         return False, 0.0
 
 
@@ -1591,12 +1592,12 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
     elif "start_time" in state:
         state["start_time"] = time.time()
 
-    logger.info(f"Starting task {task_name}: {' '.join(command)}")
+    safe_command = get_safe_command_line(command)
+    logger.info("Starting task %s: %s", task_name, safe_command)
 
     # Start a fresh on-disk log for this run (full history; in-memory list is a capped tail).
     # Users post this log publicly, so its command line names no path or URL (#2729).
-    from review_startup import get_safe_command_line
-    log_path = _init_task_log(task_name, extra_header=f"# {get_safe_command_line(command)}\n")
+    log_path = _init_task_log(task_name, extra_header=f"# {safe_command}\n")
 
     return_code = None
     run_started = time.monotonic()
@@ -1700,8 +1701,8 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
     except Exception as e:
         # Catch-all so we always clean up the task state even if the exception
         # is unexpected (e.g. AttributeError, KeyError from internal bugs).
-        logger.exception(f"Error running {task_name}: {e}")
-        state["logs"].append(f"Error: {str(e)}")
+        logger.error("Error running %s: %s", task_name, get_exception_evidence(e))
+        state["logs"].append(f"Error: {get_safe_error(e)}")
         if (task_name == 'script' and state.get('_script_published_cleanup_stop')
                 and not state.get('_windows_cleanup_failed')):
             state['logs'].append('The script was published; worker cleanup reported an error.')
@@ -1869,15 +1870,15 @@ def _run_claimed_background_task(task_name: str, callback) -> None:
             prune_runs(RUN_HISTORY_DIR)
             run_id = start_run(RUN_HISTORY_DIR, task_name)
             state["run_id"] = run_id
-        except Exception:
-            logger.exception("Could not start run history for %s", task_name)
+        except Exception as exc:
+            logger.error("Could not start run history for %s: %s", task_name, get_exception_evidence(exc))
         callback()
     except Exception as e:
         error = str(e)
         if isinstance(e, WindowsOwnerCleanupError):
             _retain_windows_owner_failure(state, e)
         record_failure('background_task_failed', e, task=task_name, resource=run_id)
-        state.setdefault("logs", []).append(f"Error: {e}")
+        state.setdefault("logs", []).append(f"Error: {get_safe_error(e)}")
         if "status" in state:
             state["status"] = "failed"
     finally:
@@ -1903,13 +1904,13 @@ def _run_claimed_background_task(task_name: str, callback) -> None:
                 try:
                     record_artifact(
                         RUN_HISTORY_DIR, run_id, data_dir=DATA_DIR, **artifact)
-                except Exception:
-                    logger.exception("Could not record artifact for run %s", run_id)
+                except Exception as exc:
+                    logger.error("Could not record artifact for run %s: %s", run_id, get_exception_evidence(exc))
             final_status = _run_history_final_status(state, task_name, error)
             try:
                 finish_run(RUN_HISTORY_DIR, run_id, final_status, error=error)
-            except Exception:
-                logger.exception("Could not finish run history record %s", run_id)
+            except Exception as exc:
+                logger.error("Could not finish run history record %s: %s", run_id, get_exception_evidence(exc))
         if direct_claim is not None:
             release_gpu_task_claim(task_name, direct_claim)
 
@@ -2245,8 +2246,8 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
             except WindowsOwnerCleanupError as cleanup_error:
                 _retain_windows_owner_failure(state, cleanup_error)
                 raise
-            except BaseException:
-                logger.exception("Failed to stop subprocess after stream failure")
+            except BaseException as exc:
+                logger.error("Failed to stop subprocess after stream failure: %s", get_exception_evidence(exc))
         raise
     finally:
         if process is not None:
@@ -2978,7 +2979,7 @@ def _llm_summarize_report(markdown_body: str) -> Optional[str]:
     except ManualRequestCancelled:
         raise
     except Exception as e:
-        logger.warning(f"LLM report summary failed, continuing without it: {e}")
+        logger.warning(f"LLM report summary failed, continuing without it: {type(e).__name__}")
         return None
 
 

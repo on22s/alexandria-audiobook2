@@ -1,0 +1,301 @@
+"""Capture synthetic launch, worker and Editor failures without a model."""
+import asyncio
+import io
+import json
+from contextlib import nullcontext, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import core
+import lmstudio_settings as settings
+import readalong_export
+import speaker_identity
+from routers import editor
+from tests import test_private_task_logs
+from validation_reporting import get_text_fingerprint
+
+
+PRIVATE = "PrivateShelf"
+PATH = f"/srv/{PRIVATE} Books/voice.pt"
+URL = "https://tts.invalid:7860/privateEndpoint"
+MESSAGE = f"Cannot open {PATH} at {URL}"
+SENTENCE = "A synthetic private sentence slipped into this reply."
+
+
+class WorkerLogs(unittest.TestCase):
+    def test_launch_command_and_missing_interpreter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = dict(running=False, logs=[], status='idle')
+            with patch.dict(core.process_state, persona=state), patch.object(core, 'API_LOG_DIR', tmp), \
+                 self.assertLogs(core.logger, 'INFO') as captured:
+                core.run_process([str(Path(tmp, PRIVATE, 'missing')), 'generate_personas.py', '--url', URL], 'persona')
+            self.assertEqual('failed', state['status'])
+            self.assertFalse(state['running'])
+            log = '\n'.join(captured.output + state['logs'])
+            self.assertNotIn(PRIVATE, log)
+            self.assertNotIn('tts.invalid', log)
+            self.assertNotIn('Traceback (most recent', log)
+            self.assertIn('generate_personas.py', log)
+            self.assertIn('FileNotFoundError', state['logs'][-1])
+
+    def test_storage_and_report_warnings_keep_the_failure_type(self):
+        with self.assertLogs(core.logger, 'WARNING') as captured, \
+             patch.object(core.shutil, 'disk_usage', side_effect=OSError(MESSAGE)), \
+             patch.object(core, '_make_llm_client', side_effect=RuntimeError(SENTENCE)):
+            core._warn_corrupted_json('config', PATH, 'using default', ValueError(MESSAGE))
+            self.assertEqual((False, 0), core.check_disk_space(PATH, 1))
+            self.assertIsNone(core._llm_summarize_report('test'))
+        self.assertEqual(3, len(captured.output))
+        for reason, line in zip(('ValueError', 'OSError', 'RuntimeError'), captured.output):
+            self.assertIn(reason, line)
+            self.assertNotIn(PRIVATE, line)
+            self.assertNotIn(SENTENCE, line)
+
+    def test_history_failures_preserve_the_worker_result(self):
+        for start_error in (None, OSError(MESSAGE)):
+            state = dict(running=True, logs=[], status='running', artifacts=[{}])
+            with self.subTest(start_error=start_error), self.assertLogs(core.logger, 'ERROR') as log, \
+                 patch.dict(core.process_state, persona=state), patch.object(core, 'prune_runs'), \
+                 patch.object(core, 'start_run', side_effect=start_error, return_value='run'), \
+                 patch.object(core, 'record_artifact', side_effect=OSError(MESSAGE)), \
+                 patch.object(core, 'finish_run', side_effect=OSError(MESSAGE)):
+                core._run_claimed_background_task('persona', Mock(side_effect=PermissionError(13, 'denied', PATH)))
+                self.assertEqual('failed', state['status'])
+                self.assertNotIn(PRIVATE, str(log.output + state['logs']))
+                self.assertIn('PermissionError', state['logs'][-1])
+                self.assertIn('OSError', str(log.output))
+
+    def test_malformed_manifest_keeps_valid_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, PRIVATE, 'manifest.json')
+            path.parent.mkdir()
+            path.write_text('[{}, 2]')
+            with self.assertLogs(core.logger, 'WARNING') as captured:
+                self.assertEqual([{}], core._load_manifest(str(path)))
+            self.assertIn('manifest.json', captured.output[0])
+            self.assertNotIn(PRIVATE, captured.output[0])
+
+    def test_unreadable_and_unbound_saved_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp, PRIVATE, 'book.json')
+            script.parent.mkdir()
+            script.write_text('[]')
+            meta = script.with_suffix('.meta.json')
+            with self.assertLogs(readalong_export.logger, 'WARNING') as log:
+                meta.write_text('{')
+                self.assertEqual([], readalong_export.get_recorded_source_normalizations(None, str(script)))
+                self.assertIsNone(readalong_export.get_refreshed_saved_script_metadata(str(script), b'[]'))
+                meta.write_text(json.dumps({'source_normalizations': [{}]}))
+                self.assertEqual([], readalong_export.get_recorded_source_normalizations(None, str(script)))
+            self.assertEqual(3, len(log.output))
+            for line in log.output:
+                self.assertIn('book.meta.json', line)
+                self.assertNotIn(PRIVATE, line)
+
+    def test_alias_refusals_keep_the_reason_without_the_proposal(self):
+        for maps, reason in [
+                ([{'ELLA': SENTENCE}], 'not a roster'),
+                ([{SENTENCE: 'NARRATOR'}], 'protected speaker'),
+                ([{SENTENCE: 'ALICE'}, {SENTENCE: 'ELLA'}], 'conflicting automatic'),
+                ([{SENTENCE: 'ELLA', 'ELLA': SENTENCE}], 'alias cycle')]:
+            with self.subTest(reason=reason), redirect_stdout(io.StringIO()) as out:
+                self.assertEqual({}, speaker_identity.get_safe_alias_proposals(maps, ['ELLA', 'ALICE']))
+                self.assertIn(reason, out.getvalue())
+                self.assertNotIn(SENTENCE, out.getvalue())
+                self.assertIn(get_text_fingerprint(SENTENCE), out.getvalue())
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual({}, speaker_identity.get_resolved_speaker_merge_map(maps[0]))
+        self.assertIn('alias cycle', out.getvalue())
+        self.assertNotIn(SENTENCE, out.getvalue())
+
+
+class DiagnosticLogs(unittest.TestCase):
+    run_worker = test_private_task_logs.NicknameLogs.run_worker
+
+    def test_loader_handles_quotes_fractions_and_tabs(self):
+        for message, expected in [
+                ("Timed out on '/srv/O'Brien/PrivateShelf/a.lock' after 5s", "Timed out on 'a.lock' after 5s"),
+                (r"lock on C:\Users\Jane's Audiobooks\a.lock within 5s", "lock on a.lock within 5s"),
+                ('lock on /srv/The "Gull" Books/a.lock within 5s', 'lock on a.lock within 5s'),
+                ('expected 3/4 entries in /srv/PrivateShelf/x.json, got 1/2', 'expected 3/4 entries in x.json, got 1/2'),
+                ('ratio 1/2 of chunk 3/4 failed: N/A', 'ratio 1/2 of chunk 3/4 failed: N/A'),
+                ('bad\tvalue x', 'bad value x'),
+                (f'cannot connect {URL}', 'cannot connect <redacted>')]:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as tmp, \
+                 patch('find_nicknames.get_existing_aliases', side_effect=ValueError(message)):
+                self.assertIn('invalid alias registry: ' + expected, self.run_worker(Path(tmp)))
+
+    def test_llama_server_context_stays_visible_without_the_url(self):
+        with patch.object(settings, 'get_current_status', return_value={
+                'runtime': 'llama.cpp', 'context_length': 4096, 'parallel': 2}), \
+             redirect_stdout(io.StringIO()) as out:
+            print(settings.ensure_ideal_settings('remote', URL, 'fixture')[2])
+        self.assertIn('4096', out.getvalue())
+        self.assertNotIn('tts.invalid', out.getvalue())
+
+    def test_local_and_remote_failures_keep_only_safe_reasons(self):
+        status = dict(management_verified=True, management_port=1234, loaded=True, optimized=False)
+        failure = SimpleNamespace(returncode=17, stderr=MESSAGE, stdout='')
+        for remote, binary, result, expected in [
+                (False, None, failure, 'lms_missing'),
+                (False, 'lms', failure, 'lms_load_exit_17'),
+                (False, 'lms', OSError(MESSAGE), 'lms_load_error:OSError'),
+                (True, None, failure, 'ssh_exit_17'),
+                (True, None, OSError(MESSAGE), 'ssh_error:OSError')]:
+            with self.subTest(expected=expected), redirect_stdout(io.StringIO()) as out, \
+                 patch.object(settings, 'get_current_status', return_value=status), \
+                 patch.object(settings, 'find_lms_binary', return_value=binary), \
+                 patch.object(settings, 'get_lmstudio_status', return_value=status), \
+                 patch.object(settings, 'get_safe_local_settings', return_value=settings.DEFAULT_SETTINGS), \
+                 patch.object(settings, 'ensure_remote_server_running', return_value=(True, '')), \
+                 patch.object(settings, '_ssh_run', side_effect=[result]), \
+                 patch.object(settings.subprocess, 'run', side_effect=[failure, result]):
+                if remote:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        log = self.run_worker(Path(tmp))
+                else:
+                    print(settings.ensure_ideal_settings('local', 'http://localhost:1234', 'local')[2])
+                    log = out.getvalue()
+                self.assertIn(expected, log)
+                self.assertNotIn(PRIVATE, log)
+                self.assertNotIn('tts.invalid', log)
+
+
+class EditorLogs(unittest.TestCase):
+    def setUp(self):
+        self.manager = Mock(voice_config_path=PATH)
+        self.states = {key: dict(running=False, cancel=False, logs=[]) for key in core.process_state}
+        self.jobs = []
+
+        def schedule(*args, **kwargs):
+            self.jobs.append(args[-1])
+        for name, value in dict(
+                project_manager=self.manager, process_state=self.states,
+                ensure_audio_generation_claim=lambda: nullcontext('claim'),
+                ensure_audio_generation_requests=lambda *args: ([0], {0: {'text': 'Test'}}),
+                check_global_gpu_lock=Mock(), load_app_config=Mock(return_value={}),
+                register_claimed_background_task=schedule, schedule_claimed_background_task=schedule,
+                update_claimed_task_state=Mock(return_value=None), reserve_background_task=Mock(return_value='claim'),
+                _reserve_export_task=schedule, _require_export_chunks=Mock(return_value=Mock()),
+                get_export_quality_attempt=Mock(return_value=Mock(kwargs={})),
+                ensure_export_mastering_context=Mock(return_value={}),
+                _assert_export_admission_locked=Mock(), ensure_book_state=lambda *args, **kwargs: nullcontext(), is_source_integrity_admitted=Mock(return_value=True),
+                _ensure_editor_integrity_locked=Mock(return_value=({'snapshot': 'current'}, [])),
+                _get_readalong_book_token=Mock(return_value='token')).items():
+            self.start_patch(patch.object(editor, name, value))
+
+    def start_patch(self, patcher):
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_job(self, task):
+        self.jobs.pop()()
+        state = self.states[task]
+        self.assertNotIn(PRIVATE, str(state['logs']))
+        self.assertNotIn('tts.invalid', str(state['logs']))
+        self.assertNotIn('privateEndpoint', str(state['logs']))
+        return state
+
+    def test_render_workers_keep_raw_error_only_in_status(self):
+        for endpoint, method in [(editor.generate_chunk_endpoint, 'generate_chunk_audio'),
+                                 (editor.generate_batch_endpoint, 'generate_chunks_parallel'),
+                                 (editor.generate_batch_fast_endpoint, 'generate_chunks_batch')]:
+            worker = getattr(self.manager, method)
+            for raised in (False, True):
+                with self.subTest(method=method, raised=raised):
+                    worker.side_effect = RuntimeError(MESSAGE) if raised else None
+                    worker.return_value = ((False, MESSAGE) if method == 'generate_chunk_audio'
+                                           else {'completed': [], 'failed': [(0, MESSAGE)]})
+                    request = 0 if method == 'generate_chunk_audio' else editor.BatchGenerateRequest(indices=[0])
+                    asyncio.run(endpoint(request, None))
+                    with self.assertLogs(editor.logger, 'ERROR') if raised else nullcontext() as captured:
+                        state = self.run_job('audio')
+                    self.assertEqual('failed', state['status'])
+                    self.assertEqual(MESSAGE, state['error'])
+                    if raised:
+                        self.assertNotIn(PRIVATE, str(captured.output))
+                        self.assertIn('RuntimeError', str(captured.output))
+                    else:
+                        self.assertIn(get_text_fingerprint(MESSAGE), state['logs'][-1])
+
+    def test_restore_refusal_has_frame_evidence_without_a_traceback(self):
+        with patch('take_restoration.capture_restore_target'), \
+             patch('take_restoration.restore_editor_take', side_effect=PermissionError(13, 'denied', PATH)), \
+             self.assertLogs(editor.logger, 'ERROR') as captured:
+            asyncio.run(editor.restore_take_snapshot(0, Mock(), None))
+            state = self.run_job('audio')
+        self.assertIn(PATH, state['error'])
+        self.assertIn('Restoration refused:', state['logs'][-1])
+        self.assertIn('PermissionError', str(captured.output))
+        self.assertIn('editor.py', str(captured.output))
+        self.assertNotIn('Traceback (most recent', str(captured.output))
+        self.assertNotIn(PRIVATE, str(captured.output))
+
+    def test_export_workers_keep_progress_and_terminal_results(self):
+        for key, method, endpoint, args in [
+                ('audio', 'merge_audio', editor.merge_audio_endpoint, [None]),
+                ('audacity_export', 'export_audacity', editor.export_audacity_endpoint, [None]),
+                ('m4b_export', 'merge_m4b', editor.merge_m4b_endpoint, [editor.M4bExportRequest(), None]),
+                ('chapter_export', 'export_chapters', editor.export_chapters, [editor.ChapterExportRequest(), None]),
+                ('readalong_sidecar', 'build_sidecar_export', editor._start_readalong_sidecar, [None, None])]:
+            for raised in (True, False):
+                with self.subTest(method=method, raised=raised), patch.object(readalong_export, 'build_sidecar_export') as sidecar:
+                    def fail(*args, **kwargs):
+                        progress = args[2] if args else kwargs['progress_callback']
+                        progress('Reading ' + PATH)
+                        if raised:
+                            raise PermissionError(13, 'denied', PATH)
+                        return False, MESSAGE
+                    if key == 'readalong_sidecar':
+                        sidecar.side_effect = fail
+                        endpoint(*args)
+                    else:
+                        getattr(self.manager, method).side_effect = fail
+                        asyncio.run(endpoint(*args))
+                    state = self.run_job(key)
+                    self.assertIn('Reading voice.pt', state['logs'])
+                    self.assertIn(PATH, state['error'] if key == 'audio' else state['result']['message'])
+
+    def test_word_timing_and_speech_keep_the_http_detail(self):
+        async def run(task, callback, **kwargs):
+            return callback()
+        runtime = dict(available=True, binary='test', model='test')
+        with patch.object(editor, 'run_claimed_task_worker', run), patch.object(editor, '_validate_voicelab_path'), \
+             patch('whisper_cpp_runtime.get_whisper_cpp_runtime', return_value=runtime), \
+             patch('speech_verification_runtime.get_verification_runtime'):
+            for task, endpoint, worker in [
+                    ('word_timing', editor.create_chunk_word_timing, 'editor_word_timing.publish_word_timing'),
+                    ('speech_verification', editor.recheck_chunk_speech, 'editor_speech_verification.recheck_editor_speech')]:
+                with self.subTest(task=task), patch(worker, side_effect=PermissionError(13, 'denied', PATH)), \
+                     self.assertRaises(editor.HTTPException) as caught:
+                    asyncio.run(endpoint(0, Mock()))
+                self.assertIn(PATH, caught.exception.detail)
+                self.assertNotIn(PRIVATE, str(self.states[task]['logs']))
+
+    def test_drift_failure(self):
+        with patch.object(editor, '_load_voicelab_config', return_value={}), patch.object(editor, 'safe_load_json'), \
+             patch.object(editor.voice_drift, 'get_speaker_model_python'), \
+             patch.object(editor.voice_drift, 'check_voice_drift', return_value={'error': MESSAGE}):
+            asyncio.run(editor.drift_check_endpoint(editor.DriftCheckRequest(), None))
+            self.run_job('drift_check')
+    def test_outlier_worker_does_not_log_private_paths(self):
+        from chunk_outlier_check import OutlierCheckError
+        for error in (OutlierCheckError(MESSAGE), OSError(MESSAGE)):
+            with self.subTest(error=error), patch.object(editor, 'is_task_running', return_value=False), \
+                 patch('chunk_outlier_check.get_outlier_snapshot', return_value={'chunks': []}), \
+                 patch('chunk_outlier_check.check_chunk_outliers', side_effect=error), \
+                 self.assertLogs(editor.logger, 'ERROR') if isinstance(error, OSError) else nullcontext() as captured:
+                asyncio.run(editor.outlier_check_endpoint(Mock(), None))
+                self.assertEqual('failed', self.run_job('outlier_check')['status'])
+                if captured:
+                    self.assertNotIn(PRIVATE, str(captured.output))
+
+    def test_report_failure(self):
+        with patch.object(editor, '_get_report_path'), patch.object(editor, 'get_review_report_info',
+                return_value={'incomplete': False, 'content': ''}), patch.object(editor, '_llm_summarize_report',
+                side_effect=RuntimeError(MESSAGE)):
+            asyncio.run(editor.explain_report('report.md', None))
+            self.assertEqual(MESSAGE, self.run_job('report_explanation')['error'])

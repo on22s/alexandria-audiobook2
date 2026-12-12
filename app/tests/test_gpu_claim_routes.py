@@ -404,14 +404,15 @@ class SingleChunkTaskReportingTests(unittest.TestCase):
                     with wave.open(str(audio),'rb') as wav:
                         self.assertEqual(24000,wav.getframerate());self.assertEqual(96000,wav.getnframes())
                     self.assertIn('Generation complete:',terminal['logs'][-1])
-                    self.assertIn(saved['audio_path'],terminal['logs'][-1])
+                    self.assertEqual('Generation complete: '+Path(saved['audio_path']).name,terminal['logs'][-1])
                 else:
                     message = 'decoder failed' if outcome=='engine_error' else 'Generation returned False'
                     self.assertEqual('failed',terminal['status'])
                     self.assertEqual(message,terminal['error'])
                     self.assertEqual('error',saved['status'])
                     self.assertEqual(message,saved['error'])
-                    self.assertEqual('Generation failed: '+message,terminal['logs'][-1])
+                    from validation_reporting import get_log_safe_value
+                    self.assertEqual('Generation failed: '+get_log_safe_value(message, allow_label=False),terminal['logs'][-1])
                     self.assertFalse(list(Path(manager.voicelines_dir).iterdir()))
                 self.assertEqual(original_script,Path(manager.script_path).read_bytes())
                 self.assertEqual(original_config,Path(manager.voice_config_path).read_bytes())
@@ -450,7 +451,7 @@ class SingleChunkTaskReportingTests(unittest.TestCase):
             self.assertFalse(result['running'])
             self.assertEqual('failed',result['status'])
             self.assertEqual('chunk store unavailable',result['error'])
-            self.assertEqual('Generation failed: chunk store unavailable',result['logs'][-1])
+            self.assertEqual('Generation failed: RuntimeError',result['logs'][-1])
             manager.generate_chunk_audio.assert_called_once_with(
                 0, admitted_chunk={"text": "Generate this."})
 

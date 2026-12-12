@@ -40,6 +40,7 @@ import copy
 import hashlib
 import json
 import logging
+from review_startup import get_safe_file_name
 import os
 import re
 from contextlib import contextmanager
@@ -1751,7 +1752,7 @@ def get_recorded_source_normalizations(script_path, source_txt=None, cancel_chec
     for path, kind in candidates:
         doc, error = _read_bounded_json_document(path, cancel_check)
         if error is not None:
-            logger.warning("Recorded source normalizations unavailable from %s: %s", path, error)
+            logger.warning("Recorded source normalizations unavailable from %s: %s", get_safe_file_name(path), error)
             continue
         if doc is None:
             continue
@@ -1767,7 +1768,7 @@ def get_recorded_source_normalizations(script_path, source_txt=None, cancel_chec
         else:
             error = _get_saved_meta_binding_error(doc, source_txt, cancel_check)
         if error is not None:
-            logger.warning("Ignoring recorded source normalizations from %s: %s", path, error)
+            logger.warning("Ignoring recorded source normalizations from %s: %s", get_safe_file_name(path), error)
             continue
         return changes
     return []
@@ -1829,7 +1830,7 @@ def get_refreshed_saved_script_metadata(script_path, script_bytes, *, cancel_che
     if doc is None:
         if error is not None:
             logger.warning("Saved script metadata cannot be refreshed: %s: %s",
-                           meta_path, error)
+                           get_safe_file_name(meta_path), error)
         return None
     recorded = get_recorded_source_normalizations(
         None, script_path, cancel_check=cancel_check)

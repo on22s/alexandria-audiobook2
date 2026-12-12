@@ -47,6 +47,26 @@ class VoiceAnalysisPhaseCompletionTests(unittest.TestCase):
             self.ns['write_pipeline_summary'](self.zips, self.output, self.analyze)
         return (self.output / 'pipeline_summary.log').read_text()
 
+    def test_phase_output_keeps_artifacts_without_parent_paths(self):
+        from tests.test_task_log_redaction import run_task
+        from voice_clustering import load_cluster_overrides
+        self.configure()
+        self.ns['load_cluster_overrides'] = load_cluster_overrides
+        self.ns['cluster_voices'] = Mock(return_value=([[0], [1]], []))
+        (self.narrator / 'two.zip').write_bytes(self.zip.read_bytes())
+        def analyze():
+            self.ns['run_dedup'](self.ns['fixture_model'], 'cpu', self.zips, self.output)
+            with patch.dict('sys.modules', {'umap': self.umap}):
+                self.ns['run_analyze'](self.ns['fixture_model'], 'cpu', self.zips / '_deduped', self.analyze)
+            (self.output / 'phase_state.json').write_text('{')
+            self.ns['write_pipeline_summary'](self.zips, self.output, self.analyze)
+        log = run_task('voicelab', self.root, ['voice_analysis.py'], analyze)
+        for artifact in ('dedup_narrator.png', 'speaker_similarity_table.csv', 'phase_state.json',
+                         'pipeline_summary.log', 'JSONDecodeError'):
+            self.assertGreaterEqual(log.count(artifact), 2, log)
+        self.assertNotIn(str(self.root), log)
+        self.assertNotIn(str(self.root), (self.output / 'pipeline_summary.log').read_text())
+
     def test_missing_and_empty_analysis_inputs_publish_terminal_failure_state(self):
         self.configure()
         for mode in ('missing', 'empty'):

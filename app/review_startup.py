@@ -479,25 +479,33 @@ def get_safe_file_name(path):
     return name if name and name.isprintable() and _is_credential_free(name) else '<redacted>'
 
 
-# A path inside free text: from a token holding a separator to the last
-# separator on the line, then that file name. Spanning to the last separator
-# also takes directories whose names hold spaces. A quoted path is matched
-# by its quotes, so text after it stays.
+# A directory can contain spaces and either quote. Keep everything between
+# the first and last path separators private, even if quotes are unbalanced.
+_URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
+_NON_PATH_SLASH = re.compile(r"(?<!\S)(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$))")
 _QUOTED_PATH = re.compile(r"""(['"])([^'"\n]*[\\/][^'"\n]*)\1""")
-_BARE_PATH = re.compile(r"""[^\s'"]*[\\/](?:[^'"\n]*[\\/])?[^\s'"]*""")
+_PATH = re.compile(
+    r"""(?:(?<=['"])[^'"\n\\/]*|(?<![^\s'"])[^\s'"\\/]*)[\\/](?:[^\n]*[\\/])?[^\s'"]*""")
 
 
 def get_path_free_text(text, *, syntax_source=False):
-    """Free text with every path in it cut to its file name (#2744)."""
-    text = _QUOTED_PATH.sub(lambda match: match.group(1) + get_safe_file_name(match.group(2))
-                            + match.group(1), str(text))
+    """Free text with paths cut to file names and endpoint URLs removed."""
+    text = _URL.sub('<redacted>', str(text).replace('\0', '<redacted>'))
+    # Protect standalone ratios and N/A without splitting a longer path
+    # around them. Restore them only if the path filter kept that text.
+    text = _NON_PATH_SLASH.sub(lambda match: match.group().replace('/', '\0'), text)
+    # Handle a separate quoted file in a diagnostic that also names a
+    # bare file. With extra quotes the boundary is ambiguous, so the
+    # whole span goes through the conservative filter below.
+    if text.count("'") + text.count('"') == 2:
+        text = _QUOTED_PATH.sub(lambda m: m[1] + get_safe_file_name(m[2]) + m[1], text)
     # An unterminated string can contain a spaced slash in a folder name.
     # Keep the whole path together for the bare path filter in that case.
     if syntax_source and (text.count('"') % 2 or text.count("'") % 2):
         syntax_source = False
     parts = re.split(r'(?<=\s)/(?=\s)', text) if syntax_source else [text]
-    return '/'.join(_BARE_PATH.sub(lambda match: get_safe_file_name(match.group(0)), part)
-                    for part in parts)
+    return '/'.join(_PATH.sub(lambda match: get_safe_file_name(match.group(0)), part)
+                    for part in parts).replace('\0', '/')
 
 
 def get_safe_error(error):
@@ -565,7 +573,11 @@ def _get_first_error_line(error):
     lines = str(error).strip().splitlines()
     if not lines:
         return ''
-    return get_path_free_text(lines[0]) if lines[0].isprintable() else '<redacted>'
+    line = lines[0]
+    # A tab in a path can be part of a filename. Do not expose its suffix.
+    if '/' not in line and '\\' not in line:
+        line = line.replace('\t', ' ')
+    return get_path_free_text(line) if line.isprintable() else '<redacted>'
 
 
 # The worker run this process is executing: what record_run_refusal needs to

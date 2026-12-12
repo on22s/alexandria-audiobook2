@@ -47,6 +47,7 @@ from adapter_checkpoint_transaction import (ensure_adapter_checkpoint, get_adapt
                                             get_adapter_serving_metadata, GENERATION_FILES)
 from device_utils import normalize_device
 from utils import atomic_json_write
+from review_startup import get_safe_error, get_safe_file_name, install_path_free_excepthook
 from archive_utils import read_zip_member_bounded
 # One EPUB markup decision (Rule 15): the shared readers name a UTF-32 or
 # NUL-bearing member instead of decoding it into a NUL-interleaved passage
@@ -88,19 +89,19 @@ def get_preflight_report(manifest_path: str, model_path: str,
     errors = []
     warnings = []
     if DEPENDENCY_ERROR is not None:
-        errors.append(f"acoustic dependency unavailable: {DEPENDENCY_ERROR}")
+        errors.append(f"acoustic dependency unavailable: {type(DEPENDENCY_ERROR).__name__}")
     try:
         from llama_cpp import Llama
         if Llama is None:
             errors.append("llama_cpp.Llama is unavailable")
     except (ImportError, OSError) as e:
-        errors.append(f"llama_cpp unavailable: {e}")
+        errors.append(f"llama_cpp unavailable: {type(e).__name__}")
     try:
         get_voice_manifest(manifest_path)
     except (OSError, ValueError) as e:
-        errors.append(f"manifest unreadable: {e}")
+        errors.append(f"manifest unreadable: {type(e).__name__}")
     if not os.path.isfile(model_path):
-        errors.append(f"model not found: {model_path}")
+        errors.append(f"model not found: {get_safe_file_name(model_path)}")
     output_dir = os.path.dirname(os.path.abspath(output_csv))
     probe_dir = output_dir
     while not os.path.exists(probe_dir):
@@ -113,16 +114,16 @@ def get_preflight_report(manifest_path: str, model_path: str,
         fd, probe_path = tempfile.mkstemp(prefix=".voice_profiler_check_", dir=probe_dir)
         os.close(fd)
     except OSError:
-        errors.append(f"output directory is not writable: {output_dir}")
+        errors.append("output directory is not writable")
     finally:
         if probe_path:
             try:
                 os.remove(probe_path)
             except OSError:
-                errors.append(f"preflight probe could not be removed: {probe_path}")
+                errors.append(f"preflight probe could not be removed: {get_safe_file_name(probe_path)}")
     for path in epub_dirs:
         if not os.path.isdir(path) or not os.access(path, os.R_OK):
-            warnings.append(f"EPUB directory is not readable: {path}")
+            warnings.append("EPUB directory is not readable")
     return {"status": "passed" if not errors else "failed",
             "errors": errors, "warnings": warnings}
 
@@ -132,10 +133,10 @@ def describe_model_init_error(error: Exception) -> str:
     detail = str(error).strip() or type(error).__name__
     lowered = detail.lower()
     if "out of memory" in lowered or "memory allocation" in lowered:
-        return f"insufficient GPU memory while loading the profiler model: {detail}"
+        return f"insufficient GPU memory while loading the profiler model: {type(error).__name__}"
     if "gguf" in lowered or "magic" in lowered:
-        return f"invalid or incompatible GGUF model: {detail}"
-    return f"profiler model initialization failed: {detail}"
+        return f"invalid or incompatible GGUF model: {type(error).__name__}"
+    return f"profiler model initialization failed: {type(error).__name__}"
 PROFILER_PATHS = get_profiler_paths(SCRIPT_DIR)
 MANIFEST = PROFILER_PATHS["manifest"]
 MODEL_PATH = PROFILER_PATHS["model"]
@@ -481,7 +482,7 @@ def extract_epub_passage(epub_path: str, target_chars: int = 600) -> str:
                     # discarding the whole book's passage replaced a clean
                     # reading with an empty one when the refusal was in a
                     # comment. origin/main returned a lossy passage instead.
-                    print(f"  WARNING skipping EPUB chapter {fpath}: {error}",
+                    print(f"  WARNING skipping EPUB chapter {get_safe_file_name(fpath)}: {get_safe_error(error)}",
                           flush=True)
                     continue
                 p = _TextExtractor()
@@ -494,7 +495,7 @@ def extract_epub_passage(epub_path: str, target_chars: int = 600) -> str:
                     break
             return collected[:target_chars].strip()
     except Exception as e:
-        print(f"  WARNING reading EPUB passage: {e}", flush=True)
+        print(f"  WARNING reading EPUB passage: {get_safe_error(e)}", flush=True)
         return ""
 
 
@@ -527,7 +528,7 @@ def get_ref_wav(zip_path: str) -> bytes | None:
             if 'ref.wav' in zf.namelist():
                 return read_zip_member_bounded(zf, 'ref.wav', MAX_REF_WAV_BYTES)
     except Exception as e:
-        print(f"  ERROR reading zip: {e}", flush=True)
+        print(f"  ERROR reading zip: {type(e).__name__}", flush=True)
     return None
 
 
@@ -537,7 +538,7 @@ def get_ref_text(zip_path: str) -> str:
             if 'ref_text.txt' in zf.namelist():
                 return read_zip_member_bounded(zf, 'ref_text.txt', MAX_REF_TEXT_BYTES).decode('utf-8').strip()
     except Exception as e:
-        print(f"  WARNING reading reference text: {e}", flush=True)
+        print(f"  WARNING reading reference text: {type(e).__name__}", flush=True)
     return ""
 
 
@@ -698,12 +699,12 @@ def main() -> int:
         return 0 if report["status"] == "passed" else 1
 
     if not os.path.exists(args.manifest):
-        print(f"ERROR: manifest not found: {args.manifest} (run batch_train_lora.py first)")
+        print(f"ERROR: manifest not found: {get_safe_file_name(args.manifest)} (run batch_train_lora.py first)")
         return 1
     try:
         manifest = get_voice_manifest(args.manifest)
     except (OSError, ValueError) as e:
-        print(f"ERROR: manifest unreadable: {e}", flush=True)
+        print(f"ERROR: manifest unreadable: {type(e).__name__}", flush=True)
         return 1
 
     batch = [e for e in manifest if e.get('zip_source')]
@@ -717,9 +718,9 @@ def main() -> int:
             try:
                 atomic_csv_write(csv_rows, args.output_csv)
             except OSError as e:
-                print(f"ERROR: unable to write profile CSV: {e}", flush=True)
+                print(f"ERROR: unable to write profile CSV: {type(e).__name__}", flush=True)
                 return 1
-            print(f"CSV: {args.output_csv}")
+            print(f"CSV: {get_safe_file_name(args.output_csv)}")
         print("All already profiled. Use --overwrite to redo.")
         return 0
 
@@ -733,7 +734,7 @@ def main() -> int:
     llm = None
     if not args.dry_run:
         if not os.path.exists(args.model):
-            print(f"ERROR: model not found: {args.model}")
+            print(f"ERROR: model not found: {get_safe_file_name(args.model)}")
             return 1
         print(f"Loading LLM: {os.path.basename(args.model)} …", flush=True)
         try:
@@ -759,12 +760,12 @@ def main() -> int:
         dataset_id = entry.get('dataset_id', entry.get('name', ''))
         best_loss  = entry.get('best_loss', entry.get('final_loss', 0))
 
-        print(f"[{i:3d}/{len(todo)}] {dataset_id[:72]}", flush=True)
+        print(f"[{i:3d}/{len(todo)}] {get_safe_file_name(dataset_id)[:72]}", flush=True)
 
         try:
             wav_bytes, ref_text = get_profile_reference(entry, args.manifest)
         except Exception as e:
-            print(f"  ERROR reading serving reference: {e}", flush=True)
+            print(f"  ERROR reading serving reference: {type(e).__name__}", flush=True)
             errors += 1
             continue
         if wav_bytes is None:
@@ -776,7 +777,7 @@ def main() -> int:
             features = analyze_ref_wav(wav_bytes)
             summary  = interpret_features(features)
         except Exception as e:
-            print(f"  ERROR in acoustic analysis: {e}", flush=True)
+            print(f"  ERROR in acoustic analysis: {type(e).__name__}", flush=True)
             errors += 1
             continue
 
@@ -806,9 +807,9 @@ def main() -> int:
                 description = llm_describe(llm, narrator, summary,
                                            book_title=book_title, ref_text=ref_text,
                                            book_passage=book_passage)
-                print(f"  → {description}", flush=True)
+                print(f"  Voice profile: {len(description)} chars", flush=True)
             except Exception as e:
-                print(f"  LLM error ({e}) — leaving profile pending", flush=True)
+                print(f"  LLM error ({type(e).__name__}) — leaving profile pending", flush=True)
                 llm_failed = True
                 errors += 1
 
@@ -829,7 +830,7 @@ def main() -> int:
             try:
                 atomic_json_write(manifest, args.manifest, allow_nonatomic_fallback=False)
             except OSError as e:
-                print(f"ERROR: unable to checkpoint profiler manifest: {e}", flush=True)
+                print(f"ERROR: unable to checkpoint profiler manifest: {type(e).__name__}", flush=True)
                 return 1
 
         if not llm_failed:
@@ -840,13 +841,14 @@ def main() -> int:
         try:
             atomic_csv_write(csv_rows, args.output_csv)
         except OSError as e:
-            print(f"ERROR: unable to write profile CSV: {e}", flush=True)
+            print(f"ERROR: unable to write profile CSV: {type(e).__name__}", flush=True)
             return 1
-        print(f"\nCSV: {args.output_csv}")
+        print(f"\nCSV: {get_safe_file_name(args.output_csv)}")
 
     print(f"Done: {processed_count} profiles processed, {errors} errors")
     return 1 if errors else 0
 
 
 if __name__ == "__main__":
+    install_path_free_excepthook()
     sys.exit(main())
