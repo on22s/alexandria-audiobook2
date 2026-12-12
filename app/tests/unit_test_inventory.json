@@ -13047,6 +13047,7 @@
   ]
   , "test_profiler_archive_budget": [
     "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_a_package_document_its_utf8_contradicts_still_yields_a_passage"
+    , "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_missing_reference_archive_logs_the_error_without_its_directory"
     , "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_oversize_epub_chapter_is_rejected_before_decompression"
     , "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_oversize_reference_is_rejected_before_decompression"
     , "tests.test_profiler_archive_budget.ProfilerArchiveBudgetTests.test_small_reference_roundtrips_exact_bytes"

@@ -528,7 +528,7 @@ def get_ref_wav(zip_path: str) -> bytes | None:
             if 'ref.wav' in zf.namelist():
                 return read_zip_member_bounded(zf, 'ref.wav', MAX_REF_WAV_BYTES)
     except Exception as e:
-        print(f"  ERROR reading zip: {type(e).__name__}", flush=True)
+        print(f"  ERROR reading zip: {get_safe_error(e)}", flush=True)
     return None
 
 
@@ -538,7 +538,7 @@ def get_ref_text(zip_path: str) -> str:
             if 'ref_text.txt' in zf.namelist():
                 return read_zip_member_bounded(zf, 'ref_text.txt', MAX_REF_TEXT_BYTES).decode('utf-8').strip()
     except Exception as e:
-        print(f"  WARNING reading reference text: {type(e).__name__}", flush=True)
+        print(f"  WARNING reading reference text: {get_safe_error(e)}", flush=True)
     return ""
 
 
