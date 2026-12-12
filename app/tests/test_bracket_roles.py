@@ -102,6 +102,10 @@ class DetectionTests(unittest.TestCase):
                 with self.subTest(text=variant):
                     self.assertIsNone(br._get_whole_bracket_shape(variant))
         self.assertEqual("angle", br._get_whole_bracket_shape("<Hello>"))
+        # A title-case tag name is a name or a word in a novel, not markup.
+        for text in ("<Mark>", "<Ruby>", "<Em>", "<Search>", "<Map>"):
+            with self.subTest(text=text):
+                self.assertEqual("angle", br._get_whole_bracket_shape(text))
 
     def test_nested_spans_do_not_consume_adjacent_prose(self):
         self.assertEqual([], _paragraphs("<〈x〉>end", ALL_SPEECH))
@@ -208,6 +212,26 @@ class RowTests(unittest.TestCase):
                 out, counts = br.get_bracket_role_rows(chunk, rows, paragraphs)
                 self.assertEqual([dict(row, bracket_role="speech") for row in rows] if covered else rows, out)
                 self.assertEqual({"applied": int(covered), "unapplied": int(not covered)}, counts)
+
+    def test_narration_rows_covering_a_paragraph_all_take_the_role(self):
+        chunk = "He waited.\n\n[Hello? Is anyone there?]\n\nNothing moved."
+        rows = [{"type": "NARRATOR", "text": text}
+                for text in ("He waited.", "[Hello?", "Is anyone there?]", "Nothing moved.")]
+        out, counts = br.get_bracket_role_rows(chunk, rows, _paragraphs(chunk, {"square": "system"}))
+        self.assertEqual([rows[0], dict(rows[1], bracket_role="system"),
+                          dict(rows[2], bracket_role="system"), rows[3]], out)
+        self.assertEqual({"applied": 1, "unapplied": 0}, counts)
+
+    def test_a_speech_row_holding_more_than_the_paragraph_stays_unapplied(self):
+        # The row holds the paragraph and the next one's "Hi.". Retyping the
+        # whole row would give the bracket's role to that "Hi." too.
+        chunk = "He waited.\n\n[Hi.]\n\nHi. Mara waved."
+        rows = [{"type": "NARRATOR", "text": "He waited."}, {"type": "SPOKEN", "text": "[Hi.] Hi."},
+                {"type": "NARRATOR", "text": "Mara waved."}]
+        for role in ("system", "speech"):
+            with self.subTest(role=role):
+                self.assertEqual((rows, {"applied": 0, "unapplied": 1}), br.get_bracket_role_rows(
+                    chunk, rows, _paragraphs(chunk, {"square": role})))
 
     def test_a_holder_row_can_split_at_punctuation_without_a_space(self):
         for first, second, paragraph, shape in (
