@@ -692,6 +692,7 @@ class EpubStructureTests(unittest.TestCase):
         for case, book, titles in (
                 ('absent nav', navigation_epub(omit_nav_member=True), []),
                 ('absent ncx', _put_member(raw, 'book.opf', absent), []),
+                ('both missing', _put_member(navigation_epub(omit_nav_member=True), 'book.opf', absent), []),
                 ('second ncx', _put_member(raw, 'book.opf', absent.replace(b'</manifest>', extra + b'</manifest>')), []),
                 ('first ncx', _put_member(raw, 'book.opf', absent.replace(b'<manifest>', b'<manifest>' + extra)), []),
                 ('directory', _put_member(_put_member(raw, 'book.opf', absent), 'missing.ncx/', b''), []),
