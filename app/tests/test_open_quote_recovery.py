@@ -251,6 +251,8 @@ class OpenQuoteTests(unittest.TestCase):
             self.assertFalse(tp.is_marks_split_unvouched(analysis))
 
     def test_unmarked_cut_cannot_vouch_for_the_next_paragraph(self):
+        from unittest.mock import patch
+
         for left, right in (("He spoke. “Go home.", "Rain fell."), ("“Go home.", "Rain fell. “Yes,” he said."),
                             ("“We walked", "home together.”")):
             for policy in (True, False):
@@ -267,6 +269,31 @@ class OpenQuoteTests(unittest.TestCase):
             with self.subTest(left=left):
                 _, second = pq.iter_chunk_quote_analyses([left, right])
                 self.assertFalse(tp.is_marks_split_unvouched(second))
+        with self.subTest(defer=False), patch.object(pq, "_DEFER_UNMARKED_QUOTE_PARAGRAPHS", False):
+            _, second = pq.iter_chunk_quote_analyses(["“Go home.", "Rain fell."])
+            self.assertEqual(1, second["initial_depth"])
+            self.assertFalse(tp.is_marks_split_unvouched(second))
+
+    def test_only_the_outer_mark_reopens_a_carried_speech(self):
+        first = "He spoke. “Go home."
+        for right, doubtful in (("„Rain fell.“ Then he left.", True), ("  “Take the lantern,” he said.", False)):
+            for middle in ([], ["“Keep walking."]):
+                for at_cut in (False, True):
+                    with self.subTest(right=right, middle=middle, at_cut=at_cut):
+                        chunks = [first, *middle, right]
+                        if not at_cut:
+                            chunks[-2:] = ["\n\n".join(chunks[-2:])]
+                        analysis = list(pq.iter_chunk_quote_analyses(chunks + ["Later."], auto_quote_roles=False))[-2]
+                        self.assertEqual(doubtful, tp.is_marks_split_unvouched(analysis))
+                        result, _ = tp.quote_regions_decision("lexical", chunks[-1], analysis, auto_quote_roles=False)
+                        self.assertEqual(doubtful, result is None)
+
+        # A caller with depth alone can still recognize a repeated opener
+        # and check the preceding reporting tag.
+        unknown = pq.analyze_outer_quote_regions("“Wait, he said.\n\n“Yes!”", initial_depth=1)
+        self.assertTrue(tp.is_marks_split_unvouched(unknown))
+        clean = pq.analyze_outer_quote_regions("“Wait.\n\n“Yes!”", initial_depth=1)
+        self.assertFalse(tp.is_marks_split_unvouched(clean))
 
     def test_closed_or_repaired_speech_clears_its_own_doubt(self):
         for left in ("“Go home.\n\nRain fell.\n\n“Yes,” he said. She began: “We",
@@ -331,6 +358,64 @@ class OpenQuoteTests(unittest.TestCase):
                 with self.subTest(chunk=chunk):
                     self.assertEqual([], tp.segment_chunk_adaptively(
                         None, "m", chunk, LLMGenParams(segmentation="llm"), quote_analysis=analysis))
+
+    def test_adaptive_split_keeps_the_parent_and_cut_in_doubt(self):
+        from unittest.mock import patch
+        from generate_script import LLMGenParams
+
+        speech = "He turned. “Go home. " + " ".join(f"Walk past gate {i}." for i in range(30))
+        lights = " ".join(f"Lamp {i} went dark." for i in range(35))
+        rain = " ".join(f"Street {i} flooded." for i in range(35))
+        marked = "“Take the lantern,” he said. " + lights + "\n\n" + rain
+        for mode in ("lexical", "auto", "llm"):
+            params = LLMGenParams(segmentation=mode)
+            policy = tp.get_segment_auto_quote_policy(params)
+            for chunks in ([speech + "\n\n" + lights], [speech, lights + "\n\n" + rain]):
+                with self.subTest(mode=mode, carried=len(chunks) > 1):
+                    analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))[-1]
+                    self.assertTrue(tp.is_marks_split_unvouched(analysis))
+                    with patch.object(tp, "segment_chunk", return_value=[]) as attempt:
+                        result = tp.segment_chunk_adaptively(None, "m", chunks[-1], params, quote_analysis=analysis)
+                    self.assertEqual([], result)
+                    self.assertEqual([chunks[-1], *chunks[-1].split("\n\n")],
+                                     [call.args[2] for call in attempt.call_args_list])
+                    for call in attempt.call_args_list[1:]:
+                        self.assertTrue(tp.is_marks_split_unvouched(call.kwargs["quote_analysis"]))
+            with self.subTest(mode=mode, marked=True):
+                _, analysis = pq.iter_chunk_quote_analyses([speech, marked], auto_quote_roles=policy)
+                with patch.object(tp, "segment_chunk", return_value=[]) as attempt:
+                    result = tp.segment_chunk_adaptively(None, "m", marked, params, quote_analysis=analysis)
+                self.assertEqual(rows(("SPOKEN", "Take the lantern,"),
+                                      ("NARRATOR", "he said. " + lights + "\n\n" + rain)), result)
+                self.assertEqual(0 if mode == "lexical" else 1, attempt.call_count)
+
+        # A known close settles the whole speech, but splitting removes
+        # that evidence from the first half. The new cut still needs proof.
+        source = speech + "\n\n" + lights + "”"
+        self.assertFalse(tp.is_marks_split_unvouched(pq.analyze_outer_quote_regions(source)))
+        with patch.object(tp, "segment_chunk", return_value=[]) as attempt:
+            self.assertEqual([], tp.segment_chunk_adaptively(None, "m", source, LLMGenParams(segmentation="llm")))
+        self.assertTrue(tp.is_marks_split_unvouched(attempt.call_args.kwargs["quote_analysis"]))
+
+    def test_worker_cannot_save_adaptive_halves_as_speech_after_failure(self):
+        from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
+
+        speech = "He turned. “Go home. " + " ".join(f"Walk past gate {i}." for i in range(30))
+        lights = " ".join(f"Lamp {i} went dark." for i in range(35))
+        for mode in ("lexical", "auto", "llm"):
+            with self.subTest(mode=mode):
+                config = _config()
+                config["generation"]["three_pass_segmentation"] = mode
+                harness = _Harness({}, config=config, source_text=speech + "\n\n" + lights)
+                self.addCleanup(harness.close)
+                command, _, _, receipt = harness.admit()
+                self.assertEqual(1, len(receipt["spec"]["chunk_digests"]))
+                calls = []
+                self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=("segment",), calls=calls),
+                                                   policy="fail"))
+                saved = tp.load_generation_delta_checkpoint(harness.artifact_paths()["checkpoint"])
+                self.assertEqual(("segment_failed", 0, []), (saved["stage"], saved["chunks_done"], saved["segmented"]))
+                self.assertEqual({"segment"}, set(calls))
 
     def test_reopening_or_repair_does_not_clear_an_intervening_paragraph(self):
         for source in ("“Go home.\n\nThe lights went down. “Yes,” he said.",

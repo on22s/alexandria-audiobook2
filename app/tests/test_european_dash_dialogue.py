@@ -10,7 +10,7 @@ class EuropeanDialogueTests(unittest.TestCase):
         for tag in ("sagte der Vater.", "sagte die Mutter.", "sagte ich.", "powiedział ojciec.",
                     "mówiła.", "сказал отец.", "sagte der alte Mann.", "sagte die Alte.",
                     "сказал старик.", "сказал я.", "powiedział stary ojciec.", "rzekł ojciec.",
-                    "disse o pai.", "respondeu a mãe.", "said Tom.", "said her mother."):
+                    "disse o pai.", "respondeu a mãe.", "dijo So.", "said Tom.", "said her mother."):
             with self.subTest(tag=tag):
                 self.assertTrue(ds.is_quote_reporting_tag(tag))
                 self.check_line(f"— Ah, {tag}", [("SPOKEN", "Ah,"), ("NARRATOR", tag)])

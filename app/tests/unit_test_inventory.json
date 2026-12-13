@@ -12194,7 +12194,8 @@
     , "tests.test_one_serving_harness.OneServingHarnessTest.test_the_670_guards_survived_the_merge"
   ]
   , "test_open_quote_recovery": [
-    "tests.test_open_quote_recovery.OpenQuoteTests.test_bare_names_and_japanese_second_opener_keep_their_roles"
+    "tests.test_open_quote_recovery.OpenQuoteTests.test_adaptive_split_keeps_the_parent_and_cut_in_doubt"
+    , "tests.test_open_quote_recovery.OpenQuoteTests.test_bare_names_and_japanese_second_opener_keep_their_roles"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_closed_or_repaired_speech_clears_its_own_doubt"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_curly_term_in_straight_speech"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_damaged_open_quote_stays_unverified_across_chunks"
@@ -12211,6 +12212,7 @@
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_low_quotes_with_reporting_tags"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_narration_after_a_blank_line_needs_a_closer"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_numeric_term_cannot_certify_a_mismatched_close"
+    , "tests.test_open_quote_recovery.OpenQuoteTests.test_only_the_outer_mark_reopens_a_carried_speech"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_plain_space_french_opener_matches_nonbreaking_space"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_prose_is_not_a_printed_cue"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_reopened_unclosed_speech_cannot_be_narrated_by_paragraph"
@@ -12227,6 +12229,7 @@
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_tag_identity_stops_at_paragraphs_and_questions"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_unclosed_speech_starts_only_constrain_narrator_rows"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_unmarked_cut_cannot_vouch_for_the_next_paragraph"
+    , "tests.test_open_quote_recovery.OpenQuoteTests.test_worker_cannot_save_adaptive_halves_as_speech_after_failure"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_wraps_and_paragraph_breaks"
   ]
   , "test_optimizer_owned_reload": [

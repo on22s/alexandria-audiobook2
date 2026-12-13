@@ -1876,8 +1876,14 @@ def _get_same_mark_terms_end(text, index, end):
 _DEFER_UNMARKED_QUOTE_PARAGRAPHS = True
 
 
+def _is_quote_reopener(mark, outer_opener, openers):
+    if outer_opener is not None:
+        return mark == outer_opener
+    return mark in openers or mark in _SELF_PAIRED
+
+
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
-                                unverified_continuation=False,
+                                unverified_continuation=False, initial_outer_opener=None,
                                 auto_quote_roles=True, previous_tail="", next_head=""):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
@@ -2164,13 +2170,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             while following < len(text) and text[following].isspace():
                 following += 1
             if following < len(text):
-                # A carried quote has depth but no local opening mark.
-                if (text[following] == outer_opener or outer_opener is None
-                        and (text[following] in openers or text[following] in _SELF_PAIRED)):
+                # The carried mark identifies a continuation. Only local
+                # marks participate in the inch and nesting rules.
+                if _is_quote_reopener(text[following], outer_opener or initial_outer_opener, openers):
                     unverified_continuation |= is_unverified_boundary(following)
                     unverified_split |= unverified_continuation
                 else:
                     crossed_paragraph = _DEFER_UNMARKED_QUOTE_PARAGRAPHS
+                    # A different opener can bring its own closer. That
+                    # closer cannot settle the preceding speech.
+                    if crossed_paragraph and text[following] in QUOTE_MARKS:
+                        unverified_split = True
             skip_until = following
             continue
         if not depth and open_stack:
@@ -2573,6 +2583,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # not adopt can be the speech. The marks settle neither (#2902).
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
+    if initial_outer_opener:
+        result["initial_outer_opener"] = initial_outer_opener
+    if depth:
+        result["final_outer_opener"] = outer_opener or initial_outer_opener
     if depth and unverified_continuation:
         result["unverified_open_end"] = True
     if unverified_dash:
@@ -4784,15 +4798,19 @@ def _get_ordinary_checkpoint_end(rows, cursor, source):
     return None
 
 
-def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True):
-    """Carry outer depth and the adjacent reporting clause across an admitted cut."""
-    depth = 0
+def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True,
+                              initial_depth=0, initial_outer_opener=None, allow_open_end=False,
+                              unverified_parent=False):
+    """Carry quote evidence across admitted cuts and adaptive splits."""
+    depth = initial_depth
+    outer_opener = initial_outer_opener
     unverified = False
     for index, chunk in enumerate(chunks):
         next_head = chunks[index + 1] if index + 1 < len(chunks) else ""
         analysis = analyze_outer_quote_regions(
-            chunk, initial_depth=depth, allow_open_end=index + 1 < len(chunks),
-            unverified_continuation=unverified,
+            chunk, initial_depth=depth, initial_outer_opener=outer_opener,
+            allow_open_end=allow_open_end or index + 1 < len(chunks),
+            unverified_continuation=unverified_parent or unverified,
             mixed_siblings=mixed_siblings, auto_quote_roles=auto_quote_roles,
             previous_tail=chunks[index - 1] if index else "",
             next_head=next_head)
@@ -4801,7 +4819,9 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         # A cut can consume the whole paragraph break. Without a repeated
         # opener the next paragraph could be narration after a lost closer.
         unverified = analysis.get("unverified_open_end", False)
-        if depth and _DEFER_UNMARKED_QUOTE_PARAGRAPHS and not next_head.lstrip().startswith(QUOTE_MARKS):
+        outer_opener = analysis.get("final_outer_opener")
+        if (depth and _DEFER_UNMARKED_QUOTE_PARAGRAPHS
+                and not _is_quote_reopener(next_head.lstrip()[:1], outer_opener, QUOTE_MARKS)):
             unverified = True
 
 

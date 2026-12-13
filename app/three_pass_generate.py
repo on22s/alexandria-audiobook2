@@ -2235,15 +2235,15 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         return _resolved_near_miss(near_miss, resolution_sink)
     print(f"  Adaptive split (segment): -> {len(parts[0])} + {len(parts[1])} chars")
     combined, any_failed = [], False
-    depth = quote_analysis.get("initial_depth", 0)
-    for index, part in enumerate(parts):
-        part_analysis = analyze_outer_quote_regions(
-            part, initial_depth=depth,
-            allow_open_end=index < len(parts) - 1 or bool(quote_analysis.get("final_depth")),
-            auto_quote_roles=get_segment_auto_quote_policy(params),
-            previous_tail=parts[index - 1] if index else "",
-            next_head=parts[index + 1] if index + 1 < len(parts) else "")
-        depth = part_analysis["final_depth"]
+    # Splitting cannot prove a reading the whole chunk could not vouch
+    # for. Both halves still get their own model attempts.
+    analyses = iter_chunk_quote_analyses(
+        parts, auto_quote_roles=get_segment_auto_quote_policy(params),
+        initial_depth=quote_analysis.get("initial_depth", 0),
+        initial_outer_opener=quote_analysis.get("initial_outer_opener"),
+        allow_open_end=bool(quote_analysis.get("final_depth")),
+        unverified_parent=is_marks_split_unvouched(quote_analysis))
+    for part, part_analysis in zip(parts, analyses, strict=True):
         part_entries = segment_chunk_adaptively(
             client, model_name, part, params, attempt_sink=attempt_sink,
             quote_analysis=part_analysis, attempt_observer=attempt_observer)
