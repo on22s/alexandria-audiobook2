@@ -10,6 +10,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+from xml.etree.ElementTree import ParseError
 from pathlib import Path
 from unittest.mock import patch
 
@@ -516,6 +517,18 @@ class R4PublicationTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertFalse((Path(tmp) / "cloned_audiobook.mp3").exists())
             self.assertFalse((Path(tmp) / "readalong.sidecar.json").exists())
+
+    def test_epub_parse_failure_does_not_expose_parser_details_or_publish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _setup_epub_book(tmp, ["Chapter One", "Hello synthetic world.", "Second paragraph here.",
+                                   "Quoted line here.", "First list item."])
+            with patch("epub_readaloud.build_epub_readaloud", side_effect=ParseError("undefined entity")) as build:
+                ok, message = build_epub_export(ProjectManager(tmp), lambda: False)
+            build.assert_called_once()
+            self.assertFalse(ok)
+            self.assertIn("malformed", message)
+            self.assertNotIn("undefined entity", message)
+            self.assertFalse((Path(tmp) / "readaloud.epub").exists())
 
     def test_epub_receipt_failure_restores_all_prior_outputs(self):
         texts = ["Chapter One", "Hello synthetic world.", "Second paragraph here.",
