@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from epub_readaloud import get_spoken_text, get_xhtml_segments
+from epub_readaloud import get_spine_documents, get_spoken_text, get_xhtml_segments
 from routers.script import extract_epub_text
 from speech_policy import SCENE_BREAK_MARKER
 from tests.test_epub_navigation_document import navigation_epub
@@ -46,6 +46,25 @@ class XhtmlVisibilityTests(unittest.TestCase):
             expected = prefix + 'Story begins. Story ends.'
             self.assertEqual(expected, ' '.join(_load_bytes(raw).split()))
             self.assertEqual(expected, ' '.join(extract_epub_text('s.epub', archive_bytes=raw).split()))
+
+    def test_navigation_titles_skip_hidden_words_and_preserve_link_tails(self):
+        for attrs, label, spoken in (
+                ('', 'One <span aria-hidden="true">Secret</span> Two', 'One Two'),
+                ('', 'One <span aria-hidden="false">Visible</span> Two', 'One Visible Two'),
+                (' aria-hidden="true"', 'Secret', ''),
+                ('', '<span aria-hidden="true">Secret</span>', '')):
+            with self.subTest(attrs=attrs, label=label):
+                nav = (f'<html xmlns="{XHTML_NS}" xmlns:epub="http://www.idpf.org/2007/ops">'
+                       f'<body><nav epub:type="toc"><ol><li{attrs}><a href="ch1.xhtml">{label}</a>'
+                       '</li></ol></nav></body></html>')
+                raw = make_epub('<p>Story.</p>', nav_document=nav)
+                parts = [spoken, 'Story.'] if spoken else ['Story.']
+                self.assertEqual('\n\n'.join(parts), extract_epub_text('a.epub', archive_bytes=raw))
+                self.assertEqual(['Story.'], _load_bytes(raw).split())
+                self.assertEqual(parts[:-1], [t['label'] for t in get_spine_documents(raw)[5]['toc']])
+                for aligned in (False, True):
+                    rows, _ = _clips(_build(raw, parts, qwen=aligned)[0])
+                    self.assertEqual(['Story.'], [row[1] for row in rows])
 
     def test_foreign_body_text_and_ruby_in_spine_order(self):
         for ns in ('http://www.w3.org/2000/svg', 'http://www.w3.org/1998/Math/MathML', 'urn:other'):

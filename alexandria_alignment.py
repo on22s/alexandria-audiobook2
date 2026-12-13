@@ -170,6 +170,13 @@ def get_source_word_lists(text: str) -> tuple:
 _XHTML_NS = 'http://www.w3.org/1999/xhtml'
 
 
+def is_aria_hidden(attrs) -> bool:
+    """ARIA applies to spoken labels and prose in every vocabulary."""
+    items = attrs.items() if hasattr(attrs, 'items') else attrs or ()
+    return any(name == 'aria-hidden' and (value or '').strip().lower() == 'true'
+               for name, value in items)
+
+
 def is_html_hidden_attrs(attrs, *, element_namespace) -> bool:
     """Return whether narration skips this element and its descendants.
 
@@ -201,10 +208,12 @@ def is_html_hidden_attrs(attrs, *, element_namespace) -> bool:
     element's resolved namespace: Expat/ElementTree paths pass the URI or ``''``
     for the null namespace, never ``None``.
     """
-    items = attrs.items() if hasattr(attrs, 'items') else attrs or ()
-    return any((name == 'hidden' and element_namespace == _XHTML_NS)
-               or (name == 'aria-hidden' and (value or '').strip().lower() == 'true')
-               for name, value in items)
+    if is_aria_hidden(attrs):
+        return True
+    if not attrs or element_namespace != _XHTML_NS:
+        return False
+    names = attrs.keys() if hasattr(attrs, 'keys') else (name for name, _value in attrs)
+    return any(isinstance(name, str) and name == 'hidden' for name in names)
 
 
 def is_hidden_xml_element(name: str, attrs, ns_map: dict) -> bool:
@@ -1343,7 +1352,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             self._close_implied(*self._RULES[tag])
         elif tag in self._TABLE:
             self._close_implied(self._TABLE, {'table'})
-        hidden = is_html_hidden_attrs(attrs, element_namespace='')
+        hidden = is_aria_hidden(attrs)
         if tag not in HTML_VOID_TAGS:
             if hidden and self._aria_depth is None:
                 self._aria_depth = len(self._open)

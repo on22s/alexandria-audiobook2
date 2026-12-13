@@ -20,7 +20,7 @@ from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
                                   get_epub_declared_encoding,
                                   get_epub_markup_refusal, get_epub_navigation_import_bytes,
                                   get_epub_utf8_recovery, get_epub_xml_parser_encoding,
-                                  get_toc_navigation,
+                                  get_toc_navigation, is_aria_hidden,
                                   is_epub_declaration_usable, is_linear_spine_value,
                                   is_safe_epub_member_name, is_unusable_epub_codec,
                                   read_epub_member_chunk,
@@ -868,6 +868,36 @@ def _prepare_navigation_import(raw, member, report):
     return prepared
 
 
+def _get_aria_hidden_elements(root):
+    """Find inherited ARIA exclusions without changing the retained TOC."""
+    hidden = set()
+    for node in root.iter():
+        # Only aria-hidden applies here. A visually hidden TOC still
+        # supplies chapter names, even with the HTML hidden attribute.
+        if node in hidden or is_aria_hidden(node.attrib):
+            hidden.add(node)
+            hidden.update(node)
+    return hidden
+
+
+def _get_spoken_link_label(link, hidden):
+    """Preserve text after a hidden child, including inside a nested span."""
+    pieces = []
+    pending = [link]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, str):
+            pieces.append(node)
+        elif node not in hidden:
+            if node.text:
+                pieces.append(node.text)
+            for child in reversed(node):
+                if child.tail:
+                    pending.append(child.tail)
+                pending.append(child)
+    return ' '.join(''.join(pieces).split())
+
+
 def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                            spine_index_by_key=None, read_member=None, validate_link=None, on_toc=None, on_link=None):
     """Return None for no selected TOC, or its usable title locations (possibly empty)."""
@@ -924,18 +954,20 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                 on_toc(nav)
             entries = []
             selected = False
+            hidden = _get_aria_hidden_elements(root)
             for link in nav.iter():
                 if link.tag.rsplit('}', 1)[-1] != 'a':
                     continue
-                label = ' '.join(''.join(link.itertext()).split())
+                original = ' '.join(''.join(link.itertext()).split())
+                label = _get_spoken_link_label(link, hidden) if hidden else original
                 href = link.get('href')
                 if on_link and href:
                     on_link(nav_member, href)
-                if validate_link and label and href:
+                if validate_link and original and href:
                     validate_link(nav_member, href)
                 path, fragment = _resolve_epub_href(
                     nav_member, href or '', epub3_navigation=True)
-                if label and path:
+                if original and path:
                     # Select the same TOC as before even if every anchor is
                     # undecodable. Switching to NCX here would change the narration.
                     selected = True
@@ -957,7 +989,8 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                                 report.apply_row('navigation_link', resource=nav_member, href=href,
                                                  label=label, reason='unsupported_target')
                             continue
-                    entries.append((path, fragment, label))
+                    if label:
+                        entries.append((path, fragment, label))
                 elif report is not None:
                     report.apply_row('navigation_link', resource=nav_member, href=href, label=label,
                                      reason='missing_href' if not href else 'empty_label' if not label else 'unsupported_target')
