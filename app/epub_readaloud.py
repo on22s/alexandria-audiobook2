@@ -2650,7 +2650,10 @@ def get_readaloud_navigation_points(archive, manifest, opf_path, spine, *, toc_s
     """Return NCX points to convert and the path of any page they must replace."""
     replacement = None
     nav = next((item for item in manifest.values() if is_navigation_document(item['properties'])), None)
-    if nav and toc_status == 'missing_or_malformed_navigation':
+    # Import supplies a resolver. Even a readable TOC can contain prose
+    # that export refuses, or lose its internal DTD when we add the doctype.
+    malformed = toc_status == 'missing_or_malformed_navigation'
+    if nav and (malformed or resolver is not None):
         path = nav['path']
         if resolver is not None:
             path, _ = resolver.resolve(path, context='navigation document')
@@ -2663,16 +2666,25 @@ def get_readaloud_navigation_points(archive, manifest, opf_path, spine, *, toc_s
         try:
             raw = prepare_navigation(raw, path)
             page = _normalize_retained_xhtml(raw, path)
-            root = parse_epub_xml(_ensure_html5_doctype(page), path)
+            # Filling a readable page from the NCX serializes it before
+            # the doctype is added. Only a malformed page can be replaced.
+            if malformed:
+                root = parse_epub_xml(_ensure_html5_doctype(page), path)
+                toc = get_toc_navigation(root)
+                toc_status = get_readaloud_toc_status([toc], []) if toc is not None else 'no_usable_toc_entries'
+            elif not ncx_selected and toc_status == 'links':
+                # Link repairs can serialize away the DTD before validation.
+                if b'<!DOCTYPE' in page:
+                    page = _repair_recovered_nav_links(
+                        page, path, resolver, package_path=opf_path,
+                        retained_names=set(archive.namelist()) - omitted)
+                _parse_built_xhtml(_ensure_html5_doctype(page), path)
         except (ET.ParseError, EpubXmlEncodingError, EpubMarkupRefusal) as error:
-            if not ncx_selected:
+            if not malformed or not ncx_selected:
                 if isinstance(error, EpubMarkupRefusal):
                     raise
                 raise ValueError(f"Built EPUB XHTML is malformed: {path}") from error
             replacement = path
-        else:
-            toc = get_toc_navigation(root)
-            toc_status = get_readaloud_toc_status([toc], []) if toc is not None else 'no_usable_toc_entries'
     skipped = " Skipped navigation: " + ", ".join(sorted(omitted)) if omitted else ""
     if nav and not ncx_selected:
         if toc_status == 'empty':
@@ -2704,6 +2716,13 @@ def validate_readaloud_link(nav_path, href, names, *, resolver=None):
         target, _ = resolver.resolve(target, context='navigation target')
     if target not in names:
         raise ValueError(f"Built EPUB nav link is unresolved: {href}")
+
+
+def _parse_built_xhtml(raw, path):
+    try:
+        return parse_epub_xml(raw, path)
+    except (ET.ParseError, EpubXmlEncodingError) as error:
+        raise ValueError("Built EPUB XHTML is malformed.") from error
 
 
 def validate_epub_readaloud(archive_bytes):
@@ -2803,11 +2822,7 @@ def validate_epub_readaloud(archive_bytes):
             if media == XHTML_MEDIA_TYPE and path:
                 raw = _read_archive_member_bounded(
                     archive, path, _get_retained_xml_limit(), member_index=member_index)
-                try:
-                    # size-bounded archive member.
-                    root = parse_epub_xml(raw, path)
-                except (ET.ParseError, EpubXmlEncodingError) as error:
-                    raise ValueError("Built EPUB XHTML is malformed.") from error
+                root = _parse_built_xhtml(raw, path)
                 ids = set()
                 for el in root.iter():
                     if el.tag == f"{{{XHTML_NS}}}meta":

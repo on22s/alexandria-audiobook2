@@ -134,7 +134,9 @@ from alexandria_alignment import (
     get_xhtml_text_cut,
     EPUB_CORRUPT_ARCHIVE_ERRORS, EPUB_XML_DECL_MAX_BYTES,
     decode_epub_markup,
+    EpubMarkupRefusal,
     get_epub_mixed_encoding_count,
+    get_epub_navigation_export_bytes,
     get_epub_utf8_recovery,
     validate_epub_manifest_ids,
     html_hidden_handling_applies,
@@ -1484,10 +1486,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             skipped.append((member, reason))
         navigation = skipped + navigation
         navigation_head = None
-        if report is not None:
-            # The exported book also retains fallback NCX files that this
-            # import did not need. Report their damaged labels once.
-            checked = {resource for resource, _ in navigation}
+        if report is not None or (include_navigation_only and blocker is None):
+            # Export also keeps NCX files that supplied no titles. Check
+            # their retained bytes even when the upload omits the report.
+            reported = {resource for resource, _ in navigation}
+            checked = {resource for resource, reason in navigation if reason == 'selected_epub2_navigation'}
             for item in toc_manifest.values():
                 if not is_ncx_document(item['media_type']):
                     continue
@@ -1497,7 +1500,17 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     continue
                 if member and member not in checked and is_safe_epub_member_name(member):
                     checked.add(member)
-                    _prepare_navigation_import(zf.read(member), member, report)
+                    if blocker is not None and member in reported:
+                        continue
+                    raw = zf.read(member)
+                    if report is not None and member not in reported:
+                        _prepare_navigation_import(raw, member, report)
+                    if blocker is None:
+                        try:
+                            get_epub_navigation_export_bytes(raw, member, retained_only=True)
+                        except EpubMarkupRefusal as error:
+                            blocker = error
+        if report is not None:
             for resource, reason in navigation:
                 report.apply_row('navigation_source', resource=resource, reason=reason)
                 if reason in ('selected_epub2_navigation', 'selected_epub3_navigation'):

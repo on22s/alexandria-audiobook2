@@ -257,12 +257,18 @@ class EpubStructureTests(unittest.TestCase):
         multiple = _put_member(empty, 'book.opf', package.replace(b'<manifest>', b'<manifest>' + other))
         cases = {'empty': empty, 'missing': missing, 'malformed': _put_member(raw, 'toc.ncx', b'<ncx><navMap>'),
                  'selected empty': _put_member(multiple, 'other.ncx', ncx)}
+        # Omission records the declared name. A second scan could recover
+        # the actual spelling and report a label in a discarded NCX.
+        mixed = ncx.replace(b'NCX title', 'Café Noël'.encode() + b'\x92')
+        mixed = mixed.replace(b'?>', b' encoding="windows-1252"?>', 1)
+        cases['mixed'] = _put_member(_put_member(raw, 'toc.ncx', mixed), 'book.opf',
+                                     package.replace(b'toc.ncx', b'TOC.ncx'))
         for target in (b'aside.xhtml', b'gone.xhtml'):
             invalid = ncx.replace(b'one.xhtml', target).replace(b'two.xhtml', target)
             cases[target.decode()] = _put_member(off_spine, 'toc.ncx', invalid)
         for case, book in cases.items():
             with self.subTest(ncx=case):
-                member = 'missing.ncx' if case == 'missing' else 'toc.ncx'
+                member = {'missing': 'missing.ncx', 'mixed': 'TOC.ncx'}.get(case, 'toc.ncx')
                 imported, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
                 self.assertEqual('Story begins.\n\nStory ends.', imported)
                 self.assertEqual(imported, extract_epub_text('test.epub', archive_bytes=book))
@@ -270,6 +276,8 @@ class EpubStructureTests(unittest.TestCase):
                 rows = [(row['resource'], row['reason']) for row in report['rows']
                         if row['kind'] == 'navigation_source']
                 self.assertIn((odd, 'unsafe_navigation_skipped'), rows)
+                if case == 'mixed':
+                    self.assertFalse([r for r in report['rows'] if r['kind'] == 'encoding_warning'])
                 self.assertIn((member, 'unusable_ncx_skipped'), rows)
                 self.assertIn('Story begins.', _load_aligned_text(book))
                 self.assertFalse(alignment.read_epub_book(io.BytesIO(book)).toc)
@@ -543,6 +551,58 @@ class EpubStructureTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, reason):
                         _build(book, text.split('\n\n'), qwen=qwen)
 
+    def test_mixed_ncx_prose_warns_for_selected_and_retained_navigation(self):
+        legacy = 'Un été à la plage où l’on dîne '.encode('cp1252') * 3
+        extra = (b'<docTitle><text>' + legacy + b'</text></docTitle><navInfo><text>'
+                 + 'Café Noël'.encode() + b'\x92</text></navInfo>')
+        for nav in ('broken', 'absent', 'good'):
+            raw = navigation_epub(nav_in_spine=False, include_ncx=True,
+                                  nav_properties=None if nav == 'absent' else 'nav',
+                                  nav_body=b'%PDF' if nav == 'broken' else None,
+                                  ncx_declaration='<?xml version="1.0" encoding="windows-1252"?>')
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                ncx = archive.read('toc.ncx').replace(b'<navMap>', extra + b'<navMap>')
+            raw = _put_member(raw, 'toc.ncx', ncx)
+            text, report = extract_epub_text('test.epub', archive_bytes=raw, include_report=True)
+            self.assertEqual(text, extract_epub_text('test.epub', archive_bytes=raw))
+            self.assertTrue(text.startswith('A Cold Morning'))
+            _, warning, _ = extract_epub_text('test.epub', archive_bytes=raw, include_navigation_only=True)
+            source = 'selected_epub3_navigation' if nav == 'good' else 'selected_epub2_navigation'
+            self.assertIn(source, [r['reason'] for r in report['rows'] if r['kind'] == 'navigation_source'])
+            for qwen in (False, True):
+                with self.subTest(nav=nav, qwen=qwen):
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal, r'mixed encoding.*toc\.ncx') as caught:
+                        _build(raw, text.split('\n\n'), qwen=qwen)
+                    self.assertIn(str(caught.exception), report.get('readaloud_warning', ''))
+                    self.assertIn(str(caught.exception), (warning or {}).get('readaloud_warning', ''))
+
+    def test_readable_nav_warns_when_export_replaces_its_internal_doctype(self):
+        raw = navigation_epub(nav_in_spine=False, include_ncx=True)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            nav = archive.read('nav.xhtml').replace(b'A Cold Morning', b'A&nb;Cold Morning')
+        nav = b'<?xml version="1.0"?><!DOCTYPE html [<!ENTITY nb "&#160;">]>' + nav
+        raw = _put_member(raw, 'nav.xhtml', nav)
+        text, report = extract_epub_text('test.epub', archive_bytes=raw, include_report=True)
+        self.assertTrue(text.startswith('A Cold Morning'))
+        self.assertIn('selected_epub3_navigation', [r['reason'] for r in report['rows']
+                                                    if r['kind'] == 'navigation_source'])
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen):
+                with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed') as caught:
+                    _build(raw, text.split('\n\n'), qwen=qwen)
+                self.assertIn(str(caught.exception), report.get('readaloud_warning', ''))
+
+        # Removing a broken landmark serializes the page without its DTD.
+        landmark = b'<nav epub:type="landmarks"><ol><li><a href="gone.xhtml">Gone</a></li></ol></nav>'
+        repaired = _put_member(raw, 'nav.xhtml', nav.replace(b'</body>', landmark + b'</body>'))
+        imported, report = extract_epub_text('test.epub', archive_bytes=repaired, include_report=True)
+        self.assertEqual(text, imported)
+        self.assertNotIn('readaloud_warning', report)
+        for qwen in (False, True):
+            built, _ = _build(repaired, imported.split('\n\n'), qwen=qwen)
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                self.assertNotIn(b'gone.xhtml', archive.read('nav.xhtml'))
+
     def test_missing_or_empty_navigation_warns_before_export(self):
         empty = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops">'
                  '<body><nav epub:type="toc"><ol/></nav></body></html>')
@@ -614,10 +674,11 @@ class EpubStructureTests(unittest.TestCase):
                 ('all', gone, []), ('nested', group.format(gone) + keep, ['two.xhtml']),
                 ('partial', group.format(gone + keep), ['two.xhtml']),
                 ('parent', '<li><a href="gone.xhtml">Group</a><ol>' + keep + '</ol></li>', ['two.xhtml']),
-                ('links', gone + '<li><a href="#here">Chapters</a></li><li><a href="toc.ncx">NCX</a></li>',
-                 ['#here', 'toc.ncx']),
+                ('links', gone + '<li><a href="#here">Chapters</a></li><li><a href="toc.ncx">NCX</a></li>'
+                 '<li><a href="cover.png">Cover</a></li>', ['#here', 'toc.ncx', 'cover.png']),
                 ('case', '<li><a href="ONE.xhtml#start">Start</a></li>' + keep, ['one.xhtml#start', 'two.xhtml'])):
-            book = navigation_epub(nav_in_spine=False, nav_body=page.format(items), include_ncx=True)
+            book = navigation_epub(nav_in_spine=False, nav_body=page.format(items), include_ncx=True,
+                                   cover=case == 'links')
             text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
             self.assertNotIn('readaloud_warning', report)
             for qwen in (False, True):

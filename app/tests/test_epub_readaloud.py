@@ -1228,14 +1228,20 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
 
     def test_mixed_navigation_prose_alone_does_not_drop_spoken_titles(self):
         from routers.script import extract_epub_text
-        raw = self._nav_with_legacy_majority(b'<p>' + 'Café Noël'.encode() + b'\x92</p>', title=b'Prologue')
-        text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
-        self.assertIn('Prologue', text)
-        self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=raw))
-        self.assertEqual(['selected_epub3_navigation'], [
-            row['reason'] for row in report['rows'] if row['kind'] == 'navigation_source'])
-        self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
-        self.assertNotIn('readaloud_warning', report)
+        from tests.test_epub_readaloud_title_prefix import _build
+        for tail in (b'\x92', b' <em>x\x92</em>'):
+            raw = self._nav_with_legacy_majority(b'<p>' + 'Café Noël'.encode() + tail + b'</p>', title=b'Prologue')
+            text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+            self.assertIn('Prologue', text)
+            self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=raw))
+            self.assertEqual(['selected_epub3_navigation'], [
+                row['reason'] for row in report['rows'] if row['kind'] == 'navigation_source'])
+            self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
+            for qwen in (False, True):
+                with self.subTest(tail=tail, qwen=qwen):
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'mixed encoding.*OEBPS/nav.xhtml') as caught:
+                        _build(raw, text.split('\n\n'), qwen=qwen)
+                    self.assertIn(str(caught.exception), report.get('readaloud_warning', ''))
 
     def test_ambiguous_navigation_headings_keep_declared_text_without_a_label_warning(self):
         from routers.script import extract_epub_text
