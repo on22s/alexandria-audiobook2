@@ -1542,6 +1542,8 @@ class ModelSystemTests(unittest.TestCase):
                 # Both stray marks after a spaced pair: the pair keeps its marks.
                 ("Quest „ Find the key “ « now ”", "Quest „ Find the key “   now  ", ("llm", "lexical", "auto")),
                 ("Quest 「Find the “key”»", "Quest  Find the “key” ", ("llm", "lexical", "auto")),
+                # Stray marks that pair with each other cross the found pair: keep the pair.
+                ('Quest " “Find the key” » ” now', "Quest   “Find the key”     now", ("llm", "lexical", "auto")),
                 ("Skill ‘Dash ‘Hero’ acquired.", "Skill  Dash ‘Hero’ acquired.", ("auto",)),
                 # A stray mark inside the pair: only the stray mark is literal.
                 ("Skill ‘Hero 'Dash acquired.’", "Skill ‘Hero  Dash acquired.’", ("auto",)),
