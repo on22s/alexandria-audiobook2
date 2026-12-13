@@ -2322,14 +2322,13 @@ class SvgFirstTests(unittest.TestCase):
                         er._svg_has_text(io.BytesIO(payload))
                     built, _report = self._build(self._source_with_svg(payload))
                     er.validate_epub_readaloud(built)
-        # The BOM skip is the same decision on the probe's first chunk.
+        # The UTF-8 BOM wins. Export must not skip readable SVG text.
         payload = (b'\xef\xbb\xbf<?xml version="1.0"' + b' ' * 10000
                    + b' encoding="idna"?><svg xmlns="http://www.w3.org/2000/svg">'
                    b'<text>spoken</text></svg>')
-        with self.assertRaises(er.EpubXmlEncodingError):
-            er._svg_has_text(io.BytesIO(payload))
-        built, _report = self._build(self._source_with_svg(payload))
-        er.validate_epub_readaloud(built)
+        self.assertTrue(er._svg_has_text(io.BytesIO(payload)))
+        with self.assertRaisesRegex(ValueError, "SVG spine documents with text"):
+            self._build(self._source_with_svg(payload))
 
     def test_svg_probe_reads_the_tree_parsers_declaration_extent(self):
         # Review 3 N4: the probe's first chunk was exactly 64 KiB while the
