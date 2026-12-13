@@ -15,7 +15,8 @@ from experiments.provenance import file_sha256
 from three_pass_generate import build_window_surround
 
 # Keep the 2026-09-24 builder's segmentation and split. The archived script
-# reverses the characters in the evidence before each passage.
+# reverses the characters in the evidence before each passage. Here both
+# sides read forward and wrap speech in restored quotes, as the servers do.
 WINDOW = 25
 SURROUND = 2000
 MAX_NARRATION = 1200
@@ -162,7 +163,7 @@ def main():
                 'coverage': coverage, 'examples': len(rows), 'data_sha256': file_sha256(data),
                 'builder_sha256': file_sha256(__file__), 'seed': 20260924,
                 'source_sha256': hashes, 'quote_samples_per_book': 200,
-                'prompt_contract': 'michel2_full window25 surround2000 forward',
+                'prompt_contract': 'michel2_full window25 surround2000 forward quoted',
                 'limitation': 'Books are held out; authors are not guaranteed disjoint.'}
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print(json.dumps(manifest, indent=2))

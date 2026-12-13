@@ -20876,7 +20876,8 @@
     , "tests.test_thunder_benchmark_documentation.ThunderBenchmarkDocumentationTests.test_summary_covers_every_registered_stage"
   ]
   , "test_thunder_fold_swap": [
-    "tests.test_thunder_fold_swap.FoldSwapTests.test_issue_example_precedes_the_question_in_reading_order"
+    "tests.test_thunder_fold_swap.FoldSwapArchiveParityTests.test_rows_match_the_archived_builder_apart_from_context_order"
+    , "tests.test_thunder_fold_swap.FoldSwapTests.test_issue_example_precedes_the_question_in_reading_order"
     , "tests.test_thunder_fold_swap.FoldSwapTests.test_keep_last_2000_characters_even_when_boundary_splits_an_entry"
     , "tests.test_thunder_fold_swap.FoldSwapTests.test_mixed_context_matches_app_on_both_sides"
   ]

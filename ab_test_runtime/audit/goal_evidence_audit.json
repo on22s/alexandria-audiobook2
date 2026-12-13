@@ -1050,21 +1050,20 @@
  ],
  "provenance": {
   "script": "goal_evidence_audit.py",
-  "written": "2026-12-12T19:02:02",
+  "written": "2026-12-12T20:40:36",
   "host": "mitch-linux",
   "git": {
-   "commit": "0cb9b1bc1948d2c2864d8271c0aa5c33c97af960",
+   "commit": "24ea6fc59e581a39ee35af6193d2a09e7dd140b4",
    "branch": "fix/window25-before-context",
    "dirty": true,
-   "source_state": "dirty:a62a5b1f1199",
+   "source_state": "dirty:f4847e4bc0c3",
    "source_state_detail": null,
    "modified_tracked_files": [
     "M  app/experiments/build_thunder_fold_swap.py",
-    "A  app/tests/test_thunder_fold_swap.py",
-    "M  app/tests/unit_test_inventory.json"
+    "M  app/tests/test_thunder_fold_swap.py"
    ],
    "untracked_harness_files": null,
-   "harness_sha256": "c8a2ab763dbd8ea3fb06675ec8f4a2f0fa253e4f92482648815fadded7efe284",
+   "harness_sha256": "82945eb2132f15677462fb4e546951256109412f697529a4b48ac55886763493",
    "harness_sha256_scheme": "sha256-lf-v1"
   },
   "args": {

@@ -1,8 +1,11 @@
 """Inspect the training rows written by the fold-swap CLI on synthetic PDNC data."""
 import csv
+import gzip
 import hashlib
 import io
 import json
+import random
+import types
 from pathlib import Path
 import sys
 import tempfile
@@ -96,3 +99,94 @@ class FoldSwapTests(unittest.TestCase):
             self.assertEqual(json.loads(last["completion"]),
                              [{"n": 0, "speaker": "CLARA"}, {"n": 1, "speaker": "NARRATOR"}])
             self.assertEqual(self.get_before(last), build_window_surround(entries, [50, 51], 2000)['before'])
+
+
+ARCHIVE = 'ab_test_runtime/evidence/thunder_campaign_20260929/build_window25_michel2_full_20260924.py.gz'
+WORDS = ['lamp', 'river', 'été', '春', 'naïve', '|3|', '[4]', '"', '\\', 'x', '“q”', 'tab\tbed']
+
+
+def write_stress_book(folder, rng, count):
+    """Overlaps, special speakers, bad spans and long narration, all synthetic."""
+    folder.mkdir(parents=True)
+    with (folder / 'character_info.csv').open('w', encoding='utf-8-sig', newline='') as handle:
+        writer = csv.writer(handle)
+        writer.writerow(['Main Name', 'Aliases'])
+        for name, aliases in (('Clara', "['C', 'Miss Clara']"), ('Bram', "['B']"), ('Dov', 'not-a-list ['),
+                              ('', "['ghost']"), ('UNKNOWN', '[]')):
+            writer.writerow([name, aliases])
+    words = lambda n: ' '.join(rng.choice(WORDS) for _ in range(n))
+    source, rows = '', []
+    for _ in range(count):
+        kind = rng.random()
+        if kind < 0.6:
+            source += words(rng.randint(1, 30)) + '\n\n'
+        elif kind < 0.85:
+            source += '\n\n'.join(words(rng.randint(1, 40)) for _ in range(3)) + '\n\n'
+        elif kind < 0.95:
+            source += 'z' * rng.randint(1300, 2600) + '\n\n'
+        text = words(rng.randint(1, 12))
+        start, source = len(source), source + text
+        end = len(source)
+        shape = rng.random()
+        spans = ('garbage(' if shape < 0.05 else json.dumps([[start, end + 10 ** 7]]) if shape < 0.08
+                 else json.dumps([[start + (end - start) // 2, end], [start, start + (end - start) // 2]])
+                 if shape < 0.14 and end - start > 4 else json.dumps([[start, end]]))
+        speaker = rng.choice(['clara', 'c', 'MISS CLARA', 'Bram', 'b', 'Dov', 'UNKNOWN', 'nobody', ''])
+        rows.append([speaker, spans, text if rng.random() > 0.03 else '   '])
+        if rng.random() < 0.06 and end - start > 3:
+            rows.append(['Bram', json.dumps([[start + 1, end - 1]]), text[1:-1] or 'x'])
+        source += rng.choice(['\n\n', ' ', ' said she. ', ''])
+    source += words(50) + '\n\n' + 'tail ' * rng.randint(0, 900)
+    rng.shuffle(rows)
+    with (folder / 'quotation_info.csv').open('w', encoding='utf-8-sig', newline='') as handle:
+        writer = csv.writer(handle)
+        writer.writerow(['speaker', 'quoteByteSpans', 'quoteText'])
+        writer.writerows(rows)
+    (folder / 'novel_text.txt').write_text(source, encoding='utf-8')
+
+
+def load_archived_builder_with_forward_context(root):
+    """The archived builder with only its two context lines corrected."""
+    raw = gzip.decompress((root / ARCHIVE).read_bytes()).decode()
+    old_before = 'before = " ".join(e["text"] for e in entries[:start][::-1])[:SURROUND][::-1]'
+    old_after = 'after = " ".join(e["text"] for e in entries[start + len(window):])[:SURROUND]'
+    quoted = '(("\\u201c" + e["text"] + "\\u201d") if e["type"] == "SPOKEN" else e["text"])'
+    assert raw.count(old_before) == 1 and raw.count(old_after) == 1
+    raw = raw.replace(old_before, f'before = " ".join({quoted} for e in entries[:start])[-SURROUND:]')
+    raw = raw.replace(old_after, f'after = " ".join({quoted} for e in entries[start + len(window):])[:SURROUND]')
+    module = types.ModuleType('archived_window25_builder')
+    exec(compile(raw, ARCHIVE, 'exec'), module.__dict__)
+    return module
+
+
+class FoldSwapArchiveParityTests(unittest.TestCase):
+    def test_rows_match_the_archived_builder_apart_from_context_order(self):
+        root = Path(__file__).resolve().parents[2]
+        split = json.loads((root / 'ab_test_runtime/evidence/thunder_campaign_20260929/'
+                                    'fold_training_manifest.json').read_text(encoding='utf-8'))
+        archived = load_archived_builder_with_forward_context(root)
+        self.assertEqual(set(split['train_books']), archived.EVAL_BOOKS)
+        # One book passes the 200-quote sample cap; the rest stay small.
+        sizes = dict(zip(sorted(split['train_books']), [5, 30, 201, 40, 12, 60, 25, 8, 3]))
+        with tempfile.TemporaryDirectory() as tmp:
+            pdnc = Path(tmp)
+            for name in split['train_books'] + split['evaluation_books']:
+                write_stress_book(pdnc / 'data' / name, random.Random(name), sizes.get(name, 3))
+            out = pdnc / 'out'
+            with patch.object(sys, 'argv', ['build', '--pdnc', str(pdnc), '--out', str(out)]), \
+                    patch('sys.stdout', new_callable=io.StringIO):
+                fold.main()
+            built = [json.loads(line) for line in (out / 'train_windows.jsonl').read_text(encoding='utf-8').splitlines()]
+            archived.PDNC = pdnc
+            expected, rng = [], random.Random(20260924)
+            for book in sorted(archived.EVAL_BOOKS):
+                with (pdnc / 'data' / book / 'quotation_info.csv').open(encoding='utf-8-sig') as handle:
+                    count = sum(1 for _ in csv.DictReader(handle))
+                indexes = set(rng.sample(range(count), min(200, count)))
+                entries, positions, roster, _ = archived.source_entries(book, indexes)
+                starts = sorted({positions[i] // 25 * 25 for i in indexes if i in positions})
+                expected.extend(row for start in starts if (row := archived.make_example(book, entries, start, roster)))
+        self.assertGreater(len(expected), 20)
+        self.assertEqual(len(expected), len(built))
+        for index, (want, got) in enumerate(zip(expected, built)):
+            self.assertEqual(want, got, index)
