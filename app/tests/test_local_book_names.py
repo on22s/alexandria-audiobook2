@@ -254,6 +254,29 @@ class LocalBookNameTests(unittest.TestCase):
                     (root / "record").write_text(value, encoding="utf-8")
                     self.assertEqual(expected, count_tracked_matches(root))
 
+    def test_short_title_rule_edges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = get_isolated_git_environment()
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / MAPPING).write_text(
+                "local_source_001\tAbc:Zeta Moonfall Story Vol 3.epub\n"
+                "local_dataset_001\t147 Fortyseven Vol 2.zip\n"
+                "local_title_001\t53\n"
+                "local_book_a\t12 34\n", encoding="utf-8")
+            (root / "record").touch()
+            subprocess.run(["git", "add", "record"], cwd=root, env=env, check=True)
+            for value, expected in (
+                ("Abc:Zeta judges", 1), ("147--", 1), ("12 34", 1),
+                ("53-", 0), ("147-", 0),
+            ):
+                with self.subTest(value=value):
+                    (root / "record").write_text(value, encoding="utf-8")
+                    self.assertEqual(expected, count_tracked_matches(root))
+            (root / MAPPING).write_text("local_title_001\t--\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                count_tracked_matches(root)
+
     def test_number_pairs_are_not_partial_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

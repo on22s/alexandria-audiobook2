@@ -1,6 +1,6 @@
 {
   "selection_locked_at": "2026-08-05T00:35:00Z",
-  "library_scope": "Saved Re:Zero scripts present in scripts/; selected by category and form before category-expansion rendering",
+  "library_scope": "Saved local_title_001 scripts present in scripts/; selected by category and form before category-expansion rendering",
   "probes": [
     {"category":"identifiers","source_path":"scripts/local_volume002.json","source_index":38,"source_sha256":"3af8b30f6a7ce92e99677a492bbd4653b729571d0485a3c81dd19cb751041d0b","text":"Identifiers LCCN 2016031562 ISBN 9780316315302 (v. 1 pbk.) ISBN 9780316398374 (v. 2 pbk.)."},
     {"category":"identifiers","source_path":"scripts/local_volume001_2.json","source_index":25,"source_sha256":"3d96f24ff64185b47a6af29e418d236d7a5f8e40deab1df21a6493378025d287","text":"978-0-316-39839-8 (ebook)."},

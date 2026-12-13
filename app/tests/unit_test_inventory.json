@@ -11065,6 +11065,7 @@
     , "tests.test_local_book_names.LocalBookNameTests.test_private_parts_match_in_filenames_and_prose"
     , "tests.test_local_book_names.LocalBookNameTests.test_short_id_needs_attached_digits_or_a_slug_separator"
     , "tests.test_local_book_names.LocalBookNameTests.test_short_title_boundaries_in_prose_and_slugs"
+    , "tests.test_local_book_names.LocalBookNameTests.test_short_title_rule_edges"
     , "tests.test_local_book_names.LocalBookNameTests.test_tracked_names_include_paths_and_json_but_exclude_local_data"
     , "tests.test_local_book_names.LocalBookNameTests.test_tracked_symlink_target_and_new_mapping_keys"
   ]
