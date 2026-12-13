@@ -348,6 +348,7 @@ def export_audio_segment(segment, path, format_name, cancel_check, mastering=Non
             ensure_audio_export_active(cancel_check)
             os.replace(output, destination)
             return report
+        primary_error = None
         process = None
         with tempfile.TemporaryFile() as errors:
             try:
@@ -389,11 +390,14 @@ def export_audio_segment(segment, path, format_name, cancel_check, mastering=Non
                         _get_encoder_output_version(settings, output.name), destination_identity)
                 else:
                     os.replace(output, destination)
+            except BaseException as exc:
+                primary_error = exc
+                raise
             finally:
                 if process is not None:
                     try:
                         if process.poll() is None:
-                            with keep_export_cancellation_primary():
+                            with keep_export_cancellation_primary(primary_error):
                                 ensure_failed_subprocess_stopped(process, {})
                     finally:
                         control = getattr(process, '_alexandria_control', None)

@@ -97,7 +97,8 @@ class SoundDesignAssetStoreTests(unittest.TestCase):
         # (recorded identity, reused). The 'swr' filter folded 12 to 13 kHz
         # back at -12 to -34 dBc, so its assets are rebuilt like v1 assets.
         cases = [(CONVERSION + ':none', True), (CONVERSION + ':soxr', True),
-                 (CONVERSION + ':swr2', True), (CONVERSION + ':swr2:clipped=7', True),
+                 (CONVERSION + ':swr3', True), (CONVERSION + ':swr3:clipped=7', True),
+                 (CONVERSION + ':swr2', False), (CONVERSION + ':swr2:clipped=7', False),
                  (CONVERSION + ':swr', False), (CONVERSION + ':swr:clipped=7', False),
                  ('ffmpeg-f64le-normalized-s32le-v1', False)]
         for conversion, reused in cases:
