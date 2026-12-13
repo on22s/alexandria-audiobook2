@@ -4559,6 +4559,7 @@
   "single_voice.source.unconfirmed": "読み込んだ抜粋のスナップショットは、現在の本／ソースに対して確認されていません。",
   "single_voice.source.voices-loading": "この本の声はまだ読み込み中です。声の読み込みが完了してから、ソースのプレビューを再読み込みしてください。",
   "single_voice.speaker-gone": "話者「{name}」はこの本の一覧にありません。話者を選び直してください。",
+  "sound.assets.aliasing": "以前に取り込んだこの音源は、ミックス時に折り返しノイズが発生することがあります。元のファイルを再度取り込み、この音源を使う各キューで新しい音源を選択してください。",
   "sound.assets.audition-aria": "{name} を試聴",
   "sound.assets.cleaned": "未完了のインポートをクリーンアップしました。",
   "sound.assets.cleanup": "未完了のインポートをクリーンアップ",

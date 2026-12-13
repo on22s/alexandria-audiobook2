@@ -4559,6 +4559,7 @@
   "single_voice.source.unconfirmed": "El extracto cargado no está confirmado para el libro y el texto fuente actuales.",
   "single_voice.source.voices-loading": "Las voces de este libro todavía se están cargando. Espera a que terminen y vuelve a cargar la vista previa del texto fuente.",
   "single_voice.speaker-gone": "El hablante «{name}» ya no está en la lista de este libro; elige un hablante de nuevo.",
+  "sound.assets.aliasing": "Esta importación anterior puede causar aliasing en la mezcla. Vuelve a importar el archivo original y selecciona el nuevo recurso para cada señal que lo use.",
   "sound.assets.audition-aria": "Escuchar {name}",
   "sound.assets.cleaned": "Importación incompleta limpiada.",
   "sound.assets.cleanup": "Limpiar la importación incompleta",
