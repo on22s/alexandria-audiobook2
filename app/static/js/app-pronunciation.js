@@ -498,7 +498,7 @@ async function loadDateOrder() {
         dateOrderBook = null;
         document.getElementById('date-order-choice').disabled = true;
         document.getElementById('date-order-row').hidden = false;
-        const detail = error && error.message ? ' ' + error.message : '';
+        const detail = error ? ' ' + describeApiError(error) : '';
         document.getElementById('date-order-status').textContent = t('pron.date.read-failed', 'Could not read the date order for this book.{detail}', {detail});
     }
     finally { if (epoch === dateOrderEpoch) { dateOrderBusy = false; } }
