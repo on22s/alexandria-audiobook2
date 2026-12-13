@@ -437,6 +437,33 @@ class InflectedNameTests(unittest.TestCase):
             with self.subTest(word=word):
                 self.check_name(name, (word + " ") * 3, False)
 
+    def test_korean_single_syllable_does_not_match_length(self):
+        self.check_name("길", "길이가 길이를 길이에", False)
+        self.assertEqual(NAME_ATTESTATION_UNVERIFIABLE,
+                         get_name_attestation_verdict("길", "길이 왔다."))
+
+    def test_lowercase_inflected_nouns_do_not_displace_russian_names(self):
+        for name, source in (("ВЕРА", "Вера. Вера. веры, вере, верой. Веру."),
+                             ("НАДЕЖДА", "Надежда. Надежда. надежды, надеждой, надежде."),
+                             ("ЛЮБОВЬ", "Любовь. Любовь. любви, любви, любовью."),
+                             ("РОЗА", "Роза. Роза. розу, розы, розой.")):
+            with self.subTest(name=name):
+                self.check_name(name, source, True)
+        self.check_name("ВЕРА", "Вера. Вера. вера.", False)
+
+    def test_russian_shared_forms_need_independent_evidence(self):
+        for name, shared in (("АЛЕКСАНДР", "Александра"), ("ВАЛЕНТИН", "Валентина"),
+                             ("ЕВГЕНИЙ", "Евгения"), ("СВЕТ", "Света"), ("МАРТ", "Марта"),
+                             ("ИВАНА", "Ивану"), ("ЯН", "Яном")):
+            with self.subTest(name=name):
+                self.check_name(name, f"{shared}. {shared}.", False)
+        long_text = "Тихо. " * 1200
+        for form in ("Александр", "Александру", "Александром", "Александре"):
+            with self.subTest(form=form):
+                self.check_name("АЛЕКСАНДР", f"Александра. Александра. {form}. " + long_text, True)
+        self.check_name("ЕВГЕНИЙ", "Евгения. Евгения. Евгению. " + long_text, True)
+        self.check_name("АЛЕКСАНДР", "Александра. Александра. александру.", False)
+
     def test_sharp_s_preserves_capitalization_word_boundaries_and_counts(self):
         for name, word in (("WEISS", "Weiß"), ("WEIß", "Weiss"), ("WEISS", "WEIẞ")):
             with self.subTest(name=name, word=word):
