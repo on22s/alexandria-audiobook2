@@ -30,7 +30,7 @@ class BookArgumentTests(unittest.TestCase):
         from experiments.distill_eval import BOOKS
         self.assertEqual(
             sorted(BOOKS),
-            ["seriesb03", "setcx18", "seriesa16", "seriesd3"],
+            ["seriesa16", "seriesb03", "seriesd3", "setcx18"],
             "the largest gold book must not fall out of the default set")
 
     def test_every_default_book_has_a_gold_fixture(self):
