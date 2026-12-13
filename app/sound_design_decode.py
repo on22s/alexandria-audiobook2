@@ -29,15 +29,19 @@ TARGET_RATE = 24000
 # is rebuilt on re-import instead of reused. 'swr' was ffmpeg's default swr
 # filter, which folded 12 to 13 kHz back at -12 to -34 dBc; it is never reused.
 RESAMPLE_FILTERS = {
-    'soxr': f'aresample={TARGET_RATE}:resampler=soxr:precision=28',
+    'soxr': 'resampler=soxr:precision=28',
     # ffmpeg builds without libsoxr, Pinokio's conda-forge build among them,
     # take this path. These options keep aliases below -100 dBc from 12 kHz up.
-    'swr2': f'aresample={TARGET_RATE}:resampler=swr:filter_size=256:cutoff=0.94:kaiser_beta=14',
+    'swr3': 'resampler=swr:filter_size=256:cutoff=0.96:kaiser_beta=14',
 }
 RESAMPLERS = (*RESAMPLE_FILTERS, 'none')
 # Appended to an identity when the resampled output overshot full scale and
 # was clipped. It describes one output, not how outputs are made.
 CLIPPED_MARK = ':clipped='
+
+
+def get_sound_design_filter(resampler, rate):
+    return f'aresample={rate}:{RESAMPLE_FILTERS[resampler]}'
 
 
 def get_sound_design_conversions():
@@ -53,7 +57,15 @@ def get_sound_design_resampler(cancel_check=None, timeout=60):
     """Name the best resampler this ffmpeg build provides."""
     raw = _run_owned_check(['ffmpeg', '-hide_banner', '-buildconf'],
                            cancel_check, timeout, output_limit=65536)
-    return 'soxr' if b'--enable-libsoxr' in raw.split() else 'swr2'
+    return 'soxr' if b'--enable-libsoxr' in raw.split() else 'swr3'
+
+
+def get_sound_design_pcm(values):
+    """Quantize finite samples and count overshoot per channel."""
+    import numpy as np
+    clipped = int(np.count_nonzero((values < -1) | (values > 1)))
+    pcm = np.clip(np.rint(values * 2147483648), -2147483648, 2147483647).astype('<i4')
+    return pcm.tobytes(), clipped
 
 
 def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
@@ -151,9 +163,8 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
                 raise ValueError('Sound asset exceeds its decoded allowance')
             if destination is None:
                 return
-            clipped += int(np.count_nonzero((values < -1) | (values > 1)))
-            canonical = np.clip(np.rint(values * 2147483648),
-                                -2147483648, 2147483647).astype('<i4').tobytes()
+            canonical, overshoot = get_sound_design_pcm(values)
+            clipped += overshoot
             if destination.write(canonical) != len(canonical):
                 raise OSError('Incomplete sound asset PCM write')
             digest.update(canonical)
@@ -171,11 +182,11 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
         # Validate the source at its own rate first, with the same range check
         # an unresampled source gets. ffmpeg returns at least
         # frames * TARGET_RATE / rate - 1 frames (measured: within -0.5 for
-        # soxr and swr2 once past the filter delay), so a source that fits
+        # soxr and swr3 once past the filter delay), so a source that fits
         # after resampling has at most this many frames. The resampling pass
         # below enforces the exact allowance on the stored frames.
         run_decoder([], min(rate * MAX_SECONDS, (maximum_frames + 1) * rate // TARGET_RATE), None)
-    filters = [] if resampler == 'none' else ['-af', RESAMPLE_FILTERS[resampler]]
+    filters = [] if resampler == 'none' else ['-af', get_sound_design_filter(resampler, TARGET_RATE)]
     with output.open('xb') as destination:
         frames = run_decoder(filters, maximum_frames, destination)
         check()

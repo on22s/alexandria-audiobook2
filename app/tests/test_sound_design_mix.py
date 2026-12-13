@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import copy
 import hashlib
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -96,16 +97,31 @@ class SoundDesignMixTests(unittest.TestCase):
         actual = np.frombuffer(data, dtype='<i4'); expected = dry.copy(); expected[23998] += 2**28
         np.testing.assert_array_equal(actual, expected)
 
+    def convert_whole(self, values, rate):
+        """Independent, single-read FFmpeg reference for 24 kHz integer cues."""
+        from sound_design_decode import get_sound_design_resampler
+        resampler = get_sound_design_resampler()
+        options = ('resampler=soxr:precision=28' if resampler == 'soxr' else
+                   'resampler=swr:filter_size=256:cutoff=0.96:kaiser_beta=14')
+        values = np.asarray(values).reshape(len(values), -1)
+        samples = np.pad(values / 2**31, ((0, 4096), (0, 0))).astype('<f8')
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'f64le', '-ar', '24000',
+            '-ac', str(values.shape[1]), '-i', 'pipe:0', '-af', f'aresample={rate}:{options}',
+            '-f', 'f64le', 'pipe:1'], input=samples.tobytes(), capture_output=True,
+            check=True, timeout=10).stdout
+        return np.rint(np.frombuffer(raw, dtype='<f8') * 2**31).astype('<i4')
+
     def test_mono_asset_promotes_to_reviewed_stereo_clock_with_exact_frames(self):
         # Import stores cues at 24 kHz, so a 36 kHz book exercises the mixer's
         # own conversion with the same 2:3 ratio.
-        facts = self.asset([2**28, 2**27, 0])
+        values = [2**28, 2**27, 0]
+        facts = self.asset(values)
         data, report = self.render(np.zeros((12, 2), dtype=np.int32),
                                    [self.cue(facts, start=3, rate=36000)], block_frames=2, rate=36000)
         actual = np.frombuffer(data, dtype='<i4').reshape(-1, 2)
-        # Fresh audioop interpolation: N=3 at 24k -> 4 frames at 36k.
+        # Reviewed projection: N=3 at 24k -> 4 frames at 36k.
         expected = np.zeros((12, 2), dtype=np.int32)
-        expected[3:7] = np.array([2**28, 178956970, 89478485, 0])[:, None]
+        expected[3:7] = self.convert_whole(values, 36000)[:4, None]
         np.testing.assert_array_equal(actual, expected)
         self.assertEqual((12, 2, 36000), (report['frames'], report['channels'], report['frame_rate']))
 
@@ -282,11 +298,10 @@ class SoundDesignMixTests(unittest.TestCase):
                 self.assertEqual(expected,data)
 
     def test_multichunk_resampled_stereo_loop_matches_whole_conversion(self):
-        import audioop
         values = np.column_stack((np.arange(50001), -np.arange(50001))).astype('<i4')
         facts = self.asset(values)
-        whole = audioop.ratecv(values.tobytes(), 4, 2, 24000, 44100, None)[0]
-        native = len(whole)//8
+        whole = self.convert_whole(values, 44100).tobytes()
+        native = 50000 * 44100 // 24000 + 1
         cue = self.cue(facts, frames=native+9, crossfade=3, rate=44100)
         data, _ = self.render(np.zeros((native+9,2),dtype=np.int32), [cue], block_frames=8192, rate=44100)
         # Before the first crossfade, a loop is exactly the single converted asset.
@@ -330,7 +345,7 @@ class SoundDesignMixTests(unittest.TestCase):
         # ffmpeg's default swr filter folded 12.5 kHz to 11.5 kHz at -20 dBc.
         # The 4 and 11 kHz tones check that the passband stays flat.
         import sound_design_decode as decoder
-        resamplers = ['swr2'] + (['soxr'] if decoder.get_sound_design_resampler() == 'soxr' else [])
+        resamplers = ['swr3'] + (['soxr'] if decoder.get_sound_design_resampler() == 'soxr' else [])
         for resampler in resamplers:
             for rate in (44100, 48000):
                 with self.subTest(resampler=resampler, rate=rate), \
@@ -344,18 +359,91 @@ class SoundDesignMixTests(unittest.TestCase):
                         self.assertAlmostEqual(0, level, delta=.1)
                     self.assertLess(worst, -100)
 
-    def test_cue_in_a_48k_book_is_converted_up_from_its_24k_asset(self):
-        # Documents current behaviour, not a goal. Import stores every cue at
-        # 24 kHz because no book clock is known then, and the mixer converts
-        # up with audioop.ratecv. A 48 kHz cue in a 48 kHz book therefore loses
-        # its band above 12 kHz. Only an external TTS server that returns audio
-        # at another rate makes such a book. Update this test when a fix keeps
-        # that band.
-        facts, data = self.mix_tones(48000, book_rate=48000)
-        self.assertEqual(24000, facts['frame_rate'])
-        (low, high), _ = self.tone_levels(data, [4000, 15000], .25, rate=48000)
-        self.assertGreater(low, -1)
-        self.assertLess(high, -60)
+    def test_non_24k_books_keep_source_band_and_reject_images_and_aliases(self):
+        import sound_design_decode as decoder
+        # Both clocks preserve 15 kHz. The lower one must also remove 22 kHz.
+        for source, book, tones in ((48000, 48000, (8000, 11000, 15000)),
+                                    (44100, 48000, (8000, 11000, 15000)),
+                                    (48000, 36000, (8000, 15000, 22000))):
+            for resampler in sorted({'swr3', decoder.get_sound_design_resampler()}):
+                with self.subTest(source=source, book=book, resampler=resampler), \
+                        patch.object(decoder, 'get_sound_design_resampler', return_value=resampler):
+                    facts, data = self.mix_tones(source, tones, book)
+                    self.assertEqual(24000, facts['frame_rate'])
+                    levels, worst = self.tone_levels(data, [f for f in tones if f < book / 2], .25, book)
+                    for level in levels:
+                        self.assertAlmostEqual(0, level, delta=.1)
+                    self.assertLess(worst, -100)
+
+    def test_native_clock_uses_retained_copy_and_exact_planned_prefix(self):
+        values = np.arange(48000, dtype=np.int32) * 12345
+        facts = self.asset(values, rate=48000)
+        (self.book_root / 'synthetic.wav').unlink()
+        cue = self.cue(facts, rate=48000)
+        data, _ = self.render(np.zeros(48000), [cue], rate=48000)
+        # The last sample instant of the stored 24 kHz asset is frame 47998.
+        self.assertEqual(values[:-1].tobytes() + bytes(4), data)
+
+    def test_non_24k_crop_charges_one_snapshot_and_one_shared_prefix(self):
+        values = np.arange(48000, dtype=np.int32) + 1234
+        facts = self.asset(values, rate=48000)
+        cues = [self.cue(facts, frames=n, start=start, rate=48000, identity=str(n))
+                for n, start in ((2, 0), (3, 5))]
+        budget = 40 + 40 + 12 + (self.book_root / 'synthetic.wav').stat().st_size
+        with patch.object(mixer, 'run_owned_media_check', wraps=mixer.run_owned_media_check) as run:
+            with self.assertRaisesRegex(ValueError, 'staging allowance'):
+                self.render(np.zeros(10), cues, rate=48000, max_staged_bytes=budget-1)
+            run.assert_not_called()
+            data, report = self.render(np.zeros(10), cues, rate=48000, max_staged_bytes=budget)
+            run.assert_called_once()
+            self.assertEqual(3 * 8, run.call_args.kwargs['output_limit'])
+        self.assertEqual(budget, report['logical_staged_bytes'])
+        np.testing.assert_array_equal(np.frombuffer(data, dtype='<i4'),
+            [1234, 1235, 0, 0, 0, 1234, 1235, 1236, 0, 0])
+
+    def test_non_24k_short_or_nonfinite_decode_refuses_before_mixing(self):
+        facts = self.asset([1, 2, 3])
+        cue = self.cue(facts, rate=48000)
+        for block, reason in ((bytes(32), 'frame count'), (bytes(39), 'Incomplete'),
+                              (np.full(5, np.nan, dtype='<f8').tobytes(), 'Nonfinite')):
+            def decode(*args, block=block, **options):
+                options['consume_output'](block)
+            with self.subTest(reason=reason), patch.object(mixer, 'run_owned_media_check', side_effect=decode), \
+                    self.inputs(np.zeros(5), rate=48000) as (source, output, plan, _):
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.write(source, output, plan, [cue])
+                self.assertEqual(0, output.tell())
+
+    def test_non_24k_crop_hashes_the_unused_original_tail(self):
+        facts = self.asset(np.arange(48000, dtype=np.int32), rate=48000)
+        path = self.assets.directory / (facts['asset_id'] + '.source')
+        original = path.read_bytes()
+        save = mixer._save_original_prefix
+        def substitute(*args):
+            path.write_bytes(original[:-1] + b'x')
+            try:
+                return save(*args)
+            finally:
+                path.write_bytes(original)
+        with patch.object(mixer, '_save_original_prefix', side_effect=substitute), \
+                self.assertRaisesRegex(ValueError, 'source changed while converting'):
+            self.render(np.zeros(3), [self.cue(facts, frames=3, rate=48000)], rate=48000)
+        self.assertEqual(original, path.read_bytes())
+
+    def test_legacy_cue_still_uses_its_pinned_canonical_audio(self):
+        values = np.arange(48000, dtype='<i4') * 12345
+        facts = self.asset(values, rate=48000)
+        with self.assets._locked() as document:
+            row = document['assets'][0]
+            raw = values.tobytes()
+            (self.assets.directory / (facts['asset_id'] + '.pcm')).write_bytes(raw)
+            facts.update(frames=len(values), frame_rate=48000, sha256=hashlib.sha256(raw).hexdigest())
+            row['canonical'].update(bytes=len(raw), frames=len(values), frame_rate=48000,
+                sha256=facts['sha256'], conversion='ffmpeg-f64le-normalized-s32le-v1')
+            self.assets._save(document)
+        with patch('sound_design_decode.get_sound_design_resampler', side_effect=AssertionError):
+            data, _ = self.render(np.zeros(24000), [self.cue(facts)])
+        self.assertEqual(values[::2].tobytes(), data)
 
     def test_48k_and_44k1_cues_mix_into_24k_book_without_aliases(self):
         for rate in (48000, 44100):
@@ -377,7 +465,7 @@ class SoundDesignMixTests(unittest.TestCase):
         with patch.object(decoder, '_run_owned_check', side_effect=without_soxr):
             facts, data = self.mix_two_tones(48000)
         row, = self.assets.list_assets()['assets']
-        self.assertEqual(decoder.CONVERSION + ':swr2', row['canonical']['conversion'])
+        self.assertEqual(decoder.CONVERSION + ':swr3', row['canonical']['conversion'])
         (passband,), worst = self.tone_levels(data, [4000], .25)
         self.assertLess(worst, -60)
         self.assertAlmostEqual(0, passband, delta=.1)

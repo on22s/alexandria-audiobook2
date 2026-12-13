@@ -215,11 +215,11 @@ def _keep_cancellation_primary(error, cancellation_types=(OwnedSubprocessCancell
         raise
 
 
-def keep_export_cancellation_primary():
+def keep_export_cancellation_primary(error, cancellation_errors=()):
     """Guard only a failed stop. Owner close must still reach the task runner."""
     # Queue and remote launchers deploy subprocess_ownership by itself.
     from audio_generation_owner import ExportCancelled
-    return _keep_cancellation_primary(sys.exc_info()[1], (OwnedSubprocessCancelled, ExportCancelled))
+    return _keep_cancellation_primary(error, (OwnedSubprocessCancelled, ExportCancelled, cancellation_errors))
 
 
 def release_owned_subprocess(process, error=None):

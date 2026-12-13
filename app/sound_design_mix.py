@@ -7,6 +7,7 @@ is invalid and remains the caller's responsibility, including its quota charge.
 """
 from contextlib import ExitStack
 import hashlib
+import logging
 import math
 import os
 from pathlib import Path
@@ -17,8 +18,10 @@ import time
 
 from audio_pcm_producer import (PCMSourceRange, PCMSourceStore,
     get_pcm_source_shape, get_promoted_pcm_shape, iter_converted_pcm)
+from audio_generation_owner import AudioGenerationCancelled, ExportCancelled
 from audio_source_io import read_bounded_audio_hash
 from audio_take_history import _version
+from media_process import run_owned_media_check
 from sound_design_assets import SoundDesignAssetStore, MAX_TOTAL_BYTES
 from sound_design_cues import get_sound_design_cue_plan, _require_int
 
@@ -121,6 +124,64 @@ def _ensure_voice_limit(cues, scope, maximum, block_frames, check_active):
             raise ValueError('Mix exceeds the simultaneous source voice limit')
 
 
+def _save_original_prefix(row, store, staging, layout, resampler, check):
+    """Convert a verified private snapshot straight to the planned book clock."""
+    import numpy as np
+    from sound_design_decode import get_sound_design_filter, get_sound_design_pcm
+    channels, rate, _ = layout
+    source_channels = row['facts']['channels']
+    frames = row['required']
+    offset = store.byte_count
+    clipped = 0
+
+    def consume(block):
+        nonlocal clipped
+        check()
+        if len(block) % (source_channels * 8):
+            raise ValueError('Incomplete resampled sound asset frames')
+        values = np.frombuffer(block, dtype='<f8')
+        if not np.isfinite(values).all():
+            raise ValueError('Nonfinite resampled sound asset samples')
+        if source_channels != channels:
+            # Cue projection permits only mono to stereo promotion, at unity.
+            values = np.repeat(values, channels)
+        pcm, overshoot = get_sound_design_pcm(values)
+        clipped += overshoot
+        store.save_pcm([pcm], (channels, rate, 4), len(values) // channels)
+
+    # Hash the bytes actually copied, including the unused tail of a crop.
+    # FFmpeg gets only the private seekable descriptor, never a mutable path.
+    with tempfile.TemporaryFile(dir=staging) as snapshot:
+        digest, size = hashlib.sha256(), 0
+        while block := row['original'].read(65536):
+            check()
+            size += len(block)
+            if size > row['original_facts']['bytes'] or snapshot.write(block) != len(block):
+                raise ValueError('Invalid sound asset source copy')
+            digest.update(block)
+        if (digest.hexdigest(), size) != (row['original_facts']['sha256'], row['original_facts']['bytes']):
+            raise ValueError('Sound asset source changed while converting')
+        snapshot.seek(0)
+        # Flush the filter even for sub-delay clips. Trim at the exact frame
+        # count projected from the canonical asset, including fixed crops.
+        filters = ('aformat=sample_fmts=dbl,apad=pad_len=4096,'
+                   + get_sound_design_filter(resampler, rate) + f',atrim=end_sample={frames}')
+        command = ['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode',
+                   '-i', 'fd:', '-map', '0:a:0', '-vn', '-sn', '-dn', '-af', filters,
+                   '-threads', '1', '-c:a', 'pcm_f64le', '-f', 'f64le', 'pipe:1']
+        # check() enforces the same deadline during every owned process poll.
+        run_owned_media_check(command, check, None, input_source=snapshot,
+            output_limit=frames * source_channels * 8, consume_output=consume,
+            cancellation_errors=(ExportCancelled, AudioGenerationCancelled))
+    size = store.byte_count - offset
+    if size != frames * channels * 4:
+        raise ValueError('Resampled sound asset disagrees with the planned frame count')
+    if clipped:
+        logging.getLogger(__name__).warning('Sound mix clipped %d of %d samples after %s resampling',
+                                            clipped, frames * channels, resampler)
+    return PCMSourceRange(store, offset, size, channels, rate, 4, round(1000 * frames / rate))
+
+
 def write_sound_design_pcm(dry_source, destination, versions, book, dialogue, pcm_plan,
                           assets, directory, *, check_active, scope=None,
                           block_frames=MAX_BLOCK_FRAMES, max_staged_bytes=MAX_TOTAL_BYTES,
@@ -128,7 +189,7 @@ def write_sound_design_pcm(dry_source, destination, versions, book, dialogue, pc
     """Write scoped signed little-endian PCM; return facts only after all fences.
 
     The logical staging limit includes the complete retained dry store, output,
-    and unique converted asset prefixes. Canonical asset retention has its own
+    unique converted prefixes and one private original copy. Asset retention has its own
     store quota. The caller charges any retained failed staging on later runs.
     Ducking uses half-open cue spans, independent of cue gain/fades/silence.
     Fades have exact zero/one endpoints; a one-frame fade silences that frame.
@@ -220,17 +281,30 @@ def write_sound_design_pcm(dry_source, destination, versions, book, dialogue, pc
     written, dry_digest = hashlib.sha256(), hashlib.sha256()
     pre_peak, post_peak = 0., 0.
     with tempfile.TemporaryDirectory(prefix='.sound-mix-', dir=directory) as staging, ExitStack() as leases:
+        from sound_design_decode import CONVERSION, TARGET_RATE, get_sound_design_resampler
+        snapshot_bytes = 0
         for identity, row in selected.items():
-            stream, facts = leases.enter_context(assets.open_canonical(identity, cancel_check=check))
+            original, stream, facts, evidence = leases.enter_context(
+                assets.open_verified_files(identity, cancel_check=check))
             if facts != row['facts']:
                 raise ValueError('Selected sound asset facts changed')
             row['stream'] = stream
+            # Earlier v1 cues keep the exact conversion they were authored with.
+            if layout[1] != TARGET_RATE and evidence['canonical']['conversion'].startswith(CONVERSION + ':'):
+                row['original'] = original
+                row['original_facts'] = evidence['source']
+                snapshot_bytes = max(snapshot_bytes, evidence['source']['bytes'])
+        staged += snapshot_bytes
         if staged > max_staged_bytes:
             raise ValueError('Dry snapshot, converted assets and output exceed the mix staging allowance')
         _ensure_voice_limit(cues, plan['scope'], max_source_voices, block_frames, check)
         fingerprint = dry_fingerprint()
         converted_store = leases.enter_context(PCMSourceStore(staging, check))
+        resampler = get_sound_design_resampler(check) if snapshot_bytes else None
         for identity, row in selected.items():
+            if 'original' in row:
+                row['source'] = _save_original_prefix(row, converted_store, staging, layout, resampler, check)
+                continue
             stream, facts = row['stream'], row['facts']
             raw_digest, raw_bytes = hashlib.sha256(), [0]
             def raw_pieces():
@@ -322,6 +396,10 @@ def write_sound_design_pcm(dry_source, destination, versions, book, dialogue, pc
         if actual != (written.hexdigest(), output_bytes) or dry_fingerprint() != fingerprint:
             raise ValueError('Sound mix or dry PCM bytes changed during rendering')
         for row in selected.values():
+            if 'original' in row:
+                original = row['original_facts']
+                if read_bounded_audio_hash(row['original'], original['bytes'], check) != (original['sha256'], original['bytes']):
+                    raise ValueError('Sound asset source changed during mixing')
             if read_bounded_audio_hash(row['stream'], row['facts']['frames'] * row['facts']['channels'] * 4, check)[0] != row['facts']['sha256']:
                 raise ValueError('Sound asset changed during mixing')
         check()

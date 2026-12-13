@@ -11630,8 +11630,10 @@
   ]
   , "test_media_process": [
     "tests.test_media_process.MediaProcessTests.test_callers_cancellation_type_survives_reader_cleanup"
+    , "tests.test_media_process.MediaProcessTests.test_failed_stop_preserves_only_declared_cancellation_and_closes_owner"
     , "tests.test_media_process.MediaProcessTests.test_import_needs_no_model_or_export_policy_modules"
     , "tests.test_media_process.MediaProcessTests.test_inherited_and_explicit_reports_cannot_escape_pipe_diagnostics"
+    , "tests.test_media_process.MediaProcessTests.test_stop_guard_uses_explicit_error_even_inside_an_outer_handler"
     , "tests.test_media_process.MediaProcessTests.test_timeout_retains_callback_ownership_until_its_write_unwinds"
   ]
   , "test_merge_group_workflows": [
@@ -18457,6 +18459,7 @@
     , "tests.test_sound_assets_js.SoundAssetsJsTests.test_duplicate_upload_click_and_cancel_preserve_uncertain_outcome_message"
     , "tests.test_sound_assets_js.SoundAssetsJsTests.test_invalid_or_duplicate_entries_never_render_controls"
     , "tests.test_sound_assets_js.SoundAssetsJsTests.test_newer_refresh_wins_and_labels_remain_literal"
+    , "tests.test_sound_assets_js.SoundAssetsJsTests.test_only_legacy_assets_off_the_24k_clock_warn_about_aliasing"
   ]
   , "test_sound_cues_js": [
     "tests.test_sound_cues_js.SoundCuesJsTests.test_changed_take_is_visible_and_never_silently_rewrites_history"
@@ -18676,7 +18679,6 @@
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_conflicting_canonical_descriptors_and_actual_mismatch_fail_closed"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_constant_ambience_multi_cycle_overlap_is_block_invariant"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_consumed_asset_bytes_are_hashed_even_after_path_payload_is_restored"
-    , "tests.test_sound_design_mix.SoundDesignMixTests.test_cue_in_a_48k_book_is_converted_up_from_its_24k_asset"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_cue_without_soxr_falls_back_to_ffmpeg_resampler_and_records_it"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_deep_overlap_stereo_impulse_uses_normalized_cycle_weights"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_dry_identity_full_scope_and_submillisecond_scoped_tail_all_widths"
@@ -18687,9 +18689,15 @@
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_fixed_crop_and_duplicate_asset_charge_only_required_prefix_once"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_impulse_cue_uses_exact_frame_offset_and_preserves_dry_elsewhere"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_late_cancellation_after_render_returns_no_success_and_keeps_borrowed_files"
+    , "tests.test_sound_design_mix.SoundDesignMixTests.test_legacy_cue_still_uses_its_pinned_canonical_audio"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_loops_match_hand_oracles_at_nonperiod_aligned_cue_start"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_mono_asset_promotes_to_reviewed_stereo_clock_with_exact_frames"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_multichunk_resampled_stereo_loop_matches_whole_conversion"
+    , "tests.test_sound_design_mix.SoundDesignMixTests.test_native_clock_uses_retained_copy_and_exact_planned_prefix"
+    , "tests.test_sound_design_mix.SoundDesignMixTests.test_non_24k_books_keep_source_band_and_reject_images_and_aliases"
+    , "tests.test_sound_design_mix.SoundDesignMixTests.test_non_24k_crop_charges_one_snapshot_and_one_shared_prefix"
+    , "tests.test_sound_design_mix.SoundDesignMixTests.test_non_24k_crop_hashes_the_unused_original_tail"
+    , "tests.test_sound_design_mix.SoundDesignMixTests.test_non_24k_short_or_nonfinite_decode_refuses_before_mixing"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_overlap_ducks_only_dry_with_strongest_explicit_attenuation"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_positive_and_negative_saturation_rejected_before_integer_cast"
     , "tests.test_sound_design_mix.SoundDesignMixTests.test_private_stage_cannot_pollute_asset_inventory_and_existing_output_is_preserved"

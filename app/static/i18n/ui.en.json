@@ -5143,6 +5143,7 @@
   "single_voice.source.unconfirmed": "Loaded excerpt snapshot not confirmed for the current book/source.",
   "single_voice.source.voices-loading": "Voices are still loading for this book. Wait for Voices to finish, then reload the source preview.",
   "single_voice.speaker-gone": "Speaker '{name}' is no longer in this book's roster; choose a speaker again.",
+  "sound.assets.aliasing": "This older import can cause aliasing in the mix. Re-import the original file and select the new asset for each cue that uses it.",
   "sound.assets.audition-aria": "Audition {name}",
   "sound.assets.cleaned": "Incomplete import cleaned up.",
   "sound.assets.cleanup": "Clean up incomplete import",
