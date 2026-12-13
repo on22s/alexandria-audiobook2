@@ -50,7 +50,7 @@ def count_tracked_matches(root):
             name = part.replace(b"\\", b"/").rsplit(b"/", 1)[-1]
             stem = re.sub(rb"\.(mp3|m4b|wav|epub|txt|zip|json)$", b"", name, flags=re.I)
             words = normalize_name(stem).split()
-            for first, second in zip(words, words[1:]):
+            for first, second in zip(words, words[1:], strict=False):
                 if len(first) >= 4 and len(second) >= 4 and not first.isdigit() and not second.isdigit():
                     pairs.add(first + " " + second)
             if key.startswith((b"local_tag_", b"local_pilot_")):
