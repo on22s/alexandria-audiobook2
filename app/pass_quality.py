@@ -2857,13 +2857,16 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
         # In the older spellings, と云うと and と言うのです report
         # what someone said rather than introducing a name.
         elif (tail.startswith(("という", "といった", "として", "とする", "とせ", "とでも",
-                               "と呼ばれ", "と名付け", "と名づけ", "と称する", "と名乗", "と言った名前"))
+                               "と呼ばれ", "とよばれ", "と名付け", "と名づけ", "となづけ",
+                               "と称し", "と称す", "と称さ", "と名乗", "と言った名前"))
               or re.match(r"と(?:言う|云う|いふ|云ふ)(?!と|の(?:だ|です))[\w、]", tail)
+              # っていう names like という; っていうんだ and っていうのです report speech.
+              or re.match(r"っていう(?!ん|と|の(?:だ|です))[\w、]", tail)
               # After って, look for a noun followed by a particle or
               # copula. A verb such as 言った or 叫んだ still reports speech.
               or re.match(r"って(?:いう)?(?:[おご]?[一-鿿々ァ-ヶー]+(?=[をはがにへでのもとだ。、]|$)|"
                           r"[ぁ-ん]+(?<![ただ])[をはが])", tail)
-              or re.match(r"라고\s*(?:불리는|하는)\s+[가-힣]", tail)):
+              or re.match(r"라고\s*(?:불(?:리|렸)|하는\s+[가-힣])", tail)):
             if (body.rstrip()[-1:] not in _SENTENCE_END
                     and not re.match(r"(?:と(?:いう|言う|云う|いふ|云ふ)|って(?:いう)?)声(?:です|だ|が|を|は|に|で|[。、]|$)", tail)):
                 return "AMBIGUOUS"
