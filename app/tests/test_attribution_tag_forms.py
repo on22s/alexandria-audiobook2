@@ -205,17 +205,22 @@ class TagFormsTests(unittest.TestCase):
 
     def test_unresolved_title_keeps_nonconflicting_labels_open(self):
         for tag, names in (
-                ("Dr. Vale", {"THE DOCTOR", "PROFESSOR ADA VALE", "BEA"}),
-                ("Mrs. Vale", {"MOTHER", "THE WIDOW VALE", "BEA"}),
-                ("Mr. Vale", {"FATHER", "REVEREND VALE", "CAPTAIN VALE", "BEA"}),
-                ("Ms. Vale", {"MISS VALE", "BEA"}),
-                ("Mr. and Mrs. Vale", {"MR. VALE", "MRS. VALE"})):
-            source = f'“Bring the lantern.” said {tag}.'
+                ("said Dr. Vale.", {"THE DOCTOR", "PROFESSOR ADA VALE", "BEA"}),
+                ("said Mrs. Vale.", {"MOTHER", "THE WIDOW VALE", "BEA"}),
+                ("said Mr. Vale.", {"FATHER", "REVEREND VALE", "CAPTAIN VALE", "BEA"}),
+                ("said Ms. Vale.", {"MISS VALE", "BEA"}),
+                ("said Mr. and Mrs. Vale.", {"MR. VALE", "MRS. VALE"}),
+                ("said St. Clare.", {"MR. ST. CLARE", "MISS ST. CLARE"}),
+                ("said St. Clare.", {"MR. ST. CLARE", "DR. ST. CLARE"}),
+                ("St. Clare said.", {"MR. ST. CLARE", "DR. ST. CLARE"}),
+                ("said Mrs. Vale.", {"VALE", "MRS. VALE", "MRS VALE"}),
+                ("said Mrs. Adà Vale.", {"ADÀ VALE", "ADA VALE", "MRS. ADA VALE", "MRS ADA VALE"})):
+            source = '“Bring the lantern.” ' + tag
             evidence = get_attribution_tag_evidence(self.entry, source, names)
             self.assertEqual({}, evidence)
             for answer in names:
-                with self.subTest(tag=tag, answer=answer):
-                    for cached in (None, evidence):
+                for cached in (None, evidence):
+                    with self.subTest(tag=tag, names=names, answer=answer, cached=cached is not None):
                         report = validate_attribution(
                             self.entry, [{"n": 0, "speaker": answer}], source,
                             known_names=names, tag_evidence=cached)
@@ -225,17 +230,19 @@ class TagFormsTests(unittest.TestCase):
         for title, name in (("Mrs.", "Ada Vale"), ("Missus", "John Vale"),
                             ("Mrs.", "John Vale"), ("Mrs.", "St. Clare")):
             source = f'“Bring the lantern.” said {title} {name}.'
-            answer = name.upper()
-            married = "MRS. " + answer
+            bare = name.upper()
+            married = "MRS. " + bare
             # Two spellings of the titled label leave the proof unresolved.
-            variants = {married, "MRS " + answer}
-            for labels, proof, accepted in (
-                    ({answer}, {}, True),
-                    ({answer, "MRS. BEA LEE"}, {}, True),
-                    ({answer, married}, {0: married}, False),
-                    (variants, {}, True),
-                    (variants | {answer}, {}, False)):
-                with self.subTest(title=title, name=name, labels=labels):
+            variants = {married, "MRS " + bare}
+            for labels, proof, answer, accepted in (
+                    ({bare}, {}, bare, True),
+                    ({bare, "MRS. BEA LEE"}, {}, bare, True),
+                    ({bare, married}, {0: married}, bare, False),
+                    (variants, {}, bare, True),
+                    (variants | {bare}, {}, bare, False),
+                    (variants | {bare}, {}, "BEA", True),
+                    ({bare, "DR. " + bare, "DR " + bare}, {}, bare, True)):
+                with self.subTest(title=title, name=name, labels=labels, answer=answer):
                     names = {"BEA"} | labels
                     evidence = get_attribution_tag_evidence(self.entry, source, names)
                     self.assertEqual(proof, evidence)
@@ -252,6 +259,9 @@ class TagFormsTests(unittest.TestCase):
         for tag, conflict, compatible in (
                 ("said Mister Vale.", "MRS. ADA VALE", "MR. BEN VALE"),
                 ("Mr. Vale said.", "MISSUS ADA VALE", "MR. BEN VALE"),
+                ("said Dr. Vale.", "SAINT ADA VALE", "DR. BEN VALE"),
+                ("said Mr. Clare.", "ST. CLARE", "BEA"),
+                ("said Saint Clare.", "MR. ST. CLARE", "BEA"),
                 ("said Mr. St. Clare.", "MRS. ST. CLARE", "ST. CLARE")):
             with self.subTest(tag=tag):
                 source = '“Bring the lantern.” ' + tag

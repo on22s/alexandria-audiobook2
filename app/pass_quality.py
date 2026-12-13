@@ -15484,10 +15484,12 @@ def _has_conflicting_tag_title(subject, speaker, established_names):
     """An unresolved title can rule out an answer without naming a speaker."""
     from speaker_identity import get_main_speaker_identity_key
     titles, words = _get_speaker_title_and_words(subject, compare_aliases=True)
-    answer_titles, _ = _get_speaker_title_and_words(speaker, compare_aliases=True)
+    answer_titles, answer_words = _get_speaker_title_and_words(speaker, compare_aliases=True)
     titles = [title for title in titles if title in _COMPARABLE_TAG_TITLES]
     answer_titles = [title for title in answer_titles if title in _COMPARABLE_TAG_TITLES]
     if not titles or not words:
+        return False
+    if _is_dotted_title_name(subject) and _is_st_surname(titles, answer_titles, answer_words):
         return False
     if answer_titles and not _is_st_surname(answer_titles, titles, words):
         return answer_titles != titles
