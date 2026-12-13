@@ -1580,7 +1580,7 @@ class ModelSystemTests(unittest.TestCase):
             for mode in ("llm", "lexical", "auto"):
                 params = support.get_params(mode, model_system=True)
 
-                def judge(source, rows):
+                def judge(source, rows, params=params):
                     analysis = next(tp.iter_chunk_quote_analyses(
                         [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
                     return tp.validate_segment_for_params(source, get_rows(*rows), params, analysis)["passed"]
