@@ -19,6 +19,7 @@ from project import (EXPLICIT_SILENCE_MS, get_speakable_entries,
 from routers.script import extract_epub_text
 from speech_policy import SCENE_BREAK_MARKER
 from speech_text import get_speech_preparation
+from tests.test_epub_hidden_attribute import make_epub
 
 CONTAINER = (
     '<container version="1.0" '
@@ -119,13 +120,55 @@ class SceneBreakExtractionTests(unittest.TestCase):
                 ('Scene one.', 'Scene two.', 'Scene three.')),
             text)
 
-    def test_rule_between_prose_and_back_matter_is_kept(self):
-        text = extract('<p>Final scene.</p><hr/>'
-                       '<section epub:type="backmatter">'
-                       '<h4>Transcriber’s Notes</h4><p>A note.</p></section>')
-        self.assertEqual(1, text.count(SCENE_BREAK_MARKER))
-        self.assertLess(text.index(SCENE_BREAK_MARKER),
-                        text.index('Transcriber’s Notes'))
+    def test_explicit_dividers_keep_words_without_scene_pauses(self):
+        for divider in ('<hr epub:type="pagebreak"/>', '<hr role="doc-pagebreak"/>',
+                        '<hr epub:type="other section-divider"/>',
+                        '<div role="doc-pagebreak"><div></div><hr/></div>',
+                        '<div role="doc-pagebreak"><br/><hr/><hr/></div>',
+                        '<div epub:type="pagebreak"><p>Notes.</p><hr/></div>',
+                        '<section epub:type="chapter"><hr/></section>',
+                        '<hr/><section epub:type="part"><p>Notes.</p></section>',
+                        '<hr/><section epub:type="section"><p>Notes.</p></section>',
+                        '<hr/><section epub:type="backmatter"><h4>Notes.</h4></section>',
+                        '<hr/><p class="footnote">Notes.</p>'):
+            with self.subTest(divider=divider):
+                text = extract('<p>Alpha.</p>' + divider + '<p>Beta.</p>')
+                expected = 'Alpha.\n\n' + ('Notes.\n\n' if 'Notes.' in divider else '') + 'Beta.'
+                self.assertEqual(expected, text)
+                self.assertEqual([], pauses(get_speakable_entries(annotate(text))))
+
+    def test_page_marker_beside_a_scene_rule_keeps_the_pause(self):
+        for body in ('<p>Alpha.</p><hr/><span role="doc-pagebreak" id="p2"/><p>Beta.</p>',
+                     '<p>Alpha.</p><span epub:type="pagebreak"/><hr/><p>Beta.</p>',
+                     '<p>Alpha.</p><hr/><p><span epub:type="pagebreak"/>Beta.</p>',
+                     '<p>Alpha.<span epub:type="pagebreak"/></p><hr/><p>Beta.</p>',
+                     '<p>Alpha.</p><div role="doc-pagebreak"><hr/></div><hr/><p>Beta.</p>'):
+            for media in ('application/xhtml+xml', 'text/html'):
+                with self.subTest(body=body, media=media):
+                    text = extract(body, media_type=media)
+                    self.assertEqual(f'Alpha.\n\n{SCENE_BREAK_MARKER}\n\nBeta.', text)
+                    self.assertEqual(1, len(pauses(get_speakable_entries(annotate(text)))))
+
+        # Omit head metadata so malformed XHTML takes the tolerant text path.
+        for broken in ('<p>One.<span epub:type="pagebreak"></p>',
+                       '<div role="doc-pagebreak"><span>One.</div>'):
+            with self.subTest(broken=broken):
+                doc = ('<html xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                       f'{broken}<p>Mid.</p><hr/><p>Two.</p></body></html>')
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                text = extract_epub_text('s.epub', archive_bytes=raw)
+                self.assertEqual(f'One.\n\nMid.\n\n{SCENE_BREAK_MARKER}\n\nTwo.', text)
+                self.assertEqual(1, len(pauses(get_speakable_entries(annotate(text)))))
+
+    def test_scene_rule_survives_inline_notes_and_hidden_ornaments(self):
+        for following in ('<p class="heading">Beta.</p>',
+                          '<p><span class="footnote">Beta.</span></p>',
+                          '<p aria-hidden="true">* * *</p><p>Beta.</p>',
+                          '<div aria-hidden="true">Star</div><p>Beta.</p>'):
+            with self.subTest(following=following):
+                text = extract('<p>Alpha.</p><hr/>' + following)
+                self.assertEqual(f'Alpha.\n\n{SCENE_BREAK_MARKER}\n\nBeta.', text)
+                self.assertEqual(1, len(pauses(get_speakable_entries(annotate(text)))))
 
     def test_rule_under_a_heading_is_not_a_break(self):
         for body in ('<h2>Chapter Two</h2><hr/><p>Body text.</p>',
