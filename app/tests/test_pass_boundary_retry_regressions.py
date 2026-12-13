@@ -80,11 +80,25 @@ class QuoteBoundaryTests(unittest.TestCase):
             return ([{'speaker': 'ALICE' if e['type'] == 'SPOKEN' else 'NARRATOR', 'text': e['text']} for e in frozen], [1.0] * len(frozen))
         def instruct(_client, _model, named, *args, **kwargs):
             return [{**e, 'instruct': 'Neutral.'} for e in named]
-        with tempfile.TemporaryDirectory() as tmp, patch.object(tp, 'attribute_batch_voted', side_effect=attribute), patch.object(tp, 'instruct_batch', side_effect=instruct):
-            out = tp.run_three_pass(None, 'm', source, LLMGenParams(segmentation='auto'), 150, output_path=os.path.join(tmp, 'script.json'))
-            self.assertTrue(out)
-            self.assertTrue(all(e['speaker'] == 'ALICE' for e in out))
-            self.assertTrue(audit_literal_words(source, out)['passed'])
+
+        def segment(_client, _model, chunk, params, *, quote_analysis, **kwargs):
+            self.assertEqual(1, quote_analysis['initial_depth'])
+            self.assertTrue(tp.is_marks_split_unvouched(quote_analysis))
+            return [{'type': 'SPOKEN', 'text': chunk.rstrip('”')}]
+
+        marked = source.replace(' Synthetic', '\n\n“Synthetic')
+        for book in (source, marked):
+            with self.subTest(marked=book == marked), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(tp, 'segment_chunk', side_effect=segment) as attempts, \
+                    patch.object(tp, 'attribute_batch_voted', side_effect=attribute), \
+                    patch.object(tp, 'instruct_batch', side_effect=instruct):
+                mode = 'lexical' if book == marked else 'auto'
+                out = tp.run_three_pass(None, 'm', book, LLMGenParams(segmentation=mode), 150,
+                                        output_path=os.path.join(tmp, 'script.json'))
+                self.assertTrue(out)
+                self.assertTrue(all(e['speaker'] == 'ALICE' for e in out))
+                self.assertTrue(audit_literal_words(book, out)['passed'])
+                self.assertEqual(0 if book == marked else 11, attempts.call_count)
 
 
 class AttributionCountRetryTests(unittest.TestCase):

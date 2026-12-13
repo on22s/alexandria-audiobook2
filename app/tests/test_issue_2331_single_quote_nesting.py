@@ -693,12 +693,12 @@ MIXED_CONVENTION_SIBLING_REGIONS = [
 ]
 
 # rev4 finding 4: the three fixture strings where a stray straight apostrophe
-# after sentence punctuation and before `-`/`"` opened a failed range. Main's
-# split is correct, so the uncertainty net must not fire.
+# after sentence punctuation and before `-`/`"` opened a failed range.
+# The last two also cross into plain narration before a final repair (#3055).
 STRAY_APOSTROPHE_FIXTURES = (
-    ("attribution_gold_pdnc_theawakening.json", 404, "prev_context"),
-    ("attribution_gold_pdnc_theawakening.json", 405, "prev_context"),
-    ("attribution_gold_pdnc_emma.json", 1485, "prev_context"),
+    ("attribution_gold_pdnc_theawakening.json", 404, "prev_context", False),
+    ("attribution_gold_pdnc_theawakening.json", 405, "prev_context", True),
+    ("attribution_gold_pdnc_emma.json", 1485, "prev_context", True),
 )
 STRAY_APOSTROPHE_WORDS = ("applicants.", "composed?", "guests.", "visitors?",
                           "readers.", "friends?")
@@ -4717,11 +4717,10 @@ class SingleQuotedSpeechTests(unittest.TestCase):
 
     def test_the_uncertainty_net_ignores_a_stray_apostrophe_in_double_quoted_prose(self):
         # Rev4 finding 4: a straight `'` after sentence punctuation and before
-        # `-`/`"` is not a speech opener, so the three fixture strings and the
-        # synthetic family keep main's decisions.
+        # `-`/`"` is not a speech opener. Check paragraph damage separately.
         root = os.path.dirname(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))))
-        for name, index, key in STRAY_APOSTROPHE_FIXTURES:
+        for name, index, key, crosses_narration in STRAY_APOSTROPHE_FIXTURES:
             with self.subTest(fixture=name, index=index):
                 with open(os.path.join(root, "app", "fixtures", name),
                           encoding="utf-8") as handle:
@@ -4730,8 +4729,14 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                 self.assertFalse(analysis.get("uncertain_single_quoted_speech"))
                 entries, resolution = tp.quote_regions_decision(
                     "auto", text, analysis, auto_quote_roles=False)
-                self.assertIsNotNone(entries)
-                self.assertTrue(str(resolution).startswith("quote_presegmented"))
+                if crosses_narration:
+                    self.assertTrue(analysis.get("unverified_quote_split"))
+                    self.assertTrue(tp.is_marks_split_unvouched(analysis))
+                    self.assertEqual((None, None), (entries, resolution))
+                    self.assertEqual("quote_forced", tp.quote_regions_decision("quotes", text, analysis)[1])
+                else:
+                    self.assertIsNotNone(entries)
+                    self.assertTrue(str(resolution).startswith("quote_presegmented"))
         for chunk in _stray_apostrophe_chunks():
             with self.subTest(chunk=chunk[:24]):
                 analysis = analyze_outer_quote_regions(chunk)
