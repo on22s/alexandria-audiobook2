@@ -146,6 +146,7 @@ from alexandria_alignment import (
     validate_epub_archive,
 )
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_navigation_omissions,
+                          EpubNavigationEvidence, _normalize_toc_label, _TITLE_PRESENT_RATIO,
                           EpubMissingSpineResourceError, EpubResourceResolver,
                           _prepare_navigation_import, get_declared_manifest_paths,
                           get_epub_manifest, get_epub_package, get_epub_toc_entries,
@@ -1124,32 +1125,6 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     return cut.visible
 
 
-_TOC_QUOTES_RE = re.compile(r"[‘’“”\"'`]")
-_TOC_DASHES_RE = re.compile(r"[‐-―−-]")
-# A title is "already present" at 0.75 similarity to some nearby line.
-# MEASURED, not guessed. Across the six local_title_001 EPUBs, 89 TOC entries resolved
-# and the four that the exact test called missing were all already in the text,
-# differing only in punctuation or prefix; they score 0.759, 0.837, 0.983 and
-# 1.000 against the line already there. A genuinely absent title - the
-# image-heading case this whole feature exists for - has no such line to match
-# and scores far below that against ordinary prose.
-_TITLE_PRESENT_RATIO = 0.75
-
-
-def _normalize_toc_label(value):
-    """Fold the differences a book and its own TOC are allowed to have.
-
-    Curly versus straight quotes and the several Unicode dashes are the ones
-    that actually bite: a chapter titled `Arc 9, Chapter 47 - "Voice"` in the
-    NCX and `Arc 9, Chapter 47 - " "Voice" "` in the page is the same title,
-    and comparing them raw inserts a second copy for the narrator to read out.
-    """
-    folded = unicodedata.normalize("NFKC", value)
-    folded = _TOC_QUOTES_RE.sub("", folded)
-    folded = _TOC_DASHES_RE.sub("-", folded)
-    return " ".join(folded.split()).casefold()
-
-
 def _toc_title_already_present(label, window):
     """Whether `label` is effectively already written in `window`.
 
@@ -1465,8 +1440,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     blocker = error
 
         tocs = []
+        encoding_notices = []
+        evidence = EpubNavigationEvidence(zf.read, resolver, toc_manifest, opf.find(opf_ns + 'spine'),
+                                          on_warning=encoding_notices.append)
         toc_entries, navigation = get_epub_toc_entries(
-            zf, opf, opf_ns, toc_manifest, resolver=resolver, report=report,
+            zf, opf, opf_ns, toc_manifest, resolver=resolver, report=report, evidence=evidence,
             spine_index_by_key=spine_index_by_key, on_link=check_link, on_toc=tocs.append)
         used_ncx = navigation[-1][1] == 'selected_epub2_navigation'
         replacement = None
@@ -1475,7 +1453,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 _, replacement = get_readaloud_navigation_points(
                     zf, toc_manifest, opf_path, opf.find(opf_ns + 'spine'),
                     toc_status=get_readaloud_toc_status(tocs, navigation),
-                    ncx_selected=used_ncx, omitted=omitted_names, resolver=resolver)
+                    ncx_selected=used_ncx, omitted=omitted_names, resolver=resolver,
+                    prepare_navigation=partial(get_epub_navigation_export_bytes, evidence=evidence))
             except ValueError as error:
                 blocker = error
         skipped = []
@@ -1505,10 +1484,10 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                         continue
                     raw = zf.read(member)
                     if report is not None and member not in reported:
-                        _prepare_navigation_import(raw, member, report)
+                        _prepare_navigation_import(raw, member, report, evidence)
                     if blocker is None:
                         try:
-                            get_epub_navigation_export_bytes(raw, member, retained_only=True)
+                            get_epub_navigation_export_bytes(raw, member, retained_only=True, evidence=evidence)
                         except EpubMarkupRefusal as error:
                             blocker = error
         if report is not None:
@@ -1778,6 +1757,20 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             values = {'members': members}
         extracted.update(readaloud_warning=warning, readaloud_warning_key=key,
                          readaloud_warning_values=values)
+    if encoding_notices:
+        warning = ('The EPUB table of contents can be read in two encodings. '
+                   'Check the chapter titles before recording.')
+        logger.warning(warning)
+        if include_navigation_only or include_report:
+            if extracted is None:
+                extracted = {}
+            if extracted.get('readaloud_warning'):
+                extracted['readaloud_warning'] += ' ' + warning
+                extracted['ambiguous_navigation_encoding'] = True
+            else:
+                extracted.update(readaloud_warning=warning,
+                                 readaloud_warning_key='script.upload.ambiguous-navigation',
+                                 readaloud_warning_values={})
     if include_navigation_only:
         return text, extracted, navigation_only
     if extracted is not None:
@@ -2902,7 +2895,8 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 "publication_status": publication['metadata_status'] if publication is not None else 'not_captured',
                 "publication_warnings": publication['warnings'] if publication is not None else [],
                 **{key: extraction_report[key] for key in (
-                    'readaloud_warning', 'readaloud_warning_key', 'readaloud_warning_values')
+                    'readaloud_warning', 'readaloud_warning_key', 'readaloud_warning_values',
+                    'ambiguous_navigation_encoding')
                     if extraction_report and key in extraction_report},
                 **({'extraction_report': extraction_report} if include_extraction_report else {})}
     except BaseException as error:
