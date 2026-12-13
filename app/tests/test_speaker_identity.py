@@ -2339,6 +2339,8 @@ class RespellingAliasChainTests(unittest.TestCase):
         edges = {"Kılıç": "kılıç", "Kiliç": "Kılıç"}
         for registry in (edges, dict(reversed(edges.items()))):
             index = get_alias_resolution_index(get_validated_alias_graph(registry))
+            # A second hop can mask a wrong first choice for a folded query.
+            self.assertEqual("Kılıç", registry[index.get_next_source("Kilic")])
             for spelling in ("Kiliç", "Kılıç", "KILIC"):
                 self.assertEqual("Kılıç", _resolve_alias_canonical(spelling, registry, index))
             self.assertEqual({"Kiliç": "Kılıç"}, get_resolved_speaker_merge_map(registry))

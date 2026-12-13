@@ -2196,6 +2196,7 @@ class MemberSpellingListTests(unittest.TestCase):
 
     def test_dotted_dotless_i_ligatures_and_micro_sign_show_code_points(self):
         for plain, other, points in (("Mira", "Mı̇ra", "U+0131 U+0307"),
+                                     ("Mira", "Mı\u0307\u0307ra", "U+0131 U+0307 U+0307"),
                                      ("Griffin", "Griﬃn", "U+FB03"),
                                      ("μara", "µara", "U+00B5")):
             with self.subTest(name=other):
