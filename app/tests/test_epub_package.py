@@ -183,8 +183,8 @@ class EpubPackageTests(unittest.TestCase):
         # Gate-2 B1: XML allows arbitrary whitespace before ``encoding=``, and
         # the old 256/512-byte prolog window could not see a declaration padded
         # past it, so punycode/idna/undefined escaped to Expat and Python. The
-        # declaration is read to its closing ``?>`` now, with and without a
-        # UTF-8 BOM, so every padded form is the documented refusal.
+        # UTF-8 BOM overrides even a padded declaration. Without the BOM
+        # the classifier must still find and refuse the unusable codec.
         for codec in ('punycode', 'idna', 'undefined'):
             for pad in (230, 1000, 10000):
                 declaration = ('<?xml version="1.0"'.encode('ascii')
@@ -199,13 +199,14 @@ class EpubPackageTests(unittest.TestCase):
                         get_epub_package(archive)
                 with self.subTest(site='container_bom', codec=codec, pad=pad), \
                         self.archive(container=b'\xef\xbb\xbf' + container) as archive:
+                    self.assertEqual('book.opf', get_epub_package(archive)[0])
+                with self.subTest(site='opf', codec=codec, pad=pad), \
+                        self.archive(declaration + b'<package/>') as archive:
                     with self.assertRaisesRegex(ValueError, 'unknown encoding'):
                         get_epub_package(archive)
-                for bom, site in ((b'', 'opf'), (b'\xef\xbb\xbf', 'opf_bom')):
-                    with self.subTest(site=site, codec=codec, pad=pad), \
-                            self.archive(bom + declaration + b'<package/>') as archive:
-                        with self.assertRaisesRegex(ValueError, 'unknown encoding'):
-                            get_epub_package(archive)
+                with self.subTest(site='opf_bom', codec=codec, pad=pad), \
+                        self.archive(b'\xef\xbb\xbf' + declaration + b'<package/>') as archive:
+                    self.assertEqual('package', get_epub_package(archive)[1].tag)
 
     def test_a_declaration_beyond_the_read_limit_is_malformed(self):
         # The declaration is read up to its closing ``?>`` with a 64 KiB cap.
@@ -215,8 +216,9 @@ class EpubPackageTests(unittest.TestCase):
         from epub_package import EpubXmlEncodingError, parse_epub_xml
         declaration = (b'<?xml version="1.0" encoding="utf-8"'
                        + b' ' * (64 * 1024) + b'?>')
-        with self.assertRaises(EpubXmlEncodingError):
-            parse_epub_xml(declaration + b'<package/>')
+        for bom in (b'', b'\xef\xbb\xbf'):
+            with self.subTest(bom=bom), self.assertRaises(EpubXmlEncodingError):
+                parse_epub_xml(bom + declaration + b'<package/>')
         container = (declaration +
                      b'<container xmlns="urn:oasis:names:tc:opendocument:'
                      b'xmlns:container"><rootfiles><rootfile '
