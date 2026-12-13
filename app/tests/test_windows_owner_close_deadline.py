@@ -29,11 +29,15 @@ class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
         self.process = Mock(pid=9001, stdout=io.StringIO(''), returncode=0)
         self.process.wait.return_value = 0
         self.process.poll.return_value = 0
+        # The owner passes an absolute deadline to the job. Both need the
+        # same clock, while unrelated threads must keep the real time module.
+        clock = SimpleNamespace(monotonic=lambda: self.clock, sleep=self.advance)
         self.patches = [
             patch.object(jobs, 'get_windows_job_api', return_value=self.api),
             patch.object(jobs.ctypes, 'get_last_error', return_value=5, create=True),
             patch.object(jobs.ctypes, 'FormatError', return_value='synthetic failure', create=True),
-            patch.object(owner, 'time', SimpleNamespace(monotonic=lambda: self.clock, sleep=self.advance)),
+            patch.object(owner, 'time', clock),
+            patch.object(jobs, 'time', clock),
         ]
         for patched in self.patches:
             patched.start()
@@ -86,6 +90,7 @@ class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
     def test_transient_failure_returns_within_real_wall_clock_deadline(self):
         timeout = .08
         with patch.object(owner, 'time', time), \
+             patch.object(jobs, 'time', time), \
              patch.object(owner, 'WINDOWS_OWNER_CLOSE_TIMEOUT_SECONDS', timeout), \
              patch.object(jobs.ctypes, 'get_last_error', return_value=170), \
              patch.object(owner.logging, 'exception'), \
