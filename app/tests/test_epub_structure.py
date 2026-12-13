@@ -1165,9 +1165,14 @@ class EpubStructureTests(unittest.TestCase):
     def test_ncx_fallback_lifts_a_group_whose_label_link_was_dead(self):
         # N15: a loose dead link ahead of a wrapped dead group must not leave an li that
         # starts with its sublist. The output matches the same TOC without that link.
-        section = '<section><h2>Part</h2><ol><li><a href="gone.xhtml">G</a></li></ol></section>'
-        for case, body in (('loose_link_first', f'<a href="gone.xhtml#x">G0</a>{section}'),
-                           ('section_only', section)):
+        dead = '<li><a href="gone.xhtml">G</a></li>'
+        section = f'<section><h2>Part</h2><ol>{dead}</ol></section>'
+        second = f'<section><h2>Part 2</h2><ol>{dead}</ol></section>'
+        for case, body, labels in (
+                ('loose_link_first', f'<a href="gone.xhtml#x">G0</a>{section}', ['Part']),
+                ('section_only', section, ['Part']),
+                ('loose_link_two_groups', f'<a href="gone.xhtml#x">G0</a>{section}{second}', ['Part', 'Part 2']),
+                ('two_groups', f'{section}{second}', ['Part', 'Part 2'])):
             with self.subTest(case=case):
                 book = self._toc_book(body, include_ncx=True)
                 text = extract_epub_text('test.epub', archive_bytes=book)
@@ -1175,10 +1180,25 @@ class EpubStructureTests(unittest.TestCase):
                     toc = self._export_nav(book, text, qwen).find('.//{*}nav')
                     self.assertEqual([f'{{{X}}}ol'], [child.tag for child in toc])
                     items = toc.findall('{*}ol/{*}li')
-                    self.assertEqual([[f'{{{X}}}span'], [f'{{{X}}}a'], [f'{{{X}}}a']],
+                    self.assertEqual([[f'{{{X}}}span']] * len(labels) + [[f'{{{X}}}a'], [f'{{{X}}}a']],
                                      [[child.tag for child in li] for li in items])
-                    self.assertEqual(['Part', 'A Cold Morning', 'The Bridge'],
+                    self.assertEqual([*labels, 'A Cold Morning', 'The Bridge'],
                                      [''.join(li.itertext()) for li in items])
+
+        # An item that keeps text or a label beside its sublist is not lifted, so no label
+        # is lost. Its shape is unchanged from round 5 (leftover issue: raw li text).
+        sub = f'<ol><li><span>Sub</span><ol>{dead}</ol></li></ol>'
+        for case, body, words in (
+                ('tail_text', f'<ol><li><a href="gone.xhtml">G</a> Note{sub}</li></ol>', ['Note', 'Sub']),
+                ('label_after_sublist', f'<ol><li><a href="gone.xhtml">G</a>{sub}<span>After</span></li></ol>',
+                 ['Sub', 'After'])):
+            with self.subTest(case=case):
+                book = self._toc_book(body, include_ncx=True)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual([*words, 'A Cold Morning', 'The Bridge'],
+                                     [part.strip() for part in toc.itertext() if part.strip()])
 
     def _fallback_links(self, chapter_body, chapter=None):
         """Publish chapter one under a TOC whose only link is dead; return each export's links."""
