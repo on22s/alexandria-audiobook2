@@ -748,6 +748,96 @@ class ModelSystemTests(unittest.TestCase):
                     self.assertTrue(report["passed"], report["findings"])
                     self.assert_clean_roles(source, reply, params, "‘", previous)
 
+    def assert_system_marks(self, previous, source, before, message, after, dropped, accept="drop"):
+        """Accept one SYSTEM reading, `dropped` or `message` with its marks, and refuse the other, in every mode."""
+        rows = {"drop": dropped, "keep": message}
+        for mode in ("llm", "lexical", "auto"):
+            params = support.get_params(mode, model_system=True)
+            chunks = [previous, source] if previous else [source]
+            analysis = list(tp.iter_chunk_quote_analyses(
+                chunks, auto_quote_roles=tp.get_segment_auto_quote_policy(params)))[-1]
+            for reading, text in rows.items():
+                with self.subTest(source=source, mode=mode, reading=reading):
+                    reply = get_rows(*before, ("SYSTEM", text), *after)
+                    report = tp.validate_segment_for_params(source, reply, params, analysis)
+                    self.assertEqual(reading == accept, report["passed"], report["findings"])
+
+    def test_whole_quoted_single_message_after_carried_speech_drops_its_marks(self):
+        # Once the carried speech closes, a later single-quoted message is a
+        # whole-quoted SYSTEM line and must drop its pair.
+        for opener, closer in (("“", "”"), ("«", "»"), ("„", "“"), ('"', '"'), ("「", "」")):
+            for message in ("‘Level up.’", "'Level up.'"):
+                for gap in ("\n\n", " "):
+                    self.assert_system_marks(
+                        f"Bob turned. {opener}Listen to me", f"now,{closer} he said.{gap}{message}{gap}She ran.",
+                        [("SPOKEN", "now,"), ("NARRATOR", "he said.")], message, [("NARRATOR", "She ran.")],
+                        "Level up.")
+
+    def test_single_quoted_message_inside_carried_speech_keeps_its_marks(self):
+        # Before the carried speech closes, the single pair is a quotation
+        # inside that speech, not a whole-quoted SYSTEM line.
+        for opener, closer in (("“", "”"), ("«", "»"), ("„", "“"), ('"', '"'), ("「", "」")):
+            for message in ("‘Level up.’", "'Level up.'"):
+                self.assert_system_marks(
+                    f"Bob turned. {opener}Listen", f"now. {message} Go,{closer} he said.", [("SPOKEN", "now.")],
+                    message, [("SPOKEN", "Go,"), ("NARRATOR", "he said.")], "Level up.", accept="keep")
+
+    def test_single_quoted_message_after_an_unclosed_opener_keeps_its_marks(self):
+        # The speech opened before the message never closes in this chunk,
+        # so the single pair is quoted inside it.
+        for opener in ("“", "«", '"', "「"):
+            for message in ("‘Level up.’", "'Level up.'"):
+                for gap in (": ", ".\n\n"):
+                    self.assert_system_marks(
+                        None, f"Bob said, {opener}Read it{gap}{message}",
+                        [("NARRATOR", "Bob said,"), ("SPOKEN", f"Read it{gap.strip()}")], message, [], "Level up.",
+                        accept="keep")
+
+    def test_whole_quoted_message_after_crossing_marks_drops_its_marks(self):
+        # Crossing marks before it must not hide the message's own pair.
+        for message in ("‘Level up.’", "“Level up.”", "«Level up.»", "「Level up.」", "'Level up.'"):
+            for gap in (" ", "\n\n"):
+                self.assert_system_marks(
+                    None, f"“Run ‘now,” Bob said.’{gap}{message}",
+                    [("SPOKEN", "Run ‘now,"), ("NARRATOR", "Bob said.’")], message, [], "Level up.")
+
+    def test_paragraph_opener_followed_by_another_convention_keeps_its_mark(self):
+        # Item 4 drops only an opener that the next paragraph continues. A
+        # paragraph that opens a different mark does not continue it.
+        for opener in ("“", "«", '"'):
+            for later in ("«Wait here.»", "“Wait here.”", "「Wait here.」"):
+                if later[0] == opener:
+                    continue
+                for previous, head, before in (
+                        (None, "", []),
+                        ("“Go home.", "The door shut. “Fine.” she said.\n\n",
+                         [("NARRATOR", "The door shut."), ("SPOKEN", "Fine."), ("NARRATOR", "she said.")])):
+                    self.assert_system_marks(previous, f"{head}{opener}Level up.\n\n{later}", before,
+                                             f"{opener}Level up.", [("SPOKEN", "Wait here.")], "Level up.",
+                                             accept="keep")
+
+    def test_whole_quoted_message_after_an_inferred_close_drops_its_marks(self):
+        # A new “ while a speech is open infers the missing close. The
+        # message it opens is a whole-quoted SYSTEM line.
+        for head, before in (("“Run now. ", [("SPOKEN", "Run now.")]),
+                             ("Bob said, “Run now. ", [("NARRATOR", "Bob said,"), ("SPOKEN", "Run now.")])):
+            for tail, after in ((" Bob said.", [("NARRATOR", "Bob said.")]), ("", [])):
+                self.assert_system_marks(None, f"{head}“Level up.”{tail}", before, "“Level up.”", after, "Level up.")
+
+    def test_row_mark_pairs_only_inside_its_own_paragraph(self):
+        # The row dropped the opener two paragraphs up. Its closer cannot
+        # pair with that opener, so the closer is masked as a stray mark.
+        for opener, closer in (("“", "”"), ("«", "»"), ('"', '"'), ("「", "」")):
+            source = f"Level up.\n\nSkill {opener}acquired.\n\nDash{closer} now"
+            reply = get_rows(("SYSTEM", f"Level up.\n\nSkill acquired.\n\nDash{closer} now"))
+            for mode in ("llm", "auto"):
+                with self.subTest(opener=opener, mode=mode):
+                    params = support.get_params(mode, model_system=True)
+                    analysis = list(tp.iter_chunk_quote_analyses(
+                        [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))[0]
+                    self.assertEqual(f"Level up.\n\nSkill {opener}acquired.\n\nDash  now",
+                                     get_system_quote_analysis(source, reply, analysis).get("system_masked_source"))
+
     def test_literal_mark_keeps_wordless_and_unfinished_regions_once(self):
         message = "Skill “Dash acquired."
         source = f"now,” he said.\n\n{message}\n\nShe ran. “!”"
