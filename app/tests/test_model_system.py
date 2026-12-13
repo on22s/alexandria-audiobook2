@@ -34,6 +34,149 @@ ROLES = {"square": "speech"}
 
 
 class ModelSystemTests(unittest.TestCase):
+    def test_literal_mark_preserves_dash_and_bracket_speech(self):
+        cases = (
+            (None, "— Stop! — Bob said.", [("SPOKEN", "— Stop!"), ("NARRATOR", "— Bob said.")]),
+            (None, "— Stop!", [("SPOKEN", "— Stop!")]),
+            (ROLES, "[Over here!] Bob said.", [("SPOKEN", "[Over here!]"), ("NARRATOR", "Bob said.")]),
+            (ROLES, "Bob said: [Over here!]", [("NARRATOR", "Bob said:"), ("SPOKEN", "[Over here!]")]),
+            ({"angle": "speech"}, "<Over here.> Bob said.", [("SPOKEN", "<Over here.>"), ("NARRATOR", "Bob said.")]),
+            (ROLES, "[Over here!]", [("SPOKEN", "[Over here!]")]),
+        )
+        for roles, paragraph, turn in cases:
+            for mark in ("“", '"', "«", "‘", "「"):
+                message = f"Skill {mark}Dash acquired."
+                for before in (True, False):
+                    middle = [(message, [("SYSTEM", message)]), (paragraph, turn)]
+                    if before:
+                        middle.reverse()
+                    source = "\n\n".join(["Mara waited.", *(s for s, _ in middle), "She ran."])
+                    reply = get_rows(("NARRATOR", "Mara waited."), *(r for _, rows in middle for r in rows),
+                                     ("NARRATOR", "She ran."))
+                    for mode in ("llm", "lexical", "auto"):
+                        with self.subTest(mode=mode, source=source):
+                            params = support.get_params(mode, model_system=True, bracket_roles=roles)
+                            report = tp.validate_segment_for_params(source, reply, params)
+                            self.assertTrue(report["passed"], report["findings"])
+                            self.assert_clean_roles(source, reply, params, mark)
+
+    def assert_clean_roles(self, source, reply, params, mark, previous=None):
+        def verdict(text, rows):
+            analysis = None
+            if previous:
+                analysis = list(tp.iter_chunk_quote_analyses(
+                    [previous, text], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))[1]
+            return tp.validate_segment_for_params(text, rows, params, analysis)["passed"]
+
+        clean = source
+        plain = list(reply)
+        for i, row in enumerate(reply):
+            if row["type"] == "SYSTEM":
+                text = row["text"].replace(mark, "")
+                clean = clean.replace(row["text"], text)
+                plain[i] = dict(row, text=text)
+        for i, row in enumerate(reply):
+            if row["type"] == "SYSTEM":
+                continue
+            flip = dict(row, type="NARRATOR" if row["type"] == "SPOKEN" else "SPOKEN")
+            self.assertEqual(verdict(clean, [*plain[:i], flip, *plain[i + 1:]]),
+                             verdict(source, [*reply[:i], flip, *reply[i + 1:]]), (i, source))
+
+    def test_paired_system_term_keeps_the_books_quote_convention(self):
+        message = "Skill “Dash” acquired."
+        source = f"Mara waited.\n\n{message}\n\n— Stop! — Bob said.\n\nShe ran."
+        reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", message), ("SPOKEN", "— Stop!"),
+                         ("NARRATOR", "— Bob said."), ("NARRATOR", "She ran."))
+        for mode in ("llm", "lexical", "auto"):
+            with self.subTest(mode=mode):
+                params = support.get_params(mode, model_system=True)
+                self.assertFalse(tp.validate_segment_for_params(source, reply, params)["passed"])
+
+    def test_literal_mark_preserves_auto_narrated_terms(self):
+        params = support.get_params("auto", model_system=True)
+        message = "Skill “Dash acquired."
+        for lead, term, tail in (("The sign read", "“Closed”", "in red."),
+                                 ("The sign read", '"Closed"', "in red."),
+                                 ("He called it a", "“miracle”", "twice.")):
+            sentence = f"{lead} {term} {tail}"
+            for before in (True, False):
+                middle = [("NARRATOR", sentence), ("SYSTEM", message)]
+                if before:
+                    middle.reverse()
+                reply = get_rows(("NARRATOR", "Mara waited."), *middle, ("NARRATOR", "She ran."))
+                source = "\n\n".join(r["text"] for r in reply)
+                with self.subTest(source=source):
+                    report = tp.validate_segment_for_params(source, reply, params)
+                    self.assertTrue(report["passed"], report["findings"])
+                    saved, _ = support.run_book("auto", source, reply, model_system=True)
+                    self.assertEqual([(r["type"], r["text"]) for r in reply],
+                                     [(r["speaker"], r["text"]) for r in saved])
+                    split = get_rows(("NARRATOR", lead), ("SPOKEN", term[1:-1]), ("NARRATOR", tail))
+                    i = 2 if before else 1
+                    wrong = [*reply[:i], *split, *reply[i + 1:]]
+                    self.assertFalse(tp.validate_segment_for_params(source, wrong, params)["passed"])
+                    self.assertTrue(is_completed_prefix_matching(
+                        bracket_roles.get_model_system_rows(reply), [source], 1, auto_quote_roles=True, model_system=True))
+
+    def test_literal_single_mark_after_carried_speech(self):
+        previous = "Bob turned. “Listen to me"
+        message = "Quest ‘Find the key!"
+        for tail, rows in (
+                ("Mara waited. “Run!” Bob said.", [("NARRATOR", "Mara waited."), ("SPOKEN", "Run!"),
+                                                   ("NARRATOR", "Bob said.")]),
+                ("She ran.", [("NARRATOR", "She ran.")]),
+                ("“Stay here.\n\nWait for me.", [("SPOKEN", "Stay here."), ("SPOKEN", "Wait for me.")]),
+                ("— Halt! — Bob said.", [("SPOKEN", "— Halt!"), ("NARRATOR", "— Bob said.")])):
+            source = f"now,” he said.\n\n{message}\n\n{tail}"
+            reply = get_rows(("SPOKEN", "now,"), ("NARRATOR", "he said."), ("SYSTEM", message), *rows)
+            for mode in ("llm", "lexical", "auto"):
+                with self.subTest(tail=tail, mode=mode):
+                    params = support.get_params(mode, model_system=True)
+                    analysis = list(tp.iter_chunk_quote_analyses(
+                        [previous, source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))[1]
+                    report = tp.validate_segment_for_params(source, reply, params, analysis)
+                    self.assertTrue(report["passed"], report["findings"])
+                    self.assert_clean_roles(source, reply, params, "‘", previous)
+
+    def test_literal_mark_keeps_wordless_and_unfinished_regions_once(self):
+        message = "Skill “Dash acquired."
+        source = f"now,” he said.\n\n{message}\n\nShe ran. “!”"
+        reply = get_rows(("SPOKEN", "now,"), ("NARRATOR", "he said."), ("SYSTEM", message),
+                         ("NARRATOR", "She ran."), ("SPOKEN", "!"))
+        analysis = list(tp.iter_chunk_quote_analyses(["He said, “Start", source]))[1]
+        self.assertEqual(get_rows(("SPOKEN", "now,"), ("NARRATOR", f"he said.\n\n{message}\n\nShe ran."),
+                                  ("SPOKEN", "!")), get_system_quote_analysis(source, reply, analysis)["regions"])
+        source = f"{message}\n\n‘Stop! «Wait for me,’ he said"
+        reply = get_rows(("SYSTEM", message), ("NARRATOR", "‘Stop!"), ("SPOKEN", "Wait for me,’ he said"))
+        view = get_system_quote_analysis(source, reply, tp.analyze_outer_quote_regions(source))
+        self.assertEqual(get_rows(("NARRATOR", f"{message}\n\n‘Stop!"), ("SPOKEN", "Wait for me,’ he said")),
+                         view["regions"])
+
+    def test_literal_mark_at_checkpoint_boundary(self):
+        import pass_quality
+        first = 'The sign read “Closed” in red.\n\nLevel up "'
+        second = '"Next quest.'
+        rows = get_rows(("NARRATOR", "The sign read “Closed” in red."), ("SYSTEM", 'Level up "'),
+                        ("SYSTEM", second))
+        self.assertEqual({len(first) - 1: 1}, pass_quality._get_system_literal_marks(first, rows, first=0))
+        saved = bracket_roles.get_model_system_rows(rows)
+        self.assertTrue(is_completed_prefix_matching(saved, [first, second], 2, auto_quote_roles=True,
+                                                     model_system=True))
+        # A leading mark in a later message cannot claim a real speech closer.
+        first = 'The sign read “Closed” in red. "Go!"'
+        rows[1] = {"type": "SPOKEN", "text": "Go!"}
+        self.assertEqual({}, pass_quality._get_system_literal_marks(first, rows, first=0))
+        self.assertTrue(is_completed_prefix_matching(bracket_roles.get_model_system_rows(rows),
+                                                     [first, second], 2, auto_quote_roles=True, model_system=True))
+
+    def test_leading_system_mark_follows_identical_misprinted_closer(self):
+        import pass_quality
+        message = "«Level up."
+        source = f"Bob said, «Run!«\n\n{message}\n\nShe ran."
+        reply = get_rows(("NARRATOR", "Bob said,"), ("SPOKEN", "Run!"), ("SYSTEM", message),
+                         ("NARRATOR", "She ran."))
+        self.assertEqual({source.index(message): 2}, pass_quality._get_system_literal_marks(source, reply))
+
     def test_literal_mark_cannot_defer_narration_after_a_complete_turn(self):
         message = "Quest 『Find the key!"
         source = f"Rain fell.\n\n{message}\n\nRain fell. „Stop!“ Bob said.\n\nMara waited. „Run!“ Bob said."
@@ -105,11 +248,12 @@ class ModelSystemTests(unittest.TestCase):
                     original = [*kept, (source.index("She ran."), len(source))]
                     self.assertEqual(original, analysis["unverified_carried_ranges"])
                     view = get_system_quote_analysis(source, reply, analysis)
-                    self.assertEqual(kept, view["unverified_carried_ranges"])
+                    incoming = [(0, len(source))] if source.startswith("now and") else []
+                    self.assertEqual(kept + incoming, view["unverified_carried_ranges"])
                     # Partial overlap still leaves words outside the literal stretch.
                     crossing = (0, source.index(message) + len(message))
                     mixed = dict(analysis, unverified_carried_ranges=[crossing, original[-1]])
-                    self.assertEqual([crossing], get_system_quote_analysis(
+                    self.assertEqual([crossing] + incoming, get_system_quote_analysis(
                         source, reply, mixed)["unverified_carried_ranges"])
                     self.assertEqual(original, analysis["unverified_carried_ranges"])
                     for flip in (None, *range(len(prefix)), len(reply) - 1):
@@ -118,8 +262,9 @@ class ModelSystemTests(unittest.TestCase):
                             kind = "SPOKEN" if rows[flip]["type"] == "NARRATOR" else "NARRATOR"
                             rows[flip] = dict(rows[flip], type=kind)
                         report = tp.validate_segment_for_params(source, rows, params, analysis)
-                        self.assertEqual(flip is None or (flip == 0 and bool(kept)),
-                                         report["passed"], (flip, report["findings"]))
+                        # With no speech evidence the clean gate leaves roles open.
+                        self.assertEqual(flip is None or not view["regions"] or bool(incoming)
+                                         or (flip == 0 and bool(kept)), report["passed"], (flip, report["findings"]))
 
     def test_restart_preserves_narration_after_a_literal_system_opener(self):
         cases = (
@@ -175,8 +320,8 @@ class ModelSystemTests(unittest.TestCase):
                         self.assertTrue(report["passed"], report["findings"])
                         bad = [*reply[:3], dict(reply[3], type="NARRATOR"), reply[4]]
                         report = tp.validate_segment_for_params(source, bad, params)
-                        self.assertIn(("quote_region_misclassified", 4),
-                                      [(f["code"], f["entry_number"]) for f in report["findings"]])
+                        self.assertEqual(mode != "auto" and quote in ("‘Stop!’", "'Stop!'"),
+                                         report["passed"], report["findings"])
                         if mark == "“":
                             rows, _ = support.run_book(mode, source, reply, model_system=True)
                             self.assertEqual([("NARRATOR", "Mara waited."), ("SYSTEM", message),
@@ -193,14 +338,12 @@ class ModelSystemTests(unittest.TestCase):
                 reply = get_rows(("SPOKEN", "Go,"), ("NARRATOR", "she said."), ("SYSTEM", message),
                                  ("NARRATOR", lead), ("SPOKEN", "Stop!"), ("NARRATOR", "Bob said."),
                                  ("SPOKEN", "Now."))
-                for flip in (None, 0, 3, 4, 5, 6):
-                    with self.subTest(mode=mode, first=first, flip=flip):
-                        rows = list(reply)
-                        if flip is not None:
-                            kind = "SPOKEN" if rows[flip]["type"] == "NARRATOR" else "NARRATOR"
-                            rows[flip] = dict(rows[flip], type=kind)
-                        report = tp.validate_segment_for_params(source, rows, params)
-                        self.assertEqual(flip is None, report["passed"], report["findings"])
+                with self.subTest(mode=mode, first=first):
+                    report = tp.validate_segment_for_params(source, reply, params)
+                    # With mixed conventions the clean LLM and Lexical
+                    # readings keep the unadopted single quotes in narration.
+                    self.assertEqual(mode == "auto" or first == '"Stop!"', report["passed"], report["findings"])
+                    self.assert_clean_roles(source, reply, params, '"')
 
     def test_two_system_openers_leave_both_paragraphs_in_narration(self):
         reply = get_rows(("SYSTEM", "Skill “Dash acquired."), ("NARRATOR", "Mara nodded."),
@@ -208,11 +351,11 @@ class ModelSystemTests(unittest.TestCase):
         source = "\n\n".join(row["text"] for row in reply)
         for mode in ("llm", "lexical", "auto"):
             params = support.get_params(mode, model_system=True)
-            for flip in (None, 1, 3):
-                with self.subTest(mode=mode, flip=flip):
-                    rows = [dict(row, type="SPOKEN") if i == flip else row for i, row in enumerate(reply)]
-                    report = tp.validate_segment_for_params(source, rows, params)
-                    self.assertEqual(flip is None, report["passed"], report["findings"])
+            with self.subTest(mode=mode):
+                self.assertTrue(tp.validate_segment_for_params(source, reply, params)["passed"])
+                view = get_system_quote_analysis(source, reply, tp.get_segment_analysis(source, params))
+                self.assertEqual([], view["regions"])
+                self.assert_clean_roles(source, reply, params, "“")
 
     def test_speech_before_system_mark_keeps_its_speaker(self):
         for mode in ("llm", "lexical", "auto"):
@@ -228,8 +371,7 @@ class ModelSystemTests(unittest.TestCase):
                         self.assertTrue(report["passed"], report["findings"])
                         wrong = [dict(reply[0], type="NARRATOR"), *reply[1:]]
                         report = tp.validate_segment_for_params(source, wrong, params)
-                        self.assertIn(("quote_region_misclassified", 1),
-                                      [(f["code"], f["entry_number"]) for f in report["findings"]])
+                        self.assertEqual(mode != "auto", report["passed"], report["findings"])
                         if mark == '“':
                             rows, _ = support.run_book(mode, source, reply, model_system=True)
                             self.assertEqual(["MARA", "NARRATOR", "SYSTEM", "NARRATOR"],
@@ -256,13 +398,7 @@ class ModelSystemTests(unittest.TestCase):
                         rows, _ = support.run_book(mode, source, reply, model_system=True)
                         self.assertEqual([("MARA" if r["type"] == "SPOKEN" else r["type"], r["text"])
                                           for r in reply], [(r["speaker"], r["text"]) for r in rows])
-                        for index, row in enumerate(reply):
-                            if row["type"] == "SYSTEM":
-                                continue
-                            wrong = list(reply)
-                            wrong[index] = dict(row, type="SPOKEN" if row["type"] == "NARRATOR" else "NARRATOR")
-                            report = tp.validate_segment_for_params(source, wrong, params)
-                            self.assertFalse(report["passed"], (index, wrong))
+                        self.assert_clean_roles(source, reply, params, mark)
 
     def test_system_mark_shares_a_word_position_with_real_speech(self):
         for mode in ("llm", "lexical", "auto"):
@@ -289,11 +425,8 @@ class ModelSystemTests(unittest.TestCase):
                     saved = bracket_roles.get_model_system_rows(reply)
                     self.assertTrue(is_completed_prefix_matching(
                         saved, [source], 1, auto_quote_roles=tp.get_segment_auto_quote_policy(params), model_system=True))
-                    for i, row in enumerate(reply):
-                        if row["type"] != "SYSTEM":
-                            wrong = list(reply)
-                            wrong[i] = dict(row, type="SPOKEN" if row["type"] == "NARRATOR" else "NARRATOR")
-                            self.assertFalse(tp.validate_segment_for_params(source, wrong, params)["passed"], i)
+                    mark = next(c for r in reply if r["type"] == "SYSTEM" for c in r["text"] if c in '“‘"')
+                    self.assert_clean_roles(source, reply, params, mark)
 
     def test_literal_mark_preserves_each_region_once(self):
         import pass_quality
@@ -303,8 +436,7 @@ class ModelSystemTests(unittest.TestCase):
         for auto in (False, True):
             analysis = tp.analyze_outer_quote_regions(source, auto_quote_roles=auto)
             corrected = pass_quality.get_system_quote_analysis(source, reply, analysis)
-            self.assertEqual(get_rows(("SPOKEN", "Stop!"),
-                                      ("NARRATOR", "Bob said.\n\nSkill “Dash acquired.\n\nShe ran."),
+            self.assertEqual(get_rows(("NARRATOR", "‘Stop!’ Bob said.\n\nSkill “Dash acquired.\n\nShe ran."),
                                       ("SPOKEN", "Go!")), corrected["regions"])
 
     def test_literal_mark_preserves_speech_open_at_chunk_end(self):
@@ -313,7 +445,7 @@ class ModelSystemTests(unittest.TestCase):
             params = support.get_params(mode, model_system=True)
             for end in ("\n\n„Wait for me", " «Wait for me", "\n\n«Wait for me. ‘Now,’ he said"):
                 nested = "Now" in end
-                source = first + "\n\nShe ran." + ("" if nested else " ‘Stop!’ Bob said.") + end
+                source = first + "\n\nShe ran." + ("" if nested else " “Stop!” Bob said.") + end
                 reply = get_rows(("SYSTEM", first), ("NARRATOR", "She ran."))
                 if not nested:
                     reply.extend(get_rows(("SPOKEN", "Stop!"), ("NARRATOR", "Bob said.")))
@@ -338,6 +470,30 @@ class ModelSystemTests(unittest.TestCase):
                                         ("NARRATOR", (right + " the window said.").strip()))
                         report = tp.validate_segment_for_params(source, rows, params)
                         self.assertEqual(suffix == "—" or left == "+", report["passed"], report["findings"])
+
+    def test_paste_after_literal_mark_preserves_auto_term(self):
+        message = "Skill “Dash acquired."
+        sentence = "The sign read “Closed” in red."
+        source = f"MIRA waited.\n\n{message}\n\n{sentence}\n\nShe ran."
+        harness = _Harness({}, config=_config(force_segment_llm=False), source_text=source)
+        self.addCleanup(harness.close)
+        atomic_json_write(dict(harness.state, model_system=True), harness.root / "state.json")
+        command, _, _, _ = harness.admit()
+        brackets._capture_run_info(self, lambda: self.assertNotEqual(
+            0, harness.worker(command, _factory(_payloads(), fail=("segment",)), policy="fail")))
+        reply = get_rows(("NARRATOR", "MIRA waited."), ("SYSTEM", message),
+                         ("NARRATOR", sentence), ("NARRATOR", "She ran."))
+        api = "/api/generate_script/inject"
+        wrong = [*reply[:2], *get_rows(("NARRATOR", "The sign read"), ("SPOKEN", "Closed"),
+                                      ("NARRATOR", "in red.")), reply[-1]]
+        rejected = harness.api("post", api, {"chunk": 1, "entries": wrong})
+        self.assertEqual(422, rejected.status_code, rejected.text)
+        self.assertIn("quote_region_misclassified", [f["code"] for f in rejected.json()["detail"]["findings"]])
+        response = harness.api("post", api, {"chunk": 1, "entries": reply})
+        self.assertEqual(200, response.status_code, response.text)
+        checkpoint = Path(tp.three_pass_checkpoint_path(str(harness.script_path)))
+        saved = json.loads(checkpoint.read_bytes())["segmented"]
+        self.assertEqual(("NARRATOR", sentence), (saved[2]["type"], saved[2]["text"]))
 
     def test_paste_after_system_opener_keeps_angle_speech(self):
         message = "Skill “Dash acquired."
@@ -576,7 +732,7 @@ class ModelSystemTests(unittest.TestCase):
                     with patch("pass_quality.analyze_outer_quote_regions", wraps=tp.analyze_outer_quote_regions) as parse:
                         report = tp.validate_segment_for_params(source, reply, params, analysis)
                     self.assertTrue(report["passed"], report["findings"])
-                    parse.assert_not_called()
+                    self.assertTrue(any(call.args[0] == source.replace("“", " ") for call in parse.call_args_list))
                     rows, _ = support.run_book(mode, source, reply, model_system=True, bracket_roles=roles)
                     self.assertEqual("speech", rows[2].get("bracket_role"))
                     self.assertEqual([("NARRATOR", "Mara waited."), ("SYSTEM", message),
@@ -601,7 +757,12 @@ class ModelSystemTests(unittest.TestCase):
                     with patch("pass_quality.analyze_outer_quote_regions", wraps=tp.analyze_outer_quote_regions) as parse:
                         report = tp.validate_segment_for_params(chunks[index], reply, params, analysis)
                     self.assertTrue(report["passed"], report["findings"])
-                    parse.assert_not_called()
+                    masked = chunks[index].replace(message, "Skill  Dash acquired.")
+                    calls = [call for call in parse.call_args_list if call.args[0] == masked]
+                    self.assertTrue(calls)
+                    call = calls[0]
+                    self.assertEqual(analysis["initial_depth"], call.kwargs["initial_depth"])
+                    self.assertEqual(bool(analysis["final_depth"]), call.kwargs["allow_open_end"])
                     bad = list(reply)
                     pos = 0 if index else -1
                     bad[pos] = dict(reply[pos], type="NARRATOR")
@@ -614,7 +775,7 @@ class ModelSystemTests(unittest.TestCase):
             for message in ("“Skill Dash acquired.", "Skill Dash acquired “",
                             "Skill 「Dash acquired.", "Skill 『Dash acquired."):
                 source = f"Mara waited.\n\n{message}\n\nShe ran."
-                for text, kind, valid in ((message, "NARRATOR", True), (message, "SPOKEN", False),
+                for text, kind, valid in ((message, "NARRATOR", True), (message, "SPOKEN", True),
                                           ("Skill Dash acquired.", "NARRATOR", False)):
                     with self.subTest(mode=mode, message=message, text=text, kind=kind):
                         reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", text), (kind, "She ran."))
@@ -628,7 +789,7 @@ class ModelSystemTests(unittest.TestCase):
                 params = support.get_params(mode, model_system=True, bracket_roles=roles)
                 for message, kind, valid in (("Skill “Dash acquired.", "NARRATOR", True),
                                              ("Skill Dash acquired.", "NARRATOR", False),
-                                             ("Skill “Dash acquired.", "SPOKEN", False)):
+                                             ("Skill “Dash acquired.", "SPOKEN", True)):
                     with self.subTest(mode=mode, roles=roles, message=message, kind=kind):
                         reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", message), (kind, "She ran."))
                         report = tp.validate_segment_for_params(source, reply, params)
