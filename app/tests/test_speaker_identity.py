@@ -21,7 +21,7 @@ from speaker_identity import (build_speaker_consistency_report,
                               get_case_folded,
                               _main_identity_key,
                               _is_extended_person_name, _is_identity_mark,
-                              _OPTIONAL_IDENTITY_MARKS, _uncertain_candidates)
+                              _uncertain_candidates)
 
 
 def _entry(speaker):
@@ -1062,12 +1062,17 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
 
 
 class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
-    # Every row of _IDENTITY_MARK_SCRIPTS that owns at least one Mn/Mc code
-    # point under the interpreter's Unicode tables. This drives the generated
-    # assertions and also keeps the historical row mutants killed: a mutant row
-    # name ("XXKHOJKIXX") stops matching its marks, so the exact name must still
-    # be present and own marks. MULTANI, KAWI, TULU-TIGALARI, GURUNG KHEMA and
-    # NEW TAI LUE own none (see NO_MARK_SCRIPTS).
+    # An independent code point list catches edits to the production
+    # name fragments. New marks require review when Unicode adds them.
+    OPTIONAL_MARKS = {
+        0x093C, 0x0951, 0x0952, 0x0953, 0x0954, 0x09BC, 0x09FE, 0x0A3C,
+        0x0A51, 0x0A75, 0x0ABC, 0x0AFD, 0x0AFE, 0x0AFF, 0x0B3C, 0x0B55,
+        0x0C3C, 0x0CBC, 0x0E4E, 0x0ECE, 0x0F18, 0x0F19, 0x0F35, 0x0F37,
+        0x0F39, 0x0F86, 0x0F87, 0x0FC6, 0x1A7F, *range(0x1B6B, 0x1B74),
+        0x1C37, 0x110BA, 0x111C9, 0x111CA, 0x11236, 0x112E9, 0x1133C,
+        0x11446, 0x1145E, 0x114C3, 0x115C0, 0x11640, 0x116B7, 0x1183A,
+        0x11943, 0x11A37, 0x11D42, 0x11F5A,
+    }
     MARKED_SCRIPTS = (
         "DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "ORIYA", "TAMIL",
         "TELUGU", "KANNADA", "MALAYALAM", "SINHALA", "BRAHMI", "KAITHI",
@@ -1082,12 +1087,14 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         "CHAM", "TAGALOG", "HANUNOO", "BUHID", "TAGBANWA", "TAI THAM",
         "TAI VIET",
     )
-    # The remaining rows (MULTANI, KAWI, TULU-TIGALARI, GURUNG KHEMA and
-    # NEW TAI LUE) own no Mn/Mc code points in Python 3.10's unicodedata
-    # (Unicode 13.0.0). The assertion below is deliberately version-sensitive:
-    # KAWI arrives in Unicode 15.0 and TULU-TIGALARI/GURUNG KHEMA in 16.0, so a
-    # newer interpreter fails here instead of silently invalidating the
-    # "equivalent (Unicode 13.0)" classification in the PR table.
+    if int(unicodedata.unidata_version.split(".")[0]) >= 15:
+        MARKED_SCRIPTS += ("KAWI",)
+    if int(unicodedata.unidata_version.split(".")[0]) >= 16:
+        MARKED_SCRIPTS += ("TULU-TIGALARI", "GURUNG KHEMA")
+
+    def test_ukrainian_yi_loses_the_accent_but_i_and_y_stay_distinct(self):
+        self.assertEqual(_identity_key("і"), _identity_key("ї"))
+        self.assertNotEqual(_identity_key("и"), _identity_key("ї"))
 
     def test_every_identity_mark_script_row_preserves_its_marks(self):
         # Generated from _IDENTITY_MARK_SCRIPTS against the running
@@ -1111,7 +1118,7 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
             with self.subTest(script=script):
                 self.assertTrue(marks, f"{script} owns no Mn/Mc code point in this unicodedata")
             for char, name in marks:
-                optional = any(word in name for word in _OPTIONAL_IDENTITY_MARKS)
+                optional = ord(char) in self.OPTIONAL_MARKS
                 with self.subTest(script=script, mark=name):
                     if optional:
                         self.assertFalse(_is_identity_mark(char))
@@ -2325,6 +2332,38 @@ class RespellingAliasChainTests(unittest.TestCase):
                 ({"Kılıç": "KILIÇ", "KILIÇ": "Hero"}, "KILIÇ"),
                 ({self.OLD: self.ATOMIC, self.ATOMIC: "Hero"}, self.ATOMIC),
                 ({self.ATOMIC: self.OLD, self.OLD: "Hero"}, self.OLD))
+
+    def test_terminal_respellings_keep_the_first_sources_target(self):
+        from pass_quality import _resolve_alias_canonical
+        from speaker_identity import get_alias_resolution_index
+        edges = {"Kılıç": "kılıç", "Kiliç": "Kılıç"}
+        for registry in (edges, dict(reversed(edges.items()))):
+            index = get_alias_resolution_index(get_validated_alias_graph(registry))
+            # A second hop can mask a wrong first choice for a folded query.
+            self.assertEqual("Kılıç", registry[index.get_next_source("Kilic")])
+            for spelling in ("Kiliç", "Kılıç", "KILIC"):
+                self.assertEqual("Kılıç", _resolve_alias_canonical(spelling, registry, index))
+            self.assertEqual({"Kiliç": "Kılıç"}, get_resolved_speaker_merge_map(registry))
+
+    def test_respelling_cycle_keeps_its_single_exit(self):
+        from pass_quality import _resolve_alias_canonical
+        registry = {"KILIÇ": "Kılıç", "Kılıç": "KILIÇ", "kiliç": "Mara"}
+        self.assertEqual(registry, get_validated_alias_graph(registry))
+        self.assertEqual(dict.fromkeys(registry, "Mara"), get_resolved_speaker_merge_map(registry))
+        for name in registry:
+            self.assertEqual("Mara", _resolve_alias_canonical(name, registry))
+        with self.assertRaisesRegex(ValueError, "conflicting normalized targets"):
+            get_validated_alias_graph({**registry, "kılıç": "Bela"})
+
+    def test_unrelated_sources_need_no_pre_fold_comparisons(self):
+        from unittest.mock import patch
+        import speaker_identity
+        registry = {f"Alias{i}": f"Name{i}" for i in range(1000)}
+        with patch.object(speaker_identity, "_get_pre_fold_key",
+                          wraps=speaker_identity._get_pre_fold_key) as legacy:
+            index = speaker_identity.get_alias_resolution_index(get_validated_alias_map(registry))
+            self.assertEqual("Alias999", index.get_next_source("alias999"))
+            legacy.assert_not_called()
 
     def test_a_respelling_chain_loads_and_every_spelling_reaches_its_target(self):
         from pass_quality import _resolve_alias_canonical

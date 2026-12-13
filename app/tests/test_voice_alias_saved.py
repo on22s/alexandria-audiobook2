@@ -17,7 +17,7 @@ import generate_personas
 from project import ProjectManager
 from routers import voices as voices_module
 from tts import (get_chunk_render_voice_selection, get_chunk_voice_inputs,
-                 get_resolved_speaker)
+                 get_resolved_speaker, resolve_flat_ensemble_members, VoiceAliasResolutionError)
 
 
 def save(voice_path, payload):
@@ -95,6 +95,51 @@ class VoiceSpellingResolutionTests(unittest.TestCase):
             saved, "José", {"speaker": "José", "text": "Hello."}, 0)
         self.assertEqual("ANNA", canonical)
         self.assertEqual("Ryan", resolved["ANNA"]["voice"])
+
+    def test_render_batch_scans_variants_once_and_skips_exact_keys(self):
+        import speaker_identity as identity
+        voices = {f"PERSON{i}": {"type": "custom", "voice": "Ryan"} for i in range(500)}
+        for spelling, expected, main_calls, folded_calls in (
+                ("PERSON499", "PERSON499", 0, 0),
+                ("Person499", "PERSON499", 501, 0),
+                ("Pérson499", "PERSON499", 501, 501),
+                ("Other", "Other", 501, 501)):
+            with self.subTest(spelling=spelling), \
+                 patch.object(identity, "get_main_speaker_identity_key",
+                              wraps=identity.get_main_speaker_identity_key) as main, \
+                 patch.object(identity, "get_speaker_identity_key",
+                              wraps=identity.get_speaker_identity_key) as folded:
+                root, _, _ = get_chunk_render_voice_selection(
+                    voices, spelling, {"speaker": spelling, "text": "Hello."}, 0)
+                self.assertEqual(expected, root)
+                self.assertLessEqual(main.call_count, main_calls)
+                self.assertLessEqual(folded.call_count, folded_calls)
+
+    def test_stored_alias_and_member_names_never_use_script_fallback(self):
+        voices = {"JOSÉ": {"type": "custom", "voice": "Ryan"},
+                  "LEAD": {"alias_of": "José"},
+                  "GROUP": {"type": "ensemble", "members": ["José"]}}
+        self.assertEqual("JOSÉ", get_resolved_speaker("José", voices))
+        self.assertEqual("José", get_resolved_speaker("Lead", voices))
+        self.assertEqual("José", get_chunk_render_voice_selection(
+            voices, "Lead", {"speaker": "Lead"}, 0)[0])
+        self.assertEqual({"GROUP", "José"}, set(get_chunk_voice_inputs(voices, {"speaker": "Group"}, 0)))
+        with self.assertRaisesRegex(ValueError, "José.*no voice configuration"):
+            resolve_flat_ensemble_members(voices, voices["GROUP"])
+        self.assertEqual(["JOSÉ"], resolve_flat_ensemble_members(voices, {"members": ["JOSÉ"]}))
+
+    def test_variant_roots_preserve_ambiguity_cycles_and_corrupt_entries(self):
+        voices = {"MIRA": {"alias_of": "Mira"}, "Mira": {"alias_of": "MIRA"}}
+        self.assertEqual("mira", get_resolved_speaker("mira", voices))
+        for config, error in (({"MIRA": {"alias_of": "BEA"}, "BEA": {"alias": "MIRA"}}, "cycle"),
+                              ({"MIRA": "broken"}, "malformed")):
+            with self.assertRaisesRegex(VoiceAliasResolutionError, error):
+                get_resolved_speaker("mira", config)
+
+    def test_narrator_script_variant_selects_the_configured_voice(self):
+        voices = {"NARRATOR": {"type": "custom", "voice": "Ryan"}}
+        self.assertEqual("Ryan", get_chunk_voice_inputs(
+            voices, {"speaker": "Narrator", "text": "Hello."}, 0)["NARRATOR"]["voice"])
 
     def test_an_ordinary_exact_alias_control_still_resolves(self):
         voices = {"ALICE": {"type": "custom", "voice": "Serena", "seed": "-1"},

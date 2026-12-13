@@ -644,8 +644,8 @@ def load_cast(path):
     `identity_collisions` lists the accent-only cast collisions the #2378 fold
     joins and main accepted (see `get_cast_identity_collisions`): one row per
     colliding canonical or alias identity, with `kind`, `variants` and, for an
-    alias two characters claim, `owners`. It is review data, not a refusal, and
-    no route returns it today; UI wiring is tracked in #2468.
+    alias two characters claim, `owners`. The cast list routes return these
+    rows for review without refusing the cast (#2468).
     """
     with open(path, "rb") as handle:
         raw = handle.read()
