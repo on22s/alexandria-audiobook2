@@ -2,6 +2,7 @@
 linear lineage, and force/reuse merge-layout agreement."""
 import gc
 import json
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -100,7 +101,7 @@ class LineageScale(unittest.TestCase):
                  'instruct': ''} for index in range(count)]
 
     def _timed(self, count):
-        """Best of three timings with the collector paused.
+        """Measure the scan thread with the collector paused.
 
         A full generational collection landing inside one corpus-sized call adds
         the same fixed pause whether the scan is linear or not, and a shard-sized
@@ -109,14 +110,18 @@ class LineageScale(unittest.TestCase):
         """
         source = self._rows(count)
         output = [dict(item) for item in source]
+        # Exclude time descheduled behind other shards. Windows thread CPU
+        # ticks can be coarser than the small scan, so sample wall time there.
+        use_cpu = sys.platform != 'win32' and hasattr(time, 'thread_time')
+        clock = time.thread_time if use_cpu else time.perf_counter
         collector_was_enabled = gc.isenabled()
         gc.disable()
         try:
             elapsed = None
-            for _ in range(3):
-                start = time.perf_counter()
+            for _ in range(3 if use_cpu else 5):
+                start = clock()
                 templates = rev.get_review_source_order_templates(output, source)
-                run = time.perf_counter() - start
+                run = clock() - start
                 elapsed = run if elapsed is None else min(elapsed, run)
         finally:
             if collector_was_enabled:
