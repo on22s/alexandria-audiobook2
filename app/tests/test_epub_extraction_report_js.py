@@ -6,6 +6,28 @@ from tests.test_ui_help_js import DOM_FIXTURE
 
 
 class EpubExtractionReportJsTests(unittest.TestCase):
+    def test_localized_encoding_warning_alone_and_with_rebuilt_navigation(self):
+        source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
+        code = DOM_FIXTURE + r'''
+const source=fs.readFileSync(process.argv[1],'utf8');
+const start=source.indexOf('function renderEpubExtractionReport(');
+vm.runInContext(source.slice(start,source.indexOf('window.renderEpubExtractionReport =',start)),context);
+const key='script.upload.ambiguous-navigation';
+for(const locale of ['en','zh-CN','ja','es-419']){
+    const catalog=JSON.parse(fs.readFileSync(require('path').resolve(process.argv[1],'../../i18n/ui.'+locale+'.json'),'utf8'));
+    assert.ok(catalog[key],locale);
+    context.t=(id,english,values)=>catalog[id].replace('{members}',values?.members);
+    const warning=context.getReadaloudWarning({readaloud_warning_key:key,readaloud_warning:'Fallback'});
+    assert.equal(warning,catalog[key]);
+    const prior='script.upload.rebuilt-nav';
+    const both=context.getReadaloudWarning({readaloud_warning_key:prior,readaloud_warning_values:{members:'nav.xhtml'},
+        readaloud_warning:'Fallback',ambiguous_navigation_encoding:true});
+    assert.equal(both,catalog[prior].replace('{members}','nav.xhtml')+' '+catalog[key]);
+}
+'''
+        result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_real_upload_handler_fences_reports_and_uses_text_only(self):
         source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
         markup = (source.parent.parent / 'index.html').read_text(encoding='utf-8')
