@@ -1887,6 +1887,31 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             self.assertNotIn('label None', ' '.join(messages))
             self.assertNotIn('Caf', ' '.join(messages))
 
+    def test_export_progress_reports_two_encodings_without_the_title(self):
+        # #2957. GBK 璧為將 also reads as UTF-8 赞錢; the progress line names the file only.
+        from project import ProjectManager
+        from readalong_export import build_epub_export
+        from tests import test_readalong_r4 as fixtures
+        source = fixtures._make_source_epub_nested()
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
+        ambiguous = (b'<?xml version="1.0" encoding="GBK"?>'
+                     + nav.replace(b'Chapter One', b'Chapter 12 ' + '璧為將'.encode('gbk')))
+        raw = _put_member(source, 'OEBPS/nav.xhtml', ambiguous)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(fixtures, '_make_source_epub_nested', return_value=raw):
+                fixtures._setup_epub_book(tmp, ['Chapter One', 'Hello synthetic world.',
+                                                'Second paragraph here.', 'Quoted line here.',
+                                                'First list item.'])
+            messages = []
+            ok, message = build_epub_export(ProjectManager(tmp), lambda: False, messages.append)
+            self.assertTrue(ok, message)
+            self.assertIn('Two encodings are possible for OEBPS/nav.xhtml. Check the chapter titles.',
+                          messages)
+            joined = ' '.join(messages)
+            for words in ('Chapter 12', '璧', '赞', 'label'):
+                self.assertNotIn(words, joined)
+
 
 class ShortChineseNavigationTests(unittest.TestCase):
     """#2957. Both readings are strict. Only one belongs in the audiobook."""

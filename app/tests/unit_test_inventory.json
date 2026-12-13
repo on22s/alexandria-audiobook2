@@ -7120,6 +7120,7 @@
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_bom_ncx_decode_failure_names_the_member"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_export_converts_legacy_ncx_labels_and_preserves_the_original"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_export_progress_names_the_mixed_label_without_its_text"
+    , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_export_progress_reports_two_encodings_without_the_title"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_label_repairs_cannot_mask_mixed_prose"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_mixed_label_positions_and_legacy_siblings"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_mixed_navigation_attributes_and_comments_do_not_survive_export"
