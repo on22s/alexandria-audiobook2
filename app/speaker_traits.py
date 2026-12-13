@@ -32,7 +32,7 @@ AGE_GROUP_NAMES = tuple(name for name, _ in AGE_GROUPS)
 STATE_CHANGE_BANDS = 2
 # A new state counts only after this many consecutive lines show it, so one
 # stray label never changes a voice while a real time skip still does. Set
-# after Mushoku Tensei Vol 1 (time_skip_traits.json): per-line age followed
+# after local_book_b Vol 1 (time_skip_traits.json): per-line age followed
 # the time skip in every chapter, but single batches flipped Roxy (an adult who
 # looks young) and gave Paul and Rudeus stray infant/teen lines.
 PERSIST_LINES = 10

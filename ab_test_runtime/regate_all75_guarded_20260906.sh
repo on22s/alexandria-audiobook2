@@ -34,6 +34,10 @@ WORK="$R/ab_test_runtime/guarded_regate_all"
 MAIN="$(git -C "$R" worktree list --porcelain 2>/dev/null | head -1 | awk '{print $2}')"
 PY="$R/app/env/bin/python"; [ -x "$PY" ] || PY="$MAIN/app/env/bin/python"
 [ -x "$PY" ] || { echo "no interpreter" >&2; exit 1; }
+LIST="$R/ab_test_runtime/regate_all75_list.tsv"
+[ -s "$LIST" ] || { echo "no adapter list at $LIST" >&2; exit 1; }
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" "$LIST" "$PY") || exit 1
 EMB="$R/dedup_analysis/embeddings_cache.pkl"
 [ -s "$EMB" ] || EMB="$MAIN/dedup_analysis/embeddings_cache.pkl"
 [ -s "$EMB" ] || { echo "no embedding cache" >&2; exit 1; }
@@ -42,8 +46,6 @@ export ALEXANDRIA_SIBLING_PYTHON="${ALEXANDRIA_SIBLING_PYTHON:-/home/fakemitch/p
 has () { find "$1" -name adapter_model.safetensors 2>/dev/null | head -1; }
 LORA="$R/lora_models"; [ -n "$(has "$LORA")" ] || LORA="$MAIN/lora_models"
 [ -n "$(has "$LORA")" ] || { echo "no shipped adapters" >&2; exit 1; }
-LIST="$R/ab_test_runtime/regate_all75_list.tsv"
-[ -s "$LIST" ] || { echo "no adapter list at $LIST" >&2; exit 1; }
 echo "shipped adapters: $LORA"
 echo "adapters listed: $(grep -c . "$LIST")"
 
@@ -73,6 +75,6 @@ while IFS=$'\t' read -r name zip book libscore; do
         > "/tmp/gra_${name}_gate.log" 2>&1
     rc=$?; gated=$((gated+1)); ts="$(date -Is)"
     echo "[$ts] GATE $name rc=$rc (library $libscore)"
-done < "$LIST"
+done <<< "$rows"
 echo "built=$built refused=$refused gated=$gated"
 echo "ALL DONE $(date -Is)"

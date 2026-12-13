@@ -34,8 +34,11 @@ def main():
     args = ap.parse_args()
     python_bin = voice_drift.get_speaker_model_python(core._load_voicelab_config())
     clips = sorted(glob.glob(os.path.join(args.repo, "lora_models", "*", "ref_sample.wav")))
-    if not python_bin or len(clips) < 3:
-        print("NOT MEASURED: needs the sibling speechbrain interpreter and three lora_models ref clips")
+    if not python_bin:
+        print("NOT MEASURED: needs an interpreter that can import speechbrain")
+        return 2
+    if len(clips) < 3:
+        print("NOT MEASURED: needs three lora_models/*/ref_sample.wav clips")
         return 2
     import soundfile as sf
     a, sr = sf.read(clips[0])

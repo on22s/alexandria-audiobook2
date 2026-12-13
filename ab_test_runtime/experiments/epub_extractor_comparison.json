@@ -75,7 +75,7 @@
    }
   },
   {
-   "book": "Mushoku Tensei - Volume 20 [Seven Seas][Kobo].epub",
+   "book": "local_book_b_vol20.epub",
    "extractors": {
     "ours_stdlib": {
      "chars": 387965,
@@ -131,7 +131,7 @@
    "epubs": [
     "/run/media/fakemitch/HDD1/audiobook/Officially Translated Light Novels/Another/Another - Volume 01 [Yen Press][iBooks].epub",
     "/run/media/fakemitch/HDD1/audiobook/Officially Translated Light Novels/The Tale of Genji/The Tale of Genji - Complete [Suematsu Kencho_Tuttle][Google Play].epub",
-    "/run/media/fakemitch/HDD1/audiobook/Officially Translated Light Novels/Mushoku Tensei/Mushoku Tensei - Volume 20 [Seven Seas][Kobo].epub"
+    "local_book_b_vol20.epub"
    ],
    "out": "ab_test_runtime/experiments/epub_extractor_comparison.json"
   }

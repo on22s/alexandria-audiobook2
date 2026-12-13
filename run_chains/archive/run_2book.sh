@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# run_2book.sh — 2-book corpus run: Spice & Wolf Vol.10 + Mushoku Tensei Vol.01
-# Subset of run_subset.sh; reproducible with hardcoded pairs.
-
+# Archived preparer run. The local mapping supplies the original pairs.
 set -u
 
 # Enable Triton-based Flash Attention on ROCm so Wav2Vec2 / Whisper attention
@@ -18,10 +16,12 @@ FALLBACK="Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf"
 mkdir -p "$OUT_DIR"
 
 # audio | source pairs (separator is `|`)
-PAIRS=(
-    "$AUDIO_DIR/J Michael Tatum Spice and Wolf, Vol. 10-converted.wav|$SOURCE_DIR/Spice and Wolf - Volume 10 [Yen Press][Kobo].epub"
-    "$AUDIO_DIR/Cliff Kurt Mushoku Tensei-converted.wav|$SOURCE_DIR/Mushoku Tensei - Volume 01.epub"
-)
+source "$SCRIPT_DIR/../lib/local_books.sh" || exit 1
+PAIRS=()
+for id in local_book_a local_book_b; do
+    pair=$(get_local_pair "$SCRIPT_DIR/../.." "$id") || exit 1
+    PAIRS+=("$pair")
+done
 
 notify() {
     local title="$1"; local body="$2"
@@ -49,7 +49,7 @@ for pair in "${PAIRS[@]}"; do
     echo "  output : $output"
     echo "═════════════════════════════════════════════════════════════════"
 
-    "$SCRIPT_DIR/run_with_restart.sh" \
+    "$SCRIPT_DIR/../../run_with_restart.sh" \
         --audio "$audio" \
         --model "$MODEL" \
         --fallback-model "$FALLBACK" \

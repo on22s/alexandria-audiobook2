@@ -33,7 +33,9 @@ class GpuOwnerDeathTests(unittest.TestCase):
         self.assertEqual(0, self.libc.prctl(36, 1, 0, 0, 0))
         self.addCleanup(self.libc.prctl, 36, previous.value, 0, 0, 0)
 
-    def check_death(self, sig, stubborn=False, check_records=True):
+    def check_death(self, sig, stubborn=False, check_records=True, hup_window=None):
+        # The queue-owner fixture also borrows this helper with a trapless launcher.
+        before_wait = hup_window == "before_wait"
         provider = self.root / "bin"
         provider.mkdir()
         for name in ("rocm-smi", "nvidia-smi"):
@@ -44,11 +46,37 @@ class GpuOwnerDeathTests(unittest.TestCase):
         ready = self.root / "heartbeat"
         child_code = "import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); p.write_text('ready'); time.sleep(30)"
         worker_code = "import json,os,pathlib,subprocess,sys,time; child=subprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[3]]); pathlib.Path(sys.argv[2]).write_text(json.dumps([os.getpid(),child.pid])); child.wait()"
+        if hup_window:
+            worker_code = """import json,os,pathlib,signal,subprocess,sys,time
+ready = pathlib.Path(sys.argv[3])
+def hold_cleanup(sig, frame):
+    ready.with_suffix(".hup").touch()
+    while not ready.with_suffix(".release").exists():
+        time.sleep(.01)
+    raise SystemExit(0)
+signal.signal(signal.SIGHUP, hold_cleanup)
+""" + worker_code
         if stubborn:
             child_code = child_code.replace("import pathlib,sys,time;", "import pathlib,signal,sys,time; signal.signal(signal.SIGTERM,lambda *_: pathlib.Path(sys.argv[1]+'.childterm').write_text('term'));")
             worker_code = worker_code.replace("import json,os,pathlib,subprocess,sys,time;", "import json,os,pathlib,signal,subprocess,sys,time; signal.signal(signal.SIGTERM,lambda *_: pathlib.Path(sys.argv[3]+'.parentterm').write_text('term'));")
         env = isolated_env(self.tmp.name, ALLOW_DIRTY_TREE="1", GPU_NOTIFY="0",
                            PATH=str(provider) + os.pathsep + os.environ["PATH"])
+        if before_wait:
+            # A HUP interrupting builtin wait makes wait itself return 129.
+            # Hold the shell just before wait so a missing trap exit cannot
+            # borrow that status. The worker exits zero after cleanup.
+            hook = self.root / "before_wait.sh"
+            hook.write_text("""unset BASH_ENV
+wait() {
+    if [[ -n ${JOB_PGID:-} && ! -e $WAIT_MARKER ]]; then
+        touch "$WAIT_MARKER"
+        while [[ ! -e $WAIT_RELEASE ]]; do sleep .01; done
+    fi
+    builtin wait "$@"
+}
+""")
+            env.update(BASH_ENV=str(hook), WAIT_MARKER=str(self.root / "waiting"),
+                       WAIT_RELEASE=str(ready.with_suffix(".release")))
         # Bash cannot trap a signal that was ignored when it started, so a runner
         # under nohup would hand the wrapper an untrappable SIGHUP (#2669). Start
         # the wrapper with the default disposition, as a terminal session does.
@@ -60,9 +88,13 @@ class GpuOwnerDeathTests(unittest.TestCase):
         pids = []
         try:
             deadline = time.monotonic() + 5
-            while not ready.exists() and time.monotonic() < deadline:
+            while time.monotonic() < deadline:
+                if ready.exists() and (not before_wait or (self.root / "waiting").exists()):
+                    break
                 time.sleep(.01)
             self.assertTrue(ready.exists(), "actual worker descendants must be running")
+            if before_wait:
+                self.assertTrue((self.root / "waiting").exists())
             pids = json.loads(pids_path.read_text())
             pgid = os.getpgid(pids[0])
             self.assertEqual(pids[0], pgid, "fixture worker must own its setsid group")
@@ -72,7 +104,22 @@ class GpuOwnerDeathTests(unittest.TestCase):
                     os.kill(pid, signal.SIGSTOP)
             started = time.monotonic()
             owner.send_signal(sig)
+            if hup_window:
+                deadline = time.monotonic() + 30
+                while not ready.with_suffix(".hup").exists() and time.monotonic() < deadline:
+                    if owner.poll() is not None:
+                        break
+                    time.sleep(.01)
+                self.assertTrue(ready.with_suffix(".hup").exists())
+                with open(env["GPU_LOCK"], "a") as lock, self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                owner.send_signal(signal.SIGTERM)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    owner.wait(timeout=.1)
+                ready.with_suffix(".release").touch()
             owner.wait(timeout=26 if stubborn else 5)
+            if hup_window:
+                self.assertEqual(129, owner.returncode)
             violation = False
             deadline = time.monotonic() + (25 if stubborn else 5)
             with open(env["GPU_LOCK"], "a") as lock:
@@ -103,8 +150,12 @@ class GpuOwnerDeathTests(unittest.TestCase):
                 text = Path(env["GPU_QLOG"]).read_text()
                 terminal = [line for line in text.splitlines() if line.split()[1] in ("OK", "FAILED", "INTERRUPTED")]
                 self.assertEqual(1, len(terminal), text)
+                if hup_window:
+                    self.assertIn("INTERRUPTED owner-death rc=129", terminal[0])
+                    self.assertEqual(1, sum("owner reaped" in line for line in text.splitlines()))
                 self.assertEqual([], list(Path(env["GPU_PENDING_DIR"]).iterdir()))
         finally:
+            ready.with_suffix(".release").touch()
             if owner.poll() is None:
                 owner.kill()
             owner.wait(timeout=5)
@@ -127,7 +178,10 @@ class GpuOwnerDeathTests(unittest.TestCase):
             unrelated.wait(timeout=5)
 
     def test_hup_keeps_lease_until_worker_tree_stops(self):
-        self.check_death(signal.SIGHUP)
+        self.check_death(signal.SIGHUP, hup_window="during_wait")
+
+    def test_hup_before_wait_exits_129_even_when_worker_exits_zero(self):
+        self.check_death(signal.SIGHUP, hup_window="before_wait")
 
     def test_sigkill_keeps_lease_until_worker_tree_stops(self):
         self.check_death(signal.SIGKILL)

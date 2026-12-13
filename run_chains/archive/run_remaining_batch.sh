@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+source "$SCRIPT_DIR/../lib/local_books.sh" || exit 1
+alternate=$(get_local_book "$SCRIPT_DIR/../.." local_book_b_alt_pair) || exit 1
 PREP=${PREP:-"$SCRIPT_DIR/alexandria_preparer_rocm_compatible.py"}
 PY=${PY:-"$SCRIPT_DIR/../alexandria-audiobook.git/app/env/bin/python"}
 export PYTHONPATH="$SCRIPT_DIR:${PYTHONPATH:-}"
@@ -53,7 +55,7 @@ run_narrator \
 run_narrator \
   "Suzie Yeung Stephen Fu 86--converted" \
   "$AUDIO_DIR/Suzie Yeung Stephen Fu 86--converted.wav" \
-  "$BOOKS_DIR/86--Eighty-Six V11 - Dies Passionis.epub"
+  "$BOOKS_DIR/${alternate#*|}"
 
 run_narrator \
   "Suzy Jackson Skyward-converted" \
