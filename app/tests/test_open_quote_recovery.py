@@ -838,6 +838,8 @@ class OpenQuoteTests(unittest.TestCase):
         for text, words in (("Ein 6“ Brett.“ Dann ging sie.", "Ein 6“ Brett."),
                             ("Lies “Blue Sky” am 6“ Brett.“ Dann ging sie.", "Lies Blue Sky am 6“ Brett.")):
             _, analysis = pq.iter_chunk_quote_analyses(["„Geh.", text], auto_quote_roles=False)
+            if text.startswith("Ein"):
+                self.assertFalse(analysis.get("unverified_carried_ranges"))
             reply = rows(("SPOKEN", words), ("NARRATOR", "Dann ging sie."))
             self.assertTrue(pq.validate_segment_quality(text, reply, quote_analysis=analysis)["passed"])
             reply[0]["type"] = "NARRATOR"
@@ -1073,7 +1075,7 @@ class OpenQuoteTests(unittest.TestCase):
         self.assertFalse(measured.get("unverified_carried_ranges"))
         text = "The board was 5” wide today. “Run,” he said."
         _, measured = pq.iter_chunk_quote_analyses(["“Go.", text], auto_quote_roles=False)
-        self.assertEqual([(0, text.index("“"))], measured["unverified_carried_ranges"])
+        self.assertEqual([(0, text.index("“"))], measured.get("unverified_carried_ranges"))
 
     def test_closed_or_repaired_speech_clears_its_own_doubt(self):
         for left in ("“Go home.\n\nRain fell.\n\n“Yes,” he said. She began: “We",
