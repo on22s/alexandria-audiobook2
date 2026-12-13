@@ -47,7 +47,8 @@ def _sha256_file(path):
 
 sys.path.insert(0, APP)
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
-from openai import DefaultHttpxClient, OpenAI
+from openai import DefaultHttpxClient
+from llm_provider import OpenAI, SERVING_EFFORT_LEVELS
 from experiments.manifest import ExperimentRecord, strict_shared_summary
 from experiments.scoring import (alias_groups, roster_membership_names,
                                  same_speaker)
@@ -402,8 +403,7 @@ def main():
                          "so a runaway reply fails at the first budget instead of "
                          "retrying at 6144/9216/... (default: the product's own)")
     ap.add_argument("--reasoning-effort", default="none",
-                    choices=("none", "minimal", "low", "medium", "high",
-                             "xhigh", "max"))
+                    choices=SERVING_EFFORT_LEVELS)
     ap.add_argument("--prompt-variant", default="default",
                     help="attribution_prompt_variants.VARIANTS: how the question is asked; "
                          "the output contract and gates are unchanged")

@@ -59,7 +59,7 @@ class LLMConfig(BaseModel):
     # on every chat completion for this profile (None = the server's default).
     # Folded into the profile request body by llm_provider.get_provider_extra_body,
     # so it reaches script generation, review, personas and nicknames alike.
-    reasoning_effort: Optional[Literal["none", "low", "medium", "high", "xhigh"]] = None
+    reasoning_effort: Optional[Literal["none", "off", "low", "medium", "high", "xhigh"]] = None
     request_timeout_seconds: Optional[float] = Field(default=None, gt=0, le=3600)
     connect_timeout_seconds: Optional[float] = Field(default=None, gt=0, le=300)
     request_interval_seconds: float = Field(default=0, ge=0, le=3600)
