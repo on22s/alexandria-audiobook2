@@ -434,21 +434,21 @@
    "dataset": "data",
    "zips": [
     {
-     "zip": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char2_vol01.zip",
+     "zip": "narrator_j_michael_tatum_local_book_a_vol._10_char2_vol01.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char2_vol01_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
+     "zip": "narrator_j_michael_tatum_local_book_a_vol._10_char2_vol01_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char2_vol01_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+     "zip": "narrator_j_michael_tatum_local_book_a_vol._10_char2_vol01_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
@@ -660,21 +660,21 @@
    "dataset": "data",
    "zips": [
     {
-     "zip": "narrator_cherami_leigh_cyberpunk_2077_char1_vol01.zip",
+     "zip": "narrator_cherami_leigh_local_book_c_char1_vol01.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "narrator_cherami_leigh_cyberpunk_2077_char1_vol01_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range.zip",
+     "zip": "narrator_cherami_leigh_local_book_c_char1_vol01_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "narrator_cherami_leigh_cyberpunk_2077_char1_vol01_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
+     "zip": "narrator_cherami_leigh_local_book_c_char1_vol01_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
@@ -1227,24 +1227,24 @@
   {
    "adapter": "warm_baritone_40s_m_3",
    "num_samples": 130,
-   "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol_10_char1_vol01",
+   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char1_vol01",
    "zips": [
     {
-     "zip": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char1_vol01.zip",
+     "zip": "narrator_j_michael_tatum_local_book_a_vol._10_char1_vol01.zip",
      "train": 117,
      "val": 13,
      "ref_text_in_zip": true,
      "matched_by": "dataset name"
     },
     {
-     "zip": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char1_vol01_intimate_dramatic_deep_voice_monotone_quiet_dynamic_range_.zip",
+     "zip": "narrator_j_michael_tatum_local_book_a_vol._10_char1_vol01_intimate_dramatic_deep_voice_monotone_quiet_dynamic_range_.zip",
      "train": 117,
      "val": 13,
      "ref_text_in_zip": true,
      "matched_by": "dataset name"
     },
     {
-     "zip": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char1_vol01_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
+     "zip": "narrator_j_michael_tatum_local_book_a_vol._10_char1_vol01_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
      "train": 117,
      "val": 13,
      "ref_text_in_zip": true,
@@ -1317,21 +1317,21 @@
    "dataset": "train",
    "zips": [
     {
-     "zip": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char3_vol01.zip",
+     "zip": "narrator_j_michael_tatum_local_book_a_vol._10_char3_vol01.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char3_vol01_intimate_dramatic_mid_voice_even_keeled_quiet_dynamic_rang.zip",
+     "zip": "narrator_j_michael_tatum_local_book_a_vol._10_char3_vol01_intimate_dramatic_mid_voice_even_keeled_quiet_dynamic_rang.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char3_vol01_bright_expressive_mid_voice_even_keeled_quiet_dynamic_rang.zip",
+     "zip": "narrator_j_michael_tatum_local_book_a_vol._10_char3_vol01_bright_expressive_mid_voice_even_keeled_quiet_dynamic_rang.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,

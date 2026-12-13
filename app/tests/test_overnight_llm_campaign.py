@@ -5,6 +5,8 @@ except ImportError:
     fcntl = None
 HAVE_FCNTL = globals().get('fcntl') is not None
 import json
+import os
+import signal
 from pathlib import Path
 import shutil
 import sys
@@ -79,6 +81,32 @@ print('CPU completed fixture')
         self.assertEqual(4,len((self.root/'preflights').read_text().splitlines()))
         for line in (self.root/'worker_config').read_text().splitlines():
             config=json.loads(line);self.assertEqual('qwen3-14b',config['llm_local']['model_name']);self.assertEqual(17,config['custom'])
+        self.assert_restored()
+
+    def test_term_during_first_stage_restores_original_config_and_stops_server(self):
+        # Block the stage until the chain has a pending TERM. Bash handles
+        # the trap after its foreground command returns.
+        worker = self.root / "run_chains/lib/llm_job.sh"
+        stage = self.root / "run_chains/lib/stage.sh"
+        stage.write_text(stage.read_text() + '\nexport FIXTURE_CHAIN_PID=$$\n')
+        worker.write_text('echo "$FIXTURE_CHAIN_PID" > "$FIXTURE_ROOT/chain.tmp"\n'
+                          'mv "$FIXTURE_ROOT/chain.tmp" "$FIXTURE_ROOT/chain.pid"\n'
+                          'while [[ ! -f "$FIXTURE_ROOT/release" ]]; do sleep .02; done\n')
+        process = self.launch(CHAIN)
+        marker = self.root / "chain.pid"
+        try:
+            deadline = time.monotonic() + 30
+            while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertTrue(marker.exists())
+            self.assertEqual(self.original, self.backup.read_bytes())
+            self.assertNotEqual(self.original, self.config.read_bytes())
+            os.kill(int(marker.read_text()), signal.SIGTERM)
+        finally:
+            (self.root / "release").touch()
+        stdout, stderr = process.communicate(timeout=30)
+        self.assertEqual(143, process.returncode, stdout + stderr)
+        self.assertFalse((self.root / "calls").exists())
         self.assert_restored()
 
     def test_first_failed_probe_is_counted_but_other_four_attempts_continue(self):

@@ -77,6 +77,58 @@ raise SystemExit(statuses[min(len(rows)-1,len(statuses)-1)])
         return rows
 
     @requires_linux_queue_tools
+    def test_ignored_hup_stops_direct_entry_while_queued(self):
+        # Inspect the new Bash before the queue installs its own HUP trap.
+        for fallback in (False, True):
+            with self.subTest(fallback=fallback), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                env = self.fixture(root)
+                (root / "gpu_job.sh").write_text('cat "/proc/$$/status"\nprintf "arg=%s\\n" "$@"\n')
+                if fallback:
+                    shim = root / "bin/env"
+                    shim.write_text('#!/bin/sh\ncase "$1" in --default-signal=*) exit 1;; esac\nexec /usr/bin/env "$@"\n')
+                    shim.chmod(0o755)
+                for ignored in (None, signal.SIGPIPE, signal.SIGXFSZ):
+                    with self.subTest(ignored=ignored):
+                        command = ["bash", str(root / "run_with_restart.sh"), "", "two words"]
+                        if ignored:
+                            # Ignore after nohup: some nohup builds reset PIPE themselves.
+                            command = ["bash", "-c", f"trap '' {ignored.name}; exec \"$@\"", "launcher", *command]
+                        command = ["nohup", *command]
+                        result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=5)
+                        self.assertEqual(0, result.returncode, result.stderr)
+                        self.assertTrue(result.stdout.endswith("arg=\narg=two words\n"))
+                        for field in ("SigIgn:", "SigCgt:"):
+                            mask = next(line.split()[1] for line in result.stdout.splitlines() if line.startswith(field))
+                            for sig in (signal.SIGHUP, signal.SIGPIPE, signal.SIGXFSZ):
+                                self.assertEqual(field == "SigIgn:" and sig == ignored,
+                                                 bool(int(mask, 16) & (1 << (sig - 1))), (field, sig))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = self.fixture(root)
+            Path(env["GPU_PAUSE_FLAG"]).touch()
+            process = subprocess.Popen([str(root / "run_with_restart.sh")], env=env, cwd=root,
+                                       start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+            try:
+                deadline = time.monotonic() + 30
+                log = root / "queue.log"
+                while process.poll() is None and time.monotonic() < deadline:
+                    if log.exists() and "HELD" in log.read_text():
+                        break
+                    time.sleep(.01)
+                self.assertIn("HELD", log.read_text())
+                process.send_signal(signal.SIGHUP)
+                stdout, stderr = process.communicate(timeout=5)
+                self.assertEqual(129, process.returncode, (stdout, stderr))
+                self.assertFalse((root / "attempts.json").exists())
+                self.assertFalse(list(Path(env["GPU_PENDING_DIR"]).iterdir()))
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.communicate(timeout=5)
+
+    @requires_linux_queue_tools
     def test_direct_entry_waits_for_real_lock_then_runs_under_verified_lease(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

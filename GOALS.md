@@ -2218,7 +2218,7 @@ equally consistent with a matcher that matches any English prose, and 0.5% on
 an unrelated novel is what makes the specificity a measurement rather than an
 assertion. It holds across English fantasy and Japanese light novels in
 translation (Gardens of the Moon, House of Chains, The Blade Itself, A Natural
-History of Dragons, Cyberpunk 2077, Mushoku Tensei, Spice and Wolf).
+History of Dragons, local_book_c, local_book_b, local_book_a).
 
 **Twenty titles have both an EPUB and audiobook clips**, so this is not a
 one-book curiosity. The 29 annotated scripts are all Re:Zero and overlap none
