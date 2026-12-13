@@ -1858,6 +1858,12 @@ def _get_straight_term_close(text, index, end):
     return None
 
 
+def _follows_sentence_end(text, start, mark):
+    """A sentence in an earlier paragraph cannot introduce this turn."""
+    before = text[start:mark].rstrip()
+    return before[-1:] in _SENTENCE_END and not _BLANK_LINE.search(text, start + len(before), mark)
+
+
 def _get_same_mark_terms_end(text, index, end):
     """Return the end of the inner terms only if a separate speech closer follows (#3023)."""
     mark = text[index]
@@ -1910,6 +1916,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     uncertain_start = 0 if unmarked_start else None
     unresolved_cut = unmarked_start
     carried_ranges = []
+    local_restart = None
     mismatched_opener = False
     crossed_paragraph = False
     unverified_dash = False  # dash line had interior break without tag evidence
@@ -1994,6 +2001,16 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         at = bisect.bisect_right(positions, index)
         return [pos for pos in positions[at:at + count] if pos < end]
 
+    def has_local_speech_pair(index, mark):
+        if mark in _SELF_PAIRED:
+            end = paragraph_end_after(index + 1)
+            return (_is_straight_opener_shaped(text, index)
+                    and _get_straight_term_close(text, index, end) is not None
+                    and not _get_same_mark_terms_end(text, index, end))
+        ends = sorted(at for left, right in _PAIRED if left == mark
+                      for at in closers_after(index, 2, right))
+        return len(ends) == 1 or (len(ends) >= 2 and text.find(mark, ends[0] + 1, ends[1]) >= 0)
+
     def is_unverified_boundary(position):
         return crossed_paragraph or _is_reopen_after_attribution(text, position, at_boundary=True)
 
@@ -2017,8 +2034,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 return False
         elif last not in _SENTENCE_END or (mark == "“" and last not in "。！？"):
             return False
-        ends = closers_after(index, 2, dict(_PAIRED)[mark])
-        return len(ends) == 1 or (len(ends) == 2 and text.find(mark, ends[0] + 1, ends[1]) >= 0)
+        return has_local_speech_pair(index, mark)
 
     # Single-quoted speech that quotes someone in another convention (#2331).
     # Its outer convention is the single quote, so the other marks inside it
@@ -2126,13 +2142,20 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         if index < skip_until or index == skip_digit_close:
             continue
         if (uncertain_start is not None and char in _PAIRED_QUOTE_CHARS
-                and not (uncertain_start == 0 and index == 0)
+                and not (index == 0 and (initial_outer_opener, char) in _PAIRED)
                 and index not in german_inches
                 and not _is_inch_mark(text, index, char, bool(depth), opener=outer_opener)):
             # A local opener bounds the uncertain prose. A real closer
             # settles an otherwise intact speech that began in this chunk.
             if index > uncertain_start and (uncertain_start == 0 or char in QUOTE_MARKS):
                 carried_ranges.append((uncertain_start, index))
+                # A new turn after doubtful prose can look nested to the
+                # walk. Keep the earlier regions for the reply gate. Two
+                # closers without a new opener still support real nesting.
+                if (depth == 1 and char == (outer_opener or initial_outer_opener)
+                        and _follows_sentence_end(text, uncertain_start, index)
+                        and has_local_speech_pair(index, char)):
+                    local_restart = (index, len(regions))
             uncertain_start = None
         if index == dash_title_start and not depth:
             dash_title = True
@@ -2616,8 +2639,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                       uncertain_single_quoted_speech=True)
     if uncertain_start is not None:
         carried_ranges.append((uncertain_start, len(text)))
+    if local_restart and repairs:
+        # In one chunk the walk can take a new straight opener as the
+        # old closer and repair the reporting tag as an unfinished speech.
+        unverified_split = True
     if carried_ranges and unverified_split:
         result["unverified_carried_ranges"] = carried_ranges
+        if local_restart:
+            result["carried_speech_restart"] = local_restart
     if initial_depth and previous_tail:
         result["previous_quote_tail"] = previous_tail[-240:]
         result["unmarked_start"] = unmarked_start
@@ -3930,7 +3959,16 @@ def _matches_nested_narration_reading(text, entries, adopted):
 
 
 def _get_carried_paragraph_reading(text, analysis):
-    """Resolve straight marks after a possible missing closer for the reply gate only."""
+    """Read a possible new speech at local depth for the reply gate only."""
+    if analysis.get("carried_speech_restart"):
+        mark, keep = analysis["carried_speech_restart"]
+        local = analyze_outer_quote_regions(text[mark:], auto_quote_roles=False)
+        # Auto may have treated the new closer as an unmatched opener.
+        # Only stretches before this turn belong to the earlier reading.
+        earlier = [(start, min(end, mark)) for start, end in analysis.get("auto_quote_unpaired_ranges", ())
+                   if start < mark]
+        return {**analysis, "regions": analysis["regions"][:keep] + local["regions"],
+                "auto_quote_unpaired_ranges": earlier}
     ranges = analysis.get("unverified_carried_ranges")
     if not ranges or ranges[0][0] != 0:
         return analysis
@@ -3948,7 +3986,7 @@ def _get_carried_paragraph_reading(text, analysis):
             # still separates the reporting clause from the doubtful words.
             local = analyze_outer_quote_regions(opener + text[1:], auto_quote_roles=False)
             return {**analysis, "regions": local["regions"]}
-    if mark >= len(text) or text[mark] not in _SELF_PAIRED or _BLANK_LINE.search(text, 0, mark):
+    if mark >= len(text) or text[mark] not in _SELF_PAIRED:
         return analysis
     boundary = _BLANK_LINE.search(text, mark)
     end = boundary.start() if boundary else len(text)
@@ -3956,9 +3994,10 @@ def _get_carried_paragraph_reading(text, analysis):
         close = _get_straight_term_close(text, mark, end)
         if close is None:
             return analysis
-        # A new utterance still needs speech and a separate reporting tag.
-        # The carried parity can put both on the wrong side of the marks.
-        if (text[:mark].rstrip()[-1:] in _SENTENCE_END or text[close - 1] in ",;:!?.…"
+        # A term can follow a full stop inside continued speech. A later
+        # closer without its own opener still belongs to that speech.
+        if ((_follows_sentence_end(text, 0, mark) and not _get_same_mark_terms_end(text, mark, end))
+                or text[close - 1] in ",;:!?.…"
                 or _is_quote_reporting_tag(text[close + 1:end])):
             local = analyze_outer_quote_regions(text, auto_quote_roles=False)
             return {**analysis, "regions": local["regions"]}

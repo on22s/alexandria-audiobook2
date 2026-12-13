@@ -495,6 +495,111 @@ class OpenQuoteTests(unittest.TestCase):
                             finally:
                                 harness.close()
 
+    def test_worker_and_paste_keep_the_tag_after_a_lost_closer(self):
+        import tests.test_recovery_validation_matrix as matrix
+
+        for first, narration, quote, tag in (
+                ("„Geh.", "Die Tür fiel zu.", "„Lauf“", ", rief er."),
+                ("„Jdi.", "Dveře se zavřely.", "„Utíkej“", ", křikl."),
+                ("„Idź.", "Drzwi się zamknęły.", "„Biegnij”", " – krzyknął."),
+                ("»Geh.", "Die Tür fiel zu.", "»Lauf«", ", rief er."),
+                ("«Va.", "La porte se ferma.", "« Cours »", ", cria-t-il."),
+                ("«Vamos.", "La puerta se cerró.", "«Corre»", ", gritó él."),
+                ("“Go.", "The door shut.", "“Run,”", " he cried."),
+                ('"Go.', "The door shut.", '"Run,"', " he cried.")):
+            first += " " + " ".join(f"Tor {i}." for i in range(90))
+            target = narration + " " + quote + tag
+            source = first + "\n\n" + target
+            opening = rows(("SPOKEN", first[1:]))
+            ending = rows(("NARRATOR", narration), ("SPOKEN", quote[1:-1].strip()), ("NARRATOR", tag.strip()))
+            for mode in ("auto", "lexical", "llm"):
+                for cut in (True, False):
+                    count = 2 if cut else 1
+                    truth = ending if cut else opening + ending
+                    wrong = truth[:-1] + rows(("SPOKEN", tag.strip()))
+                    for paste in (False, True):
+                        with self.subTest(quote=quote, mode=mode, cut=cut, paste=paste):
+                            config = matrix._config(custom_chunk=len(first) if cut else len(source) + 1)
+                            config["generation"]["three_pass_segmentation"] = mode
+                            harness = matrix._Harness({}, config=config, source_text=source)
+                            try:
+                                command, _, _, receipt = harness.admit()
+                                self.assertEqual(count, receipt["chunk_count"])
+                                replies = {first: opening, target if cut else source: wrong if paste else truth}
+                                payloads = dict(matrix._payloads(), segment_by_source=replies)
+                                harness.worker(command, matrix._factory(payloads, fail=("attribute",)), policy="fail")
+                                checkpoint = harness.artifact_paths()["checkpoint"]
+                                if paste:
+                                    failed = tp.load_generation_delta_checkpoint(checkpoint)
+                                    self.assertEqual(("segment_failed", count - 1),
+                                                     (failed["stage"], failed["chunks_done"]))
+                                    route = "/api/generate_script/inject"
+                                    refused = harness.api("post", route, {"chunk": count, "entries": wrong})
+                                    self.assertEqual(422, refused.status_code, refused.text)
+                                    self.assertEqual("quote_region_misclassified",
+                                                     refused.json()["detail"]["findings"][0]["code"])
+                                    saved = harness.api("post", route, {"chunk": count, "entries": truth})
+                                    self.assertEqual(200, saved.status_code, saved.text)
+                                result = tp.load_generation_delta_checkpoint(checkpoint)
+                                self.assertEqual(count, result["chunks_done"])
+                                self.assertEqual(opening + ending, result["segmented"])
+                            finally:
+                                harness.close()
+
+    def test_new_speech_and_nested_speech_after_a_sentence(self):
+        from generate_script import LLMGenParams
+
+        for mode in ("auto", "lexical", "llm"):
+            params = LLMGenParams(segmentation=mode)
+            for text, reply in (
+                    ("La porte se ferma. « Cours », cria-t-il.",
+                     rows(("NARRATOR", "La porte se ferma."), ("SPOKEN", "Cours"), ("NARRATOR", ", cria-t-il."))),
+                    ("Je le sais. « Cours », voilà son conseil. » dit Jean.",
+                     rows(("SPOKEN", "Je le sais. Cours , voilà son conseil."), ("NARRATOR", "dit Jean.")))):
+                with self.subTest(mode=mode, text=text):
+                    _, analysis = pq.iter_chunk_quote_analyses(
+                        ["«Va.", text], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
+                    self.assertTrue(tp.validate_segment_for_params(text, reply, params, analysis)["passed"])
+                    wrong = reply[:-1] + rows(("SPOKEN", reply[-1]["text"]))
+                    self.assertFalse(tp.validate_segment_for_params(text, wrong, params, analysis)["passed"])
+
+    def test_straight_term_before_a_carried_closer(self):
+        from generate_script import LLMGenParams
+
+        text = 'Then rest. "Mercy" is the word," she said.'
+        for mode in ("auto", "lexical", "llm"):
+            params = LLMGenParams(segmentation=mode)
+            _, analysis = pq.iter_chunk_quote_analyses(
+                ['"Go home.', text], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
+            for accepted, reply in (
+                    (True, rows(("SPOKEN", 'Then rest. "Mercy" is the word,'), ("NARRATOR", "she said."))),
+                    (False, rows(("NARRATOR", "Then rest."), ("SPOKEN", "Mercy"),
+                                 ("NARRATOR", "is the word,"), ("SPOKEN", "she said.")))):
+                with self.subTest(mode=mode, accepted=accepted):
+                    self.assertEqual(accepted, tp.validate_segment_for_params(text, reply, params, analysis)["passed"])
+
+    def test_straight_marks_after_a_paragraph_break(self):
+        from generate_script import LLMGenParams
+
+        for mode in ("auto", "lexical", "llm"):
+            params = LLMGenParams(segmentation=mode)
+            for first in ('“Go home.', '"Go home.'):
+                for paragraph in ('The sign said "closed" in red.', '"Closed" was written in red.',
+                                  'The wall was 5" thick.', '"Run," he said.'):
+                    text = "Lamp 0 went dark.\n\n" + paragraph + "\n\n“Wait,” she said."
+                    _, analysis = pq.iter_chunk_quote_analyses(
+                        [first, text], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
+                    middle = (rows(("SPOKEN", "Run,"), ("NARRATOR", "he said.")) if paragraph.startswith('"Run')
+                              else rows(("NARRATOR", paragraph)))
+                    with self.subTest(mode=mode, first=first, paragraph=paragraph):
+                        reading = pq._get_carried_paragraph_reading(text, analysis)
+                        self.assertLessEqual(reading["unverified_carried_ranges"][0][1], text.rindex("\n\n"))
+                        for role in ("SPOKEN", "NARRATOR"):
+                            reply = rows(("NARRATOR", "Lamp 0 went dark.")) + middle + rows(
+                                (role, "Wait,"), ("NARRATOR", "she said."))
+                            self.assertEqual(role == "SPOKEN",
+                                             tp.validate_segment_for_params(text, reply, params, analysis)["passed"])
+
     def test_carried_low_quote_keeps_titles_digits_and_other_styles(self):
         for prefix, target, speech, tag in (
                 ("„Geh.", "Lies “Blue Sky” vor“, sagte sie.", "Lies Blue Sky vor", ", sagte sie."),
@@ -505,6 +610,13 @@ class OpenQuoteTests(unittest.TestCase):
             with self.subTest(target=target):
                 _, analysis = pq.iter_chunk_quote_analyses([prefix, target], auto_quote_roles=False)
                 self.assertEqual(rows(("SPOKEN", speech), ("NARRATOR", tag)), analysis["regions"])
+
+        for text, role, words in (
+                ("Ein 6“ Brett.“ Dann ging sie.", "NARRATOR", "Ein 6“ Brett."),
+                ("Lies “Blue Sky” am 6“ Brett.“ Dann ging sie.", "SPOKEN", "Lies Blue Sky am 6“ Brett.")):
+            _, analysis = pq.iter_chunk_quote_analyses(["„Geh.", text], auto_quote_roles=False)
+            reply = rows((role, words), ("NARRATOR", "Dann ging sie."))
+            self.assertTrue(pq.validate_segment_quality(text, reply, quote_analysis=analysis)["passed"])
 
     def test_straight_marks_in_a_doubted_paragraph(self):
         from generate_script import LLMGenParams
@@ -527,6 +639,10 @@ class OpenQuoteTests(unittest.TestCase):
                             reply = rows(("NARRATOR", prefix), (speech, "Run,"), (tag, "he said."))
                             self.assertEqual((speech, tag) == ("SPOKEN", "NARRATOR"),
                                              tp.validate_segment_for_params(text, reply, params, analysis)["passed"])
+            for text in ('Lamp 0 went dark and "Run" he said.', 'Lamp 0 went dark. Tom said, "Run home."'):
+                _, analysis = pq.iter_chunk_quote_analyses(['"Go home.', text], auto_quote_roles=False)
+                self.assertFalse(tp.validate_segment_for_params(
+                    text, rows(("NARRATOR", text)), params, analysis)["passed"])
             for text in ('Take gate 5" she said.', 'Then rest," she said.'):
                 _, analysis = pq.iter_chunk_quote_analyses(['"Go home.', text], auto_quote_roles=False)
                 reply = rows(("SPOKEN", text.split('"')[0]), ("SPOKEN", "she said."))
@@ -535,23 +651,35 @@ class OpenQuoteTests(unittest.TestCase):
     def test_non_reopening_first_mark_starts_a_doubted_range(self):
         from generate_script import LLMGenParams
 
-        for mark in ("»", '"'):
-            text = mark + "Luego volví a casa." + mark
-            _, analysis = pq.iter_chunk_quote_analyses(["«Vamos.", text], auto_quote_roles=False)
-            self.assertEqual([(0, len(text) - 1)], analysis.get("unverified_carried_ranges"))
-            self.assertTrue(tp.is_marks_split_unvouched(analysis))
-            for role in ("NARRATOR", "SPOKEN"):
-                self.assertTrue(tp.validate_segment_for_params(
-                    text, rows((role, text[1:-1])), LLMGenParams(segmentation="lexical"), analysis)["passed"])
+        for first, text in (("“Go.", '"Run," he said.'), ("“Go.", "«Run,» he said."),
+                            ('"Go.', "“Run,” he said."), ("«Va.", '"Run," he said.')):
+            for mode in ("auto", "lexical", "llm"):
+                params = LLMGenParams(segmentation=mode)
+                _, analysis = pq.iter_chunk_quote_analyses(
+                    [first, text], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
+                with self.subTest(first=first, text=text, mode=mode):
+                    self.assertFalse(analysis.get("unverified_carried_ranges"))
+                    for role in ("SPOKEN", "NARRATOR"):
+                        reply = rows((role, "Run,"), ("NARRATOR", "he said."))
+                        self.assertEqual(role == "SPOKEN", tp.validate_segment_for_params(
+                            text, reply, params, analysis)["passed"])
 
-            text += " dijo él."
-            _, analysis = pq.iter_chunk_quote_analyses(["«Vamos.", text], auto_quote_roles=False)
-            for role in ("NARRATOR", "SPOKEN"):
-                reply = rows((role, "Luego volví a casa."), ("NARRATOR", "dijo él."))
-                params = LLMGenParams(segmentation="lexical")
-                self.assertTrue(tp.validate_segment_for_params(text, reply, params, analysis)["passed"])
-                reply[-1]["type"] = "SPOKEN"
-                self.assertFalse(tp.validate_segment_for_params(text, reply, params, analysis)["passed"])
+        text = "»Luego volví a casa.»"
+        _, analysis = pq.iter_chunk_quote_analyses(["«Vamos.", text], auto_quote_roles=False)
+        self.assertEqual([(0, len(text) - 1)], analysis.get("unverified_carried_ranges"))
+        self.assertTrue(tp.is_marks_split_unvouched(analysis))
+        for role in ("NARRATOR", "SPOKEN"):
+            self.assertTrue(tp.validate_segment_for_params(
+                text, rows((role, text[1:-1])), LLMGenParams(segmentation="lexical"), analysis)["passed"])
+
+        text += " dijo él."
+        _, analysis = pq.iter_chunk_quote_analyses(["«Vamos.", text], auto_quote_roles=False)
+        for role in ("NARRATOR", "SPOKEN"):
+            reply = rows((role, "Luego volví a casa."), ("NARRATOR", "dijo él."))
+            params = LLMGenParams(segmentation="lexical")
+            self.assertTrue(tp.validate_segment_for_params(text, reply, params, analysis)["passed"])
+            reply[-1]["type"] = "SPOKEN"
+            self.assertFalse(tp.validate_segment_for_params(text, reply, params, analysis)["passed"])
 
         for first, text in (("“Go.", "” she said."), ("„Geh.", "“, sagte sie."), ("«Va.", "» dijo él.")):
             _, analysis = pq.iter_chunk_quote_analyses([first, text], auto_quote_roles=False)
@@ -568,10 +696,14 @@ class OpenQuoteTests(unittest.TestCase):
     def test_large_target_counts_the_previous_ending_and_replays_saved_cuts(self):
         from generate_script import LLMGenParams
         from three_pass_run_spec import canonical_spec
+        from unittest.mock import patch
 
         source = "Mira turned. “Go home. " + " ".join(
             f"Walk past gate {i} and count the stones." for i in range(2500))
         params = LLMGenParams(segmentation="lexical", context_length=8325, max_tokens=4096, hard_max_tokens=16384)
+        threshold = canonical_spec(prepared_text=source, model_name="m", chunk_size=30000, params=params,
+                                   options={}, relocate_source_cuts=True)
+        self.assertEqual(tp.EVENT_PHRASE_RANK_CUT_PLAN, tp.get_source_cut_plan(threshold["spec"]))
         previous = tp.get_segment_chunk_records(source, 31000, params, relocate_source_cuts=tp.EVENT_PHRASE_RANK_CUT_PLAN)
         self.assertEqual(14, len(previous))
         admitted = canonical_spec(prepared_text=source, model_name="m", chunk_size=31000, params=params,
@@ -591,6 +723,18 @@ class OpenQuoteTests(unittest.TestCase):
                 results.append(tp.does_request_fit_context(system, prompt, params, output, allow_retry_growth=True))
             self.assertTrue(results)
             self.assertEqual(fits, all(results))
+
+        # Exercise the first piece of a relocation proposal, before the
+        # final layout check can hide a missing tail by shrinking the target.
+        first, second = (r["text"] for r in previous[:2])
+
+        def propose(text, **options):
+            fits = options["fits_relocated_group"]
+            self.assertFalse(fits([second], 1, [first].__getitem__, True))
+            return records
+
+        with patch.object(tp, "split_into_chunk_records", side_effect=propose):
+            tp.get_segment_chunk_records(source, 31000, params, relocate_source_cuts=True)
 
     def test_worker_split_keeps_previous_ending_and_accepts_narration(self):
         from unittest.mock import patch
