@@ -306,6 +306,14 @@ class ModelSystemTests(unittest.TestCase):
                         report = tp.validate_segment_for_params(source, reply, params)
                         self.assertEqual(valid, report["passed"], report["findings"])
 
+        # Auto still leaves an unrelated unpaired stretch to the model.
+        source = "Mara waited.\n\nSkill “Dash” acquired.\n\n“Wait.\n\nShe ran."
+        reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", "Skill “Dash” acquired."),
+                         ("SPOKEN", "“Wait."), ("NARRATOR", "She ran."))
+        params = support.get_params("auto", model_system=True)
+        report = tp.validate_segment_for_params(source, reply, params)
+        self.assertTrue(report["passed"], report["findings"])
+
     def test_system_alignment_refuses_inconsistent_label_evidence(self):
         source = "Mara left. Ready!"
         reply = get_rows(("NARRATOR", "Mara left."), ("SYSTEM", "Ready!"))
