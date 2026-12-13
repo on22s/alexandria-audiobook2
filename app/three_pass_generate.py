@@ -1653,8 +1653,9 @@ def get_segment_user_prompt(prompt, analysis):
     tail = (analysis or {}).get("previous_quote_tail")
     if not tail:
         return prompt
-    return ("The previous passage ended inside a quotation. The text may continue it "
-            "or resume narration after a missing closing mark. Use this previous ending "
+    guidance = ("The text may continue it or resume narration after a missing closing mark."
+                if analysis.get("unmarked_start") else "The text continues it.")
+    return (f"The previous passage ended inside a quotation. {guidance} Use this previous ending "
             "only for context. Do not return it.\n" + tail + "\n\n" + prompt)
 
 
@@ -2432,6 +2433,8 @@ REPORT_SUBJECT_QUOTE_CUT_PLAN = 'report_subject_quote_roles_bounded_splits'
 # #2625: report_subject_v1's grammar, accepted only where a dependency parse
 # picks the same matrix report verb. The parser versions are saved beside it.
 AUTO_QUOTE_CUT_PLAN = 'parse_agreement_quote_roles_bounded_splits'
+TAIL_AUTO_CUT_PLAN = 'tail_parse_agreement_quote_roles_bounded_splits'
+TAIL_RANK_CUT_PLAN = 'tail_event_phrase_rank_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
@@ -2479,6 +2482,8 @@ _RANK_BOUNDARY_POLICIES = {
     EVENT_QUOTE_CUT_PLAN: 'event_phrase',
     UTTERANCE_QUOTE_CUT_PLAN: 'event_phrase',
     AUTO_QUOTE_CUT_PLAN: 'event_phrase',
+    TAIL_AUTO_CUT_PLAN: 'event_phrase',
+    TAIL_RANK_CUT_PLAN: 'event_phrase',
     CONTEXT_QUOTE_CUT_PLAN: 'event_phrase',
     SCOPED_QUOTE_CUT_PLAN: 'event_phrase',
     REFERENCE_QUOTE_CUT_PLAN: 'event_phrase',
@@ -2630,7 +2635,7 @@ def get_auto_quote_policy(plan):
         return EVENT_AUTO_QUOTE_ROLES
     if plan in (UTTERANCE_QUOTE_CUT_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN):
         return UTTERANCE_AUTO_QUOTE_ROLES
-    return plan is True or plan in (AUTO_QUOTE_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+    return plan is True or plan in (AUTO_QUOTE_CUT_PLAN, TAIL_AUTO_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2657,8 +2662,17 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
     return get_source_cut_plan(identity), checkpoint, digest
 
 
+def get_context_cut_plan(plan, chunk_size, params):
+    """Version only new large targets. Older receipts replay their original budget."""
+    if plan is True and chunk_size > 30000 and params.context_length:
+        return TAIL_AUTO_CUT_PLAN if get_segment_auto_quote_policy(params, plan) is True else TAIL_RANK_CUT_PLAN
+    return plan
+
+
 def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_source_cuts=False):
     """Bound opt-in large Pass-1 targets with the same prompt/output budget."""
+    relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
+    count_tail = relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
     if relocate_source_cuts:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
     if relocate_source_cuts in NATIVE_QUOTE_PLANS:
@@ -2675,7 +2689,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
     allow_split = bool(fresh and relocate_source_cuts != EXECUTION_CUT_PLAN)
 
     def fits_context(text, analysis=None):
-        if not relocate or legacy:
+        if not count_tail and (not relocate or legacy):
             # Preserve the historical large-target plan used by older receipts.
             system_prompt, user_template = load_segment_prompts()
             system_prompt = apply_segment_gate_controls(params.segment_system_prompt or system_prompt, params)
@@ -2686,8 +2700,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         if (fresh and params.request_output_ceiling is not None
                 and params.request_output_ceiling < output_tokens + max(0, params.reasoning_allowance or 0)):
             return False
-        return does_request_fit_context(system_prompt, user_template.format(chunk=text), params, output_tokens,
-                                        allow_retry_growth=fresh)
+        user_prompt = get_segment_user_prompt(user_template.format(chunk=text), analysis if count_tail else None)
+        return does_request_fit_context(system_prompt, user_prompt, params, output_tokens, allow_retry_growth=fresh)
 
     # Sealed layouts used the quote grammar of their issuing planner.
     rank_policy = _RANK_BOUNDARY_POLICIES.get(get_saved_cut_plan(relocate_source_cuts))
@@ -2699,13 +2713,28 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
                                              params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                                              title_context=mixed_siblings, auto_quote_roles=params.auto_quote_roles)
-        return regions is not None or fits_context(
-            text, analysis if grounded else None)
+        return regions is not None or fits_context(text, analysis if grounded or count_tail else None)
 
     def fits_pieces(pieces, index, prior_text, last):
-        nonlocal cursor, depth
+        nonlocal cursor, depth, prior_analysis
         if params.segmentation == 'quotes':
             return True
+        if count_tail:
+            # Only accepted pieces advance the quote state. A rejected
+            # proposal must leave the next candidate the same previous tail.
+            def analyses(group, start, final):
+                return iter_chunk_quote_analyses(
+                    group, auto_quote_roles=get_segment_auto_quote_policy(params), mixed_siblings=mixed_siblings,
+                    initial_depth=prior_analysis.get("final_depth", 0),
+                    initial_outer_opener=prior_analysis.get("final_outer_opener"),
+                    unverified_parent=prior_analysis.get("unverified_open_end", False),
+                    previous_tail=prior_text(start - 1) if start else "", allow_open_end=not final)
+
+            while cursor < index:
+                prior_analysis = next(analyses([prior_text(cursor)], cursor, False))
+                cursor += 1
+            return all(fits_pass_one(piece, analysis)
+                       for piece, analysis in zip(pieces, analyses(pieces, index, last), strict=True))
         if not grounded and all(fits_context(piece) for piece in pieces):
             return True
         if params.segmentation == 'llm':
@@ -2731,7 +2760,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         return True
 
     def fits_layout(records):
-        if not fresh or params.segmentation == 'llm':
+        if not count_tail and (not fresh or params.segmentation == 'llm'):
             return all(fits_context(record['text']) for record in records)
         if params.segmentation == 'quotes':
             return True
@@ -2745,6 +2774,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
 
     while True:
         cursor = depth = 0
+        prior_analysis = {}
         records = split_into_chunk_records(
             source_text, max_size=size, relocate_source_cuts=relocate, legacy_spelling=legacy,
             fits_relocated_chunk=fits_context if relocate_source_cuts == BOUNDED_CUT_PLAN else None,
@@ -3916,6 +3946,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # intentionally seeded input values still apply to this run; only the
     # in-run learning is local.
     plan = get_source_cut_plan(run_spec_receipt["spec"]) if run_spec_receipt else relocate_source_cuts
+    plan = get_context_cut_plan(plan, chunk_size, params)
     if plan is None and output_path and get_segment_auto_quote_policy(params):
         plan, _, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
     if (run_spec_receipt is not None and get_segment_auto_quote_policy(params, plan) is True

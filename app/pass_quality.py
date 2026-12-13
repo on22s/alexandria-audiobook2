@@ -1896,7 +1896,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     """
     regions, current, pending_source_label = [], [], None
     depth, saw_quote, repairs = initial_depth, bool(initial_depth), []
-    open_stack = []  # `“` closes „…“ but opens “…”; track which mark is open
+    carried_low = initial_depth == 1 and initial_outer_opener == "„"
+    open_stack = ["„"] if carried_low else []
     outer_opener = None  # the mark that opened depth 1, for the inch predicate
     skip_digit_close = -1
     skip_until = -1  # consumed by line-dash dialogue or a nested term
@@ -1943,9 +1944,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 break
     dash_title = False
     split_dash = wrapped_dash = False
-    # One shared German low-high role classifier for closer, English opener,
-    # and inch-mark `“` offsets (Rule 15, #2357). Empty when `„` is absent.
-    german_closes, _german_opens, german_inches = _classify_german_high_marks(text)
+    # Give the shared classifier the same low mark as the walk. Keep
+    # all offsets relative to the actual chunk.
+    if carried_low:
+        german_closes, german_opens, german_inches = (
+            {at - 1 for at in offsets} for offsets in _classify_german_high_marks("„" + text))
+    else:
+        german_closes, german_opens, german_inches = _classify_german_high_marks(text)
     quote_positions = None
     balanced_guillemets = (guillemet_open and text.count(guillemet_open) == text.count(guillemet_close))
 
@@ -2121,6 +2126,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         if index < skip_until or index == skip_digit_close:
             continue
         if (uncertain_start is not None and char in _PAIRED_QUOTE_CHARS
+                and not (uncertain_start == 0 and index == 0)
+                and index not in german_inches
                 and not _is_inch_mark(text, index, char, bool(depth), opener=outer_opener)):
             # A local opener bounds the uncertain prose. A real closer
             # settles an otherwise intact speech that began in this chunk.
@@ -2238,13 +2245,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # A nested English title gets its own level, just as in the
             # interval walk. Keep the #2463 repair for ambiguous digit tails
             # (`„6“”`, `„Na 6“.”`): the marks cannot prove a German close.
-            nested = _is_nested_english_opener(text, index)
+            nested = index in german_opens
             if skip_digit_close >= 0:
                 # The classifier already consumed this opener at the
                 # ambiguous digit. Its next high mark can still close it.
                 skip_digit_close = -1
                 nested = False
-            if index in german_closes and _is_number_char(text[index - 1]):
+            if index and index in german_closes and _is_number_char(text[index - 1]):
                 after = next_quote_after(index)
                 if after is not None and text[after] == "”":
                     if not _digit_ended_german_speech_closes(text, index) or any(
@@ -2613,6 +2620,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         result["unverified_carried_ranges"] = carried_ranges
     if initial_depth and previous_tail:
         result["previous_quote_tail"] = previous_tail[-240:]
+        result["unmarked_start"] = unmarked_start
+    if carried_low and german_inches:
+        result["carried_german_inches"] = sorted(german_inches)
     if initial_outer_opener:
         result["initial_outer_opener"] = initial_outer_opener
     if depth:
@@ -3892,6 +3902,54 @@ def _matches_nested_narration_reading(text, entries, adopted):
     return matches_auto_quote_roles(text, entries, spans, inner_marks)
 
 
+def _get_carried_paragraph_reading(text, analysis):
+    """Resolve straight marks after a possible missing closer for the reply gate only."""
+    ranges = analysis.get("unverified_carried_ranges")
+    if not ranges or ranges[0][0] != 0:
+        return analysis
+    mark = ranges[0][1]
+    # A cut can leave just the closing mark before a reporting clause.
+    # The mark itself is uncertain, but the tag is outside the speech.
+    opener = analysis.get("initial_outer_opener")
+    if (opener, text[:1]) in _PAIRED and len(text) > 1:
+        if text[1].isspace() or text[1] in ",;:，、":
+            local = analyze_outer_quote_regions(text[1:], auto_quote_roles=False)
+            regions = local["regions"] or [{"type": "NARRATOR", "text": text[1:].strip()}]
+            return {**analysis, "regions": regions, "unverified_carried_ranges": [(0, 1), *ranges[1:]]}
+        if opener == "«" and text[mark:mark + 1] == "»":
+            # A paragraph-initial » can mark continued speech. The next »
+            # still separates the reporting clause from the doubtful words.
+            local = analyze_outer_quote_regions(opener + text[1:], auto_quote_roles=False)
+            return {**analysis, "regions": local["regions"]}
+    if mark >= len(text) or text[mark] not in _SELF_PAIRED or _BLANK_LINE.search(text, 0, mark):
+        return analysis
+    boundary = _BLANK_LINE.search(text, mark)
+    end = boundary.start() if boundary else len(text)
+    if _is_straight_opener_shaped(text, mark):
+        close = _get_straight_term_close(text, mark, end)
+        if close is None:
+            return analysis
+        # A new utterance still needs speech and a separate reporting tag.
+        # The carried parity can put both on the wrong side of the marks.
+        if (text[:mark].rstrip()[-1:] in _SENTENCE_END or text[close - 1] in ",;:!?.…"
+                or _is_quote_reporting_tag(text[close + 1:end])):
+            local = analyze_outer_quote_regions(text, auto_quote_roles=False)
+            return {**analysis, "regions": local["regions"]}
+        after = close + 1
+    elif _is_number_char(text[mark - 1]) and _is_measurement_continuation(text, mark, allow_unfinished=True):
+        after = mark + 1
+    else:
+        return analysis
+    # A measurement or an inline term can belong to a single narration
+    # row. Never extend the choice through the next speech or paragraph.
+    stop = next((at for at in range(after, end) if text[at] in _PAIRED_QUOTE_CHARS), end)
+    if stop < end and _is_straight_opener_shaped(text, stop) and text[stop] in QUOTE_MARKS:
+        # A second pair after the term starts on the local parity too.
+        local = analyze_outer_quote_regions(text, auto_quote_roles=False)
+        analysis = {**analysis, "regions": local["regions"]}
+    return {**analysis, "unverified_carried_ranges": [(0, stop), *ranges[1:]]}
+
+
 def _quote_region_findings(source_text, entries, quote_analysis=None,
                            quoted_must_be_spoken=True,
                            unquoted_must_be_narrator=True):
@@ -3925,6 +3983,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # chunk keeps full region validation (#2390 review 3 finding 3).
         unverified_ranges = _dash_ranges(source_text)
     # Keep the supplied depth and pairing evidence even when it has no regions.
+    if quote_analysis and quote_analysis.get("unverified_carried_ranges"):
+        quote_analysis = _get_carried_paragraph_reading(source_text, quote_analysis)
     range_analysis = quote_analysis
     if quote_analysis and not quote_analysis.get("regions"):
         quote_analysis = None
@@ -4040,7 +4100,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                                                          speech_starts=speech_starts)
                           if unverified_ranges else set())
     german_inches = {_number_mark_token(source_text, at)
-                     for at in _classify_german_high_marks(source_text)[2]}
+                     for at in source_analysis.get("carried_german_inches", _classify_german_high_marks(source_text)[2])}
     content_ranges = [(start, end) for _, start, end, _ in adopted_spans]
     spoken_ranges = content_ranges
     inner_terms = source_analysis.get("inner_quote_terms")
