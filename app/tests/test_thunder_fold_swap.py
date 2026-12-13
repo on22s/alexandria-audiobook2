@@ -173,9 +173,24 @@ class FoldSwapArchiveParityTests(unittest.TestCase):
             for name in split['train_books'] + split['evaluation_books']:
                 write_stress_book(pdnc / 'data' / name, random.Random(name), sizes.get(name, 3))
             out = pdnc / 'out'
+            seeds, samples = [], []
+
+            class RecordingRandom(random.Random):
+                def __init__(self, seed):
+                    seeds.append(seed)
+                    super().__init__(seed)
+
+                def sample(self, population, k):
+                    samples.append((len(population), k))
+                    return super().sample(population, k)
+
             with patch.object(sys, 'argv', ['build', '--pdnc', str(pdnc), '--out', str(out)]), \
-                    patch('sys.stdout', new_callable=io.StringIO):
+                    patch('sys.stdout', new_callable=io.StringIO), patch.object(fold.random, 'Random', RecordingRandom):
                 fold.main()
+            # The archived run used one generator with this seed and at most 200 quotes per book.
+            self.assertEqual([20260924], seeds)
+            self.assertTrue(any(n > 200 and k == 200 for n, k in samples), samples)
+            self.assertTrue(all(k == min(200, n) for n, k in samples), samples)
             built = [json.loads(line) for line in (out / 'train_windows.jsonl').read_text(encoding='utf-8').splitlines()]
             archived.PDNC = pdnc
             expected, rng = [], random.Random(20260924)

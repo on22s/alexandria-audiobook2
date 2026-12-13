@@ -1050,16 +1050,15 @@
  ],
  "provenance": {
   "script": "goal_evidence_audit.py",
-  "written": "2026-12-12T20:40:36",
+  "written": "2026-12-12T20:43:45",
   "host": "mitch-linux",
   "git": {
-   "commit": "24ea6fc59e581a39ee35af6193d2a09e7dd140b4",
+   "commit": "3c36674f0abe9b9f99c8911ba83dc2973add2195",
    "branch": "fix/window25-before-context",
    "dirty": true,
-   "source_state": "dirty:f4847e4bc0c3",
+   "source_state": "dirty:323352a1b06f",
    "source_state_detail": null,
    "modified_tracked_files": [
-    "M  app/experiments/build_thunder_fold_swap.py",
     "M  app/tests/test_thunder_fold_swap.py"
    ],
    "untracked_harness_files": null,
