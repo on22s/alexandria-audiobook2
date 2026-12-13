@@ -160,7 +160,7 @@
   {
    "adapter": "bright_tenor_30s_m",
    "dataset": "local_dataset_051",
-   "source_volume": "Mallorie Rodak Frieren: Beyond Journey's End -Prelude-, Vol_vol10. 1 [B0GX9T26CV]",
+   "source_volume": "local_dataset_051",
    "clips_embedded": 150,
    "tightness": 0.8804,
    "spread": 0.0617,
@@ -170,7 +170,7 @@
   {
    "adapter": "crisp_mezzo_30s_f",
    "dataset": "local_dataset_052",
-   "source_volume": "Miranda Parkin My Happy Marriage, Vol_vol02. 1-converted",
+   "source_volume": "local_dataset_052",
    "clips_embedded": 150,
    "tightness": 0.6644,
    "spread": 0.1765,
@@ -480,7 +480,7 @@
   {
    "adapter": "warm_alto_40s_f_1",
    "dataset": "local_dataset_067",
-   "source_volume": "Miranda Parkin My Happy Marriage, Vol_vol01. 1-converted",
+   "source_volume": "local_dataset_067",
    "clips_embedded": 150,
    "tightness": 0.8435,
    "spread": 0.0669,
@@ -550,7 +550,7 @@
   {
    "adapter": "warm_baritone_30s_m_2",
    "dataset": "local_dataset_033",
-   "source_volume": "Christian J_vol02. Gilliland, Hazel Cohen Elemental Summoner 1 [B09BXYJXYT]",
+   "source_volume": "local_dataset_033",
    "clips_embedded": 150,
    "tightness": 0.8342,
    "spread": 0.1005,
@@ -680,7 +680,7 @@
   {
    "adapter": "warm_baritone_40s_m_scifi",
    "dataset": "local_dataset_038",
-   "source_volume": "C.J_vol02. Mission Monster Core 2 [1774241641]",
+   "source_volume": "local_dataset_038",
    "clips_embedded": 150,
    "tightness": 0.8606,
    "spread": 0.0646,

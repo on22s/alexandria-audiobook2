@@ -4190,6 +4190,7 @@
   ]
   , "test_collect_audit_snapshot": [
     "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_audit_replacement_after_close_cannot_mix_status_and_seed_snapshots"
+    , "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_local_only_flag_without_marker_prefix_keeps_scores"
     , "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_local_only_marker_reports_the_omission_without_a_score"
     , "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_native_report_preserves_group_order_scored_rows_and_legacy_precedence"
     , "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_regeneration_keeps_report_bytes_across_calendar_days"
@@ -11015,9 +11016,13 @@
     , "tests.test_local_audio_url_js.LocalAudioUrlTests.test_actual_ui_urls_fetch_distinct_static_file_bytes"
   ]
   , "test_local_book_names": [
-    "tests.test_local_book_names.LocalBookNameTests.test_local_names_stay_out_of_tracked_files"
+    "tests.test_local_book_names.LocalBookNameTests.test_common_pairs_do_not_exempt_whole_names_or_other_pairs"
+    , "tests.test_local_book_names.LocalBookNameTests.test_exclusions_preserve_names_outside_headwords_and_image_bytes"
+    , "tests.test_local_book_names.LocalBookNameTests.test_local_names_stay_out_of_tracked_files"
     , "tests.test_local_book_names.LocalBookNameTests.test_normalized_titles_stems_and_upload_paths"
+    , "tests.test_local_book_names.LocalBookNameTests.test_partial_names_in_comments_and_paths"
     , "tests.test_local_book_names.LocalBookNameTests.test_private_parts_match_in_filenames_and_prose"
+    , "tests.test_local_book_names.LocalBookNameTests.test_short_id_needs_attached_digits_or_a_slug_separator"
     , "tests.test_local_book_names.LocalBookNameTests.test_tracked_names_include_paths_and_json_but_exclude_local_data"
     , "tests.test_local_book_names.LocalBookNameTests.test_tracked_symlink_target_and_new_mapping_keys"
   ]

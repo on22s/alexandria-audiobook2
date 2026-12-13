@@ -418,12 +418,12 @@ the set. **Do not conclude from a partial confirmation run.**
 Empty rows fell in three of the four arms (10→7, 23→6, 23→3) and rose in one
 (10→13) — further evidence against reading emptiness as a cost of adapting.
 
-**Gold correction, 2026-09-07.** `TSUKIHI` and `TSUKIHI ARARAGI` name the
-same character, but the fixture omitted that alias pair while the roster showed
-only the full name. `tsukihi_alias_rescore.json` non-destructively re-scores
-every tracked artifact against the corrected fixture: 100 artifacts and 899
-row-evaluations change. Historical JSON remains immutable, so figures involving
-seriesd must use that ledger rather than their stored `correct` field.
+**Gold correction, 2026-09-07.** The fixture lacked a character's short name
+while the roster used the full name. `alias_correction_rescore.json` is a
+dated snapshot of the corrected scores. It records changes to 100 artifacts
+and 899 row-evaluations. One input trace is now local only.
+For historical seriesd results covered by the snapshot, use its corrected
+scores. The original JSON still holds the earlier `correct` values.
 The rank numbers above include the correction; it narrows r32's advantage over
 r16 by 0.6 points and does not change the ordering.
 
@@ -1404,13 +1404,13 @@ different things, and only one of them is more training:
       book                       within-vol  between-vol   truth
       local_pilot_01           0.824       0.965      1 narrator
       Dracula [Audible Edition]     0.700       0.558      9-voice cast, caught
-      Waking Gods ("Various")       0.528       0.619      cast, PASSED as 1 voice
+      local_series_301       0.528       0.619      cast, PASSED as 1 voice
       86-- (two named narrators)    0.728       0.745      ambiguous, PASSED
 
   Dracula was caught only because it is epistolary — long contiguous stretches
   are one actor, so its volumes cluster. **A cast whose actors alternate puts
   all of them in every volume, the volumes then resemble one another, and
-  cluster-counting waves it through.** Waking Gods did exactly that.
+  cluster-counting waves it through.** local_series_301 did exactly that.
 
   The guard now asks the question directly, per pair — how similar is this
   candidate volume to the volume the adapter trained on — and records the
@@ -1424,7 +1424,7 @@ different things, and only one of them is more training:
   | husky_tenor_30s_m_literary | local_pilot_04 | 0 of 19 | 3,770 |
   | breathy_baritone_40s_m_military_2 | local_pilot_05 | 0 of 18 | 3,529 |
   | silky_baritone_40s_m_scifi | local_pilot_03 | **6 of 33** | 5,348 |
-  | husky_tenor_30s_m | Waking Gods | **16 of 17** | **200** |
+  | husky_tenor_30s_m | local_series_301 | **16 of 17** | **200** |
 
   **`husky_tenor_30s_m`'s holdout was drawing other narrators**, at 0.326–0.859
   similarity to its own trained volume, and the old guard had passed that book
@@ -1524,7 +1524,7 @@ here. `warm_baritone_50s_m_gothic` moves 0.432 -> **0.508**, also a pass.
 **Twenty-one draws agreeing is one measurement repeated, not twenty-one
 measurements.** Every seed drew from the SAME dataset's val split, and those
 splits predate the same-voice guard added the same week - the one that found
-Waking Gods has twelve narrators and 16 of its 17 volumes are a different voice
+local_series_301 has twelve narrators and 16 of its 17 volumes are a different voice
 from the trained one. A val split carrying wrong-speaker clips scores a correct
 adapter against somebody else, identically on every draw. Replication tests the
 sampling, never the frame.

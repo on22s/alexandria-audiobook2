@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runtime backend A/B: run the FULL three-pass A/B suite (gemma, qwen27b, qwen9b)
-# on Volume 10wn, entirely under Vulkan, then switch the LM Studio GGUF runtime to
+# on local_series_302, entirely under Vulkan, then switch the LM Studio GGUF runtime to
 # ROCm and run the qualified suite again. Models must pass the short three-pass
 # corpus and one full run before repeats continue. Every run writes its own manifest
 # (per-pass elapsed + resolution counts) and run.log (per-call tokens/sec), so

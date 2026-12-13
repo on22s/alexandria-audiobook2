@@ -15,8 +15,8 @@
 #
 # THE HYPOTHESIS IS ABOUT THE CLIPS, NOT THE ADAPTER. library_voice_fidelity
 # scores each adapter against its OWN dataset's val split, and those splits
-# predate the same-voice guard added on 2026-09-05 - the one that found Waking
-# Gods has twelve narrators and Dracula nine, and that 16 of 17 Waking Gods
+# predate the same-voice guard added on 2026-09-05 - the one that found
+# local_series_301 has twelve narrators and Dracula nine, and that 16 of 17 local_series_301
 # volumes are a different voice from the trained one. If a val split carries
 # wrong-speaker clips, the library measured the adapter against somebody else
 # and recorded it as a broken voice.

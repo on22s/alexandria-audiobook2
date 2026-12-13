@@ -150,7 +150,7 @@ class SameVoiceGuard(unittest.TestCase):
 
     The guard this replaced counted how many datasets dedup produced and
     refused above one. That tracks contiguous per-actor blocks rather than
-    people: Waking Gods is a cast production whose actors alternate, so every
+    people: local_series_301 is a cast production whose actors alternate, so every
     volume held all of them, the volumes resembled each other, and it passed as
     a single voice - while 16 of its 17 volumes sat at 0.326-0.859 similarity
     to the trained one.

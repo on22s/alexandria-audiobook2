@@ -30,13 +30,13 @@ the recording, and the two come apart exactly where it matters:
     book                       within-vol  between-vol    truth
     local_pilot_01           0.824       0.965       1 narrator
     Dracula [Audible Edition]     0.700       0.558       9-voice cast, caught
-    Waking Gods ("Various")       0.528       0.619       cast, PASSED as 1 voice
+    local_series_301       0.528       0.619       cast, PASSED as 1 voice
     86-- (two named narrators)    0.728       0.745       ambiguous, PASSED
 
 Dracula was caught only because it is epistolary - long contiguous stretches
 are one actor, so volumes cluster. A cast whose actors alternate puts all of
 them in every volume, the volumes then resemble each other, and cluster
-counting waves it through. Waking Gods did exactly that, and 16 of its 17
+counting waves it through. local_series_301 did exactly that, and 16 of its 17
 volumes turned out to sit at 0.326-0.859 similarity to the trained one.
 
 So the guard now asks the question directly, per pair: how similar is this

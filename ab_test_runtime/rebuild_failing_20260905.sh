@@ -8,7 +8,7 @@
 # unlucky draws.
 #
 # FIVE OF THE NINE ARE ELIGIBLE. The other four come from cast productions -
-# Dracula's nine narrators, Waking Gods' twelve - where the per-pair voice
+# Dracula's nine narrators, local_series_301's twelve - where the per-pair voice
 # guard leaves too small a same-voice pool. Two Dracula characters DO qualify
 # here, because the guard filters within the book rather than rejecting it.
 #

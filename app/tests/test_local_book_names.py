@@ -19,8 +19,10 @@ def normalize_name(data):
 
 
 def count_tracked_matches(root):
-    # Give authors, series and other identifying fragments their own private
-    # rows. Splitting every title into words would flag ordinary prose.
+    # Explicit rows also cover single words and names shorter than a pair.
+    pairs = set()
+    common_pairs = set()
+    path_characters = set()
     names = set()
     headwords = set()
     pilot_tags = set()
@@ -29,24 +31,38 @@ def count_tracked_matches(root):
         key, value = row.split(b"\t", 1)
         if not key or not value:
             raise ValueError("Invalid local book mapping")
+        if key.startswith(b"local_common_pair_"):
+            # Reviewed phrases in unrelated prose. Never exempt a whole name.
+            common_pairs.add(normalize_name(value))
+            continue
+        if key.startswith(b"local_path_character_"):
+            path_characters.add(normalize_name(value).replace(" ", "").encode())
+            continue
         if key.startswith(b"local_tag_"):
             # A tag like item18 must not match a JSON field "item": 18.
             series_tags.add(normalize_name(value))
-            continue
         if key.startswith(b"local_pilot_"):
             # These one-word labels can also occur in unrelated prose.
             pilot_tags.add(normalize_name(value))
-            continue
         if key.startswith(b"local_series_lexicon_"):
             headwords.add(value.decode("utf-8").casefold())
         for part in value.split(b"|"):
             name = part.replace(b"\\", b"/").rsplit(b"/", 1)[-1]
+            stem = re.sub(rb"\.(mp3|m4b|wav|epub|txt|zip|json)$", b"", name, flags=re.I)
+            words = normalize_name(stem).split()
+            for first, second in zip(words, words[1:]):
+                if len(first) >= 4 and len(second) >= 4 and not first.isdigit() and not second.isdigit():
+                    pairs.add(first + " " + second)
+            if key.startswith((b"local_tag_", b"local_pilot_")):
+                continue
             names.add(normalize_name(name))
             if (key.endswith(b"_pair") or key.startswith(b"local_dataset_")
                     or key.startswith((b"local_audio_", b"local_epub_", b"local_reading_")) or name != part):
                 names.add(normalize_name(os.path.splitext(name)[0]))
-    if not (names or pilot_tags or series_tags) or "" in names | pilot_tags | series_tags:
+    if (not (names or pilot_tags or series_tags or path_characters)
+            or "" in names | pilot_tags | series_tags | common_pairs or b"" in path_characters):
         raise ValueError("Empty local book mapping or path")
+    names |= pairs - common_pairs
     # Slugs can omit the conjunction entirely. Keep the spelled-out form too.
     names |= {name.replace(" and ", " ") for name in names}
     # Short numeric tags need the number attached. Otherwise a common
@@ -81,6 +97,11 @@ def count_tracked_matches(root):
         path = root / os.fsdecode(raw)
         data = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes()
         lexicon = path.name.startswith(("lexicon_", "respelling_")) and path.suffix == ".json"
+        if path_characters:
+            filename = normalize_name(raw).replace(" ", "").encode()
+            if any(character in filename for character in path_characters):
+                hits += 1
+                continue
         hits += matches(raw) or matches(data, lexicon=lexicon)
     return hits
 
@@ -187,6 +208,87 @@ class LocalBookNameTests(unittest.TestCase):
             subprocess.run(["git", "add", "--", *records, "control", "lexicon_words.json"],
                            cwd=root, env=env, check=True)
             self.assertEqual(len(records), count_tracked_matches(root))
+
+    def test_partial_names_in_comments_and_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = get_isolated_git_environment()
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / MAPPING).write_bytes(
+                b"local_dataset_001\tEarly Silver Lantern Pilot.zip\n"
+                b"local_dataset_002\tCloudlet.zip\n"
+                b"local_audio_001\tCover.wav|Late Copper Orbit North.mp3\n"
+                b"local_tag_02\tExtra Azure Comet\n"
+                b"local_book_a\tExtra Dawn Reed.epub\n")
+            records = {
+                "comment.sh": b"# Recorded SILVER\n# Lantern here",
+                "prefixCopper_OrbitSuffix.txt": b"",
+                "tag": b"azure-comet",
+                "single": b"cloudlet",
+                "minimum": b"dawn reed",
+                "first": b"EarlySilver",
+                "last": b"lantern pilot",
+            }
+            for name, content in records.items():
+                (root / name).write_bytes(content)
+            (root / "control").write_bytes(b"silver other lantern, copper north, pilot.zip, reed epub")
+            subprocess.run(["git", "add", "--", *records, "control"], cwd=root, env=env, check=True)
+            self.assertEqual(len(records), count_tracked_matches(root))
+
+    def test_common_pairs_do_not_exempt_whole_names_or_other_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = get_isolated_git_environment()
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / MAPPING).write_bytes(
+                b"local_book_a\tEarly Silver Lantern\n"
+                b"local_book_b\tCopper Orbit\n"
+                b"local_common_pair_1\tEarly Silver\n"
+                b"local_common_pair_2\tCopper Orbit\n"
+                b"local_path_character_001\tExampleton\n")
+            (root / "safe").write_bytes(b"early silver, Exampleton")
+            subprocess.run(["git", "add", "safe"], cwd=root, env=env, check=True)
+            self.assertEqual(0, count_tracked_matches(root))
+            (root / "full").write_bytes(b"copper_orbit")
+            (root / "partial").write_bytes(b"silver lantern")
+            (root / "report_Exampleton.json").touch()
+            subprocess.run(["git", "add", "full", "partial", "report_Exampleton.json"],
+                           cwd=root, env=env, check=True)
+            self.assertEqual(3, count_tracked_matches(root))
+
+    def test_exclusions_preserve_names_outside_headwords_and_image_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = get_isolated_git_environment()
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / MAPPING).write_bytes(b"local_series_lexicon_001\tMoonbeam\n")
+            image = b'<img src="data:image/png;base64,Moonbeam">'
+            (root / "respelling_words.json").write_bytes(b'{"term": "Moonbeam"}')
+            (root / "image").write_bytes(image)
+            subprocess.run(["git", "add", "respelling_words.json", "image"], cwd=root, env=env, check=True)
+            self.assertEqual(0, count_tracked_matches(root))
+            records = {
+                "other.json": b'{"term": "Moonbeam"}',
+                "lexicon_words.json": b'{"note": "Moonbeam"}',
+                "page": image + b"Moonbeam",
+            }
+            for expected, (name, content) in enumerate(records.items(), 1):
+                with self.subTest(name=name):
+                    (root / name).write_bytes(content)
+                    subprocess.run(["git", "add", name], cwd=root, env=env, check=True)
+                    self.assertEqual(expected, count_tracked_matches(root))
+
+    def test_short_id_needs_attached_digits_or_a_slug_separator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = get_isolated_git_environment()
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / MAPPING).write_bytes(b"local_series_001\tab12\n")
+            for text in ("ab12", "ab-12", "ab_12", "ab 12"):
+                with self.subTest(text=text):
+                    (root / "record").write_text(text)
+                    subprocess.run(["git", "add", "record"], cwd=root, env=env, check=True)
+                    self.assertEqual(int(text != "ab 12"), count_tracked_matches(root))
 
     def test_tracked_symlink_target_and_new_mapping_keys(self):
         with tempfile.TemporaryDirectory() as tmp:

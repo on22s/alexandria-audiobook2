@@ -20,7 +20,7 @@ and both are evaluated on ONE shared held-out set, reserved before either arm
 is drawn so neither can have trained on it.
 
 WHY THE POOL IS SAFE. A book's other volumes are only usable if they are the
-same voice - Waking Gods has twelve narrators and its volumes are not. The
+same voice - local_series_301 has twelve narrators and its volumes are not. The
 same-voice filter from `build_unseen_holdout` is imported rather than
 reimplemented, so this cannot drift from the guard that was measured.
 
