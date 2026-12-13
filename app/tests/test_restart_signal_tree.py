@@ -53,11 +53,16 @@ def restore_default_signals():
         signal.signal(sig, signal.SIG_DFL)
 
 
-def start_cpu_owner(root, env):
+def start_cpu_owner(root, env, *, ignore_hup=False):
     owner='exec 9>"$GPU_LOCK"; flock -x 9; export ALEXANDRIA_GPU_LOCK_PID=$$; "$@" 9>&-; rc=$?; exit "$rc"'
+    def prepare_signals():
+        restore_default_signals()
+        if ignore_hup:
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
     return subprocess.Popen(
         ['bash', '-c', owner, 'CPU-owner', 'bash', str(root/'run_with_restart.sh')],
-        env=env, cwd=root, start_new_session=True, preexec_fn=restore_default_signals,
+        env=env, cwd=root, start_new_session=True, preexec_fn=prepare_signals,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
@@ -76,11 +81,12 @@ class RestartSignalTreeTests(unittest.TestCase):
         self.assertTrue(is_live(os.getpid()), 'a real live process must remain live')
 
     def test_term_and_hup_to_wrapper_stop_owned_descendants_and_keep_other_process(self):
-        for sig,expected in ((signal.SIGTERM,143),(signal.SIGHUP,129)):
-            with self.subTest(signal=sig),tempfile.TemporaryDirectory() as tmp:
+        for sig, expected, ignored in ((signal.SIGTERM, 143, False), (signal.SIGHUP, 129, False),
+                                       (signal.SIGHUP, 129, True)):
+            with self.subTest(signal=sig, ignored=ignored), tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);env=prepare_cpu_tree(root)
                 env.update(ALEXANDRIA_GPU_LOCK_HELD='1')
-                process=start_cpu_owner(root, env)
+                process=start_cpu_owner(root, env, ignore_hup=ignored)
                 unrelated=subprocess.Popen(['sleep', '40'],start_new_session=True,
                                            preexec_fn=restore_default_signals)
                 pids=None

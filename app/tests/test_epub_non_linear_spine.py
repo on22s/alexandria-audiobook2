@@ -12,6 +12,9 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
+import xml.etree.ElementTree as ET
+
+from tests.test_epub_readaloud import _put_member
 
 from epub_package import (EpubAmbiguousResourceError, EpubMissingSpineResourceError,
                           is_linear_spine_item)
@@ -144,8 +147,12 @@ class EpubNonLinearSpineTests(unittest.TestCase):
             with self.subTest(linear=attribute):
                 ref = ('<itemref idref="two" linear="%s"/>' % attribute
                        if attribute is not None else '<itemref idref="two"/>')
-                text, report = _extract(_epub(spine_refs=[
-                    '<itemref idref="one"/>', ref, '<itemref idref="three"/>']))
+                raw = _epub(spine_refs=['<itemref idref="one"/>', ref, '<itemref idref="three"/>'])
+                text, report = _extract(raw)
+                with tempfile.TemporaryDirectory() as tmp:
+                    source = Path(tmp) / 'linear.epub'
+                    source.write_bytes(raw)
+                    self.assertIn(PROSE['two'], alexandria_alignment.load_epub(str(source)))
                 self.assertIn(PROSE['two'], text)
                 two = next(row for row in report['rows']
                            if row['kind'] == 'spine' and row['item_id'] == 'two')
@@ -180,8 +187,10 @@ class EpubNonLinearSpineTests(unittest.TestCase):
                              for row in report['rows'] if row['kind'] == 'spine'))
 
     def test_in_spine_navigation_with_linear_no_keeps_the_navigation_reason(self):
-        text, report = _extract(_epub(
-            spine_refs=NON_LINEAR_SPINE, nav_in_spine=True, nav_linear='no'))
+        raw = _epub(spine_refs=NON_LINEAR_SPINE, nav_in_spine=True, nav_linear='no')
+        text, report = _extract(raw)
+        _, built = _build(raw, [PROSE['one'], PROSE['three']])
+        self.assertEqual(['OPS/two.xhtml'], [item['resource'] for item in built['skipped_spine_items']])
         self.assertNotIn(PROSE['two'], text)
         nav_row = next(row for row in report['rows']
                        if row['kind'] == 'spine' and row['item_id'] == 'nav')
@@ -222,10 +231,17 @@ class EpubNonLinearSpineTests(unittest.TestCase):
 
         epub_bytes, report = _build(raw, chapters)
         self.assertEqual(2, report['spine_documents'])
+        self.assertIn('non_linear_spine_item', _report['content_policy'])
+        self.assertEqual([('OPS/two.xhtml', 'non_linear_spine_item')],
+                         [(item['resource'], item['reason']) for item in report['skipped_spine_items']])
         with zipfile.ZipFile(io.BytesIO(epub_bytes)) as archive:
             names = set(archive.namelist())
-            # The non-linear document is preserved byte-for-byte but carries no
-            # overlay; the narrated documents each get their own SMIL file.
+            # Export may add XHTML declarations. The content and spine
+            # attribute survive, and only narrated documents get overlays.
+            self.assertIn(PROSE['two'], archive.read('OPS/two.xhtml').decode())
+            opf = ET.fromstring(archive.read('OPS/content.opf'))
+            self.assertEqual('no', opf.find(".//{*}itemref[@idref='two']").get('linear'))
+            self.assertIsNone(opf.find(".//{*}item[@id='two']").get('media-overlay'))
             self.assertIn('OPS/two.xhtml', names)
             self.assertNotIn('OPS/two.smil', names)
             self.assertEqual({'OPS/one.smil', 'OPS/three.smil'},
@@ -236,9 +252,31 @@ class EpubNonLinearSpineTests(unittest.TestCase):
         # Read-aloud now skips it; the saved text no longer has a document to
         # map against, so the build refuses instead of placing its audio on the
         # wrong chapter.
-        raw = _epub(spine_refs=NON_LINEAR_SPINE)
-        with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
-            _build(raw, [PROSE['one'], PROSE['two'], PROSE['three']])
+        for auxiliary in ('one', 'two', 'three'):
+            with self.subTest(auxiliary=auxiliary):
+                refs = [f'<itemref idref="{key}" linear="no"/>' if key == auxiliary
+                        else f'<itemref idref="{key}"/>' for key in ('one', 'two', 'three')]
+                raw = _epub(spine_refs=refs)
+                reason = ('outside spine coverage' if auxiliary == 'three'
+                          else 'No unambiguous synchronization')
+                with self.assertRaisesRegex(ValueError, reason):
+                    _build(raw, [PROSE['one'], PROSE['two'], PROSE['three']])
+
+    def test_itemref_outside_spine_is_ignored(self):
+        raw = _epub(spine_refs=['<itemref idref="one"/>'])
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            package = archive.read('OPS/content.opf')
+        raw = _put_member(raw, 'OPS/content.opf', package.replace(
+            b'</metadata>', b'<itemref idref="two"/></metadata>'))
+        self.assertEqual(PROSE['one'], _extract(raw)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'stray.epub'
+            source.write_bytes(raw)
+            aligned = alexandria_alignment.load_epub(str(source))
+            self.assertIn(PROSE['one'], aligned)
+            self.assertNotIn(PROSE['two'], aligned)
+        self.assertEqual(['one'], [row['idref'] for row in get_spine_documents(raw)[4]])
+        _build(raw, [PROSE['one']])
 
     def test_a_nav_plus_only_a_non_linear_chapter_is_not_navigation_only(self):
         # The non-linear chapter is a declared text document even though it is
