@@ -29,14 +29,14 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
 
-# Verified against the segmented entries on 2026-09-14: local_tag_04's "Chapter N:"
+# Verified against the segmented entries on 2026-09-14: setcx18's "Chapter N:"
 # lines survive segmentation only on the copyright page; its real chapter
 # starts are absorbed into narration entries, so it contributes no cut.
 HEADINGS = {
-    "local_tag_04": r"^Chapter \d+:",
-    "local_series_053": r"^\[local_series_05 3\] Mayoi Hell \d{3}",
-    "local_series_0016": r"^(■|-{5,})[ \t]*(\n|$)",
-    "local_series_0103": r"^local_series_01 of Fantasy and Ash: Volume 3\n+\d{1,2}\. [A-Z]",
+    "setcx18": r"^Chapter \d+:",
+    "seriesd3": r"^\[seriesd 3\] Mayoi Hell \d{3}",
+    "seriesa16": r"^(■|-{5,})[ \t]*(\n|$)",
+    "seriesb03": r"^seriesb of Fantasy and Ash: Volume 3\n+\d{1,2}\. [A-Z]",
 }
 
 

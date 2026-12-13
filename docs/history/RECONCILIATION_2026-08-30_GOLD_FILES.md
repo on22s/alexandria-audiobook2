@@ -18,8 +18,8 @@ of `gold_files` would have got whichever shape happened to run last.
 ## Why the field was being touched at all
 
 A multi-book run stamped one book's gold. The nine cloud evaluations of
-2026-08-28/29 scored 383 rows across local_series_053 (162), local_series_0016 (133)
-and local_tag_04 (88), and recorded `gold_path: attribution_gold_local_tag_04.json` with
+2026-08-28/29 scored 383 rows across seriesd3 (162), seriesa16 (133)
+and setcx18 (88), and recorded `gold_path: attribution_gold_setcx18.json` with
 a **correct** hash — verifying 88 of 383 rows. A change to the other two golds
 would have left no trace in the artifact.
 
@@ -65,8 +65,8 @@ record — the property the old shape could not see.
 
 The other branch validated `14 excluded = 10 special_speaker + 4
 missing_from_checkpoint` against the corrected checkpoint it used. Against
-`ab_test_runtime/dialogue_map_5_3/local_tag_04__single.json` the count is **56**,
-and `local_tag_04-00513` has 1 occurrence, so it would not classify as missing
+`ab_test_runtime/dialogue_map_5_3/setcx18__single.json` the count is **56**,
+and `setcx18-00513` has 1 occurrence, so it would not classify as missing
 there.
 
 Not a contradiction — a different checkpoint. But the exclusion count is a

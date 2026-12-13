@@ -1,12 +1,12 @@
 {
  "books": [
-  "local_tag_04",
-  "local_series_0016",
-  "local_series_053"
+  "setcx18",
+  "seriesa16",
+  "seriesd3"
  ],
  "results": [
   {
-   "book": "local_tag_04",
+   "book": "setcx18",
    "gold_lines": 99,
    "comparable": 79,
    "single_entries": 3655,
@@ -23,7 +23,7 @@
    }
   },
   {
-   "book": "local_series_0016",
+   "book": "seriesa16",
    "gold_lines": 136,
    "comparable": 134,
    "single_entries": 3814,
@@ -40,7 +40,7 @@
    }
   },
   {
-   "book": "local_series_053",
+   "book": "seriesd3",
    "gold_lines": 162,
    "comparable": 150,
    "single_entries": 4468,
@@ -72,9 +72,9 @@
   },
   "args": {
    "books": [
-    "local_tag_04",
-    "local_series_0016",
-    "local_series_053"
+    "setcx18",
+    "seriesa16",
+    "seriesd3"
    ],
    "inputs": "ab_test_runtime/dialogue_map_5_3_inputs",
    "work": "ab_test_runtime/dialogue_map_5_3",

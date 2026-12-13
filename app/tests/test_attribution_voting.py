@@ -6,7 +6,7 @@ from three_pass_generate import majority_vote
 
 class MajorityVoteTest(unittest.TestCase):
     """Greedy decoding commits to one path and cannot recover. Measured on
-    local_series_0016, in 30 of 49 disagreements greedy chose a speaker that not one of
+    seriesa16, in 30 of 49 disagreements greedy chose a speaker that not one of
     three independent samples picked, and in one scene it scattered four lines
     addressed to Rudi across AISHA and NANAHOSHI while the vote said ROXY every
     time."""

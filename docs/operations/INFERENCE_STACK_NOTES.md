@@ -44,7 +44,7 @@ f16 KV cache:
 
 f16 at 16384 needs 15.85 of 15.92 GiB, and LM Studio reserves 2 GiB on top -
 hence the refusal. With `-ctk q8_0 -ctv q8_0 -c 8192` it loads at **15 GiB** and
-runs. Measured accuracy matched the cloud f16 run on local_series_0016 to within 0.7
+runs. Measured accuracy matched the cloud f16 run on seriesa16 to within 0.7
 points (all p = 1.000).
 
 Also llama.cpp-only: **GBNF grammars** (`grammar` body field) and

@@ -3,6 +3,7 @@
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 REPO=$(cd "$SCRIPT_DIR/../.." && pwd)
 source "$SCRIPT_DIR/../lib/queue.sh"
+source "$SCRIPT_DIR/../lib/local_books.sh" || exit 1
 PREP=${PREP:-"$REPO/alexandria_preparer_rocm_compatible.py"}
 PY=${PY:-$(resolve_python "$REPO")} || { echo "No project interpreter found" >&2; exit 1; }
 export PYTHONPATH="$REPO:${PYTHONPATH:-}"
@@ -41,31 +42,13 @@ run_narrator() {
   fi
 }
 
-run_narrator "local_source_032]"
-run_narrator "local_source_011]"
-run_narrator "local_source_026]"
-run_narrator "local_source_034]"
-run_narrator "local_source_029]"
-run_narrator "local_source_025]"
-run_narrator "local_source_041]"
-run_narrator "local_source_002]"
-run_narrator "local_source_048]"
-run_narrator "local_source_009]"
-run_narrator "local_batch_11]"
-run_narrator "local_source_014]"
-run_narrator "local_source_012]"
-run_narrator "local_source_019]"
-run_narrator "local_source_023]"
-run_narrator "local_source_043]"
-run_narrator "local_batch_17]"
-run_narrator "local_source_021]"
-run_narrator "local_source_028]"
-run_narrator "local_source_020]"
-run_narrator "local_source_007]"
-run_narrator "local_source_003]"
-run_narrator "local_source_008]"
-run_narrator "local_source_018]"
-run_narrator "local_source_040]"
-run_narrator "local_source_047]"
+stems=()
+for id in local_batch_{01..26}; do
+  stem=$(get_local_book "$REPO" "$id") || exit 1
+  stems+=("$stem")
+done
+for stem in "${stems[@]}"; do
+  run_narrator "$stem"
+done
 
 echo "[$(date)] All 26 narrators complete."

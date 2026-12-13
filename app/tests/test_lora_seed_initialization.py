@@ -38,7 +38,7 @@ class SeededLoRAInitializationTests(unittest.TestCase):
                 fake_qwen = ModuleType('qwen_tts')
                 fake_qwen.Qwen3TTSModel = SimpleNamespace(from_pretrained=lambda *args, **kwargs:
                     SimpleNamespace(processor=object(), model=SimpleNamespace(talker=talker)))
-                argv = ['train_lora.py', '--data_dir', tmp, '--output_dir', tmp,
+                argv = ['train_lora.py', '--model_name', tmp, '--data_dir', tmp, '--output_dir', tmp,
                         '--device', 'cpu', '--epochs', '1', '--lora_r', '2']
                 if requested_seed is not None:
                     argv += ['--seed', str(requested_seed)]

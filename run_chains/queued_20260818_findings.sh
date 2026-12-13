@@ -14,13 +14,13 @@ STAGE_LOG_DIR="$runtime/logs/queued_20260818"
 source "$REPO/run_chains/lib/stage.sh"
 export GPU_QLOG="$runtime/logs/gpu_jobq.log"
 
-# ---------------------------------------------------------------- 1. local_tag_04
+# ---------------------------------------------------------------- 1. setcx18
 # ITS SOURCE FILE IS CORRUPT AND 32 EXPERIMENTS REST ON IT. 6,662 replacement
 # characters, 1.4% of the text - literal EF BF BD bytes, so the file was
 # WRITTEN after a lossy decode - and not one quotation mark or apostrophe
 # survives. Our own gate would refuse it: MAX_REPLACEMENT_SHARE is 0.005.
 #
-# So local_tag_04 is not "the hard book that exposed five blockers"; it is a book
+# So setcx18 is not "the hard book that exposed five blockers"; it is a book
 # whose dialogue markup was destroyed before any model saw it, and GOALS.md
 # quotes per-book numbers from it. Re-extract first: every method comparison
 # involving this book is confounded until it is clean.
@@ -44,16 +44,16 @@ run_stage two_stage_attribution 4h -- \
     "$python" -u "$REPO/app/experiments/two_stage_attribution.py" --limit 200 \
     --tag queued200
 
-# ------------------------------------------- 3. local_series_0018 with its narrator
+# ------------------------------------------- 3. seriesa18 with its narrator
 # The narrator prior is wired into generation and unmeasured there. This book
 # is the case it was built for: first person, the narrator speaks aloud, and
 # 51% of its spoken lines stayed with NARRATOR. Same book, same settings, one
 # variable - so it is comparable to itself even without an answer key.
-run_stage local_series_0018_narrator 5h -- \
+run_stage seriesa18_narrator 5h -- \
     env REQUIRE_LLM=1 REQUIRE_VRAM_GB=0 \
-    "$REPO/gpu_job.sh" local_series_0018_narrator \
-    "$python" -u "$REPO/app/generate_script.py" "$inputs/local_series_0018.txt" \
-    --narrator RUDEUS --output "$runtime/unseen_books/local_series_0018_narrator.json"
+    "$REPO/gpu_job.sh" seriesa18_narrator \
+    "$python" -u "$REPO/app/generate_script.py" "$inputs/seriesa18.txt" \
+    --narrator RUDEUS --output "$runtime/unseen_books/seriesa18_narrator.json"
 
 # ------------------------------------ 4. a second SAMPLE, not a second voice
 # THIS DOES NOT TEST A SECOND VOICE, and an earlier version of this comment
@@ -75,7 +75,7 @@ run_stage e_row_second_sample 2h -- \
 
 echo
 echo "WHAT IS NOT HERE, deliberately:"
-echo "  - more light-novel method experiments, until local_tag_04 is re-extracted."
+echo "  - more light-novel method experiments, until setcx18 is re-extracted."
 echo "    If corrupt text has been feeding the four-book set, running more of"
 echo "    them measures an encoding bug more precisely."
 echo "  - the second listening test. It needs the separator arms to finish"

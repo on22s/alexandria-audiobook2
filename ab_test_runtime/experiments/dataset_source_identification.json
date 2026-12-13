@@ -12,7 +12,7 @@
    "verdict": "PROBES_DISAGREE",
    "source_book": null,
    "top_score": 0.3504,
-   "runner_up": "local_audio_003",
+   "runner_up": "local_audio_003.m4b",
    "runner_up_score": 0.3477,
    "margin": 0.0027,
    "margin_required": 0.15,
@@ -23,19 +23,19 @@
     {
      "clip": "sample_1239.wav",
      "start": 11769.66,
-     "best": "local_audio_004",
+     "best": "local_audio_004.mp3",
      "score": 0.4175
     },
     {
      "clip": "sample_1312.wav",
      "start": 12465.36,
-     "best": "local_audio_015",
+     "best": "local_audio_015.mp3",
      "score": 0.3705
     },
     {
      "clip": "sample_1353.wav",
      "start": 12846.58,
-     "best": "local_audio_014",
+     "best": "local_audio_014.mp3",
      "score": 0.3739
     }
    ],
@@ -47,9 +47,9 @@
   },
   "warm_baritone_30s_m_2": {
    "verdict": "IDENTIFIED",
-   "source_book": "local_source_029].flac",
+   "source_book": "local_source_029.flac",
    "top_score": 0.9987,
-   "runner_up": "local_audio_011",
+   "runner_up": "local_audio_011.mp3",
    "runner_up_score": 0.3475,
    "margin": 0.6512,
    "margin_required": 0.15,
@@ -60,19 +60,19 @@
     {
      "clip": "sample_0239.wav",
      "start": 2140.82,
-     "best": "local_source_029].flac",
+     "best": "local_source_029.flac",
      "score": 0.9977
     },
     {
      "clip": "sample_0312.wav",
      "start": 2778.44,
-     "best": "local_source_029].flac",
+     "best": "local_source_029.flac",
      "score": 0.9995
     },
     {
      "clip": "sample_0353.wav",
      "start": 3150.14,
-     "best": "local_source_029].flac",
+     "best": "local_source_029.flac",
      "score": 0.999
     }
    ],
@@ -86,7 +86,7 @@
    "verdict": "PROBES_DISAGREE",
    "source_book": null,
    "top_score": 0.351,
-   "runner_up": "local_audio_006",
+   "runner_up": "local_audio_006.m4b",
    "runner_up_score": 0.351,
    "margin": 0.0,
    "margin_required": 0.15,
@@ -97,19 +97,19 @@
     {
      "clip": "sample_2439.wav",
      "start": 21457.84,
-     "best": "local_source_008].flac",
+     "best": "local_source_008.flac",
      "score": 0.423
     },
     {
      "clip": "sample_2512.wav",
      "start": 22095.48,
-     "best": "local_audio_014",
+     "best": "local_audio_014.mp3",
      "score": 0.5163
     },
     {
      "clip": "sample_2553.wav",
      "start": 22470.86,
-     "best": "local_audio_015",
+     "best": "local_audio_015.mp3",
      "score": 0.4186
     }
    ],
@@ -121,9 +121,9 @@
   },
   "warm_alto_50s_f_gothic": {
    "verdict": "IDENTIFIED",
-   "source_book": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+   "source_book": "local_audio_001.m4b",
    "top_score": 0.9981,
-   "runner_up": "local_audio_019",
+   "runner_up": "local_audio_019.mp3",
    "runner_up_score": 0.3242,
    "margin": 0.674,
    "margin_required": 0.15,
@@ -134,19 +134,19 @@
     {
      "clip": "sample_4039.wav",
      "start": 37508.66,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.9966
     },
     {
      "clip": "sample_4112.wav",
      "start": 38246.18,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.999
     },
     {
      "clip": "sample_4153.wav",
      "start": 38645.18,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.9988
     }
    ],
@@ -158,9 +158,9 @@
   },
   "silky_baritone_45s_m": {
    "verdict": "IDENTIFIED",
-   "source_book": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+   "source_book": "local_audio_001.m4b",
    "top_score": 0.9967,
-   "runner_up": "local_source_020].flac",
+   "runner_up": "local_source_020.flac",
    "runner_up_score": 0.4013,
    "margin": 0.5954,
    "margin_required": 0.15,
@@ -171,19 +171,19 @@
     {
      "clip": "sample_0839.wav",
      "start": 7819.6,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.9993
     },
     {
      "clip": "sample_0912.wav",
      "start": 8431.98,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.9922
     },
     {
      "clip": "sample_0953.wav",
      "start": 8785.12,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.9986
     }
    ],
@@ -195,9 +195,9 @@
   },
   "velvety_mezzo_30s_f_gothic": {
    "verdict": "IDENTIFIED",
-   "source_book": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+   "source_book": "local_audio_001.m4b",
    "top_score": 0.9985,
-   "runner_up": "local_audio_004",
+   "runner_up": "local_audio_004.mp3",
    "runner_up_score": 0.3165,
    "margin": 0.682,
    "margin_required": 0.15,
@@ -208,19 +208,19 @@
     {
      "clip": "sample_2239.wav",
      "start": 20952.02,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.9977
     },
     {
      "clip": "sample_2312.wav",
      "start": 21594.72,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.9985
     },
     {
      "clip": "sample_2353.wav",
      "start": 21950.94,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.9993
     }
    ],
@@ -245,19 +245,19 @@
     {
      "clip": "sample_3039.wav",
      "start": 27450.48,
-     "best": "local_audio_011",
+     "best": "local_audio_011.mp3",
      "score": 0.4779
     },
     {
      "clip": "sample_3112.wav",
      "start": 28106.08,
-     "best": "local_audio_017",
+     "best": "local_audio_017.mp3",
      "score": 0.4827
     },
     {
      "clip": "sample_3153.wav",
      "start": 28500.12,
-     "best": "local_audio_020",
+     "best": "local_audio_020.mp3",
      "score": 0.48
     }
    ],
@@ -269,9 +269,9 @@
   },
   "breathy_alto_50s_f_fantasy": {
    "verdict": "IDENTIFIED",
-   "source_book": "local_audio_010",
+   "source_book": "local_audio_010.mp3",
    "top_score": 0.9979,
-   "runner_up": "local_audio_013",
+   "runner_up": "local_audio_013.m4b",
    "runner_up_score": 0.3791,
    "margin": 0.6188,
    "margin_required": 0.15,
@@ -282,19 +282,19 @@
     {
      "clip": "sample_3039.wav",
      "start": 25895.02,
-     "best": "local_audio_010",
+     "best": "local_audio_010.mp3",
      "score": 0.9982
     },
     {
      "clip": "sample_3112.wav",
      "start": 26505.94,
-     "best": "local_audio_010",
+     "best": "local_audio_010.mp3",
      "score": 0.9976
     },
     {
      "clip": "sample_3153.wav",
      "start": 26868.72,
-     "best": "local_audio_010",
+     "best": "local_audio_010.mp3",
      "score": 0.9979
     }
    ],
@@ -306,9 +306,9 @@
   },
   "silky_alto_40s_f_literary_1": {
    "verdict": "IDENTIFIED",
-   "source_book": "local_audio_018",
+   "source_book": "local_audio_018.mp3",
    "top_score": 0.9978,
-   "runner_up": "local_audio_005",
+   "runner_up": "local_audio_005.mp3",
    "runner_up_score": 0.4356,
    "margin": 0.5622,
    "margin_required": 0.15,
@@ -319,19 +319,19 @@
     {
      "clip": "sample_0639.wav",
      "start": 5500.54,
-     "best": "local_audio_018",
+     "best": "local_audio_018.mp3",
      "score": 0.9988
     },
     {
      "clip": "sample_0712.wav",
      "start": 6100.82,
-     "best": "local_audio_018",
+     "best": "local_audio_018.mp3",
      "score": 0.9954
     },
     {
      "clip": "sample_0753.wav",
      "start": 6449.2,
-     "best": "local_audio_018",
+     "best": "local_audio_018.mp3",
      "score": 0.9993
     }
    ],
@@ -343,9 +343,9 @@
   },
   "husky_baritone_20s_m_supernatural": {
    "verdict": "IDENTIFIED",
-   "source_book": "local_audio_009",
+   "source_book": "local_audio_009.mp3",
    "top_score": 0.9831,
-   "runner_up": "local_audio_007",
+   "runner_up": "local_audio_007.mp3",
    "runner_up_score": 0.3012,
    "margin": 0.682,
    "margin_required": 0.15,
@@ -356,19 +356,19 @@
     {
      "clip": "sample_3239.wav",
      "start": 31867.84,
-     "best": "local_audio_009",
+     "best": "local_audio_009.mp3",
      "score": 0.9792
     },
     {
      "clip": "sample_3312.wav",
      "start": 32468.8,
-     "best": "local_audio_009",
+     "best": "local_audio_009.mp3",
      "score": 0.986
     },
     {
      "clip": "sample_3353.wav",
      "start": 32828.56,
-     "best": "local_audio_009",
+     "best": "local_audio_009.mp3",
      "score": 0.9842
     }
    ],
@@ -382,7 +382,7 @@
    "verdict": "PROBES_DISAGREE",
    "source_book": null,
    "top_score": 0.3074,
-   "runner_up": "local_audio_016",
+   "runner_up": "local_audio_016.m4b",
    "runner_up_score": 0.3072,
    "margin": 0.0002,
    "margin_required": 0.15,
@@ -393,19 +393,19 @@
     {
      "clip": "sample_4839.wav",
      "start": 44386.66,
-     "best": "local_audio_012",
+     "best": "local_audio_012.mp3",
      "score": 0.4225
     },
     {
      "clip": "sample_4912.wav",
      "start": 45052.46,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.2883
     },
     {
      "clip": "sample_4953.wav",
      "start": 45423.06,
-     "best": "local_audio_001, Tim local_audio_001 Vance, local_audio_001, local_audio_001, John Lee, local_audio_001, Steven local_audio_001_041].m4b",
+     "best": "local_audio_001.m4b",
      "score": 0.4066
     }
    ],
@@ -417,9 +417,9 @@
   },
   "warm_baritone_30s_m_scifi": {
    "verdict": "IDENTIFIED",
-   "source_book": "local_audio_008",
+   "source_book": "local_audio_008.mp3",
    "top_score": 0.9973,
-   "runner_up": "local_audio_002",
+   "runner_up": "local_audio_002.m4b",
    "runner_up_score": 0.3853,
    "margin": 0.612,
    "margin_required": 0.15,
@@ -430,19 +430,19 @@
     {
      "clip": "sample_2839.wav",
      "start": 24997.82,
-     "best": "local_audio_008",
+     "best": "local_audio_008.mp3",
      "score": 0.9975
     },
     {
      "clip": "sample_2912.wav",
      "start": 25662.82,
-     "best": "local_audio_008",
+     "best": "local_audio_008.mp3",
      "score": 0.9959
     },
     {
      "clip": "sample_2953.wav",
      "start": 26033.56,
-     "best": "local_audio_008",
+     "best": "local_audio_008.mp3",
      "score": 0.9987
     }
    ],

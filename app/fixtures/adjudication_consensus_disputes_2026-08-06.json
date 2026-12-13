@@ -8,32 +8,32 @@
     {
       "mode": "POV/protagonist default",
       "rows": [
-        "local_series_0016-01609",
-        "local_series_0016-01614",
-        "local_series_0103-02476"
+        "seriesa16-01609",
+        "seriesa16-01614",
+        "seriesb03-02476"
       ],
       "means": "Attributing a line to the viewpoint character or the most recently active character rather than to the tagged speaker."
     },
     {
       "mode": "turn-taking off-by-one",
       "rows": [
-        "local_series_0016-00509"
+        "seriesa16-00509"
       ],
       "means": "In an untagged alternating exchange, assigning the reply to the questioner. This is the exact blind spot the gold's own known_limit predicted."
     },
     {
       "mode": "salient-name capture",
       "rows": [
-        "local_tag_04-01505"
+        "setcx18-01505"
       ],
-      "means": "Taking the name that dominates the surrounding prose rather than the one the attribution tag gives. Matches the 2026-07-28 local_series_0103 scene adjudication finding."
+      "means": "Taking the name that dominates the surrounding prose rather than the one the attribution tag gives. Matches the 2026-07-28 seriesb03 scene adjudication finding."
     },
     {
       "mode": "convention not taught",
       "rows": [
-        "local_series_0103-02573",
-        "local_tag_04-02183",
-        "local_tag_04-02185"
+        "seriesb03-02573",
+        "setcx18-02183",
+        "setcx18-02185"
       ],
       "means": "UNNAMED vs UNKNOWN. The gold distinguishes them by a documented rule the models were never given, so these are scoring artifacts and mean measured accuracy UNDERSTATES true accuracy."
     }
@@ -41,7 +41,7 @@
   "corrections": [],
   "rows": [
     {
-      "id": "local_series_0016-01609",
+      "id": "seriesa16-01609",
       "gold": "GARU FARION",
       "consensus": "ERIS",
       "runs": 153,
@@ -49,7 +49,7 @@
       "reasoning": "'Seeing that, Eris remembered the final words of the Sword God.' introduces the quote. The Sword God is named in the same passage: 'the one who trained Eris to the brink of death was Garu Farion' and 'Sword God Garu Farion's palm'. Eris recalls; Garu Farion speaks. Same shape as the gold's letter_and_diary_text convention."
     },
     {
-      "id": "local_series_0016-01614",
+      "id": "seriesa16-01614",
       "gold": "GARU FARION",
       "consensus": "ERIS",
       "runs": 153,
@@ -57,7 +57,7 @@
       "reasoning": "Continuation of the same remembered speech begun at 01609, inside the same quotation."
     },
     {
-      "id": "local_series_0016-00509",
+      "id": "seriesa16-00509",
       "gold": "RUDEUS",
       "consensus": "NANAHOSHI",
       "runs": 152,
@@ -65,7 +65,7 @@
       "reasoning": "Strictly alternating exchange. Rudeus is fixed by 'my true name from my previous life' and 'our entire conversation in my dream'. The disputed line answers Nanahoshi's question 'But you're listening to what he says?' and is immediately followed by 'Nanahoshi sighed', confirming she was the listener."
     },
     {
-      "id": "local_series_0103-02573",
+      "id": "seriesb03-02573",
       "gold": "UNNAMED",
       "consensus": "UNKNOWN",
       "runs": 141,
@@ -73,7 +73,7 @@
       "reasoning": "Tagged '\"Woooooo!\" someone cheered.' The text identifies a speaker but never names one, which is UNNAMED by the gold's stated convention. Convention artifact, not an error."
     },
     {
-      "id": "local_series_0103-02476",
+      "id": "seriesb03-02476",
       "gold": "ABAEL",
       "consensus": "RANTA",
       "runs": 117,
@@ -81,7 +81,7 @@
       "reasoning": "Explicit tag: '\"Ubogeh?!\" Abael exclaimed.' Runs gave the cry to Ranta, who shouted 'Exhaust Plus!' immediately before - the attacker rather than the victim."
     },
     {
-      "id": "local_tag_04-01505",
+      "id": "setcx18-01505",
       "gold": "UNNAMED",
       "consensus": "SMARTVERI",
       "runs": 52,
@@ -89,7 +89,7 @@
       "reasoning": "Explicit tag: 'Another witch, her colleague, interrupted her via a different communication line.' The speaker is identified as a different witch from Smartveri and is never named. Smartveri dominates the surrounding prose, which is what the runs captured."
     },
     {
-      "id": "local_tag_04-02183",
+      "id": "setcx18-02183",
       "gold": "UNNAMED",
       "consensus": "UNKNOWN",
       "runs": 52,
@@ -97,7 +97,7 @@
       "reasoning": "Speaker set up as 'a young girl of about twelve' beside 'the boss of a certain UK sorcerer's society'. Identified, never named - UNNAMED by convention."
     },
     {
-      "id": "local_tag_04-02185",
+      "id": "setcx18-02185",
       "gold": "UNNAMED",
       "consensus": "UNKNOWN",
       "runs": 52,
@@ -105,7 +105,7 @@
       "reasoning": "Same unnamed girl, next question in the same alternating exchange with the boss."
     },
     {
-      "id": "local_series_0103-01674",
+      "id": "seriesb03-01674",
       "gold": "NARRATOR",
       "consensus": "ANTHONY",
       "runs": 113,

@@ -1,6 +1,6 @@
 {
  "per_book": {
-  "local_series_0103": {
+  "seriesb03": {
    "disagree_n": 114,
    "narrator_share": 0.0,
    "on_disagreement": {
@@ -16,7 +16,7 @@
     "narrator": 0.5088235294117647
    }
   },
-  "local_tag_04": {
+  "setcx18": {
    "disagree_n": 23,
    "narrator_share": 0.0,
    "on_disagreement": {
@@ -32,7 +32,7 @@
     "narrator": 0.5609756097560976
    }
   },
-  "local_series_0016": {
+  "seriesa16": {
    "disagree_n": 3,
    "narrator_share": 0.0,
    "on_disagreement": {
@@ -48,7 +48,7 @@
     "narrator": 0.4444444444444444
    }
   },
-  "local_series_053": {
+  "seriesd3": {
    "disagree_n": 68,
    "narrator_share": 0.0,
    "on_disagreement": {

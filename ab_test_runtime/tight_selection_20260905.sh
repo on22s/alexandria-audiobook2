@@ -72,7 +72,17 @@ train_and_gate() {
     return 0
 }
 
-while IFS='|' read -r tag zip book; do
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" /dev/stdin "$PY" <<'EOF'
+local_pilot_01	local_dataset_001.zip	local_source_001
+local_pilot_02	local_dataset_013.zip	local_source_012
+local_pilot_03	local_dataset_019.zip	local_source_018
+local_pilot_04	local_dataset_029.zip	local_source_025
+local_pilot_05	local_dataset_032.zip	local_source_028
+EOF
+) || exit 1
+
+while IFS=$'\t' read -r tag zip book; do
     [ -z "$tag" ] && continue
     for seed in 20260905 20260906; do
         st="${tag}_s${seed}"
@@ -90,11 +100,5 @@ while IFS='|' read -r tag zip book; do
         train_and_gate "$st" control
         train_and_gate "$st" tight
     done
-done <<'EOF'
-gardens|local_dataset_001|local_source_001
-nightfall|local_dataset_013|local_source_012]
-local_series_179|local_dataset_019|local_source_018]
-local_series_180|local_dataset_029|local_source_025]
-local_series_181|local_dataset_032|local_source_028]
-EOF
+done <<< "$rows"
 echo "ALL DONE"

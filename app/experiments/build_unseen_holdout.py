@@ -28,10 +28,10 @@ per-actor blocks the chunking happened to produce, not how many people are in
 the recording, and the two come apart exactly where it matters:
 
     book                       within-vol  between-vol    truth
-    local_series_104           0.824       0.965       1 narrator
+    local_pilot_01           0.824       0.965       1 narrator
     Dracula [Audible Edition]     0.700       0.558       9-voice cast, caught
-    local_series_301 ("Various")       0.528       0.619       cast, PASSED as 1 voice
-    local_title_002-- (two named narrators)    0.728       0.745       ambiguous, PASSED
+    local_series_301       0.528       0.619       cast, PASSED as 1 voice
+    local_title_002               0.728       0.745       ambiguous, PASSED
 
 Dracula was caught only because it is epistolary - long contiguous stretches
 are one actor, so volumes cluster. A cast whose actors alternate puts all of
@@ -51,7 +51,7 @@ empty band between, the same way the identity gate's 0.45 does. It is a
 6-book calibration and should be revisited when a seventh disagrees.
 
 WHAT THIS IS NOT. Character identity is not established here. The clips carry
-speaker "UNKNOWN" and the dedup heatmap for local_series_104 puts all 52
+speaker "UNKNOWN" and the dedup heatmap for local_pilot_01 puts all 52
 volumes at 0.59-0.75 with no cluster structure - one narrator performing every
 character. So a held-out sample is drawn from the SAME mixture of narration and
 character voices as the training slice, which is what makes it the right

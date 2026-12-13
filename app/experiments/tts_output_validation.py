@@ -22,7 +22,7 @@ trusts is a gate nobody keeps.
 THE SECOND QUESTION IT SETTLES. tts.py's external clone path passes
 max_chunk_chars=200; generate_lora_voice passes no cap at all, and the local
 Qwen3TTSModel.generate_voice_clone does no internal splitting (verified: no
-chunk or split logic in its source). On local_series_0103, 12.6% of segments exceed 200
+chunk or split logic in its source). On seriesb03, 12.6% of segments exceed 200
 characters and 5.2% exceed 500. If long segments truncate or drift, word-error
 rate against length shows it, and --by-length reports exactly that. This turns
 an argument about a magic number into a measurement.

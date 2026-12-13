@@ -7,7 +7,7 @@ parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parent
 parser.add_argument('--output', type=Path, required=True)
 args = parser.parse_args()
 root = args.repo.resolve()
-path=root/'ab_test_runtime/experiments/three_pass_local_series_0125_20260815/run.sh'
+path=root/'ab_test_runtime/experiments/three_pass_seriesb25_20260815/run.sh'
 source=path.read_text();tail=source[source.index('for unused in $(seq 1 60);'):]
 rows=[]
 for app_present in [True,False]:

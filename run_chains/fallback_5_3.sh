@@ -2,7 +2,7 @@
 # Goal 5.3's second scored book, with production exhaustion semantics.
 #
 # WHY THIS RERUN. Last night produced ONE scored comparison, not four.
-# local_series_053's three-pass arm died after 38m on a single one-entry batch
+# seriesd3's three-pass arm died after 38m on a single one-entry batch
 # it could not attribute, and the harness drops a book whole when one arm
 # fails - correctly, since scoring one arm against gold while the other failed
 # would publish a comparison that is not one.
@@ -13,10 +13,10 @@
 # unresolvable span becomes UNKNOWN instead of killing a 4454-entry book. That
 # is the arm a user actually gets, so it is the arm to score.
 #
-# Only local_series_053 runs. local_series_0016 already has both arms from last night
+# Only seriesd3 runs. seriesa16 already has both arms from last night
 # and its three-pass never exhausted, so fallback would change nothing there -
 # rerunning it would cost two hours to reproduce a number already on disk.
-# local_series_0103 and local_tag_04 are excluded for reasons fallback cannot fix: the
+# seriesb03 and setcx18 are excluded for reasons fallback cannot fix: the
 # former fails chunk 1 of its SINGLE arm on qwen3-14b, the latter is refused by
 # the source gate over 6,662 U+FFFD before any model sees it.
 set -uo pipefail
@@ -37,7 +37,7 @@ fi
 echo "endpoint ok $(date -u +%FT%TZ)"
 
 "$REPO/gpu_job.sh" tpvs_fallback timeout 72000 "$PY" -u experiments/three_pass_vs_single.py \
-    --books local_series_053 \
+    --books seriesd3 \
     --pass2-on-exhaustion fallback \
     --reuse-complete --model qwen3-14b \
     --out "$REPO/ab_test_runtime/experiments/three_pass_vs_single_fallback.json" \

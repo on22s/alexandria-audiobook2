@@ -47,12 +47,12 @@ run_stage two_stage_full 8h -- \
     --out "$runtime/experiments/two_stage_attribution_full.json"
 stage_commit_artifacts two_stage_full "$REPO" "$runtime/experiments/two_stage_attribution_full.json" "$runtime/experiments/two_stage_attribution_full.json.ckpt" "$runtime/experiments/two_stage_attribution_full.json.ckpt.stale"
 
-# ---- 2. local_tag_04's attribution, now that its dialogue exists ----------------
+# ---- 2. setcx18's attribution, now that its dialogue exists ----------------
 # The corrupt file had no quotation marks, so nothing could mark a spoken line
 # in it. This is the first time the dialogue map has anything to find there.
-run_stage local_tag_04_dialogue_map 20m -- \
+run_stage setcx18_dialogue_map 20m -- \
     "$python" -u "$REPO/app/experiments/measure_dialogue_attribution.py" \
-    "$runtime/unseen_books/local_tag_04_clean.json"
+    "$runtime/unseen_books/setcx18_clean.json"
 
 # ---- 3. The books nothing has generated yet --------------------------------
 run_stage unseen_books_rest 8h -- \

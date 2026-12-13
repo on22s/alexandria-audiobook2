@@ -1,74 +1,74 @@
 {
  "trained_on": [
-  "local_series_0106",
-  "local_series_0018",
-  "collect_7",
-  "local_series_0023"
+  "seriesb06",
+  "seriesa18",
+  "set7_part01",
+  "seriesa23"
  ],
  "book_level": {
-  "local_series_0103": null,
-  "local_tag_04": null,
-  "local_series_0016": null,
-  "local_series_053": null
+  "seriesb03": null,
+  "setcx18": null,
+  "seriesa16": null,
+  "seriesd3": null
  },
  "character_level": {
   "seen": [
    {
-    "book": "local_series_0103",
+    "book": "seriesb03",
     "lead": "HARUHIRO",
     "n": 122,
     "delta": 0.08196721311475409
    },
    {
-    "book": "local_series_0103",
+    "book": "seriesb03",
     "lead": "YUME",
     "n": 24,
     "delta": 0.0
    },
    {
-    "book": "local_series_0103",
+    "book": "seriesb03",
     "lead": "MOGUZO",
     "n": 32,
     "delta": 0.03125
    },
    {
-    "book": "local_series_0103",
+    "book": "seriesb03",
     "lead": "RANTA",
     "n": 116,
     "delta": 0.02586206896551724
    },
    {
-    "book": "local_series_0103",
+    "book": "seriesb03",
     "lead": "CHOCO",
     "n": 26,
     "delta": 0.0
    },
    {
-    "book": "local_series_0016",
+    "book": "seriesa16",
     "lead": "RUDEUS",
     "n": 50,
     "delta": 0.18
    },
    {
-    "book": "local_series_0016",
+    "book": "seriesa16",
     "lead": "SYLPHY",
     "n": 8,
     "delta": 0.0
    },
    {
-    "book": "local_series_0016",
+    "book": "seriesa16",
     "lead": "ROXY",
     "n": 11,
     "delta": 0.0
    },
    {
-    "book": "local_series_0016",
+    "book": "seriesa16",
     "lead": "HITOGAMI",
     "n": 9,
     "delta": -0.1111111111111111
    },
    {
-    "book": "local_series_0016",
+    "book": "seriesa16",
     "lead": "NANAHOSHI",
     "n": 12,
     "delta": -0.08333333333333333
@@ -76,67 +76,67 @@
   ],
   "unseen": [
    {
-    "book": "local_tag_04",
+    "book": "setcx18",
     "lead": "KNIGHT LEADER",
     "n": 10,
     "delta": 0.2
    },
    {
-    "book": "local_tag_04",
+    "book": "setcx18",
     "lead": "TOUMA KAMIJOU",
     "n": 10,
     "delta": 0.2
    },
    {
-    "book": "local_tag_04",
+    "book": "setcx18",
     "lead": "CARISSA",
     "n": 14,
     "delta": 0.07142857142857142
    },
    {
-    "book": "local_tag_04",
+    "book": "setcx18",
     "lead": "ELIZARD",
     "n": 8,
     "delta": 0.0
    },
    {
-    "book": "local_series_053",
+    "book": "seriesd3",
     "lead": "HACHIKUJI",
     "n": 26,
     "delta": -0.038461538461538464
    },
    {
-    "book": "local_series_053",
+    "book": "seriesd3",
     "lead": "ARARAGI",
     "n": 43,
     "delta": 0.11627906976744186
    },
    {
-    "book": "local_series_053",
+    "book": "seriesd3",
     "lead": "TADATSURU",
     "n": 9,
     "delta": 0.1111111111111111
    },
    {
-    "book": "local_series_053",
+    "book": "seriesd3",
     "lead": "SENJOUGAHARA",
     "n": 12,
     "delta": -0.08333333333333333
    },
    {
-    "book": "local_series_053",
+    "book": "seriesd3",
     "lead": "OUGI",
     "n": 10,
     "delta": 0.2
    },
    {
-    "book": "local_series_053",
+    "book": "seriesd3",
     "lead": "GAEN",
     "n": 31,
     "delta": -0.0967741935483871
    },
    {
-    "book": "local_series_053",
+    "book": "seriesd3",
     "lead": "KOYOMI ARARAGI",
     "n": 9,
     "delta": 0.0

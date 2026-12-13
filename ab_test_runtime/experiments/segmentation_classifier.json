@@ -1,27 +1,27 @@
 {
  "positives": 46,
  "per_book": {
-  "local_series_0103": {
+  "seriesb03": {
    "rows": 400,
    "positives": 4
   },
-  "local_series_0106": {
+  "seriesb06": {
    "rows": 120,
    "positives": 0
   },
-  "local_tag_04": {
+  "setcx18": {
    "rows": 120,
    "positives": 21
   },
-  "local_series_0016": {
+  "seriesa16": {
    "rows": 139,
    "positives": 3
   },
-  "local_series_0018": {
+  "seriesa18": {
    "rows": 120,
    "positives": 0
   },
-  "local_series_053": {
+  "seriesd3": {
    "rows": 180,
    "positives": 18
   }

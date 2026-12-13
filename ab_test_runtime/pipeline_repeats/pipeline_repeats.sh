@@ -44,7 +44,7 @@ if [ $? -ne 0 ]; then echo "=== model would not load, aborting ===" >> "$LOG"; e
 for i in $(seq 1 $N); do
   echo "=== repeat $i/$N start $(date -Is) ===" >> "$LOG"
   cd "$APP" && ALEXANDRIA_DATA_DIR="$D" ./env/bin/python three_pass_generate.py \
-    "$ROOT/ab_test_runtime/results/matrix_20260725-115148/inputs/local_series_0103.txt" \
+    "$ROOT/ab_test_runtime/results/matrix_20260725-115148/inputs/seriesb03.txt" \
     --reasoning-effort none --pass2-on-exhaustion fallback \
     --output "$D/run$i.json" >> "$D/run$i.log" 2>&1
   echo "=== repeat $i/$N exit=$? $(date -Is) ===" >> "$LOG"

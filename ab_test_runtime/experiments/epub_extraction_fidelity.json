@@ -8,7 +8,7 @@
   },
   "results": [
     {
-      "book": "[local_epub_001",
+      "book": "local_epub_001.epub",
       "resolved": 17,
       "unresolved": 0,
       "inserted": 0,
@@ -17,7 +17,7 @@
       "characters": 473180
     },
     {
-      "book": "[local_epub_002",
+      "book": "local_epub_002.epub",
       "resolved": 14,
       "unresolved": 0,
       "inserted": 0,
@@ -26,7 +26,7 @@
       "characters": 465801
     },
     {
-      "book": "[local_epub_003",
+      "book": "local_epub_003.epub",
       "resolved": 15,
       "unresolved": 0,
       "inserted": 0,
@@ -35,7 +35,7 @@
       "characters": 473809
     },
     {
-      "book": "[local_epub_004",
+      "book": "local_epub_004.epub",
       "resolved": 16,
       "unresolved": 0,
       "inserted": 0,
@@ -44,7 +44,7 @@
       "characters": 468668
     },
     {
-      "book": "[local_epub_005",
+      "book": "local_epub_005.epub",
       "resolved": 13,
       "unresolved": 0,
       "inserted": 0,
@@ -53,7 +53,7 @@
       "characters": 511264
     },
     {
-      "book": "[local_epub_006",
+      "book": "local_epub_006.epub",
       "resolved": 14,
       "unresolved": 0,
       "inserted": 0,

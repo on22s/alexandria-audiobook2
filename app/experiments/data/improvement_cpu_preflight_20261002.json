@@ -1,5 +1,5 @@
 {
-  "workload": "local_epub_009.json",
+  "workload": "local_volume001.json",
   "entries": 3385,
   "source_chars": 412791,
   "source_sha256": "3516ad457c2ba7db8e7b5b8f16974060658462fd8e8794896e01242d75151746",

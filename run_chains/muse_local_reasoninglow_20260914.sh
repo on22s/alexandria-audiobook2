@@ -7,7 +7,7 @@
 # The product runs on an RX 9070 XT (16 GB). Same file (sha 820d18e0...), the
 # system HIP llama-server (b10903), same flags, 16k context with q8 KV so the
 # 13.4 GB of weights fit: the smoke offloaded every layer at 28 tok/s. This
-# scores local_series_0103 first (the A6000 took 68 min for its 94 windows), then the
+# scores seriesb03 first (the A6000 took 68 min for its 94 windows), then the
 # other three, so a per-window rate exists after the first book.
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,7 +28,7 @@ start_managed_server "$PORT" "$STAGE_LOG_DIR/server.log" 180 2 "$BIN" -m "$MODEL
     --reasoning on --reasoning-format deepseek --chat-template-kwargs '{"reasoning_strength":"low"}' || exit 1
 
 export EXPERIMENT_ENV="{\"available\":true,\"loaded\":true,\"gpu\":\"AMD Radeon RX 9070 XT\",\"model_format\":\"UD-Q3_K_XL base, no adapter\",\"runtime\":\"llama.cpp-hip b10903 (Manjaro package)\",\"context_length\":16384,\"parallel\":1,\"kv_cache\":\"q8_0/q8_0\",\"instrument\":\"in-repo product harness, batch 25, max_tokens 4096, request-level JSON schema, reasoning low\"}"
-for book in local_series_0103 local_tag_04 local_series_0016 local_series_053; do
+for book in seriesb03 setcx18 seriesa16 seriesd3; do
     TAG="muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-${book}-20260914"
     run_stage "muse_local_$book" 6h -- \
         "$python" -u "$REPO/app/experiments/lora_serving_eval.py" \

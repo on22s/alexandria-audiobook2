@@ -271,7 +271,7 @@ class RejudgeSelectionTest(unittest.TestCase):
 
     Re-emitting every abstention would put genuinely anonymous lines back in
     front of the judge with identical evidence, inviting a different answer to
-    the same passage. On local_series_0103 this separated 15 rejudgeable rows from 5
+    the same passage. On seriesb03 this separated 15 rejudgeable rows from 5
     anonymous ones out of 20 abstentions.
     """
 

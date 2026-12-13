@@ -13,7 +13,7 @@ import openai
 from openai import OpenAI
 
 # A run against a Thunder instance goes through a forwarded port that can drop
-# for seconds at a time; one such drop killed a local_series_0016 run two arms in, after
+# for seconds at a time; one such drop killed a seriesa16 run two arms in, after
 # four minutes of work and with no artifact written. Availability errors only -
 # APIStatusError covers 404/429/5xx, and BadRequestError is deliberately not
 # caught, since a malformed request will fail identically on every attempt.
@@ -44,10 +44,10 @@ MODEL = os.environ.get("EXPERIMENT_MODEL",
 # MODEL would compare two models on two different segmentations of the book,
 # which measures pass 1 and pass 2 at once and settles neither.
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
-# Everything in this investigation was measured on local_series_0016. The brief's own
+# Everything in this investigation was measured on seriesa16. The brief's own
 # handoff rule is that conclusions stay scoped to the tested book, so the same
 # decomposition has to run on a second one before any ranking generalises.
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0016")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesa16")
 GOLD = os.environ.get("EXPERIMENT_GOLD",
                       "fixtures/attribution_gold_random.json")
 GOLD_PATH = REPO + "/app/" + GOLD
@@ -80,7 +80,7 @@ print(f"scoring {len(SCOREABLE)} of {len(gold['entries'])} gold lines "
 BASE_URL = os.environ.get("EXPERIMENT_BASE_URL", "http://localhost:1234/v1")
 # The environment goes in the FILENAME, not just the manifest. Without it a
 # cloud run and a local run of the same model and book write the same path, and
-# the second silently destroys the first - which nearly cost the local local_series_0103
+# the second silently destroys the first - which nearly cost the local seriesb03
 # qwen3-14b artifact on 2026-07-27. Defaults to "local" so existing behaviour is
 # only extended, never guessed at.
 TAG = os.environ.get("EXPERIMENT_TAG",

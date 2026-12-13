@@ -8,7 +8,7 @@ that were one `git push --delete` away from being pruned as stale.
 
 THE DISTINCTION THIS DRAWS, and it is the whole point. Two other artifacts were
 emptied by the same replay - three_pass_vs_single_fallback and
-three_pass_vs_single_local_tag_04, both 1 row to 0 - and those are FINE. They carry
+three_pass_vs_single_setcx18, both 1 row to 0 - and those are FINE. They carry
 `"failures": [{"book": ..., "arm": ..., "rc": 1}]`, which is a run saying "I
 could not reproduce this, and here is why". That is the honest shape and must
 keep working; restoring their old numbers would reinstate figures the replay

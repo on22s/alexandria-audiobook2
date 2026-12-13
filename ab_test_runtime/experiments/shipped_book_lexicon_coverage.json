@@ -14,19 +14,19 @@
  "neither_state_unexplained": [],
  "per_book": [
   {
-   "book": "local_epub_009",
+   "book": "local_volume001",
    "foreign_terms": 16
   },
   {
-   "book": "local_epub_009_2",
+   "book": "local_volume001_2",
    "foreign_terms": 15
   },
   {
-   "book": "local_epub_009_3",
+   "book": "local_volume001_3",
    "foreign_terms": 16
   },
   {
-   "book": "local_epub_009_4",
+   "book": "local_volume001_4",
    "foreign_terms": 16
   },
   {
@@ -139,10 +139,10 @@
    "local_volume009_2"
   ],
   "baru": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_3",
    "local_volume004",
@@ -221,18 +221,18 @@
    "local_volume010"
   ],
   "dake": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "dangero": [
    "local_volume009"
   ],
   "dango": [
-   "local_epub_009",
-   "local_epub_009_3",
-   "local_epub_009_4"
+   "local_volume001",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "deka": [
    "local_volume004",
@@ -297,10 +297,10 @@
    "local_volume007"
   ],
   "hajimeru": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_2",
    "local_volume002_3",
@@ -356,10 +356,10 @@
    "local_volume010"
   ],
   "ikemoto": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_2",
    "local_volume002_3",
@@ -379,10 +379,10 @@
    "local_volume004_3"
   ],
   "isekai": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_2",
    "local_volume002_3",
@@ -410,10 +410,10 @@
    "local_volume010_2"
   ],
   "kadokawa": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_2",
    "local_volume002_3",
@@ -511,10 +511,10 @@
    "local_volume010"
   ],
   "manga": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_2",
    "local_volume002_3",
@@ -582,10 +582,10 @@
    "local_volume010_2"
   ],
   "metia": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_2",
    "local_volume002_3",
@@ -600,10 +600,10 @@
    "local_volume010_2"
   ],
   "mori": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_2",
    "local_volume002_3",
@@ -653,16 +653,16 @@
    "local_volume009_2"
   ],
   "neko": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "nezumi": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "nonono": [
    "local_volume002",
@@ -678,16 +678,16 @@
    "local_volume010_2"
   ],
   "otaku": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "otsuka": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_2",
    "local_volume002_3",
@@ -738,10 +738,10 @@
    "local_volume008_3"
   ],
   "seikatsu": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4",
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
    "local_volume002",
    "local_volume002_2",
    "local_volume002_3",
@@ -810,10 +810,10 @@
    "local_volume009"
   ],
   "subara": [
-   "local_epub_009",
-   "local_epub_009_2",
-   "local_epub_009_3",
-   "local_epub_009_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "suehiro": [
    "local_volume009",

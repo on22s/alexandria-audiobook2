@@ -110,7 +110,7 @@
   {
    "adapter": "breathy_baritone_40s_m_military_2",
    "dataset": "local_dataset_032",
-   "source_volume": "local_source_028]_vol01",
+   "source_volume": "local_source_028_vol01",
    "clips_embedded": 150,
    "tightness": 0.8833,
    "spread": 0.0491,
@@ -120,7 +120,7 @@
   {
    "adapter": "breathy_mezzo_20s_f_scifi",
    "dataset": "local_dataset_050",
-   "source_volume": "local_book_e_pair_vol12.zip",
+   "source_volume": "local_source_042_vol12.zip",
    "clips_embedded": 150,
    "tightness": 0.7366,
    "spread": 0.2027,
@@ -160,7 +160,7 @@
   {
    "adapter": "bright_tenor_30s_m",
    "dataset": "local_dataset_051",
-   "source_volume": "local_volume_source_051]",
+   "source_volume": "local_dataset_051",
    "clips_embedded": 150,
    "tightness": 0.8804,
    "spread": 0.0617,
@@ -170,7 +170,7 @@
   {
    "adapter": "crisp_mezzo_30s_f",
    "dataset": "local_dataset_052",
-   "source_volume": "local_volume_source_052",
+   "source_volume": "local_dataset_052",
    "clips_embedded": 150,
    "tightness": 0.6644,
    "spread": 0.1765,
@@ -190,7 +190,7 @@
   {
    "adapter": "crisp_tenor_30s_m_fantasy",
    "dataset": "local_dataset_008",
-   "source_volume": "local_source_007]_vol19",
+   "source_volume": "local_source_007_vol19",
    "clips_embedded": 150,
    "tightness": 0.8416,
    "spread": 0.0407,
@@ -200,7 +200,7 @@
   {
    "adapter": "gravelly_baritone_50s_m_scifi",
    "dataset": "local_dataset_028",
-   "source_volume": "local_source_020]_vol07",
+   "source_volume": "local_source_020_vol07",
    "clips_embedded": 150,
    "tightness": 0.8678,
    "spread": 0.0419,
@@ -210,7 +210,7 @@
   {
    "adapter": "husky_alto_40s_f",
    "dataset": "local_dataset_012",
-   "source_volume": "local_source_011]_vol09",
+   "source_volume": "local_source_011_vol09",
    "clips_embedded": 150,
    "tightness": 0.899,
    "spread": 0.034,
@@ -220,7 +220,7 @@
   {
    "adapter": "husky_baritone_20s_m_anime",
    "dataset": "local_dataset_057",
-   "source_volume": "local_book_g_pair_vol12.zip",
+   "source_volume": "local_source_036_vol12.zip",
    "clips_embedded": 150,
    "tightness": 0.6881,
    "spread": 0.2452,
@@ -249,7 +249,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_1",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char2_vol01",
+   "dataset": "local_dataset_042",
    "source_volume": "local_book_a_vol08.zip",
    "clips_embedded": 150,
    "tightness": 0.7239,
@@ -260,7 +260,7 @@
   {
    "adapter": "husky_baritone_40s_m_2",
    "dataset": "local_dataset_022",
-   "source_volume": "local_source_020]_vol25",
+   "source_volume": "local_source_020_vol25",
    "clips_embedded": 150,
    "tightness": 0.86,
    "spread": 0.0383,
@@ -280,7 +280,7 @@
   {
    "adapter": "husky_baritone_40s_m_scifi",
    "dataset": "local_dataset_013",
-   "source_volume": "local_source_012]_vol16",
+   "source_volume": "local_source_012_vol16",
    "clips_embedded": 150,
    "tightness": 0.8733,
    "spread": 0.0455,
@@ -290,7 +290,7 @@
   {
    "adapter": "husky_baritone_50s_m_gothic",
    "dataset": "local_dataset_058",
-   "source_volume": "local_source_041]_vol02",
+   "source_volume": "local_source_041_vol02",
    "clips_embedded": 150,
    "tightness": 0.8624,
    "spread": 0.044,
@@ -310,7 +310,7 @@
   {
    "adapter": "husky_soprano_20s_f",
    "dataset": "local_dataset_031",
-   "source_volume": "local_book_f_pair_vol14.zip",
+   "source_volume": "local_source_027_vol14.zip",
    "clips_embedded": 150,
    "tightness": 0.8854,
    "spread": 0.07,
@@ -320,7 +320,7 @@
   {
    "adapter": "husky_tenor_30s_m",
    "dataset": "local_dataset_062",
-   "source_volume": "local_source_047]_vol11",
+   "source_volume": "local_source_047_vol11",
    "clips_embedded": 150,
    "tightness": 0.6731,
    "spread": 0.2297,
@@ -340,7 +340,7 @@
   {
    "adapter": "husky_tenor_30s_m_literary",
    "dataset": "local_dataset_029",
-   "source_volume": "local_source_025]_vol13",
+   "source_volume": "local_source_025_vol13",
    "clips_embedded": 150,
    "tightness": 0.8783,
    "spread": 0.0522,
@@ -359,7 +359,7 @@
   },
   {
    "adapter": "silky_alto_40s_f_cyberpunk",
-   "dataset": "local_dataset_017_leigh_local_book_c_char1_vol01",
+   "dataset": "local_dataset_017",
    "source_volume": "local_book_c_vol02.zip",
    "clips_embedded": 150,
    "tightness": 0.8346,
@@ -380,7 +380,7 @@
   {
    "adapter": "silky_alto_40s_f_literary_2",
    "dataset": "local_dataset_044",
-   "source_volume": "local_source_040]_vol11",
+   "source_volume": "local_source_040_vol11",
    "clips_embedded": 150,
    "tightness": 0.9236,
    "spread": 0.0532,
@@ -390,7 +390,7 @@
   {
    "adapter": "silky_baritone_30s_m",
    "dataset": "local_dataset_023",
-   "source_volume": "local_source_021]_vol11",
+   "source_volume": "local_source_021_vol11",
    "clips_embedded": 150,
    "tightness": 0.8108,
    "spread": 0.0709,
@@ -400,7 +400,7 @@
   {
    "adapter": "silky_baritone_30s_m_fantasy",
    "dataset": "local_dataset_036",
-   "source_volume": "local_source_032]_vol07",
+   "source_volume": "local_source_032_vol07",
    "clips_embedded": 150,
    "tightness": 0.8487,
    "spread": 0.1341,
@@ -410,7 +410,7 @@
   {
    "adapter": "silky_baritone_40s_m_scifi",
    "dataset": "local_dataset_019",
-   "source_volume": "local_source_018]_vol31",
+   "source_volume": "local_source_018_vol31",
    "clips_embedded": 150,
    "tightness": 0.8795,
    "spread": 0.0584,
@@ -420,7 +420,7 @@
   {
    "adapter": "silky_baritone_45s_m",
    "dataset": "local_dataset_065",
-   "source_volume": "local_source_041]_vol05",
+   "source_volume": "local_source_041_vol05",
    "clips_embedded": 150,
    "tightness": 0.613,
    "spread": 0.2413,
@@ -450,7 +450,7 @@
   {
    "adapter": "silky_mezzo_30s_f_fantasy",
    "dataset": "local_dataset_002",
-   "source_volume": "local_source_002]_vol45",
+   "source_volume": "local_source_002_vol45",
    "clips_embedded": 150,
    "tightness": 0.828,
    "spread": 0.0643,
@@ -460,7 +460,7 @@
   {
    "adapter": "silky_mezzo_30s_f_supernatural",
    "dataset": "local_dataset_066",
-   "source_volume": "local_source_041]_vol08",
+   "source_volume": "local_source_041_vol08",
    "clips_embedded": 150,
    "tightness": 0.6223,
    "spread": 0.2712,
@@ -470,7 +470,7 @@
   {
    "adapter": "velvety_mezzo_30s_f_gothic",
    "dataset": "local_dataset_048",
-   "source_volume": "local_source_041]_vol12",
+   "source_volume": "local_source_041_vol12",
    "clips_embedded": 150,
    "tightness": 0.7049,
    "spread": 0.2224,
@@ -480,7 +480,7 @@
   {
    "adapter": "warm_alto_40s_f_1",
    "dataset": "local_dataset_067",
-   "source_volume": "local_volume_source_067",
+   "source_volume": "local_dataset_067",
    "clips_embedded": 150,
    "tightness": 0.8435,
    "spread": 0.0669,
@@ -500,7 +500,7 @@
   {
    "adapter": "warm_alto_40s_f_3",
    "dataset": "local_dataset_009",
-   "source_volume": "local_source_008]_vol41",
+   "source_volume": "local_source_008_vol41",
    "clips_embedded": 105,
    "tightness": 0.8755,
    "spread": 0.0524,
@@ -510,7 +510,7 @@
   {
    "adapter": "warm_alto_50s_f_anime",
    "dataset": "local_dataset_010",
-   "source_volume": "local_source_009]_vol05",
+   "source_volume": "local_source_009_vol05",
    "clips_embedded": 150,
    "tightness": 0.8792,
    "spread": 0.0626,
@@ -520,7 +520,7 @@
   {
    "adapter": "warm_alto_50s_f_gothic",
    "dataset": "local_dataset_068",
-   "source_volume": "local_source_041]_vol21",
+   "source_volume": "local_source_041_vol21",
    "clips_embedded": 150,
    "tightness": 0.5736,
    "spread": 0.1713,
@@ -540,7 +540,7 @@
   {
    "adapter": "warm_baritone_30s_m_1",
    "dataset": "local_dataset_030",
-   "source_volume": "local_source_026]_vol09",
+   "source_volume": "local_source_026_vol09",
    "clips_embedded": 150,
    "tightness": 0.8923,
    "spread": 0.0367,
@@ -550,7 +550,7 @@
   {
    "adapter": "warm_baritone_30s_m_2",
    "dataset": "local_dataset_033",
-   "source_volume": "local_volume_source_033]",
+   "source_volume": "local_dataset_033",
    "clips_embedded": 150,
    "tightness": 0.8342,
    "spread": 0.1005,
@@ -569,7 +569,7 @@
   },
   {
    "adapter": "warm_baritone_30s_m_fantasy_1",
-   "dataset": "local_dataset_039_kurt_local_book_b_char1_vol01",
+   "dataset": "local_dataset_039",
    "source_volume": "local_book_b_vol12.zip",
    "clips_embedded": 150,
    "tightness": 0.8373,
@@ -600,7 +600,7 @@
   {
    "adapter": "warm_baritone_40s_m_1",
    "dataset": "local_dataset_053",
-   "source_volume": "local_source_041]_vol24",
+   "source_volume": "local_source_041_vol24",
    "clips_embedded": 150,
    "tightness": 0.7091,
    "spread": 0.0491,
@@ -610,7 +610,7 @@
   {
    "adapter": "warm_baritone_40s_m_2",
    "dataset": "local_dataset_070",
-   "source_volume": "local_source_048]_vol20",
+   "source_volume": "local_source_048_vol20",
    "clips_embedded": 150,
    "tightness": 0.9131,
    "spread": 0.0378,
@@ -619,7 +619,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_3",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char1_vol01",
+   "dataset": "local_dataset_045",
    "source_volume": "local_book_a_vol14.zip",
    "clips_embedded": 117,
    "tightness": 0.8828,
@@ -630,7 +630,7 @@
   {
    "adapter": "warm_baritone_40s_m_4",
    "dataset": "local_dataset_071",
-   "source_volume": "local_book_h_pair_vol02.zip",
+   "source_volume": "local_source_049_vol02.zip",
    "clips_embedded": 150,
    "tightness": 0.871,
    "spread": 0.0484,
@@ -649,7 +649,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_fantasy",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_local_dataset_020",
+   "dataset": "local_dataset_072",
    "source_volume": "local_book_a_vol09.zip",
    "clips_embedded": 150,
    "tightness": 0.6857,
@@ -660,7 +660,7 @@
   {
    "adapter": "warm_baritone_40s_m_gothic",
    "dataset": "local_dataset_073",
-   "source_volume": "local_source_041]_vol31",
+   "source_volume": "local_source_041_vol31",
    "clips_embedded": 2,
    "tightness": 0.8768,
    "spread": 0.0,
@@ -670,7 +670,7 @@
   {
    "adapter": "warm_baritone_40s_m_military",
    "dataset": "local_dataset_003",
-   "source_volume": "local_source_003]_vol46",
+   "source_volume": "local_source_003_vol46",
    "clips_embedded": 150,
    "tightness": 0.8697,
    "spread": 0.0498,
@@ -680,7 +680,7 @@
   {
    "adapter": "warm_baritone_40s_m_scifi",
    "dataset": "local_dataset_038",
-   "source_volume": "local_volume_source_038]",
+   "source_volume": "local_dataset_038",
    "clips_embedded": 150,
    "tightness": 0.8606,
    "spread": 0.0646,
@@ -690,7 +690,7 @@
   {
    "adapter": "warm_baritone_50s_m",
    "dataset": "local_dataset_021",
-   "source_volume": "local_source_019]_vol08",
+   "source_volume": "local_source_019_vol08",
    "clips_embedded": 150,
    "tightness": 0.8942,
    "spread": 0.0582,
@@ -700,7 +700,7 @@
   {
    "adapter": "warm_baritone_50s_m_gothic",
    "dataset": "local_dataset_074",
-   "source_volume": "local_source_041]_vol30",
+   "source_volume": "local_source_041_vol30",
    "clips_embedded": 150,
    "tightness": 0.6146,
    "spread": 0.1189,
@@ -709,7 +709,7 @@
   },
   {
    "adapter": "warm_bass_50s_m_fantasy",
-   "dataset": "local_dataset_004_kramer_the_local_book_d_char1_vol01",
+   "dataset": "local_dataset_004",
    "source_volume": "local_book_d_vol02.zip",
    "clips_embedded": 150,
    "tightness": 0.8858,
@@ -720,7 +720,7 @@
   {
    "adapter": "warm_mezzo_20s_f_anime",
    "dataset": "local_dataset_040",
-   "source_volume": "local_book_g_pair_vol11.zip",
+   "source_volume": "local_source_036_vol11.zip",
    "clips_embedded": 150,
    "tightness": 0.9139,
    "spread": 0.0219,
@@ -740,7 +740,7 @@
   {
    "adapter": "warm_mezzo_30s_f_fantasy_1",
    "dataset": "local_dataset_007",
-   "source_volume": "local_source_002]_vol05",
+   "source_volume": "local_source_002_vol05",
    "clips_embedded": 150,
    "tightness": 0.8597,
    "spread": 0.0444,
@@ -750,7 +750,7 @@
   {
    "adapter": "warm_mezzo_30s_f_fantasy_2",
    "dataset": "local_dataset_020",
-   "source_volume": "local_source_002]_vol49",
+   "source_volume": "local_source_002_vol49",
    "clips_embedded": 150,
    "tightness": 0.7798,
    "spread": 0.0718,
@@ -770,7 +770,7 @@
   {
    "adapter": "warm_tenor_20s_m_scifi",
    "dataset": "local_dataset_075",
-   "source_volume": "local_book_e_pair_vol01.zip",
+   "source_volume": "local_source_042_vol01.zip",
    "clips_embedded": 150,
    "tightness": 0.655,
    "spread": 0.2051,
@@ -790,7 +790,7 @@
   {
    "adapter": "warm_tenor_30s_m_1",
    "dataset": "local_dataset_015",
-   "source_volume": "local_source_014]_vol04",
+   "source_volume": "local_source_014_vol04",
    "clips_embedded": 150,
    "tightness": 0.9054,
    "spread": 0.0388,
@@ -800,7 +800,7 @@
   {
    "adapter": "warm_tenor_30s_m_2",
    "dataset": "local_dataset_025",
-   "source_volume": "local_source_023]_vol09",
+   "source_volume": "local_source_023_vol09",
    "clips_embedded": 150,
    "tightness": 0.8768,
    "spread": 0.0439,
@@ -810,7 +810,7 @@
   {
    "adapter": "warm_tenor_30s_m_gothic",
    "dataset": "local_dataset_047",
-   "source_volume": "local_source_041]_vol17",
+   "source_volume": "local_source_041_vol17",
    "clips_embedded": 150,
    "tightness": 0.8994,
    "spread": 0.0306,

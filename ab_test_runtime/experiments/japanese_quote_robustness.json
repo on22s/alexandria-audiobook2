@@ -16,11 +16,11 @@
    "clean": 4,
    "chunks": 5
   },
-  "local_tag_04 (en)": {
+  "setcx18 (en)": {
    "fellthrough": 165,
    "chunks": 165
   },
-  "local_series_0103 (en)": {
+  "seriesb03 (en)": {
    "clean": 90,
    "fellthrough": 7,
    "repaired": 2,
@@ -35,8 +35,8 @@
    "inferred_missing_close_quote": 3
   },
   "rashomon (ja)": {},
-  "local_tag_04 (en)": {},
-  "local_series_0103 (en)": {
+  "setcx18 (en)": {},
+  "seriesb03 (en)": {
    "ignored_unmatched_close_quote": 4
   }
  },

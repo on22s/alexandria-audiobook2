@@ -179,7 +179,7 @@
       "measurement_changed": false
     },
     {
-      "artifact": "lora_serving_eval__new-author_heldout_balanced-local_series_0103.json",
+      "artifact": "lora_serving_eval__new-author_heldout_balanced-seriesb03.json",
       "artifact_sha256": "6610ac90fd4f71aa632966d2b8fe0ff53269ee0e143d8b2bf33152337ec59e0b",
       "model": "qwen3-14b",
       "rows": 770,
@@ -195,7 +195,7 @@
       "measurement_changed": false
     },
     {
-      "artifact": "lora_serving_eval__new-speaker_hardcases_split_nonmajor-local_series_0103.json",
+      "artifact": "lora_serving_eval__new-speaker_hardcases_split_nonmajor-seriesb03.json",
       "artifact_sha256": "92412075c44616a72f59a2d319ae45820b34d05e3b31fe77ae5ca3dc2d8c667c",
       "model": "qwen3-14b",
       "rows": 770,
@@ -211,7 +211,7 @@
       "measurement_changed": false
     },
     {
-      "artifact": "lora_serving_eval__new-speaker_longcontext_tophalf_5epoch-local_series_0103.json",
+      "artifact": "lora_serving_eval__new-speaker_longcontext_tophalf_5epoch-seriesb03.json",
       "artifact_sha256": "32f50676293b6ea9a445a3a9839d06f4cbf96fa3ad8f4fdf00cc6eccb76bf26e",
       "model": "qwen3-14b",
       "rows": 770,
@@ -469,17 +469,17 @@
       "artifact": "lora_serving_eval__scout-q4km-corrected-gold-a100-20260830.json",
       "artifact_sha256": "d61da75d4a17d10e2dd6caa5e71fa44665cb5072ec3af443f9aa3cce0ab72834",
       "per_book": {
-        "local_tag_04": {
+        "setcx18": {
           "rows": 88,
           "correct": 55,
           "unanswered": 12
         },
-        "local_series_0016": {
+        "seriesa16": {
           "rows": 133,
           "correct": 60,
           "unanswered": 21
         },
-        "local_series_053": {
+        "seriesd3": {
           "rows": 162,
           "correct": 74,
           "unanswered": 21
@@ -496,17 +496,17 @@
       "artifact": "lora_serving_eval__llama33-q4km-corrected-gold-a100-20260830.json",
       "artifact_sha256": "154223e3542a40ffa4706f956418ad26c32e14a084481876c2c354c3d0bcd50a",
       "per_book": {
-        "local_tag_04": {
+        "setcx18": {
           "rows": 88,
           "correct": 68,
           "unanswered": 1
         },
-        "local_series_0016": {
+        "seriesa16": {
           "rows": 133,
           "correct": 98,
           "unanswered": 6
         },
-        "local_series_053": {
+        "seriesd3": {
           "rows": 162,
           "correct": 106,
           "unanswered": 1
@@ -523,17 +523,17 @@
       "artifact": "distill_eval__qwen35_27b_nf4_author_heldout_balanced-corrected-gold-a6000-20260828.json",
       "artifact_sha256": "6a73d70b9e4ddf21c5d0607b2674b231384483aedadb0b7995420f2f250000d5",
       "per_book": {
-        "local_tag_04": {
+        "setcx18": {
           "rows": 88,
           "correct": 69,
           "unanswered": 3
         },
-        "local_series_0016": {
+        "seriesa16": {
           "rows": 133,
           "correct": 95,
           "unanswered": 6
         },
-        "local_series_053": {
+        "seriesd3": {
           "rows": 162,
           "correct": 114,
           "unanswered": 2
@@ -550,17 +550,17 @@
       "artifact": "distill_eval__qwen35_35b_a3b_bf16_author_heldout_balanced-corrected-gold-a100-loaderfix-20260828.json",
       "artifact_sha256": "c027f20926d15be9201d9e746bcc965d65fae0fd8ec26ffde180bedfe80210f5",
       "per_book": {
-        "local_tag_04": {
+        "setcx18": {
           "rows": 88,
           "correct": 67,
           "unanswered": 5
         },
-        "local_series_0016": {
+        "seriesa16": {
           "rows": 133,
           "correct": 82,
           "unanswered": 9
         },
-        "local_series_053": {
+        "seriesd3": {
           "rows": 162,
           "correct": 99,
           "unanswered": 6
@@ -577,17 +577,17 @@
       "artifact": "distill_eval__qwen38_27b_fp8_author_heldout_balanced-fp8-corrected-gold-a100-loaderfix-20260829.json",
       "artifact_sha256": "e4a88cd39aad2872c3b85222b368903a670ad9b10e6e527cc04e2d573db1d664",
       "per_book": {
-        "local_tag_04": {
+        "setcx18": {
           "rows": 88,
           "correct": 67,
           "unanswered": 1
         },
-        "local_series_0016": {
+        "seriesa16": {
           "rows": 133,
           "correct": 96,
           "unanswered": 6
         },
-        "local_series_053": {
+        "seriesd3": {
           "rows": 162,
           "correct": 109,
           "unanswered": 6

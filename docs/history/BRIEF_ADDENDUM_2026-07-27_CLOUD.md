@@ -10,7 +10,7 @@ tests `git status --porcelain` across the **whole repository** at artifact-write
 time. Editing any tracked file — the brief included — makes every artifact
 written during that window refuse.
 
-That is not hypothetical. The local_series_0103 @98304 run below completed all three
+That is not hypothetical. The seriesb03 @98304 run below completed all three
 arms and then refused to write, because a tracked file was edited mid-run
 (§3). An untracked `.md` is explicitly exempt: `_git_state` passes
 `--untracked-files=no`, and only counts untracked `.py` inside the harness
@@ -30,8 +30,8 @@ directly:
 
 | fixture | median prompt | max prompt |
 |---|---:|---:|
-| local_series_01 03 (1200 rows) | 706 chars ≈ **176 tokens** | 6051 chars ≈ 1513 tokens |
-| local_series_00 16 (441 rows) | 896 chars ≈ **224 tokens** | 5322 chars ≈ 1330 tokens |
+| seriesb 03 (1200 rows) | 706 chars ≈ **176 tokens** | 6051 chars ≈ 1513 tokens |
+| seriesa 16 (441 rows) | 896 chars ≈ **224 tokens** | 5322 chars ≈ 1330 tokens |
 
 The local context window is 16384. The longest prompt this harness has ever
 produced is roughly a tenth of it. **Context never binds**, so it cannot
@@ -49,8 +49,8 @@ turned out to be is a **cross-hardware comparability check**: identical weights,
 identical prompts, temperature 0, on ROCm/RDNA4 (RX 9070 XT, 15.92 GB, 16384
 ctx) versus CUDA/Ampere (A6000, 48 GB, 98304 ctx).
 
-local_series_00 16, paired by gold ID, exact McNemar — artifact
-`closed_set__local_series_0016__qwen__qwen3-14b.json`, `validation: ok`, `dirty: false`,
+seriesa 16, paired by gold ID, exact McNemar — artifact
+`closed_set__seriesa16__qwen__qwen3-14b.json`, `validation: ok`, `dirty: false`,
 commit `249d0d20`:
 
 | arm | cloud @98304 | local @16384 | discordant | p |
@@ -59,10 +59,10 @@ commit `249d0d20`:
 | closed-6 | 38.8% | 36.7% | 1 cloud / 0 local | 1.0000 |
 | closed-oracle | 66.9% | 66.0% | 2 cloud / 4 local | 0.6875 |
 
-local_series_01 03, same comparison. The replacement artifact has now landed as
-`closed_set__local_series_0103__qwen__qwen3-14b.CLOUD-a6000.json`
+seriesb 03, same comparison. The replacement artifact has now landed as
+`closed_set__seriesb03__qwen__qwen3-14b.CLOUD-a6000.json`
 (`validation: ok`, `dirty: false`). The preserved local artifact is
-`closed_set__local_series_0103__qwen__qwen3-14b.LOCAL-9070xt.json`:
+`closed_set__seriesb03__qwen__qwen3-14b.LOCAL-9070xt.json`:
 
 | arm | cloud @98304 | local @16384 | cloud-only / local-only |
 |---|---:|---:|---:|
@@ -71,8 +71,8 @@ local_series_01 03, same comparison. The replacement artifact has now landed as
 | closed-oracle | 72.8% | 72.5% | 6 / 5 |
 
 **Conclusion: no practically concerning environment difference has been
-detected for this task.** The largest apparent gap, +2.1 points on local_series_00's
-open arm, is a net two lines out of 139 and p=0.69. Across 400 local_series_01 lines the
+detected for this task.** The largest apparent gap, +2.1 points on seriesa's
+open arm, is a net two lines out of 139 and p=0.69. Across 400 seriesb lines the
 gap is under half a point.
 
 This is strong operational evidence for comparability, not a formal
@@ -89,7 +89,7 @@ equivalent.”
 
 A p-value alone still leaves the useful question unanswered — how large a real
 difference could this data be hiding? Exact Clopper-Pearson bounds on the
-discordant pairs, transformed to the paired difference (local_series_00 16, N=139):
+discordant pairs, transformed to the paired difference (seriesa 16, N=139):
 
 | arm | observed diff | discordant | exact 95% CI |
 |---|---:|---|---:|
@@ -97,7 +97,7 @@ discordant pairs, transformed to the paired difference (local_series_00 16, N=13
 | closed-6 | +0.7 pt | 1 cloud / 0 local | [−0.7, +0.7] |
 | closed-oracle | −1.4 pt | 2 cloud / 4 local | **[−3.9, +2.4]** |
 
-So the defensible statement is bounded rather than binary: **on the local_series_00
+So the defensible statement is bounded rather than binary: **on the seriesa
 fixture a
 true cross-environment difference larger than about 4 points in either
 direction is excluded at 95%; anything smaller is not.** That is sufficient for
@@ -105,7 +105,7 @@ screening models whose differences of interest are larger than 4 points, and
 insufficient for adjudicating the many results in this project that sit inside
 a 2-point band.
 
-The reviewer is right that local_series_01's bound must be computed rather than
+The reviewer is right that seriesb's bound must be computed rather than
 borrowed. Computed from its own artifacts — both `dirty: false`, cloud endpoint
 `…thundercompute.net/v1` at 98304, local `localhost:1234/v1` at 16384 — over
 N=400:
@@ -116,15 +116,15 @@ N=400:
 | closed-6 | +0.2 pt | 3 cloud / 2 local | 1.0000 | [−0.9, +1.1] |
 | closed-oracle | +0.2 pt | 6 cloud / 5 local | 1.0000 | [−1.5, +1.8] |
 
-local_series_01's larger row count roughly halves the interval: the widest bound is
-**±2.3 points**, against local_series_00's ±3.9. The two books agree in direction (all
+seriesb's larger row count roughly halves the interval: the widest bound is
+**±2.3 points**, against seriesa's ±3.9. The two books agree in direction (all
 six arms nominally favour cloud, by 0.2–1.4 points) and neither approaches
 significance.
 
 Reporting both bounds rather than the tighter one: the honest screening
 threshold is the **wider** of the two, ~4 points, until a fixture-specific
 bound is computed for whichever fixture a given claim rests on. A model
-difference under 4 points on local_series_00, or under ~2.3 on local_series_01, cannot be
+difference under 4 points on seriesa, or under ~2.3 on seriesb, cannot be
 attributed to the model rather than the environment on this evidence.
 
 Note the observed diff here (+1.4 on open) differs from the +2.1 quoted from
@@ -143,7 +143,7 @@ bound above.** That is what makes §5 worth running at all.
 
 ## 3. Two run failures, both instructive
 
-**local_series_0103 @98304 — complete results, refused artifact.** All three arms
+**seriesb03 @98304 — complete results, refused artifact.** All three arms
 finished. `manifest.write` then raised
 `EnvironmentCaptureError: refusing to write an unverifiable artifact: tree had
 modified tracked files: ['M app/experiments/closed_set.py']` — because the
@@ -155,7 +155,7 @@ Operational rule this establishes: **no tracked file may be modified while any
 closed-set run is in flight**, because the clean-tree check happens at write
 time, not at start. A run can succeed completely and still produce nothing.
 
-**local_series_0016 @98304 — killed mid-run by a dropped endpoint.** The Thunder
+**seriesa16 @98304 — killed mid-run by a dropped endpoint.** The Thunder
 forwarded port returned its "Nothing running here" page during `closed-oracle`;
 the harness raised `NotFoundError` and exited after four minutes and two
 completed arms, writing nothing. Fixed by a retry policy (§4). The recovered
@@ -200,7 +200,7 @@ one thing: **weights that do not fit in 15.92 GB locally.** Nothing else.
 | 4 | `llama-3.3-70b` | 42.52 GB | ceiling probe: does any runnable model reach usable quality |
 
 Each runs the closed-set decomposition on both books **and the five reasoning
-arms on local_series_01 03**, the arms having been added on the owner's instruction
+arms on seriesb 03**, the arms having been added on the owner's instruction
 after the §6a result. That is eight decomposition runs plus four arm runs.
 
 Two of the four were already on disk before the queue started: the resolution
@@ -255,7 +255,7 @@ already owned.
 
 ## 5a. First cloud model: magistral-small, and a scoring defect it exposed
 
-`closed_set__local_series_0016__mistralai__magistral-small__thunder-a6000.json`,
+`closed_set__seriesa16__mistralai__magistral-small__thunder-a6000.json`,
 `validation: ok`, `dirty: false`, A6000 @16384.
 
 | model | open | closed-6 | oracle |
@@ -381,12 +381,12 @@ accepted canonical translation.
 
 The first vowel is load-bearing and was found by testing, not reasoning:
 **dropping all vowels also merges every observed variant, but collides `REIDA`
-with `RUDI`** — two distinct local_series_0016 characters. That is precisely the
+with `RUDI`** — two distinct seriesa16 characters. That is precisely the
 "silently manufacture accuracy" failure §5a.2 warned about, and the naive
 version walked into it. The first vowel is stable under romanization while
 medial vowels are not, so retaining it discriminates the real names and still
 merges the variants. **Verified: zero collisions between distinct characters
-across both fixtures' full name sets** (local_series_0016 21 names, local_series_0103 27).
+across both fixtures' full name sets** (seriesa16 21 names, seriesb03 27).
 
 Rescored, oracle arm:
 
@@ -426,7 +426,7 @@ behaviour is understood.
 
 ## 5b. Second cloud model: gemma-3-27b joins the leading group
 
-`closed_set__local_series_0016__google__gemma-3-27b__thunder-a6000.json`,
+`closed_set__seriesa16__google__gemma-3-27b__thunder-a6000.json`,
 `validation: ok`, `dirty: false`.
 
 | model | open | closed-6 | oracle |
@@ -466,7 +466,7 @@ test. The actionable content of the whole model programme remains what it was
 this morning — *move off qwen3.5-9b* — and the choice among the rest is not
 determined by this fixture.
 
-On local_series_0103, magistral-small scores open 61.3% / closed-6 58.0% / oracle
+On seriesb03, magistral-small scores open 61.3% / closed-6 58.0% / oracle
 70.8%, against qwen3-14b's local 60.8% open. Same story, second book.
 
 Note also gemma-3-27b's oracle (59.0%) sits below qwen3-14b's (66.0%) despite a
@@ -477,7 +477,7 @@ re-checked with `romaji_key` (§5a.3) for these two runs.
 
 ## 5c. What is running, and one harness change in flight
 
-- **gemma-3-27b**: local_series_0103 decomposition, then its five reasoning arms.
+- **gemma-3-27b**: seriesb03 decomposition, then its five reasoning arms.
 - **Then**: qwen3-32b (downloading), llama-3.3-70b (downloading), and
   magistral-small's arms, re-queued at the end (§5c.1).
 - **Local card**: free. Crossover (§5, pre-registered) is next.
@@ -485,7 +485,7 @@ re-checked with `romaji_key` (§5a.3) for these two runs.
 ### 5c.1 magistral's arms were lost to a dropped tunnel
 
 The Thunder endpoint dropped a second time, three minutes into
-magistral-small's five-arm local_series_0103 run, and the harness exited because the
+magistral-small's five-arm seriesb03 run, and the harness exited because the
 retry policy from §4 had been added to `closed_set.py` **only**. That was
 backwards: closed-set runs take 4–15 minutes, the arms take two hours, so the
 arms are far the more exposed. Fixed in `13e9a77` with the identical policy,
@@ -541,10 +541,10 @@ queries device properties, which this pipeline does not.
 ## 6a. Thinking reverses on the second book — CONFIRMED, paired
 
 The run completed. Artifact
-`reasoning_arms__local_series_0103__qwen__qwen3-14b.json`, `validation: ok`, qwen3-14b
+`reasoning_arms__seriesb03__qwen__qwen3-14b.json`, `validation: ok`, qwen3-14b
 @16384. Paired exact McNemar against the same harness's own baseline, N=400:
 
-| arm | local_series_01 03 | vs baseline | repairs/regressions | p | 95% CI |
+| arm | seriesb 03 | vs baseline | repairs/regressions | p | 95% CI |
 |---|---:|---:|---|---:|---:|
 | baseline | 56.5% | — | — | — | — |
 | `because` | 54.8% | −1.8 | 41/48 | 0.525 | [−6.5, +3.1] |
@@ -573,15 +573,15 @@ been invisible without crossing the two factors.
 
 ### The two books reverse completely
 
-| arm | local_series_00 16 | local_series_01 03 |
+| arm | seriesa 16 | seriesb 03 |
 |---|---:|---:|
 | `because` | **+10.8** (p=0.004) | −1.8 (n.s.) |
 | thinking | +2.2 (n.s.) | **+9.8** (p=0.00001) |
 
-The two arms swap places. Every conclusion in §5 came from local_series_00 16 alone.
+The two arms swap places. Every conclusion in §5 came from seriesa 16 alone.
 
-One reason to weight the local_series_01 result more than the local_series_00 one: `because`
-won on local_series_00 against a **39.6%** baseline and then reversed to −7.2 on the
+One reason to weight the seriesb result more than the seriesa one: `because`
+won on seriesa against a **39.6%** baseline and then reversed to −7.2 on the
 production path — the weak-baseline pattern. `thinking` wins here against a
 **56.5%** baseline, i.e. with *less* headroom, which is the opposite pattern.
 
@@ -597,7 +597,7 @@ caveat as the reexamine artifact in §4.
 tokens. A confirmed +9.8 is a throughput decision, not a free improvement.
 
 **Still the exploratory harness.** Per the standing rule, this nominates a
-production-path `thinking` A/B on local_series_01 03; it does not rewrite the shipping
+production-path `thinking` A/B on seriesb 03; it does not rewrite the shipping
 ledger. The paired exploratory effect is established; production transfer is
 the remaining question.
 
@@ -626,7 +626,7 @@ completion budget until segmentation truncated at ~1476 tokens and failed on
 chunk 24 of 99.
 
 The provisional evidence is therefore that thinking **may help exploratory
-pass 2 on local_series_01 and can break pass 1 under the current completion budget**.
+pass 2 on seriesb and can break pass 1 under the current completion budget**.
 If the pass-2 result survives paired analysis and production-path testing, the
 shipping question is not “thinking on or off” but per-pass configuration.
 
@@ -637,7 +637,7 @@ shipping question is not “thinking on or off” but per-pass configuration.
 - **Cloud whole-pipeline repeat**: stopped after 82% of pass 2; partial paired
   result in §7.0.
 - **Cloud, model queue**: four models, each running the closed-set
-  decomposition on both books *and* the five reasoning arms on local_series_01 03.
+  decomposition on both books *and* the five reasoning arms on seriesb 03.
 
 ### 7.0–7.1 Retraction: the apparent churn was a stack comparison
 
@@ -677,11 +677,11 @@ The run uses an isolated `ALEXANDRIA_DATA_DIR` so the application's own
 
 ### 7.3 Artifact-naming defect, and a near-miss
 
-`closed_set.py` named artifacts by book and model only. The cloud local_series_0103
+`closed_set.py` named artifacts by book and model only. The cloud seriesb03
 run therefore wrote to the same path as the local one and **did overwrite it**;
 the local artifact survived only because it had been copied aside minutes
 earlier on suspicion. Both are now kept as
-`closed_set__local_series_0103__qwen__qwen3-14b.LOCAL-9070xt.json` and
+`closed_set__seriesb03__qwen__qwen3-14b.LOCAL-9070xt.json` and
 `.CLOUD-a6000.json`, and both harnesses take `EXPERIMENT_TAG` (commit
 `ae74558`). Any comparison drawn from artifacts written before that commit
 should confirm which environment produced the file it read.
@@ -689,9 +689,9 @@ should confirm which environment produced the file it read.
 ## 9. THE GATE PASSED: thinking survives the production path
 
 Recommendation 6 asked for a production-path baseline-versus-thinking check
-before paying to replicate across four larger models. It ran, on local_series_0103,
+before paying to replicate across four larger models. It ran, on seriesb03,
 qwen3-14b, through `attribute_batch` with the shipping prompt.
-`because_production__local_series_0103__qwen__qwen3-14b__local.json`, **`validation:
+`because_production__seriesb03__qwen__qwen3-14b__local.json`, **`validation:
 ok`, `dirty: false`**:
 
 | arm | accuracy | vs baseline | repairs / regressions | p | 95% CI |
@@ -707,9 +707,9 @@ intervention, not a detailed cognitive mechanism.
 
 It also behaved as §6a predicted. `because` collapsed +10.8 → −7.2 when moved to
 production; `thinking` went +9.8 → +8.2. The mechanism is visible in the
-baselines: on local_series_0103 the exploratory and production baselines are **56.5% vs
+baselines: on seriesb03 the exploratory and production baselines are **56.5% vs
 55.5%**, nearly identical, so there was no weak-baseline gap to inflate the
-result. On local_series_0016 those two differed by ten points, which is exactly what
+result. On seriesa16 those two differed by ten points, which is exactly what
 manufactured the false `because` positive.
 
 **Cost remains the decision.** 3939 s against baseline's 826 s — 4.8× wall time.
@@ -717,15 +717,15 @@ A shipped thinking pass roughly quintuples pass 2.
 
 ### 9.1 The second book does not confirm it
 
-The gate ran on local_series_0016. Both artifacts `validation: ok`, `dirty: false`:
+The gate ran on seriesa16. Both artifacts `validation: ok`, `dirty: false`:
 
 | book | baseline | thinking | diff | repairs / regressions | p | 95% CI | N |
 |---|---:|---:|---:|---|---:|---:|---:|
-| local_series_0103 | 55.5% | 63.7% | **+8.2** | 72 / 39 | **0.0022** | [+2.9, +13.1] | 400 |
-| local_series_0016 | 49.6% | 52.5% | +2.9 | 21 / 17 | 0.627 | [-6.4, +11.7] | 139 |
+| seriesb03 | 55.5% | 63.7% | **+8.2** | 72 / 39 | **0.0022** | [+2.9, +13.1] | 400 |
+| seriesa16 | 49.6% | 52.5% | +2.9 | 21 / 17 | 0.627 | [-6.4, +11.7] | 139 |
 
-**This is a failure to confirm, not a contradiction.** local_series_0016's interval
-contains local_series_0103's +8.2, so the two results are statistically compatible; with
+**This is a failure to confirm, not a contradiction.** seriesa16's interval
+contains seriesb03's +8.2, so the two results are statistically compatible; with
 139 lines and 38 discordant pairs this run cannot resolve an effect of that
 size. The point estimate is positive on both books. The data are equally
 compatible with a real +5 to +8 point effect and with zero.
@@ -742,8 +742,8 @@ SHRINK as the baseline rises. The data run the other way:
 
 | book | production baseline | thinking effect |
 |---|---:|---:|
-| local_series_0016 | 49.6% (lower) | +2.9 (smaller) |
-| local_series_0103 | 55.5% (higher) | **+8.2 (larger)** |
+| seriesa16 | 49.6% (lower) | +2.9 (smaller) |
+| seriesb03 | 55.5% (higher) | **+8.2 (larger)** |
 
 Higher baseline, larger gain. Headroom does not explain the cross-book
 difference and should not be carried forward as a mechanism. What separates the
@@ -751,13 +751,13 @@ books is unexplained; sample size (139 vs 400) accounts for the difference in
 *resolution* but not for the direction of the point estimates.
 
 **The cost is worse on the second book.** 2345 s against a 323 s baseline -
-**7.3x**, versus 4.8x on local_series_0103. An unconfirmed +2.9 points for seven times
+**7.3x**, versus 4.8x on seriesb03. An unconfirmed +2.9 points for seven times
 the wall time is not a shipping case.
 
-What would settle it is more power on local_series_0016 - 139 gold lines against
-local_series_0103's 400 - AND a third large book. Those answer different questions:
-more local_series_0016 labels improve precision on a book already measured, while a
-third book at local_series_0103's scale adds generalization evidence. An earlier draft
+What would settle it is more power on seriesa16 - 139 gold lines against
+seriesb03's 400 - AND a third large book. Those answer different questions:
+more seriesa16 labels improve precision on a book already measured, while a
+third book at seriesb03's scale adds generalization evidence. An earlier draft
 here dismissed the third book as inferior; that was wrong. Until then `thinking` stands as one significant
 production-path result plus one underpowered positive - more than any other
 intervention here has achieved, and less than a shipping decision requires.
@@ -789,7 +789,7 @@ Three consequences:
    be used as an independent estimate of ordinary run variance.
 
 gemma-3-27b's baseline of **71.5%** is nonetheless the highest exploratory
-reasoning-harness number posted on local_series_0103 — above qwen3-14b's thinking arm
+reasoning-harness number posted on seriesb03 — above qwen3-14b's thinking arm
 (66.2%). It nominates Gemma for a production-path comparison. It does not yet
 show that Gemma beats production Qwen thinking: the models ran on different
 hardware and neither number for Gemma came from the shipping prompt. The
@@ -798,8 +798,8 @@ matters.
 
 ## 11. The local/cloud stack bundle differs on the second book
 
-Section 2 found no material local/cloud difference for Qwen on local_series_00.
-Magistral-small on **local_series_0103** differs between llama.cpp/ROCm with q8_0 KV on
+Section 2 found no material local/cloud difference for Qwen on seriesa.
+Magistral-small on **seriesb03** differs between llama.cpp/ROCm with q8_0 KV on
 the 9070 XT and LM Studio/f16 on the A6000:
 
 | arm | local | cloud | diff | discordant | p |
@@ -808,7 +808,7 @@ the 9070 XT and LM Studio/f16 on the A6000:
 | closed-6 | 61.5% | 58.0% | **+3.5** | 23 / 9 | **0.020** |
 | closed-oracle | 74.8% | 70.8% | **+4.0** | 20 / 4 | **0.0015** |
 
-On local_series_00 the same model across those two stack bundles agreed to within 0.7
+On seriesa the same model across those two stack bundles agreed to within 0.7
 points with every p=1.000. Here two of three arms separate, and the local
 q8_0-KV bundle is better on both.
 
@@ -817,12 +817,12 @@ precision, context setting, and recorded harness commit differ together.
 Candidate causes include backend numerics, KV precision, or another stack
 difference; context capacity does not bind. The result shows that the whole
 bundle is not interchangeable for close comparisons. It does not identify
-hardware or KV quantization as the cause. Section 2's Qwen/local_series_00 screening
+hardware or KV quantization as the cause. Section 2's Qwen/seriesa screening
 bound should not be generalized to another model, book, and stack bundle.
 
-Also from that run: the romanization penalty is **local_series_00-specific**. On
-local_series_0103 it is +0.0 (open) and +0.2 (oracle), against +7.9 on local_series_0016's
-oracle arm — those are the `RUDEUS`/`ALMANFI` names, and local_series_01's cast does not
+Also from that run: the romanization penalty is **seriesa-specific**. On
+seriesb03 it is +0.0 (open) and +0.2 (oracle), against +7.9 on seriesa16's
+oracle arm — those are the `RUDEUS`/`ALMANFI` names, and seriesb's cast does not
 trigger it.
 
 ## 12. Serving stack: measured, and mostly irrelevant to accuracy
@@ -872,7 +872,7 @@ which the resume guard preserved as `.stale` when the corrected harness changed
 designed.
 
 The re-run completed and validated:
-`crossover__local_series_0103__local.json`, **`validation: ok`, `dirty: false`**,
+`crossover__seriesb03__local.json`, **`validation: ok`, `dirty: false`**,
 commit `5457339`. All numbers below are from that artifact.
 
 ### 13.1 A correction to what I first reported
@@ -933,7 +933,7 @@ harness logic, same lines, model unloaded and reloaded in between:
 | seg=qwen, attr=gemma (both reps) | 227/399 | 226/399 | **1** |
 
 One line in 399 — **0.25%** — flipped, and it is the same line both times
-(`local_series_0103-02476`, `ABAEL` → `RANTA`): a borderline case resolving differently
+(`seriesb03-02476`, `ABAEL` → `RANTA`): a borderline case resolving differently
 after a model reload, plausibly GPU reduction ordering or memory layout.
 
 So the accurate statement is: **temperature 0 is deterministic within a loaded
@@ -1001,10 +1001,10 @@ Two practical consequences:
 
 ### 13.5 qwen3-32b: scale within a family buys nothing measurable
 
-`closed_set__local_series_0016__qwen__qwen3-32b__thunder-a6000.json`, `validation: ok`,
+`closed_set__seriesa16__qwen__qwen3-32b__thunder-a6000.json`, `validation: ok`,
 `dirty: false`. Open arm **52.5%**.
 
-| model | open arm (local_series_0016) |
+| model | open arm (seriesa16) |
 |---|---:|
 | gemma-3-27b | 55.4% |
 | qwen3-32b | 52.5% |
@@ -1037,14 +1037,14 @@ power among the clustered models, and mixes architectures, training recipes,
 quantizations and serving stacks. It does not show that all larger models, or
 the production path, share a plateau.
 
-The defensible statement: **within this local_series_00 closed-set measurement,
+The defensible statement: **within this seriesa closed-set measurement,
 increasing Qwen from 14B to 32B produced no detectable gain, and model size
 alone has not explained the remaining error.** The stable finding of the model
 programme remains the one it started with - move off qwen3.5-9b.
 
 ## 13.6 Grammar-constrained decoding: repairs, but not where production lives
 
-`grammar_constraint__local_series_0016__mistralai__magistral-small__local-llamacpp.json`,
+`grammar_constraint__seriesa16__mistralai__magistral-small__local-llamacpp.json`,
 `validation: ok`, `dirty: false`, llama.cpp-hip b10121. Prompts identical in
 both arms - the candidate list is stated either way - so only the sampler
 differs.
@@ -1091,7 +1091,7 @@ untested lever follows directly:
 either side** of the line being attributed. Every diagnostic in this ledger used
 four. Measured prompts are 176 tokens median against a 16384-token window -
 **1.1% utilisation** - while **62.1% of errors have no character name anywhere
-nearby**. `context_width.py` sweeps w1/w4/w15/w40 on local_series_0103. If accuracy
+nearby**. `context_width.py` sweeps w1/w4/w15/w40 on seriesb03. If accuracy
 rises, production is leaving points on the table for nothing; if it is flat,
 context is excluded and the plateau needs another explanation.
 
@@ -1141,8 +1141,8 @@ in the ledger. Decomposed across every model run on each book:
 
 | book | wrong under ALL model runs | wrong under at least one |
 |---|---:|---:|
-| local_series_0103 (6 runs) | **27 / 400 = 6.8%** | 262 / 400 = 65.5% |
-| local_series_0016 (5 runs) | 16 / 139 = 11.5% | 120 / 139 = 86.3% |
+| seriesb03 (6 runs) | **27 / 400 = 6.8%** | 262 / 400 = 65.5% |
+| seriesa16 (5 runs) | 16 / 139 = 11.5% | 120 / 139 = 86.3% |
 
 Only **7-12% of rows defeat every included run.** The remaining failures are
 rows at least one run gets right. This is a multi-run oracle upper bound, not a
@@ -1152,10 +1152,10 @@ identifies a small consensus-hard set plus a large disagreement set; it does
 not establish that the disagreement is mostly random model variance.
 
 On the unanimous failures the models mostly **pick another candidate** (18 of 27
-on local_series_0103) rather than answering UNKNOWN (7). Confident wrongness, not
+on seriesb03) rather than answering UNKNOWN (7). Confident wrongness, not
 abstention.
 
-Those 27 local_series_0103 rows are now the highest-value adjudication target in the
+Those 27 seriesb03 rows are now the highest-value adjudication target in the
 project: a small, precisely identified set where six independent models fail
 with the answer among five candidates. Whether they are bad gold, missing
 context, or genuine ambiguity is exactly the review's priority 6, and it is now
@@ -1165,11 +1165,11 @@ context, or genuine ambiguity is exactly the review's priority 6, and it is now
 
 | book | all spoken lines (median) | scored gold rows (median) |
 |---|---:|---:|
-| local_series_0103 | 26 chars | **32 chars** |
-| local_series_0016 | 38 chars | **54 chars** |
+| seriesb03 | 26 chars | **32 chars** |
+| seriesa16 | 38 chars | **54 chars** |
 
 Scored rows are substantially LONGER than the spoken-line population on both
-books. And local_series_0016's unique-text filter drops 8 rows whose median length is
+books. And seriesa16's unique-text filter drops 8 rows whose median length is
 **13 characters** - repeated text is short text, so the filter removes short
 lines specifically.
 
@@ -1192,11 +1192,11 @@ Labelling every paired production row from the thinking gate:
 | line length (chars) | 56 | 58 | 59 |
 | nearby speech tag | **0.43** | **0.64** | 0.58 |
 
-local_series_0103: 72 RESCUE, 39 HARM, 289 NEUTRAL.
+seriesb03: 72 RESCUE, 39 HARM, 289 NEUTRAL.
 
 Line length separates nothing, and a nearby speech tag is **more** common on
 HARM rows than RESCUE rows - the opposite sign to a useful routing signal. The
-same inversion appears on local_series_0016 (0.10 RESCUE vs 0.29 HARM).
+same inversion appears on seriesa16 (0.10 RESCUE vs 0.29 HARM).
 
 So selective thinking cannot be routed on these features. If it is viable it
 needs the disagreement- or perturbation-based signals from the review's idea
@@ -1208,7 +1208,7 @@ just failed, and it has not been run.
 
 The review's priority 6 asked for blind adjudication of the oracle errors.
 §13.8.1 reduced that to a tractable set: rows every model run fails with the
-true speaker among five candidates. On local_series_0103 that is **26 rows across nine
+true speaker among five candidates. On seriesb03 that is **26 rows across nine
 model runs** (the count moved from 27 as further artifacts landed and the
 intersection tightened).
 
@@ -1262,9 +1262,9 @@ artifacts** were being scored wrong.
 
 | result | as scored | corrected |
 |---|---|---|
-| production thinking gate (local_series_0103) | 55.5 -> 63.7, **+8.2**, p=0.0022 | 57.0 -> 65.2, **+8.2**, p=0.0022 |
+| production thinking gate (seriesb03) | 55.5 -> 63.7, **+8.2**, p=0.0022 | 57.0 -> 65.2, **+8.2**, p=0.0022 |
 | exploratory thinking arm | 56.5 -> 66.2, **+9.8**, p=0.00001 | 58.0 -> 67.8, **+9.8**, p=0.00001 |
-| six-model local_series_0103 field | 51.5-61.8% | 52.8-62.7%, every model +1.0 to +1.5 |
+| six-model seriesb03 field | 51.5-61.8% | 52.8-62.7%, every model +1.0 to +1.5 |
 
 **No conclusion changes.** Every model gains almost the same amount and both
 thinking effects are identical to the decimal, because the missed rows were
@@ -1291,7 +1291,7 @@ commit `bb030fc`.
 
 **Why this and not another model or prompt.** Twenty of the 26 unanimous oracle
 failures are unmarked alternating dialogue where the models converge on the
-WRONG TURN rather than guessing. **64% of local_series_0103's gold lines abut another
+WRONG TURN rather than guessing. **64% of seriesb03's gold lines abut another
 spoken segment with no narration between them**, so turn-taking is the only
 available evidence on most of the fixture. Production pass 2 attributes batches
 of 25 entries *independently* and never sees its own decisions.
@@ -1379,7 +1379,7 @@ deterministic, but `segment_temperature` was not separately verified.
 
 ### 13.11.2 PROMISING: diagnostic w4 is worth +6.2 points
 
-Context-width sweep, local_series_0103, qwen3-14b, llama.cpp loopback:
+Context-width sweep, seriesb03, qwen3-14b, llama.cpp loopback:
 
 | width | accuracy | vs w1 | p | median prompt |
 |---|---:|---:|---:|---:|
@@ -1454,7 +1454,7 @@ mechanism.
 
 ### 13.11.4 REPLICATION: thinking holds on a second model
 
-qwen3-32b, local_series_0103, run ON the instance over loopback (`validation: ok`,
+qwen3-32b, seriesb03, run ON the instance over loopback (`validation: ok`,
 `dirty: false`):
 
 | arm | accuracy | vs baseline | repairs / regressions | p |
@@ -1596,7 +1596,7 @@ Recommended decision rules:
 5. Delete the rented instance immediately when the declared queue and artifact
    verification finish. Do not extend a continuously billed session merely
    because spare experiments are available.
-6. Stage-gate the newly expanded reasoning queue. The local_series_01 artifact is now
+6. Stage-gate the newly expanded reasoning queue. The seriesb artifact is now
    complete and strongly positive for exploratory thinking; run the
    production-path baseline-versus-thinking check before paying to run all five
    arms on four larger models. Cross-model replication of an effect that does
@@ -1642,9 +1642,9 @@ The results now support a shorter current priority list.
 
 - Attribution is deterministic for the tested production configuration: eight
   repeats produced identical scored rows.
-- Production-path thinking improves Qwen3-14B on local_series_01 (+8.2, p=0.0022) and
-  is directionally positive but unresolved on local_series_00 (+2.9, p=0.627).
-- Exploratory thinking also improves Qwen3-32B on local_series_01 (+5.0, p=0.0352).
+- Production-path thinking improves Qwen3-14B on seriesb (+8.2, p=0.0022) and
+  is directionally positive but unresolved on seriesa (+2.9, p=0.627).
+- Exploratory thinking also improves Qwen3-32B on seriesb (+5.0, p=0.0352).
   This is cross-model replication on one book, not cross-book confirmation.
 - Explicit scaffold questions are harmful for both Qwen models tested.
 - Supplying previous-speaker history as an explicit list is a clean null even
@@ -1672,7 +1672,7 @@ The results now support a shorter current priority list.
    investigation and protects against the exact diagnostic-to-production
    transport failure already seen with `because`. Run production w1 versus w4
    on both books with frozen IDs, paired transitions, latency, retries, and
-   prompt-token counts. If local_series_01 reproduces and local_series_00 does not materially
+   prompt-token counts. If seriesb reproduces and seriesa does not materially
    regress, w4 is ready for a guarded production switch.
 
 3. **Is adaptive width worth building?** First run an oracle-adaptive bound:
@@ -1715,7 +1715,7 @@ The results now support a shorter current priority list.
 
 - Retire simple committed-history lists.
 - Do not run additional scaffold arms.
-- Do not infer a general model-size plateau from the local_series_00 component harness.
+- Do not infer a general model-size plateau from the seriesa component harness.
 - Do not interpret the multi-model oracle union as a deployable recovery rate.
 - Do not resume a broad cloud sweep before the production w4 and matched
   shipping-model comparisons.

@@ -52,7 +52,7 @@ from three_pass_generate import (attribute_batch, build_roster,
 
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
-BOOKS = ("local_series_0103", "local_tag_04", "local_series_0016", "local_series_053")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 SPECIAL = {"UNKNOWN", "UNNAMED", "NOT_DIALOGUE"}
 BATCH = 25
 
@@ -532,10 +532,10 @@ def main():
     # the other. One hashing path, in the class every experiment shares.
     # A BOOK NAMED TWICE IS SCORED TWICE AND WEIGHTED TWICE. An overnight
     # command on tnr-0 read
-    #   --books local_series_0103 local_tag_04 local_series_0016 local_series_053 local_series_0103
-    # and nothing here noticed. local_series_0103 carries 385 of the 772 scoreable
+    #   --books seriesb03 setcx18 seriesa16 seriesd3 seriesb03
+    # and nothing here noticed. seriesb03 carries 385 of the 772 scoreable
     # lines - about as many as the other three combined - so counting it twice
-    # would have made the pooled accuracy close to local_series_0103's own, while the
+    # would have made the pooled accuracy close to seriesb03's own, while the
     # artifact still named four books. Refuse: a repeated book is a typo every
     # time, never an intent, and silently deduplicating would hide the typo
     # from whoever wrote it.

@@ -8,7 +8,7 @@ already believed.
 Each test here corresponds to a defect that actually occurred:
 
   gold-follows-book   Eleven harnesses let EXPERIMENT_BOOK be set while GOLD
-                      hardcoded local_series_0103's fixture, so switching books scored
+                      hardcoded seriesb03's fixture, so switching books scored
                       one book's lines against another's gold: 3 matched lines
                       of 162, 0.0% on every arm. It cost two runs.
   scoring             `same()` was copy-pasted into eighteen harnesses and all
@@ -60,8 +60,8 @@ class GoldFollowsBookTest(unittest.TestCase):
             if not match:
                 continue
             is_fstring, default = match.groups()
-            names = ("local_series_0103", "local_tag_04", "local_series_0016", "local_series_053",
-                     "local_series_0106", "local_series_0018")
+            names = ("seriesb03", "setcx18", "seriesa16", "seriesd3",
+                     "seriesb06", "seriesa18")
             if any(n in default for n in names) and not (
                     is_fstring and "{BOOK}" in default):
                 offenders.append(f"{os.path.basename(path)}: {default}")
@@ -124,7 +124,7 @@ class ManifestGuardTest(unittest.TestCase):
 
     def _record(self, name="guard_test"):
         from experiments.manifest import ExperimentRecord
-        gold = os.path.join(APP, "fixtures", "attribution_gold_local_series_0103.json")
+        gold = os.path.join(APP, "fixtures", "attribution_gold_seriesb03.json")
         return ExperimentRecord(
             name, os.path.dirname(APP), "test-model", "http://localhost/v1",
             gold, {"temperature": 0.0},
@@ -141,7 +141,7 @@ class ManifestGuardTest(unittest.TestCase):
 
     def test_missing_environment_is_reported(self):
         from experiments.manifest import ExperimentRecord
-        gold = os.path.join(APP, "fixtures", "attribution_gold_local_series_0103.json")
+        gold = os.path.join(APP, "fixtures", "attribution_gold_seriesb03.json")
         record = ExperimentRecord(
             "guard_test", os.path.dirname(APP), "m", "http://localhost/v1",
             gold, {}, environment={}, notes="unit test")

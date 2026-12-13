@@ -1,6 +1,6 @@
 {
  "adapter": "husky_baritone_20s_m_anime",
- "source": "ab_test_runtime/results/collect_all_20260722-155801/inputs/local_series_0103.txt",
+ "source": "ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb03.txt",
  "lines_requested": 400,
  "generated": 400,
  "failed": 0,
@@ -4827,7 +4827,7 @@
   },
   "args": {
    "adapter": "husky_baritone_20s_m_anime",
-   "source": "ab_test_runtime/results/collect_all_20260722-155801/inputs/local_series_0103.txt",
+   "source": "ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb03.txt",
    "lines": 400,
    "anchor_lines": 8,
    "seed": 1234,

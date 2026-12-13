@@ -72,7 +72,7 @@ for intervention in evidence sequence targeted_sequence; do
         "$REPO/run_chains/pdnc_context_evidence.sh"
 done
 
-# 5. Books the pipeline has never generated. local_tag_04 exposed five distinct
+# 5. Books the pipeline has never generated. setcx18 exposed five distinct
 #    blockers no previously-tested book had; these are where the next ones are.
 stage unseen_books 6h "$REPO/run_chains/unseen_books.sh"
 

@@ -106,7 +106,7 @@ class ScriptPreflightTests(unittest.TestCase):
 
         The source repeats this block, so emitting it twice is faithful
         transcription rather than a defect. It used to be reported as
-        `unresolved`, which rejects the chunk: local_series_0103 opens with its title
+        `unresolved`, which rejects the chunk: seriesb03 opens with its title
         eight times and could not be generated at all, failing chunk 1 of 49
         after 17 attempts in which the model was correct every time.
 

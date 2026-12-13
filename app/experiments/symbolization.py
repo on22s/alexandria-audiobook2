@@ -98,7 +98,7 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--book", default="local_series_0103")
+    ap.add_argument("--book", default="seriesb03")
     ap.add_argument("--limit", type=int, default=150)
     ap.add_argument("--model", default="qwen/qwen3-14b")
     ap.add_argument("--base_url", default="http://127.0.0.1:8090/v1")

@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
 from experiments.manifest import ExperimentRecord  # noqa: E402
 
 GOLD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                    "fixtures", "attribution_gold_local_series_0016.json")
+                    "fixtures", "attribution_gold_seriesa16.json")
 LOADED = {"loaded": True, "context_length": 32768, "parallel": 1,
           "optimized": True}
 

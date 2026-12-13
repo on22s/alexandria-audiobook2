@@ -54,7 +54,7 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0103")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
 GOLD_PATH = APP + os.environ.get(
     "EXPERIMENT_GOLD", f"fixtures/attribution_gold_{BOOK}.json")
 BASE_URL = os.environ.get("EXPERIMENT_BASE_URL", "http://127.0.0.1:8090/v1")

@@ -3,17 +3,17 @@
 Two findings point here from opposite directions.
 
 `roster_quality` measured something that undercuts the framing this
-investigation has used for days: on local_series_0103 the shipped roster already
+investigation has used for days: on seriesb03 the shipped roster already
 covers 98.7% of scored lines. Roster RECALL is not the bottleneck. The right
 name is nearly always on the list and the model picks a different one.
 
 `closed_set` tried narrowing that list and it backfired - closed-6 cost
-qwen3-14b 9.4 points on local_series_0016 - but the candidates there were chosen by
+qwen3-14b 9.4 points on seriesa16 - but the candidates there were chosen by
 the harness from a global roster, so a wrong shortlist actively removed the
 answer. That is a different intervention from narrowing by SCENE, where the
 constraint comes from the text rather than from a guess.
 
-The scene is a natural unit for this. `joint_scene` established that local_series_0103
+The scene is a natural unit for this. `joint_scene` established that seriesb03
 splits into 333 runs of consecutive spoken segments bounded by narration,
 median length 2. Inside one such run the cast is small and the surrounding
 narration usually names it. Twenty-one characters is the book; four is the
@@ -62,7 +62,7 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0103")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
 GOLD = os.environ.get("EXPERIMENT_GOLD", f"fixtures/attribution_gold_{BOOK}.json")
 GOLD_PATH = APP + GOLD
 BASE_URL = os.environ.get("EXPERIMENT_BASE_URL", "http://127.0.0.1:8090/v1")
@@ -164,7 +164,7 @@ record = ExperimentRecord(
     environment=json.loads(_env) if _env else None,
     notes="Narrowing candidates to the scene's present cast rather than the "
           "book's roster. roster_quality showed the full roster already covers "
-          "98.7% of local_series_0103's scored lines, so recall is not the limit; this "
+          "98.7% of seriesb03's scored lines, so recall is not the limit; this "
           "tests whether a shorter, text-derived list improves selection.")
 record.enable_checkpoint(os.path.join(
     REPO, "ab_test_runtime", "experiments",

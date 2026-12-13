@@ -13,7 +13,7 @@ book.
 
 Two corpora, deliberately the extremes:
 
-    local_series_0103            light novel, adapter helps  (+4.2 in the shippable stack)
+    seriesb03            light novel, adapter helps  (+4.2 in the shippable stack)
     TheSignOfTheFour     Doyle, adapter hurts        (-12.5)
 
 Both scored at the same scales against their own gold, on one loaded server,
@@ -138,7 +138,7 @@ def main():
                           attribute_temperature=0.0, top_p=0.8,
                           reasoning_effort="none")
     corpora = {
-        "local_series_0103 (light novel)": load_lightnovel("local_series_0103", args.limit),
+        "seriesb03 (light novel)": load_lightnovel("seriesb03", args.limit),
         "SignOfFour (Doyle)": load_pdnc("TheSignOfTheFour", args.limit),
     }
     for name, (items, roster, _) in corpora.items():

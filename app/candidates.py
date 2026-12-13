@@ -11,7 +11,7 @@ from silent_word_characters import remove_silent_word_characters
 
 # Widened after re-examination: the first list had "nods" but not "nodded", and
 # missed exclaimed, bellowed, agreed and told, each used several times in one
-# book. Tag-only recall on local_series_0016 rises from 7.5% to 10.2% - which does not
+# book. Tag-only recall on seriesa16 rises from 7.5% to 10.2% - which does not
 # change the conclusion that a deterministic tag stage cannot be the primary
 # architecture, but the original figure understated it.
 SPEECH = (r"(?:said|says|asked|replied|answered|murmured|whispered|shouted|"
@@ -44,7 +44,7 @@ def tag_candidates(segmented, index, roster, window=2):
 
     The only relation that is actual evidence of who is speaking: a vocative
     ("Nina, listen") names the listener, and a bare mention names neither.
-    Measured on local_series_0016, only 6.8% of wrong answers had one of these nearby,
+    Measured on seriesa16, only 6.8% of wrong answers had one of these nearby,
     against 31% that merely had the name nearby somehow.
     """
     out = []

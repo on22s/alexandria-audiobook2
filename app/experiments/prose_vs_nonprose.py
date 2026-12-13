@@ -32,8 +32,7 @@ CORRECTION, 2026-08-03, after the run. The result below is real but MUCH
 NARROWER than "non-prose fails". Auditing the 25 segments the sampler actually
 chose:
 
-    18 of 25 are near-duplicates of ONE line - "Identifiers LCCN 2016031562
-       ISBN 9780316315302..." - repeated across local_title_001 volumes
+    18 of 25 repeated the same front matter across multiple volumes.
      2 of 25 are not book text at all, but LLM quality-rejection messages that
        leaked into scripts/*.json
     ~5 genuinely distinct texts underlie all 25 "samples"
@@ -125,7 +124,7 @@ def is_near_duplicate(text, accepted):
     """Is this text a restatement of one already chosen?
 
     18 of the first 25 non-prose segments were the same copyright-identifier
-    line repeated across local_title_001 volumes, so an apparent n=25 rested on about
+    line repeated across local series, so an apparent n=25 rested on about
     five distinct texts. A fixed-length key does not merge them - stripping
     digits still leaves 'v. one paperback' differing from 'v. 1 pbk.' - so
     similarity is compared directly against everything already accepted.

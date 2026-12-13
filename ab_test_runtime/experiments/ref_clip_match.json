@@ -148,7 +148,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_1",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char2_vol01",
+   "dataset": "local_dataset_042",
    "ref_vs_training": 0.7674,
    "adapter_ecapa": 0.573,
    "clips": 10,
@@ -236,7 +236,7 @@
   },
   {
    "adapter": "silky_alto_40s_f_cyberpunk",
-   "dataset": "local_dataset_017_leigh_local_book_c_char1_vol01",
+   "dataset": "local_dataset_017",
    "ref_vs_training": 0.731,
    "adapter_ecapa": 0.5304,
    "clips": 10,
@@ -404,7 +404,7 @@
   },
   {
    "adapter": "warm_baritone_30s_m_fantasy_1",
-   "dataset": "local_dataset_039_kurt_local_book_b_char1_vol01",
+   "dataset": "local_dataset_039",
    "ref_vs_training": 0.7408,
    "adapter_ecapa": 0.5664,
    "clips": 10,
@@ -444,7 +444,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_3",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char1_vol01",
+   "dataset": "local_dataset_045",
    "ref_vs_training": 0.8002,
    "adapter_ecapa": 0.5832,
    "clips": 10,
@@ -468,7 +468,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_fantasy",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_local_dataset_020",
+   "dataset": "local_dataset_072",
    "ref_vs_training": 0.0368,
    "adapter_ecapa": 0.099,
    "clips": 10,
@@ -516,7 +516,7 @@
   },
   {
    "adapter": "warm_bass_50s_m_fantasy",
-   "dataset": "local_dataset_004_kramer_the_local_book_d_char1_vol01",
+   "dataset": "local_dataset_004",
    "ref_vs_training": 0.7991,
    "adapter_ecapa": 0.6282,
    "clips": 10,

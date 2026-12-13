@@ -32,7 +32,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
 APP = REPO + "/app/"
 sys.path.insert(0, APP)
 
-BOOKS = ("local_series_0103", "local_tag_04", "local_series_0016", "local_series_053")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 LEAD_SHARE = 0.05          # a speaker with >=5% of a book's lines is a lead
 
 

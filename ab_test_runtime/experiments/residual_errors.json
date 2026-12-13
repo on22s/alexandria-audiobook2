@@ -9,22 +9,22 @@
   "roster miss": 4
  },
  "per_book": {
-  "local_tag_04": {
+  "setcx18": {
    "lead confusion": 7,
    "minor confusion": 10
   },
-  "local_series_0016": {
+  "seriesa16": {
    "minor confusion": 25,
    "unanswered": 10,
    "lead confusion": 17
   },
-  "local_series_0103": {
+  "seriesb03": {
    "minor confusion": 24,
    "lead confusion": 26,
    "unanswered": 9,
    "roster miss": 3
   },
-  "local_series_053": {
+  "seriesd3": {
    "minor confusion": 25,
    "lead confusion": 41,
    "unanswered": 1,

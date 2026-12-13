@@ -36,9 +36,9 @@ class FilenameTemplateTests(unittest.TestCase):
 
     def test_every_field_and_padding_widths(self):
         t = "{series_name} {volume_number} {book_name} ch{chapter_number} {chapter_name}"
-        self.assertEqual("local_series_01 3 Volume Three ch012 Dawn.wav",
+        self.assertEqual("seriesb 3 Volume Three ch012 Dawn.wav",
                          build_chapter_filename(t, 12, "Dawn", "wav", padding=3, book_name="Volume Three",
-                                                series_name="local_series_01", volume_number=3))
+                                                series_name="seriesb", volume_number=3))
         self.assertEqual("7 - x.mp3", build_chapter_filename("{chapter_number} - {chapter_name}", 7, "x", "mp3", padding=0))
 
     def test_filesystem_hostile_titles_cannot_escape_or_break(self):

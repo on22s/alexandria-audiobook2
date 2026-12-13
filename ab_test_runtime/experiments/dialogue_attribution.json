@@ -4,7 +4,7 @@
  "spoken_line_threshold": 0.85,
  "results": [
   {
-   "book": "local_tag_04_clean",
+   "book": "setcx18_clean",
    "entries": 3888,
    "measurable": true,
    "spoken_lines": 1123,
@@ -46,7 +46,7 @@
   },
   "args": {
    "scripts": [
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/unseen_books/local_tag_04_clean.json"
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/unseen_books/setcx18_clean.json"
    ],
    "out": "ab_test_runtime/experiments/dialogue_attribution.json"
   }

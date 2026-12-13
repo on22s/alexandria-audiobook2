@@ -12,7 +12,7 @@ def get_document():
     return {
         'meta': {'finished': 1, 'validation': 'ok'},
         'summary': {'base': {'n': 1, 'correct': 0}, 'lora': {'n': 1, 'correct': 1}},
-        'rows': [dict(arm=arm, id='local_tag_04:0', line='Hello', expected='ALICE',
+        'rows': [dict(arm=arm, id='setcx18:0', line='Hello', expected='ALICE',
                       predicted=None if arm == 'base' else 'ALICE', correct=arm == 'lora',
                       candidates=['ALICE'], in_candidates=True)
                  for arm in ('base', 'lora')],
@@ -38,7 +38,7 @@ class ServingResultTests(unittest.TestCase):
             lambda d: d.update(rows=[]),
             lambda d: d['rows'].pop(),
             lambda d: d['rows'].append(copy.deepcopy(d['rows'][0])),
-            lambda d: d['rows'][1].update(id='local_tag_04:other'),
+            lambda d: d['rows'][1].update(id='setcx18:other'),
             lambda d: d['rows'][1].update(arm='tuned'),
             lambda d: d['rows'][1].update(expected='BOB'),
             lambda d: d['rows'][1].update(line='Other text'),
