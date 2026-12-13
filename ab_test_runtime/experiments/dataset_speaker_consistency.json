@@ -29,7 +29,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_fantasy",
-   "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol_10_char3_vol01",
+   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char3_vol01",
    "error": "no zip"
   },
   {
@@ -129,7 +129,7 @@
   },
   {
    "adapter": "silky_alto_40s_f_cyberpunk",
-   "dataset": "narrator_cherami_leigh_cyberpunk_2077_char1_vol01",
+   "dataset": "narrator_cherami_leigh_local_book_c_char1_vol01",
    "error": "no zip"
   },
   {
@@ -179,7 +179,7 @@
   },
   {
    "adapter": "warm_baritone_30s_m_fantasy_1",
-   "dataset": "narrator_cliff_kurt_mushoku_tensei_char1_vol01",
+   "dataset": "narrator_cliff_kurt_local_book_b_char1_vol01",
    "error": "no zip"
   },
   {
@@ -204,7 +204,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_1",
-   "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol_10_char2_vol01",
+   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char2_vol01",
    "error": "no zip"
   },
   {
@@ -214,7 +214,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_3",
-   "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol_10_char1_vol01",
+   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char1_vol01",
    "error": "no zip"
   },
   {
@@ -259,7 +259,7 @@
   },
   {
    "adapter": "warm_bass_50s_m_fantasy",
-   "dataset": "narrator_michael_kramer_the_hero_of_ages_char1_vol01",
+   "dataset": "narrator_michael_kramer_the_local_book_d_char1_vol01",
    "error": "no zip"
   },
   {

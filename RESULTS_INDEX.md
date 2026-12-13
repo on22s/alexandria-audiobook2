@@ -1,6 +1,6 @@
 # Results index
 
-Generated 2026-11-16 from `ab_test_runtime/experiments/` — 1820 artifacts, 3123 arms.
+Generated 2026-12-12 from `ab_test_runtime/experiments/` — 1820 artifacts, 3123 arms.
 
 Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_index.csv`.
 
@@ -4352,10 +4352,10 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `tight_gate__narrator_c_j__mission_monster_core_2__1774241641__char1_vol0_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_c_j__mission_monster_core_2__1774241641__char1_vol0_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_c_j__mission_monster_core_2__1774241641__char1_vol0_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cherami_leigh_cyberpunk_2077_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cherami_leigh_cyberpunk_2077_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cherami_leigh_cyberpunk_2077_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cherami_leigh_cyberpunk_2077_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_cherami_leigh_local_book_c_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_cherami_leigh_local_book_c_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_cherami_leigh_local_book_c_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_cherami_leigh_local_book_c_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_christian_j__gilliland_hazel_cohen_elemental_summon_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_christian_j__gilliland_hazel_cohen_elemental_summon_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_christian_j__gilliland_hazel_cohen_elemental_summon_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4364,10 +4364,10 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `tight_gate__narrator_cindy_kay_water_moon__a_novel__b0d26l1r1d__char1_vo_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_cindy_kay_water_moon__a_novel__b0d26l1r1d__char1_vo_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_cindy_kay_water_moon__a_novel__b0d26l1r1d__char1_vo_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cliff_kurt_mushoku_tensei_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cliff_kurt_mushoku_tensei_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cliff_kurt_mushoku_tensei_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cliff_kurt_mushoku_tensei_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_cliff_kurt_local_book_b_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_cliff_kurt_local_book_b_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_cliff_kurt_local_book_b_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_cliff_kurt_local_book_b_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_cristina_vee_nekomonogatari_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_cristina_vee_nekomonogatari_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_cristina_vee_nekomonogatari_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4397,14 +4397,14 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `tight_gate__narrator_hollie_jackson_seize_the_day__a_world_conquest_isek_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_hollie_jackson_seize_the_day__a_world_conquest_isek_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_hollie_jackson_seize_the_day__a_world_conquest_isek_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_spice_and_wolf_vol__10_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_spice_and_wolf_vol__10_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_spice_and_wolf_vol__10_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_spice_and_wolf_vol__10_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_spice_and_wolf_vol__10_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_spice_and_wolf_vol__10_char2_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_spice_and_wolf_vol__10_char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_spice_and_wolf_vol__10_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char2_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_jay_snyder_ex_heroes_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_jay_snyder_ex_heroes_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_jay_snyder_ex_heroes_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4456,10 +4456,10 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `tight_gate__narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_kramer_the_hero_of_ages_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_kramer_the_hero_of_ages_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_kramer_the_hero_of_ages_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_kramer_the_hero_of_ages_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_michael_kramer_the_local_book_d_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_michael_kramer_the_local_book_d_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_michael_kramer_the_local_book_d_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_michael_kramer_the_local_book_d_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_michael_page_house_of_chains_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_michael_page_house_of_chains_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_michael_page_house_of_chains_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
