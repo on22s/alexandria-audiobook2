@@ -1539,11 +1539,17 @@ class ModelSystemTests(unittest.TestCase):
         import pass_quality
         for message, masked, modes in (
                 ('Quest "Find the “key””', "Quest  Find the “key” ", ("llm", "lexical", "auto")),
+                # Both stray marks after a spaced pair: the pair keeps its marks.
+                ("Quest „ Find the key “ « now ”", "Quest „ Find the key “   now  ", ("llm", "lexical", "auto")),
                 ("Quest 「Find the “key”»", "Quest  Find the “key” ", ("llm", "lexical", "auto")),
                 ("Skill ‘Dash ‘Hero’ acquired.", "Skill  Dash ‘Hero’ acquired.", ("auto",)),
                 # A stray mark inside the pair: only the stray mark is literal.
                 ("Skill ‘Hero 'Dash acquired.’", "Skill ‘Hero  Dash acquired.’", ("auto",)),
-                ("Skill ‘Hero 'o'clock acquired.’", "Skill ‘Hero  o'clock acquired.’", ("auto",))):
+                ("Skill ‘Hero 'o'clock acquired.’", "Skill ‘Hero  o'clock acquired.’", ("auto",)),
+                # Two stray marks: neither alone lets the pair be read.
+                ("Skill ‘Dash ‘Run ‘Hero’ acquired.", "Skill  Dash  Run ‘Hero’ acquired.", ("auto",)),
+                # A mark at the edge of a span already read is not set aside.
+                ("Quest ‘Find it' 'Level up’ 'Run now' done.", "Quest ‘Find it   Level up’ 'Run now' done.", ("auto",))):
             for narration in ("Bob nodded.", "Bob's cart rolled on."):
                 source = f"{narration}\n\n{message}"
                 reply = get_rows(("NARRATOR", narration), ("SYSTEM", message))
