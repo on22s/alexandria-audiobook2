@@ -133,6 +133,8 @@ class ModelSystemTests(unittest.TestCase):
                     ("“Dash” acquired.", "Dash acquired.", False),
                     ("“Skill ‘Dash’ acquired.”", "Skill ‘Dash’ acquired.", True),
                     ("Warning—low mana.", "Warning — low mana.", True),
+                    ("HP +", "HP +", True),
+                    ("HP +", "HP", False),
                     ("[It’s ready…]", "[It's  ready ...]", True),
                     ("« Ready! »", "Ready!", True),
                     ("‘Level up!’", "Level up!", True),

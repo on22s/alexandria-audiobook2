@@ -4894,8 +4894,11 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
         # Keep attached punctuation and spaced closing marks with the row.
         while cursor < len(pieces) and not tokens(pieces[cursor].group()):
             gap = source[pieces[cursor - 1].end():pieces[cursor].start()] if cursor > start else ""
-            if gap and pieces[cursor].start() not in closers and pieces[cursor].group() not in "]})>":
-                break
+            if gap and pieces[cursor].start() not in closers:
+                # A spaced trailing symbol (HP +) still belongs to its line.
+                next_start = pieces[cursor + 1].start() if cursor + 1 < len(pieces) else len(source)
+                if "\n" in gap or (next_start < len(source) and "\n" not in source[pieces[cursor].end():next_start]):
+                    break
             cursor += 1
         if is_model_system_row(row, True):
             if cursor == start:
