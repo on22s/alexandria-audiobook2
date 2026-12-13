@@ -169,3 +169,58 @@ vm.runInContext(workbench.slice(workbench.indexOf('// Init'),workbench.indexOf('
  context.currentBookFilename='another.json';assert.equal(ensure(fresh),false);
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """)
+
+    def test_html_notice_reports_the_source_of_the_saved_reading(self):
+        self.run_js(r'''
+for (const [origin, model, notice] of [
+    ['paste','html','Pasted reply chose HTML.'],
+    ['paste','story','Pasted reply chose story text.'],
+    ['marks','html','Quote marks indicate HTML.'],
+    ['marks','story','Quote marks indicate story text.'],
+    [undefined,'html','Saved as HTML.'],
+    [undefined,'story','Saved as story text.']
+]) {
+    const html = context.buildHtmlChoice({html_choice:{origin,model,role:'speech',speaker:'Mara'}});
+    assert(html.includes(notice), html);
+    assert(!html.includes('Model chose'));
+    assert(html.includes('data-speaker="Mara"'));
+    assert(html.includes('data-speaker="NARRATOR"'));
+}
+''')
+
+    def test_html_choice_ignores_a_button_without_a_row(self):
+        self.run_js("context.onHtmlChoice({closest:()=>null});")
+
+    def test_html_notice_shows_the_model_pick_and_uses_the_owned_speaker_edit(self):
+        self.run_js(r'''
+const build = choice => context.buildSpeakerSelect({id:2, speaker:'NARRATOR', html_choice:choice});
+assert(!build(null).includes('HTML or story text?'));
+const html = build({model:'html',role:'system',origin:'model'});
+assert(html.includes('HTML or story text?'));
+assert(html.includes('Model chose HTML.'));
+assert(html.includes('data-speaker="SYSTEM"'));
+assert(html.includes('onclick="onHtmlChoice(this)"'));
+assert(html.includes("updateChunk(2, 'speaker', this.value)"));
+assert(build({model:'story',role:'speech',origin:'model',speaker:'<A>'}).includes('Model chose story text.'));
+assert(build({model:'story',role:'speech',speaker:'<A>'}).includes('data-speaker="&lt;A&gt;"'));
+context.Option = function(label,value){this.value=value;};
+context.Event = class {constructor(type){this.type=type;}};
+const saved=[], field=select('speaker','NARRATOR');
+field.add=option=>field.options.push(option);
+field.dispatchEvent=e=>saved.push([e.type,field.value]);
+let focused=false;
+field.focus=()=>{focused=true;};
+const row={isConnected:true,querySelector:()=>field};
+const choose=speaker=>context.onHtmlChoice({dataset:{speaker},closest:()=>row});
+choose('SYSTEM');
+choose('NARRATOR');
+choose('');
+assert(focused);
+row.isConnected=false;
+choose('SYSTEM');
+row.isConnected=true;
+context.window._voiceRosterBookToken='book-b';
+context.window._voicesNames=['New'];
+choose('SYSTEM');
+assert.deepEqual(saved,[['change','SYSTEM'],['change','NARRATOR']]);
+''')
