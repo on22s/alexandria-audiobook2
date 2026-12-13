@@ -871,7 +871,8 @@ class EpubStructureTests(unittest.TestCase):
         extra = ''.join(f'<nav epub:type="{kind}"><ol>{bad}<li><a href="TWO.xhtml">Two</a></li></ol></nav>'
                         for kind in ('page-list', 'landmarks'))
         page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
-                '<nav epub:type="toc"><ol><li><a href="ONE.xhtml">First</a></li></ol></nav>'
+                '<nav epub:type="toc"><ol><li><a href="">Label</a></li>'
+                '<li><a href="ONE.xhtml">First</a></li></ol></nav>'
                 f'{extra}</body></html>')
         book = navigation_epub(nav_body=page)
         text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
@@ -881,7 +882,7 @@ class EpubStructureTests(unittest.TestCase):
                          [(a.title, a.href) for a in alignment.read_epub_book(io.BytesIO(book)).toc])
         for qwen in (False, True):
             root = self._export_nav(book, text, qwen)
-            self.assertEqual([['one.xhtml'], ['two.xhtml'], ['two.xhtml']],
+            self.assertEqual([['', 'one.xhtml'], ['two.xhtml'], ['two.xhtml']],
                              [[a.get('href') for a in n.iter(f'{{{X}}}a')] for n in root.findall('.//{*}nav')])
 
     def test_extra_toc_cannot_publish_a_missing_target(self):
