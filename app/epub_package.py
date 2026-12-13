@@ -690,10 +690,13 @@ class EpubResourceResolver:
             (name, count) for name, count in self._exact_counts.items()
             if count > 1))
 
+    def is_declared(self, path):
+        return path in self._declared_paths
+
     def resolve_navigation_target(self, path, *, spine_index=None, for_title=False):
         """A link may point at a declared file without claiming it as a manifest item."""
         return self.resolve(path, spine_index=spine_index, context='navigation target',
-                            allow_declared=not for_title or spine_index is not None)
+                            allow_declared=not self.is_declared(path) and (not for_title or spine_index is not None))
 
     def resolve(self, path, *, spine_index=None, context=None, allow_declared=False):
         """Return ``(member_name, recovered)``, or ``(None, False)`` if absent.
@@ -859,7 +862,8 @@ def _resolve_navigation_target_and_record_ambiguity(
     """
     try:
         resolved, recovered = resolver.resolve_navigation_target(
-            path, for_title=True, spine_index=(spine_index_by_key or {}).get(get_epub_resource_key(path)))
+            path, for_title=spine_index_by_key is not None,
+            spine_index=(spine_index_by_key or {}).get(get_epub_resource_key(path)))
     except EpubAmbiguousResourceError as error:
         if strict:
             raise
@@ -1258,9 +1262,8 @@ def get_epub_toc_entries(archive, package, namespace, manifest, *, resolver,
                          report=None, spine_index_by_key=None, read_member=None,
                          validate_link=None, on_toc=None, on_link=None, evidence=None):
     """Select one EPUB 3 TOC across documents, then fall back to the spine NCX."""
-    if spine_index_by_key is None:
-        spine_index_by_key = get_spine_index_by_key(
-            manifest.get(ref.get('idref'), {}).get('path') for ref in get_spine_itemrefs(package, namespace))
+    # Spoken-title readers supply a spine index. Alignment requests the
+    # published href even for targets outside the reading order.
     if evidence is None:
         evidence = EpubNavigationEvidence(read_member or archive.read, resolver, manifest,
                                           package.find(namespace + 'spine'))
