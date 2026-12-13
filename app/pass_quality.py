@@ -5527,7 +5527,13 @@ def _get_system_outer_pairs(source):
     # are set aside.
     for begin, end in unpaired:
         inner = begin + (source[begin] in _SYSTEM_PAIR_MARKS)
-        paired += [(inner + left, inner + right) for left, right in _get_system_outer_pairs(source[inner:end - 1])]
+        found = [(inner + left, inner + right) for left, right in _get_system_outer_pairs(source[inner:end - 1])]
+        if not found and inner > begin:
+            # Both stray marks can follow a pair, as `« the ”` follows `„ up. “`.
+            # Then the stretch's own opener can still pair inside it.
+            found = [(begin + left, begin + right) for left, right in _paired_quote_intervals(
+                source[begin:end - 1], 0, end - 1 - begin, unpaired=[]) or ()]
+        paired += found
     return _get_outer_quote_intervals(paired, _get_system_single_spans(source)) or ()
 
 
