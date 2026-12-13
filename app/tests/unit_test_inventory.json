@@ -878,12 +878,14 @@
     , "tests.test_attribution_tag_forms.TagFormsTests.test_dotted_title_resolves_the_established_roster_identity"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_equivalent_titles_on_bare_aliases_and_chains"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_first_name_after_mrs_blocks_attestation_and_ambiguous_matches"
+    , "tests.test_attribution_tag_forms.TagFormsTests.test_married_full_name_needs_distinct_roster_labels_to_refuse"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_married_title_needs_more_than_a_surname_alias_to_an_untitled_full_name"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_new_source_attested_name_with_empty_or_partial_roster"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_period_titles_are_part_of_the_name"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_pronouns_and_title_alone_do_not_become_names"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_repeated_quote_remains_uncheckable"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_spelled_titles_resolve_the_roster_and_reject_the_other_speaker"
+    , "tests.test_attribution_tag_forms.TagFormsTests.test_st_surname_with_and_without_a_title"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_tag_contradiction_rejects_known_wrong_speaker"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_title_before_st_preserves_the_roster_name_and_alias"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_title_comparison_keeps_distinct_people_apart"
@@ -891,6 +893,7 @@
     , "tests.test_attribution_tag_forms.TagFormsTests.test_titled_first_and_surname_forms"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_titled_st_names_use_the_whole_subject_in_both_orders"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_unattested_long_source_abstains"
+    , "tests.test_attribution_tag_forms.TagFormsTests.test_unresolved_title_keeps_nonconflicting_labels_open"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_unresolved_title_refuses_only_conflicting_answers"
   ]
   , "test_attribution_voting": [

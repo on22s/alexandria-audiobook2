@@ -141,7 +141,9 @@ class TagFormsTests(unittest.TestCase):
                 ("Mr. St. John", "MR. ST. JOHN RIVERS", others, {}),
                 ("Mrs. St. Clare", "MRS. ST. CLARE", {"ST. CLARE"}, {}),
                 ("Mr. St. Clare", "MR. ST. CLARE", {"MRS. ST. CLARE"}, {}),
-                ("Dr. St. Clare", "DR. ST. CLARE", {"ST. CLARE"}, {})):
+                ("Dr. St. Clare", "DR. ST. CLARE", {"MR. ST. CLARE"}, {}),
+                ("Mister St. John", "MR. ST. JOHN", {"MR. ST. CLARE"}, {}),
+                ("Mr. St. John Rivers", "MR. ST. JOHN RIVERS", {"MR. ST. CLARE"}, {})):
             with self.subTest(tag=tag, expected=expected):
                 source = f'“Bring the lantern.” said {tag}.'
                 names = alternatives | {expected}
@@ -152,6 +154,22 @@ class TagFormsTests(unittest.TestCase):
                         self.entry, [{"n": 0, "speaker": answer}], source,
                         known_names=names, speaker_aliases=aliases)
                     self.assertEqual(answer == expected, report["passed"], report)
+
+    def test_st_surname_with_and_without_a_title(self):
+        for tag, expected, other, compatible in (
+                ("Mr. St. Clare", "MR. ST. CLARE", "ST. CLARE", True),
+                ("St. Clare", "ST. CLARE", "MR. ST. CLARE", True),
+                ("Dr. St. Clare", "DR. ST. CLARE", "ST. CLARE", True),
+                ("Mr. St. Clare", "MR. ST. CLARE", "AUGUSTINE ST. CLARE", False),
+                ("Mr. St. Clare", "MR. ST. CLARE", "ST. JOHN", False),
+                ("St. James", "SAINT JAMES", "JAMES", False)):
+            with self.subTest(tag=tag, other=other):
+                names = {expected, other}
+                source = f'“Bring the lantern.” said {tag}.'
+                self.assertEqual({0: expected}, get_attribution_tag_evidence(self.entry, source, names))
+                report = validate_attribution(
+                    self.entry, [{"n": 0, "speaker": other}], source, known_names=names)
+                self.assertEqual(compatible, report["passed"], report)
 
     def test_titled_st_names_use_the_whole_subject_in_both_orders(self):
         names = {"MR. ST. JOHN", "MR. ST. CLARE"}
@@ -168,6 +186,7 @@ class TagFormsTests(unittest.TestCase):
 
     def test_first_name_after_mrs_blocks_attestation_and_ambiguous_matches(self):
         for first, names in (
+                ("Adele", {"MRS. ADÈLE VALE", "BEA"}),
                 ("Ada", {"MRS. ADA VALE", "ADA LEE"}),
                 ("Ada", {"MRS. ADA VALE", "ADA"}),
                 ("Ada", {"MRS. ADA VALE", "BEA"}),
@@ -184,14 +203,56 @@ class TagFormsTests(unittest.TestCase):
             self.entry, '“Bring the lantern.” Ada said.', {"MRS. ADA VALE", "BEA"},
             {"ADA": "MRS. ADA VALE"}))
 
+    def test_unresolved_title_keeps_nonconflicting_labels_open(self):
+        for tag, names in (
+                ("Dr. Vale", {"THE DOCTOR", "PROFESSOR ADA VALE", "BEA"}),
+                ("Mrs. Vale", {"MOTHER", "THE WIDOW VALE", "BEA"}),
+                ("Mr. Vale", {"FATHER", "REVEREND VALE", "CAPTAIN VALE", "BEA"}),
+                ("Ms. Vale", {"MISS VALE", "BEA"}),
+                ("Mr. and Mrs. Vale", {"MR. VALE", "MRS. VALE"})):
+            source = f'“Bring the lantern.” said {tag}.'
+            evidence = get_attribution_tag_evidence(self.entry, source, names)
+            self.assertEqual({}, evidence)
+            for answer in names:
+                with self.subTest(tag=tag, answer=answer):
+                    for cached in (None, evidence):
+                        report = validate_attribution(
+                            self.entry, [{"n": 0, "speaker": answer}], source,
+                            known_names=names, tag_evidence=cached)
+                        self.assertTrue(report["passed"], report)
+
+    def test_married_full_name_needs_distinct_roster_labels_to_refuse(self):
+        for title, name in (("Mrs.", "Ada Vale"), ("Missus", "John Vale"),
+                            ("Mrs.", "John Vale"), ("Mrs.", "St. Clare")):
+            source = f'“Bring the lantern.” said {title} {name}.'
+            answer = name.upper()
+            married = "MRS. " + answer
+            # Two spellings of the titled label leave the proof unresolved.
+            variants = {married, "MRS " + answer}
+            for labels, proof, accepted in (
+                    ({answer}, {}, True),
+                    ({answer, "MRS. BEA LEE"}, {}, True),
+                    ({answer, married}, {0: married}, False),
+                    (variants, {}, True),
+                    (variants | {answer}, {}, False)):
+                with self.subTest(title=title, name=name, labels=labels):
+                    names = {"BEA"} | labels
+                    evidence = get_attribution_tag_evidence(self.entry, source, names)
+                    self.assertEqual(proof, evidence)
+                    for cached in (None, evidence):
+                        report = validate_attribution(
+                            self.entry, [{"n": 0, "speaker": answer}], source,
+                            known_names=names, tag_evidence=cached)
+                        self.assertEqual(accepted, report["passed"], report)
+                        if not accepted:
+                            self.assertEqual("speaker_contradicts_source_tag",
+                                             report["findings"][0]["code"])
+
     def test_unresolved_title_refuses_only_conflicting_answers(self):
         for tag, conflict, compatible in (
                 ("said Mister Vale.", "MRS. ADA VALE", "MR. BEN VALE"),
                 ("Mr. Vale said.", "MISSUS ADA VALE", "MR. BEN VALE"),
-                ("said Mr. St. Clare.", "MRS. ST. CLARE", "ST. CLARE"),
-                ("said Mrs. St. Clare.", "ST. CLARE", "BEA"),
-                ("said Missus John Vale.", "JOHN VALE", "BEA"),
-                ("said Mrs. John Vale.", "JOHN VALE", "BEA")):
+                ("said Mr. St. Clare.", "MRS. ST. CLARE", "ST. CLARE")):
             with self.subTest(tag=tag):
                 source = '“Bring the lantern.” ' + tag
                 names = {conflict, compatible, "BEA"}

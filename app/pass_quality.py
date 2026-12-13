@@ -5380,6 +5380,7 @@ NAME_TITLE_PREFIXES = DOTTED_TITLE_PREFIXES | _OTHER_TITLE_PREFIXES
 # Compare titles only during attribution. These are not speaker aliases or
 # additional sentence-splitting abbreviations.
 _ALIAS_TITLES = {"doctor": "dr", "mister": "mr", "missus": "mrs", "saint": "st"}
+_COMPARABLE_TAG_TITLES = DOTTED_TITLE_PREFIXES.union(_ALIAS_TITLES.values())
 # A married-woman title names the wife, not the man whose name follows it:
 # "Mrs. John Vale" is Fanny, so the title-stripped "John Vale" must not become
 # an identity key for John. These are the married-woman entries of the title
@@ -8088,6 +8089,12 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
+def _is_st_surname(titles, other_titles, other_words):
+    """In St. Clare next to Mr. St. Clare, St. starts the surname on both sides."""
+    return (titles == ["st"] and bool(other_titles) and "st" not in other_titles
+            and bool(other_words) and _get_title_key(other_words[0]) == "st")
+
+
 def _is_same_tag_identity(speaker, expected, established_pool):
     """True when speaker and expected are compatible forms of the same character.
 
@@ -8118,6 +8125,10 @@ def _is_same_tag_identity(speaker, expected, established_pool):
         return True
     sp_titles, sp_raw_words = _get_speaker_title_and_words(speaker, compare_aliases=True)
     exp_titles, exp_raw_words = _get_speaker_title_and_words(expected, compare_aliases=True)
+    if _is_st_surname(sp_titles, exp_titles, exp_raw_words):
+        sp_titles, sp_raw_words = [], remove_silent_word_characters(speaker).split()
+    elif _is_st_surname(exp_titles, sp_titles, sp_raw_words):
+        exp_titles, exp_raw_words = [], remove_silent_word_characters(expected).split()
     sp_words = [key for key in (get_speaker_identity_key(word)
                                 for word in sp_raw_words) if key]
     exp_words = [key for key in (get_speaker_identity_key(word)
@@ -15469,21 +15480,32 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
         "repairs": changes, "answer_sha256": get_attribution_snapshot_digest(proposed)}}
 
 
-def _has_conflicting_tag_title(subject, speaker):
+def _has_conflicting_tag_title(subject, speaker, established_names):
     """An unresolved title can rule out an answer without naming a speaker."""
     from speaker_identity import get_main_speaker_identity_key
     titles, words = _get_speaker_title_and_words(subject, compare_aliases=True)
     answer_titles, _ = _get_speaker_title_and_words(speaker, compare_aliases=True)
+    titles = [title for title in titles if title in _COMPARABLE_TAG_TITLES]
+    answer_titles = [title for title in answer_titles if title in _COMPARABLE_TAG_TITLES]
     if not titles or not words:
         return False
-    # St. can start the surname itself in "Mr. St. Clare".
-    if answer_titles and not (answer_titles == ["st"] and _get_title_key(words[0]) == "st"):
+    if answer_titles and not _is_st_surname(answer_titles, titles, words):
         return answer_titles != titles
-    # "Mrs. John Vale" rules out John Vale. "Mrs. Vale" alone does
-    # not tell us which untitled Vale is meant.
-    return (bool(_MARRIED_WOMAN_TITLES.intersection(titles)) and len(words) > 1
-            and get_main_speaker_identity_key(" ".join(words))
-            == get_main_speaker_identity_key(speaker))
+    # Mrs. Ada Vale may be Ada Vale herself. Only separate roster labels
+    # for the same full name distinguish the two people here.
+    if not (_MARRIED_WOMAN_TITLES.intersection(titles) and len(words) > 1):
+        return False
+    personal_key = get_main_speaker_identity_key(" ".join(words))
+    if get_main_speaker_identity_key(speaker) != personal_key:
+        return False
+    if not any(get_main_speaker_identity_key(label) == personal_key for label in established_names):
+        return False
+    for label in established_names:
+        label_titles, label_words = _get_speaker_title_and_words(label, compare_aliases=True)
+        if (_MARRIED_WOMAN_TITLES.intersection(label_titles)
+                and get_main_speaker_identity_key(" ".join(label_words)) == personal_key):
+            return True
+    return False
 
 
 def validate_attribution(frozen_entries, response_entries, source_text=None,
@@ -15562,7 +15584,7 @@ def validate_attribution(frozen_entries, response_entries, source_text=None,
             subject = getattr(tag_evidence, "unresolved_titles", {}).get(i - 1)
             named = speaker.upper() not in ("UNKNOWN", "NARRATOR", "")
             if (subject and named
-                    and _has_conflicting_tag_title(subject, speaker)):
+                    and _has_conflicting_tag_title(subject, speaker, established_names)):
                 findings.append({"code": "speaker_contradicts_source_tag",
                                  "entry_number": i, "value": speaker,
                                  "source_line": source_line,
