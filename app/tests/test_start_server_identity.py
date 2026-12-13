@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from tests.test_support import requires_linux_queue_tools
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +31,19 @@ class Handler(BaseHTTPRequestHandler):
 print('CPU fixture started',flush=True)
 HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 '''
+
+
+class ServerStopTests(unittest.TestCase):
+    def test_exit_during_stat_read_is_normal_but_permission_error_propagates(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(os, 'kill') as terminate:
+            root = Path(tmp)
+            (root/'server.pid').write_text('123')
+            with patch.object(Path, 'read_text', side_effect=['123', ProcessLookupError()]):
+                StartServerIdentityTests().stop(root)
+            terminate.assert_called_once_with(123, 15)
+            with patch.object(Path, 'read_text', side_effect=['123', PermissionError()]):
+                with self.assertRaises(PermissionError):
+                    StartServerIdentityTests().stop(root)
 
 
 @requires_linux_queue_tools
@@ -74,7 +88,7 @@ class StartServerIdentityTests(unittest.TestCase):
                 try:
                     if Path(f'/proc/{pid}/stat').read_text().split(') ',1)[1].startswith('Z'):
                         return
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
                     return
                 time.sleep(.01)
             self.fail('CPU fixture did not terminate')

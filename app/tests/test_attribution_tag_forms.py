@@ -1,6 +1,7 @@
 """Exact source tags resolve names without inventing or merging characters."""
 import unittest
-from pass_quality import get_attribution_tag_evidence, validate_attribution
+from pass_quality import (get_attribution_tag_evidence, get_attribution_tag_proofs,
+                          validate_attribution)
 
 
 class TagFormsTests(unittest.TestCase):
@@ -91,6 +92,274 @@ class TagFormsTests(unittest.TestCase):
             entry, source, {'HOLMES', 'WATSON'}, {'MRS. WATSON': 'WATSON'}))
         self.assertEqual({0: 'MRS. WATSON'}, get_attribution_tag_evidence(
             entry, source, {'HOLMES'}, {'WATSON': 'MRS. WATSON'}))
+
+    def test_equivalent_titles_on_bare_aliases_and_chains(self):
+        for short, full in (("Dr.", "DOCTOR"), ("Mr.", "MISTER"),
+                            ("Mrs.", "MISSUS"), ("St.", "SAINT")):
+            target = full + " ADA VALE"
+            for aliases in ({"VALE": target}, {"VALE": "ADA", "ADA": target}):
+                for tag in (f"said {short} Vale.", f"{short} Vale said."):
+                    with self.subTest(tag=tag, aliases=aliases):
+                        source = '“Bring the lantern.” ' + tag
+                        names = {"BEA", target}
+                        self.assertEqual({0: target}, get_attribution_tag_evidence(
+                            self.entry, source, names, aliases))
+                        for answer in (target, short + " Vale", "BEA"):
+                            report = validate_attribution(
+                                self.entry, [{"n": 0, "speaker": answer}], source,
+                                known_names=names, speaker_aliases=aliases)
+                            self.assertEqual(answer != "BEA", report["passed"], report)
+
+    def test_spelled_titles_resolve_the_roster_and_reject_the_other_speaker(self):
+        for tag, name, expected, other, aliases in (
+                ("said Doctor Vale.", "Doctor Vale", "DR. VALE", "BEA", {}),
+                ("said Doctor Vale.", "Doctor Vale", "DR. VALE", "BEA", {"VALE": "DR. VALE"}),
+                ("Doctor Vale said.", "Doctor Vale", "DR. VALE", "BEA", {"VALE": "DR. VALE"}),
+                ("said Dr. Vale.", "Dr. Vale", "DR. VALE", "BEA", {}),
+                ("said Mister Vale.", "Mister Vale", "MR. BEN VALE", "MRS. ADA VALE",
+                 {"VALE": "MR. BEN VALE"}),
+                ("said Saint James.", "Saint James", "ST. JAMES", "JAMES", {})):
+            with self.subTest(tag=tag, aliases=aliases):
+                source = f'“Bring the lantern.” {tag} {name} nodded. {name} left. {name} sat.'
+                names = {expected, other}
+                self.assertEqual({0: expected}, get_attribution_tag_evidence(
+                    self.entry, source, names, aliases))
+                for answer in (expected, other):
+                    report = validate_attribution(
+                        self.entry, [{"n": 0, "speaker": answer}], source,
+                        known_names=names, speaker_aliases=aliases)
+                    self.assertEqual(answer == expected, report["passed"], report)
+                    if answer == other:
+                        self.assertEqual("speaker_contradicts_source_tag", report["findings"][0]["code"])
+
+    def test_title_before_st_preserves_the_roster_name_and_alias(self):
+        others = {"JANE EYRE", "DIANA RIVERS"}
+        for tag, expected, alternatives, aliases in (
+                ("Mr. St. John", "MR. ST. JOHN", others, {}),
+                ("Mr. St. John", "ST. JOHN RIVERS", others | {"MARY RIVERS"},
+                 {"MR. ST. JOHN": "ST. JOHN RIVERS"}),
+                ("Mr. St. John", "MR. ST. JOHN RIVERS", others, {}),
+                ("Mrs. St. Clare", "MRS. ST. CLARE", {"ST. CLARE"}, {}),
+                ("Mr. St. Clare", "MR. ST. CLARE", {"MRS. ST. CLARE"}, {}),
+                ("Dr. St. Clare", "DR. ST. CLARE", {"MR. ST. CLARE"}, {}),
+                ("Mister St. John", "MR. ST. JOHN", {"MR. ST. CLARE"}, {}),
+                ("Mr. St. John Rivers", "MR. ST. JOHN RIVERS", {"MR. ST. CLARE"}, {})):
+            with self.subTest(tag=tag, expected=expected):
+                source = f'“Bring the lantern.” said {tag}.'
+                names = alternatives | {expected}
+                self.assertEqual({0: expected}, get_attribution_tag_evidence(
+                    self.entry, source, names, aliases))
+                for answer in names:
+                    report = validate_attribution(
+                        self.entry, [{"n": 0, "speaker": answer}], source,
+                        known_names=names, speaker_aliases=aliases)
+                    self.assertEqual(answer == expected, report["passed"], report)
+
+    def test_st_surname_with_and_without_a_title(self):
+        for tag, expected, other, compatible in (
+                ("Mr. St. Clare", "MR. ST. CLARE", "ST. CLARE", True),
+                ("St. Clare", "ST. CLARE", "MR. ST. CLARE", True),
+                ("Dr. St. Clare", "DR. ST. CLARE", "ST. CLARE", True),
+                ("Mr. St. Clare", "MR. ST. CLARE", "AUGUSTINE ST. CLARE", False),
+                ("Mr. St. Clare", "MR. ST. CLARE", "ST. JOHN", False),
+                ("St. James", "SAINT JAMES", "JAMES", False)):
+            with self.subTest(tag=tag, other=other):
+                names = {expected, other}
+                source = f'“Bring the lantern.” said {tag}.'
+                self.assertEqual({0: expected}, get_attribution_tag_evidence(self.entry, source, names))
+                report = validate_attribution(
+                    self.entry, [{"n": 0, "speaker": other}], source, known_names=names)
+                self.assertEqual(compatible, report["passed"], report)
+
+    def test_identity_join_keeps_the_literal_saint_spelling(self):
+        # A spelled Saint does not start a St. surname in the identity join, so the
+        # untitled SAINT CLARE stays a separate label from the proved MR. SAINT CLARE.
+        # The dotted form joins (see test_st_surname_with_and_without_a_title).
+        source = '“Bring the lantern.” said Mr. Saint Clare.'
+        names = {"MR. SAINT CLARE", "DR. SAINT CLARE", "SAINT CLARE"}
+        evidence = get_attribution_tag_evidence(self.entry, source, names)
+        self.assertEqual({0: "MR. SAINT CLARE"}, evidence)
+        for cached in (None, evidence):
+            for answer, passed in (("MR. SAINT CLARE", True), ("SAINT CLARE", False)):
+                with self.subTest(cached=cached is not None, answer=answer):
+                    report = validate_attribution(
+                        self.entry, [{"n": 0, "speaker": answer}], source,
+                        known_names=names, tag_evidence=cached)
+                    self.assertEqual(passed, report["passed"], report)
+
+    def test_titled_st_names_use_the_whole_subject_in_both_orders(self):
+        names = {"MR. ST. JOHN", "MR. ST. CLARE"}
+        for name in ("Mr. St. John", "Mr. St. Clare"):
+            for tag in (f"said {name}", f"{name} asked"):
+                with self.subTest(tag=tag):
+                    source = f'“Bring the lantern.” {tag}.'
+                    proofs, _ = get_attribution_tag_proofs(self.entry, source, names)
+                    self.assertIn(0, proofs)
+                    self.assertEqual(name.upper(), proofs[0]["speaker"])
+                    start, end = proofs[0]["name_bounds"]
+                    self.assertEqual(name, source[start:end])
+        self.assertEqual({}, self.evidence("said Mr. St. John.", {"MR. ST. CLARE"}))
+
+    def test_first_name_after_mrs_blocks_attestation_and_ambiguous_matches(self):
+        for first, names in (
+                ("Adele", {"MRS. ADÈLE VALE", "BEA"}),
+                ("Ada", {"MRS. ADA VALE", "ADA LEE"}),
+                ("Ada", {"MRS. ADA VALE", "ADA"}),
+                ("Ada", {"MRS. ADA VALE", "BEA"}),
+                ("Ada", {"MISSUS ADA VALE", "BEA"}),
+                ("John", {"MRS. JOHN VALE", "BEA"})):
+            with self.subTest(names=names):
+                source = f'“Bring the lantern.” {first} said.'
+                self.assertEqual({}, get_attribution_tag_evidence(self.entry, source, names))
+                for answer in names:
+                    report = validate_attribution(
+                        self.entry, [{"n": 0, "speaker": answer}], source, known_names=names)
+                    self.assertTrue(report["passed"], report)
+        self.assertEqual({0: "MRS. ADA VALE"}, get_attribution_tag_evidence(
+            self.entry, '“Bring the lantern.” Ada said.', {"MRS. ADA VALE", "BEA"},
+            {"ADA": "MRS. ADA VALE"}))
+
+    def test_unresolved_title_keeps_nonconflicting_labels_open(self):
+        for tag, names in (
+                ("said Dr. Vale.", {"THE DOCTOR", "PROFESSOR ADA VALE", "BEA"}),
+                ("said Dr. King Vale.", {"DR. KING A. VALE", "BEA"}),
+                ("said Mrs. Vale.", {"MOTHER", "THE WIDOW VALE", "BEA"}),
+                ("said Mr. Vale.", {"FATHER", "REVEREND VALE", "CAPTAIN VALE", "BEA"}),
+                ("said Ms. Vale.", {"MISS VALE", "BEA"}),
+                ("said Mr. and Mrs. Vale.", {"MR. VALE", "MRS. VALE"}),
+                ("said St. Clare.", {"MR. ST. CLARE", "MISS ST. CLARE"}),
+                ("said St. Clare.", {"MR. ST. CLARE", "DR. ST. CLARE"}),
+                ("said St. Clare.", {"MR. SAINT CLARE", "DR. SAINT CLARE", "BEA"}),
+                ("said Mr. Saint John.", {"ST. JOHN", "DIANA"}),
+                ("St. Clare said.", {"MR. ST. CLARE", "DR. ST. CLARE"}),
+                ("said Mrs. Vale.", {"VALE", "MRS. VALE", "MRS VALE"}),
+                ("said Mrs. Adà Vale.", {"ADÀ VALE", "ADA VALE", "MRS. ADA VALE", "MRS ADA VALE"})):
+            source = '“Bring the lantern.” ' + tag
+            evidence = get_attribution_tag_evidence(self.entry, source, names)
+            self.assertEqual({}, evidence)
+            for answer in names:
+                for cached in (None, evidence):
+                    with self.subTest(tag=tag, names=names, answer=answer, cached=cached is not None):
+                        report = validate_attribution(
+                            self.entry, [{"n": 0, "speaker": answer}], source,
+                            known_names=names, tag_evidence=cached)
+                        self.assertTrue(report["passed"], report)
+
+    def test_married_full_name_needs_distinct_roster_labels_to_refuse(self):
+        for title, name in (("Mrs.", "Ada Vale"), ("Missus", "John Vale"),
+                            ("Mrs.", "John Vale"), ("Mrs.", "St. Clare")):
+            source = f'“Bring the lantern.” said {title} {name}.'
+            bare = name.upper()
+            married = "MRS. " + bare
+            # Two spellings of the titled label leave the proof unresolved.
+            variants = {married, "MRS " + bare}
+            for labels, proof, answer, accepted in (
+                    ({bare}, {}, bare, True),
+                    ({bare, "MRS. BEA LEE"}, {}, bare, True),
+                    ({bare, married}, {0: married}, bare, False),
+                    (variants, {}, bare, True),
+                    (variants | {bare}, {}, bare, False),
+                    (variants | {bare}, {}, "BEA", True),
+                    ({bare, "DR. " + bare, "DR " + bare}, {}, bare, True)):
+                with self.subTest(title=title, name=name, labels=labels, answer=answer):
+                    names = {"BEA"} | labels
+                    evidence = get_attribution_tag_evidence(self.entry, source, names)
+                    self.assertEqual(proof, evidence)
+                    for cached in (None, evidence):
+                        report = validate_attribution(
+                            self.entry, [{"n": 0, "speaker": answer}], source,
+                            known_names=names, tag_evidence=cached)
+                        self.assertEqual(accepted, report["passed"], report)
+                        if not accepted:
+                            self.assertEqual("speaker_contradicts_source_tag",
+                                             report["findings"][0]["code"])
+
+    def test_unresolved_title_refuses_only_conflicting_answers(self):
+        for tag, conflict, compatible in (
+                ("said Mister Vale.", "MRS. ADA VALE", "MR. BEN VALE"),
+                ("Mr. Vale said.", "MISSUS ADA VALE", "MR. BEN VALE"),
+                ("said Dr. Vale.", "SAINT ADA VALE", "DR. BEN VALE"),
+                ("said Mr. Clare.", "ST. CLARE", "BEA"),
+                ("said St. Vale.", "DR. ADA VALE", "BEA"),
+                ("said St. John.", "ST. DR. ST. JOHN", "BEA"),
+                ("said Mr. St. John.", "ST. DOCTOR JOHN", "BEA"),
+                ("said Saint Clare.", "MR. ST. CLARE", "BEA"),
+                ("said Mr. St. Clare.", "MRS. ST. CLARE", "ST. CLARE")):
+            with self.subTest(tag=tag):
+                source = '“Bring the lantern.” ' + tag
+                names = {conflict, compatible, "BEA"}
+                evidence = get_attribution_tag_evidence(self.entry, source, names)
+                self.assertEqual({}, evidence)
+                for cached in (None, evidence):
+                    for answer in names:
+                        report = validate_attribution(
+                            self.entry, [{"n": 0, "speaker": answer}], source,
+                            known_names=names, tag_evidence=cached)
+                        self.assertEqual(answer != conflict, report["passed"], report)
+                        if answer == conflict:
+                            self.assertEqual("speaker_contradicts_source_tag",
+                                             report["findings"][0]["code"])
+
+    def test_married_title_needs_more_than_a_surname_alias_to_an_untitled_full_name(self):
+        for title in ("Mrs.", "Missus"):
+            source = f'“Bring the lantern.” said {title} Vale.'
+            for target, expected in (("JOHN VALE", {}), ("MRS. ADA VALE", {0: "MRS. ADA VALE"})):
+                with self.subTest(title=title, target=target):
+                    self.assertEqual(expected, get_attribution_tag_evidence(
+                        self.entry, source, {target, "BEA"}, {"VALE": target}))
+
+    def test_title_comparison_keeps_distinct_people_apart(self):
+        for answer, evidence, same in (
+                ("DR. VALE", "DOCTOR VALE", True),
+                ("DOCTOR VALE", "DR. VALE", True),
+                ("MISSUS JOHN VALE", "MRS. JOHN VALE", True),
+                ("JOHN VALE", "MISSUS JOHN VALE", False),
+                ("MISTER VALE", "MRS. VALE", False)):
+            with self.subTest(answer=answer, evidence=evidence):
+                report = validate_attribution(
+                    self.entry, [{"n": 0, "speaker": answer}],
+                    known_names={answer, evidence}, tag_evidence={0: evidence})
+                self.assertEqual(same, report["passed"], report)
+
+        # A spelled-out answer must follow the same personal alias as its tag.
+        source = '“Bring the lantern.” said Bea. Doctor Vale nodded. Doctor Vale left.'
+        report = validate_attribution(
+            self.entry, [{"n": 0, "speaker": "Doctor Vale"}], source,
+            known_names={"BEA", "DR. ADA VALE"}, speaker_aliases={"VALE": "DR. ADA VALE"})
+        self.assertFalse(report["passed"], report)
+        self.assertEqual("speaker_contradicts_source_tag", report["findings"][0]["code"])
+
+        for title in ("Mrs.", "Missus", "St.", "Saint"):
+            for name in ("John", "John Vale"):
+                with self.subTest(title=title, name=name):
+                    withheld = title in ("Mrs.", "Missus") and name == "John"
+                    expected = {} if withheld else {0: name.upper()}
+                    self.assertEqual(expected, self.evidence(
+                        f"{name} said.", {f"{title.upper()} JOHN VALE", "BEA"}))
+
+    def test_title_fallback_preserves_conflicts_order_and_ambiguity(self):
+        def evidence(tag, aliases, names=()):
+            return get_attribution_tag_evidence(
+                self.entry, '“Bring the lantern.” said ' + tag + '.', names, aliases)
+
+        self.assertEqual({}, evidence("Mr. Vale", {"VALE": "MISSUS ADA VALE"}))
+        self.assertEqual({}, evidence("Mister Vale", {"VALE": "MRS. ADA VALE"}))
+        self.assertEqual({}, evidence("Mister Vale", {}, {"MRS. ADA VALE"}))
+        self.assertEqual({}, evidence("Mrs. Vale", {"VALE": "MISS ADA VALE"}))
+        self.assertEqual({}, evidence("Ms. Vale", {"VALE": "MISSUS ADA VALE"}))
+        self.assertEqual({}, evidence("Sr. Vale", {"VALE": "SAINT ADA VALE"}))
+        self.assertEqual({}, evidence("Sr. Vale", {"VALE": "SISTER ADA VALE"}))
+        self.assertEqual({}, evidence("St. Vale", {"VALE": "SISTER ADA VALE"}))
+        self.assertEqual({}, evidence("Mrs. Vale", {"VALE": "ADA", "ADA": "MISTER VALE"}))
+        self.assertEqual({}, evidence("Dr. Vale", {"VALE": "MR. DR. VALE"}))
+        self.assertEqual({}, evidence("Dr. Vale", {"VALE": "MR. ADA", "MR. ADA": "DOCTOR ADA"}))
+        self.assertEqual({}, evidence("Dr. Vale", {"VALE": "DOCTOR ADA"}, {"DOCTOR VALE"}))
+        self.assertEqual({}, evidence("St. Vale", {}, {"VALE"}))
+        # Only the accent-folded titled first name can match this alias.
+        self.assertEqual({}, evidence("St. Jose", {"ST. JOSÉ VALE": "ADA"}))
+        self.assertEqual({0: "ST. ADA"}, evidence("St. Jose", {"ST. JOSÉ VALE": "ST. ADA"}))
+        self.assertEqual({0: "ADA"}, evidence("Dr. Vale", {"VALE": "ADA"}))
+        self.assertEqual({0: "ADA"}, evidence("Vale", {"VALE": "ADA"}, {"VALE"}))
 
     def test_dotted_title_checks_the_target_of_a_bare_alias(self):
         source = ('"Where is he?" said Holmes. "Gone," said Mr. Watson. '

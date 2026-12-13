@@ -111,12 +111,12 @@ class ExternalPoolTests(unittest.TestCase):
         # must still work four seconds later, beyond a short cancellation grace.
         workers = {c.hung_thread for c in _FakeClient.instances if hasattr(c, "hung_thread")}
         self.assertEqual(expected, len(workers))
-        monotonic = time.monotonic
 
-        def late_time():
-            return monotonic() + (4 if threading.get_ident() in workers else 0)
+        def late_time(clock):
+            return lambda: clock() + (4 if threading.get_ident() in workers else 0)
 
-        with patch.object(time, "monotonic", late_time):
+        with patch.object(time, "monotonic", late_time(time.monotonic)), \
+             patch.object(time, "time", late_time(time.time)):
             self._finish_late_calls()
 
     def _finish_late_calls(self):

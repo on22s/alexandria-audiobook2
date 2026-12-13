@@ -135,16 +135,14 @@ def get_validated_alias_map(value):
     # `{"JOSE": "ALICE", "jose": "JOSE"}` (L1) and
     # `{"JOSE": "ALICE", "jose": "JOSÉ", "JOSÉ": "ALICE"}` (L2) with main's
     # exact message before the accent fold can soften either one.
-    main_groups = {}
-    for variant, canonical in result.items():
-        main_groups.setdefault(_main_identity_key(variant), []).append(
-            (variant, canonical))
-    chained = _get_chained_respelling_sources(result)
-    for edges in main_groups.values():
-        if len({_main_identity_key(canonical) for variant, canonical in edges
-                if variant not in chained}) > 1:
+    for key, sources in _get_alias_source_groups(result).items():
+        if len(sources) < 2:
+            continue
+        chained = _get_chained_respelling_sources(result, key, sources)
+        if len({_main_identity_key(result[source]) for source in sources
+                if source not in chained}) > 1:
             raise ValueError(
-                f"alias registry has conflicting normalized targets for '{edges[-1][0]}'")
+                f"alias registry has conflicting normalized targets for '{sources[-1]}'")
     # A pair that only the fold collapsed is different: a legacy registry may
     # hold `{"JOSÉ": "JOSE", "JOSE": "ALICE"}`, which main read as one chain to
     # ALICE. Keep that readable (both spellings resolve to the one target) and
@@ -153,6 +151,8 @@ def get_validated_alias_map(value):
     # (`{"JOSÉ": "ALICE", "JOSE": "BOB"}`) are now refused: the fold makes the
     # ambiguity visible, so this is a new fail-loud refusal, not main's.
     for key, edges in groups.items():
+        if len(edges) < 2:
+            continue
         targets = {_identity_key(canonical) for _, canonical in edges}
         if len(targets) < 2:
             continue
@@ -432,9 +432,8 @@ def stabilize_speaker_identities(entries, established_speakers=None):
             changes.append({"type": "speaker_split_repair",
                             "before": name, "after": joined})
 
-    canonicals = [n for n in canonicals
-                  if _identity_key(n) in roster
-                  or best.get(_identity_key(n), (None, None))[1] == n]
+    # Append better spellings in first-seen order. The final_names filter
+    # below drops both superseded spellings and prose-repaired split names.
     canonical_names = set(canonicals)
     for _, name in best.values():
         if name not in canonical_names:
@@ -644,8 +643,10 @@ def get_look_alike_key(text):
     names such spellings uses this to decide which ones also need their code
     points (#2717).
     """
-    text = unicodedata.normalize("NFC", str(text or ""))
-    text = re.sub("i\u0307+", "i", text).translate(_MALAYALAM_CHILLU_SEQUENCES)
+    # Compatibility decomposition expands ligatures and maps µ to μ.
+    # Keep this display comparison separate from speaker identity.
+    text = unicodedata.normalize("NFKC", str(text or ""))
+    text = re.sub("[iı]\u0307+", "i", text).translate(_MALAYALAM_CHILLU_SEQUENCES)
     return "".join(char for char in text if unicodedata.category(char) != "Cf")
 
 
@@ -718,19 +719,15 @@ def _get_pre_fold_key(value):
     return _identity_key_impl(value, fold_optional_accents=False, case_fold=str.casefold)
 
 
-def _is_respelling_edge(variant, canonical):
-    """True for an alias edge between two spellings that only the new fold joins.
-
-    `get_case_folded` gained the dotless `ı` fold (#2706) and the Malayalam
-    chillu fold (#2705), so `KILIÇ`/`Kılıç` and the two chillu spellings now
-    share main's key. Pairs that plain `casefold` already joined
-    (`{"JOSE": "ALICE", "jose": "JOSE"}`) are not respellings: main refused them.
-    """
-    return (_main_identity_key(variant) == _main_identity_key(canonical)
-            and _get_pre_fold_key(variant) != _get_pre_fold_key(canonical))
+def _get_alias_source_groups(aliases):
+    """Only sources sharing a main key can form a respelling chain."""
+    groups = {}
+    for source in aliases:
+        groups.setdefault(_main_identity_key(source), []).append(source)
+    return groups
 
 
-def _get_chained_respelling_sources(aliases):
+def _get_chained_respelling_sources(aliases, key, sources):
     """Return the sources whose respelling edge leads on to another source.
 
     Before the fold, `{"KILIÇ": "Kılıç", "Kılıç": "Hero"}` was one chain to
@@ -745,11 +742,16 @@ def _get_chained_respelling_sources(aliases):
     `{"KILIÇ": "Kılıç", "kiliç": "Mara"}` points one name at `Kılıç` and at
     `Mara`, and main refused it.
     """
-    source_keys = {(_main_identity_key(source), _get_pre_fold_key(source))
-                   for source in aliases}
-    return {source for source, target in aliases.items()
-            if _is_respelling_edge(source, target)
-            and (_main_identity_key(target), _get_pre_fold_key(target)) in source_keys}
+    previous = {source: _get_pre_fold_key(source) for source in sources}
+    source_keys = set(previous.values())
+    chained = set()
+    for source in sources:
+        target = aliases[source]
+        if _main_identity_key(target) == key:
+            old_target = _get_pre_fold_key(target)
+            if old_target != previous[source] and old_target in source_keys:
+                chained.add(source)
+    return chained
 
 
 def get_speaker_identity_key(value):
@@ -882,17 +884,27 @@ class _AliasResolutionIndex:
         # `Kılıç` -> `Hero`) stays inside one main key, so the source whose
         # edge leaves the name answers for that key (#2717). Otherwise the
         # first source by name answers, as on main.
-        chained = _get_chained_respelling_sources(aliases)
+        groups = _get_alias_source_groups(aliases)
+        chained = set()
+        for key, sources in groups.items():
+            if len(sources) > 1:
+                chained.update(_get_chained_respelling_sources(aliases, key, sources))
+                # Without an exit, keep the first source's target spelling.
+                # With an exit, only a chained respelling may yield to it.
+                if any(_main_identity_key(aliases[s]) != key for s in sources):
+                    sources = [s for s in sources if s not in chained]
+            if key:
+                self._main_sources[key] = min(sources)
+        # Keep the previous priority between different accent siblings,
+        # then use the selected main group's spelling for a folded query.
         for source in sorted(aliases, key=lambda name: (name in chained, name)):
-            main_key = _main_identity_key(source)
-            if main_key:
-                self._main_sources.setdefault(main_key, source)
             folded_key = _identity_key(source)
-            if folded_key:
-                self._folded_sources.setdefault(folded_key, source)
-        self._known_main_keys = {_main_identity_key(name)
-                                 for name in self._known_names
-                                 if _main_identity_key(name)}
+            if folded_key and folded_key not in self._folded_sources:
+                self._folded_sources[folded_key] = self._main_sources.get(
+                    _main_identity_key(source), source)
+        self._known_main_keys = set(groups)
+        self._known_main_keys.update(_main_identity_key(name)
+                                     for name in self._known_names - aliases.keys())
 
     def resolve(self, name):
         """Return the label `name` resolves to, main's key first."""
