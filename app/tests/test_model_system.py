@@ -258,6 +258,32 @@ class ModelSystemTests(unittest.TestCase):
             self.assertEqual(rows == good, is_completed_prefix_matching(
                 saved, [source], 1, auto_quote_roles=True, model_system=True))
 
+    def test_leading_literal_opener_recomputes_unmarked_carried_start(self):
+        previous = "Bob turned. “Listen to me"
+        source = "“Level up. Mara waited.\n\n“Stop!” Bob said."
+        clean = " Level up. Mara waited.\n\n“Stop!” Bob said."
+        rows = get_rows(("SYSTEM", "“Level up."), ("NARRATOR", "Mara waited."),
+                        ("SPOKEN", "Stop!"), ("NARRATOR", "Bob said."))
+        clean_rows = [dict(rows[0], text="Level up."), *rows[1:]]
+        for mode in ("llm", "lexical", "auto"):
+            params = support.get_params(mode, model_system=True)
+            policy = tp.get_segment_auto_quote_policy(params)
+            raw = list(tp.iter_chunk_quote_analyses([previous, source], auto_quote_roles=policy))[1]
+            masked_clean = list(tp.iter_chunk_quote_analyses([previous, clean], auto_quote_roles=policy))[1]
+            with self.subTest(mode=mode):
+                self.assertFalse(raw.get("unmarked_start"))
+                view = get_system_quote_analysis(source, rows, raw, auto_quote_roles=policy)
+                self.assertTrue(view.get("unmarked_start"))
+                self.assertTrue(tp.validate_segment_for_params(clean, clean_rows, params, masked_clean)["passed"])
+                self.assertTrue(tp.validate_segment_for_params(source, rows, params, raw)["passed"])
+
+    def test_prefix_preserves_line_break_after_spaced_system_symbol(self):
+        source = "Warning—low mana.\n\nHP +\n\nMara waited."
+        saved = bracket_roles.get_model_system_rows(get_rows(
+            ("SYSTEM", "Warning — low mana."), ("SYSTEM", "HP +"), ("NARRATOR", "Mara waited.")))
+        self.assertTrue(is_completed_prefix_matching(saved, [source], 1, auto_quote_roles=False, model_system=True))
+        self.assertTrue(is_completed_prefix_matching(saved, [source], 1, auto_quote_roles=True, model_system=True))
+
     def test_literal_mark_preserves_dash_and_bracket_speech(self):
         cases = (
             (None, "— Stop! — Bob said.", [("SPOKEN", "— Stop!"), ("NARRATOR", "— Bob said.")]),
