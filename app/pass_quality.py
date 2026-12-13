@@ -5514,11 +5514,9 @@ def _get_folded_word_offsets(text):
         starts.extend([raw[index]] * len(cluster))
         ends.extend([raw[stop - 1] + 1] * len(cluster))
         index = stop
-    folded = "".join(folded)
-    if folded != _fold_word_text(text):
-        # A composition across base characters: keep raw offsets.
-        return text, range(len(text)), range(1, len(text) + 1)
-    return folded, starts, ends
+    # tokens() composes the whole text. Composing per base character can
+    # leave a pair such as conjoining jamo apart, but in the same word.
+    return "".join(folded), starts, ends
 
 
 def _get_system_literal_marks(source, entries, *, first=None):
