@@ -892,17 +892,22 @@ class EpubStructureTests(unittest.TestCase):
                                      [a.text for a in toc.iter(f'{{{X}}}a')])
 
     def test_dead_group_keeps_its_label_before_fallback_links(self):
-        body = '<ul><span>Part</span><li><a href="gone.xhtml">Gone</a>After</li></ul>'
-        for ncx in (False, True):
-            with self.subTest(ncx=ncx):
-                book = self._toc_book(body, include_ncx=ncx)
-                text = extract_epub_text('test.epub', archive_bytes=book)
-                for qwen in (False, True):
-                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
-                    labels = [s.strip() for s in toc.itertext() if s.strip()]
-                    titles = ['A Cold Morning', 'The Bridge'] if ncx else ['Story begins.', 'Story ends.']
-                    self.assertEqual(['Part', 'After', *titles], labels)
-                    self.assertEqual(['one.xhtml', 'two.xhtml'], [a.get('href') for a in toc.iter(f'{{{X}}}a')])
+        for body, expected_prefix in (
+                ('<ul><span>Part</span><li><a href="gone.xhtml">Gone</a>After</li></ul>', ['Part', 'After']),
+                ('<ol><li><a href="gone.xhtml">Gone</a>After</li></ol>', ['After'])):
+            for ncx in (False, True):
+                with self.subTest(body=body, ncx=ncx):
+                    book = self._toc_book(body, include_ncx=ncx)
+                    text = extract_epub_text('test.epub', archive_bytes=book)
+                    for qwen in (False, True):
+                        toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                        labels = [s.strip() for s in toc.itertext() if s.strip()]
+                        titles = ['A Cold Morning', 'The Bridge'] if ncx else ['Story begins.', 'Story ends.']
+                        self.assertEqual([*expected_prefix, *titles], labels)
+                        self.assertEqual(['one.xhtml', 'two.xhtml'], [a.get('href') for a in toc.iter(f'{{{X}}}a')])
+                        for li in toc.findall('{*}ol/{*}li'):
+                            self.assertIn(li[0].tag, (f'{{{X}}}a', f'{{{X}}}span'))
+                            self.assertFalse((li.text or '').strip())
 
     def test_missing_declaration_blocks_a_third_spelling_in_nav_and_ncx(self):
         for ncx in (False, True):
@@ -981,7 +986,10 @@ class EpubStructureTests(unittest.TestCase):
     def test_only_nested_toc_links_belong_to_the_selected_toc(self):
         first = '<ol><li><a href="one.xhtml">One</a></li></ol>'
         second = '<nav epub:type="toc"><ol><li><a href="two.xhtml">Two</a></li></ol></nav>'
+        list_free = '<a href="one.xhtml">One</a><nav epub:type="toc"><a href="two.xhtml">Two</a></nav>'
+        ops_type = '{http://www.idpf.org/2007/ops}type'
         for body, extra, labels in ((first + second, '', ['One', 'Two']),
+                                    (list_free, '', ['One', 'Two']),
                                     (first, f'<section>{second}</section>', ['One'])):
             with self.subTest(body=body):
                 book = self._toc_book(body, extra)
@@ -991,6 +999,7 @@ class EpubStructureTests(unittest.TestCase):
                 for qwen in (False, True):
                     root = self._export_nav(book, text, qwen)
                     self.assertEqual(1, len(root.findall('.//{*}nav')))
+                    self.assertEqual(1, sum(1 for el in root.iter() if el.get(ops_type) == 'toc'))
                     self.assertEqual(labels, [a.text for a in root.iter(f'{{{X}}}a')])
 
     def test_case_recovery_respects_the_declared_target(self):
@@ -1068,7 +1077,11 @@ class EpubStructureTests(unittest.TestCase):
                 book = navigation_epub(nav_body=page, omit_nav_member=True, include_ncx=source != 'none')
                 with zipfile.ZipFile(io.BytesIO(book)) as archive:
                     opf = archive.read('book.opf').replace(b'nav.xhtml', b'nav/index.xhtml')
-                    chapter = archive.read('one.xhtml').replace(b'<body>', b'<body><h1>Heading</h1>')
+                    chapter = archive.read('one.xhtml').replace(b'</body>', b'<h1>Heading</h1></body>')
+                    if source == 'none':
+                        chapter_two = archive.read('two.xhtml').replace(b'Story ends.', b'S' * 120)
+                    else:
+                        chapter_two = None
                     if source in ('dead', 'external'):
                         bad = b'gone.xhtml' if source == 'dead' else b'https://example.org/'
                         book = _put_member(book, 'toc.ncx', archive.read('toc.ncx').replace(b'one.xhtml', bad))
@@ -1079,6 +1092,8 @@ class EpubStructureTests(unittest.TestCase):
                     nav = page.replace('<li><a href="">Blank</a></li>', '')
                 book = _put_member(_put_member(book, 'book.opf', opf), 'nav/index.xhtml', nav)
                 book = _put_member(book, 'one.xhtml', chapter)
+                if chapter_two is not None:
+                    book = _put_member(book, 'two.xhtml', chapter_two)
                 text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
                 self.assertEqual('script.upload.missing-nav-target', report.get('readaloud_warning_key'))
                 for qwen in (False, True):
@@ -1087,7 +1102,12 @@ class EpubStructureTests(unittest.TestCase):
                     self.assertEqual(1, len(toc.findall('{*}ol')))
                     links = list(toc.iter(f'{{{X}}}a'))
                     self.assertEqual(['../one.xhtml', '../two.xhtml'], [a.get('href') for a in links])
-                    expected = ['A Cold Morning', 'The Bridge'] if source == 'ncx' else ['Heading', 'Story ends.']
+                    if source == 'ncx':
+                        expected = ['A Cold Morning', 'The Bridge']
+                    elif source == 'none':
+                        expected = ['Heading', 'S' * 80]
+                    else:
+                        expected = ['Heading', 'Story ends.']
                     self.assertEqual(expected, [a.text for a in links])
                     if source != 'ncx':
                         self.assertIn('Label', list(toc.itertext()))
