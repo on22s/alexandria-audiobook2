@@ -619,9 +619,10 @@ class EpubResourceResolver:
     bound case recovery so a missing item cannot be read from a file that
     belongs to the container rather than to the spine:
 
-    * A single recovery candidate that is itself a declared manifest path is
-      never used. The declared file is treated as missing, so a text spine item
-      refuses (#2324) and a navigation lookup follows its advisory rule.
+    * A missing manifest item cannot borrow another item's declared path.
+      A text spine item refuses (#2324) and a missing navigation document
+      follows its advisory rule. Links may point at declared files, but only
+      a spine target can receive a recovered spoken title.
     * The OCF's reserved members are never recovery candidates, unconditionally:
       ``mimetype``, every member under ``META-INF/``, and the package document.
       The resolver reserves the package path from META-INF/container.xml.
@@ -689,7 +690,12 @@ class EpubResourceResolver:
             (name, count) for name, count in self._exact_counts.items()
             if count > 1))
 
-    def resolve(self, path, *, spine_index=None, context=None):
+    def resolve_navigation_target(self, path, *, spine_index=None, for_title=False):
+        """A link may point at a declared file without claiming it as a manifest item."""
+        return self.resolve(path, spine_index=spine_index, context='navigation target',
+                            allow_declared=not for_title or spine_index is not None)
+
+    def resolve(self, path, *, spine_index=None, context=None, allow_declared=False):
         """Return ``(member_name, recovered)``, or ``(None, False)`` if absent.
 
         ``spine_index`` names the real spine context in a refusal. ``context``
@@ -705,7 +711,7 @@ class EpubResourceResolver:
         candidates = self._by_key.get(get_epub_resource_key(path), ())
         if len(candidates) == 1:
             candidate = candidates[0]
-            if candidate in self._declared_paths:
+            if candidate in self._declared_paths and not allow_declared:
                 # Another manifest item's exact file: not a case variant of the
                 # missing declared path. Treat the declared file as missing.
                 return None, False
@@ -852,9 +858,8 @@ def _resolve_navigation_target_and_record_ambiguity(
     ``(resolved, recovered, ambiguous)``.
     """
     try:
-        resolved, recovered = resolver.resolve(
-            path, context='navigation target',
-            spine_index=(spine_index_by_key or {}).get(get_epub_resource_key(path)))
+        resolved, recovered = resolver.resolve_navigation_target(
+            path, for_title=True, spine_index=(spine_index_by_key or {}).get(get_epub_resource_key(path)))
     except EpubAmbiguousResourceError as error:
         if strict:
             raise
@@ -1253,6 +1258,9 @@ def get_epub_toc_entries(archive, package, namespace, manifest, *, resolver,
                          report=None, spine_index_by_key=None, read_member=None,
                          validate_link=None, on_toc=None, on_link=None, evidence=None):
     """Select one EPUB 3 TOC across documents, then fall back to the spine NCX."""
+    if spine_index_by_key is None:
+        spine_index_by_key = get_spine_index_by_key(
+            manifest.get(ref.get('idref'), {}).get('path') for ref in get_spine_itemrefs(package, namespace))
     if evidence is None:
         evidence = EpubNavigationEvidence(read_member or archive.read, resolver, manifest,
                                           package.find(namespace + 'spine'))
