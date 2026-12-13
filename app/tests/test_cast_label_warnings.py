@@ -14,6 +14,7 @@ class CastStorageTests(unittest.TestCase):
     def test_library_writes_and_book_admission_translate_storage_errors(self):
         import core
         import voice_config_store
+        import utils
         with transaction_tests.VoiceLibraryTransactionTests().fixture() as (root, api):
             api.add_exception_handler(core.AppError, core.handle_app_error)
             with TestClient(api, raise_server_exceptions=False) as client:
@@ -30,7 +31,7 @@ class CastStorageTests(unittest.TestCase):
                         ('match', {'name': 'series'}, 'ensure_book_state', None),
                         ('match_bulk', {'name': 'series', 'script_names': ['one']}, 'ensure_saved_book_state', None)):
                     with self.subTest(path=path, fault='busy'), patch.object(
-                            routes, lock, side_effect=TimeoutError('private path')):
+                            utils if lock == 'file_lock' else routes, lock, side_effect=TimeoutError('private path')):
                         response = client.post('/api/voice_library/' + path, json=body)
                         self.assertEqual(409, response.status_code, response.text)
                         expected = 'error.voice.library_busy' if lock == 'file_lock' else 'error.book.busy'
@@ -80,8 +81,11 @@ class CastStorageTests(unittest.TestCase):
                     body['script_names'] = ['one']
                 else:
                     body['book_token'] = client.post('/api/voice_library/match', json={'name': 'series'}).json()['book_token']
-                with patch.object(routes, '_remember_applied_labels', side_effect=OSError(errno.ENOSPC, 'private path')):
+                with patch.object(routes, '_remember_applied_labels', side_effect=OSError(errno.ENOSPC, 'private path')), \
+                        self.assertLogs(routes.logger, 'WARNING') as logs:
                     response = client.post('/api/voice_library/apply_bulk' if bulk else '/api/voice_library/apply', json=body)
+                self.assertEqual(1, len(logs.records), logs.output)
+                self.assertIn('could not record the labels', logs.output[0])
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertNotIn('private path', response.text)
                 self.assertIn('disk is full', response.json()['warnings'][0])
@@ -92,10 +96,13 @@ class CastStorageTests(unittest.TestCase):
 class CastLabelWarningTests(unittest.TestCase):
     def test_secondary_timeout_preserves_committed_single_assignment(self):
         with transaction_tests.VoiceLibraryTransactionTests().fixture() as (root, api), TestClient(api) as client:
-            with patch.object(routes, '_remember_applied_labels', side_effect=TimeoutError('busy')):
+            with patch.object(routes, '_remember_applied_labels', side_effect=TimeoutError('busy')), \
+                    self.assertLogs(routes.logger, 'WARNING') as logs:
                 response = client.post('/api/voice_library/apply', json={
                     'cast': 'series', 'mapping': {'Hero': 'hero'},
                     'book_token': client.post('/api/voice_library/match', json={'name':'series'}).json()['book_token']})
+            self.assertEqual(1, len(logs.records), logs.output)
+            self.assertIn('voice library lock', logs.output[0])
             self.assertEqual(200, response.status_code)
             body = response.json()
             self.assertEqual('applied', body['status'])
@@ -151,9 +158,11 @@ const context = {window:{_selectedCast:'series'},currentBookFilename:'fixture-bo
     _collectCastApplyMapping:()=>({Hero:'hero'}),
     setCastStatus:value=>statuses.push(value), loadVoices:async()=>{refreshes++;},
     escapeHtml:value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'),
+    translateUiMessage:(key,english)=>key==='error.voice.library_busy'?'<Biblioteca ocupada>':english,
     API:{post:async()=>response}};
 context.window._castApplyContext={cast:'series',book:'fixture-book',bookToken:'fixture-token'};
 context.t=context.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english)));context.formatUiSafetyText=context.formatUiSafetyText||((key,english,values=Object())=>context.t(key,english,values));context.tSafety=context.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',context.t(key,english,values)],['secondary',null]]));vm.runInNewContext(guard + single + bulk, context);
+vm.runInNewContext(source.slice(source.indexOf('function describeApiError('), source.indexOf('function setFieldFeedback(')), context);
 (async()=>{
     response = {count:1,warnings:['<script>labels busy</script>']};
     await context.submitCastApply();
@@ -161,8 +170,11 @@ context.t=context.t||((key,english,values=Object())=>Object.keys(values).reduce(
     assert(statuses[0].includes('&lt;script&gt;labels busy&lt;/script&gt;'));
     assert(!statuses[0].includes('<script>')); assert.strictEqual(refreshes,1);
     response = {results:[{name:'one',count:1,warnings:['<b>labels busy</b>']},
-        {name:'bad',count:0,error:'Invalid script name'}]};
-    await context.submitCastApplyBulk(['one','bad']);
+        {name:'bad',count:0,error:'Invalid script name'},
+        {name:'busy',count:0,error:'Library busy',message_key:'error.voice.library_busy'}]};
+    await context.submitCastApplyBulk(['one','bad','busy']);
+    assert(panel.innerHTML.includes('&lt;Biblioteca ocupada&gt;'));
+    assert(!panel.innerHTML.includes('Library busy'));
     assert(panel.innerHTML.includes('1 voice applied in total'));
     assert(panel.innerHTML.includes('&lt;b&gt;labels busy&lt;/b&gt;'));
     assert(!panel.innerHTML.includes('<b>')); assert(panel.innerHTML.includes('Invalid script name'));

@@ -25,6 +25,7 @@ from config_settings import load_app_config
 from dataset_publication import apply_dataset_publication
 from dataset_metadata import get_dataset_metadata, require_dataset_wav
 from book_state_transaction import ensure_book_state
+from voice_storage import _lock_voice_library, translate_book_storage_errors
 from archive_utils import validate_zip_members
 from audio_validation import GeneratedAudioError, validate_generated_audio
 from adapter_publication import CHECKPOINT_SWAP_JOURNAL, get_adapter_publication_recovery_command, get_adapter_publication_owner
@@ -33,6 +34,7 @@ from adapter_checkpoint_transaction import (apply_adapter_checkpoint_locked,
 from adapter_naming_transaction import apply_adapter_deletion_locked, apply_rollback_backup_deletion_locked, lock_adapter_naming
 
 from core import (
+    AppError,
     CONFIG_PATH,
     VOICE_CONFIG_PATH, VOICE_LIBRARY_PATH, SCRIPTS_DIR,
     BUILTIN_LORA_DIR,
@@ -1321,15 +1323,26 @@ async def lora_delete_rollback_backup(adapter_id: str):
 @contextlib.contextmanager
 def ensure_lora_reference_snapshot():
     """Hold book/library admissions and config locks through adapter deletion."""
-    with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)), file_lock(VOICE_LIBRARY_PATH), \
-            ensure_saved_book_state(os.path.dirname(VOICE_CONFIG_PATH), SCRIPTS_DIR), contextlib.ExitStack() as locks:
+    data_dir = os.path.dirname(VOICE_CONFIG_PATH)
+    with contextlib.ExitStack() as locks:
+        with translate_book_storage_errors():
+            locks.enter_context(ensure_book_state(data_dir))
+            locks.enter_context(_lock_voice_library(VOICE_LIBRARY_PATH))
+            locks.enter_context(ensure_saved_book_state(data_dir, SCRIPTS_DIR))
         paths = [VOICE_LIBRARY_PATH, VOICE_CONFIG_PATH]
-        paths.extend(os.path.join(SCRIPTS_DIR, name) for name in sorted(os.listdir(SCRIPTS_DIR))
+        try:
+            names = sorted(os.listdir(SCRIPTS_DIR))
+        except OSError as error:
+            logger.exception("Could not list saved books for LoRA adapter references in %s", SCRIPTS_DIR)
+            raise AppError(409, "Could not check LoRA adapter references. Check the server log and try again.",
+                           key="error.voice.lora_references_unavailable") from error
+        paths.extend(os.path.join(SCRIPTS_DIR, name) for name in names
                      if name.endswith('.voice_config.json'))
         documents = {}
         for path in paths:
             if path != VOICE_LIBRARY_PATH:
-                locks.enter_context(file_lock(path))
+                with translate_book_storage_errors():
+                    locks.enter_context(file_lock(path))
             try:
                 if os.path.islink(path):
                     raise ValueError('Reference file must not be a symlink')
@@ -1342,9 +1355,10 @@ def ensure_lora_reference_snapshot():
                 documents[path] = value
             except FileNotFoundError:
                 continue
-            except (ValueError, OSError) as error:
-                raise HTTPException(status_code=409, detail=
-                                    f'Cannot check adapter references in {os.path.basename(path)}: {error}') from error
+            except (ValueError, OSError, RecursionError) as error:
+                logger.exception("Could not check LoRA adapter references in %s", path)
+                raise AppError(409, "Could not check LoRA adapter references. Check the server log and try again.",
+                               key="error.voice.lora_references_unavailable") from error
         yield documents
 
 

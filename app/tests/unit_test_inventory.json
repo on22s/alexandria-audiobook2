@@ -2855,6 +2855,24 @@
     , "tests.test_build_scoring_sheet.ScoringSheetCandidateValidationTests.test_negative_sampling_options_are_cli_errors_before_loading_or_writing"
     , "tests.test_build_scoring_sheet.ScoringSheetCandidateValidationTests.test_zero_size_and_context_window_remain_valid"
   ]
+  , "test_busy_store_errors": [
+    "tests.test_busy_store_errors.BusyStoreTests.test_book_admission_faults_on_date_order_and_both_persona_stages"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_bulk_library_lock_after_preflight"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_bulk_reserved_version_is_a_row_refusal"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_date_order_book_and_state_locks"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_denied_label_lock_warns_after_the_assignment_commits"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_journal_damage_is_neither_contention_nor_script_unavailability"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_library_contention_is_logged_on_save_and_bulk_preflight"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_library_lock_is_distinct_from_book_and_companion_locks"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_library_lock_open_errors_match_on_lora_delete_and_save"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_library_lock_open_failures_are_keyed_before_any_update"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_lora_delete_waits_on_each_reference_store_before_deleting"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_lora_reference_read_failure_keeps_adapter_until_retry"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_persona_book_check_logs_the_cause_and_returns_fixed_text"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_preview_engine_timeout_is_not_receipt_contention"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_script_recovery_uses_the_same_book_faults_and_preserves_validation"
+    , "tests.test_busy_store_errors.BusyStoreTests.test_suggestion_routes_distinguish_book_and_library_waits"
+  ]
   , "test_calibre_catalog": [
     "tests.test_calibre_catalog.BrowseTests.test_cancellation_propagates_and_token_survives"
     , "tests.test_calibre_catalog.BrowseTests.test_cross_origin_next_requires_approval_and_gets_no_credentials"

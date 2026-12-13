@@ -1,25 +1,78 @@
 """Shared storage refusals for voice writes and their book companions."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import errno
+import logging
 
+import book_state_transaction as books
 from core import AppError
+import utils
+
+
+logger = logging.getLogger("AlexandriaUI")
+
+
+def raise_book_fault(error):
+    """Raise the keyed book refusal, leaving ordinary validation to the caller."""
+    fault = books.get_book_fault_response(error)
+    if fault is None:
+        return
+    if fault.key:
+        raise AppError(fault.status_code, fault.detail, key=fault.key) from error
+    logger.warning("Book storage failure: %s", fault.detail, exc_info=error)
+    raise AppError(fault.status_code, f'{fault.detail}', key='safety.generation.book_recovery_detail',
+                   values={'detail': fault.detail}) from error
+
+
+@contextmanager
+def translate_book_storage_errors():
+    """Map book admission and recovery failures, keeping ordinary validation intact."""
+    try:
+        with translate_voice_storage_errors(book=True):
+            yield
+    except (ValueError, OSError, RecursionError) as exc:
+        raise_book_fault(exc)
+        raise
+
+
+@contextmanager
+def _lock_voice_library(path):
+    # Translate only acquisition. A companion lock can time out while we hold this one.
+    with ExitStack() as locks:
+        with translate_voice_storage_errors(library=True):
+            try:
+                locks.enter_context(utils.file_lock(path))
+            except OSError as exc:
+                # file_lock raises a timeout without an errno when its wait expires.
+                if exc.errno == errno.ENOSPC or (isinstance(exc, TimeoutError) and exc.errno is None):
+                    raise
+                logger.exception("Could not open the voice library lock")
+                raise AppError(503, "The voice library is unavailable. Check the server log and try again.",
+                               key="error.voice.library_unavailable") from exc
+        yield
 
 
 @contextmanager
 def translate_voice_storage_errors(*, book=False, library=False):
     """Map lock timeouts and disk exhaustion after the write has unwound."""
     try:
-        yield
+        with translate_disk_full():
+            yield
     except TimeoutError as exc:
         if book:
-            from book_state_transaction import get_book_fault_response
-            fault = get_book_fault_response(exc)
-            raise AppError(fault.status_code, fault.detail, key=fault.key) from exc
+            raise_book_fault(exc)
         if library:
+            logger.warning("Could not acquire the voice library lock")
             raise AppError(409, "The voice library is busy. Try again in a moment.",
                            key="error.voice.library_busy") from exc
         raise AppError(409, "The Voice Designer is busy. Try again in a moment.",
                        key="error.voice.design.busy") from exc
+
+
+@contextmanager
+def translate_disk_full():
+    """Disk exhaustion can also occur during rendering, outside a storage lock."""
+    try:
+        yield
     except OSError as exc:
         if exc.errno != errno.ENOSPC:
             raise
