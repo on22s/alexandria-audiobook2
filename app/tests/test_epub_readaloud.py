@@ -1920,6 +1920,8 @@ class ShortChineseNavigationTests(unittest.TestCase):
                 plain, notice, _ = extract_epub_text('s.epub', archive_bytes=raw, include_navigation_only=True)
                 self.assertEqual(text, plain)
                 self.assertEqual(warning, bool(notice and notice.get('readaloud_warning')))
+                if warning:
+                    self.assertNotIn('declared encoding was kept', notice['readaloud_warning'])
                 self.assertEqual(int(warning), sum(r.get('reason') == 'ambiguous_navigation_encoding'
                                                    for r in report['rows']))
                 entries = [dict(index=i, prepared_text=line, start_frame=i * 12000,
@@ -1935,7 +1937,7 @@ class ShortChineseNavigationTests(unittest.TestCase):
                     self.assertEqual(expected, page.find('.//{*}a').text)
                     if name == 'toc.ncx':
                         retained = archive.read('OEBPS/toc.ncx')
-                        if expected == label and codec == 'utf-8':
+                        if expected == label.encode(codec).decode('utf-8'):
                             self.assertEqual(expected, ET.fromstring(retained).find('.//{*}text').text)
                         else:
                             self.assertEqual(member, retained)
@@ -2047,6 +2049,25 @@ class ShortChineseNavigationTests(unittest.TestCase):
     def test_gbk_labels_survive_utf8_chapters(self):
         for label in ('目录', '唯唯诺诺', '姊风爱'):
             self._check(label, codec='gbk', body='这是正文。', warning=label == '姊风爱')
+
+    def test_weak_utf8_tier_win_keeps_the_reading_but_warns(self):
+        # GBK 璧為將 and UTF-8 赞錢 have identical bytes. Only 赞 is Level 1.
+        self._check('Chapter 12 璧為將', codec='gbk', expected='Chapter 12 赞錢', warning=True)
+        self._check('Chapter 12 璧為將', codec='gbk', expected='Chapter 12 赞錢', warning=True,
+                    heading='<h2>Chapter 12 璧</h2>', chapter_codec='gbk', spoken='Chapter 12 璧')
+        self._check('Chapter 12 赞錢', warning=True)
+        self._check('Chapter 12 赞錢', heading='<h2>Chapter 12 赞錢</h2>')
+        self._check('Chapter 12 终章')
+
+    def test_only_a_full_level_one_share_wins_silently_by_tier(self):
+        self.assertEqual('declared', alignment.get_chinese_navigation_encoding('璧為將', '终章'))
+        # The first link alone is strong. The second lowers the pooled share to 3/4.
+        raw = ('<?xml version="1.0" encoding="GBK"?>'
+               '<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+               '<a href="a">终章</a><a href="b">赞錢</a></nav>').encode()
+        prepared, warnings = alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml')
+        self.assertEqual(['终章', '赞錢'], [link.text for link in ET.fromstring(prepared)])
+        self.assertEqual(['ambiguous_navigation_encoding'], [w['reason'] for w in warnings])
 
     def test_only_an_all_chinese_tie_uses_package_evidence(self):
         self._check('尾聲', body='这是正文。')

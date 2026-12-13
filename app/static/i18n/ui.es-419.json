@@ -3898,7 +3898,7 @@
   "script.translated-edition.pair.label": "Par de idiomas instalado",
   "script.translated-edition.refresh": "Actualizar los pares instalados",
   "script.translated-edition.title": "Previsualizar una edición traducida (solo propuesta)",
-  "script.upload.ambiguous-navigation": "La tabla de contenido del EPUB se puede leer con dos codificaciones. Se conservó la codificación declarada. Revisa los títulos de los capítulos antes de grabar.",
+  "script.upload.ambiguous-navigation": "La tabla de contenido del EPUB se puede leer con dos codificaciones. Revisa los títulos de los capítulos antes de grabar.",
   "script.upload.label": "Seleccionar libro o novela (texto, Markdown, EPUB o DOCX)",
   "setup.audio.batch-group-by-type.help": "Agrupa por tipo de voz para mejorar la eficiencia de la GPU (desactiva el orden secuencial)",
   "setup.audio.batch-group-by-type.label": "Optimizar el orden de los lotes",

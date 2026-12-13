@@ -1759,7 +1759,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                          readaloud_warning_values=values)
     if encoding_notices:
         warning = ('The EPUB table of contents can be read in two encodings. '
-                   'Check the chapter titles before recording. The declared encoding was kept.')
+                   'Check the chapter titles before recording.')
         logger.warning(warning)
         if include_navigation_only or include_report:
             if extracted is None:

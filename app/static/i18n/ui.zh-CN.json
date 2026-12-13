@@ -3898,7 +3898,7 @@
   "script.translated-edition.pair.label": "已安装的语言对",
   "script.translated-edition.refresh": "刷新已安装的语言对",
   "script.translated-edition.title": "预览翻译版本（仅为提案）",
-  "script.upload.ambiguous-navigation": "EPUB 目录可用两种字符编码读取。已保留文件声明的编码。请在录音前核对章节标题。",
+  "script.upload.ambiguous-navigation": "EPUB 目录可用两种字符编码读取。请在录音前核对章节标题。",
   "script.upload.label": "选择书籍／小说（文本、Markdown、EPUB 或 DOCX）",
   "setup.audio.batch-group-by-type.help": "按声音类型分组以提高 GPU 效率（禁用顺序执行）",
   "setup.audio.batch-group-by-type.label": "优化批处理顺序",
