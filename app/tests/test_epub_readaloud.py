@@ -2061,6 +2061,10 @@ class ShortChineseNavigationTests(unittest.TestCase):
 
     def test_only_a_full_level_one_share_wins_silently_by_tier(self):
         self.assertEqual('declared', alignment.get_chinese_navigation_encoding('璧為將', '终章'))
+        # A middle dot alone offers no ideographs to compare against GBK 路.
+        self._check('Part I · Opening', expected='Part I 路 Opening', warning=True)
+        self._check('Part I 路 Opening', codec='gbk', warning=True)
+        self._check('Part I · Opening', heading='<h2>Part I · Opening</h2>')
         # The first link alone is strong. The second lowers the pooled share to 3/4.
         raw = ('<?xml version="1.0" encoding="GBK"?>'
                '<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'

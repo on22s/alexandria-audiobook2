@@ -2194,11 +2194,11 @@ def get_chinese_navigation_encoding(utf8, declared):
             if 0xb0 <= char.encode('gb2312', 'replace')[0] <= 0xd7:
                 common += 1
         if foreign:
-            return None, bool(total and foreign_letter)
-        return (common / total if total else 0), False
+            return None, bool(total and foreign_letter), total
+        return (common / total if total else 0), False, total
 
-    u, mixed = profile(utf8)
-    g, _ = profile(declared)
+    u, mixed, utf8_ideographs = profile(utf8)
+    g, _, _ = profile(declared)
     if u is None or g is None:
         # A mixed UTF-8 title such as 爱α恨 is plausible. Keep the
         # declaration with a warning, unlike the non-CJK reading of 目录.
@@ -2214,7 +2214,9 @@ def get_chinese_navigation_encoding(utf8, declared):
     if u >= 0.5 and u - g >= 0.25:
         return 'utf-8' if u == 1 else 'utf-8_by_tier'
     if g >= 0.5 and g - u >= 0.25:
-        return 'declared' if g == 1 else 'declared_by_tier'
+        # UTF-8 punctuation alone has no share to compare. A middle dot
+        # between ASCII words would otherwise silently become GBK 路.
+        return 'declared' if g == 1 and utf8_ideographs else 'declared_by_tier'
     return 'tie'
 
 
