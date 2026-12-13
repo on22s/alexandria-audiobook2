@@ -6,14 +6,15 @@ import os
 import subprocess
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 import soundfile as sf
 
-from audio_generation_owner import AudioGenerationCancelled
-from audio_pcm_producer import PCMSourceStore
+from audio_generation_owner import AudioGenerationCancelled, ExportCancelled
+from audio_pcm_producer import PCMSourceStore, iter_converted_pcm
 from sound_design_assets import SoundDesignAssetStore
 from sound_design_cues import get_sound_design_cue_version
 import sound_design_mix as mixer
@@ -116,14 +117,18 @@ class SoundDesignMixTests(unittest.TestCase):
         # own conversion with the same 2:3 ratio.
         values = [2**28, 2**27, 0]
         facts = self.asset(values)
-        data, report = self.render(np.zeros((12, 2), dtype=np.int32),
-                                   [self.cue(facts, start=3, rate=36000)], block_frames=2, rate=36000)
-        actual = np.frombuffer(data, dtype='<i4').reshape(-1, 2)
-        # Reviewed projection: N=3 at 24k -> 4 frames at 36k.
-        expected = np.zeros((12, 2), dtype=np.int32)
-        expected[3:7] = self.convert_whole(values, 36000)[:4, None]
-        np.testing.assert_array_equal(actual, expected)
-        self.assertEqual((12, 2, 36000), (report['frames'], report['channels'], report['frame_rate']))
+        import sound_design_decode as decoder
+        for resampler in sorted({'swr3', decoder.get_sound_design_resampler()}):
+            with self.subTest(resampler=resampler), \
+                    patch.object(decoder, 'get_sound_design_resampler', return_value=resampler):
+                data, report = self.render(np.zeros((12, 2), dtype=np.int32),
+                    [self.cue(facts, start=3, rate=36000)], block_frames=2, rate=36000)
+                actual = np.frombuffer(data, dtype='<i4').reshape(-1, 2)
+                # Reviewed projection: N=3 at 24k -> 4 frames at 36k.
+                expected = np.zeros((12, 2), dtype=np.int32)
+                expected[3:7] = self.convert_whole(values, 36000)[:4, None]
+                np.testing.assert_array_equal(actual, expected)
+                self.assertEqual((12, 2, 36000), (report['frames'], report['channels'], report['frame_rate']))
 
     def test_overlap_ducks_only_dry_with_strongest_explicit_attenuation(self):
         silent = self.asset([0] * 6)
@@ -401,6 +406,44 @@ class SoundDesignMixTests(unittest.TestCase):
         np.testing.assert_array_equal(np.frombuffer(data, dtype='<i4'),
             [1234, 1235, 0, 0, 0, 1234, 1235, 1236, 0, 0])
 
+    def test_sequential_conversions_charge_only_the_largest_original(self):
+        large = self.asset(np.arange(4800, dtype=np.int32), rate=48000)
+        small = self.asset(np.arange(2400, dtype=np.int32), rate=48000)
+        sizes = [(self.assets.directory / (asset['asset_id'] + '.source')).stat().st_size
+                 for asset in (large, small)]
+        self.assertGreater(sizes[0], sizes[1])
+        cues = [self.cue(large, frames=2, rate=48000, identity='large'),
+                self.cue(small, frames=3, start=5, rate=48000, identity='small')]
+        budget = 40 + 40 + (2 + 3) * 4 + max(sizes)
+        for order in (cues, cues[::-1]):
+            with self.subTest(first=order[0]['recipe']['asset']['asset_id']):
+                _, report = self.render(np.zeros(10), order, rate=48000, max_staged_bytes=budget)
+                self.assertEqual(budget, report['logical_staged_bytes'])
+                with self.assertRaisesRegex(ValueError, 'staging allowance'):
+                    self.render(np.zeros(10), order, rate=48000, max_staged_bytes=budget-1)
+
+    def test_non_24k_sink_reassembles_split_stereo_frames(self):
+        facts = self.asset([[0, 0]] * 3)
+        samples = np.arange(10, dtype='<i4') * 1000
+        raw = (samples / 2**31).astype('<f8').tobytes()
+        def decode(*args, consume_output, **options):
+            for block in (raw[:3], raw[3:24], raw[24:41], raw[41:]):
+                consume_output(block)
+        with patch.object(mixer, 'run_owned_media_check', side_effect=decode):
+            data, _ = self.render(np.zeros((5, 2)), [self.cue(facts, rate=48000)], rate=48000)
+        self.assertEqual(samples.tobytes(), data)
+
+    def test_mono_promotion_counts_clips_before_duplication(self):
+        facts = self.asset([0, 0, 0])
+        def decode(*args, consume_output, **options):
+            consume_output(np.array([1.1, 1., 0., -1., -1.1], dtype='<f8').tobytes())
+        with patch.object(mixer, 'run_owned_media_check', side_effect=decode), \
+                self.assertLogs(mixer.__name__, level='WARNING') as logs:
+            data, _ = self.render(np.zeros((5, 2)), [self.cue(facts, rate=48000)], rate=48000)
+        self.assertIn('clipped 2 of 5 samples', logs.output[0])
+        expected = np.array([2**31-1, 2**31-1, 0, -2**31, -2**31], dtype='<i4')
+        self.assertEqual(expected.repeat(2).tobytes(), data)
+
     def test_non_24k_short_or_nonfinite_decode_refuses_before_mixing(self):
         facts = self.asset([1, 2, 3])
         cue = self.cue(facts, rate=48000)
@@ -430,6 +473,62 @@ class SoundDesignMixTests(unittest.TestCase):
             self.render(np.zeros(3), [self.cue(facts, frames=3, rate=48000)], rate=48000)
         self.assertEqual(original, path.read_bytes())
 
+    def test_mix_rechecks_original_bytes_after_conversion_even_if_version_matches(self):
+        facts = self.asset([1, 2, 3])
+        path = self.assets.directory / (facts['asset_id'] + '.source')
+        save = mixer._save_original_prefix
+        def change_after_copy(*args):
+            result = save(*args)
+            path.write_bytes(path.read_bytes()[:-1] + b'x')
+            return result
+        with patch('sound_design_assets._version', return_value=('same observed version',)), \
+                patch.object(mixer, '_save_original_prefix', side_effect=change_after_copy), \
+                self.assertRaisesRegex(ValueError, 'source changed during mixing'):
+            self.render(np.zeros(5), [self.cue(facts, rate=48000)], rate=48000)
+
+    def test_original_copy_checks_cancellation_before_reading_the_next_block(self):
+        facts = self.asset(np.arange(48000, dtype=np.int32), rate=48000)
+        save = mixer._save_original_prefix
+        def cancel_copy(row, store, staging, layout, resampler, check):
+            def cancel_after_read():
+                self.assertEqual(65536, row['original'].tell())
+                raise AudioGenerationCancelled('cancel during copy')
+            return save(row, store, staging, layout, resampler, cancel_after_read)
+        with patch.object(mixer, '_save_original_prefix', side_effect=cancel_copy), \
+                patch.object(mixer, 'run_owned_media_check') as run:
+            with self.assertRaisesRegex(AudioGenerationCancelled, 'cancel during copy'):
+                self.render(np.zeros(3), [self.cue(facts, frames=3, rate=48000)], rate=48000)
+            run.assert_not_called()
+
+    def test_growing_original_is_refused_before_copy_exceeds_its_budget(self):
+        facts = self.asset([1, 2, 3])
+        path = self.assets.directory / (facts['asset_id'] + '.source')
+        save = mixer._save_original_prefix
+        def grow(*args):
+            with path.open('ab') as stream:
+                stream.write(b'x')
+            return save(*args)
+        with patch.object(mixer, '_save_original_prefix', side_effect=grow), \
+                self.assertRaisesRegex(ValueError, 'Invalid sound asset source copy'):
+            self.render(np.zeros(5), [self.cue(facts, rate=48000)], rate=48000)
+
+    def test_sink_cancellation_precedes_quantization_and_keeps_the_original_error(self):
+        import sound_design_decode as decoder
+        facts = self.asset([1, 2, 3])
+        caller = threading.current_thread()
+        for kind in (AudioGenerationCancelled, ExportCancelled):
+            cancelled = kind('cancelled in sink')
+            def check_active(cancelled=cancelled):
+                if threading.current_thread() is not caller:
+                    raise cancelled
+            with self.subTest(kind=kind), self.inputs(np.zeros(5), rate=48000) as (source, output, plan, _), \
+                    patch.object(decoder, 'get_sound_design_pcm', wraps=decoder.get_sound_design_pcm) as quantize:
+                with self.assertRaises(kind) as raised:
+                    self.write(source, output, plan, [self.cue(facts, rate=48000)], check_active=check_active)
+                self.assertIs(cancelled, raised.exception)
+                quantize.assert_not_called()
+                self.assertEqual(0, output.tell())
+
     def test_legacy_cue_still_uses_its_pinned_canonical_audio(self):
         values = np.arange(48000, dtype='<i4') * 12345
         facts = self.asset(values, rate=48000)
@@ -441,9 +540,15 @@ class SoundDesignMixTests(unittest.TestCase):
             row['canonical'].update(bytes=len(raw), frames=len(values), frame_rate=48000,
                 sha256=facts['sha256'], conversion='ffmpeg-f64le-normalized-s32le-v1')
             self.assets._save(document)
-        with patch('sound_design_decode.get_sound_design_resampler', side_effect=AssertionError):
-            data, _ = self.render(np.zeros(24000), [self.cue(facts)])
-        self.assertEqual(values[::2].tobytes(), data)
+        for rate in (24000, 48000, 44100):
+            with self.subTest(rate=rate), patch.object(mixer, 'run_owned_media_check') as run, \
+                    patch('sound_design_decode.get_sound_design_resampler', side_effect=AssertionError):
+                data, _ = self.render(np.zeros(rate), [self.cue(facts, rate=rate)], rate=rate)
+                run.assert_not_called()
+                expected = b''.join(iter_converted_pcm([raw], (1, 48000, 4), (1, rate, 4), lambda: None))
+                self.assertEqual(expected, data)
+                if rate == 24000:
+                    self.assertEqual(values[::2].tobytes(), data)
 
     def test_48k_and_44k1_cues_mix_into_24k_book_without_aliases(self):
         for rate in (48000, 44100):

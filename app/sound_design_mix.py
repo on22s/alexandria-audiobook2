@@ -133,21 +133,26 @@ def _save_original_prefix(row, store, staging, layout, resampler, check):
     frames = row['required']
     offset = store.byte_count
     clipped = 0
+    pending = bytearray()
+    frame_bytes = source_channels * 8
 
     def consume(block):
         nonlocal clipped
         check()
-        if len(block) % (source_channels * 8):
-            raise ValueError('Incomplete resampled sound asset frames')
-        values = np.frombuffer(block, dtype='<f8')
+        pending.extend(block)
+        count = len(pending) // frame_bytes * frame_bytes
+        if not count:
+            return
+        values = np.frombuffer(pending[:count], dtype='<f8')
+        del pending[:count]
         if not np.isfinite(values).all():
             raise ValueError('Nonfinite resampled sound asset samples')
-        if source_channels != channels:
-            # Cue projection permits only mono to stereo promotion, at unity.
-            values = np.repeat(values, channels)
         pcm, overshoot = get_sound_design_pcm(values)
         clipped += overshoot
-        store.save_pcm([pcm], (channels, rate, 4), len(values) // channels)
+        if source_channels != channels:
+            # Duplicate mono only after counting the resampler's clipped samples.
+            pcm = np.repeat(np.frombuffer(pcm, dtype='<i4'), channels).tobytes()
+        store.save_pcm([pcm], (channels, rate, 4), count // frame_bytes)
 
     # Hash the bytes actually copied, including the unused tail of a crop.
     # FFmpeg gets only the private seekable descriptor, never a mutable path.
@@ -162,8 +167,8 @@ def _save_original_prefix(row, store, staging, layout, resampler, check):
         if (digest.hexdigest(), size) != (row['original_facts']['sha256'], row['original_facts']['bytes']):
             raise ValueError('Sound asset source changed while converting')
         snapshot.seek(0)
-        # Flush the filter even for sub-delay clips. Trim at the exact frame
-        # count projected from the canonical asset, including fixed crops.
+        # Without padding, swr3 falls short for a three-frame 24 kHz cue at
+        # 36 kHz. Trim the flush to the projected length, including crops.
         filters = ('aformat=sample_fmts=dbl,apad=pad_len=4096,'
                    + get_sound_design_filter(resampler, rate) + f',atrim=end_sample={frames}')
         command = ['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode',
@@ -173,12 +178,14 @@ def _save_original_prefix(row, store, staging, layout, resampler, check):
         run_owned_media_check(command, check, None, input_source=snapshot,
             output_limit=frames * source_channels * 8, consume_output=consume,
             cancellation_errors=(ExportCancelled, AudioGenerationCancelled))
+    if pending:
+        raise ValueError('Incomplete resampled sound asset frames')
     size = store.byte_count - offset
     if size != frames * channels * 4:
         raise ValueError('Resampled sound asset disagrees with the planned frame count')
     if clipped:
         logging.getLogger(__name__).warning('Sound mix clipped %d of %d samples after %s resampling',
-                                            clipped, frames * channels, resampler)
+                                            clipped, frames * source_channels, resampler)
     return PCMSourceRange(store, offset, size, channels, rate, 4, round(1000 * frames / rate))
 
 

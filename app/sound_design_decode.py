@@ -61,7 +61,7 @@ def get_sound_design_resampler(cancel_check=None, timeout=60):
 
 
 def get_sound_design_pcm(values):
-    """Quantize finite samples and count overshoot per channel."""
+    """Quantize finite samples and count individual samples outside [-1, 1]."""
     import numpy as np
     clipped = int(np.count_nonzero((values < -1) | (values > 1)))
     pcm = np.clip(np.rint(values * 2147483648), -2147483648, 2147483647).astype('<i4')
