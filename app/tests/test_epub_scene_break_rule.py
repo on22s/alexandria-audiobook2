@@ -119,13 +119,29 @@ class SceneBreakExtractionTests(unittest.TestCase):
                 ('Scene one.', 'Scene two.', 'Scene three.')),
             text)
 
-    def test_rule_between_prose_and_back_matter_is_kept(self):
-        text = extract('<p>Final scene.</p><hr/>'
-                       '<section epub:type="backmatter">'
-                       '<h4>Transcriber’s Notes</h4><p>A note.</p></section>')
-        self.assertEqual(1, text.count(SCENE_BREAK_MARKER))
-        self.assertLess(text.index(SCENE_BREAK_MARKER),
-                        text.index('Transcriber’s Notes'))
+    def test_explicit_dividers_keep_words_without_scene_pauses(self):
+        for divider in ('<hr epub:type="pagebreak"/>', '<hr role="doc-pagebreak"/>',
+                        '<hr epub:type="other section-divider"/>',
+                        '<hr/><span role="doc-pagebreak" id="p2"/>',
+                        '<span epub:type="pagebreak"/><hr/>',
+                        '<section epub:type="chapter"><hr/></section>',
+                        '<hr/><section epub:type="backmatter"><h4>Notes.</h4></section>',
+                        '<hr/><p class="footnote">Notes.</p>'):
+            with self.subTest(divider=divider):
+                text = extract('<p>Alpha.</p>' + divider + '<p>Beta.</p>')
+                expected = 'Alpha.\n\n' + ('Notes.\n\n' if 'Notes.' in divider else '') + 'Beta.'
+                self.assertEqual(expected, text)
+                self.assertEqual([], pauses(get_speakable_entries(annotate(text))))
+
+    def test_scene_rule_survives_inline_notes_and_hidden_ornaments(self):
+        for following in ('<p class="heading">Beta.</p>',
+                          '<p><span class="footnote">Beta.</span></p>',
+                          '<p aria-hidden="true">* * *</p><p>Beta.</p>',
+                          '<div aria-hidden="true">Star</div><p>Beta.</p>'):
+            with self.subTest(following=following):
+                text = extract('<p>Alpha.</p><hr/>' + following)
+                self.assertEqual(f'Alpha.\n\n{SCENE_BREAK_MARKER}\n\nBeta.', text)
+                self.assertEqual(1, len(pauses(get_speakable_entries(annotate(text)))))
 
     def test_rule_under_a_heading_is_not_a_break(self):
         for body in ('<h2>Chapter Two</h2><hr/><p>Body text.</p>',

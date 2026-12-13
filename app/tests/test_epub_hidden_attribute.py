@@ -194,7 +194,7 @@ class HtmlHiddenPredicateTests(unittest.TestCase):
         # attributes a browser renders (gate rows a and b).
         for attrs in ({'HIDDEN': ''}, {'Hidden': ''}, {'HiDdEn': 'HIDDEN'},
                       {'hidden2': ''}, {'data-hidden': ''},
-                      {'aria-hidden': 'true'}, {'style': 'display:none'}):
+                      {'aria-hidden': 'false'}, {'style': 'display:none'}):
             with self.subTest(attrs=attrs):
                 self.assertFalse(alignment.is_html_hidden_attrs(
                     attrs, element_namespace=XHTML_NS))
@@ -752,11 +752,11 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual('The hidden door was open.\n\nUnclosed words',
                          extract_epub_text('synthetic.epub', archive_bytes=raw_prose))
 
-    def test_css_display_none_aria_hidden_and_foreign_namespace_are_not_dropped(self):
+    def test_css_display_none_aria_false_and_foreign_namespace_are_not_dropped(self):
         body = (
             '<p style="display:none">CSS hidden stays.</p>'
             '<p style="display: none; visibility: hidden;">CSS whitespace stays.</p>'
-            '<p aria-hidden="true">Aria hidden stays.</p>'
+            '<p aria-hidden="false">Aria false stays.</p>'
             '<p class="hidden" data-hidden="true">Class and data stay.</p>'
             '<p x:hidden="hidden">Foreign namespace stays.</p>'
             '<p xmlns:h="urn:other" h:hidden="hidden">Shadowed prefix stays.</p>'
@@ -765,7 +765,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         expected_lines = [
             'CSS hidden stays.',
             'CSS whitespace stays.',
-            'Aria hidden stays.',
+            'Aria false stays.',
             'Class and data stay.',
             'Foreign namespace stays.',
             'Shadowed prefix stays.',
@@ -1419,7 +1419,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         for source, expected in (
             ('<p class="hidden">Visible one.</p>', 'Visible one.'),
             ('<p title="hidden = 5">Visible two.</p>', 'Visible two.'),
-            ('<p aria-hidden="true">Visible three.</p>', 'Visible three.'),
+            ('<p aria-hidden="false">Visible three.</p>', 'Visible three.'),
         ):
             with self.subTest(kept=source):
                 raw = make_epub(source, toc_links=[])
@@ -4269,18 +4269,14 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 head=f'<script>var x = "{damaged}";</script>'),
             'title, attribute and comment': self._narrated_doc(
                 title='表紙', attr='補助', comment='第一章'),
-            # Round 3 (score 1 M1): script and style anywhere, in any
-            # namespace; a head title whatever the namespace when the root is
-            # not XHTML; an entity that narrated text never references.
+            # XHTML scripts and styles stay silent. A foreign style in
+            # the body is spoken and covered by the refusal cases below.
             'body style': self._narrated_doc(
                 body=f'<style>p {{ content: "{damaged}" }}</style>'),
             'body script': self._narrated_doc(
                 body=f'<script>var x = "{damaged}";</script>'),
             'style holding an element': self._narrated_doc(
                 body=f'<style><b>{damaged}</b></style>'),
-            'SVG style': self._narrated_doc(
-                body='<svg xmlns="http://www.w3.org/2000/svg"><style>'
-                     f'/* {damaged} */</style></svg>'),
             'head without the XHTML namespace': self._narrated_doc(
                 title=damaged).replace(xhtml, ''),
             'head in another namespace': self._narrated_doc(
@@ -4410,6 +4406,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'body text': self._narrated_doc(body='<p>Café.</p>'),
             'CDATA': self._narrated_doc(body='<p><![CDATA[Café]]></p>'),
             'title in the body': self._narrated_doc(body='<title>表紙</title>'),
+            'SVG style': self._narrated_doc(
+                body='<svg xmlns="http://www.w3.org/2000/svg"><style>/* 表紙 Café */</style></svg>'),
             'SVG title': self._narrated_doc(
                 body='<svg xmlns="http://www.w3.org/2000/svg"><title>表紙</title>'
                      '</svg>'),
@@ -4841,6 +4839,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         xhtml = 'http://www.w3.org/1999/xhtml'
         extraction = {'application/xhtml+xml extraction'}
         load_epub = {'application/xhtml+xml load_epub'}
+        xhtml_readers = extraction | load_epub | {'application/xhtml+xml read-aloud'}
         # The damage check covers both media types. Only the legacy HTML
         # read-aloud path expands entities and maps titles outside the head.
         html_read_aloud = {'text/html read-aloud'}
@@ -4863,11 +4862,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body=f'<h:script xmlns:h="{xhtml}">表紙</h:script>'),
                 {'text/html extraction', 'text/html load_epub', 'application/xhtml+xml load_epub'}),
             'script in a foreign default namespace': (self._narrated_doc(
-                body='<m xmlns="urn:other"><script>表紙</script></m>'), set()),
+                body='<m xmlns="urn:other"><script>表紙</script></m>'), xhtml_readers),
             'style in a foreign default namespace': (self._narrated_doc(
-                body='<m xmlns="urn:other"><style>表紙</style></m>'), set()),
+                body='<m xmlns="urn:other"><style>表紙</style></m>'), xhtml_readers),
             'title in a foreign default namespace': (self._narrated_doc(
-                body='<m xmlns="urn:other"><title>表紙</title></m>'), html_read_aloud),
+                body='<m xmlns="urn:other"><title>表紙</title></m>'), extraction | load_epub | read_aloud),
             # Damage XHTML extraction narrates after its XML cut.
             'xmp close hidden in a PI': (self._narrated_doc(
                 body='<xmp><?x </xmp> ?><!-- 表紙 --></xmp>'), extraction),
@@ -4979,7 +4978,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'reading text after a nested reading, inside a prefixed style': (
                 self._narrated_doc(body='<x:style xmlns:x="urn:x"><ruby>Kan<rt>x'
                                         '<rt>y</rt>表紙</rt></ruby></x:style>'),
-                {'text/html extraction'}),
+                {'text/html extraction', 'application/xhtml+xml extraction',
+                 'application/xhtml+xml read-aloud'}),
             'reading text after a nested reading, inside a body title': (
                 self._narrated_doc(body='<title><ruby>Kan<rt>x<rt>y</rt>表紙</rt>'
                                         '</ruby></title>'), html_read_aloud),
@@ -5347,7 +5347,7 @@ class HtmlHiddenReadaloudParityTests(unittest.TestCase):
             '<p id="p-inline">First sentence. <span hidden="until-found">Hidden aside.</span> Second sentence.</p>'
             '<div><span hidden="">Hidden direct lead.</span><p id="p-child">Inside div.</p></div>'
             '<p id="p-css" style="display:none">CSS visible to narrator.</p>'
-            '<p id="p-aria" aria-hidden="true">Aria visible to narrator.</p>'
+            '<p id="p-aria" aria-hidden="true">Aria hidden from narrator.</p>'
             '<p id="p-ruby"><ruby>漢字<rt hidden="">かんじ</rt></ruby> alone.</p>'
             '<br hidden=""/>'
             '<p id="p-last">Seen last.</p>'
@@ -5389,11 +5389,12 @@ class HtmlHiddenReadaloudParityTests(unittest.TestCase):
                 self.assertNotIn('かんじ', text)
                 self.assertIn('漢字 alone.', text)
                 self.assertIn('CSS visible to narrator.', text)
-                self.assertIn('Aria visible to narrator.', text)
+                self.assertNotIn('Aria hidden from narrator.', text)
 
                 clips = _clips(built, 'ch1')
                 clip_ids = [frag for frag, _b, _e in clips]
                 # Hidden paragraphs/containers must never receive SMIL clips.
+                self.assertNotIn('p-aria', clip_ids)
                 self.assertNotIn('p-hidden', clip_ids)
                 self.assertNotIn('d-hidden', clip_ids)
                 self.assertNotIn('h-hidden', clip_ids)
@@ -5410,7 +5411,7 @@ class HtmlHiddenReadaloudParityTests(unittest.TestCase):
                     self.assertNotIn('hidden=""', ch1_xml.split('p-inline')[1]
                                      .split('</p>')[0])
                     self.assertNotIn('p-inline', clip_ids)
-                    self.assertEqual(9, len(clips), clips)
+                    self.assertEqual(8, len(clips), clips)
                 else:
                     self.assertGreaterEqual(len(clips), 1)
 
@@ -5424,7 +5425,7 @@ class HtmlHiddenReadaloudParityTests(unittest.TestCase):
             '<p HIDDEN="">Keep upper attribute.</p>'
             '<p xmlns="" hidden="">Keep null namespace.</p>'
             '<p style="display:none">Keep CSS.</p>'
-            '<p aria-hidden="true">Keep aria.</p>'
+            '<p aria-hidden="true">Drop aria.</p>'
         )
         raw = make_epub(
             body,
@@ -5434,9 +5435,10 @@ class HtmlHiddenReadaloudParityTests(unittest.TestCase):
         loaded = _load_bytes(raw)
         for kept in ('Visible one.', 'Keep xhtml prefixed.', 'Keep foreign prefixed.',
                      'Keep upper attribute.', 'Keep null namespace.',
-                     'Keep CSS.', 'Keep aria.'):
+                     'Keep CSS.',):
             with self.subTest(kept=kept):
                 self.assertIn(kept, loaded)
+        self.assertNotIn('Drop aria.', loaded)
         self.assertNotIn('Drop canonical.', loaded)
         self.assertNotIn('Drop until found.', loaded)
 

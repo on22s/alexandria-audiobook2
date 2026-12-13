@@ -6900,7 +6900,7 @@
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_bare_svg_and_math_without_xmlns_use_the_xhtml_namespace"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_browser_controls_still_apply"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_content_policy_claims_hidden_only_when_omission_applied"
-    , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_css_display_none_aria_hidden_and_foreign_namespace_are_not_dropped"
+    , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_css_display_none_aria_false_and_foreign_namespace_are_not_dropped"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_dtd_default_hidden_is_omitted_on_all_paths"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_entirely_hidden_is_decided_from_the_substituted_xml_text"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_extraction_and_load_share_one_hidden_subtree_walk"
@@ -7333,6 +7333,7 @@
   ]
   , "test_epub_scene_break_rule": [
     "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_consecutive_rules_are_one_break"
+    , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_explicit_dividers_keep_words_without_scene_pauses"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_leading_rule_is_ignored"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_ornament_between_two_rules_gets_one_pause"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_above_a_footnote_section_is_not_a_break"
@@ -7341,10 +7342,10 @@
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_beside_a_printed_scene_break_ornament_adds_no_marker"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_beside_a_silent_glyph_ornament_keeps_its_pause"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_between_paragraphs_becomes_one_marker_paragraph"
-    , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_between_prose_and_back_matter_is_kept"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_followed_by_a_word_ornament_paragraph_is_a_break"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_inside_a_footnote_section_is_not_a_break"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_under_a_heading_is_not_a_break"
+    , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_scene_rule_survives_inline_notes_and_hidden_ornaments"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_separate_rules_in_nested_blocks_each_make_a_marker"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_text_html_chapter_gets_the_same_rule"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_trailing_rule_is_ignored"
@@ -7466,8 +7467,11 @@
     , "tests.test_epub_unclosed_skip_tags.UnclosedSkipTagUploadTests.test_wellformed_cdata_script_upload_persists"
   ]
   , "test_epub_xhtml_visibility": [
-    "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_aligned_sentences_follow_the_spine_media_type"
+    "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_adjacent_blocks_and_loose_words"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_aligned_sentences_follow_the_spine_media_type"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_aria_hidden_and_visible_twins_in_three_readers"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_entity_rewrite_preserves_the_spine_error"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_foreign_body_text_and_ruby_in_spine_order"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_foreign_text_after_a_paragraph_has_a_boundary"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_inserted_label_maps_only_to_the_spoken_paragraph"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_line_break_between_sentences_uses_word_times"
@@ -7476,9 +7480,11 @@
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_loose_text_between_bodies_needs_separate_chunk_targets"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_malformed_chapter_omits_only_the_real_subset"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_only_xhtml_starts_a_paragraph_at_the_body"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_prefixed_cells_keep_soft_lines_and_cold_alignment_finds_the_body"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_prefixed_foreign_prose_is_retained_outside_xhtml"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_prefixed_prose_after_block_ends_and_inside_words"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_qualified_attributes_survive_both_overlays"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_tolerant_optional_ends_restore_visible_siblings"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_utf16_internal_reference_stays_literal_in_both_overlays"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_visible_words_in_both_overlays"
   ]

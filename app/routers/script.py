@@ -35,7 +35,6 @@ import uuid
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from html import unescape
-from html.parser import HTMLParser
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from math import ceil
@@ -131,7 +130,7 @@ from alexandria_alignment import (
     XHTML_HEAD_OPEN_RE,
     needs_xhtml_projection,
     get_tolerant_xhtml_markup,
-    Html5CommentMixin,
+    HtmlFlowParser, HTML_BLOCKS, HTML_CONTAINERS, HTML_HEADINGS, HTML_VOID_TAGS,
     get_xhtml_text_cut,
     EPUB_CORRUPT_ARCHIVE_ERRORS, EPUB_XML_DECL_MAX_BYTES,
     decode_epub_markup,
@@ -523,7 +522,7 @@ def normalize_extracted_text(text):
 def _get_anchor_id(tag, attrs):
     """Return the anchor id an XHTML element contributes to navigation lookup.
 
-    MUST match the inline lookup in ``_HTMLTextExtractor.handle_starttag``
+    MUST match the inline lookup in ``_HTMLTextExtractor.on_start``
     exactly (``id``, then ``xml:id``, then ``name`` on ``<a>``), because the
     extraction report compares this helper's XML-path results with that
     extractor's ``anchor_counts``/``anchor_positions`` for
@@ -539,7 +538,7 @@ def _get_anchor_id(tag, attrs):
             or (attributes.get('name') if tag == 'a' else None))
 
 
-class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
+class _HTMLTextExtractor(HtmlFlowParser):
     """Strip HTML tags from EPUB content, preserving block-level structure.
 
     A real ``<hr/>`` scene break is written as ``speech_policy.SCENE_BREAK_MARKER``
@@ -548,12 +547,14 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
     above or inside footnotes, or beside a printed scene-break ornament) stay as
     the plain paragraph break main produced (#2328).
     """
-    BLOCK_TAGS = frozenset({
-        'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-        'li', 'blockquote', 'br', 'hr', 'tr', 'td', 'th', 'section', 'article',
-    })
+    BLOCK_TAGS = HTML_BLOCKS | HTML_CONTAINERS | {'br', 'hr'}
+    # These blocks can end in loose prose (notably a figure's tail).
+    # Retain the older blocks' tolerant inline joins, including text/html.
+    LOOSE_TEXT_BOUNDARIES = BLOCK_TAGS - HTML_HEADINGS - {
+        'p', 'li', 'div', 'blockquote', 'tr', 'td', 'th', 'section', 'article', 'br', 'hr',
+    }
     SKIP_TAGS = HTML_SKIPPED_TAGS
-    HEADING_TAGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
+    HEADING_TAGS = HTML_HEADINGS
     # EPUB footnote sections, matched on the semantics a publisher can state
     # rather than on surrounding prose (see _is_footnote_container).
     FOOTNOTE_EPUB_TYPES = frozenset({
@@ -582,26 +583,14 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
     # the shape was gone, and it depended on the publisher: books that leave an
     # empty <p> between paragraphs looked fine, books that do not looked like
     # one enormous paragraph.
-    PARAGRAPH_TAGS = frozenset({
-        'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-        'li', 'blockquote', 'hr', 'tr', 'section', 'article',
-    })
+    PARAGRAPH_TAGS = BLOCK_TAGS - {'br', 'td', 'th'}
 
     def __init__(self, anchor_ids=None, *, html_rcdata=False):
-        super().__init__()
-        if html_rcdata:
-            # HTMLParser only treats <script>/<style> as raw text by default.
-            # In text/html, <title>/<textarea> are RCDATA too: adding them here
-            # makes the tokenizer keep their contents literal until the
-            # matching end tag, instead of opening skipped elements from
-            # markup-looking text. XHTML keeps the default element semantics;
-            # its structure is already owned by the XML pass above.
-            self.CDATA_CONTENT_ELEMENTS = (HTMLParser.CDATA_CONTENT_ELEMENTS
-                                           + tuple(sorted(self.RCDATA_TAGS)))
-        self._xhtml = not html_rcdata
-        self.parts = []
+        super().__init__(html_rcdata=html_rcdata)
         self._pending_newline = 0
-        self._after_block = False
+        self._after_block = None
+        self._after_option = False
+        self._at_divider = False
         # Skipped-element names are kept on a stack only so the EOF
         # diagnostic can name the pending element. End tags pop count-wise
         # (the original tolerant balancing): on the qualified raw/RCDATA
@@ -639,11 +628,11 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         self._post_marker_text = False
         self._post_marker_word = False
 
-    def handle_starttag(self, tag, attrs):
+    def on_start(self, tag, attrs):
         tag = tag.lower()
         # Foreign prefixes can survive the XML walk even in an XHTML root.
         # Separate their text after a block, but keep inline words whole.
-        if self._xhtml and (tag == 'body' or (self._after_block and ':' in tag)):
+        if self._xhtml and (tag == 'body' or (self._after_block and (':' in tag or tag == 'aa2-foreign'))):
             self._pending_newline = 2
         if tag == RUBY_TAG and self._ruby is None and not self._skip_stack:
             self._ruby = RubyCollector()
@@ -653,7 +642,13 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
             self._ruby_fallback_depth += 1
         if tag in self.HEADING_TAGS:
             self._heading_depth += 1
-        if self._is_footnote_container(tag, attrs):
+        divider = self._is_explicit_divider(attrs)
+        if divider:
+            self._at_divider = True
+            if not self._scene_break_text_seen:
+                self._drop_pending_scene_break()
+        if (tag in self.BLOCK_TAGS and tag not in ('hr', 'br')
+                and self._is_footnote_container(tag, attrs)):
             self._footnote_stack.append(tag)
             # A rule immediately above a footnote section separates notes from
             # story; it is not a scene break, and narrating a pause there
@@ -663,13 +658,18 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         if tag in self.SKIP_TAGS:
             self._skip_stack.append(tag)
         elif tag in self.BLOCK_TAGS:
+            self._after_block = None
             self._pending_newline = max(
                 self._pending_newline, 2 if tag in self.PARAGRAPH_TAGS else 1)
-            if tag == 'hr':
+            if tag == 'hr' and not self._at_divider:
                 self._start_scene_break()
             elif tag != 'br' and self._scene_break_text_seen:
                 # Soft line breaks keep the following paragraph open.
                 self._resolve_pending_scene_break()
+        elif tag == 'option' and self._after_option:
+            self._pending_newline = max(1, self._pending_newline)
+        if tag != 'optgroup':
+            self._after_option = False
         if not self._skip_stack and self._anchor_ids:
             attributes = dict(attrs)
             anchor_id = (attributes.get('id') or attributes.get('xml:id')
@@ -678,8 +678,10 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
                 self.anchor_counts[anchor_id] = self.anchor_counts.get(anchor_id, 0) + 1
                 self.parts.append(('anchor', anchor_id))
 
-    def handle_endtag(self, tag):
+    def on_end(self, tag):
         tag = tag.lower()
+        if tag == 'option':
+            self._after_option = True
         if self._xhtml and tag == 'body':
             self._pending_newline = 2
         if tag in self.SKIP_TAGS and self._skip_stack:
@@ -694,7 +696,7 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
                 # extractor's existing no-name-mismatch policy.
                 self._footnote_stack.remove(tag)
         if tag in self.BLOCK_TAGS and tag not in ('br', 'hr'):
-            self._after_block = True
+            self._after_block = tag
             if self._scene_break_text_seen:
                 # The block that followed the rule has ended.
                 self._resolve_pending_scene_break()
@@ -705,6 +707,16 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
                 self._ruby_fallback_depth -= 1
             elif tag == RUBY_TAG:
                 self._flush_ruby()
+
+    @staticmethod
+    def _is_explicit_divider(attrs):
+        for name, value in attrs:
+            if name == 'epub:type' and {'pagebreak', 'section-divider', 'backmatter',
+                                         'part', 'chapter', 'section'}.intersection((value or '').split()):
+                return True
+            if name == 'role' and 'doc-pagebreak' in (value or '').split():
+                return True
+        return False
 
     @classmethod
     def _is_footnote_container(cls, tag, attrs):
@@ -853,7 +865,7 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         """
         self._flush_ruby()
 
-    def handle_data(self, data):
+    def on_text(self, data):
         if self._skip_stack or self._ruby_fallback_depth:
             return
         if self.cdata_elem == 'textarea':
@@ -868,6 +880,8 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         self._append_text(data)
 
     def _append_text(self, data):
+        if self._after_block in self.LOOSE_TEXT_BOUNDARIES and data.strip():
+            self._pending_newline = 2
         if self._pending_newline and self.parts:
             newlines = '\n' * self._pending_newline
             self.parts.append(newlines)
@@ -886,7 +900,9 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():
-            self._after_block = False
+            self._after_option = False
+            self._at_divider = False
+            self._after_block = None
             self._saw_text = True
             self._last_text_was_heading = self._heading_depth > 0
             self._paragraph_tail = (self._paragraph_tail + data)[-400:]
@@ -1010,10 +1026,7 @@ _HIDDEN_MARKUP_HINT = 'hidden'
 # scans started at different ``<`` never overlap and the search is linear.
 # HTML void elements omit no text of their own, so a hidden void element is
 # not counted as an omitted element in the extraction report.
-_XML_VOID_TAGS = frozenset({
-    'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
-    'link', 'meta', 'param', 'source', 'track', 'wbr',
-})
+_XML_VOID_TAGS = HTML_VOID_TAGS
 
 
 def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None,
@@ -1034,7 +1047,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     no entity expansion) locates the real ignored elements in a UTF-8 copy of
     the already-decoded resource; the untouched outside slices - CRLF,
     whitespace, anchors and all - are fed to the HTML extractor instead.
-    In XHTML-rooted documents the XML walk matches skip tags by local name.
+    In XHTML body flow, the XML walk protects foreign names from HTML skips.
     ``omit_hidden`` additionally omits subtrees whose attributes
     match :func:`alexandria_alignment.is_html_hidden_attrs`; the shared
     predicate :func:`html_hidden_handling_applies` answers it for the caller,
@@ -1317,10 +1330,8 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     # engage the strict pass; a malformed one keeps origin/main's
     # gate exactly (skip-tag openings only), so its output or
     # refusal is byte-identical to origin/main and a hidden-only
-    # document is narrated, never newly refused. Every other HTML
-    # media type keeps the legacy tolerant extractor and is
-    # byte-identical to origin/main as well: hidden content there
-    # is narrated (a documented leak), never omitted.
+    # document is narrated, never newly refused. The tolerant HTML
+    # parser honors aria-hidden independently of the HTML hidden attribute.
     # The XHTML head is omitted under the same predicate (#2561):
     # read-aloud never maps it, because a reading system parses the
     # document as XML and does not render it. text/html keeps
@@ -1344,6 +1355,8 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
             # Kept only for the rare older-book fallback below.
             source = html_content
         html_content = cut_content
+        if not xml_semantics and 'aria-hidden' in html_content:
+            html_content = HtmlFlowParser.get_visible_markup(html_content)
     text, positions, anchor_counts = extract(html_content)
     head_body_start = xml_stats.pop('head_body_start')
     if head_body_start is not None and _is_head_body_chapter(source, href, text):

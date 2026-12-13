@@ -3503,7 +3503,7 @@ class ReencodedMetaCharsetTests(unittest.TestCase):
                 candidate = get_epub_publication_candidate(source, filename='book.epub', text_sha256='0'*64)
                 self.assertEqual(space != ' ', candidate['cover_status'] == 'not_declared')
         props = 'other\u00a0media-overlay'
-        opf = original.replace('properties="nav"', f'properties="nav {props} media-overlay"')
+        opf = original.replace('properties="nav"', f'properties=" \t&#10;nav {props} media-overlay "')
         built, _ = build_epub_readaloud(
             retained_epub_bytes=_put_member(_make_source_epub(), name, opf.encode()),
             audio_bytes=b'abc', audio_filename='audiobook.mp3', script_entries=_script_entries())

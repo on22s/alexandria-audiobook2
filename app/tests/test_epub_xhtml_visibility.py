@@ -1,29 +1,154 @@
 """Synthetic XHTML chapters, narration and the exported SMIL targets (#2660)."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from epub_readaloud import get_spoken_text, get_xhtml_segments
 from routers.script import extract_epub_text
+from speech_policy import SCENE_BREAK_MARKER
+from tests.test_epub_navigation_document import navigation_epub
 from tests.test_epub_head_metadata import _make_epub_to, _report_rows
-from tests.test_epub_hidden_attribute import make_epub
+from tests.test_epub_hidden_attribute import _load_bytes, make_epub
 from tests.test_epub_readaloud_title_prefix import XHTML_NS, _build, _clips, _make_epub
 
 
 class XhtmlVisibilityTests(unittest.TestCase):
+    def test_aria_hidden_and_visible_twins_in_three_readers(self):
+        for media in ('application/xhtml+xml', 'text/html'):
+            for value, hidden in (('true', True), (' TRUE ', True), ('false', False), ('', False)):
+                with self.subTest(media=media, value=value):
+                    body = (f'<p>Alpha.</p><div aria-hidden="{value}">'
+                            '<p aria-hidden="false">Star.</p></div><p>Beta.</p>')
+                    raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Alpha')])
+                    words = ['Alpha.', 'Beta.'] if hidden else ['Alpha.', 'Star.', 'Beta.']
+                    self.assertEqual('\n\n'.join(words), extract_epub_text('a.epub', archive_bytes=raw))
+                    self.assertEqual(words, _load_bytes(raw).split())
+                    self.assertEqual(words, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].split())
+                    for aligned in (False, True):
+                        rows, _ = _clips(_build(raw, words, qwen=aligned)[0])
+                        self.assertEqual(words, [row[1] for row in rows])
+
+        malformed = '<html><body><p>Alpha.</p><p aria-hidden="true">Star.<p>Beta.</body></html>'
+        raw = make_epub('', raw_document=malformed, toc_links=[])
+        self.assertEqual(['Alpha.', 'Beta.'], extract_epub_text('s.epub', archive_bytes=raw).split())
+        self.assertEqual(['Alpha.', 'Beta.'], _load_bytes(raw).split())
+
+        # Generic HTML properties split on XML whitespace. NBSP stays in
+        # the token, so the first item remains story text in spine order.
+        doc = (f'<html xmlns="{XHTML_NS}"><body><p>First.</p>'
+               '<p aria-hidden="true">Skip.</p></body></html>')
+        for space, prefix in (('\t', ''), ('\u00a0', 'First. ')):
+            raw = navigation_epub(nav_body=doc, nav_media_type='text/html',
+                                  nav_properties='nav' + space + 'cover-image')
+            expected = prefix + 'Story begins. Story ends.'
+            self.assertEqual(expected, ' '.join(_load_bytes(raw).split()))
+            self.assertEqual(expected, ' '.join(extract_epub_text('s.epub', archive_bytes=raw).split()))
+
+    def test_foreign_body_text_and_ruby_in_spine_order(self):
+        for ns in ('http://www.w3.org/2000/svg', 'http://www.w3.org/1998/Math/MathML', 'urn:other'):
+            for tag in ('title', 'style', 'script'):
+                with self.subTest(ns=ns, tag=tag):
+                    body = (f'<p>Alpha.</p><m xmlns="{ns}"><{tag}>Word &amp; more.</{tag}></m>'
+                            f'<p xmlns:f="{ns}">Now <f:{tag}>inside.</f:{tag}> Last.</p>'
+                            f'<p><f:{tag} xmlns:f="{ns}" aria-hidden="true">Secret.</f:{tag}>'
+                            '<ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby> '
+                            '<ruby>Book<rt>gloss</rt></ruby>.</p>')
+                    raw = make_epub(body, toc_links=[('ch1.xhtml', 'Alpha')])
+                    parts = ['Alpha.', 'Word & more.', 'Now inside. Last.', 'かんじ Book.']
+                    self.assertEqual('\n\n'.join(parts), extract_epub_text('s.epub', archive_bytes=raw))
+                    # Alignment compares the printed base. Speech uses the kana reading.
+                    self.assertEqual('Alpha. Word & more. Now inside. Last. 漢字 Book .',
+                                     ' '.join(_load_bytes(raw).split()))
+                    self.assertEqual(parts, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].splitlines())
+                    for aligned in (False, True):
+                        rows, root = _clips(_build(raw, [get_spoken_text(t) for t in parts],
+                                                  qwen=aligned)[0])
+                        self.assertEqual(['Alpha.', 'Word & more.'], [r[1] for r in rows[:2]])
+                        self.assertEqual(['Word & more.', 'inside.', 'Secret.'],
+                                         [''.join(e.itertext()) for e in root.iter(f'{{{ns}}}{tag}')])
+
+    def test_adjacent_blocks_and_loose_words(self):
+        for tag in ('aside', 'figcaption', 'figure', 'header', 'footer', 'nav', 'main',
+                    'pre', 'address', 'dt', 'dd'):
+            for media in ('text/html', 'application/xhtml+xml'):
+                with self.subTest(tag=tag, media=media):
+                    body = f'<{tag}>Alpha</{tag}><{tag}>Gamma</{tag}>'
+                    raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Alpha')])
+                    self.assertEqual('Alpha\n\nGamma', extract_epub_text('a.epub', archive_bytes=raw))
+                    self.assertEqual(['Alpha', 'Gamma'], _load_bytes(raw).split())
+                    for aligned in (False, True):
+                        rows, _ = _clips(_build(raw, ['Alpha', 'Gamma'], qwen=aligned)[0])
+                        self.assertEqual(['Alpha', 'Gamma'], [r[1] for r in rows])
+        raw = make_epub('<figure><figcaption>Alpha</figcaption></figure>Gamma', toc_links=[])
+        self.assertEqual('Alpha\n\nGamma', extract_epub_text('a.epub', archive_bytes=raw))
+
+    def test_tolerant_optional_ends_restore_visible_siblings(self):
+        for fragment, expected in (
+                ('<dl><dt>Term<dd>First<dd>Second</dl>', 'Term\n\nFirst\n\nSecond'),
+                ('<p aria-hidden="true">Skip<p>Keep', 'Keep'),
+                ('<ul><li aria-hidden="true">Skip<li>Keep</ul>', 'Keep'),
+                ('<dl><dt aria-hidden="true">Skip<dd>Keep<dt>Next</dl>', 'Keep\n\nNext'),
+                ('<table><tr><td aria-hidden="true">Skip<th>Keep<tr><td>Next</table>', 'Keep\n\nNext'),
+                ('<table><tr aria-hidden="true"><td>Skip<tr><td>Keep</table>', 'Keep'),
+                ('<table><thead aria-hidden="true"><tr><th>Skip<tbody><tr><td>One'
+                 '<td>Two<tr><th>Three<tfoot><tr><td>Four</table>', 'One\nTwo\n\nThree\n\nFour'),
+                ('<table><caption aria-hidden="true">Skip<colgroup><col><tr><td>Keep</table>', 'Keep'),
+                ('<table><colgroup aria-hidden="true"><col><tbody><tr><td>Keep</table>', 'Keep'),
+                ('<select><option aria-hidden="true">Skip<option>Keep</select>', 'Keep'),
+                ('<select><optgroup aria-hidden="true"><option>Skip<optgroup>'
+                 '<option>One<option>Two</select>', 'One\nTwo'),
+                ('<ruby>字<rt>じ<rt>あ</ruby>', 'じあ'),
+                ('<ruby>字<rp>(<rt>じ<rp>)</ruby>', 'じ'),
+                ('<h1>First<h2>Next</h2><p>Text</p><hr><p>Last</p>',
+                 'First\n\nNext\n\nText\n\n' + SCENE_BREAK_MARKER + '\n\nLast'),
+                ('<h1 aria-hidden="true">Skip<h2>Keep</h2>', 'Keep'),
+                ('<ul><li aria-hidden="true">Skip<ul><li>Nested</ul><li>Keep</ul>', 'Keep')):
+            with self.subTest(fragment=fragment):
+                raw = make_epub(fragment + '<p>After.</p>', media_type='text/html', toc_links=[])
+                self.assertEqual(expected + '\n\nAfter.', extract_epub_text('a.epub', archive_bytes=raw))
+                if '<ruby>' not in fragment:
+                    self.assertEqual(expected.replace(SCENE_BREAK_MARKER, '').split() + ['After.'],
+                                     _load_bytes(raw).split())
+
+    def test_prefixed_cells_keep_soft_lines_and_cold_alignment_finds_the_body(self):
+        for body in ('<table><tr><td>One.</td><td><x:b>Two</x:b> three.</td></tr></table>',
+                     '<div>One.</div><br/><x:b>Two</x:b> three.'):
+            with self.subTest(body=body):
+                raw = make_epub(body, extra_html_attrs=' xmlns:x="urn:book"', toc_links=[])
+                self.assertEqual('One.\nTwo three.', extract_epub_text('a.epub', archive_bytes=raw))
+        doc = (f'<!DOCTYPE html><html xmlns="{XHTML_NS}"><head><body><p>Story.</p></body>'
+               '</head><p>…</p></html>')
+        with tempfile.TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'cold.epub'
+            book.write_bytes(make_epub('', raw_document=doc, toc_links=[]))
+            env = os.environ.copy()
+            env.pop('PYTHONPATH', None)
+            run = subprocess.run(
+                [sys.executable, '-c', 'import sys, alexandria_alignment as a; '
+                 'print(a.load_epub(sys.argv[1]).strip())', str(book)],
+                cwd=Path(__file__).resolve().parents[2], env=env, capture_output=True,
+                text=True, timeout=60)
+            self.assertEqual(0, run.returncode, run.stderr)
+            self.assertEqual('Story.', run.stdout.strip())
+
     def test_visible_words_in_both_overlays(self):
         dtd = '<!DOCTYPE html [<!ENTITY e "Substitute"><!ENTITY copy "Wrong">]>'
         for case, markup, expected in (
                 ('svg title', '<body><p>Alpha.</p><svg xmlns="http://www.w3.org/2000/svg">'
-                              '<title>Gamma</title></svg></body>', 'Alpha.'),
+                              '<title>Gamma</title></svg></body>', 'Alpha.\n\nGamma'),
                 ('prefixed script', '<body><p>Alpha.</p><h:script>Gamma</h:script></body>', 'Alpha.'),
                 ('uppercase script', '<body><p>Alpha.</p><SCRIPT>Gamma</SCRIPT></body>', 'Alpha.'),
                 ('foreign script', '<body><p>Alpha.</p><m xmlns="urn:other">'
-                                   '<script>Gamma</script></m></body>', 'Alpha.'),
+                                   '<script>Gamma</script></m></body>', 'Alpha.\n\nGamma'),
                 ('foreign title', '<body><p>Alpha.</p><m xmlns="urn:other">'
-                                  '<title>Gamma</title></m></body>', 'Alpha.'),
+                                  '<title>Gamma</title></m></body>', 'Alpha.\n\nGamma'),
                 ('foreign style', '<body><p>Alpha.</p><m xmlns="urn:other">'
-                                  '<style>Gamma</style></m></body>', 'Alpha.'),
+                                  '<style>Gamma</style></m></body>', 'Alpha.\n\nGamma'),
                 ('foreign prefix', '<body><p>Alpha.</p><x:script xmlns:x="urn:other">'
-                                   'Gamma</x:script></body>', 'Alpha.'),
+                                   'Gamma</x:script></body>', 'Alpha.\n\nGamma'),
                 ('loose text', 'Gamma.<body><p>Alpha.</p></body>Delta.', 'Gamma.\n\nAlpha.\n\nDelta.'),
                 ('bare body', 'Before.<body>Alpha.</body>After.', 'Before.\n\nAlpha.\n\nAfter.'),
                 ('loose span', '<span>Gamma.</span><body><p>Alpha.</p></body>', 'Gamma.\n\nAlpha.'),
@@ -67,7 +192,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
                     self.assertTrue(all(clip[2] < clip[3] for clip in clips))
                     if len(texts) > 1:
                         joined, _ = _clips(_build(raw, [' '.join(texts)], qwen=qwen)[0])
-                        self.assertEqual(' '.join(texts), ' '.join(clip[1] for clip in joined))
+                        self.assertEqual(' '.join(expected.split()), ' '.join(clip[1] for clip in joined))
                         self.assertEqual(len(texts) if qwen else 1, len(joined))
 
     def test_prefixed_foreign_prose_is_retained_outside_xhtml(self):
@@ -75,7 +200,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
         # documents a foreign prefix can carry a whole readable chapter.
         for root, expected in (('<html>', 'Alpha.\n\nGamma.'),
                                ('<html xmlns="urn:book">', 'Alpha.\n\nGamma.'),
-                               (f'<h:html xmlns:h="{XHTML_NS}">', 'Alpha.')):
+                               (f'<h:html xmlns:h="{XHTML_NS}">', 'Alpha.\n\nGamma.\n\nWrong.')):
             closing = '</h:html>' if root.startswith('<h:') else '</html>'
             doc = (root + '<body><p>Alpha.</p><x:script xmlns:x="urn:book"><p>Gamma.</p>'
                    '</x:script><s:title xmlns:s="http://www.w3.org/2000/svg">Wrong.</s:title>'
@@ -87,7 +212,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
     def test_foreign_text_after_a_paragraph_has_a_boundary(self):
         for root, expected in (('<html>', 'Alpha.\n\nGamma.'),
                                ('<html xmlns="urn:book">', 'Alpha.\n\nGamma.'),
-                               (f'<html xmlns="{XHTML_NS}">', 'Alpha.')):
+                               (f'<html xmlns="{XHTML_NS}">', 'Alpha.\n\nGamma.')):
             for tag in ('script', 'style', 'title'):
                 doc = (root + '<body><p>Al<em>pha</em>.</p>'
                        f'<x:{tag} xmlns:x="urn:book">Gamma.</x:{tag}></body></html>')
