@@ -233,14 +233,18 @@ def get_html_lines(chunks):
                 # </ul> can close <li>, but cannot certify an unrelated
                 # <dialog>. Keep required ends available for a later
                 # explicit match even if the tags cross.
+                # Check parents before their children. A row without a
+                # table cannot certify a distant cell when a div closes.
+                omitted = []
                 while stack and stack[-1][1] >= opened:
                     child, position = stack.pop()
                     if position != opened and child in _OPTIONAL_END:
-                        parent = parents[position]
-                        if child in _PARENTS and (parent is None or parent < opened):
-                            continue
-                        openings[child].pop()
-                        pairs.add(position)
+                        omitted.append((child, position))
+                for child, position in reversed(omitted):
+                    if child in _PARENTS and parents[position] not in pairs:
+                        continue
+                    openings[child].pop()
+                    pairs.add(position)
         elif name != "!":
             parents[i] = max((openings[p][-1] for p in _PARENTS.get(name, ())
                               if openings.get(p)), default=None)

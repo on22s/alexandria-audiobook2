@@ -618,6 +618,8 @@ OMITTED_ENDS = (
 DISTANT_PAIRS = (
     ("b", "<menu>", "<dialog open>"),
     ("s", "<main>", "<header>"),
+    ("div", "<Tr>", "<Td>"),
+    ("b", "<Li>", "<Option>"),
 )
 
 
