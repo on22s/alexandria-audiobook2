@@ -60,6 +60,24 @@ def split_units(chunk):
     return units
 
 
+def get_compact_units(chunk, analysis):
+    """Give each recognized angle line a label and keep attribute quotes literal."""
+    lines = (analysis or {}).get("html_lines")
+    if not lines:
+        return split_units(chunk), set()
+    units, tags = [], set()
+    cursor = 0
+    for start in lines:
+        units.extend(split_units(chunk[cursor:start]))
+        end = chunk.find("\n", start)
+        cursor = len(chunk) if end < 0 else end
+        tag = chunk[start:cursor].strip()
+        units.append(tag)
+        tags.add(tag)
+    units.extend(split_units(chunk[cursor:]))
+    return units, tags
+
+
 def norm(t):
     return re.sub(r"\W+", "", t or "").lower()
 
@@ -67,9 +85,20 @@ def norm(t):
 COMPACT_USER_TEMPLATE = "Label every line.\n\n{units}"
 
 
-def build_compact_prompt(units, system_prompt=None, user_prompt_template=None):
+def build_compact_prompt(units, system_prompt=None, user_prompt_template=None, *, chunk=None, quote_analysis=None):
     body = "\n".join(f"N{i}: {u}" for i, u in enumerate(units, 1))
-    return (system_prompt if system_prompt is not None else COMPACT_SYSTEM,
+    system = system_prompt if system_prompt is not None else COMPACT_SYSTEM
+    if hints := (quote_analysis or {}).get("html_hints"):
+        from bracket_roles import get_html_hint_prompt
+        # Compact labels number the units, not the physical source lines.
+        cursor, numbers = 0, []
+        for number, unit in enumerate(units, 1):
+            start = chunk.index(unit, cursor)
+            cursor = start + len(unit)
+            if chunk.count("\n", 0, start) + 1 in hints:
+                numbers.append(number)
+        system += get_html_hint_prompt(numbers)
+    return (system,
             (user_prompt_template if user_prompt_template is not None else COMPACT_USER_TEMPLATE).format(units=body))
 
 
@@ -140,12 +169,13 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
     from pass_quality import analyze_outer_quote_regions
     import three_pass_generate as TPG
 
-    units = split_units(chunk)
+    quote_analysis = TPG.get_segment_analysis(chunk, params, quote_analysis)
+    units, tags = get_compact_units(chunk, quote_analysis)
     if not units:
         return []
     sys_prompt, user_prompt = build_compact_prompt(
         units, getattr(params, "compact_system_prompt", None),
-        getattr(params, "compact_user_prompt_template", None))
+        getattr(params, "compact_user_prompt_template", None), chunk=chunk, quote_analysis=quote_analysis)
     ceiling = TPG.resolve_completion_ceiling(
         max(1, len(chunk.split())), params, reasoning_allowance=params.reasoning_allowance)
     cap = min(params.max_tokens, ceiling, COMPACT_MAX_TOKENS)
@@ -160,12 +190,17 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
         if attempt_sink is not None:
             attempt_sink.append(attempt)
 
+    def analyze_unit(unit):
+        if unit in tags:
+            return {"regions": []}
+        return analyze_outer_quote_regions(unit)
+
+    use_analysis = (TPG.get_segment_auto_quote_policy(params) or quote_analysis.get("html_lines")
+                    or quote_analysis.get("initial_depth") or quote_analysis.get("unverified_carried_ranges"))
     return call_llm_for_entries(
         client, model_name, sys_prompt, TPG.get_segment_user_prompt(user_prompt, quote_analysis), bounded,
         log_name="llm_responses.log", label="SEGMENT_COMPACT", max_retries=0,
-        transform_entries=lambda rows: get_compact_entries(rows, units, analyze_outer_quote_regions),
+        transform_entries=lambda rows: get_compact_entries(rows, units, analyze_unit),
         validate_entries=lambda entries: TPG.validate_segment_for_params(
-            chunk, entries, params, quote_analysis=quote_analysis if (
-                TPG.get_segment_auto_quote_policy(params) or (quote_analysis or {}).get("initial_depth")
-                or (quote_analysis or {}).get("unverified_carried_ranges")) else None),
+            chunk, entries, params, quote_analysis=quote_analysis if use_analysis else None),
         attempt_observer=observe) or []

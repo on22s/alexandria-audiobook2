@@ -2993,6 +2993,33 @@ def _is_auto_reporting_subject(match, *, attached):
 
 def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False):
     """Return a role only for a governing tag, a display, or a lexical use."""
+    # A quotative particle supplies the speech tag even without punctuation.
+    if policy is True:
+        tail = suffix.lstrip()
+        # Keep example leads within the same sentence as the time or condition.
+        if tail.startswith(("と言う時", "と言うとき", "と言う場合", "と言ったら")):
+            if re.search(r"(?:たとえば|例えば|仮に)[^。！？.!?\r\n]*$", prefix):
+                return "AMBIGUOUS"
+        # Preserve sentence punctuation and explicit voice reports even
+        # where the particle could introduce a name or comparison.
+        # In the older spellings, と云うと and と言うのです report
+        # what someone said rather than introducing a name.
+        elif (tail.startswith(("という", "といった", "として", "とする", "とせ", "とでも",
+                               "と呼ばれ", "とよばれ", "と名付け", "と名づけ", "となづけ",
+                               "と称し", "と称す", "と称さ", "と名乗", "と言った名前"))
+              or re.match(r"と(?:言う|云う|いふ|云ふ)(?!と|の(?:だ|です))[\w、]", tail)
+              # っていう names like という; っていうんだ and っていうのです report speech.
+              or re.match(r"っていう(?!ん|と|の(?:だ|です))[\w、]", tail)
+              # After って, look for a noun followed by a particle or
+              # copula. A verb such as 言った or 叫んだ still reports speech.
+              or re.match(r"って(?:いう)?(?:[おご]?[一-鿿々ァ-ヶー]+(?=[をはがにへでのもとだ。、]|$)|"
+                          r"[ぁ-ん]+(?<![ただ])[をはが])", tail)
+              or re.match(r"라고\s*(?:불(?:리|렸)|하는\s+[가-힣])", tail)):
+            if (body.rstrip()[-1:] not in _SENTENCE_END
+                    and not re.match(r"(?:と(?:いう|言う|云う|いふ|云ふ)|って(?:いう)?)声(?:です|だ|が|を|は|に|で|[。、]|$)", tail)):
+                return "AMBIGUOUS"
+        if tail.startswith(("と", "って", "라고")) or re.match(r"[^\S\r\n\u2028\u2029]*고(?=\s|$)", suffix):
+            return "SPOKEN"
     attached = policy != GROUNDED_AUTO_QUOTE_ROLES
     clause_policy = policy in _AUTO_CLAUSE_POLICIES
     starts_sentence = policy in _AUTO_ADJACENT_POLICIES and body.rstrip()[-1:] in _SENTENCE_END and suffix.lstrip()[:1].isupper()
@@ -4102,6 +4129,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     german_inches = {_number_mark_token(source_text, at)
                      for at in source_analysis.get("carried_german_inches", _classify_german_high_marks(source_text)[2])}
     content_ranges = [(start, end) for _, start, end, _ in adopted_spans]
+    for start in source_analysis.get("html_lines", ()):
+        end = source_text.find("\n", start)
+        content_ranges.append((start, len(source_text) if end < 0 else end))
     spoken_ranges = content_ranges
     inner_terms = source_analysis.get("inner_quote_terms")
     if inner_terms and _matches_region_partition(source_analysis["regions"], entries):
@@ -4893,10 +4923,14 @@ def _get_ordinary_checkpoint_end(rows, cursor, source):
     return None
 
 
-def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True,
+def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
                               unverified_parent=False, previous_tail=""):
     """Carry quote evidence across admitted cuts and adaptive splits."""
+    html = None
+    if bracket_roles and bracket_roles.get("angle", "narration") != "narration":
+        from bracket_html import get_html_lines
+        html = get_html_lines(chunks)
     depth = initial_depth
     outer_opener = initial_outer_opener
     unverified = False
@@ -4906,20 +4940,37 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         unmarked = bool(depth and (index or previous_tail) and _DEFER_UNMARKED_QUOTE_PARAGRAPHS
                         and not _is_quote_reopener(chunk.lstrip()[:1], outer_opener, QUOTE_MARKS))
         next_head = chunks[index + 1] if index + 1 < len(chunks) else ""
+        lines = html[index] if html else {}
+        # Attribute delimiters are data. Preserve offsets and restore the
+        # original spelling before any source, gate or checkpoint comparison.
+        masked, restore = chunk, {}
+        if lines and ('"' in chunk or "'" in chunk):
+            from bracket_html import get_masked_attributes
+            masked, restore = get_masked_attributes(chunk, lines)
         analysis = analyze_outer_quote_regions(
-            chunk, initial_depth=depth, initial_outer_opener=outer_opener,
+            masked, initial_depth=depth, initial_outer_opener=outer_opener,
             allow_open_end=allow_open_end or index + 1 < len(chunks),
             unverified_continuation=unverified_parent or unverified,
             mixed_siblings=mixed_siblings, auto_quote_roles=auto_quote_roles,
             previous_tail=chunks[index - 1] if index else previous_tail, unmarked_start=unmarked,
             next_head=next_head)
+        if html and "<" in chunk:
+            analysis["html_lines"] = lines
+        if lines:
+            from bracket_roles import get_html_hint_lines
+            if restore:
+                analysis["html_attributes"] = True
+                analysis["regions"] = [{**r, "text": r["text"].translate(restore)} for r in analysis["regions"]]
+            if not analysis["regions"] and not analysis.get("initial_depth") and not analysis.get("final_depth"):
+                analysis["regions"] = [{"type": "NARRATOR", "text": chunk.strip()}]
+            analysis["html_hints"] = get_html_hint_lines(chunk, analysis, bracket_roles)
         yield analysis
         depth = analysis["final_depth"]
         unverified = analysis.get("unverified_open_end", False)
         outer_opener = analysis.get("final_outer_opener")
 
 
-def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False):
+def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False, bracket_roles=None):
     """A valid saved prefix covers exactly the committed chunks, no more."""
     if not isinstance(segmented, list) or type(chunks_done) is not int:
         return False
@@ -4930,7 +4981,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     if auto_quote_roles:
         cursor = 0
         ordinary_start = 0
-        analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles)
+        analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles,
+                                             bracket_roles=bracket_roles)
         for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
             spans = get_auto_quote_reply_spans(chunk, analysis, auto_quote_roles)
             if not spans:

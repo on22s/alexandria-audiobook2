@@ -25,6 +25,7 @@ import time
 import uuid
 import zipfile
 from bisect import bisect_right
+from functools import lru_cache
 from contextlib import contextmanager, ExitStack
 from typing import Annotated, Any, List, NamedTuple, Optional
 
@@ -80,7 +81,7 @@ from speech_verification_receipt import get_speech_verification_chunk_view
 from utils import safe_load_json, is_path_inside, is_windows_reserved_device_name
 from project import (GENERATION_INPUTS_CHANGED, CHAPTER_EXPORT_DIR, CHAPTER_TEMPLATE_FIELDS, NARRATOR_GENERATION_FIELDS,
                      DEFAULT_CHAPTER_TEMPLATE, get_chapter_export_rows, get_chapter_selection, get_index_selection,
-                     get_chunk_generation_requests, get_playback_pause_plan,
+                     get_chunk_generation_requests, get_playback_pause_plan, group_into_chunks,
                      get_playback_trim_plan, get_speaker)
 from runtime_estimate import get_book_runtime_estimate
 from routers.voices import get_script_speaker
@@ -684,10 +685,61 @@ class _EditorDeliveryCast:
         return views
 
 
+@lru_cache(maxsize=1)
+def _get_script_html_choices(path, version):
+    """Index flagged occurrences once per script revision, not on every poll."""
+    script = safe_load_json(path, [])
+    if not any(isinstance(row, dict) and row.get("html_choice") for row in script):
+        return {}
+    if not all(isinstance(row, dict) for row in script):
+        return {}
+    # Grouping strips angle brackets and can verbalize symbols. Reuse its
+    # source indices instead of guessing how the Editor text was spelled.
+    choices = {}
+    for group in group_into_chunks(script, include_source_indices=True):
+        indices = group["source_entry_indices"]
+        text = group["text"]
+        entry = script[indices[0]] if len(indices) == 1 else {}
+        choice = entry.get("html_choice")
+        flag = None
+        if (isinstance(choice, dict) and choice.get("model") in ("html", "story")
+                and choice.get("role") in ("system", "speech")):
+            flag = {"model": choice["model"], "role": choice["role"]}
+            if choice.get("origin") in ("model", "marks", "paste"):
+                flag["origin"] = choice["origin"]
+            if choice["model"] == "story" and isinstance(entry.get("speaker"), str):
+                flag["speaker"] = entry["speaker"]
+        choices.setdefault(text, []).append(flag)
+    return {text: flags for text, flags in choices.items() if any(flags)}
+
+
+def _get_editor_html_choices(chunks):
+    # Project grouping keeps short tag lines separate. Never switch the
+    # speaker of surrounding prose or guess which duplicate was deleted.
+    try:
+        version = get_chunk_state_file_version(SCRIPT_PATH)
+    except ValueError:
+        return {}
+    choices = _get_script_html_choices(SCRIPT_PATH, version) if version else {}
+    if not choices:
+        return {}
+    positions = {}
+    for index, chunk in enumerate(chunks):
+        text = chunk.get("text")
+        if isinstance(text, str) and text in choices:
+            positions.setdefault(text, []).append(index)
+    return {index: flag for text, flags in choices.items() if len(positions.get(text, ())) == len(flags)
+            for index, flag in zip(positions[text], flags, strict=True) if flag}
+
+
 def _get_editor_chunk_views(chunks, book_token):
     views = []
-    for chunk in chunks:
+    choices = _get_editor_html_choices(chunks)
+    for index, chunk in enumerate(chunks):
         view = get_speech_verification_chunk_view(chunk, book_token, project_manager.get_chunk_audio_path)
+        view.pop('html_choice', None)
+        if index in choices:
+            view['html_choice'] = dict(choices[index])
         view.pop('_retained_take', None)
         view.pop('clone_ignores_delivery', None)
         for field in DELIVERY_VIEW_FIELDS:
