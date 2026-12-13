@@ -140,7 +140,9 @@ def resolve_training_base(model_name):
 
     folder = Path(model_name)
     if not folder.is_dir():
-        folder = Path(snapshot_download(repo_id=model_name, allow_patterns=[f"*{ext}" for ext in _BASE_SUFFIXES]))
+        # user-chosen base; the resolved snapshot commit is recorded in training_meta.
+        folder = Path(snapshot_download(  # nosec B615
+            repo_id=model_name, allow_patterns=[f"*{ext}" for ext in _BASE_SUFFIXES]))
     return folder
 
 
