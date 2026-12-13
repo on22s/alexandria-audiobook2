@@ -486,6 +486,32 @@ class SoundDesignMixTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'source changed during mixing'):
             self.render(np.zeros(5), [self.cue(facts, rate=48000)], rate=48000)
 
+    def test_canonical_stream_is_rehashed_after_the_mix_reads_it(self):
+        facts = self.asset(np.arange(100, dtype=np.int32))
+        path = self.assets.directory / (facts['asset_id'] + '.pcm'); original = path.read_bytes()
+        read = mixer._read_frames
+        def change_during_mix(*args):
+            changed = bytearray(original); changed[-1] ^= 1; path.write_bytes(changed)
+            return read(*args)
+        with patch('sound_design_assets._version', return_value=('same observed version',)), \
+                patch.object(mixer, '_read_frames', side_effect=change_during_mix), \
+                self.assertRaisesRegex(ValueError, 'Sound asset changed during mixing'):
+            self.render(np.zeros(5), [self.cue(facts, frames=3)])
+
+    def test_original_snapshot_is_charged_to_the_staging_directory(self):
+        import sys
+        facts = self.asset([1, 2, 3]); opened = []
+        open_file = tempfile.TemporaryFile
+        def record(*args, **kwargs):
+            opened.append((sys._getframe(1).f_code.co_name, kwargs.get('dir')))
+            return open_file(*args, **kwargs)
+        with patch.object(mixer.tempfile, 'TemporaryFile', new=record):
+            self.render(np.zeros(5), [self.cue(facts, rate=48000)], rate=48000)
+        snapshots = [directory for caller, directory in opened if caller == '_save_original_prefix']
+        self.assertEqual(1, len(snapshots), opened)
+        self.assertIsNotNone(snapshots[0])
+        self.assertTrue(Path(snapshots[0]).name.startswith('.sound-mix-'))
+
     def test_original_copy_checks_cancellation_before_reading_the_next_block(self):
         facts = self.asset(np.arange(48000, dtype=np.int32), rate=48000)
         save = mixer._save_original_prefix
