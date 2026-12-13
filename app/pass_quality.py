@@ -5417,7 +5417,7 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
         closers.add(end_pos)
         if conts:
             pair_conts[start_pos] = set(conts)
-            for p_open, next_open in zip((start_pos, *conts), conts):
+            for p_open, next_open in zip((start_pos, *conts[:-1]), conts, strict=True):
                 opened[p_open] = next_open
             pairs[conts[-1]] = end_pos
     closers = {pos for pos in closers if pos + 1 == len(source) or not source[pos + 1].isalnum()}
