@@ -36,6 +36,37 @@ class MediaProcessTests(unittest.TestCase):
                 cancellation_errors=(SnapshotCancelled,))
         self.assertIs(cancelled, result.exception)
 
+    def test_failed_stop_preserves_only_declared_cancellation_and_closes_owner(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        from audio_generation_owner import AudioGenerationCancelled
+        for declared in (True, False):
+            with self.subTest(declared=declared):
+                process = Mock(stdout=None, stderr=BytesIO())
+                process.poll.return_value = None
+                cancelled = AudioGenerationCancelled('take cancelled')
+                failure = PermissionError('stop denied')
+                check = Mock(side_effect=[None, cancelled])
+                expected = cancelled if declared else failure
+                with patch('media_process.start_owned_subprocess', return_value=process), \
+                        patch('media_process.stop_owned_subprocess', side_effect=failure) as stop, \
+                        self.assertRaises(type(expected)) as raised:
+                    run_owned_media_check(['probe'], check, 5,
+                        cancellation_errors=(AudioGenerationCancelled,) if declared else ())
+                self.assertIs(expected, raised.exception)
+                if declared:
+                    self.assertIs(failure, cancelled.__cause__)
+                stop.assert_called_once_with(process, timeout=1, force_after_grace=True)
+                process._alexandria_control.close.assert_called_once_with()
+
+    def test_stop_guard_uses_explicit_error_even_inside_an_outer_handler(self):
+        from subprocess_ownership import keep_export_cancellation_primary, OwnedSubprocessCancelled
+        try:
+            raise OwnedSubprocessCancelled('unrelated outer error')
+        except OwnedSubprocessCancelled:
+            with self.assertRaisesRegex(OSError, 'stop failed'), keep_export_cancellation_primary(None):
+                raise OSError('stop failed') from None
+
     def test_timeout_retains_callback_ownership_until_its_write_unwinds(self):
         entered, release, expired = threading.Event(), threading.Event(), threading.Event()
         def consume(_block):
