@@ -5571,17 +5571,17 @@ def get_uncased_name_attestation_verdict(name, source_text, min_attestations,
             else NAME_ATTESTATION_UNVERIFIABLE)
 
 
-# Nominative ending -> regular cases and forms shared with another name.
-# Александра can be a nominative in its own right. Conversely, Ивану
-# can be the dative of Иван as well as the accusative of Ивана.
+# Nominative ending -> independent inflections and forms needing corroboration.
+# Александра, Александру and Александре can all refer to Александра.
+# Keep the direct Мария -> Марию match for -ия names (#3072).
 _RUSSIAN_CASE_ENDINGS = {
-    "ия": (("ии", "ию", "ией", "иею"), None),
-    "ий": (("ию", "ием", "ии"), "ия"),
-    "а": (("ы", "и", "е", "ой", "ою"), "у"),
-    "я": (("и", "е", "ю", "ей", "ею", "ёй", "ёю"), None),
-    "й": (("ю", "ем", "е"), "я"),
-    "ь": (("ю", "ем", "е", "и", "ью"), "я"),
-    "": (("у", "ом", "е"), "а"),
+    "ия": (("ии", "ию", "ией", "иею"), ()),
+    "ий": (("ием",), ("ия", "ии", "ию")),
+    "а": (("ы", "ой", "ою"), ("и", "у", "е")),
+    "я": (("и", "е", "ю", "ей", "ею", "ёй", "ёю"), ()),
+    "й": (("ем",), ("я", "ю", "е")),
+    "ь": (("ем", "ью"), ("я", "ю", "е", "и")),
+    "": (("ом",), ("а", "у", "е")),
 }
 
 
@@ -5597,7 +5597,7 @@ def _get_name_attestation_pattern(name):
             cases, shared = _RUSSIAN_CASE_ENDINGS[ending]
             forms = [ending, "(?P<inflected>" + "|".join(cases) + ")"]
             if shared:
-                forms.append(f"(?P<shared>{shared})")
+                forms.append("(?P<shared>" + "|".join(shared) + ")")
             return stem + "(?:" + "|".join(forms) + ")"
     # re.IGNORECASE cannot expand a single sharp s to two letters.
     return re.sub("ss|ß", "(?:ss|ß)", re.escape(name), flags=re.IGNORECASE)
@@ -15583,9 +15583,13 @@ def _has_conflicting_tag_title(subject, speaker, established_names):
     # word in the same position (St. Clare) excludes it.
     surname = _get_st_surname_words(titles, words)
     answer_surname = _get_st_surname_words(answer_titles, answer_words)
-    if any(get_speaker_identity_key(a) != get_speaker_identity_key(b)
-           for a, b in zip(surname, answer_surname, strict=False)):
-        return True
+    # The reader can stop at the J in St. J. Rivers. An initial on either
+    # side leaves the surname uncertain, but outer titles can still conflict.
+    if not any(len(get_speaker_identity_key(parts[0])) == 1
+               for parts in (surname, answer_surname) if parts):
+        if any(get_speaker_identity_key(a) != get_speaker_identity_key(b)
+               for a, b in zip(surname, answer_surname, strict=False)):
+            return True
     # A titled Saint John can fit St. John without proving they are the same person.
     if _is_dotted_title_name(subject) and titles == ["st"] and answer_surname:
         return False

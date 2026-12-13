@@ -542,6 +542,18 @@ class SourceProofTests(unittest.TestCase):
 
         self.assertIsNone(_get_direct_speech_tag(" said Mrs. j. Vale.", set()))
 
+    def test_unresolved_st_surnames_with_an_initial_do_not_conflict(self):
+        for subject, answer in (("St. J. Rivers", "ST. JOHN RIVERS"),
+                                ("St. J. Rivers", "ST. RIVERS"),
+                                ("Mr. St. J. Rivers", "MR. ST. RIVERS"),
+                                ("St. A. Moss", "ST. MOSS"),
+                                ("St. Moss", "ST. A. MOSS"),
+                                ("St. Moss", "ST. A MOSS")):
+            with self.subTest(subject=subject, answer=answer):
+                self.check_tag(f"“Wait,” said {subject}.", {answer, "BEA"}, None, set())
+        self.check_tag("“Wait,” said Mr. St. J. Rivers.", {"MRS. ST. RIVERS", "BEA"},
+                       None, {"MRS. ST. RIVERS"})
+
     def test_unresolved_st_surnames_distinguish_clare_from_john(self):
         self.check_tag("“Wait,” said St. John.", {"MR. ST. JOHN RIVERS", "BEA"}, None, set())
         for spelling in ("St.", "Saint"):

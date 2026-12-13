@@ -458,11 +458,36 @@ class InflectedNameTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.check_name(name, f"{shared}. {shared}.", False)
         long_text = "Тихо. " * 1200
-        for form in ("Александр", "Александру", "Александром", "Александре"):
+        for form in ("Александр", "Александром"):
             with self.subTest(form=form):
                 self.check_name("АЛЕКСАНДР", f"Александра. Александра. {form}. " + long_text, True)
-        self.check_name("ЕВГЕНИЙ", "Евгения. Евгения. Евгению. " + long_text, True)
-        self.check_name("АЛЕКСАНДР", "Александра. Александра. александру.", False)
+        self.check_name("ЕВГЕНИЙ", "Евгения. Евгению. Евгением. " + long_text, True)
+        self.check_name("АЛЕКСАНДР", "Александра. Александра. александром.", False)
+        for name, forms in (("АЛЕКСАНДР", "Александра. Александру. Александре."),
+                            ("АЛЕКСАНДР", "Александру. Александре. Александре."),
+                            ("ВАЛЕНТИН", "Валентина. Валентину. Валентине."),
+                            ("ЕВГЕНИЙ", "Евгения. Евгении. Евгению."),
+                            ("ЮЛИЙ", "Юлии. Юлию. Юлии."),
+                            ("ВАЛЕРИЙ", "Валерия. Валерии. Валерию."),
+                            ("СТАНИСЛАВ", "Станислава. Станиславе. Станиславу."),
+                            ("СВЕТ", "Света. Свете. Свету."),
+                            ("ВАЛЕНТИНА", "Валентине. Валентине. Валентине."),
+                            ("ФЕОДОСИЙ", "Они жили в Феодосии.")):
+            with self.subTest(name=name, forms=forms):
+                self.check_name(name, forms, False)
+
+    def test_russian_shared_endings_count_only_with_an_independent_form(self):
+        for name, shared, independent in (
+                ("АЛЕКСАНДР", ("Александру", "Александре"), "Александром"),
+                ("ЕВГЕНИЙ", ("Евгении", "Евгению"), "Евгением"),
+                ("ОЛЬГА", ("Ольги", "Ольге", "Ольгу"), "Ольгой"),
+                ("АЛЕКСЕЙ", ("Алексея", "Алексею", "Алексее"), "Алексеем"),
+                ("ИГОРЬ", ("Игоря", "Игорю", "Игоре"), "Игорем"),
+                ("ЛЮБОВЬ", ("Любови",), "Любовью")):
+            for form in shared:
+                with self.subTest(name=name, form=form):
+                    self.check_name(name, f"{form}. {form}.", False)
+                    self.check_name(name, f"{form}. {form}. {independent}. " + "Тихо. " * 1200, True)
 
     def test_sharp_s_preserves_capitalization_word_boundaries_and_counts(self):
         for name, word in (("WEISS", "Weiß"), ("WEIß", "Weiss"), ("WEISS", "WEIẞ")):
@@ -474,13 +499,15 @@ class InflectedNameTests(unittest.TestCase):
 
     def test_russian_cases_count_whole_capitalized_names_only(self):
         for name, word in (("МАРИЯ", "Марию"), ("МАРИЯ", "Марии"), ("АННА", "Анной"),
-                           ("ОЛЬГА", "Ольги"), ("АЛЕКСЕЙ", "Алексею"), ("ИВАН", "Иваном"),
-                           ("ДМИТРИЙ", "Дмитрии"), ("ИГОРЬ", "Игорю"), ("ИЛЬЯ", "Ильёй")):
+                           ("АННА", "Анны"), ("АННА", "Анною"), ("АЛЕКСЕЙ", "Алексеем"),
+                           ("ИВАН", "Иваном"), ("ДМИТРИЙ", "Дмитрием"), ("ИГОРЬ", "Игорем"),
+                           ("ЛЮБОВЬ", "Любовью"), ("ИЛЬЯ", "Ильёй")):
             with self.subTest(name=name, word=word):
                 self.check_name(name, f"Ждали {word}.", True)
         self.check_name("ИВАН", "Иван. Ивана. Ивану. Иваном. " + "Тихо. " * 1200, True)
         for name, word in (("МАРИЯ", "Марину"), ("ИВАН", "Иванову"), ("АННА", "Аннет"),
-                           ("ИВАН", "ивану"), ("ИВАН", "Иванович"), ("IVAN", "Ivana")):
+                           ("ДМИТРИЙ", "Дмитрии"), ("ИВАН", "ивану"), ("ИВАН", "Иванович"),
+                           ("IVAN", "Ivana")):
             with self.subTest(name=name, word=word):
                 self.check_name(name, word + ".", False)
 
