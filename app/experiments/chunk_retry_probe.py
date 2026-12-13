@@ -1,6 +1,6 @@
 """How often does one chunk actually pass? Goal 3.1.
 
-WHY A SINGLE CHUNK. grimgar03 reached 49/49 on one run and died at chunk 11 on
+WHY A SINGLE CHUNK. seriesb03 reached 49/49 on one run and died at chunk 11 on
 the next, both on qwen3-14b against the same source. Script generation runs at
 temperature 0.6, so chunk outcomes are a distribution, not a fact - and a
 whole-book rerun costs 2.5 hours to sample that distribution exactly once.

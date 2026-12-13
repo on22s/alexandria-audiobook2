@@ -47,7 +47,7 @@ sys.path.insert(0, APP)
 from experiments.scoring import alias_groups, same_speaker
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("grimgar03", "index18", "mushoku16", "owarimonogatari3")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 SPECIAL = {"UNKNOWN", "UNNAMED", "NOT_DIALOGUE"}
 POOLS = (4, 6, 8, 12, 20, 999)
 

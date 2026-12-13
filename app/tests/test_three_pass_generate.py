@@ -1765,7 +1765,7 @@ class HardMaxTokensFollowsConfigTests(unittest.TestCase):
 
 class ReasoningTokensFromTraceTests(unittest.TestCase):
     """llama.cpp returns message.reasoning_content but no usage reasoning_tokens.
-    The allowance then never grew, and Re:Zero vol. 3 failed pass 1 with
+    The allowance then never grew, and local_title_001 vol. 3 failed pass 1 with
     'cannot grow beyond 512' under Muse reasoning low (2026-09-15)."""
 
     def test_the_attempt_record_estimates_reasoning_from_the_trace(self):

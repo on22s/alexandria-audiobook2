@@ -58,7 +58,7 @@ from experiments.stats import exact_mcnemar  # noqa: E402
 # UNKNOWN means it declined to name a speaker. Counting UNKNOWN as a success
 # because it is not NARRATOR inflated three-pass by 10-37 points on 2026-08-20
 # and reversed the ranking on two of three books - it has 118 UNKNOWN lines on
-# mushoku16 alone. An explicit "I cannot tell" is a better failure than a wrong
+# seriesa16 alone. An explicit "I cannot tell" is a better failure than a wrong
 # guess, and it is still a failure.
 UNATTRIBUTED = {"NARRATOR", "UNKNOWN", "", "?"}
 ROOTS = [REPO]

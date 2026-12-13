@@ -1,6 +1,6 @@
 """Is our EPUB extractor losing or mangling text that another one keeps?
 
-WHY ASK. index18 sat in the corpus for weeks with 6,662 replacement characters
+WHY ASK. setcx18 sat in the corpus for weeks with 6,662 replacement characters
 and not one quotation mark, and 32 experiment artifacts were built on it. Our
 own extractor re-reads the same EPUB with zero replacements and 1,406 quote
 pairs, so THAT file did not come from this code path - but "our extractor is
@@ -9,7 +9,7 @@ fine on one book" is not a finding, it is a sample of one.
 WHAT IS COMPARED. Not prettiness: the properties that decided real results
 here.
 
-  replacement characters   what destroyed index18
+  replacement characters   what destroyed setcx18
   quote marks              the dialogue map, and therefore attribution, is
                            built from them
   paragraph breaks         spans may not cross one; without them the map

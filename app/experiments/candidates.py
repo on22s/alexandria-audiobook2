@@ -27,7 +27,7 @@ def tag_candidates(segmented, index, roster, window=2):
 
     The only relation that is actual evidence of who is speaking: a vocative
     ("Nina, listen") names the listener, and a bare mention names neither.
-    Measured on mushoku16, only 6.8% of wrong answers had one of these nearby,
+    Measured on seriesa16, only 6.8% of wrong answers had one of these nearby,
     against 31% that merely had the name nearby somehow.
     """
     out = []

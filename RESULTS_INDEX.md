@@ -1,12 +1,12 @@
 # Results index
 
-Generated 2026-12-12 from `ab_test_runtime/experiments/` — 1820 artifacts, 3123 arms.
+Generated 2026-12-13 from `ab_test_runtime/experiments/` — 1820 artifacts, 3091 arms.
 
 Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_index.csv`.
 
-`resolution_tier` says how confidently an artifact's origin is known: `provenance` records the script and its arguments and can be re-run exactly (`replayable=yes`); `git+naming` means the producing script and the commit that added the file are known but the arguments are not, so it can be read but not reproduced; `none` is neither. 999 of 4414 rows are replayable.
+`resolution_tier` says how confidently an artifact's origin is known: `provenance` records the script and its arguments and can be re-run exactly (`replayable=yes`); `git+naming` means the producing script and the commit that added the file are known but the arguments are not, so it can be read but not reproduced; `none` is neither. 999 of 4387 rows are replayable.
 
-`cited_by_goal` is populated on 340 rows of 4414. It lists goals that cite an artifact by filename. An empty value means no filename citation was found for that artifact.
+`cited_by_goal` is populated on 340 rows of 4387. It lists goals that cite an artifact by filename. An empty value means no filename citation was found for that artifact.
 
 `evidence_status` comes from the committed audit snapshots. `supported_structure` validates provenance shape only; `supported_measurement` is the strongest attribution classification. `not_audited` is explicit and must not be treated as support.
 
@@ -23,77 +23,77 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | aligned | 385 | 70.9% | exploratory | ok | False | 1295.5s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | fixed | 385 | 71.4% | exploratory | ok | False | 1295.5s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | aligned | 385 | 70.9% | exploratory | ok | False | 1295.5s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | fixed | 385 | 71.4% | exploratory | ok | False | 1295.5s |
 
 ## batch_contiguity
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | contiguous | 385 | 74.5% | exploratory | ok | False | 5518.1s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | scattered | 385 | 57.9% | exploratory | ok | False | 5518.1s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | contiguous | 92 | 75.0% | exploratory | ok | False | 10801.7s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scattered | 92 | 67.4% | exploratory | ok | False | 10801.7s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | contiguous | 133 | 68.4% | exploratory | ok | False | 15992.9s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scattered | 133 | 31.6% | exploratory | ok | False | 15992.9s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | contiguous | 162 | 53.7% | exploratory | ok | False | 19624.4s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scattered | 162 | 35.2% | exploratory | ok | False | 19624.4s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | contiguous | 133 | 68.4% | exploratory | ok | False | 15992.9s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scattered | 133 | 31.6% | exploratory | ok | False | 15992.9s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | contiguous | 385 | 74.5% | exploratory | ok | False | 5518.1s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | scattered | 385 | 57.9% | exploratory | ok | False | 5518.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | contiguous | 162 | 53.7% | exploratory | ok | False | 19624.4s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scattered | 162 | 35.2% | exploratory | ok | False | 19624.4s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | contiguous | 92 | 75.0% | exploratory | ok | False | 10801.7s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scattered | 92 | 67.4% | exploratory | ok | False | 10801.7s |
 
 ## batch_size
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | b1 | 400 | 60.5% | exploratory | ok | False | 3853.3s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | b25 | 400 | 79.2% | exploratory | ok | False | 3853.3s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | b5 | 400 | 69.0% | exploratory | ok | False | 3853.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b1 | 400 | 54.0% | exploratory | ok | False | 2298.0s |
-| grimgar03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b1 | 400 | 52.8% | exploratory | ok | False | 2647.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b10 | 400 | 54.0% | exploratory | ok | False | 2298.0s |
-| grimgar03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b10 | 400 | 52.0% | exploratory | ok | False | 2647.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 400 | 62.3% | exploratory | ok | True | 2990.1s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 400 | 59.8% | exploratory | ok | True | 2990.1s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b25 | 400 | 55.5% | exploratory | ok | False | 2298.0s |
-| grimgar03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b25 | 400 | 55.8% | exploratory | ok | False | 2647.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b5 | 400 | 54.0% | exploratory | ok | False | 2298.0s |
-| grimgar03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b5 | 400 | 52.0% | exploratory | ok | False | 2647.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 400 | 63.7% | exploratory | ok | True | 2990.1s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b10 | 99 | 68.7% | exploratory | ok | False | 1851.3s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 99 | 66.7% | exploratory | ok | False | 1851.3s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b5 | 99 | 54.5% | exploratory | ok | False | 1851.3s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 99 | 54.5% | exploratory | ok | False | 1851.3s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b1 | 139 | 30.2% | exploratory | ok | False | 952.5s |
-| mushoku16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b1 | 139 | 28.8% | exploratory | ok | False | 1396.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b10 | 139 | 46.0% | exploratory | ok | False | 952.5s |
-| mushoku16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b10 | 139 | 38.1% | exploratory | ok | False | 1396.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 139 | 49.6% | exploratory | ok | True | 3425.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 139 | 51.8% | exploratory | ok | True | 3425.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b25 | 139 | 49.6% | exploratory | ok | False | 952.5s |
-| mushoku16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b25 | 139 | 46.8% | exploratory | ok | False | 1396.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b5 | 139 | 40.3% | exploratory | ok | False | 952.5s |
-| mushoku16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b5 | 139 | 37.4% | exploratory | ok | False | 1396.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 139 | 48.9% | exploratory | ok | True | 3425.6s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b10 | 162 | 36.4% | exploratory | ok | False | 2716.3s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 162 | 46.3% | exploratory | ok | True | 8526.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 162 | 46.3% | exploratory | ok | True | 8230.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 162 | 40.7% | exploratory | ok | True | 8526.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 162 | 40.7% | exploratory | ok | True | 8230.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 162 | 39.5% | exploratory | ok | False | 2716.3s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b5 | 162 | 26.5% | exploratory | ok | False | 2716.3s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 162 | 47.5% | exploratory | ok | True | 8526.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 162 | 47.5% | exploratory | ok | True | 8230.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 162 | 46.3% | exploratory | ok | False | 2716.3s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b1 | 139 | 30.2% | exploratory | ok | False | 952.5s |
+| seriesa16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b1 | 139 | 28.8% | exploratory | ok | False | 1396.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b10 | 139 | 46.0% | exploratory | ok | False | 952.5s |
+| seriesa16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b10 | 139 | 38.1% | exploratory | ok | False | 1396.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 139 | 49.6% | exploratory | ok | True | 3425.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 139 | 51.8% | exploratory | ok | True | 3425.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b25 | 139 | 49.6% | exploratory | ok | False | 952.5s |
+| seriesa16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b25 | 139 | 46.8% | exploratory | ok | False | 1396.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b5 | 139 | 40.3% | exploratory | ok | False | 952.5s |
+| seriesa16 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b5 | 139 | 37.4% | exploratory | ok | False | 1396.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 139 | 48.9% | exploratory | ok | True | 3425.6s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | b1 | 400 | 60.5% | exploratory | ok | False | 3853.3s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | b25 | 400 | 79.2% | exploratory | ok | False | 3853.3s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | b5 | 400 | 69.0% | exploratory | ok | False | 3853.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b1 | 400 | 54.0% | exploratory | ok | False | 2298.0s |
+| seriesb03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b1 | 400 | 52.8% | exploratory | ok | False | 2647.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b10 | 400 | 54.0% | exploratory | ok | False | 2298.0s |
+| seriesb03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b10 | 400 | 52.0% | exploratory | ok | False | 2647.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 400 | 62.3% | exploratory | ok | True | 2990.1s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 400 | 59.8% | exploratory | ok | True | 2990.1s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b25 | 400 | 55.5% | exploratory | ok | False | 2298.0s |
+| seriesb03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b25 | 400 | 55.8% | exploratory | ok | False | 2647.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | b5 | 400 | 54.0% | exploratory | ok | False | 2298.0s |
+| seriesb03 | qwen3-14b | cloud-a6000-LM | LM Studio loopback | 16384 | b5 | 400 | 52.0% | exploratory | ok | False | 2647.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 400 | 63.7% | exploratory | ok | True | 2990.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b10 | 162 | 36.4% | exploratory | ok | False | 2716.3s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 162 | 46.3% | exploratory | ok | True | 8526.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b100 | 162 | 46.3% | exploratory | ok | True | 8230.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 162 | 40.7% | exploratory | ok | True | 8526.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 162 | 40.7% | exploratory | ok | True | 8230.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 162 | 39.5% | exploratory | ok | False | 2716.3s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b5 | 162 | 26.5% | exploratory | ok | False | 2716.3s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 162 | 47.5% | exploratory | ok | True | 8526.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 162 | 47.5% | exploratory | ok | True | 8230.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 162 | 46.3% | exploratory | ok | False | 2716.3s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b10 | 99 | 68.7% | exploratory | ok | False | 1851.3s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b25 | 99 | 66.7% | exploratory | ok | False | 1851.3s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b5 | 99 | 54.5% | exploratory | ok | False | 1851.3s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | b50 | 99 | 54.5% | exploratory | ok | False | 1851.3s |
 
 ## because_production
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 400 | 55.5% | exploratory | ok | False | 4766.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 400 | 63.7% | exploratory | ok | False | 4766.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 49.6% | exploratory | ok | False | 2668.6s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 49.6% | exploratory | ok | True | 4564.3s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | because | 139 | 42.4% | exploratory | ok | True | 4564.3s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold_thinking | 139 | 43.2% | exploratory | ok | True | 4564.3s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 139 | 52.5% | exploratory | ok | False | 2668.6s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 49.6% | exploratory | ok | True | 4564.3s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 49.6% | exploratory | ok | False | 2668.6s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | because | 139 | 42.4% | exploratory | ok | True | 4564.3s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold_thinking | 139 | 43.2% | exploratory | ok | True | 4564.3s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 139 | 52.5% | exploratory | ok | False | 2668.6s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 400 | 55.5% | exploratory | ok | False | 4766.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 400 | 63.7% | exploratory | ok | False | 4766.2s |
 
 ## booknlp_baseline
 
@@ -105,1742 +105,660 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | id | 147 | 35.4% | historical_only | ok | False | 68.3s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | name | 147 | 49.0% | historical_only | ok | False | 68.3s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | id | 147 | 35.4% | historical_only | ok | False | 68.3s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | name | 147 | 49.0% | historical_only | ok | False | 68.3s |
 
 ## cascade
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 396 | 73.7% | exploratory | ok | False | 0.1s |
-| grimgar03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 400 | 77.8% | exploratory | ok | False | 0.1s |
-| grimgar03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 396 | 84.6% | exploratory | ok | False | 0.2s |
-| grimgar03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 396 | 57.3% | exploratory | ok | False | 0.1s |
-| grimgar03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 400 | 55.8% | exploratory | ok | False | 0.1s |
-| grimgar03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 396 | 82.3% | exploratory | ok | False | 0.2s |
-| index18 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cascade | 99 | 65.7% | exploratory | ok | False | 0.1s |
-| index18 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cheap-w1 | 99 | 62.6% | exploratory | ok | False | 0.1s |
-| index18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 99 | 69.7% | exploratory | ok | False | 0.1s |
-| index18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 99 | 73.7% | exploratory | ok | False | 0.1s |
-| index18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 99 | 63.6% | exploratory | ok | False | 0.1s |
-| index18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 99 | 62.6% | exploratory | ok | False | 0.1s |
-| index18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 99 | 62.6% | exploratory | ok | False | 0.1s |
-| index18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 99 | 57.6% | exploratory | ok | False | 0.1s |
-| mushoku16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 136 | 64.0% | exploratory | ok | False | 0.1s |
-| mushoku16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 139 | 64.0% | exploratory | ok | False | 0.1s |
-| mushoku16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 136 | 61.8% | exploratory | ok | False | 0.1s |
-| mushoku16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 136 | 50.0% | exploratory | ok | False | 0.1s |
-| mushoku16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 139 | 47.5% | exploratory | ok | False | 0.1s |
-| mushoku16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 136 | 55.1% | exploratory | ok | False | 0.1s |
-| mushoku16 | qwen3-32b | cloud-a6000-LM | LM Studio loopback | 16384 | cascade | 139 | 45.3% | exploratory | ok | False | 0.1s |
-| mushoku16 | qwen3-32b | cloud-a6000-LM | LM Studio loopback | 16384 | cheap-w1 | 139 | 47.5% | exploratory | ok | False | 0.1s |
-| owarimonogatari3 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cascade | 162 | 46.3% | exploratory | ok | False | 0.1s |
-| owarimonogatari3 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cheap-w1 | 162 | 42.6% | exploratory | ok | False | 0.1s |
-| owarimonogatari3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 162 | 54.9% | exploratory | ok | False | 0.1s |
-| owarimonogatari3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 162 | 56.2% | exploratory | ok | False | 0.1s |
-| owarimonogatari3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 162 | 59.9% | exploratory | ok | False | 0.1s |
-| owarimonogatari3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 162 | 40.1% | exploratory | ok | False | 0.1s |
-| owarimonogatari3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 162 | 42.0% | exploratory | ok | False | 0.1s |
-| owarimonogatari3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 162 | 54.3% | exploratory | ok | False | 0.1s |
+| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 136 | 64.0% | exploratory | ok | False | 0.1s |
+| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 139 | 64.0% | exploratory | ok | False | 0.1s |
+| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 136 | 61.8% | exploratory | ok | False | 0.1s |
+| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 136 | 50.0% | exploratory | ok | False | 0.1s |
+| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 139 | 47.5% | exploratory | ok | False | 0.1s |
+| seriesa16 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 136 | 55.1% | exploratory | ok | False | 0.1s |
+| seriesa16 | qwen3-32b | cloud-a6000-LM | LM Studio loopback | 16384 | cascade | 139 | 45.3% | exploratory | ok | False | 0.1s |
+| seriesa16 | qwen3-32b | cloud-a6000-LM | LM Studio loopback | 16384 | cheap-w1 | 139 | 47.5% | exploratory | ok | False | 0.1s |
+| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 396 | 73.7% | exploratory | ok | False | 0.1s |
+| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 400 | 77.8% | exploratory | ok | False | 0.1s |
+| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 396 | 84.6% | exploratory | ok | False | 0.2s |
+| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 396 | 57.3% | exploratory | ok | False | 0.1s |
+| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 400 | 55.8% | exploratory | ok | False | 0.1s |
+| seriesb03 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 396 | 82.3% | exploratory | ok | False | 0.2s |
+| seriesd3 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cascade | 162 | 46.3% | exploratory | ok | False | 0.1s |
+| seriesd3 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cheap-w1 | 162 | 42.6% | exploratory | ok | False | 0.1s |
+| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 162 | 54.9% | exploratory | ok | False | 0.1s |
+| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 162 | 56.2% | exploratory | ok | False | 0.1s |
+| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 162 | 59.9% | exploratory | ok | False | 0.1s |
+| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 162 | 40.1% | exploratory | ok | False | 0.1s |
+| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 162 | 42.0% | exploratory | ok | False | 0.1s |
+| seriesd3 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 162 | 54.3% | exploratory | ok | False | 0.1s |
+| setcx18 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cascade | 99 | 65.7% | exploratory | ok | False | 0.1s |
+| setcx18 | gemma-3-27b | cloud-a6000-LM | LM Studio loopback | 16384 | cheap-w1 | 99 | 62.6% | exploratory | ok | False | 0.1s |
+| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 99 | 69.7% | exploratory | ok | False | 0.1s |
+| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cascade | 99 | 73.7% | exploratory | ok | False | 0.1s |
+| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cascade | 99 | 63.6% | exploratory | ok | False | 0.1s |
+| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 99 | 62.6% | exploratory | ok | False | 0.1s |
+| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | cheap-w1 | 99 | 62.6% | exploratory | ok | False | 0.1s |
+| setcx18 | qwen3-14b + llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 16384 | cheap-w1 | 99 | 57.6% | exploratory | ok | False | 0.1s |
 
 ## closed_set
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-6 | 400 | 59.8% | historical_only | ok | False | 198.1s |
-| grimgar03 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-oracle | 400 | 65.5% | historical_only | ok | False | 198.1s |
-| grimgar03 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | open | 400 | 57.2% | historical_only | ok | False | 198.1s |
-| grimgar03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 400 | 62.3% | historical_only | ok | False | 1206.5s |
-| grimgar03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 70.5% | historical_only | ok | False | 1206.5s |
-| grimgar03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 400 | 61.5% | historical_only | ok | False | 1206.5s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-6 | 400 | 76.5% | exploratory | ok | False | 1489.6s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-oracle | 400 | 83.0% | exploratory | ok | False | 1489.6s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | open | 400 | 75.8% | exploratory | ok | False | 1489.6s |
-| grimgar03 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-6 | 400 | 52.5% | historical_only | ok | False | 285.2s |
-| grimgar03 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 58.2% | historical_only | ok | False | 285.2s |
-| grimgar03 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | open | 400 | 51.5% | historical_only | ok | False | 285.2s |
-| grimgar03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-6 | 396 | 64.4% | supported_measurement | ok | False | 470.2s |
-| grimgar03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 400 | 58.0% | historical_only | ok | False | 854.3s |
-| grimgar03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-oracle | 396 | 77.3% | supported_measurement | ok | False | 470.2s |
-| grimgar03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 70.8% | historical_only | ok | False | 854.3s |
-| grimgar03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | open | 396 | 64.1% | supported_measurement | ok | False | 470.2s |
-| grimgar03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | open | 400 | 61.3% | historical_only | ok | False | 854.3s |
-| grimgar03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-6 | 400 | 60.8% | historical_only | ok | False | 915.3s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-6 | 400 | 60.5% | historical_only | ok | False | 291.8s |
-| grimgar03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-6 | 400 | 60.8% | historical_only | ok | False | 915.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 396 | 64.4% | supported_measurement | ok | False | 261.7s |
-| grimgar03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-oracle | 400 | 72.8% | historical_only | ok | False | 915.3s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 72.5% | historical_only | ok | False | 291.8s |
-| grimgar03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-oracle | 400 | 72.8% | historical_only | ok | False | 915.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 396 | 73.7% | supported_measurement | ok | False | 261.7s |
-| grimgar03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | open | 400 | 61.3% | historical_only | ok | False | 915.3s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | open | 400 | 60.8% | historical_only | ok | False | 291.8s |
-| grimgar03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | open | 400 | 61.3% | historical_only | ok | False | 915.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 396 | 62.6% | supported_measurement | ok | False | 261.7s |
-| grimgar03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 400 | 61.5% | historical_only | ok | False | 1430.8s |
-| grimgar03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 76.2% | historical_only | ok | False | 1430.8s |
-| grimgar03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 400 | 61.8% | historical_only | ok | False | 1430.8s |
-| index18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-6 | 99 | 70.7% | supported_measurement | ok | False | 97.5s |
-| index18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-oracle | 99 | 78.8% | supported_measurement | ok | False | 97.5s |
-| index18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | open | 99 | 65.7% | supported_measurement | ok | False | 97.5s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 99 | 60.6% | supported_measurement | ok | False | 62.6s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 99 | 72.7% | supported_measurement | ok | False | 62.6s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 99 | 66.7% | supported_measurement | ok | False | 62.6s |
-| mushoku16 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-6 | 147 | 38.8% | exploratory | ok | False | 81.9s |
-| mushoku16 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-oracle | 147 | 49.7% | exploratory | ok | False | 81.9s |
-| mushoku16 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | open | 147 | 39.5% | exploratory | ok | False | 81.9s |
-| mushoku16 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 139 | 44.6% | historical_only | ok | False | 421.3s |
-| mushoku16 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 59.0% | historical_only | ok | False | 421.3s |
-| mushoku16 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 139 | 55.4% | historical_only | ok | False | 421.3s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-6 | 139 | 60.4% | exploratory | ok | False | 445.8s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-oracle | 139 | 74.8% | exploratory | ok | False | 445.8s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | open | 139 | 59.7% | exploratory | ok | False | 445.8s |
-| mushoku16 | phi-4 | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 32.7% | exploratory | ok | False | 112.6s |
-| mushoku16 | phi-4 | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 59.2% | exploratory | ok | False | 112.6s |
-| mushoku16 | phi-4 | local-lmstudio | lmstudio | 16384 | open | 147 | 45.6% | exploratory | ok | False | 112.6s |
-| mushoku16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 41.5% | exploratory | ok | False | 64.0s |
-| mushoku16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 61.2% | exploratory | ok | False | 64.0s |
-| mushoku16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | open | 147 | 47.6% | exploratory | ok | False | 64.0s |
-| mushoku16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 40.8% | exploratory | ok | False | 84.9s |
-| mushoku16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 59.2% | exploratory | ok | False | 84.9s |
-| mushoku16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | open | 147 | 46.9% | exploratory | ok | False | 84.9s |
-| mushoku16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | closed-6 | 139 | 45.3% | historical_only | ok | False | 100.5s |
-| mushoku16 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 139 | 45.3% | historical_only | ok | False | 254.3s |
-| mushoku16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | closed-oracle | 139 | 57.6% | historical_only | ok | False | 100.5s |
-| mushoku16 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 56.8% | historical_only | ok | False | 254.3s |
-| mushoku16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | open | 139 | 53.2% | historical_only | ok | False | 100.5s |
-| mushoku16 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | open | 139 | 52.5% | historical_only | ok | False | 254.3s |
-| mushoku16 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-6 | 139 | 38.8% | historical_only | ok | False | 317.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 136 | 40.4% | supported_measurement | ok | False | 65.2s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | closed-6 | 139 | 38.8% | historical_only | ok | False | 81.7s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-6 | 139 | 39.6% | historical_only | ok | False | 90.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-vulkan | llama.cpp-vulkan b | 16384 | closed-6 | 139 | 39.6% | historical_only | ok | False | 87.6s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 36.7% | exploratory | ok | False | 92.7s |
-| mushoku16 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-oracle | 139 | 66.9% | historical_only | ok | False | 317.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 136 | 66.2% | supported_measurement | ok | False | 65.2s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | closed-oracle | 139 | 66.9% | historical_only | ok | False | 81.7s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 66.2% | historical_only | ok | False | 90.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-vulkan | llama.cpp-vulkan b | 16384 | closed-oracle | 139 | 66.9% | historical_only | ok | False | 87.6s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 66.0% | exploratory | ok | False | 92.7s |
-| mushoku16 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | open | 139 | 50.4% | historical_only | ok | False | 317.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 136 | 52.9% | supported_measurement | ok | False | 65.2s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | open | 139 | 48.2% | historical_only | ok | False | 81.7s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | open | 139 | 49.6% | historical_only | ok | False | 90.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-vulkan | llama.cpp-vulkan b | 16384 | open | 139 | 49.6% | historical_only | ok | False | 87.6s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | open | 147 | 48.3% | exploratory | ok | False | 92.7s |
-| mushoku16 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 139 | 46.8% | historical_only | ok | False | 496.9s |
-| mushoku16 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 64.0% | historical_only | ok | False | 496.9s |
-| mushoku16 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 139 | 52.5% | historical_only | ok | False | 496.9s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | closed-6 | 147 | 34.7% | exploratory | ['no LM Studio load state recorded', 'en | True | 138.3s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | closed-6 | 147 | 34.7% | exploratory | ok | False | 150.0s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | closed-oracle | 147 | 49.0% | exploratory | ['no LM Studio load state recorded', 'en | True | 138.3s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | closed-oracle | 147 | 49.0% | exploratory | ok | False | 150.0s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | open | 147 | 35.4% | exploratory | ['no LM Studio load state recorded', 'en | True | 138.3s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | open | 147 | 35.4% | exploratory | ok | False | 150.0s |
-| owarimonogatari3 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-6 | 162 | 41.4% | supported_measurement | ok | False | 165.9s |
-| owarimonogatari3 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-oracle | 162 | 57.4% | supported_measurement | ok | False | 165.9s |
-| owarimonogatari3 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | open | 162 | 46.9% | supported_measurement | ok | False | 165.9s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 162 | 42.6% | supported_measurement | ok | False | 110.4s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 162 | 51.9% | supported_measurement | ok | False | 110.4s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 162 | 47.5% | supported_measurement | ok | False | 110.4s |
+| seriesa16 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-6 | 147 | 38.8% | exploratory | ok | False | 81.9s |
+| seriesa16 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-oracle | 147 | 49.7% | exploratory | ok | False | 81.9s |
+| seriesa16 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | open | 147 | 39.5% | exploratory | ok | False | 81.9s |
+| seriesa16 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 139 | 44.6% | historical_only | ok | False | 421.3s |
+| seriesa16 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 59.0% | historical_only | ok | False | 421.3s |
+| seriesa16 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 139 | 55.4% | historical_only | ok | False | 421.3s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-6 | 139 | 60.4% | exploratory | ok | False | 445.8s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-oracle | 139 | 74.8% | exploratory | ok | False | 445.8s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | open | 139 | 59.7% | exploratory | ok | False | 445.8s |
+| seriesa16 | phi-4 | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 32.7% | exploratory | ok | False | 112.6s |
+| seriesa16 | phi-4 | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 59.2% | exploratory | ok | False | 112.6s |
+| seriesa16 | phi-4 | local-lmstudio | lmstudio | 16384 | open | 147 | 45.6% | exploratory | ok | False | 112.6s |
+| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 41.5% | exploratory | ok | False | 64.0s |
+| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 61.2% | exploratory | ok | False | 64.0s |
+| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | open | 147 | 47.6% | exploratory | ok | False | 64.0s |
+| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 40.8% | exploratory | ok | False | 84.9s |
+| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 59.2% | exploratory | ok | False | 84.9s |
+| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | open | 147 | 46.9% | exploratory | ok | False | 84.9s |
+| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | closed-6 | 139 | 45.3% | historical_only | ok | False | 100.5s |
+| seriesa16 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 139 | 45.3% | historical_only | ok | False | 254.3s |
+| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | closed-oracle | 139 | 57.6% | historical_only | ok | False | 100.5s |
+| seriesa16 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 56.8% | historical_only | ok | False | 254.3s |
+| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | open | 139 | 53.2% | historical_only | ok | False | 100.5s |
+| seriesa16 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | open | 139 | 52.5% | historical_only | ok | False | 254.3s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-6 | 147 | 36.7% | exploratory | ok | False | 92.7s |
+| seriesa16 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-6 | 139 | 38.8% | historical_only | ok | False | 317.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 136 | 40.4% | supported_measurement | ok | False | 65.2s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | closed-6 | 139 | 38.8% | historical_only | ok | False | 81.7s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-6 | 139 | 39.6% | historical_only | ok | False | 90.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-vulkan | llama.cpp-vulkan b | 16384 | closed-6 | 139 | 39.6% | historical_only | ok | False | 87.6s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-oracle | 147 | 66.0% | exploratory | ok | False | 92.7s |
+| seriesa16 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-oracle | 139 | 66.9% | historical_only | ok | False | 317.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 136 | 66.2% | supported_measurement | ok | False | 65.2s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | closed-oracle | 139 | 66.9% | historical_only | ok | False | 81.7s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 66.2% | historical_only | ok | False | 90.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-vulkan | llama.cpp-vulkan b | 16384 | closed-oracle | 139 | 66.9% | historical_only | ok | False | 87.6s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | open | 147 | 48.3% | exploratory | ok | False | 92.7s |
+| seriesa16 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | open | 139 | 50.4% | historical_only | ok | False | 317.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 136 | 52.9% | supported_measurement | ok | False | 65.2s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | open | 139 | 48.2% | historical_only | ok | False | 81.7s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | open | 139 | 49.6% | historical_only | ok | False | 90.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-vulkan | llama.cpp-vulkan b | 16384 | open | 139 | 49.6% | historical_only | ok | False | 87.6s |
+| seriesa16 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 139 | 46.8% | historical_only | ok | False | 496.9s |
+| seriesa16 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 139 | 64.0% | historical_only | ok | False | 496.9s |
+| seriesa16 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 139 | 52.5% | historical_only | ok | False | 496.9s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | closed-6 | 147 | 34.7% | exploratory | ['no LM Studio load state recorded', 'en | True | 138.3s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | closed-6 | 147 | 34.7% | exploratory | ok | False | 150.0s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | closed-oracle | 147 | 49.0% | exploratory | ['no LM Studio load state recorded', 'en | True | 138.3s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | closed-oracle | 147 | 49.0% | exploratory | ok | False | 150.0s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | open | 147 | 35.4% | exploratory | ['no LM Studio load state recorded', 'en | True | 138.3s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | open | 147 | 35.4% | exploratory | ok | False | 150.0s |
+| seriesb03 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-6 | 400 | 59.8% | historical_only | ok | False | 198.1s |
+| seriesb03 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | closed-oracle | 400 | 65.5% | historical_only | ok | False | 198.1s |
+| seriesb03 | gemma-4-e4b-uncensored-hau | local-lmstudio | lmstudio | 32768 | open | 400 | 57.2% | historical_only | ok | False | 198.1s |
+| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 400 | 62.3% | historical_only | ok | False | 1206.5s |
+| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 70.5% | historical_only | ok | False | 1206.5s |
+| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 400 | 61.5% | historical_only | ok | False | 1206.5s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-6 | 400 | 76.5% | exploratory | ok | False | 1489.6s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | closed-oracle | 400 | 83.0% | exploratory | ok | False | 1489.6s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda b10 | 8192 | open | 400 | 75.8% | exploratory | ok | False | 1489.6s |
+| seriesb03 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-6 | 400 | 52.5% | historical_only | ok | False | 285.2s |
+| seriesb03 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 58.2% | historical_only | ok | False | 285.2s |
+| seriesb03 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | open | 400 | 51.5% | historical_only | ok | False | 285.2s |
+| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-6 | 396 | 64.4% | supported_measurement | ok | False | 470.2s |
+| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 400 | 58.0% | historical_only | ok | False | 854.3s |
+| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-oracle | 396 | 77.3% | supported_measurement | ok | False | 470.2s |
+| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 70.8% | historical_only | ok | False | 854.3s |
+| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | open | 396 | 64.1% | supported_measurement | ok | False | 470.2s |
+| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | open | 400 | 61.3% | historical_only | ok | False | 854.3s |
+| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-6 | 400 | 60.8% | historical_only | ok | False | 915.3s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-6 | 400 | 60.5% | historical_only | ok | False | 291.8s |
+| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-6 | 400 | 60.8% | historical_only | ok | False | 915.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 396 | 64.4% | supported_measurement | ok | False | 261.7s |
+| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-oracle | 400 | 72.8% | historical_only | ok | False | 915.3s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 72.5% | historical_only | ok | False | 291.8s |
+| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | closed-oracle | 400 | 72.8% | historical_only | ok | False | 915.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 396 | 73.7% | supported_measurement | ok | False | 261.7s |
+| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | open | 400 | 61.3% | historical_only | ok | False | 915.3s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | open | 400 | 60.8% | historical_only | ok | False | 291.8s |
+| seriesb03 | qwen3-14b | cloud-a6000-lmstudio | lmstudio | 98304 | open | 400 | 61.3% | historical_only | ok | False | 915.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 396 | 62.6% | supported_measurement | ok | False | 261.7s |
+| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-6 | 400 | 61.5% | historical_only | ok | False | 1430.8s |
+| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | closed-oracle | 400 | 76.2% | historical_only | ok | False | 1430.8s |
+| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | open | 400 | 61.8% | historical_only | ok | False | 1430.8s |
+| seriesd3 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-6 | 162 | 41.4% | supported_measurement | ok | False | 165.9s |
+| seriesd3 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-oracle | 162 | 57.4% | supported_measurement | ok | False | 165.9s |
+| seriesd3 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | open | 162 | 46.9% | supported_measurement | ok | False | 165.9s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 162 | 42.6% | supported_measurement | ok | False | 110.4s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 162 | 51.9% | supported_measurement | ok | False | 110.4s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 162 | 47.5% | supported_measurement | ok | False | 110.4s |
+| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-6 | 99 | 70.7% | supported_measurement | ok | False | 97.5s |
+| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | closed-oracle | 99 | 78.8% | supported_measurement | ok | False | 97.5s |
+| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | open | 99 | 65.7% | supported_measurement | ok | False | 97.5s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-6 | 99 | 60.6% | supported_measurement | ok | False | 62.6s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | closed-oracle | 99 | 72.7% | supported_measurement | ok | False | 62.6s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | open | 99 | 66.7% | supported_measurement | ok | False | 62.6s |
 
 ## committed_history
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | none | 400 | 63.5% | historical_only | ok | False | 337.5s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | oracle | 400 | 63.5% | historical_only | ok | False | 337.5s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | predicted | 400 | 62.3% | historical_only | ok | False | 337.5s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | none | 99 | 63.6% | supported_measurement | ok | False | 80.8s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle | 99 | 60.6% | supported_measurement | ok | False | 80.8s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | predicted | 99 | 63.6% | supported_measurement | ok | False | 80.8s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | none | 136 | 50.7% | supported_measurement | ok | False | 77.8s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle | 136 | 54.4% | supported_measurement | ok | False | 77.8s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | predicted | 136 | 47.8% | supported_measurement | ok | False | 77.8s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | gated | 162 | 48.8% | exploratory | ok | False | 417.6s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | gated | 162 | 48.8% | exploratory | ok | False | 579.9s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | none | 162 | 50.0% | supported_measurement | ok | False | 116.4s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | none | 162 | 50.0% | exploratory | ok | False | 417.6s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | none | 162 | 50.0% | exploratory | ok | False | 579.9s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle | 162 | 59.3% | supported_measurement | ok | False | 116.4s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | oracle | 162 | 59.3% | exploratory | ok | False | 417.6s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | oracle | 162 | 59.3% | exploratory | ok | False | 579.9s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | predicted | 162 | 46.9% | supported_measurement | ok | False | 116.4s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | predicted | 162 | 48.1% | exploratory | ok | False | 417.6s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | predicted | 162 | 48.1% | exploratory | ok | False | 579.9s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | none | 136 | 50.7% | supported_measurement | ok | False | 77.8s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle | 136 | 54.4% | supported_measurement | ok | False | 77.8s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | predicted | 136 | 47.8% | supported_measurement | ok | False | 77.8s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | none | 400 | 63.5% | historical_only | ok | False | 337.5s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | oracle | 400 | 63.5% | historical_only | ok | False | 337.5s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | predicted | 400 | 62.3% | historical_only | ok | False | 337.5s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | gated | 162 | 48.8% | exploratory | ok | False | 417.6s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | gated | 162 | 48.8% | exploratory | ok | False | 579.9s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | none | 162 | 50.0% | supported_measurement | ok | False | 116.4s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | none | 162 | 50.0% | exploratory | ok | False | 417.6s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | none | 162 | 50.0% | exploratory | ok | False | 579.9s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle | 162 | 59.3% | supported_measurement | ok | False | 116.4s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | oracle | 162 | 59.3% | exploratory | ok | False | 417.6s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | oracle | 162 | 59.3% | exploratory | ok | False | 579.9s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | predicted | 162 | 46.9% | supported_measurement | ok | False | 116.4s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | predicted | 162 | 48.1% | exploratory | ok | False | 417.6s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | predicted | 162 | 48.1% | exploratory | ok | False | 579.9s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | none | 99 | 63.6% | supported_measurement | ok | False | 80.8s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle | 99 | 60.6% | supported_measurement | ok | False | 80.8s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | predicted | 99 | 63.6% | supported_measurement | ok | False | 80.8s |
 
 ## context_width
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w1 | 400 | 55.8% | historical_only | ok | False | 1003.4s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w15 | 400 | 61.5% | historical_only | ok | False | 1003.4s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w4 | 400 | 62.0% | historical_only | ok | False | 1003.4s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w40 | 400 | 60.5% | historical_only | ok | False | 1003.4s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 99 | 48.5% | supported_measurement | ok | False | 146.2s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w15 | 99 | 63.6% | supported_measurement | ok | False | 146.2s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 99 | 65.7% | supported_measurement | ok | False | 146.2s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 136 | 38.2% | supported_measurement | ok | False | 140.1s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w15 | 136 | 45.6% | supported_measurement | ok | False | 140.1s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 136 | 55.9% | supported_measurement | ok | False | 140.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 162 | 41.4% | supported_measurement | ok | False | 238.7s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w15 | 162 | 46.3% | supported_measurement | ok | False | 238.7s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 162 | 46.9% | supported_measurement | ok | False | 238.7s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 136 | 38.2% | supported_measurement | ok | False | 140.1s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w15 | 136 | 45.6% | supported_measurement | ok | False | 140.1s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 136 | 55.9% | supported_measurement | ok | False | 140.1s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w1 | 400 | 55.8% | historical_only | ok | False | 1003.4s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w15 | 400 | 61.5% | historical_only | ok | False | 1003.4s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w4 | 400 | 62.0% | historical_only | ok | False | 1003.4s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip b101 | 16384 | w40 | 400 | 60.5% | historical_only | ok | False | 1003.4s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 162 | 41.4% | supported_measurement | ok | False | 238.7s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w15 | 162 | 46.3% | supported_measurement | ok | False | 238.7s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 162 | 46.9% | supported_measurement | ok | False | 238.7s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 99 | 48.5% | supported_measurement | ok | False | 146.2s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w15 | 99 | 63.6% | supported_measurement | ok | False | 146.2s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 99 | 65.7% | supported_measurement | ok | False | 146.2s |
 
 ## context_width_production
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 400 | 79.2% | exploratory | ok | False | 4704.6s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 400 | 76.8% | exploratory | ok | False | 4704.6s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 400 | 59.8% | exploratory | ok | False | 1914.8s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 400 | 58.0% | exploratory | ok | False | 1897.4s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 400 | 58.0% | exploratory | ok | False | 1882.6s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w1 | 400 | 57.0% | exploratory | ok | False | 1426.2s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 400 | 69.8% | exploratory | ok | False | 1914.8s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 400 | 69.8% | exploratory | ok | False | 1897.4s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 400 | 69.8% | exploratory | ok | False | 1882.6s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w4 | 400 | 67.5% | exploratory | ok | False | 1426.2s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 99 | 70.7% | exploratory | ok | False | 4411.0s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 99 | 72.7% | exploratory | ok | False | 4411.0s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w1 | 99 | 65.7% | exploratory | ok | False | 1317.4s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w4 | 99 | 68.7% | exploratory | ok | False | 1317.4s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 139 | 66.9% | exploratory | ok | False | 2904.1s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 139 | 59.0% | exploratory | ok | False | 2904.1s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w1 | 139 | 49.6% | exploratory | ok | False | 826.8s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w4 | 139 | 44.6% | exploratory | ok | False | 826.8s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 162 | 59.3% | exploratory | ok | False | 5596.8s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 162 | 62.3% | exploratory | ok | False | 5596.8s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w1 | 162 | 40.1% | exploratory | ok | False | 2955.3s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w4 | 162 | 40.1% | exploratory | ok | False | 2955.3s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 139 | 66.9% | exploratory | ok | False | 2904.1s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 139 | 59.0% | exploratory | ok | False | 2904.1s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w1 | 139 | 49.6% | exploratory | ok | False | 826.8s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w4 | 139 | 44.6% | exploratory | ok | False | 826.8s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 400 | 79.2% | exploratory | ok | False | 4704.6s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 400 | 76.8% | exploratory | ok | False | 4704.6s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 400 | 59.8% | exploratory | ok | False | 1914.8s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 400 | 58.0% | exploratory | ok | False | 1897.4s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w1 | 400 | 58.0% | exploratory | ok | False | 1882.6s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w1 | 400 | 57.0% | exploratory | ok | False | 1426.2s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 400 | 69.8% | exploratory | ok | False | 1914.8s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 400 | 69.8% | exploratory | ok | False | 1897.4s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | w4 | 400 | 69.8% | exploratory | ok | False | 1882.6s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | w4 | 400 | 67.5% | exploratory | ok | False | 1426.2s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 162 | 59.3% | exploratory | ok | False | 5596.8s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 162 | 62.3% | exploratory | ok | False | 5596.8s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w1 | 162 | 40.1% | exploratory | ok | False | 2955.3s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w4 | 162 | 40.1% | exploratory | ok | False | 2955.3s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w1 | 99 | 70.7% | exploratory | ok | False | 4411.0s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | w4 | 99 | 72.7% | exploratory | ok | False | 4411.0s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w1 | 99 | 65.7% | exploratory | ok | False | 1317.4s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | w4 | 99 | 68.7% | exploratory | ok | False | 1317.4s |
 
 ## distill_eval
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 100 | 90.0% | historical_only | ok | False | 125385.4s |
-| grimgar03 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 100 | 90.0% | historical_only | ok | False | 125385.4s |
-| grimgar03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 40304.5s |
-| grimgar03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 40991.3s |
-| grimgar03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 23636.2s |
-| grimgar03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 50138.1s |
-| grimgar03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 84.4% | exploratory | ok | False | 40304.5s |
-| grimgar03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 78.7% | exploratory | ok | False | 40991.3s |
-| grimgar03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 68.3% | exploratory | ok | False | 23636.2s |
-| grimgar03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 78.4% | exploratory | ok | False | 50138.1s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6678.2s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6705.1s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6666.3s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 6539.6s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 60.2% | exploratory | ok | False | 4222.4s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 4123.4s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 4339.3s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 4217.4s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 60.2% | exploratory | ok | False | 6468.8s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 6254.9s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6444.9s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12633.8s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12249.7s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12328.6s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12852.6s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12125.9s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 11630.4s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12965.7s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 6678.2s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 67.0% | exploratory | ok | False | 6705.1s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 68.2% | exploratory | ok | False | 6666.3s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 6539.6s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 4222.4s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 4123.4s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 4339.3s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 73.9% | exploratory | ok | False | 4217.4s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 68.2% | exploratory | ok | False | 6468.8s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 6254.9s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 63.6% | exploratory | ok | False | 6444.9s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | exploratory | ok | False | 12633.8s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 12249.7s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 68.2% | exploratory | ok | False | 12328.6s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | exploratory | ok | False | 12852.6s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 73.9% | exploratory | ok | False | 12125.9s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 72.7% | exploratory | ok | False | 11630.4s |
-| index18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 67.0% | exploratory | ok | False | 12965.7s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 41016.0s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 3116.6s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 46972.6s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 42125.5s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 44817.8s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 43536.4s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 41016.0s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 10 | 80.0% | exploratory | ok | False | 3116.6s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 78.4% | exploratory | ok | False | 46972.6s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 42125.5s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 44817.8s |
-| index18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 43536.4s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13576.8s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13881.0s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13647.9s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 14009.3s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13804.9s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 27294.0s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 13576.8s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 64.8% | exploratory | ok | False | 13881.0s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 13647.9s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 14009.3s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 13804.9s |
-| index18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 25.0% | exploratory | ok | False | 27294.0s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | supported_measurement | ok | False | 4420.8s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | supported_measurement | ok | False | 4272.4s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 19058.8s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 18449.6s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 16187.8s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 62.5% | supported_measurement | ok | False | 4420.8s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 59.1% | supported_measurement | ok | False | 4272.4s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 60.2% | exploratory | ok | False | 19058.8s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 59.1% | exploratory | ok | False | 18449.6s |
-| index18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 58.0% | exploratory | ok | False | 16187.8s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 125385.4s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9583.0s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 8840.7s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9701.7s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9593.6s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 47025.9s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 44789.2s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 46101.9s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | historical_only | ok | False | 125385.4s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | supported_measurement | ok | False | 9583.0s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 8840.7s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 79.5% | supported_measurement | ok | False | 9701.7s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | supported_measurement | ok | False | 9593.6s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 47025.9s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 44789.2s |
-| index18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 46101.9s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 19197.8s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 14320.0s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 13769.2s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 13722.5s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 15856.9s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 15987.6s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 16363.7s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 18069.2s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 12184.7s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 18656.4s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 12546.9s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 26754.7s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 15444.0s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 72.7% | exploratory | ok | False | 19197.8s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 73.9% | exploratory | ok | False | 14320.0s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 13769.2s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 13722.5s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | exploratory | ok | False | 15856.9s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 15987.6s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 16363.7s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 18069.2s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 12184.7s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 18656.4s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 12546.9s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 26754.7s |
-| index18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 15444.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 1 | 0.0% | exploratory | ok | False | 1.9s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 1 | 0.0% | exploratory | ok | False | 2.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 70.5% | exploratory | ok | False | 57561.8s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 5016.9s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 5928.3s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 11010.4s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 970.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 10.0% | exploratory | ok | False | 8963.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 15616.2s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 28.6s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 18920.4s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 29.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 17394.5s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 16723.5s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 18279.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 1 | 0.0% | exploratory | ok | False | 1.9s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 1 | 0.0% | exploratory | ok | False | 2.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 57561.8s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 5016.9s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 5928.3s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 61.4% | exploratory | ok | False | 11010.4s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 90.0% | exploratory | ok | False | 970.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 10.0% | exploratory | ok | False | 8963.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 61.4% | exploratory | ok | False | 15616.2s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 28.6s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 18920.4s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 29.0s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 17394.5s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 16723.5s |
-| index18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 18279.0s |
-| index18 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 18131.2s |
-| index18 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | tuned | 88 | 67.0% | exploratory | ok | False | 18131.2s |
-| index18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 92 | 71.7% | exploratory | ok | False | 40304.5s |
-| index18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 92 | 71.7% | exploratory | ok | False | 40991.3s |
-| index18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 92 | 71.7% | exploratory | ok | False | 50138.1s |
-| index18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 92 | 75.0% | exploratory | ok | False | 40304.5s |
-| index18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 92 | 75.0% | exploratory | ok | False | 40991.3s |
-| index18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 92 | 75.0% | exploratory | ok | False | 50138.1s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.1% | exploratory | ok | False | 7319.4s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 52.6% | exploratory | ok | False | 14029.3s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12633.8s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12249.7s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12328.6s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12852.6s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12125.9s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 11630.4s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12965.7s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 59.4% | exploratory | ok | False | 7319.4s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 58.6% | exploratory | ok | False | 14029.3s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 51.1% | exploratory | ok | False | 12633.8s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.9% | exploratory | ok | False | 12249.7s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 50.4% | exploratory | ok | False | 12328.6s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 52.6% | exploratory | ok | False | 12852.6s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.1% | exploratory | ok | False | 12125.9s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 57.1% | exploratory | ok | False | 11630.4s |
-| mushoku16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 49.6% | exploratory | ok | False | 12965.7s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | supported_measurement | ok | False | 6359.1s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | supported_measurement | ok | False | 6184.2s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | supported_measurement | ok | False | 6444.6s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 59.4% | supported_measurement | ok | False | 6359.1s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 56.4% | supported_measurement | ok | False | 6184.2s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 59.4% | supported_measurement | ok | False | 6444.6s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 41016.0s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 10 | 80.0% | exploratory | ok | False | 3116.6s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 46972.6s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 42125.5s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 44817.8s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 43536.4s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.2% | exploratory | ok | False | 41016.0s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 3116.6s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 46972.6s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.2% | exploratory | ok | False | 42125.5s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 78.2% | exploratory | ok | False | 44817.8s |
-| mushoku16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 78.2% | exploratory | ok | False | 43536.4s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13576.8s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13881.0s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13647.9s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 14009.3s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13804.9s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 27294.0s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 61.7% | exploratory | ok | False | 13576.8s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 13881.0s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 61.7% | exploratory | ok | False | 13647.9s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 69.9% | exploratory | ok | False | 14009.3s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 61.7% | exploratory | ok | False | 13804.9s |
-| mushoku16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 22.6% | exploratory | ok | False | 27294.0s |
-| mushoku16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 19058.8s |
-| mushoku16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 18449.6s |
-| mushoku16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 16187.8s |
-| mushoku16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 52.6% | exploratory | ok | False | 19058.8s |
-| mushoku16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.9% | exploratory | ok | False | 18449.6s |
-| mushoku16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 51.1% | exploratory | ok | False | 16187.8s |
-| mushoku16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 101 | 65.3% | historical_only | ok | False | 125385.4s |
-| mushoku16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 47025.9s |
-| mushoku16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 44789.2s |
-| mushoku16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 46101.9s |
-| mushoku16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 101 | 82.2% | historical_only | ok | False | 125385.4s |
-| mushoku16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 79.7% | exploratory | ok | False | 47025.9s |
-| mushoku16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 44789.2s |
-| mushoku16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 69.9% | exploratory | ok | False | 46101.9s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 19197.8s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 14320.0s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 13769.2s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 13722.5s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 15856.9s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 15987.6s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 16363.7s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 18069.2s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 12184.7s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 18656.4s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 12546.9s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 26754.7s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 15444.0s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.9% | exploratory | ok | False | 19197.8s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 14320.0s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.9% | exploratory | ok | False | 13769.2s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 77.4% | exploratory | ok | False | 13722.5s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 77.4% | exploratory | ok | False | 15856.9s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 76.7% | exploratory | ok | False | 15987.6s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 16363.7s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 76.7% | exploratory | ok | False | 18069.2s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 76.7% | exploratory | ok | False | 12184.7s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.9% | exploratory | ok | False | 18656.4s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 12546.9s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 26754.7s |
-| mushoku16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 15444.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 3 | 0.0% | exploratory | ok | False | 1.9s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 3 | 0.0% | exploratory | ok | False | 2.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | False | 57561.8s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 100.0% | exploratory | ok | False | 5016.9s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 100.0% | exploratory | ok | False | 5928.3s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 11010.4s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 100.0% | exploratory | ok | False | 970.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 30.0% | exploratory | ok | False | 8963.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 15616.2s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 0.0% | exploratory | ok | False | 28.6s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18920.4s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 0.0% | exploratory | ok | False | 29.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 17394.5s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 16723.5s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18279.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 3 | 0.0% | exploratory | ok | False | 1.9s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 3 | 0.0% | exploratory | ok | False | 2.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.9% | exploratory | ok | False | 57561.8s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 80.0% | exploratory | ok | False | 5016.9s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 80.0% | exploratory | ok | False | 5928.3s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.2% | exploratory | ok | False | 11010.4s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 970.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 0.0% | exploratory | ok | False | 8963.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.2% | exploratory | ok | False | 15616.2s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 0.0% | exploratory | ok | False | 28.6s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 18920.4s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 0.0% | exploratory | ok | False | 29.0s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.9% | exploratory | ok | False | 17394.5s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 16723.5s |
-| mushoku16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.2% | exploratory | ok | False | 18279.0s |
-| mushoku16 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | base | 133 | 70.7% | exploratory | ok | False | 18131.2s |
-| mushoku16 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 18131.2s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 50.4% | exploratory | ok | False | 40304.5s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 50.4% | exploratory | ok | False | 40991.3s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 50.4% | exploratory | ok | False | 50138.1s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.9% | exploratory | ok | False | 40304.5s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 62.4% | exploratory | ok | False | 40991.3s |
-| mushoku16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 62.4% | exploratory | ok | False | 50138.1s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 39.5% | exploratory | ok | False | 26607.3s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 33318.2s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12633.8s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12249.7s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12328.6s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12852.6s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12125.9s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 11630.4s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12965.7s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 42.0% | exploratory | ok | False | 26607.3s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 51.2% | exploratory | ok | False | 33318.2s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 38.3% | exploratory | ok | False | 12633.8s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 41.4% | exploratory | ok | False | 12249.7s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 41.4% | exploratory | ok | False | 12328.6s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 43.8% | exploratory | ok | False | 12852.6s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 35.2% | exploratory | ok | False | 12125.9s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 31.5% | exploratory | ok | False | 11630.4s |
-| owarimonogatari3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 36.4% | exploratory | ok | False | 12965.7s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | historical_only | ok | False | 16551.1s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | historical_only | ok | False | 15970.8s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | historical_only | ok | False | 16038.1s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 55.6% | historical_only | ok | False | 16551.1s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 36.4% | historical_only | ok | False | 15970.8s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 51.2% | historical_only | ok | False | 16038.1s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 41016.0s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 3116.6s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 46972.6s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 42125.5s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 44817.8s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 43536.4s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 70.4% | exploratory | ok | False | 41016.0s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 10 | 90.0% | exploratory | ok | False | 3116.6s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.3% | exploratory | ok | False | 46972.6s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 70.4% | exploratory | ok | False | 42125.5s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 44817.8s |
-| owarimonogatari3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 72.8% | exploratory | ok | False | 43536.4s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13576.8s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13881.0s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13647.9s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 14009.3s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13804.9s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 27294.0s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 13576.8s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.9% | exploratory | ok | False | 13881.0s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 13647.9s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.8% | exploratory | ok | False | 14009.3s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 13804.9s |
-| owarimonogatari3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 28.4% | exploratory | ok | False | 27294.0s |
-| owarimonogatari3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 162 | 30.2% | exploratory | ok | False | 19058.8s |
-| owarimonogatari3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 162 | 30.2% | exploratory | ok | False | 18449.6s |
-| owarimonogatari3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 162 | 30.2% | exploratory | ok | False | 16187.8s |
-| owarimonogatari3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 33.3% | exploratory | ok | False | 19058.8s |
-| owarimonogatari3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 37.7% | exploratory | ok | False | 18449.6s |
-| owarimonogatari3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 32.7% | exploratory | ok | False | 16187.8s |
-| owarimonogatari3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 100 | 78.0% | historical_only | ok | False | 125385.4s |
-| owarimonogatari3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 47025.9s |
-| owarimonogatari3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 44789.2s |
-| owarimonogatari3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 46101.9s |
-| owarimonogatari3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 100 | 70.0% | historical_only | ok | False | 125385.4s |
-| owarimonogatari3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.0% | exploratory | ok | False | 47025.9s |
-| owarimonogatari3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 57.4% | exploratory | ok | False | 44789.2s |
-| owarimonogatari3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.9% | exploratory | ok | False | 46101.9s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | False | 19197.8s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 14320.0s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 13769.2s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 13722.5s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15856.9s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15987.6s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 16363.7s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18069.2s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 12184.7s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18656.4s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 68.5% | exploratory | ok | False | 12546.9s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 61.7% | exploratory | ok | False | 26754.7s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 61.7% | exploratory | ok | False | 15444.0s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.6% | exploratory | ok | False | 19197.8s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 65.4% | exploratory | ok | False | 14320.0s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 62.3% | exploratory | ok | False | 13769.2s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 13722.5s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.3% | exploratory | ok | False | 15856.9s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.8% | exploratory | ok | False | 15987.6s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 70.4% | exploratory | ok | False | 16363.7s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 18069.2s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 12184.7s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 18656.4s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 12546.9s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 54.9% | exploratory | ok | False | 26754.7s |
-| owarimonogatari3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 15444.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 2 | 0.0% | exploratory | ok | False | 1.9s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 2 | 0.0% | exploratory | ok | False | 2.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 57.4% | exploratory | ok | False | 57561.8s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 80.0% | exploratory | ok | False | 5016.9s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 30.0% | exploratory | ok | False | 5928.3s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 11010.4s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 80.0% | exploratory | ok | False | 970.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 0.0% | exploratory | ok | False | 8963.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15616.2s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 0.0% | exploratory | ok | False | 28.6s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18920.4s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 0.0% | exploratory | ok | False | 29.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 17394.5s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 16723.5s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18279.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 2 | 0.0% | exploratory | ok | False | 1.9s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 2 | 0.0% | exploratory | ok | False | 2.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 58.6% | exploratory | ok | False | 57561.8s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 40.0% | exploratory | ok | False | 5016.9s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 10.0% | exploratory | ok | False | 5928.3s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 46.9% | exploratory | ok | False | 11010.4s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 0.0% | exploratory | ok | False | 970.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 0.0% | exploratory | ok | False | 8963.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 46.9% | exploratory | ok | False | 15616.2s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 0.0% | exploratory | ok | False | 28.6s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 56.2% | exploratory | ok | False | 18920.4s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 0.0% | exploratory | ok | False | 29.0s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.8% | exploratory | ok | False | 17394.5s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.2% | exploratory | ok | False | 16723.5s |
-| owarimonogatari3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.6% | exploratory | ok | False | 18279.0s |
-| owarimonogatari3 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 18131.2s |
-| owarimonogatari3 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | tuned | 162 | 58.6% | exploratory | ok | False | 18131.2s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 40304.5s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 40991.3s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 23636.2s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 50138.1s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 69.1% | exploratory | ok | False | 40304.5s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 51.9% | exploratory | ok | False | 40991.3s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 45.7% | exploratory | ok | False | 23636.2s |
-| owarimonogatari3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 50138.1s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.1% | exploratory | ok | False | 7319.4s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 52.6% | exploratory | ok | False | 14029.3s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12633.8s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12249.7s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12328.6s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12852.6s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12125.9s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 11630.4s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 133 | 51.9% | exploratory | ok | False | 12965.7s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 59.4% | exploratory | ok | False | 7319.4s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 58.6% | exploratory | ok | False | 14029.3s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 51.1% | exploratory | ok | False | 12633.8s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.9% | exploratory | ok | False | 12249.7s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 50.4% | exploratory | ok | False | 12328.6s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 52.6% | exploratory | ok | False | 12852.6s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.1% | exploratory | ok | False | 12125.9s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 57.1% | exploratory | ok | False | 11630.4s |
+| seriesa16 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 133 | 49.6% | exploratory | ok | False | 12965.7s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | supported_measurement | ok | False | 6359.1s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | supported_measurement | ok | False | 6184.2s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | supported_measurement | ok | False | 6444.6s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 59.4% | supported_measurement | ok | False | 6359.1s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 56.4% | supported_measurement | ok | False | 6184.2s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 59.4% | supported_measurement | ok | False | 6444.6s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 41016.0s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 10 | 80.0% | exploratory | ok | False | 3116.6s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 46972.6s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 42125.5s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 44817.8s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 43536.4s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.2% | exploratory | ok | False | 41016.0s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 3116.6s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 46972.6s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.2% | exploratory | ok | False | 42125.5s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 78.2% | exploratory | ok | False | 44817.8s |
+| seriesa16 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 78.2% | exploratory | ok | False | 43536.4s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13576.8s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13881.0s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13647.9s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 14009.3s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 13804.9s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 133 | 61.7% | exploratory | ok | False | 27294.0s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 61.7% | exploratory | ok | False | 13576.8s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 13881.0s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 61.7% | exploratory | ok | False | 13647.9s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 69.9% | exploratory | ok | False | 14009.3s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 61.7% | exploratory | ok | False | 13804.9s |
+| seriesa16 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 22.6% | exploratory | ok | False | 27294.0s |
+| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 19058.8s |
+| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 18449.6s |
+| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 16187.8s |
+| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 52.6% | exploratory | ok | False | 19058.8s |
+| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.9% | exploratory | ok | False | 18449.6s |
+| seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 51.1% | exploratory | ok | False | 16187.8s |
+| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 47025.9s |
+| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 44789.2s |
+| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 46101.9s |
+| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 79.7% | exploratory | ok | False | 47025.9s |
+| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 44789.2s |
+| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 69.9% | exploratory | ok | False | 46101.9s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 19197.8s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 14320.0s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 13769.2s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 13722.5s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 15856.9s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 15987.6s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 16363.7s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 18069.2s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 12184.7s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 18656.4s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 12546.9s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 26754.7s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | False | 15444.0s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.9% | exploratory | ok | False | 19197.8s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 14320.0s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.9% | exploratory | ok | False | 13769.2s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 77.4% | exploratory | ok | False | 13722.5s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 77.4% | exploratory | ok | False | 15856.9s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 76.7% | exploratory | ok | False | 15987.6s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 16363.7s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 76.7% | exploratory | ok | False | 18069.2s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 76.7% | exploratory | ok | False | 12184.7s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.9% | exploratory | ok | False | 18656.4s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 12546.9s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 26754.7s |
+| seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 15444.0s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 3 | 0.0% | exploratory | ok | False | 1.9s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 3 | 0.0% | exploratory | ok | False | 2.0s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 11010.4s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 100.0% | exploratory | ok | False | 970.0s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 15616.2s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 0.0% | exploratory | ok | False | 28.6s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18920.4s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 0.0% | exploratory | ok | False | 29.0s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 17394.5s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 16723.5s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18279.0s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 3 | 0.0% | exploratory | ok | False | 1.9s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 3 | 0.0% | exploratory | ok | False | 2.0s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.2% | exploratory | ok | False | 11010.4s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 970.0s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.2% | exploratory | ok | False | 15616.2s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 0.0% | exploratory | ok | False | 28.6s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 18920.4s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 0.0% | exploratory | ok | False | 29.0s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.9% | exploratory | ok | False | 17394.5s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 16723.5s |
+| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 75.2% | exploratory | ok | False | 18279.0s |
+| seriesa16 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | base | 133 | 70.7% | exploratory | ok | False | 18131.2s |
+| seriesa16 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | tuned | 133 | 73.7% | exploratory | ok | False | 18131.2s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 50.4% | exploratory | ok | False | 40304.5s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 50.4% | exploratory | ok | False | 40991.3s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 133 | 50.4% | exploratory | ok | False | 50138.1s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.9% | exploratory | ok | False | 40304.5s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 62.4% | exploratory | ok | False | 40991.3s |
+| seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 62.4% | exploratory | ok | False | 50138.1s |
+| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 40304.5s |
+| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 40991.3s |
+| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 23636.2s |
+| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 50138.1s |
+| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 84.4% | exploratory | ok | False | 40304.5s |
+| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 78.7% | exploratory | ok | False | 40991.3s |
+| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 68.3% | exploratory | ok | False | 23636.2s |
+| seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 385 | 78.4% | exploratory | ok | False | 50138.1s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 39.5% | exploratory | ok | False | 26607.3s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 33318.2s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12633.8s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12249.7s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12328.6s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12852.6s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12125.9s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 11630.4s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | exploratory | ok | False | 12965.7s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 42.0% | exploratory | ok | False | 26607.3s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 51.2% | exploratory | ok | False | 33318.2s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 38.3% | exploratory | ok | False | 12633.8s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 41.4% | exploratory | ok | False | 12249.7s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 41.4% | exploratory | ok | False | 12328.6s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 43.8% | exploratory | ok | False | 12852.6s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 35.2% | exploratory | ok | False | 12125.9s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 31.5% | exploratory | ok | False | 11630.4s |
+| seriesd3 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 162 | 36.4% | exploratory | ok | False | 12965.7s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | historical_only | ok | False | 16551.1s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | historical_only | ok | False | 15970.8s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 38.9% | historical_only | ok | False | 16038.1s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 55.6% | historical_only | ok | False | 16551.1s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 36.4% | historical_only | ok | False | 15970.8s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 51.2% | historical_only | ok | False | 16038.1s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 41016.0s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 3116.6s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 46972.6s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 42125.5s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 44817.8s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | False | 43536.4s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 70.4% | exploratory | ok | False | 41016.0s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 10 | 90.0% | exploratory | ok | False | 3116.6s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.3% | exploratory | ok | False | 46972.6s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 70.4% | exploratory | ok | False | 42125.5s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 44817.8s |
+| seriesd3 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 72.8% | exploratory | ok | False | 43536.4s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13576.8s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13881.0s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13647.9s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 14009.3s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 13804.9s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 27294.0s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 13576.8s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.9% | exploratory | ok | False | 13881.0s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 13647.9s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.8% | exploratory | ok | False | 14009.3s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 13804.9s |
+| seriesd3 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 28.4% | exploratory | ok | False | 27294.0s |
+| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 162 | 30.2% | exploratory | ok | False | 19058.8s |
+| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 162 | 30.2% | exploratory | ok | False | 18449.6s |
+| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 162 | 30.2% | exploratory | ok | False | 16187.8s |
+| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 33.3% | exploratory | ok | False | 19058.8s |
+| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 37.7% | exploratory | ok | False | 18449.6s |
+| seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 32.7% | exploratory | ok | False | 16187.8s |
+| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 47025.9s |
+| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 44789.2s |
+| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 46101.9s |
+| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.0% | exploratory | ok | False | 47025.9s |
+| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 57.4% | exploratory | ok | False | 44789.2s |
+| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.9% | exploratory | ok | False | 46101.9s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | False | 19197.8s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 14320.0s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 13769.2s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 13722.5s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15856.9s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15987.6s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 16363.7s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18069.2s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 12184.7s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18656.4s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 68.5% | exploratory | ok | False | 12546.9s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 61.7% | exploratory | ok | False | 26754.7s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 162 | 61.7% | exploratory | ok | False | 15444.0s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.6% | exploratory | ok | False | 19197.8s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 65.4% | exploratory | ok | False | 14320.0s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 62.3% | exploratory | ok | False | 13769.2s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 13722.5s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.3% | exploratory | ok | False | 15856.9s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.8% | exploratory | ok | False | 15987.6s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 70.4% | exploratory | ok | False | 16363.7s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 18069.2s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 12184.7s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 18656.4s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.0% | exploratory | ok | False | 12546.9s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 54.9% | exploratory | ok | False | 26754.7s |
+| seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 15444.0s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 2 | 0.0% | exploratory | ok | False | 1.9s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 2 | 0.0% | exploratory | ok | False | 2.0s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 11010.4s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 80.0% | exploratory | ok | False | 970.0s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15616.2s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 0.0% | exploratory | ok | False | 28.6s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18920.4s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 0.0% | exploratory | ok | False | 29.0s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 17394.5s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 16723.5s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18279.0s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 2 | 0.0% | exploratory | ok | False | 1.9s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 2 | 0.0% | exploratory | ok | False | 2.0s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 46.9% | exploratory | ok | False | 11010.4s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 0.0% | exploratory | ok | False | 970.0s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 46.9% | exploratory | ok | False | 15616.2s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 0.0% | exploratory | ok | False | 28.6s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 56.2% | exploratory | ok | False | 18920.4s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 0.0% | exploratory | ok | False | 29.0s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.8% | exploratory | ok | False | 17394.5s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 64.2% | exploratory | ok | False | 16723.5s |
+| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.6% | exploratory | ok | False | 18279.0s |
+| seriesd3 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | base | 162 | 61.1% | exploratory | ok | False | 18131.2s |
+| seriesd3 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | tuned | 162 | 58.6% | exploratory | ok | False | 18131.2s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 40304.5s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 40991.3s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 23636.2s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 162 | 40.1% | exploratory | ok | False | 50138.1s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 69.1% | exploratory | ok | False | 40304.5s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 51.9% | exploratory | ok | False | 40991.3s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 45.7% | exploratory | ok | False | 23636.2s |
+| seriesd3 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 61.1% | exploratory | ok | False | 50138.1s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6678.2s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6705.1s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6666.3s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 6539.6s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 60.2% | exploratory | ok | False | 4222.4s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 4123.4s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 4339.3s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 4217.4s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 60.2% | exploratory | ok | False | 6468.8s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 6254.9s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 6444.9s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12633.8s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12249.7s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12328.6s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12852.6s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12125.9s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 11630.4s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | base | 88 | 61.4% | exploratory | ok | False | 12965.7s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 6678.2s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 67.0% | exploratory | ok | False | 6705.1s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 68.2% | exploratory | ok | False | 6666.3s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 6539.6s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 4222.4s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 4123.4s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 4339.3s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 73.9% | exploratory | ok | False | 4217.4s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 68.2% | exploratory | ok | False | 6468.8s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 6254.9s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 63.6% | exploratory | ok | False | 6444.9s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | exploratory | ok | False | 12633.8s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 12249.7s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 68.2% | exploratory | ok | False | 12328.6s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | exploratory | ok | False | 12852.6s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 73.9% | exploratory | ok | False | 12125.9s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 72.7% | exploratory | ok | False | 11630.4s |
+| setcx18 | 40c069824f4251a91eefaf281e | local-lmstudio | lmstudio | 32768 | tuned | 88 | 67.0% | exploratory | ok | False | 12965.7s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 41016.0s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 3116.6s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 46972.6s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 42125.5s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 44817.8s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | False | 43536.4s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 41016.0s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 10 | 80.0% | exploratory | ok | False | 3116.6s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 78.4% | exploratory | ok | False | 46972.6s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 42125.5s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 44817.8s |
+| setcx18 | Qwen3.5-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 43536.4s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13576.8s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13881.0s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13647.9s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 14009.3s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 13804.9s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 27294.0s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 13576.8s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 64.8% | exploratory | ok | False | 13881.0s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 13647.9s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 14009.3s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 13804.9s |
+| setcx18 | Qwen3.5-35B-A3B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 25.0% | exploratory | ok | False | 27294.0s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | supported_measurement | ok | False | 4420.8s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | supported_measurement | ok | False | 4272.4s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 19058.8s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 18449.6s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 16187.8s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 62.5% | supported_measurement | ok | False | 4420.8s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 59.1% | supported_measurement | ok | False | 4272.4s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 60.2% | exploratory | ok | False | 19058.8s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 59.1% | exploratory | ok | False | 18449.6s |
+| setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 58.0% | exploratory | ok | False | 16187.8s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9583.0s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 8840.7s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9701.7s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9593.6s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 47025.9s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 44789.2s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 46101.9s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | supported_measurement | ok | False | 9583.0s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 8840.7s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 79.5% | supported_measurement | ok | False | 9701.7s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | supported_measurement | ok | False | 9593.6s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 47025.9s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 44789.2s |
+| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 46101.9s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 19197.8s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 14320.0s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 13769.2s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 13722.5s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 15856.9s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 15987.6s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 16363.7s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 18069.2s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 12184.7s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 18656.4s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 12546.9s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 26754.7s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 15444.0s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 72.7% | exploratory | ok | False | 19197.8s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 73.9% | exploratory | ok | False | 14320.0s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 13769.2s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 13722.5s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 69.3% | exploratory | ok | False | 15856.9s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 15987.6s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 16363.7s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 18069.2s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 12184.7s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | exploratory | ok | False | 18656.4s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 12546.9s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 26754.7s |
+| setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 15444.0s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 1 | 0.0% | exploratory | ok | False | 1.9s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 1 | 0.0% | exploratory | ok | False | 2.0s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 11010.4s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 970.0s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 15616.2s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 28.6s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 18920.4s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 29.0s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 17394.5s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 16723.5s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 18279.0s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 1 | 0.0% | exploratory | ok | False | 1.9s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 1 | 0.0% | exploratory | ok | False | 2.0s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 61.4% | exploratory | ok | False | 11010.4s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 90.0% | exploratory | ok | False | 970.0s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 61.4% | exploratory | ok | False | 15616.2s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 28.6s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 18920.4s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 29.0s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 17394.5s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 71.6% | exploratory | ok | False | 16723.5s |
+| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 18279.0s |
+| setcx18 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 18131.2s |
+| setcx18 | Qwen3.8-27B-unsloth-bnb-4b | local-lmstudio | lmstudio | 32768 | tuned | 88 | 67.0% | exploratory | ok | False | 18131.2s |
+| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 92 | 71.7% | exploratory | ok | False | 40304.5s |
+| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 92 | 71.7% | exploratory | ok | False | 40991.3s |
+| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 92 | 71.7% | exploratory | ok | False | 50138.1s |
+| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 92 | 75.0% | exploratory | ok | False | 40304.5s |
+| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 92 | 75.0% | exploratory | ok | False | 40991.3s |
+| setcx18 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 92 | 75.0% | exploratory | ok | False | 50138.1s |
 
 ## grammar_constraint
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-free | 396 | 62.6% | supported_measurement | ok | False | 360.2s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-grammar | 396 | 62.6% | supported_measurement | ok | False | 360.2s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-free | 396 | 74.2% | supported_measurement | ok | False | 360.2s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-grammar | 396 | 76.8% | supported_measurement | ok | False | 360.2s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-free | 99 | 66.7% | supported_measurement | ok | False | 71.3s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-grammar | 99 | 65.7% | supported_measurement | ok | False | 71.3s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-free | 99 | 73.7% | supported_measurement | ok | False | 71.3s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-grammar | 99 | 74.7% | supported_measurement | ok | False | 71.3s |
-| mushoku16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | open-free | 139 | 53.2% | supported_measurement | ok | False | 114.0s |
-| mushoku16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | open-grammar | 139 | 51.8% | supported_measurement | ok | False | 114.0s |
-| mushoku16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | oracle-free | 139 | 58.3% | supported_measurement | ok | False | 114.0s |
-| mushoku16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | oracle-grammar | 139 | 66.2% | supported_measurement | ok | False | 114.0s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | open-free | 139 | 61.2% | exploratory | ok | False | 1382.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | open-grammar | 139 | 59.0% | exploratory | ok | False | 1382.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | oracle-free | 139 | 77.0% | exploratory | ok | False | 1382.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | oracle-grammar | 139 | 79.1% | exploratory | ok | False | 1382.5s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-free | 162 | 47.5% | supported_measurement | ok | False | 135.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-grammar | 162 | 46.3% | supported_measurement | ok | False | 135.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-free | 162 | 51.9% | supported_measurement | ok | False | 135.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-grammar | 162 | 51.2% | supported_measurement | ok | False | 135.1s |
+| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | open-free | 139 | 53.2% | supported_measurement | ok | False | 114.0s |
+| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | open-grammar | 139 | 51.8% | supported_measurement | ok | False | 114.0s |
+| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | oracle-free | 139 | 58.3% | supported_measurement | ok | False | 114.0s |
+| seriesa16 | magistral-small | local-llamacpp-hip | llama.cpp-hip b101 | 8192 | oracle-grammar | 139 | 66.2% | supported_measurement | ok | False | 114.0s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | open-free | 139 | 61.2% | exploratory | ok | False | 1382.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | open-grammar | 139 | 59.0% | exploratory | ok | False | 1382.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | oracle-free | 139 | 77.0% | exploratory | ok | False | 1382.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | oracle-grammar | 139 | 79.1% | exploratory | ok | False | 1382.5s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-free | 396 | 62.6% | supported_measurement | ok | False | 360.2s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-grammar | 396 | 62.6% | supported_measurement | ok | False | 360.2s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-free | 396 | 74.2% | supported_measurement | ok | False | 360.2s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-grammar | 396 | 76.8% | supported_measurement | ok | False | 360.2s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-free | 162 | 47.5% | supported_measurement | ok | False | 135.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-grammar | 162 | 46.3% | supported_measurement | ok | False | 135.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-free | 162 | 51.9% | supported_measurement | ok | False | 135.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-grammar | 162 | 51.2% | supported_measurement | ok | False | 135.1s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-free | 99 | 66.7% | supported_measurement | ok | False | 71.3s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | open-grammar | 99 | 65.7% | supported_measurement | ok | False | 71.3s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-free | 99 | 73.7% | supported_measurement | ok | False | 71.3s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | oracle-grammar | 99 | 74.7% | supported_measurement | ok | False | 71.3s |
 
 ## joint_scene
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 400 | 71.5% | exploratory | ok | False | 2149.6s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 400 | 63.2% | exploratory | ok | False | 2149.6s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 400 | 47.8% | exploratory | ok | False | 2149.6s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 400 | 60.5% | historical_only | ok | False | 498.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 400 | 57.0% | historical_only | ok | False | 498.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 400 | 50.2% | historical_only | ok | False | 498.9s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 99 | 76.8% | exploratory | ok | False | 957.2s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 99 | 66.7% | exploratory | ok | False | 957.2s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 99 | 58.6% | exploratory | ok | False | 957.2s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 99 | 61.6% | supported_measurement | ok | False | 199.5s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 99 | 54.5% | supported_measurement | ok | False | 199.5s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 99 | 54.5% | supported_measurement | ok | False | 199.5s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 139 | 59.7% | exploratory | ok | False | 996.8s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 139 | 58.3% | exploratory | ok | False | 996.8s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 139 | 43.9% | exploratory | ok | False | 996.8s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 139 | 51.8% | historical_only | ok | False | 213.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 139 | 47.5% | historical_only | ok | False | 213.6s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 139 | 48.9% | historical_only | ok | False | 213.6s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 162 | 59.3% | exploratory | ok | False | 1996.3s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 162 | 69.8% | exploratory | ok | False | 1996.3s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 162 | 43.8% | exploratory | ok | False | 1996.3s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 162 | 48.8% | historical_only | ok | False | 538.3s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 162 | 45.7% | historical_only | ok | False | 538.3s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 162 | 45.7% | historical_only | ok | False | 538.3s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 139 | 59.7% | exploratory | ok | False | 996.8s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 139 | 58.3% | exploratory | ok | False | 996.8s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 139 | 43.9% | exploratory | ok | False | 996.8s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 139 | 51.8% | historical_only | ok | False | 213.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 139 | 47.5% | historical_only | ok | False | 213.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 139 | 48.9% | historical_only | ok | False | 213.6s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 400 | 71.5% | exploratory | ok | False | 2149.6s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 400 | 63.2% | exploratory | ok | False | 2149.6s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 400 | 47.8% | exploratory | ok | False | 2149.6s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 400 | 60.5% | historical_only | ok | False | 498.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 400 | 57.0% | historical_only | ok | False | 498.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 400 | 50.2% | historical_only | ok | False | 498.9s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 162 | 59.3% | exploratory | ok | False | 1996.3s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 162 | 69.8% | exploratory | ok | False | 1996.3s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 162 | 43.8% | exploratory | ok | False | 1996.3s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 162 | 48.8% | historical_only | ok | False | 538.3s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 162 | 45.7% | historical_only | ok | False | 538.3s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 162 | 45.7% | historical_only | ok | False | 538.3s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | independent | 99 | 76.8% | exploratory | ok | False | 957.2s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-chrono | 99 | 66.7% | exploratory | ok | False | 957.2s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | joint-shuffled | 99 | 58.6% | exploratory | ok | False | 957.2s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | independent | 99 | 61.6% | supported_measurement | ok | False | 199.5s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-chrono | 99 | 54.5% | supported_measurement | ok | False | 199.5s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | joint-shuffled | 99 | 54.5% | supported_measurement | ok | False | 199.5s |
 
 ## lora_serving_eval
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 96.6% | exploratory | ok | True | 13648.7s |
-| grimgar03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 92.5% | exploratory | ok | True | 1196.6s |
-| grimgar03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 93.8% | exploratory | ok | True | 1160.4s |
-| grimgar03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 96.9% | exploratory | ok | True | 1327.3s |
-| grimgar03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 95.3% | exploratory | ok | True | 1104.2s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4477.1s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3830.8s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 57.1% | exploratory | ok | False | 7068.1s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 55.6% | exploratory | ok | False | 3694.4s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3952.2s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3702.3s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4969.2s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3704.9s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3744.4s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3671.6s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 5767.7s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3501.2s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4968.9s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4924.9s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 56.6% | exploratory | ok | False | 4477.1s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 51.9% | exploratory | ok | False | 3830.8s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.3% | exploratory | ok | False | 7068.1s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.0% | exploratory | ok | False | 3694.4s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 59.7% | exploratory | ok | False | 3952.2s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.6% | exploratory | ok | False | 3702.3s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 62.9% | exploratory | ok | False | 4969.2s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 64.7% | exploratory | ok | False | 3704.9s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.3% | exploratory | ok | False | 3744.4s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 63.6% | exploratory | ok | False | 3671.6s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 69.9% | exploratory | ok | False | 5767.7s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 62.6% | exploratory | ok | False | 3501.2s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.5% | exploratory | ok | False | 4968.9s |
-| grimgar03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.1% | exploratory | ok | False | 4924.9s |
-| grimgar03 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 66 | 95.5% | exploratory | ok | True | 2343.0s |
-| grimgar03 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 66 | 97.0% | exploratory | ok | True | 2343.0s |
-| grimgar03 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 66 | 10.6% | exploratory | ok | True | 1287.6s |
-| grimgar03 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 66 | 78.8% | exploratory | ok | True | 1287.6s |
-| grimgar03 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 66 | 59.1% | exploratory | ok | True | 1388.0s |
-| grimgar03 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 66 | 65.2% | exploratory | ok | True | 1388.0s |
-| grimgar03 | muse-base | local-lmstudio | lmstudio | 32768 | base | 385 | 86.8% | historical_only | ok | False | 13601.5s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 12824.3s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 385 | 86.2% | supported_measurement | ok | False | 4501.0s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.6% | historical_only | ok | False | 19563.9s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.9% | exploratory | ok | True | 13009.6s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.7% | exploratory | ok | False | 1920.1s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 1195.4s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.7% | exploratory | ok | False | 1237.3s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 5076.0s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 89.4% | exploratory | ok | False | 21870.9s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 1112.6s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.7% | exploratory | ok | False | 26074.1s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 86.0% | exploratory | ok | True | 16857.1s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 1176.3s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 86.0% | exploratory | ok | True | 13113.3s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 8360.7s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 81.8% | exploratory | ok | True | 16603.3s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.4% | exploratory | ok | True | 19078.9s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.4% | exploratory | ok | True | 670.6s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 82.3% | exploratory | ok | True | 15289.0s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 13428.7s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 16770.1s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 89.9% | exploratory | ok | True | 14716.5s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 89.6% | exploratory | ok | True | 17959.2s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 0.0% | exploratory | ok | False | 12824.3s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 0.0% | exploratory | ok | False | 1920.1s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 65.5% | exploratory | ok | False | 1195.4s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 70.6% | exploratory | ok | False | 1237.3s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 55.3% | exploratory | ok | False | 5076.0s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 84.7% | exploratory | ok | False | 21870.9s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 69.1% | exploratory | ok | False | 1112.6s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 0.0% | exploratory | ok | False | 26074.1s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 86.8% | exploratory | ok | True | 16857.1s |
-| grimgar03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 73.0% | exploratory | ok | False | 1176.3s |
-| grimgar03 | muse-spec | local-lmstudio | lmstudio | 32768 | base | 66 | 98.5% | exploratory | ok | True | 1274.2s |
-| grimgar03 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 66 | 13.6% | exploratory | ok | True | 48745.6s |
-| grimgar03 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 66 | 84.8% | exploratory | ok | True | 48745.6s |
-| grimgar03 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 66 | 97.0% | exploratory | ok | True | 7426.9s |
-| grimgar03 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 66 | 97.0% | exploratory | ok | True | 7426.9s |
-| grimgar03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 66 | 92.4% | exploratory | ok | False | 6174.6s |
-| grimgar03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 66 | 87.9% | exploratory | ok | True | 12795.6s |
-| grimgar03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 66 | 95.5% | exploratory | ok | False | 6174.6s |
-| grimgar03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 66 | 95.5% | exploratory | ok | True | 12795.6s |
-| grimgar03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 66 | 97.0% | exploratory | ok | True | 6343.7s |
-| grimgar03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 66 | 97.0% | exploratory | ok | True | 4336.0s |
-| grimgar03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 66 | 92.4% | exploratory | ok | True | 6343.7s |
-| grimgar03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 66 | 92.4% | exploratory | ok | True | 4336.0s |
-| grimgar03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 66 | 95.5% | exploratory | ok | True | 8411.5s |
-| grimgar03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 66 | 95.5% | exploratory | ok | True | 4337.0s |
-| grimgar03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 66 | 90.9% | exploratory | ok | True | 8411.5s |
-| grimgar03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 66 | 90.9% | exploratory | ok | True | 4337.0s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 6206.6s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 2253.6s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 1984.6s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 1929.7s |
-| grimgar03 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 385 | 63.6% | exploratory | ok | False | 4494.5s |
-| grimgar03 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 385 | 63.6% | exploratory | ok | False | 6000.3s |
-| grimgar03 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 385 | 63.6% | exploratory | ok | False | 4544.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 79.7% | exploratory | ok | True | 28194.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 64.4% | exploratory | ok | False | 3920.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 72.7% | historical_only | ok | False | 3249.8s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.5% | exploratory | ok | True | 2917.6s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 71.9% | exploratory | ok | True | 2126.7s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 72.7% | exploratory | ok | False | 2056.0s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 4753.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5938.9s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 4793.0s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1193.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1554.1s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 82.3% | exploratory | ok | True | 7365.8s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.4% | exploratory | ok | True | 2441.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.4% | exploratory | ok | True | 7460.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 80.8% | exploratory | ok | True | 1983.1s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.3% | exploratory | ok | True | 7886.9s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.6% | exploratory | ok | True | 8005.9s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1573.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | historical_only | ok | True | 806.9s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 72.7% | historical_only | ok | True | 5951.0s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1361.0s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1301.1s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1320.8s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 4835.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 70.4% | supported_measurement | ok | False | 5221.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 76.4% | exploratory | ok | True | 26158.1s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 76.9% | exploratory | ok | True | 11599.6s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5573.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5180.3s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5428.7s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 75.8% | exploratory | ok | False | 6206.6s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 68.1% | exploratory | ok | False | 2253.6s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 72.7% | exploratory | ok | False | 1984.6s |
-| grimgar03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 76.6% | exploratory | ok | False | 1929.7s |
-| grimgar03 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 385 | 78.4% | exploratory | ok | False | 4494.5s |
-| grimgar03 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 385 | 72.5% | exploratory | ok | False | 6000.3s |
-| grimgar03 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 385 | 77.9% | exploratory | ok | False | 4544.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 83.9% | exploratory | ok | True | 28194.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 80.3% | exploratory | ok | False | 3920.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.8% | historical_only | ok | False | 4753.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 73.2% | historical_only | ok | False | 5938.9s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 74.5% | historical_only | ok | False | 4793.0s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 63.1% | exploratory | ok | False | 1193.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.1% | exploratory | ok | False | 1554.1s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 74.0% | exploratory | ok | False | 1573.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 74.5% | historical_only | ok | True | 806.9s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 82.6% | historical_only | ok | True | 5951.0s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 73.5% | exploratory | ok | False | 1361.0s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.3% | exploratory | ok | False | 1301.1s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.8% | exploratory | ok | False | 1320.8s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 83.9% | historical_only | ok | False | 4835.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 83.1% | supported_measurement | ok | False | 5221.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 82.6% | exploratory | ok | True | 26158.1s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 81.6% | exploratory | ok | True | 11599.6s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 79.0% | historical_only | ok | False | 5573.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 79.0% | historical_only | ok | False | 5180.3s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 82.1% | historical_only | ok | False | 5428.7s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 69.1% | exploratory | ok | False | 4352.7s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 72.5% | exploratory | ok | False | 4352.7s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 385 | 63.4% | historical_only | ok | False | 3355.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 63.6% | exploratory | ok | True | 1456.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 63.6% | exploratory | ok | True | 1799.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 63.6% | exploratory | ok | True | 1441.2s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 78.4% | exploratory | ok | True | 1456.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 72.5% | exploratory | ok | True | 1799.3s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 77.9% | exploratory | ok | True | 1441.2s |
-| grimgar03 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 70.9% | exploratory | ok | True | 1052.5s |
-| grimgar03 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 86.2% | exploratory | ok | True | 6665.4s |
-| grimgar03 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 71.2% | exploratory | ok | True | 7129.7s |
-| grimgar03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 70.1% | exploratory | ok | True | 5048.9s |
-| grimgar03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.9% | exploratory | ok | False | 6088.0s |
-| grimgar03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.9% | exploratory | ok | True | 4812.8s |
-| grimgar03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 80.8% | exploratory | ok | False | 5801.0s |
-| grimgar03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 78.4% | exploratory | ok | False | 6099.8s |
-| grimgar03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 73.5% | exploratory | ok | True | 6823.0s |
-| grimgar03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.9% | exploratory | ok | False | 6994.6s |
-| grimgar03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 82.6% | exploratory | ok | True | 6378.9s |
-| grimgar03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.6% | exploratory | ok | False | 6555.4s |
-| grimgar03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 81.3% | exploratory | ok | False | 7804.8s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 85.5% | exploratory | ok | True | 4316.6s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.8% | exploratory | ok | True | 14974.4s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.8% | exploratory | ok | True | 3300.4s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 15040.2s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.7% | exploratory | ok | True | 7207.3s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.2% | exploratory | ok | True | 14630.6s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 6489.7s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.6% | exploratory | ok | True | 15843.8s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.3% | exploratory | ok | True | 7006.5s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.4% | exploratory | ok | True | 6296.2s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.7% | exploratory | ok | True | 590.8s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.1% | exploratory | ok | True | 6319.6s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.4% | exploratory | ok | True | 4316.6s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.4% | exploratory | ok | True | 14974.4s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.6% | exploratory | ok | True | 15040.2s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 92.2% | exploratory | ok | True | 14630.6s |
-| grimgar03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 91.7% | exploratory | ok | True | 15843.8s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 85.5% | exploratory | ok | True | 21237.6s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 85.5% | exploratory | ok | True | 10995.8s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.8% | exploratory | ok | True | 25507.1s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.8% | exploratory | ok | True | 13155.7s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.9% | exploratory | ok | True | 9660.9s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 92.2% | exploratory | ok | True | 28193.4s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.5% | exploratory | ok | True | 4931.5s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 94.3% | exploratory | ok | True | 11077.1s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 92.2% | exploratory | ok | True | 13770.4s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.9% | exploratory | ok | True | 14251.6s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.1% | exploratory | ok | True | 21237.6s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 94.0% | exploratory | ok | True | 25507.1s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 93.8% | exploratory | ok | True | 9660.9s |
-| grimgar03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 93.8% | exploratory | ok | True | 28193.4s |
-| grimgar03 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 385 | 88.3% | exploratory | ok | False | 9071.5s |
-| grimgar03 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 385 | 89.9% | exploratory | ok | False | 9071.5s |
-| index18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 90.9% | exploratory | ok | True | 13648.7s |
-| index18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 85.2% | exploratory | ok | True | 1196.6s |
-| index18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 84.1% | exploratory | ok | True | 1160.4s |
-| index18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 84.1% | exploratory | ok | True | 1327.3s |
-| index18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 83.0% | exploratory | ok | True | 1104.2s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4477.1s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3830.8s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 55.7% | exploratory | ok | False | 7068.1s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 52.3% | exploratory | ok | False | 3694.4s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3952.2s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3702.3s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4969.2s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3704.9s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 54.5% | exploratory | ok | False | 3744.4s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3671.6s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 5767.7s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3501.2s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4968.9s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4924.9s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 4477.1s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 53.4% | exploratory | ok | False | 3830.8s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 7068.1s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 3694.4s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 52.3% | exploratory | ok | False | 3952.2s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 3702.3s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 4969.2s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 3704.9s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 3744.4s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 56.8% | exploratory | ok | False | 3671.6s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 54.5% | exploratory | ok | False | 5767.7s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 3501.2s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 4968.9s |
-| index18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 4924.9s |
-| index18 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 31 | 77.4% | exploratory | ok | True | 2343.0s |
-| index18 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 31 | 77.4% | exploratory | ok | True | 2343.0s |
-| index18 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 31 | 0.0% | exploratory | ok | True | 1287.6s |
-| index18 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 31 | 71.0% | exploratory | ok | True | 1287.6s |
-| index18 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 31 | 22.6% | exploratory | ok | True | 1388.0s |
-| index18 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 31 | 83.9% | exploratory | ok | True | 1388.0s |
-| index18 | llama-3.3-70b | local-lmstudio | lmstudio | 32768 | base | 88 | 77.3% | exploratory | ok | False | 4021.8s |
-| index18 | llama-4-scout | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 3282.9s |
-| index18 | muse-base | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | historical_only | ok | False | 13601.5s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 12824.3s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 88 | 71.6% | supported_measurement | ok | False | 2411.2s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | historical_only | ok | False | 19563.9s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | True | 13009.6s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 1920.1s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 1195.4s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 1237.3s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 5076.0s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 21870.9s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 1112.6s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 26074.1s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | True | 16857.1s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 1176.3s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | True | 13113.3s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 8360.7s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | True | 16603.3s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | True | 19078.9s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 670.6s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | True | 15289.0s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 13428.7s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 80.7% | exploratory | ok | True | 16770.1s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 14716.5s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 17959.2s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 0.0% | exploratory | ok | False | 12824.3s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 0.0% | exploratory | ok | False | 1920.1s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 1195.4s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 1237.3s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 38.6% | exploratory | ok | False | 5076.0s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 70.5% | exploratory | ok | False | 21870.9s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 1112.6s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 0.0% | exploratory | ok | False | 26074.1s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | exploratory | ok | True | 16857.1s |
-| index18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 1176.3s |
-| index18 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 31 | 6.5% | exploratory | ok | True | 48745.6s |
-| index18 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 48745.6s |
-| index18 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 31 | 77.4% | exploratory | ok | True | 7426.9s |
-| index18 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 7426.9s |
-| index18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 31 | 83.9% | exploratory | ok | False | 6174.6s |
-| index18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 31 | 87.1% | exploratory | ok | True | 12795.6s |
-| index18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | False | 6174.6s |
-| index18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 12795.6s |
-| index18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 31 | 80.6% | exploratory | ok | True | 6343.7s |
-| index18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 31 | 83.9% | exploratory | ok | True | 4336.0s |
-| index18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 31 | 87.1% | exploratory | ok | True | 6343.7s |
-| index18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 31 | 87.1% | exploratory | ok | True | 4336.0s |
-| index18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 31 | 87.1% | exploratory | ok | True | 8411.5s |
-| index18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 31 | 87.1% | exploratory | ok | True | 4337.0s |
-| index18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 8411.5s |
-| index18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 4337.0s |
-| index18 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 92 | 70.7% | exploratory | ok | False | 6206.6s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 92 | 73.9% | exploratory | ok | False | 19529.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 3249.8s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 2917.6s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 67.0% | exploratory | ok | True | 2126.7s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 2056.0s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 4753.2s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5938.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 4793.0s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1193.2s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1554.1s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 77.3% | exploratory | ok | True | 7365.8s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | True | 2441.2s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 7460.2s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 1983.1s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 7886.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 77.3% | exploratory | ok | True | 8005.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1573.5s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | historical_only | ok | True | 806.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | True | 5951.0s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1361.0s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1301.1s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1320.8s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 4835.2s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 68.2% | supported_measurement | ok | False | 3290.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 26158.1s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 63.6% | exploratory | ok | True | 11599.6s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5573.5s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5180.3s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5428.7s |
-| index18 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 92 | 67.4% | exploratory | ok | False | 6206.6s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 92 | 81.5% | exploratory | ok | False | 19529.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 56.8% | historical_only | ok | False | 4753.2s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | historical_only | ok | False | 5938.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | historical_only | ok | False | 4793.0s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 1193.2s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 61.4% | exploratory | ok | False | 1554.1s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 1573.5s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | historical_only | ok | True | 806.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 65.9% | historical_only | ok | True | 5951.0s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 1361.0s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 54.5% | exploratory | ok | False | 1301.1s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 1320.8s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 70.5% | historical_only | ok | False | 4835.2s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 71.6% | supported_measurement | ok | False | 3290.9s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 70.5% | exploratory | ok | True | 26158.1s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 65.9% | exploratory | ok | True | 11599.6s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | historical_only | ok | False | 5573.5s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | historical_only | ok | False | 5180.3s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 65.9% | historical_only | ok | False | 5428.7s |
-| index18 | qwen3.6-27b | local-CUDA | CUDA | 32768 | base | 88 | 73.9% | exploratory | ok | False | 2690.7s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 22071.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 23705.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 13622.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 7329.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 4352.7s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 18441.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 6147.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 4068.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 3350.4s |
-| index18 | qwen3.8-27b | local-CUDA | CUDA | 32768 | base | 88 | 73.9% | exploratory | ok | False | 2684.0s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | False | 20538.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 24066.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 23059.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 22071.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 23705.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 13622.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 18441.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 4068.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 3350.4s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 20538.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 24066.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 22071.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 23705.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 13622.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 7329.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 61.4% | exploratory | ok | False | 4352.7s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 18441.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | exploratory | ok | False | 6147.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 4068.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 3350.4s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 71.6% | exploratory | ok | False | 20538.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 24066.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 23059.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 22071.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 23705.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 13622.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 18441.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 4068.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 3350.4s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 20538.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 24066.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 75.0% | exploratory | ok | False | 22071.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 75.0% | exploratory | ok | False | 23705.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 72.7% | exploratory | ok | False | 13622.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 75.0% | exploratory | ok | False | 18441.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 72.7% | exploratory | ok | False | 4068.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 72.7% | exploratory | ok | False | 3350.4s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 70.5% | exploratory | ok | False | 20538.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 68.2% | exploratory | ok | False | 24066.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 75.0% | exploratory | ok | False | 22071.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 77.3% | exploratory | ok | False | 23705.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 13622.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 75.0% | exploratory | ok | False | 18441.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 4068.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 3350.4s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 20538.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 67.0% | exploratory | ok | False | 24066.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 77.3% | exploratory | ok | False | 22071.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 77.3% | exploratory | ok | False | 23705.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 75.0% | exploratory | ok | False | 13622.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 72.7% | exploratory | ok | False | 18441.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 75.0% | exploratory | ok | False | 4068.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 75.0% | exploratory | ok | False | 3350.4s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 72.7% | exploratory | ok | False | 20538.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 68.2% | exploratory | ok | False | 24066.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-gold-guaranteed | 88 | 75.0% | exploratory | ok | False | 23059.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-open | 88 | 43.2% | exploratory | ok | False | 23059.2s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-reversed | 88 | 73.9% | exploratory | ok | False | 23059.2s |
-| index18 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 88 | 59.1% | historical_only | ok | False | 3355.9s |
-| index18 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 1052.5s |
-| index18 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | True | 6665.4s |
-| index18 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | True | 7129.7s |
-| index18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 68.2% | exploratory | ok | True | 5048.9s |
-| index18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 6088.0s |
-| index18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | True | 4812.8s |
-| index18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 5801.0s |
-| index18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 6099.8s |
-| index18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 68.2% | exploratory | ok | True | 6823.0s |
-| index18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 6994.6s |
-| index18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 6378.9s |
-| index18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 6555.4s |
-| index18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 7804.8s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 4316.6s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 14974.4s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 3300.4s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 15040.2s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 7207.3s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 14630.6s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 6489.7s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 15843.8s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 7006.5s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 6296.2s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 590.8s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 6319.6s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 84.1% | exploratory | ok | True | 4316.6s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 80.7% | exploratory | ok | True | 14974.4s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | True | 15040.2s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 79.5% | exploratory | ok | True | 14630.6s |
-| index18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 84.1% | exploratory | ok | True | 15843.8s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 21237.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 10995.8s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 25507.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 13155.7s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 9660.9s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 28193.4s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 4931.5s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 88.6% | exploratory | ok | True | 11077.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 13770.4s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 84.1% | exploratory | ok | True | 14251.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 79.5% | exploratory | ok | True | 21237.6s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 81.8% | exploratory | ok | True | 25507.1s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 79.5% | exploratory | ok | True | 9660.9s |
-| index18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 86.4% | exploratory | ok | True | 28193.4s |
-| index18 | qwen35-9b-q4km | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 1090.3s |
-| index18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2352.4s |
-| index18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 2352.4s |
-| index18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2251.0s |
-| index18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 2251.0s |
-| index18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2348.9s |
-| index18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 88 | 53.4% | exploratory | ok | False | 2348.9s |
-| index18 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2306.9s |
-| index18 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 2306.9s |
-| index18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 23.5s |
-| index18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 2831.8s |
-| index18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 2758.0s |
-| index18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 2791.1s |
-| index18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 2831.8s |
-| index18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 2758.0s |
-| index18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 2791.1s |
-| index18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 1374.4s |
-| index18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2992.4s |
-| index18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2854.6s |
-| index18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2957.1s |
-| index18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 2992.4s |
-| index18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 2854.6s |
-| index18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 2957.1s |
-| index18 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2890.6s |
-| index18 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 2890.6s |
-| index18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 88 | 77.3% | exploratory | ok | False | 9071.5s |
-| index18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 88 | 73.9% | exploratory | ok | False | 7080.7s |
-| index18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 88 | 78.4% | exploratory | ok | False | 9071.5s |
-| index18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 7080.7s |
-| mushoku16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 97.0% | exploratory | ok | True | 13648.7s |
-| mushoku16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 91.0% | exploratory | ok | True | 1196.6s |
-| mushoku16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 94.7% | exploratory | ok | True | 1160.4s |
-| mushoku16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 95.5% | exploratory | ok | True | 1327.3s |
-| mushoku16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 92.5% | exploratory | ok | True | 1104.2s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4477.1s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3830.8s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 45.9% | exploratory | ok | False | 7068.1s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 44.4% | exploratory | ok | False | 3694.4s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3952.2s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3702.3s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4969.2s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3704.9s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3744.4s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3671.6s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 5767.7s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3501.2s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4968.9s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4924.9s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 45.1% | exploratory | ok | False | 4477.1s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 45.9% | exploratory | ok | False | 3830.8s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 7068.1s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 56.4% | exploratory | ok | False | 3694.4s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 50.4% | exploratory | ok | False | 3952.2s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 46.6% | exploratory | ok | False | 3702.3s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 53.4% | exploratory | ok | False | 4969.2s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 50.4% | exploratory | ok | False | 3704.9s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 3744.4s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 47.4% | exploratory | ok | False | 3671.6s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 54.1% | exploratory | ok | False | 5767.7s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 43.6% | exploratory | ok | False | 3501.2s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 4968.9s |
-| mushoku16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 54.9% | exploratory | ok | False | 4924.9s |
-| mushoku16 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 40 | 80.0% | exploratory | ok | True | 2343.0s |
-| mushoku16 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 40 | 82.5% | exploratory | ok | True | 2343.0s |
-| mushoku16 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 40 | 5.0% | exploratory | ok | True | 1287.6s |
-| mushoku16 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 40 | 37.5% | exploratory | ok | True | 1287.6s |
-| mushoku16 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 40 | 32.5% | exploratory | ok | True | 1388.0s |
-| mushoku16 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 40 | 65.0% | exploratory | ok | True | 1388.0s |
-| mushoku16 | llama-3.3-70b | local-lmstudio | lmstudio | 32768 | base | 133 | 73.7% | exploratory | ok | False | 4021.8s |
-| mushoku16 | llama-4-scout | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 3282.9s |
-| mushoku16 | muse-base | local-lmstudio | lmstudio | 32768 | base | 133 | 81.2% | historical_only | ok | False | 13601.5s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 12824.3s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 133 | 79.7% | supported_measurement | ok | False | 2625.2s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | historical_only | ok | False | 19563.9s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 78.2% | exploratory | ok | True | 13009.6s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | exploratory | ok | False | 1920.1s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 1195.4s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | exploratory | ok | False | 1237.3s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 5076.0s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | False | 21870.9s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 1112.6s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | exploratory | ok | False | 26074.1s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | True | 16857.1s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 1176.3s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | True | 13113.3s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 8360.7s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 79.7% | exploratory | ok | True | 16603.3s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | True | 19078.9s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 84.2% | exploratory | ok | True | 670.6s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | True | 15289.0s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 85.7% | exploratory | ok | True | 13428.7s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 92.5% | exploratory | ok | True | 16770.1s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 87.2% | exploratory | ok | True | 14716.5s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.7% | exploratory | ok | True | 17959.2s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 0.0% | exploratory | ok | False | 12824.3s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 0.0% | exploratory | ok | False | 1920.1s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 44.4% | exploratory | ok | False | 1195.4s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 56.4% | exploratory | ok | False | 1237.3s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 30.1% | exploratory | ok | False | 5076.0s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 65.4% | exploratory | ok | False | 21870.9s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 51.9% | exploratory | ok | False | 1112.6s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 0.0% | exploratory | ok | False | 26074.1s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 80.5% | exploratory | ok | True | 16857.1s |
-| mushoku16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 51.1% | exploratory | ok | False | 1176.3s |
-| mushoku16 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 40 | 25.0% | exploratory | ok | True | 48745.6s |
-| mushoku16 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 40 | 75.0% | exploratory | ok | True | 48745.6s |
-| mushoku16 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 40 | 75.0% | exploratory | ok | True | 7426.9s |
-| mushoku16 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 40 | 82.5% | exploratory | ok | True | 7426.9s |
-| mushoku16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 40 | 87.5% | exploratory | ok | False | 6174.6s |
-| mushoku16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 40 | 80.0% | exploratory | ok | True | 12795.6s |
-| mushoku16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 40 | 87.5% | exploratory | ok | False | 6174.6s |
-| mushoku16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 40 | 90.0% | exploratory | ok | True | 12795.6s |
-| mushoku16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 40 | 87.5% | exploratory | ok | True | 6343.7s |
-| mushoku16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 40 | 82.5% | exploratory | ok | True | 4336.0s |
-| mushoku16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 40 | 92.5% | exploratory | ok | True | 6343.7s |
-| mushoku16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 40 | 92.5% | exploratory | ok | True | 4336.0s |
-| mushoku16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 40 | 92.5% | exploratory | ok | True | 8411.5s |
-| mushoku16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 40 | 92.5% | exploratory | ok | True | 4337.0s |
-| mushoku16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 40 | 90.0% | exploratory | ok | True | 8411.5s |
-| mushoku16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 40 | 90.0% | exploratory | ok | True | 4337.0s |
-| mushoku16 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 133 | 49.6% | exploratory | ok | False | 6206.6s |
-| mushoku16 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 133 | 48.1% | exploratory | ok | False | 4494.5s |
-| mushoku16 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 133 | 48.1% | exploratory | ok | False | 6000.3s |
-| mushoku16 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 133 | 48.1% | exploratory | ok | False | 4544.9s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 133 | 51.9% | exploratory | ok | False | 19529.9s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.9% | historical_only | ok | False | 3249.8s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 57.1% | exploratory | ok | True | 2917.6s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 56.4% | exploratory | ok | True | 2126.7s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 51.1% | exploratory | ok | False | 2056.0s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 4753.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5938.9s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 4793.0s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1193.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1554.1s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 79.7% | exploratory | ok | True | 7365.8s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 59.4% | exploratory | ok | True | 2441.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | True | 7460.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 64.7% | exploratory | ok | True | 1983.1s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 85.7% | exploratory | ok | True | 7886.9s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 57.9% | exploratory | ok | True | 8005.9s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1573.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 42.1% | historical_only | ok | True | 806.9s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.9% | historical_only | ok | True | 5951.0s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1361.0s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1301.1s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1320.8s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 4835.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 64.7% | supported_measurement | ok | False | 3766.7s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 63.2% | exploratory | ok | True | 26158.1s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 67.7% | exploratory | ok | True | 11599.6s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5573.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5180.3s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5428.7s |
-| mushoku16 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 133 | 64.7% | exploratory | ok | False | 6206.6s |
-| mushoku16 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 133 | 59.4% | exploratory | ok | False | 4494.5s |
-| mushoku16 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 133 | 62.4% | exploratory | ok | False | 6000.3s |
-| mushoku16 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 133 | 62.4% | exploratory | ok | False | 4544.9s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 133 | 60.9% | exploratory | ok | False | 19529.9s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 59.4% | historical_only | ok | False | 4753.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 68.4% | historical_only | ok | False | 5938.9s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 63.2% | historical_only | ok | False | 4793.0s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 43.6% | exploratory | ok | False | 1193.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 1554.1s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 1573.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 51.9% | historical_only | ok | True | 806.9s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 69.2% | historical_only | ok | True | 5951.0s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 54.1% | exploratory | ok | False | 1361.0s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 1301.1s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 42.1% | exploratory | ok | False | 1320.8s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 66.2% | historical_only | ok | False | 4835.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 78.2% | supported_measurement | ok | False | 3766.7s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 77.4% | exploratory | ok | True | 26158.1s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 76.7% | exploratory | ok | True | 11599.6s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 58.6% | historical_only | ok | False | 5573.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 63.2% | historical_only | ok | False | 5180.3s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 61.7% | historical_only | ok | False | 5428.7s |
-| mushoku16 | qwen3.6-27b | local-CUDA | CUDA | 32768 | base | 133 | 72.9% | exploratory | ok | False | 2690.7s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.9% | exploratory | ok | False | 22071.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 70.7% | exploratory | ok | False | 23705.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 13622.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 74.4% | exploratory | ok | False | 7329.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 48.1% | exploratory | ok | False | 4352.7s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18441.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 74.4% | exploratory | ok | False | 6147.6s |
-| mushoku16 | qwen3.8-27b | local-CUDA | CUDA | 32768 | base | 133 | 72.9% | exploratory | ok | False | 2684.0s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.9% | exploratory | ok | False | 20538.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 69.2% | exploratory | ok | False | 24066.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 23059.2s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 22071.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 23705.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 13622.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 18441.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 20538.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 24066.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 71.4% | exploratory | ok | False | 22071.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 72.2% | exploratory | ok | False | 23705.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 69.2% | exploratory | ok | False | 13622.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 72.2% | exploratory | ok | False | 7329.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 4352.7s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 73.7% | exploratory | ok | False | 18441.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 71.4% | exploratory | ok | False | 6147.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 72.9% | exploratory | ok | False | 20538.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 67.7% | exploratory | ok | False | 24066.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 73.7% | exploratory | ok | False | 23059.2s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 22071.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 23705.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 13622.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 18441.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 20538.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 24066.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 75.9% | exploratory | ok | False | 22071.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 76.7% | exploratory | ok | False | 23705.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 71.4% | exploratory | ok | False | 13622.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 76.7% | exploratory | ok | False | 18441.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 75.9% | exploratory | ok | False | 20538.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 74.4% | exploratory | ok | False | 24066.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 77.4% | exploratory | ok | False | 22071.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 76.7% | exploratory | ok | False | 23705.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 72.2% | exploratory | ok | False | 13622.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 78.2% | exploratory | ok | False | 18441.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 77.4% | exploratory | ok | False | 20538.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 75.9% | exploratory | ok | False | 24066.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 75.9% | exploratory | ok | False | 22071.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 76.7% | exploratory | ok | False | 23705.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 72.2% | exploratory | ok | False | 13622.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 78.2% | exploratory | ok | False | 18441.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 78.9% | exploratory | ok | False | 20538.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 78.9% | exploratory | ok | False | 24066.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-gold-guaranteed | 133 | 74.4% | exploratory | ok | False | 23059.2s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-open | 133 | 47.4% | exploratory | ok | False | 23059.2s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-reversed | 133 | 75.2% | exploratory | ok | False | 23059.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 133 | 50.4% | historical_only | ok | False | 3355.9s |
-| mushoku16 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 52.6% | exploratory | ok | True | 1052.5s |
-| mushoku16 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | True | 6665.4s |
-| mushoku16 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 60.2% | exploratory | ok | True | 7129.7s |
-| mushoku16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 53.4% | exploratory | ok | True | 5048.9s |
-| mushoku16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 69.9% | exploratory | ok | False | 6088.0s |
-| mushoku16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 65.4% | exploratory | ok | True | 4812.8s |
-| mushoku16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 73.7% | exploratory | ok | False | 5801.0s |
-| mushoku16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | False | 6099.8s |
-| mushoku16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 59.4% | exploratory | ok | True | 6823.0s |
-| mushoku16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 74.4% | exploratory | ok | False | 6994.6s |
-| mushoku16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.9% | exploratory | ok | True | 6378.9s |
-| mushoku16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 75.9% | exploratory | ok | False | 6555.4s |
-| mushoku16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 69.9% | exploratory | ok | False | 7804.8s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | True | 4316.6s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 86.5% | exploratory | ok | True | 14974.4s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 83.5% | exploratory | ok | True | 3300.4s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 93.2% | exploratory | ok | True | 15040.2s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 7207.3s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.0% | exploratory | ok | True | 14630.6s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 6489.7s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.7% | exploratory | ok | True | 15843.8s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 7006.5s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 87.2% | exploratory | ok | True | 6296.2s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 89.5% | exploratory | ok | True | 590.8s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 86.5% | exploratory | ok | True | 6319.6s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 80.5% | exploratory | ok | True | 4316.6s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 78.9% | exploratory | ok | True | 14974.4s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 85.7% | exploratory | ok | True | 15040.2s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 83.5% | exploratory | ok | True | 14630.6s |
-| mushoku16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 83.5% | exploratory | ok | True | 15843.8s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 84.2% | exploratory | ok | True | 21237.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 84.2% | exploratory | ok | True | 10995.8s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.0% | exploratory | ok | True | 25507.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.0% | exploratory | ok | True | 13155.7s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 9660.9s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.7% | exploratory | ok | True | 28193.4s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.7% | exploratory | ok | True | 4931.5s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 11077.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.7% | exploratory | ok | True | 13770.4s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 86.5% | exploratory | ok | True | 14251.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 85.7% | exploratory | ok | True | 21237.6s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 86.5% | exploratory | ok | True | 25507.1s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 86.5% | exploratory | ok | True | 9660.9s |
-| mushoku16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 89.5% | exploratory | ok | True | 28193.4s |
-| mushoku16 | qwen35-9b-q4km | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 1090.3s |
-| mushoku16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2352.4s |
-| mushoku16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 2352.4s |
-| mushoku16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2251.0s |
-| mushoku16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 2251.0s |
-| mushoku16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2348.9s |
-| mushoku16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 133 | 51.1% | exploratory | ok | False | 2348.9s |
-| mushoku16 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2306.9s |
-| mushoku16 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 2306.9s |
-| mushoku16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 23.5s |
-| mushoku16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 2831.8s |
-| mushoku16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 2758.0s |
-| mushoku16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 2791.1s |
-| mushoku16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 2831.8s |
-| mushoku16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 2758.0s |
-| mushoku16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 2791.1s |
-| mushoku16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 1374.4s |
-| mushoku16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2992.4s |
-| mushoku16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2854.6s |
-| mushoku16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2957.1s |
-| mushoku16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 133 | 53.4% | exploratory | ok | False | 2992.4s |
-| mushoku16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 133 | 47.4% | exploratory | ok | False | 2854.6s |
-| mushoku16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 133 | 51.9% | exploratory | ok | False | 2957.1s |
-| mushoku16 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2890.6s |
-| mushoku16 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | lora | 133 | 47.4% | exploratory | ok | False | 2890.6s |
-| mushoku16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 133 | 77.4% | exploratory | ok | False | 9071.5s |
-| mushoku16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 133 | 72.9% | exploratory | ok | False | 7080.7s |
-| mushoku16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 133 | 78.2% | exploratory | ok | False | 9071.5s |
-| mushoku16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 133 | 73.7% | exploratory | ok | False | 7080.7s |
-| owarimonogatari3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 93.8% | exploratory | ok | True | 13648.7s |
-| owarimonogatari3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 94.4% | exploratory | ok | True | 1196.6s |
-| owarimonogatari3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 95.7% | exploratory | ok | True | 1160.4s |
-| owarimonogatari3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 95.7% | exploratory | ok | True | 1327.3s |
-| owarimonogatari3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 96.9% | exploratory | ok | True | 1104.2s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4477.1s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3830.8s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | exploratory | ok | False | 7068.1s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 32.1% | exploratory | ok | False | 3694.4s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3952.2s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3702.3s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4969.2s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3704.9s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 27.2% | exploratory | ok | False | 3744.4s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3671.6s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 5767.7s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3501.2s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4968.9s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4924.9s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 33.3% | exploratory | ok | False | 4477.1s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 3830.8s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 38.3% | exploratory | ok | False | 7068.1s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 35.8% | exploratory | ok | False | 3694.4s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 29.0% | exploratory | ok | False | 3952.2s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | exploratory | ok | False | 3702.3s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.2% | exploratory | ok | False | 4969.2s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 34.6% | exploratory | ok | False | 3704.9s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 3744.4s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 31.5% | exploratory | ok | False | 3671.6s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.2% | exploratory | ok | False | 5767.7s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.2% | exploratory | ok | False | 3501.2s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | exploratory | ok | False | 4968.9s |
-| owarimonogatari3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 26.5% | exploratory | ok | False | 4924.9s |
-| owarimonogatari3 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 39 | 87.2% | exploratory | ok | True | 2343.0s |
-| owarimonogatari3 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 39 | 74.4% | exploratory | ok | True | 2343.0s |
-| owarimonogatari3 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 39 | 10.3% | exploratory | ok | True | 1287.6s |
-| owarimonogatari3 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 39 | 35.9% | exploratory | ok | True | 1287.6s |
-| owarimonogatari3 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 39 | 0.0% | exploratory | ok | True | 1388.0s |
-| owarimonogatari3 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 39 | 61.5% | exploratory | ok | True | 1388.0s |
-| owarimonogatari3 | llama-3.3-70b | local-lmstudio | lmstudio | 32768 | base | 162 | 65.4% | exploratory | ok | False | 4021.8s |
-| owarimonogatari3 | llama-4-scout | local-lmstudio | lmstudio | 32768 | base | 162 | 45.7% | exploratory | ok | False | 3282.9s |
-| owarimonogatari3 | muse-base | local-lmstudio | lmstudio | 32768 | base | 162 | 72.2% | historical_only | ok | False | 13601.5s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 12824.3s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 162 | 75.3% | supported_measurement | ok | False | 4405.2s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | historical_only | ok | False | 19563.9s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.0% | exploratory | ok | True | 13009.6s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 47.5% | exploratory | ok | False | 1920.1s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 1195.4s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 47.5% | exploratory | ok | False | 1237.3s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 5076.0s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 77.8% | exploratory | ok | False | 21870.9s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 1112.6s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 47.5% | exploratory | ok | False | 26074.1s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | exploratory | ok | True | 5355.5s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | exploratory | ok | True | 16857.1s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 1176.3s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | exploratory | ok | True | 13113.3s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 8360.7s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 72.8% | exploratory | ok | True | 16603.3s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | True | 19078.9s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 670.6s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.2% | exploratory | ok | True | 15289.0s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 93.8% | exploratory | ok | True | 13428.7s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 92.0% | exploratory | ok | True | 16770.1s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 14716.5s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 93.8% | exploratory | ok | True | 17959.2s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 0.0% | exploratory | ok | False | 12824.3s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 0.0% | exploratory | ok | False | 1920.1s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 29.6% | exploratory | ok | False | 1195.4s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 44.4% | exploratory | ok | False | 1237.3s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 23.5% | exploratory | ok | False | 5076.0s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 68.5% | exploratory | ok | False | 21870.9s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 43.2% | exploratory | ok | False | 1112.6s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 0.0% | exploratory | ok | False | 26074.1s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 70.4% | exploratory | ok | True | 5355.5s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 70.4% | exploratory | ok | True | 16857.1s |
-| owarimonogatari3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 40.1% | exploratory | ok | False | 1176.3s |
-| owarimonogatari3 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 39 | 17.9% | exploratory | ok | True | 48745.6s |
-| owarimonogatari3 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 39 | 59.0% | exploratory | ok | True | 48745.6s |
-| owarimonogatari3 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 39 | 82.1% | exploratory | ok | True | 7426.9s |
-| owarimonogatari3 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 39 | 82.1% | exploratory | ok | True | 7426.9s |
-| owarimonogatari3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 39 | 87.2% | exploratory | ok | False | 6174.6s |
-| owarimonogatari3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 39 | 87.2% | exploratory | ok | True | 12795.6s |
-| owarimonogatari3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 39 | 82.1% | exploratory | ok | False | 6174.6s |
-| owarimonogatari3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 39 | 82.1% | exploratory | ok | True | 12795.6s |
-| owarimonogatari3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 39 | 89.7% | exploratory | ok | True | 6343.7s |
-| owarimonogatari3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 39 | 84.6% | exploratory | ok | True | 4336.0s |
-| owarimonogatari3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 39 | 89.7% | exploratory | ok | True | 6343.7s |
-| owarimonogatari3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 39 | 87.2% | exploratory | ok | True | 4336.0s |
-| owarimonogatari3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 39 | 84.6% | exploratory | ok | True | 8411.5s |
-| owarimonogatari3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 39 | 84.6% | exploratory | ok | True | 4337.0s |
-| owarimonogatari3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 39 | 79.5% | exploratory | ok | True | 8411.5s |
-| owarimonogatari3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 39 | 79.5% | exploratory | ok | True | 4337.0s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 162 | 45.7% | exploratory | ok | False | 6206.6s |
-| owarimonogatari3 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 162 | 43.8% | exploratory | ok | False | 4494.5s |
-| owarimonogatari3 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 162 | 43.8% | exploratory | ok | False | 6000.3s |
-| owarimonogatari3 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 162 | 43.8% | exploratory | ok | False | 4544.9s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 162 | 53.7% | exploratory | ok | True | 28194.5s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.7% | exploratory | ok | False | 3920.5s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 35.2% | historical_only | ok | False | 3249.8s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 39.5% | exploratory | ok | True | 2917.6s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.1% | exploratory | ok | True | 2126.7s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.7% | exploratory | ok | False | 2056.0s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 4753.2s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5938.9s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 4793.0s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1193.2s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1554.1s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.7% | exploratory | ok | True | 7365.8s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.8% | exploratory | ok | True | 2441.2s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | True | 7460.2s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 64.8% | exploratory | ok | True | 1983.1s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.7% | exploratory | ok | True | 7886.9s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | True | 8005.9s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1573.5s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.3% | historical_only | ok | True | 806.9s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 35.2% | historical_only | ok | True | 5951.0s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1361.0s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1301.1s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1320.8s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 4835.2s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 48.8% | supported_measurement | ok | False | 7675.4s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.9% | exploratory | ok | True | 26158.1s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 43.2% | exploratory | ok | True | 11599.6s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5573.5s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5180.3s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5428.7s |
-| owarimonogatari3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 162 | 54.9% | exploratory | ok | False | 6206.6s |
-| owarimonogatari3 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 162 | 42.0% | exploratory | ok | False | 4494.5s |
-| owarimonogatari3 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 162 | 43.8% | exploratory | ok | False | 6000.3s |
-| owarimonogatari3 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 162 | 43.8% | exploratory | ok | False | 4544.9s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 162 | 58.0% | exploratory | ok | True | 28194.5s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 57.4% | exploratory | ok | False | 3920.5s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | historical_only | ok | False | 4753.2s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 39.5% | historical_only | ok | False | 5938.9s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 34.6% | historical_only | ok | False | 4793.0s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 25.3% | exploratory | ok | False | 1193.2s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 25.3% | exploratory | ok | False | 1554.1s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 28.4% | exploratory | ok | False | 1573.5s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | historical_only | ok | True | 806.9s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 37.0% | historical_only | ok | True | 5951.0s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 27.8% | exploratory | ok | False | 1361.0s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 22.8% | exploratory | ok | False | 1301.1s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 23.5% | exploratory | ok | False | 1320.8s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 56.2% | historical_only | ok | False | 4835.2s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 62.3% | supported_measurement | ok | False | 7675.4s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 61.7% | exploratory | ok | True | 26158.1s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 61.7% | exploratory | ok | True | 11599.6s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 45.1% | historical_only | ok | False | 5573.5s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 50.6% | historical_only | ok | False | 5180.3s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 53.1% | historical_only | ok | False | 5428.7s |
-| owarimonogatari3 | qwen3.6-27b | local-CUDA | CUDA | 32768 | base | 162 | 63.6% | exploratory | ok | False | 2690.7s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 69.1% | exploratory | ok | False | 22071.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 68.5% | exploratory | ok | False | 23705.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.2% | exploratory | ok | False | 13622.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | False | 7329.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 42.6% | exploratory | ok | False | 4352.7s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.0% | exploratory | ok | False | 18441.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | False | 6147.6s |
-| owarimonogatari3 | qwen3.8-27b | local-CUDA | CUDA | 32768 | base | 162 | 65.4% | exploratory | ok | False | 2684.0s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 63.0% | exploratory | ok | False | 20538.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 51.2% | exploratory | ok | False | 24066.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.0% | exploratory | ok | False | 23059.2s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 22071.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 23705.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 13622.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 18441.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 20538.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 24066.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 53.7% | exploratory | ok | False | 22071.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 57.4% | exploratory | ok | False | 23705.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 13622.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 7329.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 43.8% | exploratory | ok | False | 4352.7s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 18441.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 56.2% | exploratory | ok | False | 6147.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 54.3% | exploratory | ok | False | 20538.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 47.5% | exploratory | ok | False | 24066.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 23059.2s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 22071.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 23705.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 13622.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 18441.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 20538.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 24066.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 68.5% | exploratory | ok | False | 22071.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 66.0% | exploratory | ok | False | 23705.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 59.3% | exploratory | ok | False | 13622.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 63.6% | exploratory | ok | False | 18441.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 59.9% | exploratory | ok | False | 20538.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 53.1% | exploratory | ok | False | 24066.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 63.6% | exploratory | ok | False | 22071.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 62.3% | exploratory | ok | False | 23705.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 55.6% | exploratory | ok | False | 13622.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 61.7% | exploratory | ok | False | 18441.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 53.7% | exploratory | ok | False | 20538.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 48.1% | exploratory | ok | False | 24066.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 58.6% | exploratory | ok | False | 22071.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 56.2% | exploratory | ok | False | 23705.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 56.8% | exploratory | ok | False | 13622.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 61.7% | exploratory | ok | False | 18441.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 55.6% | exploratory | ok | False | 20538.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 47.5% | exploratory | ok | False | 24066.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-gold-guaranteed | 162 | 58.6% | exploratory | ok | False | 23059.2s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-open | 162 | 41.4% | exploratory | ok | False | 23059.2s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-reversed | 162 | 51.2% | exploratory | ok | False | 23059.2s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 162 | 30.2% | historical_only | ok | False | 3355.9s |
-| owarimonogatari3 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 162 | 31.5% | historical_only | ok | False | 1919.5s |
-| owarimonogatari3 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.8% | exploratory | ok | True | 1052.5s |
-| owarimonogatari3 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | True | 6665.4s |
-| owarimonogatari3 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.8% | exploratory | ok | True | 7129.7s |
-| owarimonogatari3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 40.7% | exploratory | ok | True | 5048.9s |
-| owarimonogatari3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 6088.0s |
-| owarimonogatari3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | True | 4812.8s |
-| owarimonogatari3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 71.6% | exploratory | ok | False | 5801.0s |
-| owarimonogatari3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 64.2% | exploratory | ok | False | 6099.8s |
-| owarimonogatari3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | exploratory | ok | True | 6823.0s |
-| owarimonogatari3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 48.1% | exploratory | ok | False | 6994.6s |
-| owarimonogatari3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.9% | exploratory | ok | True | 6378.9s |
-| owarimonogatari3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 52.5% | exploratory | ok | False | 6555.4s |
-| owarimonogatari3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.1% | exploratory | ok | False | 7804.8s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 78.4% | exploratory | ok | True | 4316.6s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 92.0% | exploratory | ok | True | 14974.4s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 3300.4s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 15040.2s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 80.9% | exploratory | ok | True | 7207.3s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 80.2% | exploratory | ok | True | 14630.6s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 6489.7s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 96.3% | exploratory | ok | True | 15843.8s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.7% | exploratory | ok | True | 7006.5s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 83.3% | exploratory | ok | True | 6296.2s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 88.9% | exploratory | ok | True | 590.8s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 85.8% | exploratory | ok | True | 6319.6s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 80.9% | exploratory | ok | True | 4316.6s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 79.6% | exploratory | ok | True | 14974.4s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 89.5% | exploratory | ok | True | 15040.2s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 79.6% | exploratory | ok | True | 14630.6s |
-| owarimonogatari3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 87.7% | exploratory | ok | True | 15843.8s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 79.0% | exploratory | ok | True | 21237.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 79.0% | exploratory | ok | True | 10995.8s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 25507.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 13155.7s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 9660.9s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 84.0% | exploratory | ok | True | 28193.4s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 80.9% | exploratory | ok | True | 4931.5s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 85.8% | exploratory | ok | True | 11077.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 84.0% | exploratory | ok | True | 13770.4s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 94.4% | exploratory | ok | True | 14251.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 78.4% | exploratory | ok | True | 21237.6s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 82.1% | exploratory | ok | True | 25507.1s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 81.5% | exploratory | ok | True | 9660.9s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 82.7% | exploratory | ok | True | 28193.4s |
-| owarimonogatari3 | qwen35-9b-q4km | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 1090.3s |
-| owarimonogatari3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2352.4s |
-| owarimonogatari3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2352.4s |
-| owarimonogatari3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2251.0s |
-| owarimonogatari3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2251.0s |
-| owarimonogatari3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2348.9s |
-| owarimonogatari3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 162 | 35.2% | exploratory | ok | False | 2348.9s |
-| owarimonogatari3 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2306.9s |
-| owarimonogatari3 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2306.9s |
-| owarimonogatari3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 23.5s |
-| owarimonogatari3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 2831.8s |
-| owarimonogatari3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 2758.0s |
-| owarimonogatari3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 2791.1s |
-| owarimonogatari3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2831.8s |
-| owarimonogatari3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 2758.0s |
-| owarimonogatari3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.6% | exploratory | ok | False | 2791.1s |
-| owarimonogatari3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 1374.4s |
-| owarimonogatari3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2992.4s |
-| owarimonogatari3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2854.6s |
-| owarimonogatari3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2957.1s |
-| owarimonogatari3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2992.4s |
-| owarimonogatari3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 2854.6s |
-| owarimonogatari3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 162 | 33.3% | exploratory | ok | False | 2957.1s |
-| owarimonogatari3 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2890.6s |
-| owarimonogatari3 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 2890.6s |
-| owarimonogatari3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 162 | 70.4% | exploratory | ok | False | 9071.5s |
-| owarimonogatari3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 162 | 65.4% | exploratory | ok | False | 7080.7s |
-| owarimonogatari3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 162 | 71.0% | exploratory | ok | False | 9071.5s |
-| owarimonogatari3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 162 | 56.8% | exploratory | ok | False | 7080.7s |
 | pdnc_ahandfulofdust | a3b-iq1m | local-lmstudio | lmstudio | 12288 | base | 172 | 83.1% | historical_only | ok | False | 6635.6s |
 | pdnc_ahandfulofdust | a3b-iq2xxs | local-lmstudio | lmstudio | 12288 | base | 172 | 72.1% | historical_only | ok | False | 6787.4s |
 | pdnc_ahandfulofdust | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 172 | 97.7% | historical_only | ok | False | 1396.4s |
@@ -2758,19 +1676,1069 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | pdnc_winniethepooh | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 78 | 51.3% | historical_only | ok | False | 6259.3s |
 | pdnc_winniethepooh | qwen35-9b-q4km | local-lmstudio | lmstudio | 12288 | base | 78 | 67.9% | historical_only | ok | False | 7830.3s |
 | pdnc_winniethepooh | qwen38-q3kxl | local-lmstudio | lmstudio | 12288 | base | 78 | 84.6% | historical_only | ok | False | 16473.7s |
+| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 97.0% | exploratory | ok | True | 13648.7s |
+| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 91.0% | exploratory | ok | True | 1196.6s |
+| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 94.7% | exploratory | ok | True | 1160.4s |
+| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 95.5% | exploratory | ok | True | 1327.3s |
+| seriesa16 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 133 | 92.5% | exploratory | ok | True | 1104.2s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4477.1s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3830.8s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 45.9% | exploratory | ok | False | 7068.1s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 44.4% | exploratory | ok | False | 3694.4s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3952.2s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3702.3s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4969.2s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3704.9s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3744.4s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3671.6s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 5767.7s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 3501.2s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4968.9s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 133 | 39.1% | exploratory | ok | False | 4924.9s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 45.1% | exploratory | ok | False | 4477.1s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 45.9% | exploratory | ok | False | 3830.8s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 7068.1s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 56.4% | exploratory | ok | False | 3694.4s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 50.4% | exploratory | ok | False | 3952.2s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 46.6% | exploratory | ok | False | 3702.3s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 53.4% | exploratory | ok | False | 4969.2s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 50.4% | exploratory | ok | False | 3704.9s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 3744.4s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 47.4% | exploratory | ok | False | 3671.6s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 54.1% | exploratory | ok | False | 5767.7s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 43.6% | exploratory | ok | False | 3501.2s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 4968.9s |
+| seriesa16 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 133 | 54.9% | exploratory | ok | False | 4924.9s |
+| seriesa16 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 40 | 80.0% | exploratory | ok | True | 2343.0s |
+| seriesa16 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 40 | 82.5% | exploratory | ok | True | 2343.0s |
+| seriesa16 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 40 | 5.0% | exploratory | ok | True | 1287.6s |
+| seriesa16 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 40 | 37.5% | exploratory | ok | True | 1287.6s |
+| seriesa16 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 40 | 32.5% | exploratory | ok | True | 1388.0s |
+| seriesa16 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 40 | 65.0% | exploratory | ok | True | 1388.0s |
+| seriesa16 | llama-3.3-70b | local-lmstudio | lmstudio | 32768 | base | 133 | 73.7% | exploratory | ok | False | 4021.8s |
+| seriesa16 | llama-4-scout | local-lmstudio | lmstudio | 32768 | base | 133 | 45.1% | exploratory | ok | False | 3282.9s |
+| seriesa16 | muse-base | local-lmstudio | lmstudio | 32768 | base | 133 | 81.2% | historical_only | ok | False | 13601.5s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 12824.3s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 133 | 79.7% | supported_measurement | ok | False | 2625.2s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | historical_only | ok | False | 19563.9s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 78.2% | exploratory | ok | True | 13009.6s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | exploratory | ok | False | 1920.1s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 1195.4s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | exploratory | ok | False | 1237.3s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 5076.0s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | False | 21870.9s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 1112.6s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | exploratory | ok | False | 26074.1s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | True | 16857.1s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 1176.3s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | True | 13113.3s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 49.6% | exploratory | ok | False | 8360.7s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 79.7% | exploratory | ok | True | 16603.3s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | True | 19078.9s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 84.2% | exploratory | ok | True | 670.6s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | True | 15289.0s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 85.7% | exploratory | ok | True | 13428.7s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 92.5% | exploratory | ok | True | 16770.1s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 87.2% | exploratory | ok | True | 14716.5s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.7% | exploratory | ok | True | 17959.2s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 0.0% | exploratory | ok | False | 12824.3s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 0.0% | exploratory | ok | False | 1920.1s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 44.4% | exploratory | ok | False | 1195.4s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 56.4% | exploratory | ok | False | 1237.3s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 30.1% | exploratory | ok | False | 5076.0s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 65.4% | exploratory | ok | False | 21870.9s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 51.9% | exploratory | ok | False | 1112.6s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 0.0% | exploratory | ok | False | 26074.1s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 80.5% | exploratory | ok | True | 16857.1s |
+| seriesa16 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 133 | 51.1% | exploratory | ok | False | 1176.3s |
+| seriesa16 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 40 | 25.0% | exploratory | ok | True | 48745.6s |
+| seriesa16 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 40 | 75.0% | exploratory | ok | True | 48745.6s |
+| seriesa16 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 40 | 75.0% | exploratory | ok | True | 7426.9s |
+| seriesa16 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 40 | 82.5% | exploratory | ok | True | 7426.9s |
+| seriesa16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 40 | 87.5% | exploratory | ok | False | 6174.6s |
+| seriesa16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 40 | 80.0% | exploratory | ok | True | 12795.6s |
+| seriesa16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 40 | 87.5% | exploratory | ok | False | 6174.6s |
+| seriesa16 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 40 | 90.0% | exploratory | ok | True | 12795.6s |
+| seriesa16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 40 | 87.5% | exploratory | ok | True | 6343.7s |
+| seriesa16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 40 | 82.5% | exploratory | ok | True | 4336.0s |
+| seriesa16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 40 | 92.5% | exploratory | ok | True | 6343.7s |
+| seriesa16 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 40 | 92.5% | exploratory | ok | True | 4336.0s |
+| seriesa16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 40 | 92.5% | exploratory | ok | True | 8411.5s |
+| seriesa16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 40 | 92.5% | exploratory | ok | True | 4337.0s |
+| seriesa16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 40 | 90.0% | exploratory | ok | True | 8411.5s |
+| seriesa16 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 40 | 90.0% | exploratory | ok | True | 4337.0s |
+| seriesa16 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 133 | 49.6% | exploratory | ok | False | 6206.6s |
+| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 133 | 48.1% | exploratory | ok | False | 4494.5s |
+| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 133 | 48.1% | exploratory | ok | False | 6000.3s |
+| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 133 | 48.1% | exploratory | ok | False | 4544.9s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 133 | 51.9% | exploratory | ok | False | 19529.9s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.9% | historical_only | ok | False | 3249.8s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 57.1% | exploratory | ok | True | 2917.6s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 56.4% | exploratory | ok | True | 2126.7s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 51.1% | exploratory | ok | False | 2056.0s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 4753.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5938.9s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 4793.0s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1193.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1554.1s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 79.7% | exploratory | ok | True | 7365.8s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 59.4% | exploratory | ok | True | 2441.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 71.4% | exploratory | ok | True | 7460.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 64.7% | exploratory | ok | True | 1983.1s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 85.7% | exploratory | ok | True | 7886.9s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 57.9% | exploratory | ok | True | 8005.9s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1573.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 42.1% | historical_only | ok | True | 806.9s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.9% | historical_only | ok | True | 5951.0s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1361.0s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1301.1s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 37.6% | exploratory | ok | False | 1320.8s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 4835.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 64.7% | supported_measurement | ok | False | 3766.7s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 63.2% | exploratory | ok | True | 26158.1s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 67.7% | exploratory | ok | True | 11599.6s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5573.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5180.3s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 133 | 54.1% | historical_only | ok | False | 5428.7s |
+| seriesa16 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 133 | 64.7% | exploratory | ok | False | 6206.6s |
+| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 133 | 59.4% | exploratory | ok | False | 4494.5s |
+| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 133 | 62.4% | exploratory | ok | False | 6000.3s |
+| seriesa16 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 133 | 62.4% | exploratory | ok | False | 4544.9s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 133 | 60.9% | exploratory | ok | False | 19529.9s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 59.4% | historical_only | ok | False | 4753.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 68.4% | historical_only | ok | False | 5938.9s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 63.2% | historical_only | ok | False | 4793.0s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 43.6% | exploratory | ok | False | 1193.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 1554.1s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 1573.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 51.9% | historical_only | ok | True | 806.9s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 69.2% | historical_only | ok | True | 5951.0s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 54.1% | exploratory | ok | False | 1361.0s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 1301.1s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 42.1% | exploratory | ok | False | 1320.8s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 66.2% | historical_only | ok | False | 4835.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 78.2% | supported_measurement | ok | False | 3766.7s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 77.4% | exploratory | ok | True | 26158.1s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 76.7% | exploratory | ok | True | 11599.6s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 58.6% | historical_only | ok | False | 5573.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 63.2% | historical_only | ok | False | 5180.3s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 133 | 61.7% | historical_only | ok | False | 5428.7s |
+| seriesa16 | qwen3.6-27b | local-CUDA | CUDA | 32768 | base | 133 | 72.9% | exploratory | ok | False | 2690.7s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.9% | exploratory | ok | False | 22071.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 70.7% | exploratory | ok | False | 23705.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 13622.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 74.4% | exploratory | ok | False | 7329.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 48.1% | exploratory | ok | False | 4352.7s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18441.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 74.4% | exploratory | ok | False | 6147.6s |
+| seriesa16 | qwen3.8-27b | local-CUDA | CUDA | 32768 | base | 133 | 72.9% | exploratory | ok | False | 2684.0s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.9% | exploratory | ok | False | 20538.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 69.2% | exploratory | ok | False | 24066.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 23059.2s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 22071.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 23705.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 13622.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 18441.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 20538.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 133 | 0.0% | exploratory | ok | False | 24066.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 71.4% | exploratory | ok | False | 22071.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 72.2% | exploratory | ok | False | 23705.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 69.2% | exploratory | ok | False | 13622.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 72.2% | exploratory | ok | False | 7329.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 4352.7s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 73.7% | exploratory | ok | False | 18441.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 71.4% | exploratory | ok | False | 6147.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 72.9% | exploratory | ok | False | 20538.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 67.7% | exploratory | ok | False | 24066.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 73.7% | exploratory | ok | False | 23059.2s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 22071.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 23705.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 13622.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 18441.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 20538.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 133 | 0.0% | exploratory | ok | False | 24066.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 75.9% | exploratory | ok | False | 22071.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 76.7% | exploratory | ok | False | 23705.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 71.4% | exploratory | ok | False | 13622.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 76.7% | exploratory | ok | False | 18441.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 75.9% | exploratory | ok | False | 20538.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 133 | 74.4% | exploratory | ok | False | 24066.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 77.4% | exploratory | ok | False | 22071.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 76.7% | exploratory | ok | False | 23705.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 72.2% | exploratory | ok | False | 13622.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 78.2% | exploratory | ok | False | 18441.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 77.4% | exploratory | ok | False | 20538.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 133 | 75.9% | exploratory | ok | False | 24066.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 75.9% | exploratory | ok | False | 22071.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 76.7% | exploratory | ok | False | 23705.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 72.2% | exploratory | ok | False | 13622.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 78.2% | exploratory | ok | False | 18441.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 78.9% | exploratory | ok | False | 20538.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 133 | 78.9% | exploratory | ok | False | 24066.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-gold-guaranteed | 133 | 74.4% | exploratory | ok | False | 23059.2s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-open | 133 | 47.4% | exploratory | ok | False | 23059.2s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-reversed | 133 | 75.2% | exploratory | ok | False | 23059.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 133 | 50.4% | historical_only | ok | False | 3355.9s |
+| seriesa16 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 52.6% | exploratory | ok | True | 1052.5s |
+| seriesa16 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | True | 6665.4s |
+| seriesa16 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 60.2% | exploratory | ok | True | 7129.7s |
+| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 53.4% | exploratory | ok | True | 5048.9s |
+| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 69.9% | exploratory | ok | False | 6088.0s |
+| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 65.4% | exploratory | ok | True | 4812.8s |
+| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 73.7% | exploratory | ok | False | 5801.0s |
+| seriesa16 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | False | 6099.8s |
+| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 59.4% | exploratory | ok | True | 6823.0s |
+| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 74.4% | exploratory | ok | False | 6994.6s |
+| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 72.9% | exploratory | ok | True | 6378.9s |
+| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 75.9% | exploratory | ok | False | 6555.4s |
+| seriesa16 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 133 | 69.9% | exploratory | ok | False | 7804.8s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.0% | exploratory | ok | True | 4316.6s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 86.5% | exploratory | ok | True | 14974.4s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 83.5% | exploratory | ok | True | 3300.4s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 93.2% | exploratory | ok | True | 15040.2s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 7207.3s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.0% | exploratory | ok | True | 14630.6s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 6489.7s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.7% | exploratory | ok | True | 15843.8s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 7006.5s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 87.2% | exploratory | ok | True | 6296.2s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 89.5% | exploratory | ok | True | 590.8s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 133 | 86.5% | exploratory | ok | True | 6319.6s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 80.5% | exploratory | ok | True | 4316.6s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 78.9% | exploratory | ok | True | 14974.4s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 85.7% | exploratory | ok | True | 15040.2s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 83.5% | exploratory | ok | True | 14630.6s |
+| seriesa16 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 133 | 83.5% | exploratory | ok | True | 15843.8s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 84.2% | exploratory | ok | True | 21237.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 84.2% | exploratory | ok | True | 10995.8s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.0% | exploratory | ok | True | 25507.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.0% | exploratory | ok | True | 13155.7s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 9660.9s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.7% | exploratory | ok | True | 28193.4s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 82.7% | exploratory | ok | True | 4931.5s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 88.7% | exploratory | ok | True | 11077.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 91.7% | exploratory | ok | True | 13770.4s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 133 | 86.5% | exploratory | ok | True | 14251.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 85.7% | exploratory | ok | True | 21237.6s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 86.5% | exploratory | ok | True | 25507.1s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 86.5% | exploratory | ok | True | 9660.9s |
+| seriesa16 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 133 | 89.5% | exploratory | ok | True | 28193.4s |
+| seriesa16 | qwen35-9b-q4km | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 1090.3s |
+| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2352.4s |
+| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 133 | 52.6% | exploratory | ok | False | 2352.4s |
+| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2251.0s |
+| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 2251.0s |
+| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2348.9s |
+| seriesa16 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 133 | 51.1% | exploratory | ok | False | 2348.9s |
+| seriesa16 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | base | 133 | 34.6% | exploratory | ok | False | 2306.9s |
+| seriesa16 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | lora | 133 | 49.6% | exploratory | ok | False | 2306.9s |
+| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 23.5s |
+| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 2831.8s |
+| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 2758.0s |
+| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 133 | 45.1% | exploratory | ok | False | 2791.1s |
+| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 2831.8s |
+| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 2758.0s |
+| seriesa16 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 133 | 48.9% | exploratory | ok | False | 2791.1s |
+| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 1374.4s |
+| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2992.4s |
+| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2854.6s |
+| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2957.1s |
+| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 133 | 53.4% | exploratory | ok | False | 2992.4s |
+| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 133 | 47.4% | exploratory | ok | False | 2854.6s |
+| seriesa16 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 133 | 51.9% | exploratory | ok | False | 2957.1s |
+| seriesa16 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | base | 133 | 41.4% | exploratory | ok | False | 2890.6s |
+| seriesa16 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | lora | 133 | 47.4% | exploratory | ok | False | 2890.6s |
+| seriesa16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 133 | 77.4% | exploratory | ok | False | 9071.5s |
+| seriesa16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 133 | 72.9% | exploratory | ok | False | 7080.7s |
+| seriesa16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 133 | 78.2% | exploratory | ok | False | 9071.5s |
+| seriesa16 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 133 | 73.7% | exploratory | ok | False | 7080.7s |
+| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 96.6% | exploratory | ok | True | 13648.7s |
+| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 92.5% | exploratory | ok | True | 1196.6s |
+| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 93.8% | exploratory | ok | True | 1160.4s |
+| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 96.9% | exploratory | ok | True | 1327.3s |
+| seriesb03 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 385 | 95.3% | exploratory | ok | True | 1104.2s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4477.1s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3830.8s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 57.1% | exploratory | ok | False | 7068.1s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 55.6% | exploratory | ok | False | 3694.4s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3952.2s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3702.3s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4969.2s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3704.9s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3744.4s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3671.6s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 5767.7s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 3501.2s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4968.9s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 385 | 54.0% | exploratory | ok | False | 4924.9s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 56.6% | exploratory | ok | False | 4477.1s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 51.9% | exploratory | ok | False | 3830.8s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.3% | exploratory | ok | False | 7068.1s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.0% | exploratory | ok | False | 3694.4s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 59.7% | exploratory | ok | False | 3952.2s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.6% | exploratory | ok | False | 3702.3s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 62.9% | exploratory | ok | False | 4969.2s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 64.7% | exploratory | ok | False | 3704.9s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.3% | exploratory | ok | False | 3744.4s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 63.6% | exploratory | ok | False | 3671.6s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 69.9% | exploratory | ok | False | 5767.7s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 62.6% | exploratory | ok | False | 3501.2s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 67.5% | exploratory | ok | False | 4968.9s |
+| seriesb03 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.1% | exploratory | ok | False | 4924.9s |
+| seriesb03 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 66 | 95.5% | exploratory | ok | True | 2343.0s |
+| seriesb03 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 66 | 97.0% | exploratory | ok | True | 2343.0s |
+| seriesb03 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 66 | 10.6% | exploratory | ok | True | 1287.6s |
+| seriesb03 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 66 | 78.8% | exploratory | ok | True | 1287.6s |
+| seriesb03 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 66 | 59.1% | exploratory | ok | True | 1388.0s |
+| seriesb03 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 66 | 65.2% | exploratory | ok | True | 1388.0s |
+| seriesb03 | muse-base | local-lmstudio | lmstudio | 32768 | base | 385 | 86.8% | historical_only | ok | False | 13601.5s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 12824.3s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 385 | 86.2% | supported_measurement | ok | False | 4501.0s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.6% | historical_only | ok | False | 19563.9s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.9% | exploratory | ok | True | 13009.6s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.7% | exploratory | ok | False | 1920.1s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 1195.4s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.7% | exploratory | ok | False | 1237.3s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 5076.0s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 89.4% | exploratory | ok | False | 21870.9s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 1112.6s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.7% | exploratory | ok | False | 26074.1s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 86.0% | exploratory | ok | True | 16857.1s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 1176.3s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 86.0% | exploratory | ok | True | 13113.3s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 58.4% | exploratory | ok | False | 8360.7s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 81.8% | exploratory | ok | True | 16603.3s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.4% | exploratory | ok | True | 19078.9s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.4% | exploratory | ok | True | 670.6s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 82.3% | exploratory | ok | True | 15289.0s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 13428.7s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 16770.1s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 89.9% | exploratory | ok | True | 14716.5s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 385 | 89.6% | exploratory | ok | True | 17959.2s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 0.0% | exploratory | ok | False | 12824.3s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 0.0% | exploratory | ok | False | 1920.1s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 65.5% | exploratory | ok | False | 1195.4s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 70.6% | exploratory | ok | False | 1237.3s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 55.3% | exploratory | ok | False | 5076.0s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 84.7% | exploratory | ok | False | 21870.9s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 69.1% | exploratory | ok | False | 1112.6s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 0.0% | exploratory | ok | False | 26074.1s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 86.8% | exploratory | ok | True | 16857.1s |
+| seriesb03 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 385 | 73.0% | exploratory | ok | False | 1176.3s |
+| seriesb03 | muse-spec | local-lmstudio | lmstudio | 32768 | base | 66 | 98.5% | exploratory | ok | True | 1274.2s |
+| seriesb03 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 66 | 13.6% | exploratory | ok | True | 48745.6s |
+| seriesb03 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 66 | 84.8% | exploratory | ok | True | 48745.6s |
+| seriesb03 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 66 | 97.0% | exploratory | ok | True | 7426.9s |
+| seriesb03 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 66 | 97.0% | exploratory | ok | True | 7426.9s |
+| seriesb03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 66 | 92.4% | exploratory | ok | False | 6174.6s |
+| seriesb03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 66 | 87.9% | exploratory | ok | True | 12795.6s |
+| seriesb03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 66 | 95.5% | exploratory | ok | False | 6174.6s |
+| seriesb03 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 66 | 95.5% | exploratory | ok | True | 12795.6s |
+| seriesb03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 66 | 97.0% | exploratory | ok | True | 6343.7s |
+| seriesb03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 66 | 97.0% | exploratory | ok | True | 4336.0s |
+| seriesb03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 66 | 92.4% | exploratory | ok | True | 6343.7s |
+| seriesb03 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 66 | 92.4% | exploratory | ok | True | 4336.0s |
+| seriesb03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 66 | 95.5% | exploratory | ok | True | 8411.5s |
+| seriesb03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 66 | 95.5% | exploratory | ok | True | 4337.0s |
+| seriesb03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 66 | 90.9% | exploratory | ok | True | 8411.5s |
+| seriesb03 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 66 | 90.9% | exploratory | ok | True | 4337.0s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 6206.6s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 2253.6s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 1984.6s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 385 | 64.4% | exploratory | ok | False | 1929.7s |
+| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 385 | 63.6% | exploratory | ok | False | 4494.5s |
+| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 385 | 63.6% | exploratory | ok | False | 6000.3s |
+| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 385 | 63.6% | exploratory | ok | False | 4544.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 79.7% | exploratory | ok | True | 28194.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 64.4% | exploratory | ok | False | 3920.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 72.7% | historical_only | ok | False | 3249.8s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.5% | exploratory | ok | True | 2917.6s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 71.9% | exploratory | ok | True | 2126.7s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 72.7% | exploratory | ok | False | 2056.0s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 4753.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5938.9s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 4793.0s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1193.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1554.1s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 82.3% | exploratory | ok | True | 7365.8s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.4% | exploratory | ok | True | 2441.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.4% | exploratory | ok | True | 7460.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 80.8% | exploratory | ok | True | 1983.1s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.3% | exploratory | ok | True | 7886.9s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.6% | exploratory | ok | True | 8005.9s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1573.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | historical_only | ok | True | 806.9s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 72.7% | historical_only | ok | True | 5951.0s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1361.0s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1301.1s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 53.8% | exploratory | ok | False | 1320.8s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 4835.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 70.4% | supported_measurement | ok | False | 5221.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 76.4% | exploratory | ok | True | 26158.1s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 76.9% | exploratory | ok | True | 11599.6s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5573.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5180.3s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 385 | 74.0% | historical_only | ok | False | 5428.7s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 75.8% | exploratory | ok | False | 6206.6s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 68.1% | exploratory | ok | False | 2253.6s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 72.7% | exploratory | ok | False | 1984.6s |
+| seriesb03 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 385 | 76.6% | exploratory | ok | False | 1929.7s |
+| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 385 | 78.4% | exploratory | ok | False | 4494.5s |
+| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 385 | 72.5% | exploratory | ok | False | 6000.3s |
+| seriesb03 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 385 | 77.9% | exploratory | ok | False | 4544.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 83.9% | exploratory | ok | True | 28194.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 80.3% | exploratory | ok | False | 3920.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.8% | historical_only | ok | False | 4753.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 73.2% | historical_only | ok | False | 5938.9s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 74.5% | historical_only | ok | False | 4793.0s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 63.1% | exploratory | ok | False | 1193.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.1% | exploratory | ok | False | 1554.1s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 74.0% | exploratory | ok | False | 1573.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 74.5% | historical_only | ok | True | 806.9s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 82.6% | historical_only | ok | True | 5951.0s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 73.5% | exploratory | ok | False | 1361.0s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.3% | exploratory | ok | False | 1301.1s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 68.8% | exploratory | ok | False | 1320.8s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 83.9% | historical_only | ok | False | 4835.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 83.1% | supported_measurement | ok | False | 5221.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 82.6% | exploratory | ok | True | 26158.1s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 81.6% | exploratory | ok | True | 11599.6s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 79.0% | historical_only | ok | False | 5573.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 79.0% | historical_only | ok | False | 5180.3s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 385 | 82.1% | historical_only | ok | False | 5428.7s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 69.1% | exploratory | ok | False | 4352.7s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 72.5% | exploratory | ok | False | 4352.7s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 385 | 63.4% | historical_only | ok | False | 3355.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 63.6% | exploratory | ok | True | 1456.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 63.6% | exploratory | ok | True | 1799.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 385 | 63.6% | exploratory | ok | True | 1441.2s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 78.4% | exploratory | ok | True | 1456.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 72.5% | exploratory | ok | True | 1799.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 385 | 77.9% | exploratory | ok | True | 1441.2s |
+| seriesb03 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 70.9% | exploratory | ok | True | 1052.5s |
+| seriesb03 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 86.2% | exploratory | ok | True | 6665.4s |
+| seriesb03 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 71.2% | exploratory | ok | True | 7129.7s |
+| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 70.1% | exploratory | ok | True | 5048.9s |
+| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.9% | exploratory | ok | False | 6088.0s |
+| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.9% | exploratory | ok | True | 4812.8s |
+| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 80.8% | exploratory | ok | False | 5801.0s |
+| seriesb03 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 385 | 78.4% | exploratory | ok | False | 6099.8s |
+| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 73.5% | exploratory | ok | True | 6823.0s |
+| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 77.9% | exploratory | ok | False | 6994.6s |
+| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 82.6% | exploratory | ok | True | 6378.9s |
+| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 83.6% | exploratory | ok | False | 6555.4s |
+| seriesb03 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 385 | 81.3% | exploratory | ok | False | 7804.8s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 85.5% | exploratory | ok | True | 4316.6s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.8% | exploratory | ok | True | 14974.4s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.8% | exploratory | ok | True | 3300.4s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 15040.2s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.7% | exploratory | ok | True | 7207.3s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.2% | exploratory | ok | True | 14630.6s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.4% | exploratory | ok | True | 6489.7s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.6% | exploratory | ok | True | 15843.8s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.3% | exploratory | ok | True | 7006.5s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.4% | exploratory | ok | True | 6296.2s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 91.7% | exploratory | ok | True | 590.8s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.1% | exploratory | ok | True | 6319.6s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.4% | exploratory | ok | True | 4316.6s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.4% | exploratory | ok | True | 14974.4s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.6% | exploratory | ok | True | 15040.2s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 92.2% | exploratory | ok | True | 14630.6s |
+| seriesb03 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 385 | 91.7% | exploratory | ok | True | 15843.8s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 85.5% | exploratory | ok | True | 21237.6s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 85.5% | exploratory | ok | True | 10995.8s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.8% | exploratory | ok | True | 25507.1s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 88.8% | exploratory | ok | True | 13155.7s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.9% | exploratory | ok | True | 9660.9s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 92.2% | exploratory | ok | True | 28193.4s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 87.5% | exploratory | ok | True | 4931.5s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 94.3% | exploratory | ok | True | 11077.1s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 92.2% | exploratory | ok | True | 13770.4s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 385 | 90.9% | exploratory | ok | True | 14251.6s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 90.1% | exploratory | ok | True | 21237.6s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 94.0% | exploratory | ok | True | 25507.1s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 93.8% | exploratory | ok | True | 9660.9s |
+| seriesb03 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 385 | 93.8% | exploratory | ok | True | 28193.4s |
+| seriesb03 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 385 | 88.3% | exploratory | ok | False | 9071.5s |
+| seriesb03 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 385 | 89.9% | exploratory | ok | False | 9071.5s |
+| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 93.8% | exploratory | ok | True | 13648.7s |
+| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 94.4% | exploratory | ok | True | 1196.6s |
+| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 95.7% | exploratory | ok | True | 1160.4s |
+| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 95.7% | exploratory | ok | True | 1327.3s |
+| seriesd3 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 162 | 96.9% | exploratory | ok | True | 1104.2s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4477.1s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3830.8s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | exploratory | ok | False | 7068.1s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 32.1% | exploratory | ok | False | 3694.4s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3952.2s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3702.3s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4969.2s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3704.9s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 27.2% | exploratory | ok | False | 3744.4s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3671.6s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 5767.7s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 3501.2s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4968.9s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.9% | exploratory | ok | False | 4924.9s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 33.3% | exploratory | ok | False | 4477.1s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 3830.8s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 38.3% | exploratory | ok | False | 7068.1s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 35.8% | exploratory | ok | False | 3694.4s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 29.0% | exploratory | ok | False | 3952.2s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | exploratory | ok | False | 3702.3s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.2% | exploratory | ok | False | 4969.2s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 34.6% | exploratory | ok | False | 3704.9s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 3744.4s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 31.5% | exploratory | ok | False | 3671.6s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.2% | exploratory | ok | False | 5767.7s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.2% | exploratory | ok | False | 3501.2s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | exploratory | ok | False | 4968.9s |
+| seriesd3 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 162 | 26.5% | exploratory | ok | False | 4924.9s |
+| seriesd3 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 39 | 87.2% | exploratory | ok | True | 2343.0s |
+| seriesd3 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 39 | 74.4% | exploratory | ok | True | 2343.0s |
+| seriesd3 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 39 | 10.3% | exploratory | ok | True | 1287.6s |
+| seriesd3 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 39 | 35.9% | exploratory | ok | True | 1287.6s |
+| seriesd3 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 39 | 0.0% | exploratory | ok | True | 1388.0s |
+| seriesd3 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 39 | 61.5% | exploratory | ok | True | 1388.0s |
+| seriesd3 | llama-3.3-70b | local-lmstudio | lmstudio | 32768 | base | 162 | 65.4% | exploratory | ok | False | 4021.8s |
+| seriesd3 | llama-4-scout | local-lmstudio | lmstudio | 32768 | base | 162 | 45.7% | exploratory | ok | False | 3282.9s |
+| seriesd3 | muse-base | local-lmstudio | lmstudio | 32768 | base | 162 | 72.2% | historical_only | ok | False | 13601.5s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 12824.3s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 162 | 75.3% | supported_measurement | ok | False | 4405.2s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | historical_only | ok | False | 19563.9s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.0% | exploratory | ok | True | 13009.6s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 47.5% | exploratory | ok | False | 1920.1s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 1195.4s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 47.5% | exploratory | ok | False | 1237.3s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 5076.0s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 77.8% | exploratory | ok | False | 21870.9s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 1112.6s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 47.5% | exploratory | ok | False | 26074.1s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | exploratory | ok | True | 5355.5s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | exploratory | ok | True | 16857.1s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 1176.3s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 74.7% | exploratory | ok | True | 13113.3s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.3% | exploratory | ok | False | 8360.7s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 72.8% | exploratory | ok | True | 16603.3s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | True | 19078.9s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 670.6s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.2% | exploratory | ok | True | 15289.0s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 93.8% | exploratory | ok | True | 13428.7s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 92.0% | exploratory | ok | True | 16770.1s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 14716.5s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 162 | 93.8% | exploratory | ok | True | 17959.2s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 0.0% | exploratory | ok | False | 12824.3s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 0.0% | exploratory | ok | False | 1920.1s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 29.6% | exploratory | ok | False | 1195.4s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 44.4% | exploratory | ok | False | 1237.3s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 23.5% | exploratory | ok | False | 5076.0s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 68.5% | exploratory | ok | False | 21870.9s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 43.2% | exploratory | ok | False | 1112.6s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 0.0% | exploratory | ok | False | 26074.1s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 70.4% | exploratory | ok | True | 5355.5s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 70.4% | exploratory | ok | True | 16857.1s |
+| seriesd3 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 162 | 40.1% | exploratory | ok | False | 1176.3s |
+| seriesd3 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 39 | 17.9% | exploratory | ok | True | 48745.6s |
+| seriesd3 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 39 | 59.0% | exploratory | ok | True | 48745.6s |
+| seriesd3 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 39 | 82.1% | exploratory | ok | True | 7426.9s |
+| seriesd3 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 39 | 82.1% | exploratory | ok | True | 7426.9s |
+| seriesd3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 39 | 87.2% | exploratory | ok | False | 6174.6s |
+| seriesd3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 39 | 87.2% | exploratory | ok | True | 12795.6s |
+| seriesd3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 39 | 82.1% | exploratory | ok | False | 6174.6s |
+| seriesd3 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 39 | 82.1% | exploratory | ok | True | 12795.6s |
+| seriesd3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 39 | 89.7% | exploratory | ok | True | 6343.7s |
+| seriesd3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 39 | 84.6% | exploratory | ok | True | 4336.0s |
+| seriesd3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 39 | 89.7% | exploratory | ok | True | 6343.7s |
+| seriesd3 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 39 | 87.2% | exploratory | ok | True | 4336.0s |
+| seriesd3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 39 | 84.6% | exploratory | ok | True | 8411.5s |
+| seriesd3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 39 | 84.6% | exploratory | ok | True | 4337.0s |
+| seriesd3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 39 | 79.5% | exploratory | ok | True | 8411.5s |
+| seriesd3 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 39 | 79.5% | exploratory | ok | True | 4337.0s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 162 | 45.7% | exploratory | ok | False | 6206.6s |
+| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 162 | 43.8% | exploratory | ok | False | 4494.5s |
+| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 162 | 43.8% | exploratory | ok | False | 6000.3s |
+| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | base | 162 | 43.8% | exploratory | ok | False | 4544.9s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 162 | 53.7% | exploratory | ok | True | 28194.5s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.7% | exploratory | ok | False | 3920.5s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 35.2% | historical_only | ok | False | 3249.8s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 39.5% | exploratory | ok | True | 2917.6s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.1% | exploratory | ok | True | 2126.7s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.7% | exploratory | ok | False | 2056.0s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 4753.2s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5938.9s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 4793.0s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1193.2s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1554.1s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.7% | exploratory | ok | True | 7365.8s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.8% | exploratory | ok | True | 2441.2s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | True | 7460.2s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 64.8% | exploratory | ok | True | 1983.1s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.7% | exploratory | ok | True | 7886.9s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | True | 8005.9s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1573.5s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 25.3% | historical_only | ok | True | 806.9s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 35.2% | historical_only | ok | True | 5951.0s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1361.0s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1301.1s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 22.2% | exploratory | ok | False | 1320.8s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 4835.2s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 48.8% | supported_measurement | ok | False | 7675.4s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.9% | exploratory | ok | True | 26158.1s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 43.2% | exploratory | ok | True | 11599.6s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5573.5s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5180.3s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | historical_only | ok | False | 5428.7s |
+| seriesd3 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 162 | 54.9% | exploratory | ok | False | 6206.6s |
+| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 162 | 42.0% | exploratory | ok | False | 4494.5s |
+| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 162 | 43.8% | exploratory | ok | False | 6000.3s |
+| seriesd3 | qwen3-14b | local-ROCm | ROCm | 32768 | lora | 162 | 43.8% | exploratory | ok | False | 4544.9s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 162 | 58.0% | exploratory | ok | True | 28194.5s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 57.4% | exploratory | ok | False | 3920.5s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | historical_only | ok | False | 4753.2s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 39.5% | historical_only | ok | False | 5938.9s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 34.6% | historical_only | ok | False | 4793.0s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 25.3% | exploratory | ok | False | 1193.2s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 25.3% | exploratory | ok | False | 1554.1s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 28.4% | exploratory | ok | False | 1573.5s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 30.9% | historical_only | ok | True | 806.9s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 37.0% | historical_only | ok | True | 5951.0s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 27.8% | exploratory | ok | False | 1361.0s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 22.8% | exploratory | ok | False | 1301.1s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 23.5% | exploratory | ok | False | 1320.8s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 56.2% | historical_only | ok | False | 4835.2s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 62.3% | supported_measurement | ok | False | 7675.4s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 61.7% | exploratory | ok | True | 26158.1s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 61.7% | exploratory | ok | True | 11599.6s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 45.1% | historical_only | ok | False | 5573.5s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 50.6% | historical_only | ok | False | 5180.3s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 162 | 53.1% | historical_only | ok | False | 5428.7s |
+| seriesd3 | qwen3.6-27b | local-CUDA | CUDA | 32768 | base | 162 | 63.6% | exploratory | ok | False | 2690.7s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 69.1% | exploratory | ok | False | 22071.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 68.5% | exploratory | ok | False | 23705.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.2% | exploratory | ok | False | 13622.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | False | 7329.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 42.6% | exploratory | ok | False | 4352.7s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.0% | exploratory | ok | False | 18441.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 67.9% | exploratory | ok | False | 6147.6s |
+| seriesd3 | qwen3.8-27b | local-CUDA | CUDA | 32768 | base | 162 | 65.4% | exploratory | ok | False | 2684.0s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 63.0% | exploratory | ok | False | 20538.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 51.2% | exploratory | ok | False | 24066.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 66.0% | exploratory | ok | False | 23059.2s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 22071.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 23705.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 13622.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 18441.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 20538.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 162 | 0.0% | exploratory | ok | False | 24066.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 53.7% | exploratory | ok | False | 22071.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 57.4% | exploratory | ok | False | 23705.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 13622.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 7329.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 43.8% | exploratory | ok | False | 4352.7s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 18441.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 56.2% | exploratory | ok | False | 6147.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 54.3% | exploratory | ok | False | 20538.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 47.5% | exploratory | ok | False | 24066.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 55.6% | exploratory | ok | False | 23059.2s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 22071.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 23705.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 13622.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 18441.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 20538.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 162 | 0.0% | exploratory | ok | False | 24066.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 68.5% | exploratory | ok | False | 22071.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 66.0% | exploratory | ok | False | 23705.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 59.3% | exploratory | ok | False | 13622.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 63.6% | exploratory | ok | False | 18441.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 59.9% | exploratory | ok | False | 20538.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 162 | 53.1% | exploratory | ok | False | 24066.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 63.6% | exploratory | ok | False | 22071.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 62.3% | exploratory | ok | False | 23705.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 55.6% | exploratory | ok | False | 13622.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 61.7% | exploratory | ok | False | 18441.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 53.7% | exploratory | ok | False | 20538.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 162 | 48.1% | exploratory | ok | False | 24066.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 58.6% | exploratory | ok | False | 22071.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 56.2% | exploratory | ok | False | 23705.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 56.8% | exploratory | ok | False | 13622.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 61.7% | exploratory | ok | False | 18441.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 55.6% | exploratory | ok | False | 20538.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 162 | 47.5% | exploratory | ok | False | 24066.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-gold-guaranteed | 162 | 58.6% | exploratory | ok | False | 23059.2s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-open | 162 | 41.4% | exploratory | ok | False | 23059.2s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-reversed | 162 | 51.2% | exploratory | ok | False | 23059.2s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 162 | 30.2% | historical_only | ok | False | 3355.9s |
+| seriesd3 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 162 | 31.5% | historical_only | ok | False | 1919.5s |
+| seriesd3 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.8% | exploratory | ok | True | 1052.5s |
+| seriesd3 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 70.4% | exploratory | ok | True | 6665.4s |
+| seriesd3 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 56.8% | exploratory | ok | True | 7129.7s |
+| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 40.7% | exploratory | ok | True | 5048.9s |
+| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 6088.0s |
+| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | True | 4812.8s |
+| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 71.6% | exploratory | ok | False | 5801.0s |
+| seriesd3 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 162 | 64.2% | exploratory | ok | False | 6099.8s |
+| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 36.4% | exploratory | ok | True | 6823.0s |
+| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 48.1% | exploratory | ok | False | 6994.6s |
+| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 46.9% | exploratory | ok | True | 6378.9s |
+| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 52.5% | exploratory | ok | False | 6555.4s |
+| seriesd3 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 162 | 45.1% | exploratory | ok | False | 7804.8s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 78.4% | exploratory | ok | True | 4316.6s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 92.0% | exploratory | ok | True | 14974.4s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 3300.4s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 15040.2s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 80.9% | exploratory | ok | True | 7207.3s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 80.2% | exploratory | ok | True | 14630.6s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 6489.7s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 96.3% | exploratory | ok | True | 15843.8s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.7% | exploratory | ok | True | 7006.5s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 83.3% | exploratory | ok | True | 6296.2s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 88.9% | exploratory | ok | True | 590.8s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 162 | 85.8% | exploratory | ok | True | 6319.6s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 80.9% | exploratory | ok | True | 4316.6s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 79.6% | exploratory | ok | True | 14974.4s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 89.5% | exploratory | ok | True | 15040.2s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 79.6% | exploratory | ok | True | 14630.6s |
+| seriesd3 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 162 | 87.7% | exploratory | ok | True | 15843.8s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 79.0% | exploratory | ok | True | 21237.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 79.0% | exploratory | ok | True | 10995.8s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 25507.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 81.5% | exploratory | ok | True | 13155.7s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 82.1% | exploratory | ok | True | 9660.9s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 84.0% | exploratory | ok | True | 28193.4s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 80.9% | exploratory | ok | True | 4931.5s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 85.8% | exploratory | ok | True | 11077.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 84.0% | exploratory | ok | True | 13770.4s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 162 | 94.4% | exploratory | ok | True | 14251.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 78.4% | exploratory | ok | True | 21237.6s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 82.1% | exploratory | ok | True | 25507.1s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 81.5% | exploratory | ok | True | 9660.9s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 162 | 82.7% | exploratory | ok | True | 28193.4s |
+| seriesd3 | qwen35-9b-q4km | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 1090.3s |
+| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2352.4s |
+| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2352.4s |
+| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2251.0s |
+| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2251.0s |
+| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2348.9s |
+| seriesd3 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 162 | 35.2% | exploratory | ok | False | 2348.9s |
+| seriesd3 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | base | 162 | 37.0% | exploratory | ok | False | 2306.9s |
+| seriesd3 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2306.9s |
+| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 23.5s |
+| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 2831.8s |
+| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 2758.0s |
+| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 162 | 30.9% | exploratory | ok | False | 2791.1s |
+| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2831.8s |
+| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 2758.0s |
+| seriesd3 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.6% | exploratory | ok | False | 2791.1s |
+| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 1374.4s |
+| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2992.4s |
+| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2854.6s |
+| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2957.1s |
+| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 162 | 34.0% | exploratory | ok | False | 2992.4s |
+| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 2854.6s |
+| seriesd3 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 162 | 33.3% | exploratory | ok | False | 2957.1s |
+| seriesd3 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | base | 162 | 35.2% | exploratory | ok | False | 2890.6s |
+| seriesd3 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | lora | 162 | 32.7% | exploratory | ok | False | 2890.6s |
+| seriesd3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 162 | 70.4% | exploratory | ok | False | 9071.5s |
+| seriesd3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 162 | 65.4% | exploratory | ok | False | 7080.7s |
+| seriesd3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 162 | 71.0% | exploratory | ok | False | 9071.5s |
+| seriesd3 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 162 | 56.8% | exploratory | ok | False | 7080.7s |
+| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 90.9% | exploratory | ok | True | 13648.7s |
+| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 85.2% | exploratory | ok | True | 1196.6s |
+| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 84.1% | exploratory | ok | True | 1160.4s |
+| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 84.1% | exploratory | ok | True | 1327.3s |
+| setcx18 | deepseek-v4-pro | local-lmstudio | lmstudio | 131072 | base | 88 | 83.0% | exploratory | ok | True | 1104.2s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4477.1s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3830.8s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 55.7% | exploratory | ok | False | 7068.1s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 52.3% | exploratory | ok | False | 3694.4s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3952.2s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3702.3s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4969.2s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3704.9s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 54.5% | exploratory | ok | False | 3744.4s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3671.6s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 5767.7s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 3501.2s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4968.9s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 4924.9s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 4477.1s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 53.4% | exploratory | ok | False | 3830.8s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 7068.1s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 3694.4s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 52.3% | exploratory | ok | False | 3952.2s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 3702.3s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 4969.2s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 3704.9s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 3744.4s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 56.8% | exploratory | ok | False | 3671.6s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 54.5% | exploratory | ok | False | 5767.7s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 3501.2s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 4968.9s |
+| setcx18 | gemma4-12b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 4924.9s |
+| setcx18 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | base | 31 | 77.4% | exploratory | ok | True | 2343.0s |
+| setcx18 | gemma4-12b-w25 | local-lmstudio | lmstudio | 16384 | lora | 31 | 77.4% | exploratory | ok | True | 2343.0s |
+| setcx18 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | base | 31 | 0.0% | exploratory | ok | True | 1287.6s |
+| setcx18 | gemma4-e2b-w25 | local-lmstudio | lmstudio | 16384 | lora | 31 | 71.0% | exploratory | ok | True | 1287.6s |
+| setcx18 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | base | 31 | 22.6% | exploratory | ok | True | 1388.0s |
+| setcx18 | gemma4-e4b-w25 | local-lmstudio | lmstudio | 16384 | lora | 31 | 83.9% | exploratory | ok | True | 1388.0s |
+| setcx18 | llama-3.3-70b | local-lmstudio | lmstudio | 32768 | base | 88 | 77.3% | exploratory | ok | False | 4021.8s |
+| setcx18 | llama-4-scout | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | False | 3282.9s |
+| setcx18 | muse-base | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | historical_only | ok | False | 13601.5s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 12824.3s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 16384 | base | 88 | 71.6% | supported_measurement | ok | False | 2411.2s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | historical_only | ok | False | 19563.9s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | True | 13009.6s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 1920.1s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 1195.4s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 1237.3s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 5076.0s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 21870.9s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 1112.6s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 26074.1s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | True | 16857.1s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 1176.3s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | True | 13113.3s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 56.8% | exploratory | ok | False | 8360.7s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | True | 16603.3s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | True | 19078.9s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 670.6s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 62.5% | exploratory | ok | True | 15289.0s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 13428.7s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 80.7% | exploratory | ok | True | 16770.1s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 14716.5s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 17959.2s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 0.0% | exploratory | ok | False | 12824.3s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 0.0% | exploratory | ok | False | 1920.1s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 1195.4s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 1237.3s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 38.6% | exploratory | ok | False | 5076.0s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 70.5% | exploratory | ok | False | 21870.9s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 1112.6s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 0.0% | exploratory | ok | False | 26074.1s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | exploratory | ok | True | 16857.1s |
+| setcx18 | muse-glimmer-30b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 1176.3s |
+| setcx18 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | base | 31 | 6.5% | exploratory | ok | True | 48745.6s |
+| setcx18 | muse-w25b-iq2xxs-nani | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 48745.6s |
+| setcx18 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | base | 31 | 77.4% | exploratory | ok | True | 7426.9s |
+| setcx18 | muse-w25b-iq3m | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 7426.9s |
+| setcx18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 31 | 83.9% | exploratory | ok | False | 6174.6s |
+| setcx18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | base | 31 | 87.1% | exploratory | ok | True | 12795.6s |
+| setcx18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | False | 6174.6s |
+| setcx18 | muse-w25b-iq3xxs | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 12795.6s |
+| setcx18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 31 | 80.6% | exploratory | ok | True | 6343.7s |
+| setcx18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | base | 31 | 83.9% | exploratory | ok | True | 4336.0s |
+| setcx18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 31 | 87.1% | exploratory | ok | True | 6343.7s |
+| setcx18 | muse-w25b-q3kxl | local-lmstudio | lmstudio | 32768 | lora | 31 | 87.1% | exploratory | ok | True | 4336.0s |
+| setcx18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 31 | 87.1% | exploratory | ok | True | 8411.5s |
+| setcx18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | base | 31 | 87.1% | exploratory | ok | True | 4337.0s |
+| setcx18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 8411.5s |
+| setcx18 | muse-w25b-q4km | local-lmstudio | lmstudio | 32768 | lora | 31 | 90.3% | exploratory | ok | True | 4337.0s |
+| setcx18 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | base | 92 | 70.7% | exploratory | ok | False | 6206.6s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | base | 92 | 73.9% | exploratory | ok | False | 19529.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 3249.8s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 2917.6s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 67.0% | exploratory | ok | True | 2126.7s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 2056.0s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 4753.2s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5938.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 4793.0s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1193.2s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1554.1s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 77.3% | exploratory | ok | True | 7365.8s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | True | 2441.2s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 7460.2s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 1983.1s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 7886.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 77.3% | exploratory | ok | True | 8005.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1573.5s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | historical_only | ok | True | 806.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | True | 5951.0s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1361.0s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1301.1s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 53.4% | exploratory | ok | False | 1320.8s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 4835.2s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 68.2% | supported_measurement | ok | False | 3290.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 26158.1s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 63.6% | exploratory | ok | True | 11599.6s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5573.5s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5180.3s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 5428.7s |
+| setcx18 | qwen3-14b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda | 32768 | lora | 92 | 67.4% | exploratory | ok | False | 6206.6s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | lora | 92 | 81.5% | exploratory | ok | False | 19529.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 56.8% | historical_only | ok | False | 4753.2s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | historical_only | ok | False | 5938.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | historical_only | ok | False | 4793.0s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 1193.2s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 61.4% | exploratory | ok | False | 1554.1s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 1573.5s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | historical_only | ok | True | 806.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 65.9% | historical_only | ok | True | 5951.0s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 1361.0s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 54.5% | exploratory | ok | False | 1301.1s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 1320.8s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 70.5% | historical_only | ok | False | 4835.2s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 71.6% | supported_measurement | ok | False | 3290.9s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 70.5% | exploratory | ok | True | 26158.1s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 65.9% | exploratory | ok | True | 11599.6s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | historical_only | ok | False | 5573.5s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | historical_only | ok | False | 5180.3s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 32768 | lora | 88 | 65.9% | historical_only | ok | False | 5428.7s |
+| setcx18 | qwen3.6-27b | local-CUDA | CUDA | 32768 | base | 88 | 73.9% | exploratory | ok | False | 2690.7s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 22071.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 23705.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 13622.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 73.9% | exploratory | ok | False | 7329.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 59.1% | exploratory | ok | False | 4352.7s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 18441.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 6147.6s |
+| setcx18 | qwen3.8-27b | local-CUDA | CUDA | 32768 | base | 88 | 73.9% | exploratory | ok | False | 2684.0s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | False | 20538.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 64.8% | exploratory | ok | False | 24066.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 23059.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 4068.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 3350.4s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 22071.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 23705.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 13622.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 18441.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 20538.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 24066.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 4068.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base-contract | 88 | 0.0% | exploratory | ok | False | 3350.4s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 22071.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 23705.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 13622.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 7329.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 61.4% | exploratory | ok | False | 4352.7s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 18441.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 73.9% | exploratory | ok | False | 6147.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 71.6% | exploratory | ok | False | 20538.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 24066.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 23059.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 4068.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | False | 3350.4s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 22071.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 23705.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 13622.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 18441.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 20538.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 24066.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 4068.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora-contract | 88 | 0.0% | exploratory | ok | False | 3350.4s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 75.0% | exploratory | ok | False | 22071.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 75.0% | exploratory | ok | False | 23705.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 72.7% | exploratory | ok | False | 13622.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 75.0% | exploratory | ok | False | 18441.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 70.5% | exploratory | ok | False | 20538.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 68.2% | exploratory | ok | False | 24066.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 72.7% | exploratory | ok | False | 4068.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale025 | 88 | 72.7% | exploratory | ok | False | 3350.4s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 75.0% | exploratory | ok | False | 22071.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 77.3% | exploratory | ok | False | 23705.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 13622.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 75.0% | exploratory | ok | False | 18441.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 20538.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 67.0% | exploratory | ok | False | 24066.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 4068.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale050 | 88 | 72.7% | exploratory | ok | False | 3350.4s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 77.3% | exploratory | ok | False | 22071.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 77.3% | exploratory | ok | False | 23705.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 75.0% | exploratory | ok | False | 13622.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 72.7% | exploratory | ok | False | 18441.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 72.7% | exploratory | ok | False | 20538.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 68.2% | exploratory | ok | False | 24066.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 75.0% | exploratory | ok | False | 4068.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | scale075 | 88 | 75.0% | exploratory | ok | False | 3350.4s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-gold-guaranteed | 88 | 75.0% | exploratory | ok | False | 23059.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-open | 88 | 43.2% | exploratory | ok | False | 23059.2s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned-reversed | 88 | 73.9% | exploratory | ok | False | 23059.2s |
+| setcx18 | qwen3-14b | local-lmstudio | lmstudio | 8192 | base | 88 | 59.1% | historical_only | ok | False | 3355.9s |
+| setcx18 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 1052.5s |
+| setcx18 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | True | 6665.4s |
+| setcx18 | qwen3-30b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | True | 7129.7s |
+| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 68.2% | exploratory | ok | True | 5048.9s |
+| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 6088.0s |
+| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | True | 4812.8s |
+| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 75.0% | exploratory | ok | False | 5801.0s |
+| setcx18 | qwen3-8b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 6099.8s |
+| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 68.2% | exploratory | ok | True | 6823.0s |
+| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 6994.6s |
+| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 69.3% | exploratory | ok | True | 6378.9s |
+| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 6555.4s |
+| setcx18 | qwen3.5-9b | local-lmstudio | lmstudio | 32768 | base | 88 | 71.6% | exploratory | ok | False | 7804.8s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 4316.6s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 14974.4s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 3300.4s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 15040.2s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 7207.3s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 14630.6s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 6489.7s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 15843.8s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 7006.5s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 6296.2s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 590.8s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | base | 88 | 81.8% | exploratory | ok | True | 6319.6s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 84.1% | exploratory | ok | True | 4316.6s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 80.7% | exploratory | ok | True | 14974.4s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 76.1% | exploratory | ok | True | 15040.2s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 79.5% | exploratory | ok | True | 14630.6s |
+| setcx18 | qwen3.6-35b-a3b | local-lmstudio | lmstudio | 32768 | lora | 88 | 84.1% | exploratory | ok | True | 15843.8s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 21237.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 78.4% | exploratory | ok | True | 10995.8s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 25507.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 13155.7s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 79.5% | exploratory | ok | True | 9660.9s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 28193.4s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 83.0% | exploratory | ok | True | 4931.5s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 88.6% | exploratory | ok | True | 11077.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 87.5% | exploratory | ok | True | 13770.4s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 88 | 84.1% | exploratory | ok | True | 14251.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 79.5% | exploratory | ok | True | 21237.6s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 81.8% | exploratory | ok | True | 25507.1s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 79.5% | exploratory | ok | True | 9660.9s |
+| setcx18 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | lora | 88 | 86.4% | exploratory | ok | True | 28193.4s |
+| setcx18 | qwen35-9b-q4km | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 1090.3s |
+| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2352.4s |
+| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 2352.4s |
+| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2251.0s |
+| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 2251.0s |
+| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2348.9s |
+| setcx18 | qwen35-9b-q4km+qwen35_9b_b | local-Vulkan | Vulkan | 32768 | lora | 88 | 53.4% | exploratory | ok | False | 2348.9s |
+| setcx18 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | base | 88 | 59.1% | exploratory | ok | False | 2306.9s |
+| setcx18 | qwen35-9b-q4km-hardcases-r | local-Vulkan | Vulkan | 32768 | lora | 88 | 58.0% | exploratory | ok | False | 2306.9s |
+| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 23.5s |
+| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 2831.8s |
+| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 2758.0s |
+| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | base | 88 | 64.8% | exploratory | ok | False | 2791.1s |
+| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 88 | 67.0% | exploratory | ok | False | 2831.8s |
+| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 2758.0s |
+| setcx18 | qwen35-9b-q6k | local-Vulkan | Vulkan | 32768 | lora | 88 | 62.5% | exploratory | ok | False | 2791.1s |
+| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 1374.4s |
+| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2992.4s |
+| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2854.6s |
+| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2957.1s |
+| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 88 | 59.1% | exploratory | ok | False | 2992.4s |
+| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 2854.6s |
+| setcx18 | qwen35-9b-q8 | local-Vulkan | Vulkan | 32768 | lora | 88 | 60.2% | exploratory | ok | False | 2957.1s |
+| setcx18 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | base | 88 | 65.9% | exploratory | ok | False | 2890.6s |
+| setcx18 | qwen35-9b-q8-hardcases-rep | local-Vulkan | Vulkan | 32768 | lora | 88 | 55.7% | exploratory | ok | False | 2890.6s |
+| setcx18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 88 | 77.3% | exploratory | ok | False | 9071.5s |
+| setcx18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | base | 88 | 73.9% | exploratory | ok | False | 7080.7s |
+| setcx18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 88 | 78.4% | exploratory | ok | False | 9071.5s |
+| setcx18 | qwen38-27b-q4km | local-CUDA | CUDA | 32768 | lora | 88 | 72.7% | exploratory | ok | False | 7080.7s |
 
 ## narrator_prior
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 400 | 57.2% | exploratory | ok | False | 2180.7s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | narrator | 400 | 60.2% | exploratory | ok | False | 2180.7s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 99 | 64.6% | exploratory | ok | False | 1021.5s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | narrator | 99 | 65.7% | exploratory | ok | False | 1021.5s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 139 | 51.8% | exploratory | ok | False | 842.4s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | narrator | 139 | 56.1% | exploratory | ok | False | 842.4s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | baseline | 162 | 38.3% | exploratory | ok | False | 1783.8s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | narrator | 162 | 38.9% | exploratory | ok | False | 1783.8s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 139 | 51.8% | exploratory | ok | False | 842.4s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | narrator | 139 | 56.1% | exploratory | ok | False | 842.4s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 400 | 57.2% | exploratory | ok | False | 2180.7s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | narrator | 400 | 60.2% | exploratory | ok | False | 2180.7s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | baseline | 162 | 38.3% | exploratory | ok | False | 1783.8s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | narrator | 162 | 38.9% | exploratory | ok | False | 1783.8s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 99 | 64.6% | exploratory | ok | False | 1021.5s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | narrator | 99 | 65.7% | exploratory | ok | False | 1021.5s |
 
 ## pdnc_context_evidence
 
@@ -2868,231 +2836,231 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run1 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run2 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run3 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run4 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run5 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run6 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run7 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run8 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run1 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run2 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run3 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run4 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run5 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run6 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run7 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | run8 | 396 | 56.1% | not_audited | n/a (pipeline output, not an ExperimentRecord) |  | s |
 
 ## qwen38_forced_choice
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 8 | 12.5% | exploratory | ok | False | 19.4s |
-| owarimonogatari3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned | 8 | 12.5% | exploratory | ok | False | 19.4s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | base | 8 | 12.5% | exploratory | ok | False | 19.4s |
+| seriesd3 | qwen3.8-27b | local-lmstudio | lmstudio | 32768 | tuned | 8 | 12.5% | exploratory | ok | False | 19.4s |
 
 ## reasoning_arms
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | baseline | 400 | 71.5% | exploratory | ok | False | 9454.9s |
-| grimgar03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | because | 400 | 72.2% | exploratory | ok | False | 9454.9s |
-| grimgar03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold | 400 | 68.2% | exploratory | ok | False | 9454.9s |
-| grimgar03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 68.2% | exploratory | ok | False | 9454.9s |
-| grimgar03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | thinking | 400 | 71.2% | exploratory | ok | False | 9454.9s |
-| grimgar03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | baseline | 400 | 64.0% | exploratory | ok | False | 8256.2s |
-| grimgar03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | because | 400 | 61.8% | exploratory | ok | False | 8256.2s |
-| grimgar03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold | 400 | 52.0% | exploratory | ok | False | 8256.2s |
-| grimgar03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 52.0% | exploratory | ok | False | 8256.2s |
-| grimgar03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | thinking | 400 | 63.0% | exploratory | ok | False | 8256.2s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 400 | 56.5% | exploratory | ok | True | 8588.7s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | because | 400 | 54.8% | exploratory | ok | True | 8588.7s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold | 400 | 52.5% | exploratory | ok | True | 8588.7s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 56.5% | exploratory | ok | True | 8588.7s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 400 | 66.2% | exploratory | ok | True | 8588.7s |
-| grimgar03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | baseline | 400 | 67.2% | exploratory | ok | False | 21565.9s |
-| grimgar03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | because | 400 | 67.5% | exploratory | ok | False | 21565.9s |
-| grimgar03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold | 400 | 57.8% | exploratory | ok | False | 21565.9s |
-| grimgar03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 68.5% | exploratory | ok | False | 21565.9s |
-| grimgar03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | thinking | 400 | 72.2% | exploratory | ok | False | 21565.9s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 99 | 61.6% | exploratory | ok | False | 8280.2s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | because | 99 | 62.6% | exploratory | ok | False | 8280.2s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold | 99 | 56.6% | exploratory | ok | False | 8280.2s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold_thinking | 99 | 68.7% | exploratory | ok | False | 8280.2s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | thinking | 99 | 68.7% | exploratory | ok | False | 8280.2s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 39.6% | exploratory | ok | True | 5021.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | because | 139 | 50.4% | exploratory | ok | True | 5021.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold | 139 | 41.0% | exploratory | ok | True | 5021.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold_thinking | 139 | 48.2% | exploratory | ok | True | 5021.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 139 | 41.7% | exploratory | ok | True | 5021.5s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 162 | 43.2% | exploratory | ok | False | 12654.2s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | because | 162 | 47.5% | exploratory | ok | False | 12654.2s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold | 162 | 38.9% | exploratory | ok | False | 12654.2s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold_thinking | 162 | 43.2% | exploratory | ok | False | 12654.2s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | thinking | 162 | 38.9% | exploratory | ok | False | 12654.2s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 39.6% | exploratory | ok | True | 5021.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | because | 139 | 50.4% | exploratory | ok | True | 5021.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold | 139 | 41.0% | exploratory | ok | True | 5021.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold_thinking | 139 | 48.2% | exploratory | ok | True | 5021.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 139 | 41.7% | exploratory | ok | True | 5021.5s |
+| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | baseline | 400 | 71.5% | exploratory | ok | False | 9454.9s |
+| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | because | 400 | 72.2% | exploratory | ok | False | 9454.9s |
+| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold | 400 | 68.2% | exploratory | ok | False | 9454.9s |
+| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 68.2% | exploratory | ok | False | 9454.9s |
+| seriesb03 | gemma-3-27b | cloud-a6000-lmstudio | lmstudio | 16384 | thinking | 400 | 71.2% | exploratory | ok | False | 9454.9s |
+| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | baseline | 400 | 64.0% | exploratory | ok | False | 8256.2s |
+| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | because | 400 | 61.8% | exploratory | ok | False | 8256.2s |
+| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold | 400 | 52.0% | exploratory | ok | False | 8256.2s |
+| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 52.0% | exploratory | ok | False | 8256.2s |
+| seriesb03 | magistral-small | cloud-a6000-lmstudio | lmstudio | 16384 | thinking | 400 | 63.0% | exploratory | ok | False | 8256.2s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 400 | 56.5% | exploratory | ok | True | 8588.7s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | because | 400 | 54.8% | exploratory | ok | True | 8588.7s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold | 400 | 52.5% | exploratory | ok | True | 8588.7s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 56.5% | exploratory | ok | True | 8588.7s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | thinking | 400 | 66.2% | exploratory | ok | True | 8588.7s |
+| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | baseline | 400 | 67.2% | exploratory | ok | False | 21565.9s |
+| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | because | 400 | 67.5% | exploratory | ok | False | 21565.9s |
+| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold | 400 | 57.8% | exploratory | ok | False | 21565.9s |
+| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | scaffold_thinking | 400 | 68.5% | exploratory | ok | False | 21565.9s |
+| seriesb03 | qwen3-32b | cloud-a6000-lmstudio | lmstudio | 16384 | thinking | 400 | 72.2% | exploratory | ok | False | 21565.9s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 162 | 43.2% | exploratory | ok | False | 12654.2s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | because | 162 | 47.5% | exploratory | ok | False | 12654.2s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold | 162 | 38.9% | exploratory | ok | False | 12654.2s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold_thinking | 162 | 43.2% | exploratory | ok | False | 12654.2s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | thinking | 162 | 38.9% | exploratory | ok | False | 12654.2s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 99 | 61.6% | exploratory | ok | False | 8280.2s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | because | 99 | 62.6% | exploratory | ok | False | 8280.2s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold | 99 | 56.6% | exploratory | ok | False | 8280.2s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | scaffold_thinking | 99 | 68.7% | exploratory | ok | False | 8280.2s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | thinking | 99 | 68.7% | exploratory | ok | False | 8280.2s |
 
 ## reasoning_check
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 396 | 58.1% | exploratory | ok | False | 3748.4s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 396 | 59.3% | exploratory | ok | False | 3748.4s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 99 | 62.6% | exploratory | ok | False | 1966.4s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 99 | 58.6% | exploratory | ok | False | 1966.4s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 139 | 51.1% | exploratory | ok | False | 1970.5s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 139 | 48.2% | exploratory | ok | False | 1970.5s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 162 | 40.7% | exploratory | ok | False | 2902.2s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 162 | 41.4% | exploratory | ok | False | 2902.2s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 139 | 51.1% | exploratory | ok | False | 1970.5s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 139 | 48.2% | exploratory | ok | False | 1970.5s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 396 | 58.1% | exploratory | ok | False | 3748.4s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 396 | 59.3% | exploratory | ok | False | 3748.4s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 162 | 40.7% | exploratory | ok | False | 2902.2s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 162 | 41.4% | exploratory | ok | False | 2902.2s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | plain | 99 | 62.6% | exploratory | ok | False | 1966.4s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | reasoned | 99 | 58.6% | exploratory | ok | False | 1966.4s |
 
 ## reexamine
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 49.6% | exploratory | ok | True | 2737.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | narration | 139 | 34.5% | exploratory | ok | True | 2737.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | narrator | 139 | 51.8% | exploratory | ok | True | 2737.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | prose | 139 | 47.5% | exploratory | ok | True | 2737.5s |
-| mushoku16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | voting | 139 | 49.6% | exploratory | ok | True | 2737.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | baseline | 139 | 49.6% | exploratory | ok | True | 2737.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | narration | 139 | 34.5% | exploratory | ok | True | 2737.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | narrator | 139 | 51.8% | exploratory | ok | True | 2737.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | prose | 139 | 47.5% | exploratory | ok | True | 2737.5s |
+| seriesa16 | qwen3-14b | local-lmstudio | lmstudio | 16384 | voting | 139 | 49.6% | exploratory | ok | True | 2737.5s |
 
 ## roster_quality
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 385 | 85.7% | exploratory | ok | False | 8051.1s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 385 | 84.9% | exploratory | ok | False | 8051.1s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 385 | 83.9% | exploratory | ok | False | 8051.1s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 385 | 83.6% | exploratory | ok | False | 8051.1s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 385 | 63.6% | provisional | ok | True | 4837.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 385 | 59.7% | provisional | ok | True | 4837.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 385 | 61.6% | provisional | ok | True | 4837.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 385 | 61.0% | provisional | ok | True | 4837.9s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 92 | 79.3% | exploratory | ok | False | 7535.3s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 92 | 80.4% | exploratory | ok | False | 7535.3s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 92 | 82.6% | exploratory | ok | False | 7535.3s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 92 | 79.3% | exploratory | ok | False | 7535.3s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 92 | 71.7% | provisional | ok | True | 2056.7s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 92 | 67.4% | provisional | ok | True | 2056.7s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 92 | 69.6% | provisional | ok | True | 2056.7s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 92 | 66.3% | provisional | ok | True | 2056.7s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 133 | 69.2% | exploratory | ok | False | 4930.5s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 133 | 69.2% | exploratory | ok | False | 4930.5s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 133 | 69.9% | exploratory | ok | False | 4930.5s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 133 | 68.4% | exploratory | ok | False | 4930.5s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 133 | 51.9% | provisional | ok | True | 2800.3s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 133 | 48.9% | provisional | ok | True | 2800.3s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 133 | 48.9% | provisional | ok | True | 2800.3s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 133 | 48.1% | provisional | ok | True | 2800.3s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 162 | 62.3% | exploratory | ok | False | 10475.7s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 162 | 59.9% | exploratory | ok | False | 10475.7s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 162 | 66.7% | exploratory | ok | False | 10475.7s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 162 | 62.3% | exploratory | ok | False | 10475.7s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 162 | 45.1% | historical_only | ok | True | 7321.2s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 162 | 40.7% | historical_only | ok | True | 7321.2s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 162 | 42.6% | historical_only | ok | True | 7321.2s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 162 | 30.9% | historical_only | ok | True | 7321.2s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 133 | 69.2% | exploratory | ok | False | 4930.5s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 133 | 69.2% | exploratory | ok | False | 4930.5s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 133 | 69.9% | exploratory | ok | False | 4930.5s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 133 | 68.4% | exploratory | ok | False | 4930.5s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 133 | 51.9% | provisional | ok | True | 2800.3s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 133 | 48.9% | provisional | ok | True | 2800.3s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 133 | 48.9% | provisional | ok | True | 2800.3s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 133 | 48.1% | provisional | ok | True | 2800.3s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 385 | 85.7% | exploratory | ok | False | 8051.1s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 385 | 84.9% | exploratory | ok | False | 8051.1s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 385 | 83.9% | exploratory | ok | False | 8051.1s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 385 | 83.6% | exploratory | ok | False | 8051.1s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 385 | 63.6% | provisional | ok | True | 4837.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 385 | 59.7% | provisional | ok | True | 4837.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 385 | 61.6% | provisional | ok | True | 4837.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 385 | 61.0% | provisional | ok | True | 4837.9s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 162 | 62.3% | exploratory | ok | False | 10475.7s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 162 | 59.9% | exploratory | ok | False | 10475.7s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 162 | 66.7% | exploratory | ok | False | 10475.7s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 162 | 62.3% | exploratory | ok | False | 10475.7s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 162 | 45.1% | historical_only | ok | True | 7321.2s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 162 | 40.7% | historical_only | ok | True | 7321.2s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 162 | 42.6% | historical_only | ok | True | 7321.2s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 162 | 30.9% | historical_only | ok | True | 7321.2s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | augmented | 92 | 79.3% | exploratory | ok | False | 7535.3s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | generated | 92 | 80.4% | exploratory | ok | False | 7535.3s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | gold | 92 | 82.6% | exploratory | ok | False | 7535.3s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | inflated | 92 | 79.3% | exploratory | ok | False | 7535.3s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | augmented | 92 | 71.7% | provisional | ok | True | 2056.7s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | generated | 92 | 67.4% | provisional | ok | True | 2056.7s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | gold | 92 | 69.6% | provisional | ok | True | 2056.7s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | inflated | 92 | 66.3% | provisional | ok | True | 2056.7s |
 
 ## roster_warmup
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| mushoku16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | incremental | 139 | 41.0% | supported_measurement | ok | False | 8408.8s |
-| mushoku16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | oracle | 139 | 46.8% | supported_measurement | ok | False | 8408.8s |
-| mushoku16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | warm | 139 | 44.6% | supported_measurement | ok | False | 8408.8s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | incremental | 139 | 27.3% | exploratory | ok | False | 1039.6s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | oracle | 139 | 35.3% | exploratory | ok | False | 1039.6s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | warm | 139 | 32.4% | exploratory | ok | False | 1039.6s |
+| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | incremental | 139 | 41.0% | supported_measurement | ok | False | 8408.8s |
+| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | oracle | 139 | 46.8% | supported_measurement | ok | False | 8408.8s |
+| seriesa16 | ministral-3-14b-instruct-2 | local-lmstudio | lmstudio | 16384 | warm | 139 | 44.6% | supported_measurement | ok | False | 8408.8s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | incremental | 139 | 27.3% | exploratory | ok | False | 1039.6s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | oracle | 139 | 35.3% | exploratory | ok | False | 1039.6s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio | 32768 | warm | 139 | 32.4% | exploratory | ok | False | 1039.6s |
 
 ## scene_cast
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 385 | 85.7% | exploratory | ok | False | 6197.0s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 385 | 84.9% | exploratory | ok | False | 6197.0s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 385 | 86.8% | exploratory | ok | False | 6197.0s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 385 | 63.6% | provisional | ok | True | 2178.2s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 385 | 63.6% | provisional | ok | True | 2284.5s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 385 | 66.0% | provisional | ok | True | 2094.8s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 385 | 66.0% | provisional | ok | True | 2178.2s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 385 | 62.3% | provisional | ok | True | 2284.5s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 385 | 63.1% | provisional | ok | True | 2094.8s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 385 | 65.5% | provisional | ok | True | 2178.2s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 385 | 63.1% | provisional | ok | True | 2284.5s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 385 | 63.6% | provisional | ok | True | 2094.8s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 92 | 81.5% | exploratory | ok | False | 5653.6s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 92 | 80.4% | exploratory | ok | False | 5653.6s |
-| index18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 92 | 80.4% | exploratory | ok | False | 5653.6s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 92 | 71.7% | provisional | ok | True | 1518.9s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 92 | 68.5% | provisional | ok | True | 1518.9s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 92 | 68.5% | provisional | ok | True | 1518.9s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 133 | 69.2% | exploratory | ok | False | 4011.9s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 133 | 62.4% | exploratory | ok | False | 4011.9s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 133 | 70.7% | exploratory | ok | False | 4011.9s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 133 | 51.9% | provisional | ok | True | 1690.7s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 133 | 51.9% | provisional | ok | True | 1714.3s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 133 | 51.9% | provisional | ok | True | 1690.7s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 133 | 52.6% | provisional | ok | True | 1714.3s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 133 | 52.6% | provisional | ok | True | 1690.7s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 133 | 51.9% | provisional | ok | True | 1714.3s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 162 | 64.2% | exploratory | ok | False | 7587.4s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 162 | 54.9% | exploratory | ok | False | 7587.4s |
-| owarimonogatari3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 162 | 62.3% | exploratory | ok | False | 7587.4s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 162 | 45.1% | historical_only | ok | True | 3728.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 162 | 38.9% | historical_only | ok | True | 3728.1s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 162 | 40.7% | historical_only | ok | True | 3728.1s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 133 | 69.2% | exploratory | ok | False | 4011.9s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 133 | 62.4% | exploratory | ok | False | 4011.9s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 133 | 70.7% | exploratory | ok | False | 4011.9s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 133 | 51.9% | provisional | ok | True | 1690.7s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 133 | 51.9% | provisional | ok | True | 1714.3s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 133 | 51.9% | provisional | ok | True | 1690.7s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 133 | 52.6% | provisional | ok | True | 1714.3s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 133 | 52.6% | provisional | ok | True | 1690.7s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 133 | 51.9% | provisional | ok | True | 1714.3s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 385 | 85.7% | exploratory | ok | False | 6197.0s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 385 | 84.9% | exploratory | ok | False | 6197.0s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 385 | 86.8% | exploratory | ok | False | 6197.0s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 385 | 63.6% | provisional | ok | True | 2178.2s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 385 | 63.6% | provisional | ok | True | 2284.5s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 385 | 66.0% | provisional | ok | True | 2094.8s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 385 | 66.0% | provisional | ok | True | 2178.2s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 385 | 62.3% | provisional | ok | True | 2284.5s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 385 | 63.1% | provisional | ok | True | 2094.8s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 385 | 65.5% | provisional | ok | True | 2178.2s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 385 | 63.1% | provisional | ok | True | 2284.5s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 385 | 63.6% | provisional | ok | True | 2094.8s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 162 | 64.2% | exploratory | ok | False | 7587.4s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 162 | 54.9% | exploratory | ok | False | 7587.4s |
+| seriesd3 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 162 | 62.3% | exploratory | ok | False | 7587.4s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 162 | 45.1% | historical_only | ok | True | 3728.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 162 | 38.9% | historical_only | ok | True | 3728.1s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 162 | 40.7% | historical_only | ok | True | 3728.1s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | full | 92 | 81.5% | exploratory | ok | False | 5653.6s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene | 92 | 80.4% | exploratory | ok | False | 5653.6s |
+| setcx18 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | scene+2 | 92 | 80.4% | exploratory | ok | False | 5653.6s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | full | 92 | 71.7% | provisional | ok | True | 1518.9s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene | 92 | 68.5% | provisional | ok | True | 1518.9s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | scene+2 | 92 | 68.5% | provisional | ok | True | 1518.9s |
 
 ## segmentation_crossover
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.0,rep=1 | 399 | 58.6% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.0,rep=2 | 399 | 58.6% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.6,rep=1 | 399 | 57.1% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.6,rep=2 | 399 | 57.9% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.6,rep=3 | 399 | 59.4% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.0,rep=1 | 399 | 60.9% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.0,rep=2 | 399 | 60.9% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.6,rep=1 | 399 | 60.7% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.6,rep=2 | 399 | 60.7% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.6,rep=3 | 399 | 59.9% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.0,rep=1 | 399 | 56.6% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.0,rep=2 | 399 | 56.6% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.6,rep=1 | 399 | 55.9% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.6,rep=2 | 399 | 56.6% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.6,rep=3 | 399 | 57.4% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.0,rep=1 | 399 | 58.4% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.0,rep=2 | 399 | 58.4% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.6,rep=1 | 399 | 58.6% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.6,rep=2 | 399 | 57.9% | historical_only | ok | False | 1832.5s |
-| grimgar03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.6,rep=3 | 399 | 58.1% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.0,rep=1 | 399 | 58.6% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.0,rep=2 | 399 | 58.6% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.6,rep=1 | 399 | 57.1% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.6,rep=2 | 399 | 57.9% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=gemma,t=0.6,rep=3 | 399 | 59.4% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.0,rep=1 | 399 | 60.9% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.0,rep=2 | 399 | 60.9% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.6,rep=1 | 399 | 60.7% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.6,rep=2 | 399 | 60.7% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=gemma,attr=qwen,t=0.6,rep=3 | 399 | 59.9% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.0,rep=1 | 399 | 56.6% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.0,rep=2 | 399 | 56.6% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.6,rep=1 | 399 | 55.9% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.6,rep=2 | 399 | 56.6% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=gemma,t=0.6,rep=3 | 399 | 57.4% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.0,rep=1 | 399 | 58.4% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.0,rep=2 | 399 | 58.4% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.6,rep=1 | 399 | 58.6% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.6,rep=2 | 399 | 57.9% | historical_only | ok | False | 1832.5s |
+| seriesb03 | qwen3-14b | local-lmstudio | lmstudio | 16384 | seg=qwen,attr=qwen,t=0.6,rep=3 | 399 | 58.1% | historical_only | ok | False | 1832.5s |
 
 ## tag_priority
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | baseline | 396 | 82.6% | exploratory | ok | False | 4007.5s |
-| grimgar03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | tagfirst | 396 | 82.8% | exploratory | ok | False | 4007.5s |
-| grimgar03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 70.7% | exploratory | ok | True | 2667.2s |
-| grimgar03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 68.9% | exploratory | ok | True | 2667.2s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 63.4% | exploratory | ok | False | 1803.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 62.4% | exploratory | ok | False | 1782.1s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 62.4% | exploratory | ok | False | 1781.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 400 | 56.5% | exploratory | ok | True | 1887.0s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 62.4% | exploratory | ok | False | 1803.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 62.4% | exploratory | ok | False | 1782.1s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 62.4% | exploratory | ok | False | 1781.9s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 400 | 63.0% | exploratory | ok | True | 1887.0s |
-| index18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 99 | 68.7% | exploratory | ok | True | 1642.5s |
-| index18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 99 | 64.6% | exploratory | ok | True | 1642.5s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | baseline | 99 | 64.6% | exploratory | ok | False | 913.0s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | tagfirst | 99 | 65.7% | exploratory | ok | False | 913.0s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | baseline | 136 | 67.6% | exploratory | ok | False | 2362.9s |
-| mushoku16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | tagfirst | 136 | 66.2% | exploratory | ok | False | 2362.9s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 139 | 51.1% | exploratory | ok | True | 1073.2s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 139 | 45.3% | exploratory | ok | True | 1073.2s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | baseline | 162 | 40.7% | exploratory | ok | False | 1891.9s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | tagfirst | 162 | 43.2% | exploratory | ok | False | 1891.9s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | baseline | 136 | 67.6% | exploratory | ok | False | 2362.9s |
+| seriesa16 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | tagfirst | 136 | 66.2% | exploratory | ok | False | 2362.9s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 139 | 51.1% | exploratory | ok | True | 1073.2s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 139 | 45.3% | exploratory | ok | True | 1073.2s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | baseline | 396 | 82.6% | exploratory | ok | False | 4007.5s |
+| seriesb03 | llama-3.3-70b | cloud-a6000-llamacpp-cuda | llama.cpp-cuda on- | 16384 | tagfirst | 396 | 82.8% | exploratory | ok | False | 4007.5s |
+| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 70.7% | exploratory | ok | True | 2667.2s |
+| seriesb03 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 68.9% | exploratory | ok | True | 2667.2s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 63.4% | exploratory | ok | False | 1803.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 62.4% | exploratory | ok | False | 1782.1s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 396 | 62.4% | exploratory | ok | False | 1781.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 400 | 56.5% | exploratory | ok | True | 1887.0s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 62.4% | exploratory | ok | False | 1803.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 62.4% | exploratory | ok | False | 1782.1s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 396 | 62.4% | exploratory | ok | False | 1781.9s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 400 | 63.0% | exploratory | ok | True | 1887.0s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | baseline | 162 | 40.7% | exploratory | ok | False | 1891.9s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | tagfirst | 162 | 43.2% | exploratory | ok | False | 1891.9s |
+| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | baseline | 99 | 68.7% | exploratory | ok | True | 1642.5s |
+| setcx18 | magistral-small | local-llamacpp-hip | llama.cpp-hip | 16384 | tagfirst | 99 | 64.6% | exploratory | ok | True | 1642.5s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | baseline | 99 | 64.6% | exploratory | ok | False | 913.0s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 32768 | tagfirst | 99 | 65.7% | exploratory | ok | False | 913.0s |
 
 ## two_by_two
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | A | 139 | 19.4% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | B | 139 | 2.2% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | C | 139 | 34.5% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
-| mushoku16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | D | 139 | 18.7% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | A | 139 | 19.4% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | B | 139 | 2.2% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | C | 139 | 34.5% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
+| seriesa16 | qwen3.5-9b-uncensored-hauh | local-lmstudio | lmstudio |  | D | 139 | 18.7% | exploratory | ['no LM Studio load state recorded', 'en | True | 698.2s |
 
 ## two_stage_attribution
 
@@ -3301,20 +3269,20 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 
 | book | model | env | backend | ctx | arm | n | acc | evidence | valid | dirty | elapsed |
 |---|---|---|---|---:|---|---:|---:|---|---|---|---:|
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 400 | 55.8% | exploratory | ok | False | 6517.4s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 400 | 58.0% | exploratory | ok | False | 6517.4s |
-| grimgar03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote5 | 400 | 57.8% | exploratory | ok | False | 6517.4s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 99 | 64.6% | exploratory | ok | False | 1607.3s |
-| index18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 99 | 63.6% | exploratory | ok | False | 1607.3s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 139 | 47.5% | exploratory | ok | False | 3221.3s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 139 | 48.9% | exploratory | ok | False | 3221.3s |
-| mushoku16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote5 | 139 | 48.9% | exploratory | ok | False | 3221.3s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 162 | 40.7% | exploratory | ok | False | 2872.6s |
-| owarimonogatari3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 162 | 38.3% | exploratory | ok | False | 2872.6s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 139 | 47.5% | exploratory | ok | False | 3221.3s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 139 | 48.9% | exploratory | ok | False | 3221.3s |
+| seriesa16 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote5 | 139 | 48.9% | exploratory | ok | False | 3221.3s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 400 | 55.8% | exploratory | ok | False | 6517.4s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 400 | 58.0% | exploratory | ok | False | 6517.4s |
+| seriesb03 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote5 | 400 | 57.8% | exploratory | ok | False | 6517.4s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 162 | 40.7% | exploratory | ok | False | 2872.6s |
+| seriesd3 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 162 | 38.3% | exploratory | ok | False | 2872.6s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | greedy | 99 | 64.6% | exploratory | ok | False | 1607.3s |
+| setcx18 | qwen3-14b | local-llamacpp-hip | llama.cpp-hip | 16384 | vote3 | 99 | 63.6% | exploratory | ok | False | 1607.3s |
 
 ## Not indexed
 
-These artifacts exist and hold real results; this table only represents per-arm attribution accuracy, so they cannot be rendered as rows. Read them directly.
+These records have no published per-arm attribution scores. Local-only records explain why the original trace is unavailable.
 
 | artifact | why |
 |---|---|
@@ -3398,26 +3366,26 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `candidate_restriction.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `candidate_scoring_feasibility.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `candidate_scoring_feasibility__endpoint.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `cascade_state__grimgar03__a6000-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__grimgar03__a6000-contig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__grimgar03__local-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__grimgar03__local-bt-rep1.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__grimgar03__local-bt-rep2.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__grimgar03__thunder-a6000.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__grimgar03__tuned-cheap-arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__index18__a6000-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__index18__a6000-newbook.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__index18__local-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__index18__tuned-cheap-arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__mushoku16__a6000-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__mushoku16__a6000-contig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__mushoku16__local-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__mushoku16__thunder-a6000.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__mushoku16__tuned-cheap-arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__owarimonogatari3__a6000-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__owarimonogatari3__a6000-newbook.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__owarimonogatari3__local-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `cascade_state__owarimonogatari3__tuned-cheap-arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesa16__a6000-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesa16__a6000-contig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesa16__local-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesa16__thunder-a6000.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesa16__tuned-cheap-arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesb03__a6000-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesb03__a6000-contig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesb03__local-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesb03__local-bt-rep1.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesb03__local-bt-rep2.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesb03__thunder-a6000.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesb03__tuned-cheap-arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesd3__a6000-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesd3__a6000-newbook.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesd3__local-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__seriesd3__tuned-cheap-arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__setcx18__a6000-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__setcx18__a6000-newbook.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__setcx18__local-batchtrig.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `cascade_state__setcx18__tuned-cheap-arm.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `chapter_cuts_20260914.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `chapter_cuts_cleangold_20260914.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `chapter_manifest.json` | SKIPPED: not a result object (list) |
@@ -3499,10 +3467,10 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `earcheck_separator_package.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `earcheck_separator_results.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `ecapa_duration_confound.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `elson_trigram__grimgar03.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `elson_trigram__index18.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `elson_trigram__mushoku16.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `elson_trigram__owarimonogatari3.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `elson_trigram__seriesa16.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `elson_trigram__seriesb03.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `elson_trigram__seriesd3.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `elson_trigram__setcx18.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `elson_trigram_w3200.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `epub_extraction_fidelity.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `epub_extractor_comparison.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -3815,6 +3783,11 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `listening_verdicts.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `ljspeech_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `ljspeech_score.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `local_only__distill_eval__qwen38-effort-low-a6000-tnr4-20260906.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
+| `local_only__distill_eval__qwen38-multientry-thinking-low-full-a100-20260901.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
+| `local_only__distill_eval__qwen38-multientry-thinking-low-n10-a100-20260831.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
+| `local_only__distill_eval__qwen38-multientry-thinking-medium-n10-a100-20260831.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
+| `local_only__distill_eval__qwen38-multientry-thinking-xhigh-n10-a100-20260831.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
 | `longref__en_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `longref__en_score.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `longref__ja_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -3823,7 +3796,7 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `longref__zh_score.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `lora_merge_speed_probe__9070xt-20260912-fixed.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `lora_merge_speed_probe__9070xt-20260912.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `lora_scale_sweep__r32_seed20260904__grimgar03__20260908.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `lora_scale_sweep__r32_seed20260904__seriesb03__20260908.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `lora_serving_eval__llama33-q4km-corrected-gold-a100-20260830.CORRECTION.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.ARM_INVALID.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.ARM_INVALID.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
@@ -3918,7 +3891,7 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `pitch_quality_probe_n200.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `pitch_separation.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `pitch_stability.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `pr308_narration_context__mushoku16_index18__current.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `pr308_narration_context__seriesa16_setcx18__current.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `production_trigram_audit.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `proper_noun_pronunciation.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `prose_vs_nonprose.json` | SKIPPED: 'rows' is not a list of scored arms |
@@ -4318,11 +4291,11 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `text_audio_alignment_pilot.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `three_pass_vs_single.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `three_pass_vs_single_fallback.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `three_pass_vs_single_index18.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `three_pass_vs_single_mapped.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `three_pass_vs_single_pdnc.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `three_pass_vs_single_pdnc_resumed.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `three_pass_vs_single_qwen3.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `three_pass_vs_single_setcx18.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `thunder_attribution_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `thunder_audio_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `thunder_completed_followups_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
@@ -4332,223 +4305,223 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `thunder_identity_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `thunder_japanese_development_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `thunder_listening_followup_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
-| `tight_gate__narrator_alyssa_poon_robert_bradvica_rise_of_the_weakest_sum_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_alyssa_poon_robert_bradvica_rise_of_the_weakest_sum_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_alyssa_poon_robert_bradvica_rise_of_the_weakest_sum_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_alyssa_poon_robert_bradvica_rise_of_the_weakest_sum_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_amy_landon_a_memory_called_empire__teixcalaan_book__s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_amy_landon_a_memory_called_empire__teixcalaan_book__s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_amy_landon_a_memory_called_empire__teixcalaan_book__s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_amy_landon_a_memory_called_empire__teixcalaan_book__s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_brian_nishii_alita__battle_angel__the_official_movi_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_brian_nishii_alita__battle_angel__the_official_movi_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_brian_nishii_alita__battle_angel__the_official_movi_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_brian_nishii_alita__battle_angel__the_official_movi_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_brittney_karbowski_reincarnated_slime_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_brittney_karbowski_reincarnated_slime_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_brittney_karbowski_reincarnated_slime_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_brittney_karbowski_reincarnated_slime_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_c_j__mission_monster_core_2__1774241641__char1_vol0_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_c_j__mission_monster_core_2__1774241641__char1_vol0_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_c_j__mission_monster_core_2__1774241641__char1_vol0_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_c_j__mission_monster_core_2__1774241641__char1_vol0_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cherami_leigh_local_book_c_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cherami_leigh_local_book_c_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cherami_leigh_local_book_c_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cherami_leigh_local_book_c_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_christian_j__gilliland_hazel_cohen_elemental_summon_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_christian_j__gilliland_hazel_cohen_elemental_summon_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_christian_j__gilliland_hazel_cohen_elemental_summon_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_christian_j__gilliland_hazel_cohen_elemental_summon_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cindy_kay_water_moon__a_novel__b0d26l1r1d__char1_vo_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cindy_kay_water_moon__a_novel__b0d26l1r1d__char1_vo_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cindy_kay_water_moon__a_novel__b0d26l1r1d__char1_vo_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cindy_kay_water_moon__a_novel__b0d26l1r1d__char1_vo_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cliff_kurt_local_book_b_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cliff_kurt_local_book_b_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cliff_kurt_local_book_b_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cliff_kurt_local_book_b_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cristina_vee_nekomonogatari_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cristina_vee_nekomonogatari_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cristina_vee_nekomonogatari_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cristina_vee_nekomonogatari_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cristina_vee_nekomonogatari_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cristina_vee_nekomonogatari_char2_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_cristina_vee_nekomonogatari_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char7_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char7_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char7_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char7_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char8_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char8_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char8_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char9_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char9_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char9_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_dracula__audible_edition___b0078pa1oa__char9_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_emily_woo_zeller_red_winter__the_complete_trilogy___s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_emily_woo_zeller_red_winter__the_complete_trilogy___s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_emily_woo_zeller_red_winter__the_complete_trilogy___s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_emily_woo_zeller_red_winter__the_complete_trilogy___s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_hollie_jackson_seize_the_day__a_world_conquest_isek_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_hollie_jackson_seize_the_day__a_world_conquest_isek_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_hollie_jackson_seize_the_day__a_world_conquest_isek_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_hollie_jackson_seize_the_day__a_world_conquest_isek_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char2_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_j_michael_tatum_local_book_a_vol__10_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jay_snyder_ex_heroes_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jay_snyder_ex_heroes_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jay_snyder_ex_heroes_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jay_snyder_ex_heroes_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jay_snyder_ex_heroes_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jay_snyder_ex_heroes_char2_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jay_snyder_ex_heroes_char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jay_snyder_ex_heroes_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_john_lee_spellmonger__spellmonger_book_1__b01n264ee_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_john_lee_spellmonger__spellmonger_book_1__b01n264ee_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_john_lee_spellmonger__spellmonger_book_1__b01n264ee_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_john_lee_spellmonger__spellmonger_book_1__b01n264ee_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jon_lindstrom_nightfall_and_other_stories__05934163_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jon_lindstrom_nightfall_and_other_stories__05934163_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jon_lindstrom_nightfall_and_other_stories__05934163_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jon_lindstrom_nightfall_and_other_stories__05934163_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jot_davies_the_vagrant__b00vus19w4__char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jot_davies_the_vagrant__b00vus19w4__char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jot_davies_the_vagrant__b00vus19w4__char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_jot_davies_the_vagrant__b00vus19w4__char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_kate_reading_a_natural_history_of_dragons_char1_vol_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_kate_reading_a_natural_history_of_dragons_char1_vol_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_kate_reading_a_natural_history_of_dragons_char1_vol_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_kate_reading_a_natural_history_of_dragons_char1_vol_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_keith_silverstein_kizumonogatari_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_keith_silverstein_kizumonogatari_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_keith_silverstein_kizumonogatari_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_keith_silverstein_kizumonogatari_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_keith_silverstein_kizumonogatari_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_keith_silverstein_kizumonogatari_char2_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_keith_silverstein_kizumonogatari_char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_keith_silverstein_kizumonogatari_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_kirby_heyborne_out_of_house_and_home__fred_the_vamp_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_kirby_heyborne_out_of_house_and_home__fred_the_vamp_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_kirby_heyborne_out_of_house_and_home__fred_the_vamp_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_kirby_heyborne_out_of_house_and_home__fred_the_vamp_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_liam_price_the_archer_of_beast_woods_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_liam_price_the_archer_of_beast_woods_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_liam_price_the_archer_of_beast_woods_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_liam_price_the_archer_of_beast_woods_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_luci_christian_full_metal_panic_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_luci_christian_full_metal_panic_char2_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_luci_christian_full_metal_panic_char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_luci_christian_full_metal_panic_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_mallorie_rodak_frieren__beyond_journey_s_end__prelu_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_mallorie_rodak_frieren__beyond_journey_s_end__prelu_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_mallorie_rodak_frieren__beyond_journey_s_end__prelu_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_kramer_the_local_book_d_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_kramer_the_local_book_d_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_kramer_the_local_book_d_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_kramer_the_local_book_d_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_page_house_of_chains_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_page_house_of_chains_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_page_house_of_chains_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_michael_page_house_of_chains_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_miranda_parkin_my_happy_marriage_vol__1_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_miranda_parkin_my_happy_marriage_vol__1_char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_miranda_parkin_my_happy_marriage_vol__1_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_nick_podehl_super_sales_on_super_heroes_book_2__sup_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_nick_podehl_super_sales_on_super_heroes_book_2__sup_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_nick_podehl_super_sales_on_super_heroes_book_2__sup_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_nick_podehl_super_sales_on_super_heroes_book_2__sup_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_peter_kenny_sword_of_destiny_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_peter_kenny_sword_of_destiny_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_peter_kenny_sword_of_destiny_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_peter_kenny_sword_of_destiny_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_qarie_marshall_wolverine__road_of_bones__1662042051_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_qarie_marshall_wolverine__road_of_bones__1662042051_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_qarie_marshall_wolverine__road_of_bones__1662042051_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_qarie_marshall_wolverine__road_of_bones__1662042051_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_ralph_lister_gardens_of_the_moon_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_ralph_lister_gardens_of_the_moon_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_ralph_lister_gardens_of_the_moon_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_ralph_lister_gardens_of_the_moon_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_rc_bray_lost_gods_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_rc_bray_lost_gods_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_rc_bray_lost_gods_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_rc_bray_lost_gods_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_reba_buhr_ascendance_of_a_bookworm___1_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_reba_buhr_ascendance_of_a_bookworm___1_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_reba_buhr_ascendance_of_a_bookworm___1_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_reba_buhr_ascendance_of_a_bookworm___1_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_robert_west_damsels_of_jormia_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_robert_west_damsels_of_jormia_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_robert_west_damsels_of_jormia_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_robert_west_damsels_of_jormia_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_scott_brick_foundation_s_edge__b005wl4r7e__char1_vo_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_scott_brick_foundation_s_edge__b005wl4r7e__char1_vo_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_scott_brick_foundation_s_edge__b005wl4r7e__char1_vo_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_scott_brick_foundation_s_edge__b005wl4r7e__char1_vo_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_scott_brick_foundation_s_edge__b005wl4r7e__char2_vo_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_scott_brick_foundation_s_edge__b005wl4r7e__char2_vo_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_scott_brick_foundation_s_edge__b005wl4r7e__char2_vo_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_scott_brick_foundation_s_edge__b005wl4r7e__char2_vo_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_shiromi_arserio_the_jasmine_throne__154910487x__cha_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_shiromi_arserio_the_jasmine_throne__154910487x__cha_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_shiromi_arserio_the_jasmine_throne__154910487x__cha_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_shiromi_arserio_the_jasmine_throne__154910487x__cha_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_simon_vance_the_blinding_knife__b0096gj7g2__char1_v_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_simon_vance_the_blinding_knife__b0096gj7g2__char1_v_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_simon_vance_the_blinding_knife__b0096gj7g2__char1_v_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_simon_vance_the_blinding_knife__b0096gj7g2__char1_v_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_steven_pacey_the_blade_itself_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_steven_pacey_the_blade_itself_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_steven_pacey_the_blade_itself_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_steven_pacey_the_blade_itself_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_even_if_these_tears_disappear_tonight_c_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_even_if_these_tears_disappear_tonight_c_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_even_if_these_tears_disappear_tonight_c_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_even_if_these_tears_disappear_tonight_c_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_stephen_fu_86__char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_stephen_fu_86__char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_stephen_fu_86__char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_stephen_fu_86__char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_stephen_fu_86__char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzie_yeung_stephen_fu_86__char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzy_jackson_skyward_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzy_jackson_skyward_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzy_jackson_skyward_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzy_jackson_skyward_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzy_jackson_skyward_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzy_jackson_skyward_char2_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzy_jackson_skyward_char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_suzy_jackson_skyward_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_tara_sands_shorefall__a_novel__0593148053__char1_vo_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_tara_sands_shorefall__a_novel__0593148053__char1_vo_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_tara_sands_shorefall__a_novel__0593148053__char1_vo_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_tara_sands_shorefall__a_novel__0593148053__char1_vo_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_tim_gerard_reynolds_age_of_war_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_tim_gerard_reynolds_age_of_war_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_tim_gerard_reynolds_age_of_war_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_tim_gerard_reynolds_age_of_war_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_todd_mclaren_altered_carbon__b002v1o6x8__char1_vol0_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_todd_mclaren_altered_carbon__b002v1o6x8__char1_vol0_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_todd_mclaren_altered_carbon__b002v1o6x8__char1_vol0_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_todd_mclaren_altered_carbon__b002v1o6x8__char1_vol0_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_traci_kato_kiriyama_the_phone_booth_at_the_edge_of__s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_traci_kato_kiriyama_the_phone_booth_at_the_edge_of__s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_traci_kato_kiriyama_the_phone_booth_at_the_edge_of__s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__narrator_traci_kato_kiriyama_the_phone_booth_at_the_edge_of__s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_001_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_001_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_001_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_001_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_002_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_002_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_002_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_002_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_003_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_003_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_003_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_003_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_004_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_004_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_004_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_004_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_005_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_005_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_005_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_005_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_006_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_006_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_006_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_006_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_008_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_008_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_008_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_008_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_009_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_009_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_009_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_009_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_010_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_010_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_010_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_010_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_011_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_011_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_011_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_011_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_012_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_012_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_012_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_012_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_013_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_013_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_013_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_013_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_014_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_014_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_014_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_014_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_015_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_015_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_015_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_015_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_016_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_016_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_016_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_016_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_017_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_017_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_017_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_017_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_018_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_018_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_018_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_018_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_019_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_019_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_019_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_019_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_021_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_021_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_021_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_021_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_022_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_022_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_022_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_022_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_023_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_023_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_023_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_023_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_024_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_024_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_024_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_024_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_025_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_025_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_025_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_025_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_026_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_026_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_026_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_026_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_027_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_027_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_027_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_027_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_028_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_028_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_028_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_028_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_029_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_029_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_029_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_029_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_030_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_030_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_030_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_030_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_031_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_031_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_031_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_031_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_032_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_032_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_032_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_032_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_033_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_033_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_033_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_033_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_034_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_034_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_034_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_034_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_035_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_035_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_035_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_035_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_036_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_036_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_036_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_036_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_037_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_037_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_037_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_037_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_038_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_038_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_038_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_038_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_039_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_039_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_039_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_039_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_040_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_040_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_040_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_040_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_041_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_041_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_041_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_041_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_042_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_042_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_042_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_042_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_043_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_043_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_043_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_043_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_044_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_044_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_044_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_044_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_045_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_045_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_045_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_045_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_046_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_046_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_046_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_046_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_047_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_047_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_047_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_047_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_048_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_048_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_048_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_048_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_049_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_049_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_049_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_049_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_050_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_050_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_050_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_050_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_051_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_051_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_051_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_052_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_052_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_052_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_053_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_053_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_053_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_054_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_054_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_054_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_055_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_055_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_055_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_056_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_056_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_056_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_056_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_057_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_057_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_057_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_058_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_058_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_058_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_rebuild__breathy_alto_50s_f_fantasy__rebuilt.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_rebuild__breathy_alto_50s_f_fantasy__shipped.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_rebuild__crisp_mezzo_30s_f__rebuilt.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |

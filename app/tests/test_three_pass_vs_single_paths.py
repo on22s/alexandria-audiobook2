@@ -3,7 +3,7 @@
 WHY THIS FILE EXISTS. Every arm of the PR #308 remeasurement failed on
 2026-08-16 and again on 2026-08-17 with:
 
-    FileNotFoundError: 'ab_test_runtime/results/.../inputs/index18.txt'
+    FileNotFoundError: 'ab_test_runtime/results/.../inputs/setcx18.txt'
 
 The arms are subprocesses launched with `cwd=APP`, so a relative `--inputs`
 given at the repo root resolves against `app/` inside the child and disappears.

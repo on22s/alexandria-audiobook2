@@ -43,7 +43,7 @@ class VerbalizationTest(unittest.TestCase):
                 self.assertNotIn(symbol, spoken)
 
     def test_replacement_character_never_survives(self):
-        """U+FFFD is a decoding failure, and index18 carries 6,662 of them."""
+        """U+FFFD is a decoding failure, and setcx18 carries 6,662 of them."""
         text = f"A{REPLACEMENT_CHARACTER}B said {REPLACEMENT_CHARACTER} hello"
         spoken = normalize_for_speech(text)
         self.assertNotIn(REPLACEMENT_CHARACTER, spoken)

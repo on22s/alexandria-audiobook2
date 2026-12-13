@@ -1,5 +1,5 @@
 """An exhausted attribution window must not throw away the lines the model
-answered. Measured 2026-09-11: owarimonogatari3 window 102's base arm returned a
+answered. Measured 2026-09-11: seriesd3 window 102's base arm returned a
 complete array with ONE spoken line named NARRATOR; validate_attribution rejected
 the whole response four identical times (temp 0) and every gold row in the
 window was recorded as batch_failed."""

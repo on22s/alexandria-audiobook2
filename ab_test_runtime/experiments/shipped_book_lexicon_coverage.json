@@ -14,845 +14,845 @@
  "neither_state_unexplained": [],
  "per_book": [
   {
-   "book": "Arc 1 - Volume 1",
+   "book": "local_volume001",
    "foreign_terms": 16
   },
   {
-   "book": "Arc 1 - Volume 1_2",
+   "book": "local_volume001_2",
    "foreign_terms": 15
   },
   {
-   "book": "Arc 1 - Volume 1_3",
+   "book": "local_volume001_3",
    "foreign_terms": 16
   },
   {
-   "book": "Arc 1 - Volume 1_4",
+   "book": "local_volume001_4",
    "foreign_terms": 16
   },
   {
-   "book": "Arc 2 - Volume 2",
+   "book": "local_volume002",
    "foreign_terms": 18
   },
   {
-   "book": "Arc 2 - Volume 2_2",
+   "book": "local_volume002_2",
    "foreign_terms": 15
   },
   {
-   "book": "Arc 2 - Volume 2_3",
+   "book": "local_volume002_3",
    "foreign_terms": 18
   },
   {
-   "book": "Arc 2 - Volume 3",
+   "book": "local_volume003",
    "foreign_terms": 17
   },
   {
-   "book": "Arc 2 - Volume 3_2",
+   "book": "local_volume003_2",
    "foreign_terms": 17
   },
   {
-   "book": "Arc 2 - Volume 3_3",
+   "book": "local_volume003_3",
    "foreign_terms": 17
   },
   {
-   "book": "Arc 2 - Volume 3_4",
+   "book": "local_volume003_4",
    "foreign_terms": 17
   },
   {
-   "book": "Arc 3 - Volume 4",
+   "book": "local_volume004",
    "foreign_terms": 20
   },
   {
-   "book": "Arc 3 - Volume 4_2",
+   "book": "local_volume004_2",
    "foreign_terms": 15
   },
   {
-   "book": "Arc 3 - Volume 4_3",
+   "book": "local_volume004_3",
    "foreign_terms": 20
   },
   {
-   "book": "Arc 3 - Volume 5",
+   "book": "local_volume005",
    "foreign_terms": 23
   },
   {
-   "book": "Arc 3 - Volume 5_2",
+   "book": "local_volume005_2",
    "foreign_terms": 20
   },
   {
-   "book": "Arc 3 - Volume 5_3",
+   "book": "local_volume005_3",
    "foreign_terms": 23
   },
   {
-   "book": "Arc 3 - Volume 6",
+   "book": "local_volume006",
    "foreign_terms": 17
   },
   {
-   "book": "Arc 3 - Volume 6_2",
+   "book": "local_volume006_2",
    "foreign_terms": 14
   },
   {
-   "book": "Arc 3 - Volume 6_3",
+   "book": "local_volume006_3",
    "foreign_terms": 17
   },
   {
-   "book": "Arc 3 - Volume 7",
+   "book": "local_volume007",
    "foreign_terms": 19
   },
   {
-   "book": "Arc 3 - Volume 7_2",
+   "book": "local_volume007_2",
    "foreign_terms": 15
   },
   {
-   "book": "Arc 3 - Volume 8",
+   "book": "local_volume008",
    "foreign_terms": 21
   },
   {
-   "book": "Arc 3 - Volume 8_2",
+   "book": "local_volume008_2",
    "foreign_terms": 19
   },
   {
-   "book": "Arc 3 - Volume 8_3",
+   "book": "local_volume008_3",
    "foreign_terms": 21
   },
   {
-   "book": "Arc 3 - Volume 9",
+   "book": "local_volume009",
    "foreign_terms": 34
   },
   {
-   "book": "Arc 3 - Volume 9_2",
+   "book": "local_volume009_2",
    "foreign_terms": 29
   },
   {
-   "book": "Arc 4 - Volume 10",
+   "book": "local_volume010",
    "foreign_terms": 30
   },
   {
-   "book": "Arc 4 - Volume 10_2",
+   "book": "local_volume010_2",
    "foreign_terms": 20
   }
  ],
  "term_to_books": {
   "bahaa": [
-   "Arc 3 - Volume 9"
+   "local_volume009"
   ],
   "banan": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "baru": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_3",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_3",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "barusu": [
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "basuru": [
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3"
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3"
   ],
   "baumann": [
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume010",
+   "local_volume010_2"
   ],
   "beako": [
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 9",
-   "Arc 4 - Volume 10"
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume009",
+   "local_volume010"
   ],
   "bokko": [
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4"
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4"
   ],
   "choiya": [
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_3"
+   "local_volume008",
+   "local_volume008_3"
   ],
   "dahuu": [
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume010",
+   "local_volume010_2"
   ],
   "daichi": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10"
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010"
   ],
   "dake": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "dangero": [
-   "Arc 3 - Volume 9"
+   "local_volume009"
   ],
   "dango": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4"
+   "local_volume001",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "deka": [
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_3"
+   "local_volume004",
+   "local_volume004_3"
   ],
   "dema": [
-   "Arc 3 - Volume 9"
+   "local_volume009"
   ],
   "demi": [
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume006",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "eiiya": [
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3"
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3"
   ],
   "eiji": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "fuugetsu": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 4 - Volume 10"
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume010"
   ],
   "gangan": [
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7"
+   "local_volume004",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007"
   ],
   "ganguro": [
-   "Arc 4 - Volume 10"
+   "local_volume010"
   ],
   "gauaa": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3"
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3"
   ],
   "gaurururu": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_3"
+   "local_volume005",
+   "local_volume005_3"
   ],
   "gize": [
-   "Arc 3 - Volume 7"
+   "local_volume007"
   ],
   "hajimeru": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "happeni": [
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume010",
+   "local_volume010_2"
   ],
   "heya": [
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "ikeda": [
-   "Arc 4 - Volume 10"
+   "local_volume010"
   ],
   "ikemoto": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3"
   ],
   "intere": [
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3"
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3"
   ],
   "isekai": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "kadokawa": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "kansai": [
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3"
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3"
   ],
   "kenshin": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3"
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3"
   ],
   "koyomi": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "kuchibashi": [
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume010",
+   "local_volume010_2"
   ],
   "kusano": [
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10"
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010"
   ],
   "kuwaa": [
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3"
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3"
   ],
   "kyuuta": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "makoto": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10"
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010"
   ],
   "manga": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "mano": [
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4"
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4"
   ],
   "mansi": [
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3"
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3"
   ],
   "maringo": [
-   "Arc 4 - Volume 10"
+   "local_volume010"
   ],
   "masaharu": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "masahiro": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "matsuse": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10"
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010"
   ],
   "meimei": [
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume010",
+   "local_volume010_2"
   ],
   "metia": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "mori": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "mundo": [
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3"
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3"
   ],
   "myon": [
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4"
+   "local_volume002",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4"
   ],
   "myuu": [
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3"
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3"
   ],
   "nakamura": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "neko": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "nezumi": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "nonono": [
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3"
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3"
   ],
   "nyaa": [
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_3"
+   "local_volume002",
+   "local_volume002_3"
   ],
   "oowaa": [
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume010",
+   "local_volume010_2"
   ],
   "otaku": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "otsuka": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "ouchie": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "pachinko": [
-   "Arc 4 - Volume 10"
+   "local_volume010"
   ],
   "peromio": [
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume010",
+   "local_volume010_2"
   ],
   "rajan": [
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2"
   ],
   "ryuu": [
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3"
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3"
   ],
   "seikatsu": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4",
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2",
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4",
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3",
+   "local_volume009",
+   "local_volume009_2",
+   "local_volume010",
+   "local_volume010_2"
   ],
   "sensei": [
-   "Arc 2 - Volume 2",
-   "Arc 2 - Volume 2_2",
-   "Arc 2 - Volume 2_3",
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 6",
-   "Arc 3 - Volume 6_2",
-   "Arc 3 - Volume 6_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 7_2",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_2",
-   "Arc 3 - Volume 8_3"
+   "local_volume002",
+   "local_volume002_2",
+   "local_volume002_3",
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3",
+   "local_volume006",
+   "local_volume006_2",
+   "local_volume006_3",
+   "local_volume007",
+   "local_volume007_2",
+   "local_volume008",
+   "local_volume008_2",
+   "local_volume008_3"
   ],
   "shii": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 7"
+   "local_volume005",
+   "local_volume005_3",
+   "local_volume007"
   ],
   "shou": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "suba": [
-   "Arc 2 - Volume 3",
-   "Arc 2 - Volume 3_2",
-   "Arc 2 - Volume 3_3",
-   "Arc 2 - Volume 3_4",
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_3",
-   "Arc 3 - Volume 7",
-   "Arc 3 - Volume 8",
-   "Arc 3 - Volume 8_3",
-   "Arc 3 - Volume 9"
+   "local_volume003",
+   "local_volume003_2",
+   "local_volume003_3",
+   "local_volume003_4",
+   "local_volume005",
+   "local_volume005_3",
+   "local_volume007",
+   "local_volume008",
+   "local_volume008_3",
+   "local_volume009"
   ],
   "subara": [
-   "Arc 1 - Volume 1",
-   "Arc 1 - Volume 1_2",
-   "Arc 1 - Volume 1_3",
-   "Arc 1 - Volume 1_4"
+   "local_volume001",
+   "local_volume001_2",
+   "local_volume001_3",
+   "local_volume001_4"
   ],
   "suehiro": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "tanaka": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "tsundere": [
-   "Arc 4 - Volume 10",
-   "Arc 4 - Volume 10_2"
+   "local_volume010",
+   "local_volume010_2"
   ],
   "udon": [
-   "Arc 3 - Volume 4",
-   "Arc 3 - Volume 4_2",
-   "Arc 3 - Volume 4_3"
+   "local_volume004",
+   "local_volume004_2",
+   "local_volume004_3"
   ],
   "uesugi": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3"
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3"
   ],
   "umehara": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "yandere": [
-   "Arc 3 - Volume 5",
-   "Arc 3 - Volume 5_2",
-   "Arc 3 - Volume 5_3"
+   "local_volume005",
+   "local_volume005_2",
+   "local_volume005_3"
   ],
   "yokotani": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ],
   "yoshiko": [
-   "Arc 3 - Volume 9",
-   "Arc 3 - Volume 9_2"
+   "local_volume009",
+   "local_volume009_2"
   ]
  },
  "provenance": {

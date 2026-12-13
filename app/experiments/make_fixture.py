@@ -6,12 +6,12 @@ segmented and none are labelled, and labelling is the bottleneck: it is human
 time, not GPU time.
 
 SEGMENTATION IS AN UNCONTROLLED UPSTREAM VARIABLE and this bundle measures it.
-Spot checks found third-person narration filed as SPOKEN in index18 ("In his
+Spot checks found third-person narration filed as SPOKEN in setcx18 ("In his
 case, though, his goal wasn't just to arrive at his destination") and mid-
-sentence fragments in owarimonogatari3 ("recreation,", "Namishiro"). The
+sentence fragments in seriesd3 ("recreation,", "Namishiro"). The
 signature is third-person pronoun density inside SPOKEN segments: 6-8 per 1000
-words in the grimgar books against 16-20 in index18, mushoku16 and
-owarimonogatari3. Quote marks cannot be used to detect it because segmentation
+words in the seriesb books against 16-20 in setcx18, seriesa16 and
+seriesd3. Quote marks cannot be used to detect it because segmentation
 strips them - both existing fixtures contain zero quoted lines - so a
 NOT_DIALOGUE answer is the only way to quantify it, and every bundle asks for
 one.
@@ -21,17 +21,17 @@ all. Measured over the segmented corpus:
 
     book               adjacent narration    first-person
                        has a speech verb     pronouns/1k
-    grimgar03                62.5%              17.2
-    grimgar06                48.0%              10.0
-    index18                  45.2%               2.2
-    mushoku16                27.1%              59.9
-    mushoku18                23.3%              37.1
-    owarimonogatari3         16.9%              52.8
+    seriesb03                62.5%              17.2
+    seriesb06                48.0%              10.0
+    setcx18                  45.2%               2.2
+    seriesa16                27.1%              59.9
+    seriesa18                23.3%              37.1
+    seriesd3         16.9%              52.8
 
-grimgar03 and mushoku16 are the two labelled books and they sit at 62.5% and
+seriesb03 and seriesa16 are the two labelled books and they sit at 62.5% and
 27.1%, scoring 57.0% and 49.6% at the same model. If the mechanism is real,
-index18 should behave like grimgar03 and owarimonogatari3 should be worse than
-mushoku16 - that is an out-of-sample prediction, registered here, testable with
+setcx18 should behave like seriesb03 and seriesd3 should be worse than
+seriesa16 - that is an out-of-sample prediction, registered here, testable with
 about a hundred labels per book.
 
 A NOTE ON THE PROXY. "Adjacent narration contains ANY roster name" barely
@@ -56,7 +56,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
-BOOK = os.environ.get("EXPERIMENT_BOOK", "owarimonogatari3")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesd3")
 COUNT = int(os.environ.get("EXPERIMENT_COUNT", "120"))
 # Point this at an existing gold file to RE-JUDGE exactly those lines instead
 # of drawing a fresh sample. That is what makes a second judgement comparable:
@@ -72,7 +72,7 @@ SEED = int(os.environ.get("EXPERIMENT_SEED", "20260728"))
 # decided on four segments is a guess with the same information the model had,
 # and it cannot be ground truth for that model.
 #
-# Demonstrated on mushoku16-00818: at four segments the narration reads "After
+# Demonstrated on seriesa16-00818: at four segments the narration reads "After
 # replying in an energetic voice, Isolte made a bitter smile", which points at
 # Isolte having replied. At fourteen it is clear Isolte is reacting to Eris's
 # reply and is herself the one who spoke the target line. Two of the three
@@ -122,7 +122,7 @@ if FROM_GOLD:
         ids[position] = entry["id"]
     picked.sort()
     # Aliases are a property of the BOOK, not of a judging pass. Dropping them
-    # when rebuilding the bundle silently emptied grimgar03's list - losing
+    # when rebuilding the bundle silently emptied seriesb03's list - losing
     # BRI-CHAN/BRITNEY and ZODIAC/ZODIAC-KUN, the second of which had taken
     # blind adjudication to find in the first place.
     inherited_aliases = prior.get("aliases", [])

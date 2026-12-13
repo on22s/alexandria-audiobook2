@@ -16,7 +16,7 @@
 # shipped hyphen, which is the comparison that decides whether to change the
 # default.
 #
-# It also retries grimgar06, which failed genuinely on 2026-08-19 (rc=1, chunk
+# It also retries seriesb06, which failed genuinely on 2026-08-19 (rc=1, chunk
 # 29/70 failed validation after 114 retries, no output written) - a stochastic
 # collapse, not a harness fault, so a rerun is a real attempt rather than a
 # repeat of the same broken thing.
@@ -48,7 +48,7 @@ stage_commit_artifacts separator_pauses_3arm "$REPO" "$runtime/experiments/respe
 
 # The book that genuinely failed. Its three companions are already on disk and
 # are skipped in seconds by the corrected copy.
-run_stage grimgar06_retry 6h --needs-vram -- \
+run_stage seriesb06_retry 6h --needs-vram -- \
     env REQUIRE_VRAM_GB=0 "$REPO/run_chains/unseen_books_20260819b.sh"
 # This generator writes under unseen_books, outside the experiment commit scope.
 

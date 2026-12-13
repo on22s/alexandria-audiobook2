@@ -246,7 +246,7 @@ def get_eval_metadata(base_only=False, batch=BATCH, reasoning_effort="none",
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--books", nargs="+",
-                    default=["grimgar03", "owarimonogatari3"])
+                    default=["seriesb03", "seriesd3"])
     ap.add_argument("--model", default="qwen/qwen3-14b")
     ap.add_argument("--base_url", default="http://127.0.0.1:8090/v1")
     ap.add_argument("--tag", default="local-rocm-lora")

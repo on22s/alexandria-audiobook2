@@ -188,9 +188,12 @@ class ArchivedBatchInterpreterTests(unittest.TestCase):
                 archive = root / "run_chains/archive"
                 archive.mkdir(parents=True)
                 (root / "run_chains/lib").mkdir()
-                for relative in ("run_chains/archive/run_new_batch.sh", "run_chains/lib/queue.sh"):
+                for relative in ("run_chains/archive/run_new_batch.sh", "run_chains/lib/queue.sh",
+                                 "run_chains/lib/local_books.sh"):
                     target = root / relative
                     copy_bash_fixture(Path(REPO, relative), target)
+                (root / ".local_books.tsv").write_text("".join(
+                    f"local_batch_{i:02d}\tSample Orbit {i}\n" for i in range(1, 27)))
                 capture = root / "commands.jsonl"
                 wrappers = root / "bin"
                 wrappers.mkdir()

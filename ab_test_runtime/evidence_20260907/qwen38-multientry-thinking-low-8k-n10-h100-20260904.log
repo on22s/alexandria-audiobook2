@@ -8,7 +8,7 @@ model.language_model.layers.{0...63}.mlp.gate_proj.weight_scale_inv | UNEXPECTED
 Notes:
 - UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
 
-grimgar03: 385 scoreable lines, roster 25, 94 windows
+seriesb03: 385 scoreable lines, roster 25, 94 windows
 [transformers] DeepGEMM unavailable for this call, falling back to Triton. Reason: DeepGEMM's JIT compiles with nvcc, but none was found in `/usr/local/cuda/bin`. Point `CUDA_HOME` at a full CUDA ≥ 12.3 toolkit (not a runtime-only install). Set `TRANSFORMERS_DISABLE_DEEPGEMM_LINEAR=1` to skip DeepGEMM for FP8 linear entirely.
 Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
 Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 1893.20it/s]
@@ -71,7 +71,7 @@ Retrying...
   tuned window 4: PassExhausted
   tuned  0/18 =   0.0%  [0.0-18.5]  unanswered 18  distinct names 1  5335s
 
-index18: 88 scoreable lines, roster 30, 59 windows
+setcx18: 88 scoreable lines, roster 30, 59 windows
   finish_reason=length | tokens: prompt=None completion=8000 | took 1082.9s
   WARNING: Response was truncated (hit effective max_tokens=8000). Consider optimizing LM Studio context.
   Token budget: requested=8000, effective=8000, next_requested=12000, next_effective=12000
@@ -173,7 +173,7 @@ Retrying...
   tuned window 7: PassExhausted
   tuned  0/10 =   0.0%  [0.0-30.8]  unanswered 10  distinct names 1  8899s
 
-mushoku16: 133 scoreable lines, roster 18, 62 windows
+seriesa16: 133 scoreable lines, roster 18, 62 windows
   finish_reason=length | tokens: prompt=None completion=8000 | took 962.5s
   WARNING: Response was truncated (hit effective max_tokens=8000). Consider optimizing LM Studio context.
   Token budget: requested=8000, effective=8000, next_requested=12000, next_effective=12000
@@ -219,7 +219,7 @@ Retrying...
   tuned window 3: PassExhausted
   tuned  0/10 =   0.0%  [0.0-30.8]  unanswered 10  distinct names 1  3690s
 
-owarimonogatari3: 162 scoreable lines, roster 16, 93 windows
+seriesd3: 162 scoreable lines, roster 16, 93 windows
   finish_reason=length | tokens: prompt=None completion=8000 | took 968.8s
   WARNING: Response was truncated (hit effective max_tokens=8000). Consider optimizing LM Studio context.
   Token budget: requested=8000, effective=8000, next_requested=12000, next_effective=12000

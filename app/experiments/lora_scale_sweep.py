@@ -56,7 +56,7 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--book", default="grimgar03")
+    ap.add_argument("--book", default="seriesb03")
     ap.add_argument("--scales", nargs="+", type=float,
                     default=[0.0, 0.5, 0.75, 1.0, 1.25])
     ap.add_argument("--base_url", default="http://127.0.0.1:8090/v1")

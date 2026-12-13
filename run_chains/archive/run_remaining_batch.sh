@@ -2,7 +2,6 @@
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 source "$SCRIPT_DIR/../lib/local_books.sh" || exit 1
-alternate=$(get_local_book "$SCRIPT_DIR/../.." local_book_b_alt_pair) || exit 1
 PREP=${PREP:-"$SCRIPT_DIR/alexandria_preparer_rocm_compatible.py"}
 PY=${PY:-"$SCRIPT_DIR/../alexandria-audiobook.git/app/env/bin/python"}
 export PYTHONPATH="$SCRIPT_DIR:${PYTHONPATH:-}"
@@ -42,29 +41,16 @@ run_narrator() {
   fi
 }
 
-run_narrator \
-  "Steven Pacey The Blade Itself-converted" \
-  "$AUDIO_DIR/Steven Pacey The Blade Itself-converted.wav" \
-  "$BOOKS_DIR/The Blade Itself (Joe Abercrombie) (z-library.sk, 1lib.sk, z-lib.sk).epub"
-
-run_narrator \
-  "Suzie Yeung Even If These Tears Disappear Tonight-converted" \
-  "$AUDIO_DIR/Suzie Yeung Even If These Tears Disappear Tonight-converted.wav" \
-  "$BOOKS_DIR/Even If These Tears Disappear Tonight - Complete [Yen Press][Kobo].epub"
-
-run_narrator \
-  "Suzie Yeung Stephen Fu 86--converted" \
-  "$AUDIO_DIR/Suzie Yeung Stephen Fu 86--converted.wav" \
-  "$BOOKS_DIR/${alternate#*|}"
-
-run_narrator \
-  "Suzy Jackson Skyward-converted" \
-  "$AUDIO_DIR/Suzy Jackson Skyward-converted.wav" \
-  "$BOOKS_DIR/Skyward (Brandon Sanderson) (z-library.sk, 1lib.sk, z-lib.sk).epub"
-
-run_narrator \
-  "Tim Gerard Reynolds Age of War-converted" \
-  "$AUDIO_DIR/Tim Gerard Reynolds Age of War-converted.wav" \
-  "$BOOKS_DIR/Age of War Book Three of The Legends of the First Empire (Michael J. Sullivan) (z-library.sk, 1lib.sk, z-lib.sk).epub"
+SOURCE_DIR=$BOOKS_DIR
+pairs=()
+for id in local_remaining_{01..05}; do
+  pair=$(get_local_pair "$SCRIPT_DIR/../.." "$id") || exit 1
+  pairs+=("$pair")
+done
+for pair in "${pairs[@]}"; do
+  audio=${pair%%|*}
+  stem=${audio##*/}
+  run_narrator "${stem%.wav}" "$audio" "${pair#*|}"
+done
 
 echo "[$(date)] All 5 narrators complete."

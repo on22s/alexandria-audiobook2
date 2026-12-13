@@ -111,11 +111,11 @@ def roster_membership_names(roster, groups=()):
     Measured on the four-book local baseline of 2026-09-07:
 
         book               exact   with this
-        grimgar03          98.7%      99.5%
-        index18            70.5%      86.4%
-        owarimonogatari3   73.5%      94.4%
+        seriesb03          98.7%      99.5%
+        setcx18            70.5%      86.4%
+        seriesd3   73.5%      94.4%
 
-    owarimonogatari3's gold declares ['GAEN', 'IZUKO GAEN']. The roster showed
+    seriesd3's gold declares ['GAEN', 'IZUKO GAEN']. The roster showed
     the full name, the gold asks for the short one, and 31 rows - 72% of that
     book's apparent shortfall - were recorded as the model never having been
     offered a character it was offered every time. That reads as "the cast list

@@ -40,7 +40,7 @@ Evidence from the run logs (`*/*/run.log`, all 14 pairs):
 | gemma | 14 | 0.10 h | 7.78 h | 1.3% |
 | qwen3.5 | 735 | 10.54 h | 14.28 h | 42.5% |
 
-`index18` is the extreme case: 503 truncations, zero successful calls, 2.1 h
+`setcx18` is the extreme case: 503 truncations, zero successful calls, 2.1 h
 burned. A representative pair from the response log — same prompt, two attempts:
 
 ```
@@ -54,7 +54,7 @@ model. The two ministral models and qwen3.6-27b would have hit the same wall.
 
 ### Secondary cause: damaged source
 
-`index18.txt` contains 6,662 literal U+FFFD characters (1.4% of the file). The
+`setcx18.txt` contains 6,662 literal U+FFFD characters (1.4% of the file). The
 damage is baked into the source — the file is valid UTF-8 containing EF BF BD
 byte sequences, not a read-time artifact. Production rejects such a source
 (`generate_script.py:1161-1167`), but `three_pass_generate.py` has no equivalent
@@ -82,7 +82,7 @@ are multiple independently destroyed characters, not one: `�Hee-hee��` is
 `“Hee-hee…”` and `\n���\n` is `“…”`. Neighbour lookup therefore skips over
 adjacent U+FFFD to find the nearest surviving character.
 
-Measured against the 6,662 U+FFFD in `index18.txt`, these rules resolve
+Measured against the 6,662 U+FFFD in `setcx18.txt`, these rules resolve
 **6,036 (90.6%)**:
 
 | inferred character | resolved |
@@ -131,13 +131,13 @@ The gate runs before any LLM call, so a damaged source costs zero seconds
 instead of 2.1 hours.
 
 **Success criteria.** One unit test per inference rule, plus tests for the
-multi-run cases (`“Hee-hee…”`, `“…”`). `index18.txt` resolves at least 6,036
+multi-run cases (`“Hee-hee…”`, `“…”`). `setcx18.txt` resolves at least 6,036
 U+FFFD by rule and carries zero U+FFFD after the residual policy runs. Every
 other A/B input book is byte-identical after the pass (verified clean today:
-`arc4_volume10wn`, `grimgar03`, `grimgar06`, `mushoku16`, `mushoku18`,
-`mushoku23`, `owarimonogatari3`). The gate exits non-zero before any LLM call
+`set7_part01`, `seriesb03`, `seriesb06`, `seriesa16`, `seriesa18`,
+`seriesa23`, `seriesd3`). The gate exits non-zero before any LLM call
 when unsafe control characters are present, or when pre-repair U+FFFD density
-exceeds 2% of the source. index18 sits at 1.4%, so that threshold admits it
+exceeds 2% of the source. setcx18 sits at 1.4%, so that threshold admits it
 while still rejecting a catastrophically mangled file.
 
 ### 2. Telemetry
@@ -174,7 +174,7 @@ allowance of zero and so keeps today's behaviour exactly.
 
 **Subdivision is the wrong response to thought overflow.** 105 attribution and
 10 instruction subdivisions fired on truncations. Halving the input does not
-shrink the reasoning preamble, which is why `index18` recorded 503 truncations
+shrink the reasoning preamble, which is why `setcx18` recorded 503 truncations
 and zero successes. When `finish_reason == "length"` with empty `content` and
 non-zero `reasoning_tokens`, classify the attempt as `reasoning_overflow`.
 
@@ -205,7 +205,7 @@ at `generate_script.py:635`. Probe results establishing the mechanism:
 
 Only `reasoning_effort` is honoured by this LM Studio build.
 
-Run two arms on **mushoku16** — the smallest qwen book at 1,764 entries, which
+Run two arms on **seriesa16** — the smallest qwen book at 1,764 entries, which
 previously cost 8 failures and 45 truncations, so it exercises the bug without
 costing a day.
 
@@ -226,12 +226,12 @@ output contract) or with a reasoning allowance (each model as it behaves).
 ## Out of scope
 
 **Segmentation divergence between arms.** gemma and qwen produce different
-entry counts for the same book (grimgar03: 2,677 vs 2,443; mushoku16: 2,066 vs
+entry counts for the same book (seriesb03: 2,677 vs 2,443; seriesa16: 2,066 vs
 1,764), so per-book failure counts were never strictly comparable across arms.
 This is a real threat to the A/B's validity but is a separate problem from the
 budget and gating defects above. Recorded here so it is not lost.
 
-**Resuming the paused matrix.** The `owarimonogatari3` checkpoint is preserved
+**Resuming the paused matrix.** The `seriesd3` checkpoint is preserved
 at stage `attribute`, 1,632/3,901 entries, and remains resumable. Whether to
 resume it or restart the matrix under the fixed policy is a decision for after
 the probe reports.

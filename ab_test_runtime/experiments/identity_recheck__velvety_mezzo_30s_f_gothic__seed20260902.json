@@ -20,7 +20,7 @@
   },
   "args": {
    "adapter": "lora_models/velvety_mezzo_30s_f_gothic",
-   "dataset": "narrator_dracula_[audible_edition]_[b0078pa1oa]_char9_vol01_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+   "dataset": "local_dataset_048_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
    "lines": 6,
    "min_ecapa": 0.45,
    "seed": 20260902,

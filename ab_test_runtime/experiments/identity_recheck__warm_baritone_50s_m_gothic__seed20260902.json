@@ -20,7 +20,7 @@
   },
   "args": {
    "adapter": "lora_models/warm_baritone_50s_m_gothic",
-   "dataset": "narrator_dracula_[audible_edition]_[b0078pa1oa]_char5_vol01_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
+   "dataset": "local_dataset_074_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
    "lines": 6,
    "min_ecapa": 0.45,
    "seed": 20260902,

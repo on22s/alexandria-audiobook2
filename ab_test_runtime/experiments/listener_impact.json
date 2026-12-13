@@ -59,7 +59,7 @@
    "unanswered": 10
   }
  },
- "cascade__grimgar03__llama-3.3-70b__tuned-cheap-arm.json": {
+ "cascade__seriesb03__llama-3.3-70b__tuned-cheap-arm.json": {
   "cascade": {
    "n": 396,
    "acc": 0.8459595959595959,
@@ -79,7 +79,7 @@
    "unanswered": 7
   }
  },
- "cascade__index18__llama-3.3-70b__tuned-cheap-arm.json": {
+ "cascade__setcx18__llama-3.3-70b__tuned-cheap-arm.json": {
   "cascade": {
    "n": 99,
    "acc": 0.6363636363636364,
@@ -99,7 +99,7 @@
    "unanswered": 2
   }
  },
- "cascade__mushoku16__llama-3.3-70b__tuned-cheap-arm.json": {
+ "cascade__seriesa16__llama-3.3-70b__tuned-cheap-arm.json": {
   "cascade": {
    "n": 136,
    "acc": 0.6176470588235294,
@@ -119,7 +119,7 @@
    "minor_line": 14
   }
  },
- "cascade__owarimonogatari3__llama-3.3-70b__tuned-cheap-arm.json": {
+ "cascade__seriesd3__llama-3.3-70b__tuned-cheap-arm.json": {
   "cascade": {
    "n": 162,
    "acc": 0.5987654320987654,

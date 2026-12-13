@@ -49,7 +49,7 @@
    "agree": 66,
    "disagree": 3,
    "fired_on_unattributed": 0,
-   "book": "Arc 1 - Volume 1",
+   "book": "local_volume001",
    "roster": 24,
    "disagreements": [
     {
@@ -58,7 +58,7 @@
      "rule": "SUBARU",
      "category": "quote_said_person",
      "after": "” said Subaru, confused.  “Yes, the opposite,” Puck said with a nod.  But before",
-     "book": "Arc 1 - Volume 1"
+     "book": "local_volume001"
     },
     {
      "text": "I guess I do stand out, don’t I…? ",
@@ -66,7 +66,7 @@
      "rule": "SATELLA",
      "category": "quote_said_person",
      "after": "” replied Satella, looking at Subaru nervously, as she rolled down the sleeves o",
-     "book": "Arc 1 - Volume 1"
+     "book": "local_volume001"
     },
     {
      "text": "Be careful,",
@@ -74,7 +74,7 @@
      "rule": "REINHARD",
      "category": "quote_said_person",
      "after": "” said Reinhard, as cool and gallant as ever.  Pushed on by those words, Subaru ",
-     "book": "Arc 1 - Volume 1"
+     "book": "local_volume001"
     }
    ]
   },
@@ -86,7 +86,7 @@
    "agree": 48,
    "disagree": 4,
    "fired_on_unattributed": 0,
-   "book": "Arc 1 - Volume 1_2",
+   "book": "local_volume001_2",
    "roster": 28,
    "disagreements": [
     {
@@ -95,7 +95,7 @@
      "rule": "SUBARU",
      "category": "quote_said_person",
      "after": "” said Subaru, confused.  “Yes, the opposite,” Puck said with a nod.  But before",
-     "book": "Arc 1 - Volume 1_2"
+     "book": "local_volume001_2"
     },
     {
      "text": "…You’re right. Sorry about that, I went too far,”",
@@ -103,7 +103,7 @@
      "rule": "FELT",
      "category": "quote_said_person",
      "after": "” replied Felt.  “Here’s where I’d want to say that, to make it up to me, I’d li",
-     "book": "Arc 1 - Volume 1_2"
+     "book": "local_volume001_2"
     },
     {
      "text": "Felt…",
@@ -111,7 +111,7 @@
      "rule": "ROM",
      "category": "quote_said_person",
      "after": "” said Rom in a caring tone with a painful expression, probably knowing what was",
-     "book": "Arc 1 - Volume 1_2"
+     "book": "local_volume001_2"
     },
     {
      "text": "You’d better not forget about me!",
@@ -119,7 +119,7 @@
      "rule": "NOT-SATELLA",
      "category": "quote_said_person",
      "after": "” said Not-Satella, along with a chunk of ice lobbed from behind.  But without e",
-     "book": "Arc 1 - Volume 1_2"
+     "book": "local_volume001_2"
     }
    ]
   },
@@ -131,7 +131,7 @@
    "agree": 60,
    "disagree": 3,
    "fired_on_unattributed": 0,
-   "book": "Arc 1 - Volume 1_3",
+   "book": "local_volume001_3",
    "roster": 30,
    "disagreements": [
     {
@@ -140,7 +140,7 @@
      "rule": "SUBARU",
      "category": "quote_said_person",
      "after": "” said Subaru, confused.  “Yes, the opposite,” Puck said with a nod.  But before",
-     "book": "Arc 1 - Volume 1_3"
+     "book": "local_volume001_3"
     },
     {
      "text": "Be careful,",
@@ -148,7 +148,7 @@
      "rule": "REINHARD",
      "category": "quote_said_person",
      "after": "” said Reinhard, as cool and gallant as ever.  Pushed on by those words, Subaru ",
-     "book": "Arc 1 - Volume 1_3"
+     "book": "local_volume001_3"
     },
     {
      "text": "You’d better not forget about me!",
@@ -156,7 +156,7 @@
      "rule": "NOT-SATELLA",
      "category": "quote_said_person",
      "after": "” said Not-Satella, along with a chunk of ice lobbed from behind.  But without e",
-     "book": "Arc 1 - Volume 1_3"
+     "book": "local_volume001_3"
     }
    ]
   },
@@ -168,7 +168,7 @@
    "agree": 68,
    "disagree": 1,
    "fired_on_unattributed": 0,
-   "book": "Arc 1 - Volume 1_4",
+   "book": "local_volume001_4",
    "roster": 24,
    "disagreements": [
     {
@@ -177,7 +177,7 @@
      "rule": "SATELLA",
      "category": "quote_said_person",
      "after": "” replied Satella, looking at Subaru nervously, as she rolled down the sleeves o",
-     "book": "Arc 1 - Volume 1_4"
+     "book": "local_volume001_4"
     }
    ]
   },
@@ -189,7 +189,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 2 - Volume 2",
+   "book": "local_volume002",
    "roster": 19,
    "disagreements": []
   },
@@ -201,7 +201,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 2 - Volume 2_2",
+   "book": "local_volume002_2",
    "roster": 15,
    "disagreements": []
   },
@@ -213,7 +213,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 2 - Volume 2_3",
+   "book": "local_volume002_3",
    "roster": 22,
    "disagreements": []
   },
@@ -225,7 +225,7 @@
    "agree": 0,
    "disagree": 1,
    "fired_on_unattributed": 0,
-   "book": "Arc 2 - Volume 3",
+   "book": "local_volume003",
    "roster": 19,
    "disagreements": [
     {
@@ -234,7 +234,7 @@
      "rule": "RAM",
      "category": "quote_said_person",
      "after": "think Ram’s always in a stronger position than you, okay? Her stamina’s worse th",
-     "book": "Arc 2 - Volume 3"
+     "book": "local_volume003"
     }
    ]
   },
@@ -246,7 +246,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 2 - Volume 3_2",
+   "book": "local_volume003_2",
    "roster": 18,
    "disagreements": []
   },
@@ -258,7 +258,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 2 - Volume 3_3",
+   "book": "local_volume003_3",
    "roster": 19,
    "disagreements": []
   },
@@ -270,7 +270,7 @@
    "agree": 0,
    "disagree": 1,
    "fired_on_unattributed": 0,
-   "book": "Arc 2 - Volume 3_4",
+   "book": "local_volume003_4",
    "roster": 19,
    "disagreements": [
     {
@@ -279,7 +279,7 @@
      "rule": "RAM",
      "category": "quote_said_person",
      "after": "think Ram’s always in a stronger position than you, okay? Her stamina’s worse th",
-     "book": "Arc 2 - Volume 3_4"
+     "book": "local_volume003_4"
     }
    ]
   },
@@ -291,7 +291,7 @@
    "agree": 1,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 4",
+   "book": "local_volume004",
    "roster": 49,
    "disagreements": []
   },
@@ -303,7 +303,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 4_2",
+   "book": "local_volume004_2",
    "roster": 40,
    "disagreements": []
   },
@@ -315,7 +315,7 @@
    "agree": 1,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 4_3",
+   "book": "local_volume004_3",
    "roster": 44,
    "disagreements": []
   },
@@ -327,7 +327,7 @@
    "agree": 1,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 5",
+   "book": "local_volume005",
    "roster": 20,
    "disagreements": []
   },
@@ -339,7 +339,7 @@
    "agree": 1,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 5_2",
+   "book": "local_volume005_2",
    "roster": 16,
    "disagreements": []
   },
@@ -351,7 +351,7 @@
    "agree": 1,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 5_3",
+   "book": "local_volume005_3",
    "roster": 20,
    "disagreements": []
   },
@@ -363,7 +363,7 @@
    "agree": 1,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 6",
+   "book": "local_volume006",
    "roster": 19,
    "disagreements": []
   },
@@ -375,7 +375,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 6_2",
+   "book": "local_volume006_2",
    "roster": 16,
    "disagreements": []
   },
@@ -387,7 +387,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 6_3",
+   "book": "local_volume006_3",
    "roster": 22,
    "disagreements": []
   },
@@ -399,7 +399,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 7",
+   "book": "local_volume007",
    "roster": 24,
    "disagreements": []
   },
@@ -411,7 +411,7 @@
    "agree": 0,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 7_2",
+   "book": "local_volume007_2",
    "roster": 22,
    "disagreements": []
   },
@@ -423,7 +423,7 @@
    "agree": 2,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 8",
+   "book": "local_volume008",
    "roster": 25,
    "disagreements": []
   },
@@ -435,7 +435,7 @@
    "agree": 2,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 8_2",
+   "book": "local_volume008_2",
    "roster": 23,
    "disagreements": []
   },
@@ -447,7 +447,7 @@
    "agree": 1,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 8_3",
+   "book": "local_volume008_3",
    "roster": 31,
    "disagreements": []
   },
@@ -459,7 +459,7 @@
    "agree": 3,
    "disagree": 1,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 9",
+   "book": "local_volume009",
    "roster": 38,
    "disagreements": [
     {
@@ -468,7 +468,7 @@
      "rule": "CRUSCH",
      "category": "quote_said_person",
      "after": "” said Crusch, drawing her chin in upon seeing that smile. “Natsuki Subaru said ",
-     "book": "Arc 3 - Volume 9"
+     "book": "local_volume009"
     }
    ]
   },
@@ -480,7 +480,7 @@
    "agree": 1,
    "disagree": 0,
    "fired_on_unattributed": 0,
-   "book": "Arc 3 - Volume 9_2",
+   "book": "local_volume009_2",
    "roster": 36,
    "disagreements": []
   },
@@ -492,7 +492,7 @@
    "agree": 0,
    "disagree": 1,
    "fired_on_unattributed": 0,
-   "book": "Arc 4 - Volume 10",
+   "book": "local_volume010",
    "roster": 32,
    "disagreements": [
     {
@@ -501,7 +501,7 @@
      "rule": "RAM",
      "category": "quote_said_person",
      "after": "” said Ram, and pressed a damp cloth to Subaru’s cheek as she said, “Please keep",
-     "book": "Arc 4 - Volume 10"
+     "book": "local_volume010"
     }
    ]
   },
@@ -513,7 +513,7 @@
    "agree": 0,
    "disagree": 1,
    "fired_on_unattributed": 0,
-   "book": "Arc 4 - Volume 10_2",
+   "book": "local_volume010_2",
    "roster": 30,
    "disagreements": [
     {
@@ -522,7 +522,7 @@
      "rule": "RAM",
      "category": "quote_said_person",
      "after": "” said Ram, and pressed a damp cloth to Subaru’s cheek as she said, “Please keep",
-     "book": "Arc 4 - Volume 10_2"
+     "book": "local_volume010_2"
     }
    ]
   }

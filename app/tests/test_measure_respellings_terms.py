@@ -13,7 +13,7 @@ class RowsForTermsTest(unittest.TestCase):
     def test_known_terms_keep_their_row_and_unknown_ones_are_built(self):
         cands = [{"term": "manga", "kana": "マンガ", "books": 3602, "series": 665, "verdict": "ja"}]
         rows = rows_for_terms(cands, ["Manga", "gaurururu", "subara"],
-                              {"subara": ["Arc 1 - Volume 1", "Arc 1 - Volume 1_2"]}, "ja")
+                              {"subara": ["local_volume001", "local_volume001_2"]}, "ja")
         self.assertEqual(["gaurururu", "manga", "subara"], [r["term"] for r in rows])
         self.assertEqual(3602, rows[1]["books"])           # the corpus row, untouched
         self.assertEqual("ガウルルル", rows[0]["kana"])

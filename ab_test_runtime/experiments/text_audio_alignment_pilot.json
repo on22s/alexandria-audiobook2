@@ -1,14 +1,14 @@
 {
  "note": "Can audiobook clips be located in the book's own text? If they can, a clip inherits the speaker its line was annotated with, and a per-character dataset stops depending on clustering audio.",
- "epub": "Gardens of the Moon  Malazan Book of the Fallen 1 (Steven Erikson) (z-library.sk, 1lib.sk, z-lib.sk).epub",
- "decoy_epub": "The Blade Itself (Joe Abercrombie) (z-library.sk, 1lib.sk, z-lib.sk).epub",
- "source_dir": "Ralph Lister Gardens of the Moon-converted",
+ "epub": "local_reading_001.epub",
+ "decoy_epub": "local_remaining_01_pair_source.epub",
+ "source_dir": "local_source_001",
  "real": {
   "book_words": 213125,
   "k": 6,
   "volumes": [
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol01.zip",
+    "volume": "local_source_001_vol01.zip",
     "clips": 200,
     "composition": {
      "narration_only": 122,
@@ -27,7 +27,7 @@
     "order_n": 200
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol02.zip",
+    "volume": "local_source_001_vol02.zip",
     "clips": 200,
     "composition": {
      "both": 85,
@@ -46,7 +46,7 @@
     "order_n": 200
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol03.zip",
+    "volume": "local_source_001_vol03.zip",
     "clips": 200,
     "composition": {
      "narration_only": 143,
@@ -65,7 +65,7 @@
     "order_n": 200
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol04.zip",
+    "volume": "local_source_001_vol04.zip",
     "clips": 200,
     "composition": {
      "narration_only": 132,
@@ -84,7 +84,7 @@
     "order_n": 200
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol05.zip",
+    "volume": "local_source_001_vol05.zip",
     "clips": 200,
     "composition": {
      "both": 72,
@@ -103,7 +103,7 @@
     "order_n": 200
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol06.zip",
+    "volume": "local_source_001_vol06.zip",
     "clips": 200,
     "composition": {
      "narration_only": 147,
@@ -122,7 +122,7 @@
     "order_n": 200
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol07.zip",
+    "volume": "local_source_001_vol07.zip",
     "clips": 200,
     "composition": {
      "both": 58,
@@ -141,7 +141,7 @@
     "order_n": 199
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol08.zip",
+    "volume": "local_source_001_vol08.zip",
     "clips": 200,
     "composition": {
      "narration_only": 117,
@@ -160,7 +160,7 @@
     "order_n": 200
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol09.zip",
+    "volume": "local_source_001_vol09.zip",
     "clips": 200,
     "composition": {
      "dialogue_only": 18,
@@ -179,7 +179,7 @@
     "order_n": 200
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol10.zip",
+    "volume": "local_source_001_vol10.zip",
     "clips": 200,
     "composition": {
      "narration_only": 102,
@@ -204,7 +204,7 @@
   "k": 6,
   "volumes": [
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol01.zip",
+    "volume": "local_source_001_vol01.zip",
     "clips": 200,
     "composition": {
      "narration_only": 122,
@@ -220,7 +220,7 @@
     "order_n": 0
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol02.zip",
+    "volume": "local_source_001_vol02.zip",
     "clips": 200,
     "composition": {
      "both": 85,
@@ -236,7 +236,7 @@
     "order_n": 1
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol03.zip",
+    "volume": "local_source_001_vol03.zip",
     "clips": 200,
     "composition": {
      "narration_only": 143,
@@ -252,7 +252,7 @@
     "order_n": 2
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol04.zip",
+    "volume": "local_source_001_vol04.zip",
     "clips": 200,
     "composition": {
      "narration_only": 132,
@@ -268,7 +268,7 @@
     "order_n": 0
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol05.zip",
+    "volume": "local_source_001_vol05.zip",
     "clips": 200,
     "composition": {
      "both": 72,
@@ -284,7 +284,7 @@
     "order_n": 0
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol06.zip",
+    "volume": "local_source_001_vol06.zip",
     "clips": 200,
     "composition": {
      "narration_only": 147,
@@ -300,7 +300,7 @@
     "order_n": 0
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol07.zip",
+    "volume": "local_source_001_vol07.zip",
     "clips": 200,
     "composition": {
      "both": 58,
@@ -316,7 +316,7 @@
     "order_n": 1
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol08.zip",
+    "volume": "local_source_001_vol08.zip",
     "clips": 200,
     "composition": {
      "narration_only": 117,
@@ -332,7 +332,7 @@
     "order_n": 1
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol09.zip",
+    "volume": "local_source_001_vol09.zip",
     "clips": 200,
     "composition": {
      "dialogue_only": 18,
@@ -348,7 +348,7 @@
     "order_n": 2
    },
    {
-    "volume": "Ralph Lister Gardens of the Moon-converted_vol10.zip",
+    "volume": "local_source_001_vol10.zip",
     "clips": 200,
     "composition": {
      "narration_only": 102,
@@ -367,9 +367,9 @@
  },
  "sweep": [
   {
-   "title": "Steven Pacey The Blade Itself-converted",
-   "epub": "The Blade Itself (Joe Abercrombie) (z-library.sk, 1lib.sk, z-lib.sk).epub",
-   "volume": "Steven Pacey The Blade Itself-converted_vol01",
+   "title": "local_source_005",
+   "epub": "local_remaining_01_pair_source.epub",
+   "volume": "local_source_005_vol01",
    "clips": 200,
    "composition": {
     "narration_only": 168,
@@ -388,9 +388,9 @@
    "order_n": 200
   },
   {
-   "title": "Michael Page House of Chains-converted",
-   "epub": "Malazan Book of the Fallen -04- House of Chains.epub",
-   "volume": "Michael Page House of Chains-converted_vol01.zip",
+   "title": "local_source_006",
+   "epub": "local_reading_002.epub",
+   "volume": "local_source_006_vol01.zip",
    "clips": 200,
    "composition": {
     "narration_only": 200
@@ -407,9 +407,9 @@
    "order_n": 200
   },
   {
-   "title": "Kate Reading A Natural History of Dragons-converted",
+   "title": "local_source_024",
    "epub": "local_book_g.epub",
-   "volume": "Kate Reading A Natural History of Dragons-converted_vol01.zip",
+   "volume": "local_source_024_vol01.zip",
    "clips": 200,
    "composition": {
     "narration_only": 183,

@@ -1,6 +1,6 @@
 """A book that failed must not let the run report DONE.
 
-grimgar06 died on 2026-08-19 with rc=1 ("chunk 29/70 failed validation after
+seriesb06 died on 2026-08-19 with rc=1 ("chunk 29/70 failed validation after
 retries"), wrote no output, and the chain printed UNSEEN BOOKS DONE and exited
 0 - so gpu_job.sh logged OK and the driver counted the stage as a pass. One of
 four books produced nothing and every layer above it said success.
@@ -85,23 +85,23 @@ class UnseenBooksReportingTest(unittest.TestCase):
         return result
 
     def test_a_failed_book_makes_the_run_fail(self):
-        result = self._harness({"mushoku18": "ok", "grimgar06": "fail",
-                                "mushoku23": "ok", "arc4_volume10wn": "ok"})
+        result = self._harness({"seriesa18": "ok", "seriesb06": "fail",
+                                "seriesa23": "ok", "set7_part01": "ok"})
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("INCOMPLETE", result.stdout)
-        self.assertIn("grimgar06", result.stdout)
+        self.assertIn("seriesb06", result.stdout)
         self.assertNotIn("UNSEEN BOOKS DONE", result.stdout)
 
     def test_a_book_that_exits_zero_but_writes_nothing_also_fails(self):
         """rc=0 is not proof of an artifact - check the file too."""
-        result = self._harness({"mushoku18": "ok", "grimgar06": "empty",
-                                "mushoku23": "ok", "arc4_volume10wn": "ok"})
+        result = self._harness({"seriesa18": "ok", "seriesb06": "empty",
+                                "seriesa23": "ok", "set7_part01": "ok"})
         self.assertEqual(1, result.returncode, result.stdout)
-        self.assertIn("grimgar06", result.stdout)
+        self.assertIn("seriesb06", result.stdout)
 
     def test_partial_51_entry_book_is_regenerated_by_the_actual_chain_loop(self):
-        result=self._harness({b:'ok' for b in ('mushoku18','grimgar06','mushoku23','arc4_volume10wn')},
-                             partial_book='mushoku18')
+        result=self._harness({b:'ok' for b in ('seriesa18','seriesb06','seriesa23','set7_part01')},
+                             partial_book='seriesa18')
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
         self.assertNotIn('SKIP - already generated',result.stdout)
         self.assertEqual(4,result.stdout.count('rc=0'))
@@ -109,8 +109,8 @@ class UnseenBooksReportingTest(unittest.TestCase):
 
     def test_all_books_succeeding_reports_done(self):
         result = self._harness({b: "ok" for b in
-                                ("mushoku18", "grimgar06", "mushoku23",
-                                 "arc4_volume10wn")})
+                                ("seriesa18", "seriesb06", "seriesa23",
+                                 "set7_part01")})
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("UNSEEN BOOKS DONE", result.stdout)
         self.assertNotIn("INCOMPLETE", result.stdout)
@@ -210,7 +210,7 @@ class UnseenCheckoutPathsTests(unittest.TestCase):
             curl = binaries / 'curl'
             write_bash_fixture(curl, '#!/bin/bash\nprintf qwen3\n')
             curl.chmod(0o755)
-            books = ('mushoku18', 'grimgar06', 'mushoku23', 'arc4_volume10wn')
+            books = ('seriesa18', 'seriesb06', 'seriesa23', 'set7_part01')
             for book in books:
                 (inputs / (book + '.txt')).write_text('source for ' + book)
             producer = app / 'generate_script.py'
@@ -275,7 +275,7 @@ print('Got 60 entries')
         self._run_checkout(force_initial_root=True)
 
     def test_failed_generator_restores_only_its_own_checkout_config(self):
-        self._run_checkout(failed_book='grimgar06')
+        self._run_checkout(failed_book='seriesb06')
 
 
 class OriginalUnseenBookStatusTests(unittest.TestCase):
@@ -285,14 +285,14 @@ class OriginalUnseenBookStatusTests(unittest.TestCase):
         import sys
         from pathlib import Path
         source = Path(REPO, 'run_chains/unseen_books.sh').read_text()
-        start = source.index('for book in mushoku18')
+        start = source.index('for book in seriesa18')
         # Include the real counters added immediately before the original loop.
         if 'failed_books=0;' in source[:start]:
             start = source.index('failed_books=0;')
         body = source[start:]
-        books = ('mushoku18', 'grimgar06', 'mushoku23', 'arc4_volume10wn')
+        books = ('seriesa18', 'seriesb06', 'seriesa23', 'set7_part01')
         for statuses in ({book: 0 for book in books},
-                         {book: 2 if book == 'grimgar06' else 0 for book in books},
+                         {book: 2 if book == 'seriesb06' else 0 for book in books},
                          {book: 2 for book in books},
                          {book: 124 for book in books}):
             with self.subTest(statuses=statuses), tempfile.TemporaryDirectory(prefix='book status ') as tmp:

@@ -5,14 +5,14 @@
  "ecapa_error": null,
  "results": [
   {
-   "adapter": "narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043",
-   "dataset": "narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control",
+   "adapter": "local_dataset_023_control_1789351043",
+   "dataset": "local_dataset_023_control",
    "num_samples_trained": 180,
    "final_loss": 4.087422581513723,
    "rows": [
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2004.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_0.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2004.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_0.wav",
      "dur_ratio": 0.994,
      "vtl_ratio": 0.989,
      "f0_median_ratio": 0.9379,
@@ -23,8 +23,8 @@
      "ecapa": 0.2819173336029053
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2006.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_1.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2006.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_1.wav",
      "dur_ratio": 0.985,
      "vtl_ratio": 0.9392,
      "f0_median_ratio": 2.0238,
@@ -35,8 +35,8 @@
      "ecapa": 0.07664531469345093
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2028.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_2.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2028.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_2.wav",
      "dur_ratio": 0.909,
      "vtl_ratio": 0.9483,
      "f0_median_ratio": 1.3422,
@@ -47,8 +47,8 @@
      "ecapa": 0.3679559826850891
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2037.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_3.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2037.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_3.wav",
      "dur_ratio": 1.353,
      "vtl_ratio": 0.9326,
      "f0_median_ratio": 1.2388,
@@ -59,8 +59,8 @@
      "ecapa": 0.3810882866382599
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2042.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_4.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2042.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_4.wav",
      "dur_ratio": 1.202,
      "vtl_ratio": 0.9975,
      "f0_median_ratio": 1.7006,
@@ -71,8 +71,8 @@
      "ecapa": 0.3050278425216675
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2053.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_5.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2053.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_5.wav",
      "dur_ratio": 1.164,
      "vtl_ratio": 0.9974,
      "f0_median_ratio": 1.203,
@@ -83,8 +83,8 @@
      "ecapa": 0.21759292483329773
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2065.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_6.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2065.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_6.wav",
      "dur_ratio": 1.333,
      "vtl_ratio": 1.009,
      "f0_median_ratio": 1.0,
@@ -95,8 +95,8 @@
      "ecapa": 0.6353296041488647
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2100.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_7.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2100.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_7.wav",
      "dur_ratio": 0.964,
      "vtl_ratio": 0.9487,
      "f0_median_ratio": 1.2715,
@@ -107,8 +107,8 @@
      "ecapa": 0.3067423701286316
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2118.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_8.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2118.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_8.wav",
      "dur_ratio": 1.049,
      "vtl_ratio": 0.9685,
      "f0_median_ratio": 2.5324,
@@ -119,8 +119,8 @@
      "ecapa": 0.256514310836792
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2119.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_9.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2119.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_9.wav",
      "dur_ratio": 0.876,
      "vtl_ratio": 0.9675,
      "f0_median_ratio": 2.5484,
@@ -131,8 +131,8 @@
      "ecapa": 0.3322197496891022
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2120.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_10.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2120.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_10.wav",
      "dur_ratio": 1.041,
      "vtl_ratio": 0.917,
      "f0_median_ratio": 1.3115,
@@ -143,8 +143,8 @@
      "ecapa": 0.46205997467041016
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2126.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_11.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2126.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_11.wav",
      "dur_ratio": 1.096,
      "vtl_ratio": 0.8914,
      "f0_median_ratio": 1.4304,
@@ -155,8 +155,8 @@
      "ecapa": 0.2324199229478836
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2132.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_12.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2132.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_12.wav",
      "dur_ratio": 0.931,
      "vtl_ratio": 0.9805,
      "f0_median_ratio": 1.6344,
@@ -167,8 +167,8 @@
      "ecapa": 0.28229111433029175
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2142.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_13.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2142.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_13.wav",
      "dur_ratio": 0.887,
      "vtl_ratio": 0.979,
      "f0_median_ratio": 1.3346,
@@ -179,8 +179,8 @@
      "ecapa": 0.27327460050582886
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2143.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_14.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2143.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_14.wav",
      "dur_ratio": 1.149,
      "vtl_ratio": 0.9819,
      "f0_median_ratio": 1.5606,
@@ -191,8 +191,8 @@
      "ecapa": 0.33160603046417236
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2145.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_15.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2145.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_15.wav",
      "dur_ratio": 0.968,
      "vtl_ratio": 0.9174,
      "f0_median_ratio": 1.7317,
@@ -203,8 +203,8 @@
      "ecapa": 0.26530909538269043
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2156.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_16.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2156.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_16.wav",
      "dur_ratio": 1.59,
      "vtl_ratio": 0.9768,
      "f0_median_ratio": 1.3196,
@@ -215,8 +215,8 @@
      "ecapa": 0.4142220616340637
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2176.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_17.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2176.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_17.wav",
      "dur_ratio": 1.1,
      "vtl_ratio": 0.9474,
      "f0_median_ratio": 1.0354,
@@ -227,8 +227,8 @@
      "ecapa": 0.5544348955154419
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2179.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_18.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2179.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_18.wav",
      "dur_ratio": 1.22,
      "vtl_ratio": 0.9386,
      "f0_median_ratio": 1.6429,
@@ -239,8 +239,8 @@
      "ecapa": 0.15919248759746552
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/sample_2199.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control_1789351043/gen_19.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/sample_2199.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_control_1789351043/gen_19.wav",
      "dur_ratio": 1.173,
      "vtl_ratio": 0.9716,
      "f0_median_ratio": 0.8858,
@@ -258,14 +258,14 @@
    "ecapa": 0.3059
   },
   {
-   "adapter": "narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187",
-   "dataset": "narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned",
+   "adapter": "local_dataset_023_pruned_1789351187",
+   "dataset": "local_dataset_023_pruned",
    "num_samples_trained": 162,
    "final_loss": 3.9611854980021346,
    "rows": [
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2004.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_0.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2004.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_0.wav",
      "dur_ratio": 1.027,
      "vtl_ratio": 1.0303,
      "f0_median_ratio": 1.1289,
@@ -276,8 +276,8 @@
      "ecapa": 0.4857434332370758
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2006.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_1.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2006.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_1.wav",
      "dur_ratio": 1.024,
      "vtl_ratio": 0.9905,
      "f0_median_ratio": 2.0,
@@ -288,8 +288,8 @@
      "ecapa": 0.5099496841430664
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2028.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_2.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2028.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_2.wav",
      "dur_ratio": 1.017,
      "vtl_ratio": 0.9705,
      "f0_median_ratio": 1.4301,
@@ -300,8 +300,8 @@
      "ecapa": 0.6004759073257446
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2037.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_3.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2037.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_3.wav",
      "dur_ratio": 1.165,
      "vtl_ratio": 1.0212,
      "f0_median_ratio": 1.0354,
@@ -312,8 +312,8 @@
      "ecapa": 0.375460684299469
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2042.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_4.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2042.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_4.wav",
      "dur_ratio": 1.005,
      "vtl_ratio": 1.005,
      "f0_median_ratio": 1.5591,
@@ -324,8 +324,8 @@
      "ecapa": 0.34925058484077454
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2053.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_5.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2053.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_5.wav",
      "dur_ratio": 1.164,
      "vtl_ratio": 1.0231,
      "f0_median_ratio": 1.1683,
@@ -336,8 +336,8 @@
      "ecapa": 0.6064391136169434
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2100.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_6.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2100.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_6.wav",
      "dur_ratio": 1.005,
      "vtl_ratio": 1.0098,
      "f0_median_ratio": 1.3311,
@@ -348,8 +348,8 @@
      "ecapa": 0.3716716766357422
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2120.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_7.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2120.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_7.wav",
      "dur_ratio": 1.085,
      "vtl_ratio": 1.0046,
      "f0_median_ratio": 1.2167,
@@ -360,8 +360,8 @@
      "ecapa": 0.408184289932251
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2126.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_8.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2126.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_8.wav",
      "dur_ratio": 1.061,
      "vtl_ratio": 0.9299,
      "f0_median_ratio": 1.5871,
@@ -372,8 +372,8 @@
      "ecapa": 0.2677014470100403
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2132.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_9.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2132.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_9.wav",
      "dur_ratio": 1.147,
      "vtl_ratio": 1.0,
      "f0_median_ratio": 1.3903,
@@ -384,8 +384,8 @@
      "ecapa": 0.2904341220855713
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2142.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_10.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2142.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_10.wav",
      "dur_ratio": 1.015,
      "vtl_ratio": 1.0766,
      "f0_median_ratio": 1.2311,
@@ -396,8 +396,8 @@
      "ecapa": 0.40276211500167847
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2143.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_11.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2143.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_11.wav",
      "dur_ratio": 1.123,
      "vtl_ratio": 1.0093,
      "f0_median_ratio": 1.9434,
@@ -408,8 +408,8 @@
      "ecapa": 0.3891173005104065
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2145.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_12.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2145.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_12.wav",
      "dur_ratio": 1.161,
      "vtl_ratio": 0.9845,
      "f0_median_ratio": 1.56,
@@ -420,8 +420,8 @@
      "ecapa": 0.6636778712272644
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2156.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_13.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2156.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_13.wav",
      "dur_ratio": 1.295,
      "vtl_ratio": 1.0213,
      "f0_median_ratio": 1.2749,
@@ -432,8 +432,8 @@
      "ecapa": 0.5720754861831665
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2176.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_14.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2176.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_14.wav",
      "dur_ratio": 1.012,
      "vtl_ratio": 1.0062,
      "f0_median_ratio": 1.0354,
@@ -444,8 +444,8 @@
      "ecapa": 0.5016161799430847
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2179.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_15.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2179.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_15.wav",
      "dur_ratio": 1.22,
      "vtl_ratio": 0.966,
      "f0_median_ratio": 1.5777,
@@ -456,8 +456,8 @@
      "ecapa": 0.29610303044319153
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/sample_2199.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_pruned_1789351187/gen_16.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/sample_2199.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_30s_m/fidelity_work/local_dataset_023_pruned_1789351187/gen_16.wav",
      "dur_ratio": 1.271,
      "vtl_ratio": 1.013,
      "f0_median_ratio": 1.203,

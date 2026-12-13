@@ -343,7 +343,7 @@ def main():
         "summary": summarize(rows),
         "rows": rows,
         "limits": [
-            "All probes come from one saved Re:Zero script library.",
+            "All probes come from one saved local_title_001 script library.",
             "Several publisher-front-matter forms are related rather than independent draws.",
             "Surface matching is optimized and reported, not assumed exact.",
             "WER measures content, not delivery quality.",

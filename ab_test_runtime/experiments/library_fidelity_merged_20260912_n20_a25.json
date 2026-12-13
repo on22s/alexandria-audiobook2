@@ -6,7 +6,7 @@
  "results": [
   {
    "adapter": "breathy_alto_50s_f_fantasy",
-   "dataset": "narrator_mare_trevathan_the_godking_s_legacy_char1_vol01",
+   "dataset": "local_dataset_014",
    "num_samples_trained": 180,
    "final_loss": 4.2666294031673,
    "rows": [
@@ -259,7 +259,7 @@
   },
   {
    "adapter": "breathy_baritone_30s_m_fantasy",
-   "dataset": "narrator_robert_west_damsels_of_jormia_char2_vol01",
+   "dataset": "local_dataset_060",
    "num_samples_trained": 24,
    "final_loss": 5.0948708057403564,
    "rows": [
@@ -296,7 +296,7 @@
   },
   {
    "adapter": "breathy_baritone_40s_m_literary",
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char5_vol01",
+   "dataset": "local_dataset_061",
    "num_samples_trained": 180,
    "final_loss": 4.0766892552375795,
    "rows": [
@@ -549,7 +549,7 @@
   },
   {
    "adapter": "breathy_baritone_40s_m_military_1",
-   "dataset": "narrator_michael_page_house_of_chains_char1_vol01",
+   "dataset": "local_dataset_006",
    "num_samples_trained": 180,
    "final_loss": 4.268293261528015,
    "rows": [
@@ -802,7 +802,7 @@
   },
   {
    "adapter": "breathy_baritone_40s_m_military_2",
-   "dataset": "narrator_qarie_marshall_wolverine_road_of_bones_1662042051_char1_vol01",
+   "dataset": "local_dataset_032",
    "num_samples_trained": 180,
    "final_loss": 4.082468770609962,
    "rows": [
@@ -1055,7 +1055,7 @@
   },
   {
    "adapter": "breathy_mezzo_20s_f_scifi",
-   "dataset": "narrator_luci_christian_full_metal_panic_char2_vol01",
+   "dataset": "local_dataset_050",
    "num_samples_trained": 180,
    "final_loss": 4.174490072992113,
    "rows": [
@@ -1308,7 +1308,7 @@
   },
   {
    "adapter": "breathy_tenor_18s_m_supernatural",
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char2_vol01",
+   "dataset": "local_dataset_041",
    "num_samples_trained": 180,
    "final_loss": 4.271434728304545,
    "rows": [
@@ -1561,7 +1561,7 @@
   },
   {
    "adapter": "breathy_tenor_20s_m_fantasy",
-   "dataset": "narrator_liam_price_the_archer_of_beast_woods_char1_vol01",
+   "dataset": "local_dataset_037",
    "num_samples_trained": 180,
    "final_loss": 4.2520931204160055,
    "rows": [
@@ -1814,7 +1814,7 @@
   },
   {
    "adapter": "breathy_tenor_50s_m_fantasy",
-   "dataset": "narrator_ralph_lister_gardens_of_the_moon_char1_vol01",
+   "dataset": "local_dataset_001",
    "num_samples_trained": 180,
    "final_loss": 4.197844433784485,
    "rows": [
@@ -2067,7 +2067,7 @@
   },
   {
    "adapter": "bright_tenor_30s_m",
-   "dataset": "narrator_mallorie_rodak_frieren_beyond_journey_s_end_prelude_vol_1_b0gx9t26cv_char1_vol01",
+   "dataset": "local_dataset_051",
    "num_samples_trained": 170,
    "final_loss": 4.10018582203809,
    "rows": [
@@ -2284,7 +2284,7 @@
   },
   {
    "adapter": "crisp_mezzo_30s_f",
-   "dataset": "narrator_miranda_parkin_my_happy_marriage_vol_1_char2_vol01",
+   "dataset": "local_dataset_052",
    "num_samples_trained": 180,
    "final_loss": 4.189277219772339,
    "rows": [
@@ -2537,7 +2537,7 @@
   },
   {
    "adapter": "crisp_tenor_20s_m",
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char1_vol01",
+   "dataset": "local_dataset_056",
    "num_samples_trained": 180,
    "final_loss": 4.2167138126161365,
    "rows": [
@@ -2790,7 +2790,7 @@
   },
   {
    "adapter": "crisp_tenor_30s_m_fantasy",
-   "dataset": "narrator_shiromi_arserio_the_jasmine_throne_154910487x_char1_vol01",
+   "dataset": "local_dataset_008",
    "num_samples_trained": 180,
    "final_loss": 4.317043258084191,
    "rows": [
@@ -3043,7 +3043,7 @@
   },
   {
    "adapter": "gravelly_baritone_50s_m_scifi",
-   "dataset": "narrator_scott_brick_foundation_s_edge_b005wl4r7e_char1_vol01",
+   "dataset": "local_dataset_028",
    "num_samples_trained": 180,
    "final_loss": 3.9797266324361167,
    "rows": [
@@ -3296,7 +3296,7 @@
   },
   {
    "adapter": "husky_alto_40s_f",
-   "dataset": "narrator_amy_landon_a_memory_called_empire_teixcalaan_book_1_1250318955_char1_vol01",
+   "dataset": "local_dataset_012",
    "num_samples_trained": 180,
    "final_loss": 4.211255476209852,
    "rows": [
@@ -3549,7 +3549,7 @@
   },
   {
    "adapter": "husky_baritone_20s_m_anime",
-   "dataset": "narrator_cristina_vee_nekomonogatari_char2_vol01",
+   "dataset": "local_dataset_057",
    "num_samples_trained": 180,
    "final_loss": 4.2420096344418,
    "rows": [
@@ -3802,7 +3802,7 @@
   },
   {
    "adapter": "husky_baritone_20s_m_supernatural",
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char1_vol01",
+   "dataset": "local_dataset_046",
    "num_samples_trained": 200,
    "final_loss": 4.130967171192169,
    "rows": [
@@ -4055,7 +4055,7 @@
   },
   {
    "adapter": "husky_baritone_35s_m",
-   "dataset": "narrator_peter_kenny_sword_of_destiny_char1_vol01",
+   "dataset": "local_dataset_024",
    "num_samples_trained": 180,
    "final_loss": 4.470417990949419,
    "rows": [
@@ -4308,7 +4308,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_1",
-   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char2_vol01",
+   "dataset": "local_dataset_042",
    "num_samples_trained": 180,
    "final_loss": 4.2343544549412195,
    "rows": [
@@ -4561,7 +4561,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_2",
-   "dataset": "narrator_scott_brick_foundation_s_edge_b005wl4r7e_char2_vol01",
+   "dataset": "local_dataset_022",
    "num_samples_trained": 200,
    "final_loss": 4.035558041334152,
    "rows": [
@@ -4814,7 +4814,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_military",
-   "dataset": "narrator_suzie_yeung_stephen_fu_86_char2_vol01",
+   "dataset": "local_dataset_055",
    "num_samples_trained": 180,
    "final_loss": 4.288315545188056,
    "rows": [
@@ -5067,7 +5067,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_scifi",
-   "dataset": "narrator_jon_lindstrom_nightfall_and_other_stories_059341635x_char1_vol01",
+   "dataset": "local_dataset_013",
    "num_samples_trained": 200,
    "final_loss": 3.979197564125061,
    "rows": [
@@ -5320,7 +5320,7 @@
   },
   {
    "adapter": "husky_baritone_50s_m_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char1_vol01",
+   "dataset": "local_dataset_058",
    "num_samples_trained": 180,
    "final_loss": 4.153340084022946,
    "rows": [
@@ -5573,7 +5573,7 @@
   },
   {
    "adapter": "husky_baritone_50s_m_military",
-   "dataset": "narrator_tim_gerard_reynolds_age_of_war_char1_vol01",
+   "dataset": "local_dataset_011",
    "num_samples_trained": 180,
    "final_loss": 4.297352133856879,
    "rows": [
@@ -5826,7 +5826,7 @@
   },
   {
    "adapter": "husky_soprano_20s_f",
-   "dataset": "narrator_brittney_karbowski_reincarnated_slime_char1_vol01",
+   "dataset": "local_dataset_031",
    "num_samples_trained": 180,
    "final_loss": 4.257090185748206,
    "rows": [

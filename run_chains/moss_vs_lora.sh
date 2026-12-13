@@ -8,8 +8,8 @@
 #
 # SCOPE, AND IT MATTERS. This scores single-speaker identity match only. MOSS
 # is built for dialogue flow, turn-taking and 60-minute consistency, and it is
-# capped at 5 speakers - measured against these books, 12% of index18 scenes
-# and 41% of grimgar03 scenes exceed that. A weak score here means "do not
+# capped at 5 speakers - measured against these books, 12% of setcx18 scenes
+# and 41% of seriesb03 scenes exceed that. A weak score here means "do not
 # replace the LoRA pipeline with it", not "the model is weak", and that
 # distinction has to survive into the write-up.
 #

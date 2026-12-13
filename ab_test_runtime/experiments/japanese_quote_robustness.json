@@ -16,11 +16,11 @@
    "clean": 4,
    "chunks": 5
   },
-  "index18 (en)": {
+  "setcx18 (en)": {
    "fellthrough": 165,
    "chunks": 165
   },
-  "grimgar03 (en)": {
+  "seriesb03 (en)": {
    "clean": 90,
    "fellthrough": 7,
    "repaired": 2,
@@ -35,8 +35,8 @@
    "inferred_missing_close_quote": 3
   },
   "rashomon (ja)": {},
-  "index18 (en)": {},
-  "grimgar03 (en)": {
+  "setcx18 (en)": {},
+  "seriesb03 (en)": {
    "ignored_unmatched_close_quote": 4
   }
  },

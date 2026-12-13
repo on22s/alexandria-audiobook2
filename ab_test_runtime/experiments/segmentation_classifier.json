@@ -1,27 +1,27 @@
 {
  "positives": 46,
  "per_book": {
-  "grimgar03": {
+  "seriesb03": {
    "rows": 400,
    "positives": 4
   },
-  "grimgar06": {
+  "seriesb06": {
    "rows": 120,
    "positives": 0
   },
-  "index18": {
+  "setcx18": {
    "rows": 120,
    "positives": 21
   },
-  "mushoku16": {
+  "seriesa16": {
    "rows": 139,
    "positives": 3
   },
-  "mushoku18": {
+  "seriesa18": {
    "rows": 120,
    "positives": 0
   },
-  "owarimonogatari3": {
+  "seriesd3": {
    "rows": 180,
    "positives": 18
   }

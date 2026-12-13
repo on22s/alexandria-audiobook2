@@ -378,7 +378,7 @@ _VOLUME_SUFFIX = re.compile(r"_\d+$")
 
 
 def get_volume(path):
-    """'Arc 3 - Volume 4_3.json' -> 'Arc 3 - Volume 4' (repeat generations)."""
+    """'local_volume004_3.json' -> 'local_volume004' (repeat generations)."""
     return _VOLUME_SUFFIX.sub("", os.path.basename(path)[:-len(".json")])
 
 

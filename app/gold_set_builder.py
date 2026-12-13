@@ -308,7 +308,7 @@ def rows_to_rejudge(old, new, answers, answer="AMBIGUOUS"):
 
     An unchanged window means the abstention was about the passage rather than
     about how much of it was shown, so re-asking only invites a different answer
-    to identical evidence. On grimgar03 this separated 15 rejudgeable rows from
+    to identical evidence. On seriesb03 this separated 15 rejudgeable rows from
     5 genuinely anonymous ones out of 20 abstentions.
 
     Rows are returned in the new batches' form, so ids and passages come from

@@ -18,7 +18,7 @@ device. No production model, manifest, or source audiobook was modified.
 ## Input and isolation
 
 The run used the smallest valid existing real prepared archive:
-`narrator_dracula_[audible_edition]_[b0078pa1oa]_char2_vol01.zip`. It contains
+`local_dataset_073.zip`. It contains
 two WAV samples (8.2 and 19.9 seconds; 28.1 seconds total) plus reference audio.
 All writes went to a dedicated `/tmp/alexandria-voicelab-validation.*` tree.
 

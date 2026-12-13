@@ -5,14 +5,14 @@
  "ecapa_error": null,
  "results": [
   {
-   "adapter": "narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control",
+   "adapter": "local_dataset_065_control_1789350375",
+   "dataset": "local_dataset_065_control",
    "num_samples_trained": 180,
    "final_loss": 4.135685352484385,
    "rows": [
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0812.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_0.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0812.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_0.wav",
      "dur_ratio": 0.946,
      "vtl_ratio": 0.9416,
      "f0_median_ratio": 0.9718,
@@ -23,8 +23,8 @@
      "ecapa": 0.6185078620910645
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0824.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_1.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0824.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_1.wav",
      "dur_ratio": 0.338,
      "vtl_ratio": 1.0221,
      "f0_median_ratio": 0.9414,
@@ -35,8 +35,8 @@
      "ecapa": 0.3494953513145447
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0826.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_2.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0826.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_2.wav",
      "dur_ratio": 0.983,
      "vtl_ratio": 1.0658,
      "f0_median_ratio": 0.5311,
@@ -47,8 +47,8 @@
      "ecapa": 0.016897382214665413
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0832.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_3.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0832.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_3.wav",
      "dur_ratio": 1.109,
      "vtl_ratio": 1.0972,
      "f0_median_ratio": 0.4664,
@@ -59,8 +59,8 @@
      "ecapa": 0.12992963194847107
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0853.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_4.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0853.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_4.wav",
      "dur_ratio": 0.926,
      "vtl_ratio": 1.1868,
      "f0_median_ratio": 0.5661,
@@ -71,8 +71,8 @@
      "ecapa": 0.07712272554636002
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0867.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_5.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0867.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_5.wav",
      "dur_ratio": 0.912,
      "vtl_ratio": 1.1904,
      "f0_median_ratio": 0.8337,
@@ -83,8 +83,8 @@
      "ecapa": 0.09830210357904434
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0871.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_6.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0871.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_6.wav",
      "dur_ratio": 1.141,
      "vtl_ratio": 1.1555,
      "f0_median_ratio": 0.5931,
@@ -95,8 +95,8 @@
      "ecapa": 0.09358301758766174
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0889.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_7.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0889.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_7.wav",
      "dur_ratio": 0.995,
      "vtl_ratio": 1.107,
      "f0_median_ratio": 0.5612,
@@ -107,8 +107,8 @@
      "ecapa": 0.01126240473240614
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0905.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_8.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0905.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_8.wav",
      "dur_ratio": 0.992,
      "vtl_ratio": 1.1848,
      "f0_median_ratio": 0.6139,
@@ -119,8 +119,8 @@
      "ecapa": 0.07020167261362076
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0906.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_9.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0906.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_9.wav",
      "dur_ratio": 1.265,
      "vtl_ratio": 1.2083,
      "f0_median_ratio": 0.6711,
@@ -131,8 +131,8 @@
      "ecapa": 0.10152745246887207
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0907.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_10.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0907.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_10.wav",
      "dur_ratio": 0.969,
      "vtl_ratio": 1.1844,
      "f0_median_ratio": 0.6672,
@@ -143,8 +143,8 @@
      "ecapa": 0.017647556960582733
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0908.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_11.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0908.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_11.wav",
      "dur_ratio": 1.125,
      "vtl_ratio": 1.1447,
      "f0_median_ratio": 0.5388,
@@ -155,8 +155,8 @@
      "ecapa": 0.03842254728078842
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0912.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_12.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0912.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_12.wav",
      "dur_ratio": 0.842,
      "vtl_ratio": 1.1711,
      "f0_median_ratio": 0.4455,
@@ -167,8 +167,8 @@
      "ecapa": -0.03268066793680191
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0921.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_13.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0921.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_13.wav",
      "dur_ratio": 1.112,
      "vtl_ratio": 1.1922,
      "f0_median_ratio": 0.5343,
@@ -179,8 +179,8 @@
      "ecapa": 0.020632416009902954
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0959.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_14.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0959.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_14.wav",
      "dur_ratio": 0.854,
      "vtl_ratio": 0.9942,
      "f0_median_ratio": 1.1158,
@@ -191,8 +191,8 @@
      "ecapa": 0.21127955615520477
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0963.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_15.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0963.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_15.wav",
      "dur_ratio": 1.112,
      "vtl_ratio": 1.0271,
      "f0_median_ratio": 1.3013,
@@ -203,8 +203,8 @@
      "ecapa": 0.084393210709095
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0965.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_16.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0965.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_16.wav",
      "dur_ratio": 0.662,
      "vtl_ratio": 0.9652,
      "f0_median_ratio": 1.8021,
@@ -215,8 +215,8 @@
      "ecapa": 0.18652650713920593
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0980.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_17.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0980.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_17.wav",
      "dur_ratio": 1.226,
      "vtl_ratio": 1.1169,
      "f0_median_ratio": 0.5329,
@@ -227,8 +227,8 @@
      "ecapa": 0.0672372579574585
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0988.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_18.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0988.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_18.wav",
      "dur_ratio": 1.019,
      "vtl_ratio": 1.1121,
      "f0_median_ratio": 0.6376,
@@ -239,8 +239,8 @@
      "ecapa": 0.07818593084812164
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/sample_0994.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_control_1789350375/gen_19.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/sample_0994.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_control_1789350375/gen_19.wav",
      "dur_ratio": 0.995,
      "vtl_ratio": 1.095,
      "f0_median_ratio": 0.5794,
@@ -258,14 +258,14 @@
    "ecapa": 0.0813
   },
   {
-   "adapter": "narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned",
+   "adapter": "local_dataset_065_pruned_1789350552",
+   "dataset": "local_dataset_065_pruned",
    "num_samples_trained": 156,
    "final_loss": 4.059573375261747,
    "rows": [
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0812.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_0.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0812.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_0.wav",
      "dur_ratio": 1.054,
      "vtl_ratio": 0.9264,
      "f0_median_ratio": 0.9941,
@@ -276,8 +276,8 @@
      "ecapa": 0.7882184982299805
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0826.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_1.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0826.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_1.wav",
      "dur_ratio": 1.137,
      "vtl_ratio": 1.0841,
      "f0_median_ratio": 0.7029,
@@ -288,8 +288,8 @@
      "ecapa": 0.07342381030321121
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0832.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_2.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0832.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_2.wav",
      "dur_ratio": 1.078,
      "vtl_ratio": 1.0402,
      "f0_median_ratio": 0.5517,
@@ -300,8 +300,8 @@
      "ecapa": 0.18106475472450256
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0853.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_3.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0853.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_3.wav",
      "dur_ratio": 1.025,
      "vtl_ratio": 1.221,
      "f0_median_ratio": 0.4734,
@@ -312,8 +312,8 @@
      "ecapa": 0.0354323536157608
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0867.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_4.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0867.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_4.wav",
      "dur_ratio": 0.912,
      "vtl_ratio": 1.1474,
      "f0_median_ratio": 0.588,
@@ -324,8 +324,8 @@
      "ecapa": 0.16752776503562927
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0905.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_5.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0905.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_5.wav",
      "dur_ratio": 1.131,
      "vtl_ratio": 1.156,
      "f0_median_ratio": 0.6121,
@@ -336,8 +336,8 @@
      "ecapa": 0.11387573182582855
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0906.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_6.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0906.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_6.wav",
      "dur_ratio": 0.966,
      "vtl_ratio": 1.1843,
      "f0_median_ratio": 0.6301,
@@ -348,8 +348,8 @@
      "ecapa": 0.09607263654470444
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0907.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_7.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0907.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_7.wav",
      "dur_ratio": 1.074,
      "vtl_ratio": 1.1792,
      "f0_median_ratio": 0.5742,
@@ -360,8 +360,8 @@
      "ecapa": 0.08570711314678192
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0908.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_8.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0908.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_8.wav",
      "dur_ratio": 1.203,
      "vtl_ratio": 1.1418,
      "f0_median_ratio": 0.5679,
@@ -372,8 +372,8 @@
      "ecapa": 0.04823210835456848
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0912.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_9.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0912.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_9.wav",
      "dur_ratio": 0.977,
      "vtl_ratio": 1.1502,
      "f0_median_ratio": 0.673,
@@ -384,8 +384,8 @@
      "ecapa": 0.02463899925351143
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0921.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_10.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0921.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_10.wav",
      "dur_ratio": 1.268,
      "vtl_ratio": 1.2133,
      "f0_median_ratio": 0.6246,
@@ -396,8 +396,8 @@
      "ecapa": 0.07749924063682556
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0959.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_11.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0959.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_11.wav",
      "dur_ratio": 1.07,
      "vtl_ratio": 1.0128,
      "f0_median_ratio": 1.2243,
@@ -408,8 +408,8 @@
      "ecapa": 0.1581496149301529
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0963.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_12.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0963.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_12.wav",
      "dur_ratio": 0.925,
      "vtl_ratio": 1.0284,
      "f0_median_ratio": 1.0,
@@ -420,8 +420,8 @@
      "ecapa": 0.16498279571533203
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0980.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_13.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0980.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_13.wav",
      "dur_ratio": 1.277,
      "vtl_ratio": 1.0934,
      "f0_median_ratio": 0.707,
@@ -432,8 +432,8 @@
      "ecapa": 0.04142414778470993
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/sample_0988.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/narrator_dracula_audible_edition_b0078pa1oa_char4_vol01_pruned_1789350552/gen_14.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/sample_0988.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/silky_baritone_45s_m/fidelity_work/local_dataset_065_pruned_1789350552/gen_14.wav",
      "dur_ratio": 0.965,
      "vtl_ratio": 1.1257,
      "f0_median_ratio": 0.9065,

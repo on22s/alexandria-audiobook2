@@ -4,10 +4,10 @@ Four books, 793 labelled lines, adopted as gold on 2026-07-28.
 
 | file | rows | scored | second-judge agreement |
 |---|---|---|---|
-| `attribution_gold_grimgar03.json` | 396 | 385 | 96.2% |
-| `attribution_gold_index18.json` | 99 | 92 | 96.0% |
-| `attribution_gold_mushoku16.json` | 136 | 133 | 97.8% |
-| `attribution_gold_owarimonogatari3.json` | 162 | 162 | 96.3% |
+| `attribution_gold_seriesb03.json` | 396 | 385 | 96.2% |
+| `attribution_gold_setcx18.json` | 99 | 92 | 96.0% |
+| `attribution_gold_seriesa16.json` | 136 | 133 | 97.8% |
+| `attribution_gold_seriesd3.json` | 162 | 162 | 96.3% |
 
 **96.5% overall** [94.9-97.6]. Every row was read by two independent frontier
 judges at 12 segments of context, every disagreement was adjudicated, and four
@@ -42,7 +42,7 @@ alias groups and punctuation. Do not write another comparison.
 
 ## Older files
 
-- `attribution_gold_random.json` - mushoku16's original single-judge gold, what
+- `attribution_gold_random.json` - seriesa16's original single-judge gold, what
   every result in the ledger was scored against. Kept unchanged for
   reproducibility; three labels are known wrong. Use the new file for new work.
 - `*_provisional.json` - symlinks to the adopted files, so the 25 harnesses

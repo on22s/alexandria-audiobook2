@@ -31,7 +31,7 @@ PY
 fi
 export EXPERIMENT_ENV
 python3 -u app/experiments/lora_serving_eval_20260824.py \
-    --books index18 mushoku16 owarimonogatari3 \
+    --books setcx18 seriesa16 seriesd3 \
     --base_url "http://127.0.0.1:$PORT/v1" \
     --model qwen/qwen3-14b \
     --tag new-author_heldout_balanced-remaining3

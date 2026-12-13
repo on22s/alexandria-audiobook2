@@ -36,7 +36,7 @@ def normalize_speaker(value):
 def alias_groups(gold):
     """Normalized alias sets declared by a gold fixture.
 
-    A character named two ways is one character. mushoku16 calls the
+    A character named two ways is one character. seriesa16 calls the
     protagonist both RUDEUS and RUDI, and 14 of 147 gold lines were scored
     wrong purely for picking the other true name - a 9.5-point penalty for
     being right. Aliases live in the fixture, not in code, because they are
@@ -126,7 +126,7 @@ def find_entry(named_entries, item, by_text):
     """
     index = item["entry_index"]
     # Full normalized text, not a prefix. A 60-character prefix is not an
-    # identity: measured on the corpus, grimgar03 and grimgar06 each contain
+    # identity: measured on the corpus, seriesb03 and seriesb06 each contain
     # distinct lines sharing one, and matching on the prefix would score a gold
     # answer against a different line entirely.
     target = normalize_line(item["line"])

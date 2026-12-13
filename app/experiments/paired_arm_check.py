@@ -1,7 +1,7 @@
 """Did both arms see the same prompt, and does the result survive the ones that didn't?
 
 WHAT PROMPTED THIS. On 2026-09-07 a Qwen3-14B ladder adapter was reported as
-+9.05 points over 221 rows at p=0.0225, with a caveat attached: seven mushoku16
++9.05 points over 221 rows at p=0.0225, with a caveat attached: seven seriesa16
 rows had "followed different retry prompts". A paired test assumes both arms
 answered the SAME question, so seven rows where they did not are seven rows the
 test was not entitled to use - and nothing in the repo could say whether they

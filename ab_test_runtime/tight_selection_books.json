@@ -4,298 +4,298 @@
  "count": 59,
  "books": [
   {
-   "dataset": "narrator_ralph_lister_gardens_of_the_moon_char1_vol01.zip",
-   "book": "Ralph Lister Gardens of the Moon-converted",
+   "dataset": "local_dataset_001.zip",
+   "book": "local_source_001",
    "pool": 7650
   },
   {
-   "dataset": "narrator_emily_woo_zeller_red_winter:_the_complete_trilogy_[b0d1z63lzd]_char2_vol01.zip",
-   "book": "Emily Woo Zeller Red Winter: The Complete Trilogy [B0D1Z63LZD]",
+   "dataset": "local_dataset_002.zip",
+   "book": "local_source_002",
    "pool": 7500
   },
   {
-   "dataset": "narrator_simon_vance_the_blinding_knife_[b0096gj7g2]_char1_vol01.zip",
-   "book": "Simon Vance The Blinding Knife [B0096GJ7G2]",
+   "dataset": "local_dataset_003.zip",
+   "book": "local_source_003",
    "pool": 7350
   },
   {
-   "dataset": "narrator_michael_kramer_the_local_book_d_char1_vol01.zip",
-   "book": "local_book_d",
+   "dataset": "local_dataset_004.zip",
+   "book": "local_source_004",
    "pool": 7050
   },
   {
-   "dataset": "narrator_steven_pacey_the_blade_itself_char1_vol01.zip",
-   "book": "Steven Pacey The Blade Itself-converted",
+   "dataset": "local_dataset_005.zip",
+   "book": "local_source_005",
    "pool": 6600
   },
   {
-   "dataset": "narrator_michael_page_house_of_chains_char1_vol01.zip",
-   "book": "Michael Page House of Chains-converted",
+   "dataset": "local_dataset_006.zip",
+   "book": "local_source_006",
    "pool": 6450
   },
   {
-   "dataset": "narrator_emily_woo_zeller_red_winter:_the_complete_trilogy_[b0d1z63lzd]_char1_vol01.zip",
-   "book": "Emily Woo Zeller Red Winter: The Complete Trilogy [B0D1Z63LZD]",
+   "dataset": "local_dataset_007.zip", "tag": "local_dataset_002.zip",
+   "book": "local_source_002",
    "pool": 6300
   },
   {
-   "dataset": "narrator_shiromi_arserio_the_jasmine_throne_[154910487x]_char1_vol01.zip",
-   "book": "Shiromi Arserio The Jasmine Throne [154910487X]",
+   "dataset": "local_dataset_008.zip",
+   "book": "local_source_007",
    "pool": 6150
   },
   {
-   "dataset": "narrator_tara_sands_shorefall:_a_novel_[0593148053]_char1_vol01.zip",
-   "book": "Tara Sands Shorefall: A Novel [0593148053]",
+   "dataset": "local_dataset_009.zip",
+   "book": "local_source_008",
    "pool": 6000
   },
   {
-   "dataset": "narrator_hollie_jackson_seize_the_day:_a_world_conquest_isekai:_empress_book_1_[b0cxrzxtr9]_char1_vol01.zip",
-   "book": "Hollie Jackson Seize the Day: A World Conquest Isekai: Empress, Book 1 [B0CXRZXTR9]",
+   "dataset": "local_dataset_010.zip",
+   "book": "local_source_009",
    "pool": 5550
   },
   {
-   "dataset": "narrator_tim_gerard_reynolds_age_of_war_char1_vol01.zip",
-   "book": "Tim Gerard Reynolds Age of War-converted",
+   "dataset": "local_dataset_011.zip",
+   "book": "local_source_010",
    "pool": 5100
   },
   {
-   "dataset": "narrator_amy_landon_a_memory_called_empire:_teixcalaan_book_1_[1250318955]_char1_vol01.zip",
-   "book": "Amy Landon A Memory Called Empire: Teixcalaan, Book 1 [1250318955]",
+   "dataset": "local_dataset_012.zip",
+   "book": "local_source_011",
    "pool": 4650
   },
   {
-   "dataset": "narrator_jon_lindstrom_nightfall_and_other_stories_[059341635x]_char1_vol01.zip",
-   "book": "Jon Lindstrom Nightfall and Other Stories [059341635X]",
+   "dataset": "local_dataset_013.zip",
+   "book": "local_source_012",
    "pool": 4650
   },
   {
-   "dataset": "narrator_mare_trevathan_the_godking's_legacy_char1_vol01.zip",
-   "book": "Mare Trevathan The Godking's Legacy-converted",
+   "dataset": "local_dataset_014.zip",
+   "book": "local_source_013",
    "pool": 4500
   },
   {
-   "dataset": "narrator_john_lee_spellmonger:_spellmonger_book_1_[b01n264eek]_char1_vol01.zip",
-   "book": "John Lee Spellmonger: Spellmonger, Book 1 [B01N264EEK]",
+   "dataset": "local_dataset_015.zip",
+   "book": "local_source_014",
    "pool": 4350
   },
   {
-   "dataset": "narrator_rc_bray_lost_gods_char1_vol01.zip",
-   "book": "RC Bray Lost Gods-converted",
+   "dataset": "local_dataset_016.zip",
+   "book": "local_source_015",
    "pool": 4350
   },
   {
-   "dataset": "narrator_cherami_leigh_local_book_c_char1_vol01.zip",
-   "book": "local_book_c",
+   "dataset": "local_dataset_017.zip",
+   "book": "local_source_016",
    "pool": 4200
   },
   {
-   "dataset": "narrator_suzy_jackson_skyward_char2_vol01.zip",
-   "book": "Suzy Jackson Skyward-converted",
+   "dataset": "local_dataset_018.zip",
+   "book": "local_source_017",
    "pool": 4050
   },
   {
-   "dataset": "narrator_todd_mclaren_altered_carbon_[b002v1o6x8]_char1_vol01.zip",
-   "book": "Todd McLaren Altered Carbon [B002V1O6X8]",
+   "dataset": "local_dataset_019.zip",
+   "book": "local_source_018",
    "pool": 4050
   },
   {
-   "dataset": "narrator_emily_woo_zeller_red_winter:_the_complete_trilogy_[b0d1z63lzd]_char3_vol01.zip",
-   "book": "Emily Woo Zeller Red Winter: The Complete Trilogy [B0D1Z63LZD]",
+   "dataset": "local_dataset_020.zip", "tag": "local_dataset_002.zip",
+   "book": "local_source_002",
    "pool": 3900
   },
   {
-   "dataset": "narrator_jot_davies_the_vagrant_[b00vus19w4]_char1_vol01.zip",
-   "book": "Jot Davies The Vagrant [B00VUS19W4]",
+   "dataset": "local_dataset_021.zip",
+   "book": "local_source_019",
    "pool": 3900
   },
   {
-   "dataset": "narrator_scott_brick_foundation's_edge_[b005wl4r7e]_char2_vol01.zip",
-   "book": "Scott Brick Foundation's Edge [B005WL4R7E]",
+   "dataset": "local_dataset_022.zip",
+   "book": "local_source_020",
    "pool": 3750
   },
   {
-   "dataset": "narrator_nick_podehl_super_sales_on_super_heroes_book_2:_super_sales_on_super_heroes_book_2_[b07cj4c449]_char1_vol01.zip",
-   "book": "Nick Podehl Super Sales on Super Heroes, Book 2: Super Sales on Super Heroes, Book 2 [B07CJ4C449]",
+   "dataset": "local_dataset_023.zip",
+   "book": "local_source_021",
    "pool": 3600
   },
   {
-   "dataset": "narrator_peter_kenny_sword_of_destiny_char1_vol01.zip",
-   "book": "Peter Kenny Sword of Destiny-converted",
+   "dataset": "local_dataset_024.zip",
+   "book": "local_source_022",
    "pool": 3600
   },
   {
-   "dataset": "narrator_kirby_heyborne_out_of_house_and_home:_fred_the_vampire_accountant_series_book_7_[b09d1hqbvy]_char1_vol01.zip",
-   "book": "Kirby Heyborne Out of House and Home: Fred, the Vampire Accountant Series, Book 7 [B09D1HQBVY]",
+   "dataset": "local_dataset_025.zip",
+   "book": "local_source_023",
    "pool": 3300
   },
   {
-   "dataset": "narrator_suzy_jackson_skyward_char1_vol01.zip",
-   "book": "Suzy Jackson Skyward-converted",
+   "dataset": "local_dataset_026.zip",
+   "book": "local_source_017",
    "pool": 3150
   },
   {
-   "dataset": "narrator_kate_reading_a_natural_history_of_dragons_char1_vol01.zip",
-   "book": "Kate Reading A Natural History of Dragons-converted",
+   "dataset": "local_dataset_027.zip",
+   "book": "local_source_024",
    "pool": 3000
   },
   {
-   "dataset": "narrator_scott_brick_foundation's_edge_[b005wl4r7e]_char1_vol01.zip",
-   "book": "Scott Brick Foundation's Edge [B005WL4R7E]",
+   "dataset": "local_dataset_028.zip",
+   "book": "local_source_020",
    "pool": 3000
   },
   {
-   "dataset": "narrator_cindy_kay_water_moon:_a_novel_[b0d26l1r1d]_char1_vol01.zip",
-   "book": "Cindy Kay Water Moon: A Novel [B0D26L1R1D]",
+   "dataset": "local_dataset_029.zip",
+   "book": "local_source_025",
    "pool": 2850
   },
   {
-   "dataset": "narrator_brian_nishii_alita:_battle_angel:_the_official_movie_novelization_[b07hhjpkmj]_char1_vol01.zip",
-   "book": "Brian Nishii Alita: Battle Angel: The Official Movie Novelization [B07HHJPKMJ]",
+   "dataset": "local_dataset_030.zip",
+   "book": "local_source_026",
    "pool": 2700
   },
   {
-   "dataset": "narrator_brittney_karbowski_reincarnated_slime_char1_vol01.zip",
-   "book": "Brittney Karbowski Reincarnated Slime-converted",
+   "dataset": "local_dataset_031.zip",
+   "book": "local_source_027",
    "pool": 2700
   },
   {
-   "dataset": "narrator_qarie_marshall_wolverine:_road_of_bones_[1662042051]_char1_vol01.zip",
-   "book": "Qarie Marshall Wolverine: Road of Bones [1662042051]",
+   "dataset": "local_dataset_032.zip",
+   "book": "local_source_028",
    "pool": 2700
   },
   {
-   "dataset": "narrator_christian_j._gilliland_hazel_cohen_elemental_summoner_1_[b09bxyjxyt]_char1_vol01.zip",
-   "book": "Christian J. Gilliland, Hazel Cohen Elemental Summoner 1 [B09BXYJXYT]",
+   "dataset": "local_dataset_033.zip",
+   "book": "local_source_029",
    "pool": 2550
   },
   {
-   "dataset": "narrator_robert_west_damsels_of_jormia_char1_vol01.zip",
-   "book": "Robert West Damsels of Jormia-converted",
+   "dataset": "local_dataset_034.zip",
+   "book": "local_source_030",
    "pool": 2550
   },
   {
-   "dataset": "narrator_reba_buhr_ascendance_of_a_bookworm___1_char1_vol01.zip",
-   "book": "Reba Buhr Ascendance of a Bookworm - 1-converted",
+   "dataset": "local_dataset_035.zip",
+   "book": "local_source_031",
    "pool": 2400
   },
   {
-   "dataset": "narrator_alyssa_poon_robert_bradvica_rise_of_the_weakest_summoner:_volume_i_[b09nzklscb]_char1_vol01.zip",
-   "book": "Alyssa Poon, Robert Bradvica Rise of the Weakest Summoner: Volume I [B09NZKLSCB]",
+   "dataset": "local_dataset_036.zip",
+   "book": "local_source_032",
    "pool": 2250
   },
   {
-   "dataset": "narrator_liam_price_the_archer_of_beast_woods_char1_vol01.zip",
-   "book": "Liam Price The Archer of Beast Woods-converted",
+   "dataset": "local_dataset_037.zip",
+   "book": "local_source_033",
    "pool": 2250
   },
   {
-   "dataset": "narrator_c.j._mission_monster_core_2_[1774241641]_char1_vol01.zip",
-   "book": "C.J. Mission Monster Core 2 [1774241641]",
+   "dataset": "local_dataset_038.zip",
+   "book": "local_source_034",
    "pool": 2100
   },
   {
-   "dataset": "narrator_cliff_kurt_local_book_b_char1_vol01.zip",
-   "book": "local_book_b",
+   "dataset": "local_dataset_039.zip",
+   "book": "local_source_035",
    "pool": 1950
   },
   {
-   "dataset": "narrator_cristina_vee_nekomonogatari_char1_vol01.zip",
-   "book": "Cristina Vee Nekomonogatari-converted",
+   "dataset": "local_dataset_040.zip",
+   "book": "local_source_036",
    "pool": 1800
   },
   {
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char2_vol01.zip",
-   "book": "Keith Silverstein KIZUMONOGATARI-converted",
+   "dataset": "local_dataset_041.zip",
+   "book": "local_source_037",
    "pool": 1800
   },
   {
-   "dataset": "narrator_j_michael_tatum_local_book_a_vol._10_char2_vol01.zip",
-   "book": "local_book_a",
+   "dataset": "local_dataset_042.zip",
+   "book": "local_source_038",
    "pool": 1650
   },
   {
-   "dataset": "narrator_jay_snyder_ex_heroes_char1_vol01.zip",
-   "book": "Jay Snyder Ex-Heroes-converted",
+   "dataset": "local_dataset_043.zip",
+   "book": "local_source_039",
    "pool": 1650
   },
   {
-   "dataset": "narrator_traci_kato_kiriyama_the_phone_booth_at_the_edge_of_the_world:_a_novel_[059345894x]_char1_vol01.zip",
-   "book": "Traci Kato-Kiriyama The Phone Booth at the Edge of the World: A Novel [059345894X]",
+   "dataset": "local_dataset_044.zip",
+   "book": "local_source_040",
    "pool": 1500
   },
   {
-   "dataset": "narrator_j_michael_tatum_local_book_a_vol._10_char1_vol01.zip",
-   "book": "local_book_a",
+   "dataset": "local_dataset_045.zip",
+   "book": "local_source_038",
    "pool": 1350
   },
   {
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char1_vol01.zip",
-   "book": "Keith Silverstein KIZUMONOGATARI-converted",
+   "dataset": "local_dataset_046.zip",
+   "book": "local_source_037",
    "pool": 1350
   },
   {
-   "dataset": "narrator_dracula_[audible_edition]_[b0078pa1oa]_char7_vol01.zip",
-   "book": "Dracula [Audible Edition] [B0078PA1OA]",
+   "dataset": "local_dataset_047.zip",
+   "book": "local_source_041",
    "pool": 1200
   },
   {
-   "dataset": "narrator_dracula_[audible_edition]_[b0078pa1oa]_char9_vol01.zip",
-   "book": "Dracula [Audible Edition] [B0078PA1OA]",
+   "dataset": "local_dataset_048.zip",
+   "book": "local_source_041",
    "pool": 1200
   },
   {
-   "dataset": "narrator_jay_snyder_ex_heroes_char2_vol01.zip",
-   "book": "Jay Snyder Ex-Heroes-converted",
+   "dataset": "local_dataset_049.zip",
+   "book": "local_source_039",
    "pool": 1200
   },
   {
-   "dataset": "narrator_luci_christian_full_metal_panic_char2_vol01.zip",
-   "book": "Luci Christian Full Metal Panic-converted",
+   "dataset": "local_dataset_050.zip",
+   "book": "local_source_042",
    "pool": 1200
   },
   {
-   "dataset": "narrator_mallorie_rodak_frieren:_beyond_journey's_end__prelude__vol._1_[b0gx9t26cv]_char1_vol01.zip",
-   "book": "Mallorie Rodak Frieren: Beyond Journey's End -Prelude-, Vol. 1 [B0GX9T26CV]",
+   "dataset": "local_dataset_051.zip",
+   "book": "local_source_043",
    "pool": 1050
   },
   {
-   "dataset": "narrator_miranda_parkin_my_happy_marriage_vol._1_char2_vol01.zip",
-   "book": "Miranda Parkin My Happy Marriage, Vol. 1-converted",
+   "dataset": "local_dataset_052.zip",
+   "book": "local_source_044",
    "pool": 900
   },
   {
-   "dataset": "narrator_dracula_[audible_edition]_[b0078pa1oa]_char8_vol01.zip",
-   "book": "Dracula [Audible Edition] [B0078PA1OA]",
+   "dataset": "local_dataset_053.zip",
+   "book": "local_source_041",
    "pool": 750
   },
   {
-   "dataset": "narrator_suzie_yeung_stephen_fu_86__char1_vol01.zip",
-   "book": "Suzie Yeung Stephen Fu 86--converted",
+   "dataset": "local_dataset_054.zip",
+   "book": "local_source_045",
    "pool": 750
   },
   {
-   "dataset": "narrator_suzie_yeung_stephen_fu_86__char2_vol01.zip",
-   "book": "Suzie Yeung Stephen Fu 86--converted",
+   "dataset": "local_dataset_055.zip",
+   "book": "local_source_045",
    "pool": 750
   },
   {
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char1_vol01.zip",
-   "book": "Suzie Yeung Even If These Tears Disappear Tonight-converted",
+   "dataset": "local_dataset_056.zip",
+   "book": "local_source_046",
    "pool": 600
   },
   {
-   "dataset": "narrator_cristina_vee_nekomonogatari_char2_vol01.zip",
-   "book": "Cristina Vee Nekomonogatari-converted",
+   "dataset": "local_dataset_057.zip",
+   "book": "local_source_036",
    "pool": 450
   },
   {
-   "dataset": "narrator_dracula_[audible_edition]_[b0078pa1oa]_char1_vol01.zip",
-   "book": "Dracula [Audible Edition] [B0078PA1OA]",
+   "dataset": "local_dataset_058.zip",
+   "book": "local_source_041",
    "pool": 450
   },
   {
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char4_vol01.zip",
-   "book": "Suzie Yeung Even If These Tears Disappear Tonight-converted",
+   "dataset": "local_dataset_059.zip", "tag": "local_dataset_056.zip",
+   "book": "local_source_046",
    "pool": 450
   }
  ]

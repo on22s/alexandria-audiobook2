@@ -20,7 +20,7 @@
   },
   "args": {
    "adapter": "lora_models/warm_baritone_30s_m_3",
-   "dataset": "narrator_jay_snyder_ex_heroes_char3_vol01_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+   "dataset": "local_dataset_069_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
    "lines": 6,
    "min_ecapa": 0.45,
    "seed": 20260902,

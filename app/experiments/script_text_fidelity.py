@@ -15,9 +15,9 @@ fully-quoted line it takes `text[1:-1]` and records `stripped_dialogue_delimiter
 Measured over the very artifacts 5.3's verdict was computed from, three-pass
 does not merely strip some quotes, it strips ALL of them:
 
-    index18            single 460 quoted entries of 3832   three-pass 0 of 2479
-    mushoku16          single 657 of 4044                  three-pass 0 of 2056
-    owarimonogatari3   single 1033 of 4701                 three-pass 0 of 3929
+    setcx18            single 460 quoted entries of 3832   three-pass 0 of 2479
+    seriesa16          single 657 of 4044                  three-pass 0 of 2056
+    seriesd3   single 1033 of 4701                 three-pass 0 of 3929
 
 So the arms differ in 2,150 entries in a way the comparison could not report.
 

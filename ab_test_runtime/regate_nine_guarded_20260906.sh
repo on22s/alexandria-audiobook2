@@ -72,6 +72,20 @@ gate () {
     return 0
 }
 
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" /dev/stdin "$PY" <<'EOF'
+husky_baritone_20s_m_supernatural	local_dataset_046.zip	local_source_037
+velvety_mezzo_30s_f_gothic	local_dataset_048.zip	local_source_041
+breathy_alto_50s_f_fantasy	local_dataset_014.zip	local_source_013
+crisp_mezzo_30s_f	local_dataset_052.zip	local_source_044
+warm_baritone_40s_m_1	local_dataset_053.zip	local_source_041
+breathy_tenor_18s_m_supernatural	local_dataset_041.zip	local_source_037
+breathy_mezzo_20s_f_scifi	local_dataset_050.zip	local_source_042
+warm_alto_40s_f_1	local_dataset_067.zip	local_source_044
+warm_tenor_20s_m	local_dataset_059.zip	local_source_046
+EOF
+) || exit 1
+
 while IFS=$'\t' read -r name zip book; do
     [ -z "$name" ] && continue
     dir="$WORK/$name"
@@ -89,15 +103,5 @@ while IFS=$'\t' read -r name zip book; do
     reb="$(find_rebuilt "$name")" || { echo "SKIP $name - no rebuilt adapter"; continue; }
     gate "$name" "$LORA/$name" shipped "$dir"
     gate "$name" "$reb"        rebuilt "$dir"
-done <<'EOF'
-husky_baritone_20s_m_supernatural	narrator_keith_silverstein_kizumonogatari_char1_vol01.zip	Keith Silverstein KIZUMONOGATARI-converted
-velvety_mezzo_30s_f_gothic	narrator_dracula_[audible_edition]_[b0078pa1oa]_char9_vol01.zip	Dracula [Audible Edition] [B0078PA1OA]
-breathy_alto_50s_f_fantasy	narrator_mare_trevathan_the_godking's_legacy_char1_vol01.zip	Mare Trevathan The Godking's Legacy-converted
-crisp_mezzo_30s_f	narrator_miranda_parkin_my_happy_marriage_vol._1_char2_vol01.zip	Miranda Parkin My Happy Marriage, Vol. 1-converted
-warm_baritone_40s_m_1	narrator_dracula_[audible_edition]_[b0078pa1oa]_char8_vol01.zip	Dracula [Audible Edition] [B0078PA1OA]
-breathy_tenor_18s_m_supernatural	narrator_keith_silverstein_kizumonogatari_char2_vol01.zip	Keith Silverstein KIZUMONOGATARI-converted
-breathy_mezzo_20s_f_scifi	narrator_luci_christian_full_metal_panic_char2_vol01.zip	Luci Christian Full Metal Panic-converted
-warm_alto_40s_f_1	narrator_miranda_parkin_my_happy_marriage_vol._1_char1_vol01.zip	Miranda Parkin My Happy Marriage, Vol. 1-converted
-warm_tenor_20s_m	narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char4_vol01.zip	Suzie Yeung Even If These Tears Disappear Tonight-converted
-EOF
+done <<< "$rows"
 echo "ALL DONE $(date -Is)"

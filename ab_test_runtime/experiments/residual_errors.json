@@ -9,22 +9,22 @@
   "roster miss": 4
  },
  "per_book": {
-  "index18": {
+  "setcx18": {
    "lead confusion": 7,
    "minor confusion": 10
   },
-  "mushoku16": {
+  "seriesa16": {
    "minor confusion": 25,
    "unanswered": 10,
    "lead confusion": 17
   },
-  "grimgar03": {
+  "seriesb03": {
    "minor confusion": 24,
    "lead confusion": 26,
    "unanswered": 9,
    "roster miss": 3
   },
-  "owarimonogatari3": {
+  "seriesd3": {
    "minor confusion": 25,
    "lead confusion": 41,
    "unanswered": 1,

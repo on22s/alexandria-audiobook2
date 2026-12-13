@@ -1,6 +1,6 @@
 """Does the w4 context gain survive the PRODUCTION path?
 
-The diagnostic sweep put w4 at +6.2 points over w1 (p=0.022) on grimgar03, and
+The diagnostic sweep put w4 at +6.2 points over w1 (p=0.022) on seriesb03, and
 production pass 2 supplies w1. The reviewer's answer to that was: gate it first,
 because `because` looked like +10.8 in a diagnostic harness and reversed to -7.2
 through `attribute_batch`. This is that gate.
@@ -15,9 +15,9 @@ text in them. That isolation is what makes this a width test rather than a
 prompt test, and it is the distinction that made `thinking` a fair experiment
 and `because` an unfair one.
 
-Both books, because the diagnostic result is grimgar03 only and every
+Both books, because the diagnostic result is seriesb03 only and every
 single-book result in this investigation has needed a second book. Per the
-review: if Grimgar reproduces and Mushoku does not materially regress, w4 is
+review: if seriesb reproduces and seriesa does not materially regress, w4 is
 ready for a guarded production switch.
 
 Note on what this does NOT test: choosing width per line from the true
@@ -45,8 +45,8 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "grimgar03")
-# GOLD follows BOOK by default. It used to hardcode grimgar03's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.

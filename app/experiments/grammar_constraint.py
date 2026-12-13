@@ -1,7 +1,7 @@
 """Does constraining decoding to the roster repair off-list answers?
 
 Measured error class this targets: answers that are not in the candidate list
-the model was handed. On mushoku16 magistral-small produced 19 of them in 60
+the model was handed. On seriesa16 magistral-small produced 19 of them in 60
 oracle errors (13.7% of all oracle rows), spelling RUDEUS as RUDIUS / RUDIEUS /
 RUDUEUS and ALMANFI as ARUMANFI - the right character under a different Japanese
 romanization. Other models show 5.0-5.8% on the same arm. On the OPEN arm the
@@ -58,7 +58,7 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "mistralai/magistral-small")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "mushoku16")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesa16")
 GOLD = os.environ.get("EXPERIMENT_GOLD", "fixtures/attribution_gold_random.json")
 GOLD_PATH = APP + GOLD
 BASE_URL = os.environ.get("EXPERIMENT_BASE_URL", "http://127.0.0.1:8080/v1")

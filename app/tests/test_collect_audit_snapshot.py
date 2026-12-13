@@ -13,6 +13,32 @@ import experiments.replay_artifact as replay
 
 
 class CollectorSnapshotTests(unittest.TestCase):
+    def test_local_only_marker_reports_the_omission_without_a_score(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audit, experiments, paths = self.fixture(root)
+            marker = experiments / 'local_only__fixture.json'
+            marker.write_text(json.dumps({'artifact': 'fixture.json', 'local_only': True}))
+            rows = self.run_collector(root, audit, experiments, paths + [str(marker)])
+            row, = (r for r in rows if r['artifact'] == marker.name)
+            self.assertEqual('not_audited', row['evidence_status'])
+            self.assertEqual('', row['accuracy_pct'])
+            self.assertIn('Local only', row['note'])
+            self.assertIn(row['note'], (root / 'RESULTS_INDEX.md').read_text())
+
+    def test_local_only_flag_without_marker_prefix_keeps_scores(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audit, experiments, paths = self.fixture(root)
+            record = Path(paths[0])
+            record.write_text(json.dumps({**json.loads(record.read_text()), 'local_only': True}))
+            rows = self.run_collector(root, audit, experiments, paths)
+            scored = [r for r in rows if r['artifact'] == record.name]
+            self.assertEqual(3, len(scored))
+            for row in scored:
+                self.assertNotIn('Local only', row['note'])
+                self.assertTrue(row['accuracy_pct'])
+
     def test_regeneration_keeps_report_bytes_across_calendar_days(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

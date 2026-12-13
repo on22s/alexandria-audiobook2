@@ -4,14 +4,14 @@ Judging the four books produced a byproduct nobody planned: 839 rows carrying a
 NOT_DIALOGUE label, decided by two independent frontier judges. That is a
 segmentation evaluation set, and it did not exist yesterday.
 
-It says the segmenter misfiles narration as dialogue at 1.0% on grimgar03 and
-17.5% on index18. One in six "spoken" lines in index18 is not dialogue at all.
+It says the segmenter misfiles narration as dialogue at 1.0% on seriesb03 and
+17.5% on setcx18. One in six "spoken" lines in setcx18 is not dialogue at all.
 Every attribution method is being scored on rows that have no speaker, and the
 shipped pipeline sends them to TTS as if a character said them.
 
 That matters more than it sounds next to the attribution work. The best
 attribution intervention of the day gained 22 points on one book by routing
-40% of rows to a 70B. Segmentation is losing 17.5% on index18 outright, and
+40% of rows to a 70B. Segmentation is losing 17.5% on setcx18 outright, and
 unlike attribution's ceiling this is a correctness bug with a fixable cause.
 
 Neither label-free proxy predicts the rate - fragmentation and speech-verb
@@ -37,7 +37,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
-BOOKS = ("grimgar03", "index18", "mushoku16", "owarimonogatari3")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 
 
 def norm(t):

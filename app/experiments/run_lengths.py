@@ -1,6 +1,6 @@
 """Does the model assume speakers alternate when they do not?
 
-owarimonogatari3's base 14B scored 40.1% against a previous-speaker floor of
+seriesd3's base 14B scored 40.1% against a previous-speaker floor of
 50.0%: worse than repeating the last speaker. `trivial_baselines` found 50 of
 its 63 measured arms below that floor, and `committed_history` found the TRUE
 previous speaker worth +9.3 there while the model's own prior answer cost 3.1.
@@ -26,7 +26,7 @@ READINGS, fixed before running:
   predicted << gold      the model over-alternates; a continuation prior is
                          indicated, and it explains the below-floor scores
   predicted ~ gold       over-alternation is not the mechanism, and the
-                         below-floor result on owarimonogatari3 is caused by
+                         below-floor result on seriesd3 is caused by
                          something else - most likely wrong names on correctly
                          grouped lines, which cluster_vs_name can already see
   predicted >> gold      the model under-alternates, sticking to one speaker
@@ -43,7 +43,7 @@ from experiments.scoring import alias_groups, same_speaker
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("grimgar03", "index18", "mushoku16", "owarimonogatari3")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 SPECIAL = {"UNKNOWN", "UNNAMED", "NOT_DIALOGUE", ""}
 
 

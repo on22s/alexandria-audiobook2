@@ -1313,7 +1313,7 @@
       "issue_url": "https://github.com/on22s/alexandria-audiobook2/issues/1422",
       "title": "[Enhancement]: The historical probe launcher repeats readiness probing but lacks an explicit readiness failure branch.",
       "kind": "enhancement",
-      "source_file": "ab_test_runtime/experiments/three_pass_grimgar25_20260815/run.sh",
+      "source_file": "ab_test_runtime/experiments/three_pass_seriesb25_20260815/run.sh",
       "source_line": 13,
       "severity": null,
       "confidence": null,

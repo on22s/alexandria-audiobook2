@@ -17,7 +17,7 @@ def _entry(text, speaker):
 
 class FullTextIdentityTest(unittest.TestCase):
     """A 60-character prefix was treated as identity. Measured on the corpus,
-    grimgar03 and grimgar06 each contain distinct lines sharing one."""
+    seriesb03 and seriesb06 each contain distinct lines sharing one."""
 
     LONG = "I have been thinking about this for a very long time and I believe"
 
@@ -119,7 +119,7 @@ class ArmSpeakerNormalizationTest(unittest.TestCase):
 class AliasScoringTest(unittest.TestCase):
     """A character named two ways is one character.
 
-    mushoku16 calls the protagonist both RUDEUS (113 mentions) and RUDI (126).
+    seriesa16 calls the protagonist both RUDEUS (113 mentions) and RUDI (126).
     Scoring them as different answers marked 14 of 147 gold lines wrong for
     picking the other true name - a 9.5-point penalty for being right. An
     earlier ad-hoc harness hardcoded the equivalence, which is why two scorers
