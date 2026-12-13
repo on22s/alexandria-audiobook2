@@ -750,11 +750,13 @@ class EpubStructureTests(unittest.TestCase):
                                 ('<ol/>', ordered), ('', f'<div>{ordered}</div>')):
             with self.subTest(prefix=prefix, wrapped=wrapped):
                 page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
-                        f'<nav epub:type="toc"><h2>Contents</h2>{prefix}{wrapped}</nav><p>Keep</p></body></html>')
+                        '<nav epub:type="toc"><h2><a href="#contents">Contents</a></h2>'
+                        f'{prefix}{wrapped}</nav><p id="contents">Keep</p></body></html>')
                 book = navigation_epub(nav_body=page, include_ncx=True)
                 text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
                 self.assertNotIn('readaloud_warning', report)
-                self.assertEqual(['First', 'Second'], [a.title for a in alignment.read_epub_book(io.BytesIO(book)).toc])
+                self.assertEqual(['Contents', 'First', 'Second'],
+                                 [a.title for a in alignment.read_epub_book(io.BytesIO(book)).toc])
                 for qwen in (False, True):
                     built, _ = _build(book, text.split('\n\n'), qwen=qwen)
                     with zipfile.ZipFile(io.BytesIO(built)) as archive:
@@ -767,7 +769,8 @@ class EpubStructureTests(unittest.TestCase):
                         self.assertEqual(2, len(toc[1].findall('{*}li')))
                     else:
                         self.assertEqual('Second', toc[1].findtext('{*}li/{*}ol/{*}li/{*}a'))
-                    self.assertEqual(['First', 'Second'], [a.text for a in toc.iter(f'{{{X}}}a')])
+                    self.assertEqual('Contents', toc[0].findtext('{*}a'))
+                    self.assertEqual(['First', 'Second'], [a.text for a in toc[1].iter(f'{{{X}}}a')])
                     self.assertEqual('Keep', root.findtext('.//{*}p'))
                     with self.assertRaisesRegex(ValueError, 'ordered list'):
                         validate_epub_readaloud(_put_member(built, 'nav.xhtml', page))
