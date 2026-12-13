@@ -89,7 +89,7 @@ from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, EpubNavi
                           is_navigation_document, is_ncx_document,
                           parse_epub_xhtml_chapter, parse_epub_xml,
                           split_epub_href, split_epub_navigation_href)
-from ruby_text import RUBY_TAG, RubyCollector
+from ruby_text import RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from silent_word_characters import remove_silent_word_characters
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -645,6 +645,51 @@ def _collect_ruby_element(ruby, excluded_tags):
 
 def _visible_text(node, excluded_tags=_EXCLUDE):
     return " ".join(get_epub_word_text("".join(_visible_pieces(node, excluded_tags))).split())
+
+
+def _get_visible_label_text(segment, media_type):
+    """Return source visible text for a chapter label, keeping ruby bases over readings."""
+    element = segment["element"]
+    if not any(_local(node.tag) == RUBY_READING_TAG for node in element.iter()):
+        return segment["text"]
+    excluded = (_XHTML_BODY_EXCLUDE if segment.get("in_body")
+                else _get_excluded_tags(media_type))
+    clone = copy.deepcopy(element)
+    for parent in reversed(list(clone.iter())):
+        for child in list(parent):
+            if _local(child.tag) == RUBY_READING_TAG:
+                _remove_keeping_tail(parent, child)
+    return _visible_text(clone, excluded)
+
+
+def _truncate_fallback_label(text, limit=80):
+    """Cut a fallback excerpt at a word boundary without splitting a combining sequence."""
+    if len(text) <= limit:
+        return text
+    cut = text.rfind(' ', 0, limit + 1)
+    if cut > 0:
+        return text[:cut]
+    end = limit
+    while end > 0 and (unicodedata.combining(text[end])
+                       or unicodedata.category(text[end]).startswith('M')):
+        end -= 1
+    return text[:end] if end > 0 else text[:limit]
+
+
+def _get_fallback_chapter_label(segments, media_type, chapter_title):
+    """Pick a source-text fallback label: heading first, then first clean visible excerpt."""
+    if chapter_title:
+        return chapter_title
+    first_visible = None
+    for segment in segments:
+        candidate = _get_visible_label_text(segment, media_type)
+        if not candidate:
+            continue
+        if first_visible is None:
+            first_visible = candidate
+        if '\ufffd' not in candidate:
+            return _truncate_fallback_label(candidate)
+    return _truncate_fallback_label(first_visible or segments[0]["text"])
 
 
 def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
@@ -2766,10 +2811,10 @@ def get_readaloud_navigation_points(archive, manifest, opf_path, spine, *, toc_s
     """Return NCX points to convert and the path of any page they must replace."""
     replacement = None
     nav = next((item for item in manifest.values() if is_navigation_document(item['properties'])), None)
-    # Import supplies a resolver. Even a readable TOC can contain prose
-    # that export refuses, or lose its internal DTD when we add the doctype.
+    # Check both import and export. A readable TOC can lose its internal
+    # DTD when we add the publication doctype.
     malformed = toc_status == 'missing_or_malformed_navigation'
-    if nav and (malformed or resolver is not None):
+    if nav:
         path = nav['path']
         if resolver is not None:
             path, _ = resolver.resolve(path, context='navigation document')
@@ -2788,13 +2833,32 @@ def get_readaloud_navigation_points(archive, manifest, opf_path, spine, *, toc_s
                 root = parse_epub_xml(_ensure_html5_doctype(page), path)
                 toc = get_toc_navigation(root)
                 toc_status = get_readaloud_toc_status([toc], []) if toc is not None else 'no_usable_toc_entries'
-            elif not ncx_selected and toc_status == 'links':
+            elif ncx_selected:
+                # The NCX fill parses the page before replacing its list.
+                parse_epub_xml(page, path)
+            elif toc_status == 'links':
                 # Link repairs can serialize away the DTD before validation.
-                if b'<!DOCTYPE' in page:
-                    page = _repair_recovered_nav_links(
-                        page, path, resolver, package_path=opf_path,
-                        retained_names=set(archive.namelist()) - omitted)
-                _parse_built_xhtml(_ensure_html5_doctype(page), path)
+                retained = set(archive.namelist()) - omitted
+                link_resolver = resolver or EpubResourceResolver(
+                    retained, declared_paths=get_declared_manifest_paths(manifest), package_path=opf_path)
+                page = _repair_recovered_nav_links(page, path, link_resolver, retained_names=retained)
+                root = _parse_built_xhtml(_ensure_html5_doctype(page), path)
+                toc = get_toc_navigation(root)
+                if toc is not None and get_readaloud_toc_status([toc], []) == 'empty':
+                    # Only a fully usable NCX may replace the lost links. An
+                    # advisory NCX must not block the chapter fallback.
+                    try:
+                        points = _read_ncx_points(archive, manifest, opf_path, get_ncx_id(manifest, spine),
+                                                  resolver, prepare_navigation=prepare_navigation)
+                    except ValueError:
+                        points = []
+                    pending = list(points)
+                    while pending:
+                        point = pending.pop()
+                        if point['full'] not in retained:
+                            return [], None
+                        pending.extend(point['children'])
+                    return points, None
         except (ET.ParseError, EpubXmlEncodingError, EpubMarkupRefusal) as error:
             if not malformed or not ncx_selected:
                 if isinstance(error, EpubMarkupRefusal):
@@ -2822,16 +2886,24 @@ def validate_readaloud_spine(spine_refs):
         raise ValueError("Built EPUB spine has duplicate itemrefs.")
 
 
+class MissingNavTarget(ValueError):
+    """A local link has no target. Invalid or ambiguous URIs remain errors."""
+
+
 def validate_readaloud_link(nav_path, href, names, *, resolver=None):
     """Check the original link, allowing case recovery only before publication."""
     parsed = split_epub_navigation_href(href)
     if parsed is None:
         raise ValueError("Built EPUB nav link is external.")
-    target = _resolve_uri_path(parsed.path, posixpath.dirname(nav_path), "nav href")
+    target = (nav_path if not parsed.path and parsed.fragment
+              else _resolve_uri_path(parsed.path, posixpath.dirname(nav_path), "nav href"))
     if resolver is not None:
-        target, _ = resolver.resolve(target, context='navigation target')
+        resolved, _ = resolver.resolve_navigation_target(target)
+        if resolved is None and resolver.has_missing_declaration(target):
+            raise ValueError(f"Built EPUB manifest references a missing file: {target}")
+        target = resolved
     if target not in names:
-        raise ValueError(f"Built EPUB nav link is unresolved: {href}")
+        raise MissingNavTarget(f"Built EPUB nav link is unresolved: {href}")
 
 
 def _parse_built_xhtml(raw, path):
@@ -2960,15 +3032,19 @@ def validate_epub_readaloud(archive_bytes):
         nav_root = xhtml_roots.get(nav_path)
         if nav_root is None:
             raise ValueError("Built EPUB nav document is not an XHTML manifest item.")
-        for _, landmarks in _iter_landmarks(nav_root):
-            for link in landmarks.iter():
+        for _, section in _iter_auxiliary_navigation(nav_root):
+            for link in section.iter():
                 if _local(link.tag) == 'a':
-                    _validate_landmark_link(nav_path, link, names)
+                    validate_readaloud_link(nav_path, link.get('href') or '', names)
         toc_links = 0
         labelled_toc_entries = 0
         toc_nav = get_toc_navigation(nav_root)
         if toc_nav is None:
             raise ValueError("Built EPUB nav document has no epub:type toc nav element.")
+        if any(el is not toc_nav and is_toc_navigation(el) for el in nav_root.iter()):
+            raise ValueError("Built EPUB nav document has multiple toc nav elements.")
+        if _needs_toc_list_repair(toc_nav):
+            raise ValueError("Built EPUB toc must use an ordered list.")
         for a in toc_nav.iter():
             if _local(a.tag) == 'a' and (a.get('href') or ''):
                 href = a.get('href') or ''
@@ -3241,7 +3317,7 @@ def _read_ncx_points(archive, manifest, opf_path, ncx_id, resolver=None, *, prep
                 or parsed_href.query):
             raise ValueError("Retained EPUB NCX has an external NCX reference.")
         full = _resolve_uri_path(parsed_href.path, ncx_dir, "NCX href")
-        resolved_full, _ = resolver.resolve(full, context='navigation target')
+        resolved_full, _ = resolver.resolve_navigation_target(full)
         if resolved_full is not None:
             full = resolved_full
         return {"label": label, "href": href, "full": full,
@@ -3260,18 +3336,12 @@ def _nav_links_href(full, fragment, nav_dir):
     return f"{encoded}#{_encode_uri_fragment(fragment)}" if fragment else encoded
 
 
-def _iter_landmarks(root):
+def _iter_auxiliary_navigation(root):
     for parent in list(root.iter()):
         for nav in list(parent):
             if (_local(nav.tag) == 'nav' and not is_toc_navigation(nav)
-                    and 'landmarks' in split_xml_tokens(nav.get(f'{{{OPS_NS}}}type'))):
+                    and {'landmarks', 'page-list'}.intersection(split_xml_tokens(nav.get(f'{{{OPS_NS}}}type')))):
                 yield parent, nav
-
-
-def _validate_landmark_link(nav_path, link, names):
-    href = link.get('href') or ''
-    if not href.startswith('#'):
-        validate_readaloud_link(nav_path, href, names)
 
 
 def _get_recovered_nav_href(href, nav_dir, resolver):
@@ -3279,7 +3349,7 @@ def _get_recovered_nav_href(href, nav_dir, resolver):
     if parsed is None or not parsed.path:
         return None
     target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
-    resolved, recovered = resolver.resolve(target, context='navigation target')
+    resolved, recovered = resolver.resolve_navigation_target(target)
     fragment = _decode_nav_href_fragment(href)
     if not recovered or resolved is None:
         return None
@@ -3304,43 +3374,236 @@ def _remove_keeping_tail(parent, child):
     parent.remove(child)
 
 
-def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names=None, package_path=None):
-    """Repair case-only TOC and landmark links and drop broken landmarks.
+def _needs_toc_list_repair(toc):
+    """A list-based TOC needs a single direct ol containing its links."""
+    lists = [el for el in toc.iter() if _local(el.tag) in ('ol', 'ul')]
+    if not lists:
+        return False  # Preserve the legacy list-free navigation contract.
+    direct = [el for el in toc if _local(el.tag) == 'ol']
+    if len(direct) != 1 or any(_local(el.tag) == 'ul' for el in lists):
+        return True
+    for parent in toc.iter():
+        if parent is not toc and any(_local(child.tag) == 'ol' for child in parent):
+            if _local(parent.tag) not in ('ol', 'li') or len(parent.findall('{*}ol')) > 1:
+                return True
+    return any(not len(group) or (group.text or '').strip() or any(
+        _local(li.tag) != 'li' or (li.tail or '').strip() for li in group) for group in lists)
 
-    Every nav typed ``toc`` is repaired, not only the table of contents
-    (:func:`get_toc_navigation`): fixing a link in a later one changes no
-    other byte and keeps the output main built for such a book.
-    """
+
+def _repair_toc_list(toc):
+    """Fold wrappers and lists from the leaves up, keeping labels in source order."""
+    if not _needs_toc_list_repair(toc):
+        return False
+    ns = f'{{{XHTML_NS}}}'
+    # Keep inline markup inside labels intact. Only unfold wrappers on
+    # the paths to links, items and lists.
+    headings = ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')
+    nodes = list(toc.iter())
+    structural = set()
+    for node in reversed(nodes):
+        if (_local(node.tag) in ('li', 'ol', 'ul')
+                or any(child in structural for child in node)
+                or (_local(node.tag) in ('div', 'section', 'p') and any(_local(c.tag) == 'a' for c in node))):
+            structural.add(node)
+
+    def is_single_link(el):
+        return (len(el) == 1 and _local(el[0].tag) == 'a'
+                and not (el.text or '').strip() and not (el[0].tail or '').strip())
+
+    def get_text_label(text):
+        label = ET.Element(ns + 'span')
+        label.text = text
+        return label
+
+    def get_list_items(parts, *, top=False):
+        items = []
+        group = None
+        for child in parts:
+            tag = _local(child.tag)
+            if tag == 'ol':
+                if not len(child):
+                    continue
+                # Lift an unlabelled leading sublist into its parent.
+                if not items or (top and group is None):
+                    items.extend(child)
+                    continue
+                previous = items[-1].find(ns + 'ol')
+                if previous is None:
+                    items[-1].append(child)
+                else:
+                    previous.extend(child)
+                group = None
+            elif group is not None and (tag == 'li' or (tag == 'a' and group[0].tag == ns + 'span')):
+                if tag == 'a':
+                    link = child
+                    child = ET.Element(ns + 'li')
+                    child.append(link)
+                nested = group.find(ns + 'ol')
+                if nested is None:
+                    nested = ET.SubElement(group, ns + 'ol')
+                nested.append(child)
+            elif tag == 'li':
+                items.append(child)
+            else:
+                li = ET.Element(ns + 'li')
+                li.append(child)
+                items.append(li)
+                group = li if tag == 'span' or top else None
+        return items
+
+    # Each node contributes once to its parent. Store the tail separately
+    # before moving the node, since it follows the entire original subtree.
+    contents = {}
+    for node in reversed(nodes):
+        tag = _local(node.tag)
+        if node not in structural:
+            continue
+        parts = []
+        if (node.text or '').strip():
+            parts.append(get_text_label(node.text))
+        for child in node:
+            if child in contents:
+                parts.extend(contents.pop(child))
+            elif _local(child.tag) == 'a' or (node is toc and _local(child.tag) in headings):
+                parts.append(child)
+            elif is_single_link(child):
+                parts.append(child[0])
+            elif _local(child.tag) in ('img', 'svg'):
+                label = ET.Element(ns + 'span')
+                label.append(child)
+                parts.append(label)
+            elif _local(child.tag) == 'span' or len(child) or (child.text or '').strip():
+                child.tag = ns + 'span'
+                parts.append(child)
+            if (child.tail or '').strip():
+                parts.append(get_text_label(child.tail))
+            child.tail = None
+        if node is toc:
+            lists = {el for el in parts if _local(el.tag) == 'ol'}
+            ordered = next((el for el in parts if el in lists and len(el)), None)
+            toc.text = None
+            if lists and ordered is None:
+                # With only empty lists, keep the original list-free links.
+                toc[:] = [el for el in parts if el not in lists]
+                return True
+            toc[:] = []
+            if (parts and _local(parts[0].tag) in headings
+                    and all(el in lists for el in parts[1:]) and sum(1 for el in lists if len(el)) == 1):
+                toc.append(parts.pop(0))
+            for index, el in enumerate(parts):
+                if _local(el.tag) in headings:
+                    if is_single_link(el):
+                        parts[index] = el[0]
+                    else:
+                        el.tag = ns + 'span'
+            items = get_list_items(parts, top=True)
+            if items:
+                outer = ET.SubElement(toc, ns + 'ol')
+                if ordered is not None and not any(ordered in li for li in items):
+                    outer.attrib.update(ordered.attrib)
+                outer[:] = items
+        elif tag in ('ol', 'ul'):
+            node.tag = ns + 'ol'
+            node.text = None
+            node[:] = get_list_items(parts)
+            contents[node] = [node]
+        elif tag == 'li':
+            items = get_list_items(parts)
+            if items:
+                items[0].attrib.update(node.attrib)
+            contents[node] = items
+        elif parts and _local(parts[0].tag) in ('span', 'a') and len(parts) > 1:
+            contents[node] = get_list_items(parts, top=True)
+        else:
+            contents[node] = parts
+    return True
+
+
+def _prepare_fallback_toc_list(toc):
+    """Keep independent labels when replacing unusable links with NCX or chapter links."""
+    ns = f'{{{XHTML_NS}}}'
+    emptied = set()
+    for parent in reversed(list(toc.iter())):
+        before = len(parent)
+        for child in list(parent):
+            if _local(child.tag) == 'a' and not child.get('href'):
+                child.tag = ns + 'span'
+                child.attrib.pop('href', None)
+            elif _local(child.tag) == 'a' or child in emptied:
+                _remove_keeping_tail(parent, child)
+            elif (_local(child.tag) == 'li' and len(child) == 1 and _local(child[0].tag) == 'ol'
+                  and not (child.text or '').strip()):
+                # An item whose only label was a dead link would start with
+                # its sublist. Lift the sublist's items, as list repair does.
+                index = list(parent).index(child)
+                parent[index:index + 1] = list(child[0])
+        if not len(parent) and not (parent.text or '').strip():
+            if _local(parent.tag) in ('ol', 'ul'):
+                if parent not in toc:
+                    emptied.add(parent)
+            elif before:
+                emptied.add(parent)
+        elif before and not len(parent) and _local(parent.tag) == 'li' and (parent.text or '').strip():
+            ET.SubElement(parent, ns + 'span').text = parent.text
+            parent.text = None
+    ordered = toc.find(ns + 'ol')
+    if ordered is None:
+        ordered = ET.SubElement(toc, ns + 'ol')
+    return ordered
+
+
+def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names=None,
+                                fallback_chapters=()):
+    """Repair paths, keep usable groups and drop links to missing files."""
     try:
         root = parse_epub_xml(nav_bytes, nav_path)
     except (ET.ParseError, EpubXmlEncodingError):
         return nav_bytes
-    nav_dir = str(PurePosixPath(nav_path).parent)
-    nav_dir = '' if nav_dir == '.' else nav_dir
+    nav_dir = _opf_dir(nav_path)
     changed = False
+    toc = get_toc_navigation(root)
+
     if retained_names is not None:
-        # Keep combined toc/landmarks under the strict TOC checks.
         emptied = set()
-        landmark_resolver = None
-        for parent, nav in _iter_landmarks(root):
-            if landmark_resolver is None:
-                # Landmarks link to published files, including exact manifest
-                # items. They cannot claim a member for a missing declaration.
-                landmark_resolver = EpubResourceResolver(retained_names, package_path=package_path)
+        if toc is not None:
+            # A nested TOC contributed links to the selected TOC at import.
+            # Keep those children in place. Separate TOCs supplied no titles.
+            selected = set(toc.iter())
+            for parent in list(root.iter()):
+                for child in list(parent):
+                    if child is not toc and is_toc_navigation(child):
+                        if child in selected:
+                            child.tag = f'{{{XHTML_NS}}}div'
+                            child.attrib.pop(f'{{{OPS_NS}}}type', None)
+                        else:
+                            _remove_keeping_tail(parent, child)
+                        changed = True
+            changed = _repair_toc_list(toc) or changed
+        sections = list(_iter_auxiliary_navigation(root))
+        if toc is not None:
+            sections.append((None, toc))
+        for parent, nav in sections:
             removed = set()
+            dropped = False
             for container in reversed(list(nav.iter())):
                 before = len(container)
                 for child in list(container):
                     if child in removed:
-                        container.remove(child)
+                        _remove_keeping_tail(container, child)
                     elif _local(child.tag) == 'a':
+                        href = child.get('href') or ''
+                        if nav is toc and not href:
+                            continue
                         try:
-                            repaired = _get_recovered_nav_href(child.get('href') or '', nav_dir, landmark_resolver)
+                            repaired = _get_recovered_nav_href(href, nav_dir, resolver)
                             if repaired is not None:
                                 child.set('href', repaired)
                                 changed = True
-                            _validate_landmark_link(nav_path, child, retained_names)
-                        except ValueError:
+                            validate_readaloud_link(nav_path, child.get('href') or '', retained_names)
+                        except ValueError as error:
+                            if nav is toc and (fallback_chapters is None or not isinstance(error, MissingNavTarget)):
+                                raise
+                            dropped = True
                             # A broken group link can still label surviving children.
                             if _local(container.tag) == 'li' and any(
                                     _local(el.tag) == 'ol' and el not in removed for el in container):
@@ -3348,19 +3611,32 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
                                 child.attrib.pop('href', None)
                                 changed = True
                             else:
-                                container.remove(child)
+                                _remove_keeping_tail(container, child)
                                 removed.add(child)
                 if before and not len(container) and _local(container.tag) in ('li', 'ol'):
-                    removed.add(container)
-                elif before > len(container) and _local(container.tag) == 'li':
+                    if nav is toc and (container.text or '').strip():
+                        ET.SubElement(container, f'{{{XHTML_NS}}}span').text = container.text
+                        container.text = None
+                    else:
+                        removed.add(container)
+                elif nav is not toc and before > len(container) and _local(container.tag) == 'li':
                     if not any(_local(child.tag) in ('a', 'ol') for child in container):
                         removed.add(container)
-            if removed:
+            if dropped:
                 changed = True
-                if not any(_local(a.tag) == 'a' for a in nav.iter()):
-                    _remove_keeping_tail(parent, nav)
-                    if not len(parent) and not (parent.text or '').strip():
-                        emptied.add(parent)
+                if not any(_local(a.tag) == 'a' and a.get('href') for a in nav.iter()):
+                    if nav is toc:
+                        # The only link was dead. Give each narrated file a
+                        # real target, without attaching the dead link's label.
+                        ordered = _prepare_fallback_toc_list(nav)
+                        for path, title in fallback_chapters:
+                            li = ET.SubElement(ordered, f'{{{XHTML_NS}}}li')
+                            href = _nav_links_href(path, None, nav_dir)
+                            ET.SubElement(li, f'{{{XHTML_NS}}}a', href=href).text = title
+                    else:
+                        _remove_keeping_tail(parent, nav)
+                        if not len(parent) and not (parent.text or '').strip():
+                            emptied.add(parent)
         if emptied:
             for wrapper in reversed(list(root.iter())):
                 for child in list(wrapper):
@@ -3368,8 +3644,9 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
                         _remove_keeping_tail(wrapper, child)
                         if not len(wrapper) and not (wrapper.text or '').strip():
                             emptied.add(wrapper)
+    # Standalone case repair has no publication file set.
     for el in root.iter():
-        if not is_toc_navigation(el):
+        if not is_toc_navigation(el) or (el is toc and retained_names is not None):
             continue
         for link in el.iter():
             if _local(link.tag) == 'a':
@@ -3629,11 +3906,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                                  if meta["toc"] else None))
         if not mapping:
             continue
-        heading = next((segment['text'] for segment in segments
-                        if _local(segment['element'].tag) in ('h1', 'h2', 'h3')), None)
+        heading = next((label for segment in segments
+                        if _local(segment['element'].tag) in ('h1', 'h2', 'h3')
+                        for label in (_get_visible_label_text(segment, mtype),) if label), None)
         # A repeated link must not copy a chapter-sized heading per label.
         if heading and len(heading) <= 512 and '\ufffd' not in heading:
             chapter_titles[spine_item['path']] = heading
+        fallback_label = _get_fallback_chapter_label(
+            segments, mtype, chapter_titles.get(spine_item['path']))
         carry = get_open_group_carry(mapping)
         if aligned_rows is None and any(row.get("crosses_document") for row in mapping):
             raise ValueError(
@@ -3724,8 +4004,10 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         xhtml_bytes = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
         modified_xhtml[spine_item["path"]] = xhtml_bytes
         smil_name = PurePosixPath(spine_item["path"]).with_suffix('.smil').as_posix()
+        # If every TOC link is dead, use a short opening excerpt for a chapter without a heading.
         smil_records.append({"smil_path": smil_name, "spine_path": spine_item["path"],
-                             "mapping": mapping, "existing_ids": existing_ids})
+                             "mapping": mapping, "existing_ids": existing_ids,
+                             "fallback_label": fallback_label})
     if not smil_records:
         raise ValueError("No spine document could be synchronized; refusing to substitute a text-only EPUB.")
     if carry is not None:
@@ -4026,7 +4308,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         nav_resolver = EpubResourceResolver(
             (info.filename for info in infos),
             declared_paths=get_declared_manifest_paths(manifest), package_path=opf_path)
-        if meta["ncx_selected"] and not replacement:
+        if points and not replacement:
             # Validate links before replacing the unusable list. Keep the
             # page, landmarks, heading and list ID.
             path = nav_item_info["path"]
@@ -4042,31 +4324,20 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             else:
                 for link in toc.iter():
                     if _local(link.tag) == 'a' and link.get('href'):
-                        validate_readaloud_link(path, link.get('href'), member_index, resolver=nav_resolver)
-                # Keep direct ordered list attributes. A wrapper or an
-                # unordered list must not leave stale links beside the new TOC.
-                lists = toc.findall(f"{{{XHTML_NS}}}ol")
-                emptied = set()
-                for parent in reversed(list(toc.iter())):
-                    before = len(parent)
-                    parent[:] = [child for child in parent
-                                 if _local(child.tag) not in ('a', 'ul')
-                                 and child not in emptied
-                                 and (parent is toc or _local(child.tag) != 'ol')]
-                    if before and not len(parent) and not (parent.text or '').strip() and _local(parent.tag) != 'ol':
-                        emptied.add(parent)
-                if not lists:
-                    toc.append(ol)
-                else:
-                    lists[0][:] = ol
-                    for extra in lists[1:]:
-                        toc.remove(extra)
+                        try:
+                            validate_readaloud_link(path, link.get('href'), member_index, resolver=nav_resolver)
+                        except MissingNavTarget:
+                            pass  # The NCX list replaces this link below.
+                if any(len(group) for group in toc.iter() if _local(group.tag) in ('ol', 'ul')):
+                    _repair_toc_list(toc)
+                _prepare_fallback_toc_list(toc).extend(ol)
             ET.register_namespace('', XHTML_NS)
             output_members[path] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
         output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
             output_members[nav_item_info["path"]], nav_item_info["path"], nav_resolver,
-            package_path=opf_path,
-            retained_names=set(output_members).union(retained_stream))
+            retained_names=set(output_members).union(retained_stream),
+            fallback_chapters=None if points else (
+                (record["spine_path"], record["fallback_label"]) for record in smil_records))
     for item in manifest.values():
         if item.get('media_type') == XHTML_MEDIA_TYPE \
                 and item["path"] in output_members \

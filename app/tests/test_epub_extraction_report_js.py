@@ -16,6 +16,8 @@ const key='script.upload.ambiguous-navigation';
 for(const locale of ['en','zh-CN','ja','es-419']){
     const catalog=JSON.parse(fs.readFileSync(require('path').resolve(process.argv[1],'../../i18n/ui.'+locale+'.json'),'utf8'));
     assert.ok(catalog[key],locale);
+    assert.ok(catalog['script.upload.missing-nav-target'].includes('{href}'),locale);
+    assert.ok(catalog['error.upload.epub_corrupt'],locale);
     context.t=(id,english,values)=>catalog[id].replace('{members}',values?.members);
     const warning=context.getReadaloudWarning({readaloud_warning_key:key,readaloud_warning:'Fallback'});
     assert.equal(warning,catalog[key]);
@@ -96,6 +98,12 @@ pending[7].resolve({stored_filename:'rebuilt.txt',readaloud_warning:'Rebuilt '+m
     readaloud_warning_key:'script.upload.rebuilt-nav',readaloud_warning_values:{members:member}});
 await rebuilt;
 assert.ok(document.getElementById('upload-status').innerHTML.includes('Reconstruido OPS/./&lt;b&gt;unsafe&lt;/b&gt;&amp;.css'));
+context.t=(key,english,values)=>key==='script.upload.missing-nav-target'?'Falta '+values.href:translate(key,english,values);
+file.files=[{name:'link.epub'}];const link=listener();await settle();
+pending[8].resolve({stored_filename:'link.txt',readaloud_warning:'Missing '+member,
+    readaloud_warning_key:'script.upload.missing-nav-target',readaloud_warning_values:{href:member}});
+await link;
+assert.ok(document.getElementById('upload-status').innerHTML.includes('Falta OPS/./&lt;b&gt;unsafe&lt;/b&gt;&amp;.css'));
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
         result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True, timeout=15)

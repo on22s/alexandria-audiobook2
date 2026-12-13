@@ -6532,6 +6532,7 @@
   "script.start.unconfirmed": "未能确认脚本生成已开始",
   "script.start.unconfirmed-recovery": "在再次开始前，请查看脚本任务状态、所选书籍和设置中的测试连接。",
   "script.upload.loading": "正在加载文件…",
+  "script.upload.missing-nav-target": "导出同步朗读版时会跳过指向缺失文件的目录链接，包括 {href}。",
   "script.upload.no-file": "未加载文件。请先选择一个文本文件。",
   "script.upload.readaloud-warning": "无法导出同步朗读版。{detail}",
   "script.upload.rebuilt-nav": "无法使用 EPUB 导航文件 {members}。导出同步朗读版时将根据 NCX 重建导航。",
