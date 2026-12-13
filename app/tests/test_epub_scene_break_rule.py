@@ -19,6 +19,7 @@ from project import (EXPLICIT_SILENCE_MS, get_speakable_entries,
 from routers.script import extract_epub_text
 from speech_policy import SCENE_BREAK_MARKER
 from speech_text import get_speech_preparation
+from tests.test_epub_hidden_attribute import make_epub
 
 CONTAINER = (
     '<container version="1.0" '
@@ -123,6 +124,7 @@ class SceneBreakExtractionTests(unittest.TestCase):
         for divider in ('<hr epub:type="pagebreak"/>', '<hr role="doc-pagebreak"/>',
                         '<hr epub:type="other section-divider"/>',
                         '<div role="doc-pagebreak"><div></div><hr/></div>',
+                        '<div role="doc-pagebreak"><br/><hr/><hr/></div>',
                         '<div epub:type="pagebreak"><p>Notes.</p><hr/></div>',
                         '<section epub:type="chapter"><hr/></section>',
                         '<hr/><section epub:type="part"><p>Notes.</p></section>',
@@ -146,6 +148,17 @@ class SceneBreakExtractionTests(unittest.TestCase):
                     text = extract(body, media_type=media)
                     self.assertEqual(f'Alpha.\n\n{SCENE_BREAK_MARKER}\n\nBeta.', text)
                     self.assertEqual(1, len(pauses(get_speakable_entries(annotate(text)))))
+
+        # Omit head metadata so malformed XHTML takes the tolerant text path.
+        for broken in ('<p>One.<span epub:type="pagebreak"></p>',
+                       '<div role="doc-pagebreak"><span>One.</div>'):
+            with self.subTest(broken=broken):
+                doc = ('<html xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                       f'{broken}<p>Mid.</p><hr/><p>Two.</p></body></html>')
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                text = extract_epub_text('s.epub', archive_bytes=raw)
+                self.assertEqual(f'One.\n\nMid.\n\n{SCENE_BREAK_MARKER}\n\nTwo.', text)
+                self.assertEqual(1, len(pauses(get_speakable_entries(annotate(text)))))
 
     def test_scene_rule_survives_inline_notes_and_hidden_ornaments(self):
         for following in ('<p class="heading">Beta.</p>',

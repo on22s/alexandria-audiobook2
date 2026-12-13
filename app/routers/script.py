@@ -683,8 +683,12 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
     def on_end(self, tag):
         tag = tag.lower()
-        if self._page_stack and tag == self._page_stack[-1]:
-            self._page_stack.pop()
+        # Malformed XHTML can close a marker's container before the marker.
+        # A self-closing void tag has no corresponding entry to unwind.
+        if tag not in HTML_VOID_TAGS:
+            while self._page_stack:
+                if self._page_stack.pop() == tag:
+                    break
         if tag == 'option':
             self._after_option = True
         if self._xhtml and tag == 'body':

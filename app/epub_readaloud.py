@@ -66,7 +66,7 @@ from alexandria_alignment import (
     is_safe_epub_member_name,
     html_hidden_handling_applies,
     is_aria_hidden,
-    is_foreign_namespace,
+    is_foreign_label_boundary,
     is_html_hidden_attrs,
     is_xhtml_skipped_tag,
     split_xml_tokens,
@@ -438,8 +438,8 @@ def _is_xhtml_break(tag, excluded_tags):
 
 def _get_foreign_spaces(node, child, index, excluded):
     """Separate nested labels without padding the outside of an inline graphic."""
-    if (excluded is _XHTML_BODY_EXCLUDE and is_foreign_namespace(_namespace(node.tag))
-            and is_foreign_namespace(_namespace(child.tag))):
+    if excluded is _XHTML_BODY_EXCLUDE and is_foreign_label_boundary(
+            _namespace(node.tag), _namespace(child.tag)):
         return bool(index or node.text), bool(child.tail)
     return False, False
 

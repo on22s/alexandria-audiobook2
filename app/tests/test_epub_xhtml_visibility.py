@@ -95,6 +95,36 @@ class XhtmlVisibilityTests(unittest.TestCase):
                         self.assertEqual(expected, [row[1] for row in rows])
                         self.assertEqual(['Map of the isle'], [e.text for e in root.iter(f'{{{ns}}}title')])
 
+        for graphic, words in (
+                (f'<svg xmlns="{ns}"><text>Al</text><foreignObject>'
+                 f'<span xmlns="{XHTML_NS}">pha</span></foreignObject></svg>', 'Al pha'),
+                (f'<svg xmlns="{ns}"><foreignObject><span xmlns="{XHTML_NS}">Al</span>'
+                 '</foreignObject><text>pha</text></svg>', 'Al pha'),
+                ('<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi>'
+                 f'<mtext><span xmlns="{XHTML_NS}">is</span></mtext></math>', 'x is'),
+                (f'<svg xmlns="{ns}"><foreignObject><span xmlns="{XHTML_NS}">'
+                 f'<svg xmlns="{ns}"><text>Al</text></svg></span></foreignObject>'
+                 '<text>pha</text></svg>', 'Al pha'),
+                (f'<svg xmlns="{ns}"><text>A<tspan>B</tspan>C</text></svg>', 'A B C')):
+            with self.subTest(graphic=graphic):
+                body = f'<p>Alpha.</p><p>See {graphic} here.</p><p>Beta.</p>'
+                raw = make_epub(body, toc_links=[('ch1.xhtml', 'Alpha')])
+                parts = ['Alpha.', f'See {words} here.', 'Beta.']
+                text = extract_epub_text('s.epub', archive_bytes=raw)
+                self.assertEqual('\n\n'.join(parts), text)
+                self.assertEqual(text.split(), _load_bytes(raw).split())
+                self.assertEqual(parts, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].splitlines())
+                for aligned in (False, True):
+                    rows, _ = _clips(_build(raw, text.split('\n\n'), qwen=aligned)[0])
+                    self.assertEqual(parts, [row[1] for row in rows])
+
+        # Keep the literal reference once, after the space at the label boundary.
+        doc = ('<!DOCTYPE html [<!ENTITY place "secret">]>'
+               f'<html xmlns="{XHTML_NS}"><body><p>See <svg xmlns="{ns}">'
+               '<text>North</text><text>&place;</text></svg> now.</p></body></html>')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        self.assertEqual('See North &place; now.', extract_epub_text('s.epub', archive_bytes=raw))
+
         # Headless XML with no skipped names still needs namespace resolution.
         doc = (f'<html xmlns="{XHTML_NS}"><body><p>See <svg xmlns="{ns}">'
                '<text>West</text><text>Bay</text></svg>.</p></body></html>')

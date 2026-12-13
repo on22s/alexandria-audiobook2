@@ -1185,6 +1185,14 @@ def is_foreign_namespace(namespace):
     return namespace not in ('', _XHTML_NS)
 
 
+def is_foreign_label_boundary(parent_namespace, child_namespace):
+    """Only a foreign child of a foreign parent separates labels.
+
+    The label text itself can be XHTML, as in SVG foreignObject or MathML mtext.
+    """
+    return is_foreign_namespace(parent_namespace) and is_foreign_namespace(child_namespace)
+
+
 def get_tolerant_xhtml_markup(text):
     """Keep malformed chapter text after a complete internal subset (#3036).
 
@@ -1359,7 +1367,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             self._close_implied(*self._RULES[tag])
         elif tag in self._TABLE:
             self._close_implied(self._TABLE, {'table'})
-        hidden = is_aria_hidden(attrs, html_names=True)
+        hidden = is_aria_hidden(attrs)
         if tag not in HTML_VOID_TAGS:
             if hidden and self._aria_depth is None:
                 self._aria_depth = len(self._open)
@@ -2742,7 +2750,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     saw_visible_element = False
     ns_stack = [{}]
     renamed_ends = {}
-    foreign_depths = set()
+    foreign_depths = {}
     foreign_text = foreign_break = False
     body_depth = 0
     non_spoken = set()
@@ -2931,8 +2939,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
         if not (is_skip or is_hidden or is_head):
             if skip_set and xhtml_root and body_depth and is_foreign_namespace(namespace):
-                foreign_depths.add(len(ns_stack))
-                if len(ns_stack) - 1 in foreign_depths:
+                foreign_depths[len(ns_stack)] = namespace
+                if is_foreign_label_boundary(foreign_depths.get(len(ns_stack) - 1, ''), namespace):
                     foreign_break = foreign_text
             # HTMLParser has no namespace stack. Give XHTML blocks their
             # local names so adjacent prefixed paragraphs stay separate.
@@ -2976,10 +2984,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal pending_ignored, ignored_head, head_invisible_depth, keep_depth
         nonlocal kept_output, foreign_text, foreign_break
         if len(ns_stack) in foreign_depths:
-            foreign_depths.remove(len(ns_stack))
-            if len(ns_stack) - 1 in foreign_depths:
+            namespace = foreign_depths.pop(len(ns_stack))
+            if is_foreign_label_boundary(foreign_depths.get(len(ns_stack) - 1, ''), namespace):
                 foreign_break = foreign_text
-            else:
+            elif not foreign_depths:
                 foreign_text = foreign_break = False
         if len(ns_stack) in renamed_ends:
             end = parser.CurrentByteIndex
@@ -3050,7 +3058,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal foreign_text, foreign_break, cursor, omitted
         # Insert a space only between text runs inside foreign content.
         # A lone inline element must not add spaces to the surrounding word.
-        if not ignored_depth and len(ns_stack) in foreign_depths and text:
+        if not ignored_depth and foreign_depths and text:
             if foreign_break and not text[0].isspace():
                 start = parser.CurrentByteIndex
                 candidate.extend(view[cursor:start])
