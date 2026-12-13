@@ -3654,6 +3654,11 @@ def _is_system_space_optional(previous, word):
                                       for c in (previous[-1:], word[:1]) if c))
 
 
+def _is_format_piece(text):
+    """Is this word piece only format characters, such as ZWSP, a bidi control or a variation selector?"""
+    return not tokens(text) and all(unicodedata.category(c) == "Cf" or "\ufe00" <= c <= "\ufe0f" for c in text)
+
+
 def _get_system_pieces(text):
     text = _fold_segment_text(text)
     pieces = []
@@ -5366,6 +5371,19 @@ def _get_folded_offset(raw, pos):
     return len(_fold_word_text(raw[:pos]))
 
 
+def _get_label_rewritten_source(entries, regions):
+    """-> the region text a reply that drops printed speaker labels is read against, or None.
+
+    Only a reply whose rows carry `source_label` drops the labels. A reply
+    that keeps them, such as one SYSTEM row for `Quest 「Find the key」`, is
+    read against the chunk as written.
+    """
+    if (any(isinstance(entry, dict) and entry.get("source_label") for entry in entries)
+            and any(region.get("source_label") for region in regions)):
+        return " ".join(region["text"] for region in regions)
+    return None
+
+
 def _get_model_system_mismatch(source, source_tokens, entries, analysis):
     """Return the first mismatched row number, or None for an ordered match.
 
@@ -5375,9 +5393,10 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
     """
     regions = analysis.get("regions") or ()
     gate_source = analysis.get("system_masked_source", source)
-    label_rewritten = any(region.get("source_label") for region in regions)
+    label_source = _get_label_rewritten_source(entries, regions)
+    label_rewritten = label_source is not None
     if label_rewritten:
-        source = gate_source = " ".join(region["text"] for region in regions)
+        source = gate_source = label_source
     elif analysis.get("dialogue_dashes"):
         # Masking keeps every offset, so the analysis pairs still apply.
         source = _get_system_masked_source(source, set(analysis["dialogue_dashes"]))
@@ -5438,11 +5457,17 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
         if consumed != target:
             return number
         left = pieces[start].start() if start < len(pieces) else len(source)
-        close = pairs.get(left)
+        # A format character before the row's first mark has no word. Read
+        # the mark's pair past it, as tokens() reads the row.
+        lead = start
+        while lead + 1 < cursor and _is_format_piece(pieces[lead].group()):
+            lead += 1
+        first = pieces[lead].start() if lead < len(pieces) else len(source)
+        close = pairs.get(first)
         outer = is_model_system_row(row, True) and _is_outer_system_quote(
-            source, left, close, words, at_row_start=True)
+            source, first, close, words, at_row_start=True)
         opened_row = (not outer and is_model_system_row(row, True) and _is_outer_system_quote(
-            source, left, opened.get(left), words, at_row_start=True))
+            source, first, opened.get(first), words, at_row_start=True))
         # Keep attached punctuation and spaced closing marks with the row.
         while cursor < len(pieces) and not tokens(pieces[cursor].group()):
             gap = source[pieces[cursor - 1].end():pieces[cursor].start()] if cursor > start else ""
@@ -5458,11 +5483,11 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
             right = pieces[cursor - 1].end()
             text = source[left:right]
             if outer and close < right:
-                if left in pair_conts:
-                    text = "".join(" " if left + 1 + i in pair_conts[left] else ch
-                                   for i, ch in enumerate(source[left + 1:close])).strip()
+                if first in pair_conts:
+                    text = source[left:first] + "".join(" " if first + 1 + i in pair_conts[first] else ch
+                                                        for i, ch in enumerate(source[first + 1:close])).strip()
                 else:
-                    text = source[left + 1:close].strip()
+                    text = source[left:first] + source[first + 1:close].strip()
                 suffix = source[close + 1:right]
                 # Speech may drop punctuation outside the pair. The message
                 # can keep any prefix of it, never change the text inside.
@@ -5484,15 +5509,44 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
                 else:
                     text += suffix
             elif opened_row:
-                text = source[left + 1:right].strip()
+                text = source[left:first] + source[first + 1:right].strip()
             if _get_system_pieces(reply) != _get_system_pieces(text):
                 return number
     return None if consumed == len(source_tokens) and cursor == len(pieces) else len(entries)
 
 
+# Every mark a SYSTEM row can copy as a literal character.
+_SYSTEM_PAIR_MARKS = set(QUOTE_MARKS) | _CURLY_AND_JAPANESE_CLOSE | {"‘", "’", "'"}
+
+
 def _get_system_outer_pairs(source):
-    paired = _paired_quote_intervals(source, 0, len(source), unpaired=[]) or []
-    return _get_outer_quote_intervals(paired, get_single_quoted_speech_spans(source)) or ()
+    unpaired = []
+    paired = _paired_quote_intervals(source, 0, len(source), unpaired=unpaired) or []
+    # The walk gives up a whole unpaired stretch. A pair wholly inside it, such
+    # as `“key”` in `"Find the “key””`, still pairs once the stretch's own marks
+    # are set aside.
+    for begin, end in unpaired:
+        inner = begin + (source[begin] in _SYSTEM_PAIR_MARKS)
+        paired += [(inner + left, inner + right) for left, right in _get_system_outer_pairs(source[inner:end - 1])]
+    return _get_outer_quote_intervals(paired, _get_system_single_spans(source)) or ()
+
+
+def _get_system_single_spans(source):
+    """-> `get_single_quoted_speech_spans` of a message, with each stranded opener set aside.
+
+    The scanner abstains on a whole nest when its outer opener never closes,
+    so `‘Hero’` in `‘Dash ‘Hero’` is not read. Within one message that opener
+    is unpaired, as a strict walk's stretch is.
+    """
+    spans = get_single_quoted_speech_spans(source)
+    found = set(spans)
+    text = source
+    for pos, char in enumerate(source):
+        if (char in _SINGLE_QUOTE_OPEN_CLOSE and (not pos or not source[pos - 1].isalnum())
+                and not any(a <= pos <= b for a, _, _, b in found)):
+            text = text[:pos] + " " + text[pos + 1:]
+            found.update(get_single_quoted_speech_spans(text))
+    return sorted(found) if len(found) > len(spans) else spans
 
 
 def _fold_word_text(text):
@@ -5520,7 +5574,7 @@ def _get_folded_word_offsets(text):
 
 def _get_system_literal_marks(source, entries, *, first=None):
     """Locate marks the model copied into a SYSTEM row, before pairing quotes."""
-    marks = set(QUOTE_MARKS) | _CURLY_AND_JAPANESE_CLOSE | {"‘", "’", "'"}
+    marks = _SYSTEM_PAIR_MARKS
     # A checkpoint supplies all remaining rows. Stop at this chunk so
     # later messages cannot claim its last mark or cause a full rescan.
     limit = len(tokens(source)) if first is not None else None
@@ -5675,8 +5729,9 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     source_tokens = tokens(source_text)
     if any(isinstance(entry, dict) and entry.get("source_label") for entry in entries):
         source_regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions", [])
-        if any(region.get("source_label") for region in source_regions):
-            source_tokens = tokens(" ".join(region["text"] for region in source_regions))
+        label_source = _get_label_rewritten_source(entries, source_regions)
+        if label_source is not None:
+            source_tokens = tokens(label_source)
     output_text = " ".join(output_parts)
     output_tokens = tokens(output_text)
     sc, oc = len(source_tokens), len(output_tokens)
