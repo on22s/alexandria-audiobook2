@@ -3531,6 +3531,12 @@ def _prepare_fallback_toc_list(toc):
                 child.attrib.pop('href', None)
             elif _local(child.tag) == 'a' or child in emptied:
                 _remove_keeping_tail(parent, child)
+            elif (_local(child.tag) == 'li' and len(child) == 1 and _local(child[0].tag) == 'ol'
+                  and not (child.text or '').strip()):
+                # An item whose only label was a dead link would start with
+                # its sublist. Lift the sublist's items, as list repair does.
+                index = list(parent).index(child)
+                parent[index:index + 1] = list(child[0])
         if not len(parent) and not (parent.text or '').strip():
             if _local(parent.tag) in ('ol', 'ul'):
                 if parent not in toc:
