@@ -13,7 +13,9 @@ MAPPING = ".local_books.tsv"
 
 
 def normalize_name(data):
-    text = data.decode("utf-8", "surrogateescape").lower().replace("&", " and ")
+    text = data.decode("utf-8", "surrogateescape")
+    # Split CamelCase before lowercasing so TitleVol3 reads as "title vol 3".
+    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text).lower().replace("&", " and ")
     return re.sub(r"[\W_]+", " ", text).strip()
 
 
@@ -35,13 +37,17 @@ def count_tracked_matches(root, *, titles_only=False):
     # Slugs can omit the conjunction entirely. Keep the spelled-out form too.
     names |= {name.replace(" and ", " ") for name in names}
     compact = {name.replace(" ", "") for name in names}
-    # Allow joins inside a title, but don't match a prefix of a longer word.
-    joined = {name: re.compile(r"\b" + " ?".join(name) + r"\b")
+    # Bound on letters only: digits act as separators (title03, 03title),
+    # but a longer word (sampleorbital, resampleorbit) is not a match.
+    letter = r"[^\W\d_]"
+    spaced = [re.compile(rf"(?<!{letter}){re.escape(name)}(?!{letter})") for name in names]
+    # Allow joins inside a title, but only for titles long enough to be distinctive.
+    joined = {name: re.compile(rf"(?<!{letter})" + " ?".join(map(re.escape, name)) + rf"(?!{letter})")
               for name in compact if len(name) >= 7}
 
     def matches(raw):
         text = normalize_name(raw)
-        if any(name in text for name in names):
+        if any(pattern.search(text) for pattern in spaced):
             return True
         compact_text = text.replace(" ", "")
         return any(name in compact_text and pattern.search(text) for name, pattern in joined.items())
@@ -89,6 +95,8 @@ class LocalBookNameTests(unittest.TestCase):
                 b"local_book_a\tSample  Orbit\n"
                 b"local_book_a_alias\tLion's Sun & Moon\n"
                 b"local_book_d\tRock and Reed\n"
+                b"local_book_b\tBig Fern\n"
+                b"local_book_c_alias\tOx Cart\n"
                 b"local_book_c\tToy [2]\n"
                 b"local_book_b_pair\tBlue_Moon.wav|Silver-Trail.epub\n"
                 b"collect_7\t$APP/uploads/Outer Rim.txt\n")
@@ -104,6 +112,12 @@ class LocalBookNameTests(unittest.TestCase):
                 "prefix_LionsSunAndMoon_suffix.json": b"",
                 "punctuation": b"lion.s/sun&moon",
                 "reverse": b"rock&reed",
+                "digits_after": b"sampleorbit03",
+                "digits_before": b"03sampleorbit",
+                "camel_digit": b"SampleOrbit2",
+                "camel_volume": b"SampleOrbitVol3",
+                "camel_prefix": b"tightGateSampleOrbit",
+                "seven_joined": b"bigfern",
                 "short": b"toy.2",
                 "audio": b"blue moon",
                 "source": b"silver trail",
@@ -115,6 +129,6 @@ class LocalBookNameTests(unittest.TestCase):
             subprocess.run(["git", "add", "--", *records], cwd=root, env=env, check=True)
             self.assertEqual(len(records), count_tracked_matches(root))
             self.assertEqual(len(records) - 4, count_tracked_matches(root, titles_only=True))
-            (root / "safe").write_bytes(b"SampleOrbital toy2 local_book_a $APP/uploads/Other.txt")
+            (root / "safe").write_bytes(b"SampleOrbital resampleorbit oxcart toy2 local_book_a $APP/uploads/Other.txt")
             subprocess.run(["git", "add", "safe"], cwd=root, env=env, check=True)
             self.assertEqual(len(records), count_tracked_matches(root))

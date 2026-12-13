@@ -141,3 +141,15 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
                 self.assertEqual([first, "sample_sample_orbit.zip", "Sample Orbit"],
                                  result.stdout.splitlines()[0].split("\t")[:3])
                 self.assertEqual(["plain.zip", "plain"], result.stdout.splitlines()[2].split("\t")[1:3])
+
+    def test_restored_zip_name_keeps_ampersand_and_drops_crlf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / '.local_books.tsv').write_bytes(b'local_book_a\tSun & Moon\r\n')
+            listing = root / 'rows.tsv'
+            listing.write_text('tag\tpre_local_book_a.zip\tlocal_book_a\t1\n')
+            result = subprocess.run(['bash', '-c', f'source {ROOT}/run_chains/lib/local_books.sh && '
+                                     'get_local_dataset_rows "$1" "$2" "$3"', 'test', str(root), str(listing),
+                                     sys.executable], capture_output=True, text=True, timeout=10, check=True)
+            self.assertEqual(['tag', 'pre_sun_&_moon.zip', 'Sun & Moon', '1'],
+                             result.stdout.rstrip('\n').split('\t'))

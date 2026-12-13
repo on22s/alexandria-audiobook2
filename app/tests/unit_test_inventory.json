@@ -558,6 +558,7 @@
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_failed_workers_still_attempt_later_pairs_and_cannot_print_success"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_interrupt_preserves_130_and_does_not_dispatch_more_pairs"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_missing_mapping_refuses_before_worker"
+    , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_restored_zip_name_keeps_ampersand_and_drops_crlf"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_success_requires_all_three_workers"
   ]
   , "test_argparse_help_strings": [

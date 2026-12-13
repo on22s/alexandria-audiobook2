@@ -7,6 +7,7 @@ get_local_book() {
         return 1
     fi
     while IFS=$'\t' read -r id value || [[ -n $id ]]; do
+        value=${value%$'\r'}
         if [[ $id == "$2" && -n $value ]]; then
             printf '%s\n' "$value"
             return 0
@@ -45,7 +46,7 @@ with open(sys.argv[1], encoding="utf-8") as source:
         if [[ $book == local_book_* ]]; then
             title=$(get_local_book "$root" "$book") || return 1
             slug=${title,,}
-            zip=${zip/"$book"/${slug// /_}}
+            zip=${zip/"$book"/"${slug// /_}"}
             book=$title
         fi
         printf '%s\t%s\t%s\t%s\n' "$name" "$zip" "$book" "$score"

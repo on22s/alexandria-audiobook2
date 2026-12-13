@@ -1050,20 +1050,18 @@
  ],
  "provenance": {
   "script": "goal_evidence_audit.py",
-  "written": "2026-12-12T17:26:43",
+  "written": "2026-12-12T19:16:02",
   "host": "mitch-linux",
   "git": {
-   "commit": "feaa1bba6c2105cbc9c720b16ed6d334c7b0a882",
+   "commit": "3c596b83327e184cb1c96e09fddaed487e4283ee",
    "branch": "fix/repo-hygiene-signals",
    "dirty": true,
-   "source_state": "dirty:15070f822f9a",
+   "source_state": "dirty:ae28379a76c7",
    "source_state_detail": null,
    "modified_tracked_files": [
     "M  app/tests/test_archived_corpus_failures.py",
     "M  app/tests/test_local_book_names.py",
-    "M  app/tests/test_preparer_restart_lock.py",
-    "M  app/tests/test_subset_run_receipts.py",
-    "M  run_with_restart.sh"
+    "M  run_chains/lib/local_books.sh"
    ],
    "untracked_harness_files": null,
    "harness_sha256": "44204df05caf7a6ed3712b3233ecf30d67c5be21d4f3cd3e49a1d2415a5df89f",
