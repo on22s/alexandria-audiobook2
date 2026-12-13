@@ -4406,6 +4406,7 @@
   "script.upload.ambiguous-navigation": "The EPUB table of contents can be read in two encodings. Check the chapter titles before recording.",
   "script.upload.label": "Select Book/Novel (Text, Markdown, EPUB, or DOCX)",
   "script.upload.loading": "Loading file...",
+  "script.upload.missing-nav-target": "Read-along export will skip table of contents links to missing files, including {href}.",
   "script.upload.no-file": "No file loaded. Please select a text file first.",
   "script.upload.readaloud-warning": "Read-along export is unavailable. {detail}",
   "script.upload.rebuilt-nav": "Could not use EPUB navigation files {members}. Read-along export will rebuild navigation from the NCX.",
