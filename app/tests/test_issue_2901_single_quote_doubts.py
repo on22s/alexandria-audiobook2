@@ -351,7 +351,10 @@ class RecoveryRouteTests(unittest.TestCase):
                      ("NARRATOR", "Mara said."))
         narrated = [rows[0], dict(rows[1], type="NARRATOR"), *rows[2:]]
         for mode, text, paste, refused in (
-                ("quotes", source, narrated, [2, 3]), ("llm", source, narrated, [2, 3]),
+                # The lights paragraph is unmarked. Only Auto also
+                # leaves the opening words of the song to the model.
+                ("quotes", source, narrated, [2]), ("llm", source, narrated, [2]),
+                ("quotes", source, rows, []), ("llm", source, rows, []),
                 ("auto", source, narrated, []), ("auto", source.replace("”", ""), rows, [])):
             with self.subTest(mode=mode, source=text):
                 # Quotes can resolve this chunk without a request. Force the
