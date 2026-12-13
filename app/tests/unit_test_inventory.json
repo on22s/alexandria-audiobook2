@@ -9034,6 +9034,7 @@
     , "tests.test_gpu_pause_status_batch.PauseStatusBatchTests.test_nvidia_memory_query_uses_visible_selector_and_failure_does_not_report_number"
     , "tests.test_gpu_pause_status_batch.PauseStatusBatchTests.test_pending_native_start_token_rejects_reused_pid_and_legacy_marker"
     , "tests.test_gpu_pause_status_batch.PauseStatusBatchTests.test_start_survives_more_than_200_queued_records_but_terminal_still_clears"
+    , "tests.test_gpu_pause_status_batch.PauseStatusBatchTests.test_stop_failure_still_closes_both_handles_and_keeps_first_error"
   ]
   , "test_gpu_progress": [
     "tests.test_gpu_progress.GpuProgressTests.test_actual_published_artifact_resets_phase_without_carrying_old_rate"
@@ -11425,7 +11426,8 @@
     , "tests.test_m4b_cancellation.M4bCancellationTests.test_timeout_and_progress_callback_failure_reap_real_encoder"
   ]
   , "test_m4b_cover_admission": [
-    "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_accepted_covers_survive_actual_m4b_mux_as_attached_picture"
+    "tests.test_m4b_cover_admission.CoverToolTimeoutTests.test_budget_adds_the_measured_encode_up_to_the_cap"
+    , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_accepted_covers_survive_actual_m4b_mux_as_attached_picture"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_decoder_pixel_limits_and_publication_failure_preserve_prior_cover"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_finished_cover_probe_rejects_duplicate_nonfinite_and_wrong_typed_data"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_invalid_and_truncated_uploads_preserve_prior_cover_and_remove_owned_stage"
@@ -12936,9 +12938,11 @@
     , "tests.test_pidfd_compatibility.LibcFallbackTests.test_signals_a_real_child"
     , "tests.test_pidfd_compatibility.NativePidfdCompatibilityTests.test_real_probe_picks_the_available_implementation_and_signals_a_child"
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_departed_process_is_not_recorded_as_signalled"
+    , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_host_procfs_refuses_worker_before_launch_even_when_pid_numbers_coincide"
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_kernel_open_failure_preserves_errno_without_sending"
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_legacy_probe_preserves_errno_and_closes_on_signal_failure"
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_legacy_python_uses_libc_handles_with_same_probe"
+    , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_local_procfs_still_requires_readable_children"
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_missing_python_operation_refuses_admission"
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_permission_failure_propagates_and_closes_handle"
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_probe_checks_signal_zero_and_closes_descriptor"
@@ -19704,7 +19708,8 @@
     , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_selected_models_replace_stale_local_profile_and_mirror"
   ]
   , "test_start_server_identity": [
-    "tests.test_start_server_identity.StartServerIdentityTests.test_live_http_identity_changes_are_rejected_even_with_matching_process_arguments"
+    "tests.test_start_server_identity.ServerStopTests.test_exit_during_stat_read_is_normal_but_permission_error_propagates"
+    , "tests.test_start_server_identity.StartServerIdentityTests.test_live_http_identity_changes_are_rejected_even_with_matching_process_arguments"
     , "tests.test_start_server_identity.StartServerIdentityTests.test_native_reuse_requires_matching_model_adapter_context_kv_and_gpu_flags"
     , "tests.test_start_server_identity.StartServerIdentityTests.test_new_launch_preserves_previous_failure_diagnostics"
   ]
@@ -19984,6 +19989,8 @@
     , "tests.test_support.FixtureCapabilityTests.test_temp_cleanup_failure_is_not_a_capability_skip"
     , "tests.test_support.FixtureCapabilityTests.test_temp_setup_failure_is_not_a_capability_skip"
     , "tests.test_support.FixtureCapabilityTests.test_unexpected_probe_failure_is_not_a_skip"
+    , "tests.test_support.FixtureCapabilityTests.test_windows_bash_cold_start_retries_once_and_caches_only_native_shell"
+    , "tests.test_support.FixtureCapabilityTests.test_windows_shell_probe_retries_only_a_timeout"
     , "tests.test_support.RemoteFilesystemFixtureTests.test_pipe_timeout_reaps_child_and_joins_reader"
     , "tests.test_support.RemoteFilesystemFixtureTests.test_remote_escape_and_unknown_commands_fail_before_mutation"
     , "tests.test_support.RemoteFilesystemFixtureTests.test_staging_and_cleanup_preserve_foreign_files_and_posix_names"

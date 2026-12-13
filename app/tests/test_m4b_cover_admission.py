@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import warnings
 from unittest.mock import patch
@@ -22,10 +23,22 @@ from tests import test_chapter_export as fixtures
 COVER_TOOL_TIMEOUT = 30
 
 
+def get_cover_tool_timeout(started):
+    """Allow one extra fixture encode at this runner's speed, up to the cover test cap."""
+    return min(COVER_TOOL_TIMEOUT, 10 + time.monotonic() - started)
+
+
 def image_bytes(fmt):
     data = io.BytesIO()
     Image.new('RGB', (32, 24), (30, 100, 170)).save(data, format=fmt)
     return data.getvalue()
+
+
+class CoverToolTimeoutTests(unittest.TestCase):
+    def test_budget_adds_the_measured_encode_up_to_the_cap(self):
+        for elapsed, expected in ((0, 10), (11, 21), (100, COVER_TOOL_TIMEOUT)):
+            with self.subTest(elapsed=elapsed), patch.object(time, 'monotonic', return_value=1000 + elapsed):
+                self.assertEqual(expected, get_cover_tool_timeout(1000))
 
 
 class M4bCoverAdmissionTests(unittest.TestCase):

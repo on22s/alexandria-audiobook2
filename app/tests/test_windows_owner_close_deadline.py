@@ -1,12 +1,14 @@
 """Mocked Win32 failures exercise bounded cleanup and real task lifecycle."""
 import asyncio
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import io
 import json
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -18,8 +20,6 @@ from tests.test_windows_subprocess_job import JobApiFixture
 
 class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
     def setUp(self):
-        self.real_monotonic = time.monotonic
-        self.real_sleep = time.sleep
         self.api = JobApiFixture()
         self.api.counts = [1]
         self.api.fail = 'terminate'
@@ -29,12 +29,15 @@ class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
         self.process = Mock(pid=9001, stdout=io.StringIO(''), returncode=0)
         self.process.wait.return_value = 0
         self.process.poll.return_value = 0
+        # The owner passes an absolute deadline to the job. Both need the
+        # same clock, while unrelated threads must keep the real time module.
+        clock = SimpleNamespace(monotonic=lambda: self.clock, sleep=self.advance)
         self.patches = [
             patch.object(jobs, 'get_windows_job_api', return_value=self.api),
             patch.object(jobs.ctypes, 'get_last_error', return_value=5, create=True),
             patch.object(jobs.ctypes, 'FormatError', return_value='synthetic failure', create=True),
-            patch.object(owner.time, 'monotonic', side_effect=lambda: self.clock),
-            patch.object(owner.time, 'sleep', side_effect=self.advance),
+            patch.object(owner, 'time', clock),
+            patch.object(jobs, 'time', clock),
         ]
         for patched in self.patches:
             patched.start()
@@ -86,17 +89,17 @@ class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
 
     def test_transient_failure_returns_within_real_wall_clock_deadline(self):
         timeout = .08
-        with patch.object(owner.time, 'monotonic', self.real_monotonic), \
-             patch.object(owner.time, 'sleep', self.real_sleep), \
+        with patch.object(owner, 'time', time), \
+             patch.object(jobs, 'time', time), \
              patch.object(owner, 'WINDOWS_OWNER_CLOSE_TIMEOUT_SECONDS', timeout), \
              patch.object(jobs.ctypes, 'get_last_error', return_value=170), \
              patch.object(owner.logging, 'exception'), \
              patch('review_startup.record_failure'):
             started = time.perf_counter()
-            deadline = self.real_monotonic() + timeout
+            deadline = time.monotonic() + timeout
             with self.assertRaisesRegex(OSError, 'deadline exceeded.*Win32 error 170'):
                 self.control.close()
-            self.assertGreaterEqual(self.real_monotonic(), deadline)
+            self.assertGreaterEqual(time.monotonic(), deadline)
             elapsed = time.perf_counter() - started
         self.assertLess(elapsed, 1)
 
@@ -476,6 +479,13 @@ class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
         self.assertIsNotNone(self.job.handle)
 
     def test_codeless_failure_marks_task_failed_and_retains_leases(self):
+        def sleep_in_background():
+            for _ in range(3):
+                time.sleep(.001)
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(sleep_in_background).result()
+        self.assertEqual([], self.delays)
         with patch.object(self.job, 'terminate',
                           side_effect=OSError('injected unknown termination failure')):
             self.check_failed_task(error_code=None)

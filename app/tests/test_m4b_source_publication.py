@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +19,7 @@ from tests import test_m4b_export_quality as audio_fixture
 from tests import test_export_task_results as task_fixture
 from routers import editor, script
 import core
-from tests.test_m4b_cover_admission import image_bytes
+from tests.test_m4b_cover_admission import get_cover_tool_timeout, image_bytes
 from tests.test_upload_publication_source import epub, TEXT
 
 
@@ -158,9 +159,9 @@ class M4bSourcePublicationTests(unittest.TestCase):
         return {'expected_book_token': review['book_token'], 'expected_revision': review['revision'],
                 'origin_id': review['captured']['document']['candidates'][0]['id'], 'reviewed': False}
 
-    def probe(self, root):
+    def probe(self, root, timeout):
         return json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format',
-            '-show_streams', '-of', 'json', str(root / 'audiobook.m4b')], timeout=10))
+            '-show_streams', '-of', 'json', str(root / 'audiobook.m4b')], timeout=timeout))
 
     def assert_clean(self, root):
         self.assertFalse(list(root.glob('.m4b-source-cover-*')))
@@ -176,17 +177,19 @@ class M4bSourcePublicationTests(unittest.TestCase):
         for fmt in ('PNG', 'JPEG'):
             with self.subTest(format=fmt), self.fixture(fmt) as (root, manager, row):
                 choice = self.selection(root)
+                started = time.monotonic()
                 success, message = manager.merge_m4b(metadata={'title': 'Entered title', 'author': 'Entered author'},
                     source_cover=choice, expected_book_token=choice['expected_book_token'])
                 self.assertTrue(success, message)
-                actual = self.probe(root)
+                timeout = get_cover_tool_timeout(started)
+                actual = self.probe(root, timeout)
                 self.assertEqual('Entered title', actual['format']['tags']['title'])
                 self.assertEqual('Entered author', actual['format']['tags']['artist'])
                 pictures = [stream for stream in actual['streams'] if stream.get('disposition', {}).get('attached_pic')]
                 self.assertEqual(1, len(pictures))
                 self.assertEqual((32, 24), (pictures[0]['width'], pictures[0]['height']))
                 image = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(root / 'audiobook.m4b'),
-                    '-map', '0:v:0', '-frames:v', '1', '-c:v', 'copy', '-f', 'image2pipe', 'pipe:1'], timeout=10)
+                    '-map', '0:v:0', '-frames:v', '1', '-c:v', 'copy', '-f', 'image2pipe', 'pipe:1'], timeout=timeout)
                 self.assertEqual(row['cover']['sha256'], hashlib.sha256(image).hexdigest())
                 self.assertFalse((root / 'm4b_cover.jpg').exists())
                 self.assert_clean(root)
@@ -194,9 +197,10 @@ class M4bSourcePublicationTests(unittest.TestCase):
     def test_absent_and_intentionally_empty_title_differ_and_source_cover_is_opt_in(self):
         with self.fixture() as (root, manager, _):
             for metadata, expected in (({}, 'Audiobook'), ({'title': '', 'author': ''}, '')):
+                started = time.monotonic()
                 success, message = manager.merge_m4b(metadata=metadata)
                 self.assertTrue(success, message)
-                actual = self.probe(root)
+                actual = self.probe(root, get_cover_tool_timeout(started))
                 self.assertEqual(expected, actual['format']['tags'].get('title', ''))
                 self.assertFalse(any(stream.get('disposition', {}).get('attached_pic') for stream in actual['streams']))
                 self.assert_clean(root)
@@ -205,9 +209,11 @@ class M4bSourcePublicationTests(unittest.TestCase):
         with self.fixture() as (root, manager, _):
             choice = self.selection(root); choice['expected_revision'] = '0' * 64
             manual = root / 'm4b_cover.jpg'; raw = image_bytes('JPEG'); manual.write_bytes(raw)
+            started = time.monotonic()
             success, message = manager.merge_m4b(metadata={'cover_path': str(manual)}, source_cover=choice)
             self.assertTrue(success, message)
-            pictures = [stream for stream in self.probe(root)['streams'] if stream.get('disposition', {}).get('attached_pic')]
+            actual = self.probe(root, get_cover_tool_timeout(started))
+            pictures = [stream for stream in actual['streams'] if stream.get('disposition', {}).get('attached_pic')]
             self.assertEqual('mjpeg', pictures[0]['codec_name'])
             self.assertEqual(raw, manual.read_bytes()); self.assert_clean(root)
 
@@ -216,13 +222,14 @@ class M4bSourcePublicationTests(unittest.TestCase):
             choice = self.selection(root)
             with patch.object(core, 'DATA_DIR', str(root)), patch.object(script, 'DATA_DIR', str(root)), \
                     patch.object(editor, 'DATA_DIR', str(root)), patch.object(editor, 'project_manager', manager):
+                started = time.monotonic()
                 response = client.post('/api/merge_m4b', json={'title': 'HTTP entered title', 'author': '',
                     'source_cover': choice, 'expected_book_token': choice['expected_book_token']})
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual('done', states['m4b_export']['result']['status'])
                 self.assertFalse(states['m4b_export']['running'])
                 self.assertFalse(core._task_claims); self.assertFalse(core._gpu_leases)
-                actual = self.probe(root)
+                actual = self.probe(root, get_cover_tool_timeout(started))
                 self.assertEqual('HTTP entered title', actual['format']['tags']['title'])
                 self.assertEqual('', actual['format']['tags'].get('artist', ''))
                 self.assertTrue(any(row.get('disposition', {}).get('attached_pic') for row in actual['streams']))
