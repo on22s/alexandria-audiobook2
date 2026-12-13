@@ -215,11 +215,11 @@ def _keep_cancellation_primary(error, cancellation_types=(OwnedSubprocessCancell
         raise
 
 
-def keep_export_cancellation_primary():
+def keep_export_cancellation_primary(error, cancellation_errors=()):
     """Guard only a failed stop. Owner close must still reach the task runner."""
     # Queue and remote launchers deploy subprocess_ownership by itself.
     from audio_generation_owner import ExportCancelled
-    return _keep_cancellation_primary(sys.exc_info()[1], (OwnedSubprocessCancelled, ExportCancelled))
+    return _keep_cancellation_primary(error, (OwnedSubprocessCancelled, ExportCancelled, cancellation_errors))
 
 
 def release_owned_subprocess(process, error=None):
@@ -422,6 +422,15 @@ def get_process_identity(pid):
 def ensure_procfs_descendant_support():
     """Refuse work if Linux cannot enumerate the live reaper's children."""
     pid = os.getpid()
+    # NStgid lists process IDs from the procfs mount's PID namespace down
+    # to ours. Even equal numbers in two namespaces are unsafe for pidfds.
+    try:
+        status = Path("/proc/self/status").read_bytes()
+    except OSError as error:
+        raise OSError(error.errno, "Subprocess ownership requires a readable procfs status to check the PID namespace") from error
+    ids = next((line.split()[1:] for line in status.splitlines() if line.startswith(b"NStgid:")), [])
+    if ids != [str(pid).encode()]:
+        raise OSError(errno.ENOTSUP, "Subprocess ownership requires procfs in the current PID namespace")
     try:
         Path(f"/proc/{pid}/task/{pid}/children").read_text()
     except OSError as error:

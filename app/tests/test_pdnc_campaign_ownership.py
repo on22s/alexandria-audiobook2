@@ -155,17 +155,7 @@ p=r/'ab_test_runtime/experiments'/('pdnc_evidence__'+phase+'__local-llamacpp.jso
             (self.root / 'server.pid').write_text(str(external.pid))
         process = self.launch(CHAIN, FIXTURE_EVALUATOR_BLOCK='1')
         self.wait_marker('blocked', process)
-        # wait_marker only proves the marker exists; the child may still be writing
-        # it. Re-read until it parses as a whole document, bounded like wait_marker.
-        deadline = time.monotonic() + 5
-        while True:
-            try:
-                child = json.loads((self.root / 'blocked').read_text())['evaluator']
-                break
-            except (OSError, ValueError):
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(.01)
+        child = json.loads((self.root / 'blocked').read_text())['evaluator']
         server = int((self.root / 'server.pid').read_text())
         if sent_signal is None:
             (self.root / 'release').touch()
