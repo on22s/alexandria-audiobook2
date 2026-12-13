@@ -101,6 +101,6 @@ absent or non-HTML).
 `tools/fuzz/corpus/epub_parity/` includes the #2350 regression seeds
 `regression_2350_non_nav_linear_no.bin` (a non-navigation nav-candidate spine
 document with `linear="no"`, which extraction used to narrate while
-`load_epub` skipped it) and `regression_2350_non_linear_chapter.bin` (one
-`linear="no"` story chapter, so parity mode generates the non-linear chapter
-shape).
+`load_epub` skipped it) and `regression_2350_non_linear_chapter.bin` (two
+`linear="no"` story chapters). The target fails if either reader emits a
+story chapter sentinel for the second seed.

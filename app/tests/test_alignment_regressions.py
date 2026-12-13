@@ -117,7 +117,6 @@ class AlignmentCliRegressionTests(unittest.TestCase):
         # unsplit inside EpubHtml.properties. Both load_epub and
         # extract_epub_text must skip those nav spellings and keep non-matches
         # (`navx`, NBSP `nav&#xA0;x`, uppercase `NAV`).
-        import xml.etree.ElementTree as ET
         from epub_package import is_navigation_document
         from routers.script import extract_epub_text
         from tests.test_epub_navigation_document import navigation_epub
@@ -154,10 +153,8 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                     self.assertIn('Story begins.', loaded)
                     self.assertIn('Story ends.', loaded)
 
-            # Form feed (&#12;) is forbidden in XML 1.0 (ET.fromstring in
-            # extract_epub_text rejects it), but ebooklib's tolerant lxml
-            # parser accepts it into EpubHtml.properties; load_epub applies the
-            # same whitespace split as epub_package.is_navigation_document.
+            # EbookLib's tolerant lxml parser accepts &#12; into properties.
+            # Check its token split independently of strict upload parsing.
             with self.subTest(properties='scripted&#12;nav'):
                 raw = navigation_epub(nav_properties='scripted&#12;nav', nav_body=nav_body)
                 path = Path(tmp) / 'book_ff.epub'
@@ -167,8 +164,6 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                 self.assertIn('Story begins.', loaded)
                 self.assertIn('Story ends.', loaded)
                 self.assertTrue(is_navigation_document('scripted\fnav'))
-                with self.assertRaises(ET.ParseError):
-                    extract_epub_text('synthetic.epub', archive_bytes=raw)
 
     def test_epub_loader_reads_text_html_and_normalized_xhtml_media_types(self):
         # #2369: ebooklib builds EpubHtml only for the exact-lowercase

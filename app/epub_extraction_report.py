@@ -28,6 +28,7 @@ class EpubExtractionReport:
         # resource, so a hidden-free or non-XHTML book keeps origin/main's
         # content_policy instead of claiming a policy it never exercised.
         self.html_hidden_omitted = False
+        self.non_linear_skipped = False
 
     def note_html_hidden_omitted(self):
         """Record that hidden omission applied to an included resource."""
@@ -48,6 +49,8 @@ class EpubExtractionReport:
                 and self.row_bytes + size <= MAX_REPORT_ROWS_BYTES)
 
     def apply_row(self, kind, **values):
+        if kind == 'spine' and values.get('reason') == 'non_linear_spine_item':
+            self.non_linear_skipped = True
         row = {'kind': kind}
         truncated = []
         for name, value in values.items():
@@ -128,6 +131,7 @@ class EpubExtractionReport:
     def get_report(self, text):
         content_policy = ('spine_order; style_script_title_not_spoken; '
                           + ('html_hidden_not_spoken; ' if self.html_hidden_omitted else '')
+                          + ('non_linear_spine_item_not_spoken; ' if self.non_linear_skipped else '')
                           + 'navigation_document_not_spoken; no_front_back_matter_exclusion')
         return {
             'schema_version': 1,
