@@ -1595,6 +1595,15 @@ class ModelSystemTests(unittest.TestCase):
                     source = f'Mara read it. {lead}"Level up.\n\n"Run!" Bob said.'
                     for text in (f"{lead}Level up.", f'{lead}"Level up.'):
                         self.assertTrue(judge(source, [("NARRATOR", "Mara read it."), ("SYSTEM", text)] + tail))
+                    # A whole-quoted message continued over two paragraphs keeps its
+                    # format character, and its marks read as they do without one.
+                    source = f"Mara said.\n\n{lead}“Level up.\n\n“Skill acquired.”\n\n“Run!” Bob said."
+                    for text, valid in ((f"{lead}Level up.\n\nSkill acquired.", True),
+                                        (f"{lead}Level up. Skill acquired.", True),
+                                        ("Level up.\n\nSkill acquired.", False),
+                                        (f"{lead}Level up.\n\n“Skill acquired.", False),
+                                        (f"{lead}“Level up.\n\n“Skill acquired.”", True)):
+                        self.assertEqual(valid, judge(source, [("NARRATOR", "Mara said."), ("SYSTEM", text)] + tail))
 
     def test_order_and_trailing_symbols_bind_even_when_recall_passes(self):
         params = support.get_params("llm", model_system=True)
