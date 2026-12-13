@@ -1699,7 +1699,8 @@ def validate_segment_for_params(source_text, entries, params, quote_analysis=Non
     if getattr(params, "bracket_roles", None) and isinstance(entries, list):
         quote_analysis = get_segment_analysis(source_text, params, quote_analysis)
         gate_entries = get_bracket_gate_rows(source_text, entries, get_bracket_paragraphs(
-            source_text, quote_analysis, params.bracket_roles))
+            source_text, quote_analysis, params.bracket_roles,
+            system_rows=entries if is_model_system_allowed(params) else ()))
     quality = validate_segment_quality(
         source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params),
         model_system=is_model_system_allowed(params),
@@ -4409,7 +4410,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             # The book's bracket choice (#2808), after the chunk's rows are
             # final, the same way for model and quote-mark chunks.
             seg, bracket_counts = get_bracket_role_rows(chunks[i], seg, get_bracket_paragraphs(
-                chunks[i], quote_analyses[i], params.bracket_roles), origin="marks" if by_marks else "model")
+                chunks[i], quote_analyses[i], params.bracket_roles,
+                system_rows=seg if is_model_system_allowed(params) else ()), origin="marks" if by_marks else "model")
             for key, count in bracket_counts.items():
                 bracket_totals[key] += count
             if any(bracket_counts.values()):
