@@ -50,6 +50,42 @@ class RubyCollector:
         self.pairs = []
         self._base = []
         self._reading = None
+        self._parents = []
+        self._fallback = 0
+
+    def start_tag(self, tag):
+        """Open a descendant of the current ruby."""
+        if tag == RUBY_FALLBACK_TAG:
+            self._fallback += 1
+        elif not self._fallback:
+            if tag == RUBY_TAG:
+                self._parents.append((self.pairs, self._base, self._reading))
+                self.pairs, self._base, self._reading = [], [], None
+            elif tag == RUBY_READING_TAG:
+                self.start_reading()
+
+    def end_tag(self, tag):
+        """Fold a nested reading into its parent. Return true at the outer close."""
+        if self._fallback:
+            if tag == RUBY_FALLBACK_TAG:
+                self._fallback -= 1
+        elif tag == RUBY_READING_TAG:
+            self.end_reading()
+        elif tag == RUBY_TAG:
+            self.end_reading()
+            if not self._parents:
+                return True
+            spoken = self.get_spoken_text()
+            self.pairs, self._base, self._reading = self._parents.pop()
+            self.add(spoken)
+        return False
+
+    def finish(self):
+        """Keep the spoken prefix when a tolerant HTML chapter ends early."""
+        self._fallback = 0
+        while not self.end_tag(RUBY_TAG):
+            pass
+        return self.get_spoken_text()
 
     def start_reading(self):
         self._reading = []
@@ -60,7 +96,8 @@ class RubyCollector:
             self._base, self._reading = [], None
 
     def add(self, text):
-        (self._base if self._reading is None else self._reading).append(text)
+        if not self._fallback:
+            (self._base if self._reading is None else self._reading).append(text)
 
     def get_spoken_text(self):
         pairs = list(self.pairs)
