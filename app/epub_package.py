@@ -665,19 +665,17 @@ class EpubResourceResolver:
         }
         self._declared_paths = frozenset(
             path for path in declared_paths if isinstance(path, str) and path)
-        # A declared path absent from the archive can claim at most one
-        # undeclared member. Two such paths with the same key make that member
-        # shared, so neither may read it. No declaration filter is needed here:
-        # ``resolve`` returns before this check when the single candidate is a
-        # declared path (or a reserved OCF member), so such a claim can never be
-        # used.
+        # Even a third spelling of a missing manifest path must not
+        # borrow another item's declared file for a navigation label.
+        self._missing_declared_keys = set()
         claims = {}
         for path in self._declared_paths:
             if self._exact_counts.get(path, 0) >= 1:
                 continue
-            candidates = self._by_key.get(get_epub_resource_key(path), ())
-            if len(candidates) == 1:
-                claims.setdefault(get_epub_resource_key(path), set()).add(path)
+            key = get_epub_resource_key(path)
+            self._missing_declared_keys.add(key)
+            if len(self._by_key.get(key, ())) == 1:
+                claims.setdefault(key, set()).add(path)
         self._shared_recovery_paths = {
             key: frozenset(paths) for key, paths in claims.items()
             if len(paths) > 1
@@ -690,13 +688,14 @@ class EpubResourceResolver:
             (name, count) for name, count in self._exact_counts.items()
             if count > 1))
 
-    def is_declared(self, path):
-        return path in self._declared_paths
+    def has_missing_declaration(self, path):
+        return get_epub_resource_key(path) in self._missing_declared_keys
 
     def resolve_navigation_target(self, path, *, spine_index=None, for_title=False):
         """A link may point at a declared file without claiming it as a manifest item."""
+        allow_declared = not self.has_missing_declaration(path) and (not for_title or spine_index is not None)
         return self.resolve(path, spine_index=spine_index, context='navigation target',
-                            allow_declared=not self.is_declared(path) and (not for_title or spine_index is not None))
+                            allow_declared=allow_declared)
 
     def resolve(self, path, *, spine_index=None, context=None, allow_declared=False):
         """Return ``(member_name, recovered)``, or ``(None, False)`` if absent.
