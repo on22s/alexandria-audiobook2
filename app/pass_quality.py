@@ -1904,6 +1904,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     nested_straight = False
     inner_terms = []
     unverified_split = unverified_continuation
+    mismatched_opener = False
     crossed_paragraph = False
     unverified_dash = False  # dash line had interior break without tag evidence
     unpaired_opener = False  # stray mid-paragraph opening quote ignored without a repair
@@ -2177,11 +2178,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     unverified_split |= unverified_continuation
                 else:
                     crossed_paragraph = _DEFER_UNMARKED_QUOTE_PARAGRAPHS
-                    # A different opener can bring its own closer. Without
-                    # a local outer pair it cannot settle the carried speech.
-                    if (crossed_paragraph and initial_outer_opener and not outer_opener
-                            and text[following] in QUOTE_MARKS):
-                        unverified_split = True
+                    # A different opener can bring its own closer. Only
+                    # a complete local pair can prove it was nested.
+                    if crossed_paragraph and text[following] in QUOTE_MARKS:
+                        mismatched_opener = True
             skip_until = following
             continue
         if not depth and open_stack:
@@ -2605,7 +2605,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # reporting clause into the next speech (#3019 to #3022).
     if unverified_split or (split_dash and wrapped_dash) or doubtful_close >= 0 or (guillemet_open and repairs):
         result["unverified_quote_split"] = True
-    if ("„" in text or (guillemet_open and not balanced_guillemets)) and not initial_depth and not depth:
+    if mismatched_opener and (initial_depth or depth):
+        result["unverified_quote_split"] = True
+    if (not initial_depth and not depth
+            and (mismatched_opener or "„" in text or (guillemet_open and not balanced_guillemets))):
         # A damaged title can take its speech's only closer. Neither a
         # repaired split nor Skip can then vouch for the surrounding tags.
         paired = _paired_quote_intervals(text, 0, len(text), [])

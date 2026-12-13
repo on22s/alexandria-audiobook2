@@ -276,7 +276,9 @@ class OpenQuoteTests(unittest.TestCase):
 
     def test_only_the_outer_mark_reopens_a_carried_speech(self):
         first = "He spoke. “Go home."
-        for right, doubtful in (("„Rain fell.“ Then he left.", True), ("  “Take the lantern,” he said.", False)):
+        for right, doubtful in (("„Rain fell.“ Then he left.", True), ('"Rain fell," he said.', True),
+                                ("«Rain» fell on the town.", True), ("「Rain fell.」", True),
+                                ("  “Take the lantern,” he said.", False)):
             for middle in ([], ["“Keep walking."]):
                 for at_cut in (False, True):
                     with self.subTest(right=right, middle=middle, at_cut=at_cut):
