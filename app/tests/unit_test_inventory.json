@@ -14884,6 +14884,14 @@
     , "tests.test_reasoning_budget.TruncatedObservationTest.test_truncated_observation_is_inflated"
     , "tests.test_reasoning_budget.TruncatedObservationTest.test_truncation_does_not_affect_a_non_reasoning_model"
   ]
+  , "test_reasoning_effort": [
+    "tests.test_reasoning_effort.ReasoningEffortTests.test_connection_test_returns_safe_keyed_feedback"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_generation_stops_before_retry_pause_or_failover"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_levels_come_only_from_the_refusal_and_other_500s_still_retry"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_off_preserves_sampling_and_distinct_wire_values"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_serving_cli_forwards_off_and_uses_provider_retry_policy"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_setup_off_and_translated_refusal"
+  ]
   , "test_recall_ngram_sizes": [
     "tests.test_recall_ngram_sizes.RecallNgramSizeTests.test_invalid_sizes_cannot_turn_missing_output_into_perfect_recall"
     , "tests.test_recall_ngram_sizes.RecallNgramSizeTests.test_positive_sizes_preserve_order_repetitions_and_short_inputs"

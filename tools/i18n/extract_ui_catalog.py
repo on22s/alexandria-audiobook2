@@ -515,8 +515,10 @@ def harvest_server(path, messages):
     source = path.read_text(encoding="utf-8")
     name = path.name
     for node in ast.walk(ast.parse(source)):
-        if (name == "review_startup.py" and isinstance(node, ast.Assign)
-                and any(isinstance(target, ast.Name) and target.id == "_SETUP_SHORT_LABELS"
+        if (isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and (name, target.id) in {
+                    ("review_startup.py", "_SETUP_SHORT_LABELS"),
+                    ("llm_provider.py", "_REASONING_EFFORT_MESSAGES")}
                         for target in node.targets)):
             for key, english in ast.literal_eval(node.value).items():
                 _record(messages, key, english, name)
