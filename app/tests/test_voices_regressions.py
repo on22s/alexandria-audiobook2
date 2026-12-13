@@ -2214,6 +2214,14 @@ class MemberSpellingListTests(unittest.TestCase):
             self.assertIn("U+0062", labels[group.index(names[2])])
             self.assertTrue(all(label.count("U+") <= 32 for label in labels))
 
+        # If a run of dots ends near the cut, both windows can contain
+        # exactly the same suffix despite having different start offsets.
+        for suffix in ("", "ra"):
+            pair = ["Mi" + "\u0307" * count + suffix for count in (120, 121)]
+            labels = core_module.get_member_spelling_list(pair).split(", ")
+            self.assertEqual(2, len(set(labels)))
+            self.assertIn("123=U+0307", labels[1])
+
     def test_a_long_name_is_cut_and_marked(self):
         # N2: two 1,005-character members gave a 16,194-character detail.
         names = ["Kılıç" + "a" * 1000, "KILIÇ" + "A" * 1000]
