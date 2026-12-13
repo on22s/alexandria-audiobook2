@@ -3118,6 +3118,23 @@
             panel.hidden = !report;
             panel.open = false;
         }
+        function getReadaloudWarning(upload) {
+            const values = upload.readaloud_warning_values;
+            switch (upload.readaloud_warning_key) {
+                case 'script.upload.unsafe-member':
+                    return t('script.upload.unsafe-member', 'Read-along export is unavailable. Unsafe EPUB archive member: {member}', values);
+                case 'script.upload.rebuilt-nav':
+                    return t('script.upload.rebuilt-nav', 'Could not use EPUB navigation files {members}. Read-along export will rebuild navigation from the NCX.', values);
+                case 'script.upload.replaced-nav':
+                    return t('script.upload.replaced-nav', 'Skipped unsafe EPUB navigation file {member}. Using the NCX table of contents.', values);
+                case 'script.upload.skipped-navigation':
+                    return t('script.upload.skipped-navigation', 'Skipped unsafe EPUB navigation files: {members}', values);
+                case 'script.upload.readaloud-warning':
+                    return t('script.upload.readaloud-warning', 'Read-along export is unavailable. {detail}', values);
+                default:
+                    return upload.readaloud_warning || '';
+            }
+        }
         window.renderEpubExtractionReport = renderEpubExtractionReport;
 
         let existingUploadsLoadRequest = 0;
@@ -3355,6 +3372,9 @@
                         ? t('script.upload.status-reused', 'Reused existing copy: {file}', {file: res.stored_filename})
                         : t('script.upload.status-loaded', 'Loaded: {file}', {file: res.stored_filename});
                     statusEl.innerHTML = `<span class="text-success"><i class="fas fa-check me-1"></i>${escapeHtml(fileStatus)}</span>`;
+                    if (res.readaloud_warning) {
+                        statusEl.innerHTML += ` <span class="text-warning">${escapeHtml(getReadaloudWarning(res))}</span>`;
+                    }
                     document.getElementById('cast-list-panel').style.display = 'none';
                     clearCastListEditor();
                     await loadCastList(false);

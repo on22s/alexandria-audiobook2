@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# run_smoke.sh — single-book smoke test for preparer iteration.
-# Runs Full Metal Panic (~6.5 hr audio, ~19 hr wall) so the durability
-# fixes from c6529e7 (orphan WAV sweep, per-chunk fsync, tolerant
-# checkpoint loader) get exercised on a real book without committing
-# to the 6-day subset.
-
+# Archived preparer run. The local mapping supplies the original pairs.
 set -u
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
@@ -15,13 +10,12 @@ MODEL="Qwen2.5-14B-Instruct-Q6_K.gguf"
 FALLBACK="Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf"
 mkdir -p "$OUT_DIR"
 
-PAIRS=(
-    "$AUDIO_DIR/Luci Christian Full Metal Panic-converted.wav|$SOURCE_DIR/Full Metal Panic.epub"
-    "$AUDIO_DIR/Cherami Leigh Cyberpunk 2077-converted.wav|$SOURCE_DIR/Cyberpunk 2077.epub"
-    "$AUDIO_DIR/Brittney Karbowski Reincarnated Slime-converted.wav|$SOURCE_DIR/Ascendance of a Bookworm Part 1 volume 1.epub"
-    "$AUDIO_DIR/Cliff Kurt Mushoku Tensei-converted.wav|$SOURCE_DIR/86--Eighty-Six V11 - Dies Passionis.epub"
-    "$AUDIO_DIR/Cristina Vee Nekomonogatari-converted.wav|$SOURCE_DIR/A Natural History of Dragons.epub"
-)
+source "$SCRIPT_DIR/../lib/local_books.sh" || exit 1
+PAIRS=()
+for id in local_book_e local_book_c local_book_f local_book_b_alt local_book_g; do
+    pair=$(get_local_pair "$SCRIPT_DIR/../.." "$id") || exit 1
+    PAIRS+=("$pair")
+done
 
 notify() {
     local title="$1"; local body="$2"
@@ -49,7 +43,7 @@ for pair in "${PAIRS[@]}"; do
     echo "  output : $output"
     echo "═════════════════════════════════════════════════════════════════"
 
-    "$SCRIPT_DIR/run_with_restart.sh" \
+    "$SCRIPT_DIR/../../run_with_restart.sh" \
         --audio "$audio" \
         --model "$MODEL" \
         --fallback-model "$FALLBACK" \

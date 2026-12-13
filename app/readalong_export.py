@@ -43,6 +43,7 @@ import os
 import re
 from contextlib import contextmanager
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
 
 from audio_pcm_producer import PCMSourceStore
 from audio_streaming import write_combined_pcm
@@ -2043,6 +2044,8 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
                     audio_filename="audiobook.mp3", script_entries=script_entries,
                     cancel_check=cancel_check, aligned_rows=aligned_rows,
                     source_normalizations=source_normalizations)
+            except ParseError as error:
+                raise ValueError("The EPUB contains malformed XML.") from error
             except ValueError as error:
                 if cancel_check() and "cancelled" in str(error).lower():
                     raise ExportCancelled("Export cancelled") from error

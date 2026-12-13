@@ -408,7 +408,7 @@
   },
   {
    "title": "Kate Reading A Natural History of Dragons-converted",
-   "epub": "A Natural History of Dragons.epub",
+   "epub": "local_book_g.epub",
    "volume": "Kate Reading A Natural History of Dragons-converted_vol01.zip",
    "clips": 200,
    "composition": {
@@ -428,9 +428,9 @@
    "order_n": 199
   },
   {
-   "title": "Cherami Leigh Cyberpunk 2077-converted",
-   "epub": "Cyberpunk 2077.epub",
-   "volume": "Cherami Leigh Cyberpunk 2077-converted_vol01.zip",
+   "title": "local_book_c",
+   "epub": "local_book_c.epub",
+   "volume": "local_book_c_vol01.zip",
    "clips": 200,
    "composition": {
     "narration_only": 153,
@@ -449,9 +449,9 @@
    "order_n": 200
   },
   {
-   "title": "Cliff Kurt Mushoku Tensei-converted",
-   "epub": "Mushoku Tensei - Volume 01.epub",
-   "volume": "Cliff Kurt Mushoku Tensei-converted_vol01.zip",
+   "title": "local_book_b",
+   "epub": "local_book_b.epub",
+   "volume": "local_book_b_vol01.zip",
    "clips": 200,
    "composition": {
     "narration_only": 187,
@@ -469,9 +469,9 @@
    "order_n": 200
   },
   {
-   "title": "J Michael Tatum Spice and Wolf, Vol. 10-converted",
-   "epub": "Spice and Wolf - Volume 10 [Yen Press][Kobo].epub",
-   "volume": "J Michael Tatum Spice and Wolf, Vol. 10-converted_vol01.zip",
+   "title": "local_book_a",
+   "epub": "local_book_a.epub",
+   "volume": "local_book_a_vol01.zip",
    "clips": 200,
    "composition": {
     "narration_only": 125,

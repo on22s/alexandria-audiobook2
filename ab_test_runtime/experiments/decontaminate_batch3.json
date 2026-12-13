@@ -67,7 +67,7 @@
   {
    "adapter": "silky_alto_40s_f_cyberpunk",
    "role": "failure",
-   "dataset": "narrator_cherami_leigh_cyberpunk_2077_char1_vol01",
+   "dataset": "narrator_cherami_leigh_local_book_c_char1_vol01",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_0213.wav",

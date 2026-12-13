@@ -49,22 +49,19 @@ from utils import atomic_json_write, file_lock
 from experiments.provenance import file_sha256
 from adapter_checkpoint_transaction import ensure_adapter_checkpoint
 from lora_evidence import get_adapter_generation_sha256
-
-SIBLING_PY = os.environ.get(
-    "ALEXANDRIA_SIBLING_PYTHON",
-    os.path.join(os.path.dirname(REPO), "alexandria-audiobook.git",
-                 "app", "env", "bin", "python"))
+from experiments.library_voice_fidelity import get_experiment_ecapa_python
 
 
 def ecapa(pairs):
     if not pairs:
         return None, "no pairs"
-    if not os.path.exists(SIBLING_PY):
-        return None, "sibling interpreter missing"
+    python_bin = get_experiment_ecapa_python()
+    if not python_bin or not os.path.exists(python_bin):
+        return None, "no speechbrain interpreter"
     script = os.path.join(APP, "experiments", "_ecapa_batch.py")
     try:
         out = subprocess.run(
-            [SIBLING_PY, script],
+            [python_bin, script],
             input=json.dumps([[os.path.abspath(a), os.path.abspath(b)]
                               for a, b in pairs]),
             capture_output=True, text=True, timeout=7200, cwd=APP)
