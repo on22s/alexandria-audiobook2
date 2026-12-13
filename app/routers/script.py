@@ -4740,6 +4740,8 @@ def _refuse_recovery_receipt_mismatch(mismatch):
     run_spec_receipt.RECOMPUTED_FIELDS order.
     """
     field = 'receipt.' + mismatch['field'].removeprefix('receipt.')
+    if field == 'receipt.sha256':
+        field = 'receipt.seal'
     if field == 'receipt.spec':
         _refuse_recovery_setup_change(mismatch['expected'], mismatch['found'], field=field)
     _refuse_recovery_identity(field=field, expected=mismatch['expected'], found=mismatch['found'])
@@ -5729,7 +5731,7 @@ def _recovery_boundary_guard(snapshot):
             _refuse_recovery_identity(field='book_generation', expected=snapshot.get('book_generation'),
                                       found=state.get('book_generation'))
         if state.get('script_generation_selection') != snapshot.get('selection'):
-            _refuse_recovery_identity(field='selection', expected=snapshot.get('selection'),
+            _refuse_recovery_identity(field='state.selection', expected=snapshot.get('selection'),
                                       found=state.get('script_generation_selection'))
         source_path = state.get('input_file_path')
         if source_path != snapshot.get('source_path'):

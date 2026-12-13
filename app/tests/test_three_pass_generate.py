@@ -1360,18 +1360,18 @@ class ContextBleedTests(unittest.TestCase):
         ctx = "the quiet harbor lay still under the morning fog and gulls"
         entries = [{"type": "NARRATOR", "text": chunk},
                    {"type": "SPOKEN", "text": ctx}]
-        self.assertTrue(tp._output_has_context_bleed(entries, chunk, ctx, ""))
+        self.assertEqual(2, tp.get_context_bleed_entry_number(entries, chunk, ctx, ""))
 
     def test_bleed_helper_ignores_short_generic_line(self):
         chunk = " ".join(f"c{i}" for i in range(200))
         entries = [{"type": "NARRATOR", "text": chunk}, {"type": "SPOKEN", "text": "Yes."}]
-        self.assertFalse(tp._output_has_context_bleed(entries, chunk, "Yes.", ""))
+        self.assertIsNone(tp.get_context_bleed_entry_number(entries, chunk, "Yes.", ""))
 
     def test_bleed_helper_flags_context_appended_inside_target_entry(self):
         chunk = " ".join(f"c{i}" for i in range(200))
         ctx = "the quiet harbor lay perfectly still beneath the pale morning fog"
         entries = [{"type": "NARRATOR", "text": chunk + " " + ctx}]
-        self.assertTrue(tp._output_has_context_bleed(entries, chunk, ctx, ""))
+        self.assertEqual(1, tp.get_context_bleed_entry_number(entries, chunk, ctx, ""))
 
     def test_context_rescue_rejects_bleeding_output(self):
         chunk = " ".join(f"c{i}" for i in range(200))

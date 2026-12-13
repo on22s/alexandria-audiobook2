@@ -10,6 +10,9 @@ record and in logs/api/script-latest.log, with the value the saved run recorded
 as `expected` and the value read now as `found`, each as a 12-character prefix.
 No local path reaches either log, and the user-facing detail is unchanged.
 """
+import ast
+import asyncio
+from collections import Counter
 import contextlib
 import hashlib
 import io
@@ -18,6 +21,7 @@ import os
 import re
 import tempfile
 from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -25,6 +29,7 @@ from unittest.mock import patch
 
 import core
 import run_spec_receipt
+import script_selection_binding
 from fastapi import HTTPException
 from routers import script
 
@@ -264,6 +269,26 @@ def scripted_client(rows):
 
 
 class SegmentLogLineTests(unittest.TestCase):
+    def test_regex_salvage_logs_each_rejected_row(self):
+        out = io.StringIO()
+        rows = [spoken(LAMP), narrator(DAWN), narrator(WIND)]
+        # Normal JSON repair already extracts complete objects. Force only
+        # that parser to fail so the last-resort extractor and gate run.
+        with patch.object(generate_script, "get_json_array_parse_result",
+                          return_value=(None, {"method": "unparsed"})), contextlib.redirect_stdout(out):
+            result = tp.segment_chunk(scripted_client(rows), "m", SOURCE,
+                                      LLMGenParams(segmentation="llm"), max_retries=0)
+        self.assertEqual([], result)
+        lines = out.getvalue().splitlines()
+        warning = lines.index("Regex-salvaged response failed quality validation: "
+                              "quote_region_misclassified, quote_region_misclassified")
+        self.assertEqual([
+            "  Rejected by rule=unquoted_must_be_narrator check=quote_region_misclassified "
+            f"entry=1 type=SPOKEN offset=0 {logged_span(LAMP)}",
+            "  Rejected by rule=quoted_must_be_spoken check=quote_region_misclassified "
+            f"entry=2 type=NARRATOR offset={SOURCE.index(DAWN)} {logged_span(DAWN)}",
+        ], [line for line in lines[warning + 1:] if "Rejected by" in line])
+
     def test_the_failed_validation_warning_is_followed_by_the_rule_line(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -465,17 +490,19 @@ class VerifiedSourceRefusalTests(RefusalLogCase):
         mismatch = run_spec_receipt.get_receipt_mismatch(dict(receipt, sha256="0" * 64), **arguments)
         self.assertEqual(("receipt.sha256", "0" * 64, receipt["sha256"]),
                          (mismatch["field"], mismatch["expected"], mismatch["found"]))
+        self.assert_refusal(lambda: script._refuse_recovery_receipt_mismatch(mismatch),
+                            "receipt.seal", "0" * 12, receipt["sha256"][:12])
 
 
 class BoundaryGuardRefusalTests(RefusalLogCase):
     """The publication guard compares the admission snapshot with live state."""
 
-    def guard(self, **changes):
+    def guard(self, *, admitted_digest="c" * 64, **changes):
         config = Path(self.root, "config.json")
         config.write_text("{}", encoding="utf-8")
         state = {"book_generation": 3, "script_generation_selection": dict(SAVED_SELECTION),
                  "input_file_path": SAVED_PATH, "script_generation_options": dict(OPTIONS)}
-        snapshot = {"receipt_sha256": "c" * 64, "book_generation": 3,
+        snapshot = {"receipt_sha256": admitted_digest, "book_generation": 3,
                     "selection": dict(SAVED_SELECTION), "source_path": SAVED_PATH,
                     "options": dict(OPTIONS),
                     "config_sha256": hashlib.sha256(b"{}").hexdigest(),
@@ -501,10 +528,11 @@ class BoundaryGuardRefusalTests(RefusalLogCase):
     def test_each_snapshot_field(self):
         self.guard()()
         for changes, field, expected, found in (
+                ({"admitted_digest": None}, "receipt.sha256", None, "c" * 12),
                 ({"receipt": {"sha256": "d" * 64}}, "receipt.sha256", "c" * 12, "d" * 12),
                 ({"book_generation": 4}, "book_generation", 3, 4),
                 ({"script_generation_selection": dict(SAVED_SELECTION, source_sha256="b" * 64)},
-                 "selection.source_sha256", "a" * 12, "b" * 12),
+                 "state.selection.source_sha256", "a" * 12, "b" * 12),
                 ({"input_file_path": LIVE_PATH}, "source_path", hashed(SAVED_PATH), hashed(LIVE_PATH)),
                 ({"script_generation_options": dict(OPTIONS, cast_sha256="8" * 64)},
                  "options.cast_sha256", None, "8" * 12),
@@ -626,6 +654,128 @@ def _row(path, value):
     return change
 
 
+class AdmissionRefusalTests(TableRefusalCase):
+    def test_checkpoint_and_failed_unit_shape(self):
+        attribute = {"pass": "attribute", "entries": [spoken(DAWN)], "indices": [0]}
+        script._ensure_checkpoint_admission_shape({"stage": "attribute_failed", "failed": attribute})
+        for checkpoint, field, *values in (
+                ([], "checkpoint.shape"),
+                ({"stage": 1}, "checkpoint.stage"),
+                ({"stage": "segment_failed", "failed": attribute}, "checkpoint.failed.pass",
+                 hashed("segment"), hashed("attribute"))):
+            with self.subTest(field=field):
+                self.assert_named(partial(script._ensure_checkpoint_admission_shape, checkpoint),
+                                  field, *values)
+        for changes, field in (
+                ({"chunk": 0}, "chunk.shape"),
+                ({"pass": "unknown"}, "pass.shape"),
+                ({"chunk": 1}, "chunk.unexpected"),
+                ({"pass": "segment", "chunk": 1, "source": ""}, "source.shape"),
+                ({"entries": []}, "entries.shape"),
+                ({"entries": [{"text": DAWN}]}, "entries.type"),
+                ({"pass": "instruct"}, "entries.speaker"),
+                ({"roster": [" "]}, "roster.shape"),
+                ({"indices": [True]}, "indices.shape")):
+            with self.subTest(field=field):
+                checkpoint = {"failed": dict(attribute, **changes)}
+                self.assert_named(partial(script._ensure_failed_unit_shape, checkpoint),
+                                  "checkpoint.failed." + field, refusal="evidence")
+
+    def test_source_identity_and_read_errors(self):
+        state = {"input_file_path": SAVED_PATH, "script_generation_selection": SAVED_SELECTION,
+                 "script_generation_options": OPTIONS}
+        with patch.object(script, "get_prepared_source", side_effect=OSError):
+            for changes, field in (({"script_generation_selection": {}}, "selection.shape"),
+                                   ({"script_generation_options": []}, "options.shape"),
+                                   ({}, "prepared_source.read")):
+                with self.subTest(field=field):
+                    self.assert_named(partial(script._get_verified_recovery_source,
+                                              dict(state, **changes), None), field)
+        with patch.object(script, "_read_selection_state", side_effect=ValueError):
+            self.assert_named(script.get_recovery_state, "state", refusal="proof")
+        with patch.object(run_spec_receipt, "load_receipt", side_effect=ValueError):
+            self.assert_named(lambda: script._load_recovery_receipt(state), "receipt.read")
+        with patch.object(script, "capture_generation_selection", side_effect=OSError), \
+                patch.object(script, "get_recovery_state", return_value=state), \
+                patch.object(script, "get_recovery_admission",
+                             return_value=(None, {"failed": {"pass": "attribute"}})):
+            for call in (lambda: script._ensure_current_recovery_selection(state),
+                         script.ensure_recovery_selection_unchanged,
+                         lambda: script._require_failed_unit(None)):
+                self.assert_named(call, "selection.read")
+        self.assert_named(lambda: script.get_native_checkpoint_plan(
+            {"fingerprint": {"auto_quote_policy": "unknown"}}), "checkpoint.fingerprint.plan")
+
+    def test_interrupted_legacy_evidence(self):
+        checkpoint = {"stage": "segment", "fingerprint": RUN_FP}
+        state = {"script_generation_run_id": RUN_ID, "script_generation_selection": SAVED_SELECTION,
+                 "script_generation_options": OPTIONS, "input_file_path": SAVED_PATH,
+                 "script_generation_input_file": SAVED_PATH}
+        verified = {"fingerprint": RUN_FP, "chunk_count": 1, "spec": SPEC}
+        path = Path(self.root, "checkpoint.json")
+        path.write_text("{", encoding="utf-8")
+
+        def read():
+            return script._get_interrupted_legacy_cut(checkpoint, state)
+
+        with patch.object(script, "SCRIPT_PATH", str(Path(self.root, "script.json"))), \
+                patch.object(script, "three_pass_checkpoint_path", return_value=str(path)), \
+                patch.object(script, "capture_generation_selection", return_value=SAVED_SELECTION), \
+                patch.object(script, "_get_verified_recovery_source", return_value=(PREPARED, verified)):
+            self.assert_named(read, "checkpoint.read")
+            path.write_text(json.dumps(checkpoint), encoding="utf-8")
+            self.assert_named(read, "checkpoint.invalid", refusal="evidence")
+            with patch.object(script, "validate_three_pass_checkpoint"), \
+                    patch.object(script, "_get_admitted_chunk_records", return_value=[]), \
+                    patch.object(script, "get_interrupted_checkpoint_cut", side_effect=ValueError):
+                self.assert_named(read, "checkpoint.segmented.cut", refusal="evidence")
+
+
+class Pass2RefusalTests(TableRefusalCase):
+    def test_prepared_source_proof(self):
+        digest = hashlib.sha256(PREPARED.encode()).hexdigest()
+
+        def read(value):
+            return script.get_pass2_recovery_source({"fingerprint": {"source_sha256": value}})
+
+        with patch.object(script, "get_recovery_state", return_value={}), \
+                patch.object(script, "get_source_preparation", return_value=(SAVED_PATH, False)), \
+                patch.object(script, "get_prepared_source", return_value=(PREPARED, None)) as prepare:
+            self.assertEqual(PREPARED, read(digest))
+            self.assert_named(lambda: read("bad"), "fingerprint.source_sha256", refusal="proof")
+            self.assert_named(lambda: read("a" * 64), "prepared_source", "a" * 12, digest[:12], "proof")
+            prepare.side_effect = OSError
+            self.assert_named(lambda: read(digest), "prepared_source.read", refusal="proof")
+
+    def test_destination_fields(self):
+        frozen = [spoken(DAWN)]
+        self.assert_table(lambda case: script.get_pass2_recovery_destination(case, frozen),
+                          lambda: {"failed": {"indices": [0]}, "segmented": frozen, "named": [None],
+                                   "fingerprint": RUN_FP}, [
+            (_row(("failed", "indices"), [1]), "checkpoint.failed.indices.destination", "destination"),
+            (_row(("failed",), {}), "checkpoint.failed.indices.missing", "destination"),
+            (_row(("segmented",), []), "checkpoint.segmented.range", "destination"),
+            (_row(("segmented",), [narrator(DAWN)]), "checkpoint.segmented.row", "destination"),
+            (_row(("named",), [{"speaker": "MARA"}]), "checkpoint.named.occupied", "destination"),
+        ])
+
+    def test_failed_roster_and_entry_evidence(self):
+        self.assert_named(lambda: script.get_pass2_recovery_evidence({"failed": {"roster": [1]}}),
+                          "checkpoint.failed.roster.type", refusal="evidence")
+        self.assert_named(lambda: script.ensure_pass2_evidence_shape([spoken(DAWN)], [{"n": 0}]),
+                          "entries.evidence", refusal="evidence")
+
+    def test_injection_refuses_malformed_rows_before_publication(self):
+        for stage, row, field in (("segment", {"type": "SPOKEN", "text": 1}, "entries.pass1"),
+                                  ("attribute", {"n": True, "speaker": "MARA"}, "entries.pass2")):
+            request = script.InjectSegmentationRequest(entries=[row])
+            admission = ({"failed": {"pass": stage}}, None, {})
+            with self.subTest(stage=stage), patch.object(script, "_require_failed_unit",
+                                                        return_value=admission):
+                self.assert_named(partial(asyncio.run, script.generate_script_inject(request)),
+                                  field, refusal="evidence")
+
+
 class IdentityPairRefusalTests(TableRefusalCase):
     """ensure_recovery_identity_pair names every field it compares (F1).
 
@@ -693,6 +843,21 @@ class IdentityPairRefusalTests(TableRefusalCase):
             return script.ensure_recovery_identity_pair(
                 case["checkpoint"], case["manifest"], case["state"],
                 allow_retry_only=case["allow_retry_only"])
+
+    def test_unreadable_pair_artifacts(self):
+        case = self.baseline()
+        with patch.object(script, "SCRIPT_PATH", str(Path(self.root, "script.json"))), \
+                patch.object(script, "_get_recovery_provenance", return_value="legacy"), \
+                patch.object(script, "_load_recovery_receipt", return_value=None):
+            def check():
+                script.ensure_recovery_identity_pair(case["checkpoint"], case["manifest"], case["state"])
+
+            path = Path(tp.three_pass_checkpoint_path(script.SCRIPT_PATH))
+            path.write_text("{", encoding="utf-8")
+            self.assert_named(check, "checkpoint.read")
+            path.write_text(json.dumps(case["checkpoint"]), encoding="utf-8")
+            Path(tp.three_pass_manifest_path(script.SCRIPT_PATH)).write_text("{", encoding="utf-8")
+            self.assert_named(check, "manifest.read")
 
     def test_attribute_failure_fields(self):
         other_fp = dict(RUN_FP, settings_sha256="3" * 64)
@@ -802,6 +967,10 @@ class IdentityPairRefusalTests(TableRefusalCase):
 
     def test_instruct_failure_fields(self):
         self.assert_table(self.run_pair, lambda: self.baseline("instruct"), [
+            # The segmented range and equal-length checks run before named indexing.
+            (_row(("checkpoint", "failed", "indices"), [2]),
+             "checkpoint.failed.indices.range", "evidence"),
+            (_row(("checkpoint", "named"), [None]), "checkpoint.named.length", "evidence"),
             (_row(("checkpoint", "annotated"), [{}, {}, {}]), "checkpoint.annotated", "evidence"),
             (_row(("checkpoint", "failed", "entries", 0, "speaker"), "TOM"), "checkpoint.named",
              "evidence"),
@@ -1003,6 +1172,53 @@ class StartRouteRefusalTests(TableRefusalCase):
         for path, data in files.items():
             path.write_bytes(data)
 
+    def test_failed_stage_and_retry_only_detail(self):
+        checkpoint = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        with patch.object(script, "get_current_generation_checkpoint", return_value=dict(checkpoint, stage=1)):
+            self.assert_named(lambda: script._read_failure_admission(manifest), "checkpoint.stage")
+        with patch.object(script, "_read_failure_admission", return_value=(checkpoint, True, None)):
+            self.assert_named(lambda: script.ensure_script_recovery_response(detail_only=True),
+                              "mode.detail_only")
+
+    def test_saved_selection_refusals(self):
+        saved = script.get_recovery_state()["script_generation_selection"]
+        changed = dict(saved, source_sha256="b" * 64)
+        for action, call in (
+                ("generation", self.retry),
+                ("recovery", lambda: script.ensure_recovery_selection_unchanged(changed))):
+            with self.subTest(action=action), patch.object(
+                    script_selection_binding, "capture_generation_selection", return_value=changed):
+                self.clear_logs()
+                self.assert_refusal(call, "selection.source_sha256", saved["source_sha256"][:12],
+                                    "b" * 12, refusal="selection",
+                                    detail=f"The source or book selection changed since this {action} "
+                                           "started; the checkpoint was preserved.")
+                self.assertEqual([], self.scheduled)
+
+    def test_manual_recovery_checks_the_live_selection_again_before_writing(self):
+        selection = script.get_recovery_state()["script_generation_selection"]
+        changed = dict(selection, source_sha256="b" * 64)
+        entries = [{"n": 0, "speaker": "HOLMES"}, {"n": 1, "speaker": "NARRATOR"},
+                   {"n": 2, "speaker": "WATSON"}]
+        before = self.get_run_files()
+        for live, field, values in ((changed, "selection.source_sha256",
+                                     (selection["source_sha256"][:12], "b" * 12)),
+                                    (OSError, "selection.read", ())):
+            def capture(*args, live=live, **kwargs):
+                if live is OSError:
+                    raise OSError
+                return live
+
+            target, name, kwargs = self.only_in("apply_manual_recovery", "capture_generation_selection",
+                                                capture)
+            with self.subTest(field=field), patch.object(target, name, **kwargs), \
+                    patch.object(script, "apply_book_state_locked") as publish:
+                self.assert_named(lambda: script.apply_manual_recovery(
+                    entries, "manual", admission_selection=selection), field, *values)
+                publish.assert_not_called()
+                self.assertEqual(before, {path: path.read_bytes() for path in before})
+
     def test_the_unchanged_run_is_admitted(self):
         self.assertEqual("resuming", self.retry()["status"])
         self.assertEqual(1, len(self.scheduled))
@@ -1043,6 +1259,11 @@ class StartRouteRefusalTests(TableRefusalCase):
         state_path = Path(self.root, "state.json")
         state_text = state_path.read_text(encoding="utf-8")
 
+        def invalid_bracket_roles():
+            state = json.loads(state_text)
+            state["script_generation_options"]["bracket_roles"] = {"unknown": "spoken"}
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+
         def without_saved_cast(_case=None):
             state = json.loads(state_text)
             state["script_generation_options"].pop("cast_sha256")
@@ -1052,6 +1273,11 @@ class StartRouteRefusalTests(TableRefusalCase):
             raise ValueError("unresolvable run spec")
 
         rows += [
+            ([invalid_bracket_roles], "options.bracket_roles"),
+            ([self.after_resolve(lambda receipt: self.manifest_path.write_text(
+                "{", encoding="utf-8") and None)], "manifest.read"),
+            ([self.only_in("guard_admission_source", "get_three_pass_manifest_snapshot",
+                           broken_snapshot)], "manifest.read"),
             ([without_saved_cast, (script, "_load_recovery_receipt",
                                    {"return_value": dict(self.receipt, options=None)})],
              "receipt.options"),
@@ -1275,11 +1501,11 @@ class ContextBleedTests(unittest.TestCase):
 class CheckpointCursorTests(TableRefusalCase):
     """The cursor check names what failed: a count out of range, or a stage past pass one (N1)."""
 
-    def run_cut(self, checkpoint):
+    def run_cut(self, checkpoint, *, prefix_matches=True):
         spec = {"chunk_digests": ["1" * 64, "2" * 64],
                 "params": {"quoted_must_be_spoken": True, "unquoted_must_be_narrator": True}}
         with patch.object(script, "get_segment_chunk_digests", return_value=spec["chunk_digests"]), \
-                patch.object(script, "_completed_prefix_matches", return_value=True), \
+                patch.object(script, "_completed_prefix_matches", return_value=prefix_matches), \
                 patch.object(script, "get_spec_auto_quote_policy", return_value=False), \
                 patch.object(script, "get_checkpoint_segment_cut", return_value=None):
             return script._get_verified_checkpoint_cut(checkpoint, [{"text": "a"}, {"text": "b"}], spec)
@@ -1287,6 +1513,9 @@ class CheckpointCursorTests(TableRefusalCase):
     def test_cursor_fields(self):
         self.assertIsNone(self.run_cut({"stage": "segment", "chunks_done": 1}))
         self.assertIsNone(self.run_cut({"stage": "attribute", "chunks_done": 2}))
+        self.assert_named(lambda: self.run_cut({"stage": "segment", "chunks_done": 1},
+                                               prefix_matches=False), "checkpoint.segmented",
+                          refusal="evidence")
         for checkpoint, field, found in (
                 ({"stage": "segment", "chunks_done": 3}, "checkpoint.chunks_done.range", 3),
                 ({"stage": "segment", "chunks_done": "1"}, "checkpoint.chunks_done.range", hashed("1")),
@@ -1296,31 +1525,75 @@ class CheckpointCursorTests(TableRefusalCase):
 
 
 class FieldNameTests(TableRefusalCase):
-    # Sites that test the same condition on the same value share a name (N2).
+    # Count the sites too. Reusing a shared name for a new check must fail (N2).
     SHARED = {
-        "cast": "the live cast file differs from the run's admitted cast",
-        "config": "the live config file differs from the admitted config",
-        "checkpoint.failed.pass": "the failed unit's pass differs from its stage",
-        "checkpoint.invalid": "validate_three_pass_checkpoint rejects the checkpoint",
-        "checkpoint.missing": "a run that must have a checkpoint has none",
-        "checkpoint.read": "the checkpoint file cannot be read as strict JSON",
-        "checkpoint.stage": "the stage is neither text nor absent",
-        "manifest.changed": "the manifest file differs from the manifest already loaded",
-        "manifest.read": "the manifest cannot be read",
-        "manifest.run_id": "the manifest belongs to another attempt",
-        "prepared_source.read": "the source cannot be prepared",
-        "receipt.sha256": "the receipt differs from the digest book state recorded",
-        "run_id": "the receipt's run differs from the admitted attempt",
-        "selection": "the selected book differs from the one admitted",
-        "selection.read": "the selected book cannot be read",
+        "cast": (2, "the live cast file differs from the run's admitted cast"),
+        "config": (2, "the live config file differs from the admitted config"),
+        "checkpoint.failed.pass": (2, "the failed unit's pass differs from its stage"),
+        "checkpoint.invalid": (3, "validate_three_pass_checkpoint rejects the checkpoint"),
+        "checkpoint.missing": (2, "a run that must have a checkpoint has none"),
+        "checkpoint.read": (3, "the checkpoint file cannot be read as strict JSON"),
+        "checkpoint.stage": (2, "the stage is neither text nor absent"),
+        "manifest.changed": (3, "the manifest file differs from the manifest already loaded"),
+        "manifest.nonfinite": (2, "the manifest contains a nonfinite number"),
+        "manifest.read": (6, "the manifest cannot be read"),
+        "manifest.run_id": (2, "the manifest belongs to another attempt"),
+        "prepared_source.read": (2, "the source cannot be prepared"),
+        "receipt.fingerprint": (2, "the receipt fingerprint is invalid or differs"),
+        "receipt.options": (2, "the receipt options are invalid or differ"),
+        "receipt.sha256": (4, "the receipt differs from the saved or admitted digest"),
+        "run_id": (2, "the receipt's run differs from the admitted attempt"),
+        "selection": (4, "the selected book differs from the one admitted"),
+        "selection.read": (4, "the selected book cannot be read"),
     }
 
     def test_each_check_has_its_own_field_name(self):
-        source = Path(script.__file__).read_text(encoding="utf-8")
-        names = (re.findall(r"field='([^']*)'", source)
-                 + re.findall(r"_strict_artifact\(.*, '([^']*)'\)", source))
-        shared = {name for name in names if names.count(name) > 1}
-        self.assertEqual(set(self.SHARED), shared)
+        tree = ast.parse(Path(script.__file__).read_text(encoding="utf-8"))
+        names = []
+        for function in tree.body:
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for call in ast.walk(function):
+                if not isinstance(call, ast.Call):
+                    continue
+                helper = getattr(call.func, "id", "")
+                if helper in ("_strict_artifact", "record_recovery_refusal"):
+                    field = call.args[1]
+                elif helper.startswith("_refuse_recovery_") and helper != "_refuse_recovery_receipt_mismatch":
+                    field = next(kw.value for kw in call.keywords if kw.arg == "field")
+                else:
+                    continue
+                if isinstance(field, ast.Name) and field.id == "field":
+                    # Forwarders get their names from callers. Receipt names
+                    # are collected through the real dispatcher below.
+                    self.assertTrue(function.name.startswith("_refuse_recovery_")
+                                    or function.name == "_strict_artifact")
+                elif isinstance(field, ast.IfExp):
+                    names.extend([ast.literal_eval(field.body), ast.literal_eval(field.orelse)])
+                elif ast.unparse(field) == "name + '.nonfinite'":
+                    loop = next(node for node in ast.walk(function)
+                                if isinstance(node, ast.For) and call in ast.walk(node))
+                    names.extend(pair.elts[0].value + ".nonfinite" for pair in loop.iter.elts)
+                elif ast.unparse(field) == "'manifest.progress.' + key":
+                    counts = next(node.value for node in ast.walk(function)
+                                  if isinstance(node, ast.Assign)
+                                  and ast.unparse(node.targets[0]) == "expected_counts")
+                    names.extend("manifest.progress." + key.value for key in counts.keys)
+                else:
+                    self.assertIsInstance(field, ast.Constant, ast.unparse(field))
+                    self.assertIsInstance(field.value, str)
+                    names.append(field.value)
+
+        receipt = run_spec_receipt.build_receipt(
+            book_token="t", source_path=SAVED_PATH, source_sha256="a" * 64, prepared_sha256="b" * 64,
+            options={}, settings={}, fingerprint={}, chunk_count=1, run_id=RUN_ID)
+        for key in (*run_spec_receipt.get_attempt_inputs(receipt), "receipt.sha256"):
+            with patch.object(script, "record_recovery_refusal") as log, self.assertRaises(HTTPException):
+                script._refuse_recovery_receipt_mismatch({"field": key, "expected": {}, "found": {}})
+            log.assert_called_once()
+            names.append(log.call_args.args[1])
+        shared = {name: count for name, count in Counter(names).items() if count > 1}
+        self.assertEqual({key: count for key, (count, _) in self.SHARED.items()}, shared)
         self.assertNotIn("manifest", names)
         self.assertNotIn("checkpoint", names)
 

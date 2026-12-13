@@ -3115,15 +3115,6 @@ def get_three_pass_preflight_capacity(report, context_length, parallel):
 _CONTEXT_BLEED_MIN_CHARS = 40
 
 
-def _output_has_context_bleed(entries, chunk, before, after):
-    """True if any entry's text clearly leaked from the reference context: it
-    appears (normalized) in before+after but NOT in the target chunk. Conservative
-    - only entries with >= _CONTEXT_BLEED_MIN_CHARS of normalized text count, so a
-    short generic line ("Yes.") that legitimately recurs in both context and chunk
-    doesn't trip a false rejection."""
-    return get_context_bleed_entry_number(entries, chunk, before, after) is not None
-
-
 def get_context_bleed_entry_number(entries, chunk, before, after):
     """-> the 1-based number of the first entry that leaked from the context, or None."""
     chunk_norm = normalize_text(chunk)
