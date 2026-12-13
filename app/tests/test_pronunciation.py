@@ -85,6 +85,16 @@ class LexiconTest(unittest.TestCase):
         self.assertEqual("Taro丸\u0301は",
                          apply_pronunciation("太郎丸\u0301は", p)[0])
 
+    def test_fallback_tries_the_longest_eligible_prefix_first(self):
+        path = self.write({"A": "1", "A B": "2", "A B C": "3"})
+        self.assertEqual(("2 Cx q", [{"name": "A B", "spoken": "2"}]),
+                         apply_pronunciation("A B Cx q", path))
+
+    def test_fallback_resumes_after_the_whole_accepted_key(self):
+        path = self.write({"太郎丸次": "Full", "太郎": "Taro", "郎丸": "Overlap"})
+        self.assertEqual(("Taro丸次\u0301", [{"name": "太郎", "spoken": "Taro"}]),
+                         apply_pronunciation("太郎丸次\u0301", path))
+
     def test_a_position_where_every_key_is_rejected_stays_unchanged(self):
         """रामाि rejects रामा (the following ि is a combining mark) and राम at
         the same start (the following ा is one too), so no fallback fires."""
