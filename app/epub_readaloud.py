@@ -3147,6 +3147,20 @@ def _get_recovered_nav_href(href, nav_dir, resolver):
     return repaired
 
 
+def _remove_keeping_tail(parent, child):
+    """Remove `child` but keep the text that follows it (ElementTree stores it on `child.tail`)."""
+    tail = child.tail or ''
+    if tail:
+        children = list(parent)
+        index = children.index(child)
+        if index:
+            previous = children[index - 1]
+            previous.tail = (previous.tail or '') + tail
+        else:
+            parent.text = (parent.text or '') + tail
+    parent.remove(child)
+
+
 def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names=None, package_path=None):
     """Repair case-only TOC and landmark links and drop broken landmarks.
 
@@ -3201,14 +3215,14 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
             if removed:
                 changed = True
                 if not any(_local(a.tag) == 'a' for a in nav.iter()):
-                    parent.remove(nav)
+                    _remove_keeping_tail(parent, nav)
                     if not len(parent) and not (parent.text or '').strip():
                         emptied.add(parent)
         if emptied:
             for wrapper in reversed(list(root.iter())):
                 for child in list(wrapper):
                     if child in emptied and _local(child.tag) in ('section', 'div'):
-                        wrapper.remove(child)
+                        _remove_keeping_tail(wrapper, child)
                         if not len(wrapper) and not (wrapper.text or '').strip():
                             emptied.add(wrapper)
     for el in root.iter():

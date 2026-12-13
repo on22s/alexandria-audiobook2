@@ -492,6 +492,21 @@ class EpubStructureTests(unittest.TestCase):
                             self.assertEqual([('one.xhtml', titles[0]), ('two.xhtml', titles[1])],
                                              [(a.get('href'), a.text) for a in root.iter(f'{{{X}}}a')])
 
+    def test_rebuilt_nav_warning_names_every_unused_navigation_file(self):
+        page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc">'
+                '<ol><li><a href="one.xhtml">One&nbsp;A</a></li></ol></nav></body></html>')
+        raw = navigation_epub(nav_body=page, include_ncx=True, nav_in_spine=False)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            package, ncx = archive.read('book.opf'), archive.read('toc.ncx')
+        unsafe = b'<item id="bad" href="/x.ncx" media-type="application/x-dtbncx+xml"/>'
+        book = _put_member(_put_member(raw, 'book.opf', package.replace(b'<manifest>', b'<manifest>' + unsafe)),
+                           '/x.ncx', ncx)
+        _, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+        self.assertEqual('script.upload.rebuilt-nav', report.get('readaloud_warning_key'))
+        members = report['readaloud_warning_values']['members']
+        self.assertIn('nav.xhtml', members)
+        self.assertIn('/x.ncx', members)
+
     def test_another_nav_declaration_prevents_unsafe_nav_omission_without_ncx(self):
         book = navigation_epub(omit_nav_member=True, nav_in_spine=False)
         with zipfile.ZipFile(io.BytesIO(book)) as archive:
@@ -537,6 +552,7 @@ class EpubStructureTests(unittest.TestCase):
         blank = navigation_epub(nav_in_spine=False, nav_body=empty)
         both = _put_member(blank, 'book.opf', package.replace(nav, skipped + nav))
         both = _put_member(both, './bad.xhtml', b'never parse this')
+        latin = '<?xml version="1.0" encoding="iso-8859-1"?>'
         for case, book, reason in (
                 ('epub2', _put_member(missing, 'book.opf', bare.replace(b'3.0', b'2.0')), 'no navigation document'),
                 ('epub3', _put_member(missing, 'book.opf', bare), 'no navigation document'),
@@ -548,6 +564,12 @@ class EpubStructureTests(unittest.TestCase):
                 ('empty href', _put_member(blank, 'nav.xhtml', empty.replace('<ol/>', '<a href="">One</a>')),
                  'no toc links'),
                 ('skipped', both, 'no toc links'),
+                ('mislabelled empty', _put_member(blank, 'nav.xhtml', (latin + empty.replace(
+                    '<body>', '<body><h1>Oné</h1>')).encode()), 'no toc links'),
+                ('mislabelled landmarks', _put_member(blank, 'nav.xhtml', (latin + empty.replace(
+                    'type="toc"', 'type="landmarks"').replace(
+                    '<ol/>', '<ol><li><a href="one.xhtml">Go</a></li></ol>').replace(
+                    '<body>', '<body><h1>Oné</h1>')).encode()), 'no epub:type toc nav element'),
                 ('missing', missing, 'missing file'),
                 ('missing with NCX', navigation_epub(nav_in_spine=False, omit_nav_member=True, include_ncx=True),
                  'missing file')):
@@ -608,7 +630,30 @@ class EpubStructureTests(unittest.TestCase):
                         self.assertEqual(case in ('partial', 'parent'), 'Group' in ''.join(navs[1].itertext()))
                         if case == 'parent':
                             self.assertEqual('Group', navs[1].findtext(f'.//{{{X}}}span'))
+                            self.assertIsNone(navs[1].find(f'.//{{{X}}}span').get('href'))
                         self.assertTrue(all(len(ol) for ol in navs[1].iter(f'{{{X}}}ol')))
+
+    def test_removing_a_broken_landmarks_nav_keeps_wrapper_content(self):
+        nav = '<nav epub:type="landmarks"><ol><li><a href="gone.xhtml">Gone</a></li></ol></nav>'
+        page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                '<nav epub:type="toc"><ol><li><a href="one.xhtml">One</a></li></ol></nav>{}</body></html>')
+        for case, body, section, text in (
+                ('nested wrappers', '<div><section>' + nav + '</section></div>', False, ''),
+                ('heading', '<section><h2>Guide</h2>' + nav + '</section>', True, 'Guide'),
+                ('tail text', '<section>' + nav + 'tail words</section>', True, 'tail words')):
+            book = navigation_epub(nav_in_spine=False, nav_body=page.format(body), include_ncx=True)
+            text_out = extract_epub_text('test.epub', archive_bytes=book)
+            for qwen in (False, True):
+                with self.subTest(case=case, qwen=qwen):
+                    built, _ = _build(book, text_out.split('\n\n'), qwen=qwen)
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        root = ET.fromstring(archive.read('nav.xhtml'))
+                    self.assertEqual(1, len(root.findall(f'.//{{{X}}}nav')))
+                    self.assertIsNone(root.find(f'.//{{{X}}}div'))
+                    found = root.find(f'.//{{{X}}}section')
+                    self.assertEqual(section, found is not None)
+                    if section:
+                        self.assertEqual(text, ''.join(found.itertext()).strip())
 
     def test_landmarks_only_link_to_retained_files(self):
         for href in ('gone.xhtml', 'n%5Cnav.xhtml'):

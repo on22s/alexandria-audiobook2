@@ -7293,6 +7293,8 @@
     , "tests.test_epub_structure.EpubStructureTests.test_missing_spine_toc_id_falls_back_to_first_ncx"
     , "tests.test_epub_structure.EpubStructureTests.test_ncx_conversion_checks_nesting_empty_points_and_recovered_case"
     , "tests.test_epub_structure.EpubStructureTests.test_ncx_titles_map_in_both_timing_modes"
+    , "tests.test_epub_structure.EpubStructureTests.test_rebuilt_nav_warning_names_every_unused_navigation_file"
+    , "tests.test_epub_structure.EpubStructureTests.test_removing_a_broken_landmarks_nav_keeps_wrapper_content"
     , "tests.test_epub_structure.EpubStructureTests.test_script_copy_recovers_from_package_navigation_refusal"
     , "tests.test_epub_structure.EpubStructureTests.test_spine_selects_the_second_ncx_for_every_reader"
     , "tests.test_epub_structure.EpubStructureTests.test_strict_archive_members_and_tolerant_double_slash"
