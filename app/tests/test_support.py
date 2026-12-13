@@ -1226,16 +1226,27 @@ class FixtureCapabilityTests(unittest.TestCase):
             get_bash_executable.cache_clear()
             self.addCleanup(get_bash_executable.cache_clear)
             with patch(__name__ + '.os', SimpleNamespace(name='nt', fspath=os.fspath)), \
-                 patch(__name__ + '.get_isolated_git_environment', return_value={}), \
+                 patch(__name__ + '.get_isolated_git_environment', return_value={'GIT_ISOLATED': '1'}), \
                  patch.object(shutil, 'which', return_value=git), \
-                 patch.object(subprocess, 'run', side_effect=[git_info, slow, slow, git_info, slow, native]) as run:
+                 patch.object(subprocess, 'run',
+                              side_effect=[slow, git_info, slow, slow, git_info, slow, native]) as run:
                 with self.assertRaises(subprocess.TimeoutExpired):
                     get_bash_executable()
-                self.assertEqual(3, run.call_count)
+                self.assertEqual(4, run.call_count)
+                # The Git probe retry keeps the isolated environment.
+                self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+                self.assertEqual({'GIT_ISOLATED': '1'}, run.call_args_list[1].kwargs['env'])
                 self.assertEqual(str(shell), get_bash_executable())
                 self.assertEqual(str(shell), get_bash_executable())
-                self.assertEqual(6, run.call_count)
+                self.assertEqual(7, run.call_count)
                 self.assertEqual(run.call_args_list[-2], run.call_args_list[-1])
+                self.assertEqual([10] * 7, [call.kwargs['timeout'] for call in run.call_args_list])
+
+    def test_windows_shell_probe_retries_only_a_timeout(self):
+        with patch.object(subprocess, 'run', side_effect=FileNotFoundError('git')) as run:
+            with self.assertRaises(FileNotFoundError):
+                _run_windows_shell_probe(['git', '--exec-path'])
+        self.assertEqual(1, run.call_count)
 
     def setUp(self):
         _probe_symlink.cache_clear()

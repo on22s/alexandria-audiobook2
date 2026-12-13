@@ -21,18 +21,27 @@ def clear_pidfd_cache(test):
 
 class PidfdCompatibilityTests(unittest.TestCase):
     def test_host_procfs_refuses_worker_before_launch_even_when_pid_numbers_coincide(self):
-        for ids in (b'4012 7', b'7 7', b'4012', b''):
-            with self.subTest(ids=ids), patch.object(ownership.ctypes, 'CDLL') as libc, \
+        # The last two cases have no NStgid line or no readable status: both must fail closed.
+        statuses = [b'Name:\towner\nNStgid:\t' + ids + b'\n' for ids in (b'4012 7', b'7 7', b'4012', b'')]
+        statuses += [b'Name:\towner\nTgid:\t7\n', PermissionError(errno.EACCES, 'denied')]
+        for status in statuses:
+            with self.subTest(status=status), patch.object(ownership.ctypes, 'CDLL') as libc, \
                  patch.object(ownership, 'ensure_pidfd_support'), patch.object(os, 'getpid', return_value=7), \
                  patch.object(ownership, 'Path') as path, patch.object(subprocess, 'Popen') as launch, \
                  patch.object(signal, 'signal'):
                 libc.return_value.prctl.return_value = 0
-                path.return_value.read_bytes.return_value = b'Name:\towner\nNStgid:\t' + ids + b'\n'
+                if isinstance(status, OSError):
+                    path.return_value.read_bytes.side_effect = status
+                else:
+                    path.return_value.read_bytes.return_value = status
                 launch.side_effect = AssertionError('worker was launched')
-                with self.assertRaisesRegex(OSError, 'PID namespace'):
+                with self.assertRaisesRegex(OSError, 'PID namespace') as caught:
                     ownership.run_owned_command(Mock(), ['fixture'], disconnect_signal=signal.SIGTERM)
+                expected = errno.EACCES if isinstance(status, OSError) else errno.ENOTSUP
+                self.assertEqual(expected, caught.exception.errno)
                 launch.assert_not_called()
                 path.assert_called_once_with('/proc/self/status')
+                path.return_value.read_text.assert_not_called()
 
     def test_local_procfs_still_requires_readable_children(self):
         with patch.object(os, 'getpid', return_value=7), patch.object(ownership, 'Path') as path:

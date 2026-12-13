@@ -34,6 +34,13 @@ def image_bytes(fmt):
     return data.getvalue()
 
 
+class CoverToolTimeoutTests(unittest.TestCase):
+    def test_budget_adds_the_measured_encode_up_to_the_cap(self):
+        for elapsed, expected in ((0, 10), (11, 21), (100, COVER_TOOL_TIMEOUT)):
+            with self.subTest(elapsed=elapsed), patch.object(time, 'monotonic', return_value=1000 + elapsed):
+                self.assertEqual(expected, get_cover_tool_timeout(1000))
+
+
 class M4bCoverAdmissionTests(unittest.TestCase):
     def test_finished_cover_probe_rejects_duplicate_nonfinite_and_wrong_typed_data(self):
         import media_process

@@ -424,7 +424,10 @@ def ensure_procfs_descendant_support():
     pid = os.getpid()
     # NStgid lists process IDs from the procfs mount's PID namespace down
     # to ours. Even equal numbers in two namespaces are unsafe for pidfds.
-    status = Path("/proc/self/status").read_bytes()
+    try:
+        status = Path("/proc/self/status").read_bytes()
+    except OSError as error:
+        raise OSError(error.errno, "Subprocess ownership requires a readable procfs status to check the PID namespace") from error
     ids = next((line.split()[1:] for line in status.splitlines() if line.startswith(b"NStgid:")), [])
     if ids != [str(pid).encode()]:
         raise OSError(errno.ENOTSUP, "Subprocess ownership requires procfs in the current PID namespace")
