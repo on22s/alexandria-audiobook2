@@ -2695,7 +2695,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             system_prompt = apply_segment_gate_controls(params.segment_system_prompt or system_prompt, params)
             user_template = params.segment_user_prompt_template or user_template
         else:
-            system_prompt, user_template = get_segment_request_prompts(params, chunk=text, quote_analysis=analysis)
+            system_prompt, user_template = get_segment_request_prompts(
+                params, chunk=text, quote_analysis=analysis if grounded else None)
         output_tokens = resolve_completion_ceiling(len(text.split()), params, source_text=text)
         if (fresh and params.request_output_ceiling is not None
                 and params.request_output_ceiling < output_tokens + max(0, params.reasoning_allowance or 0)):
@@ -2713,7 +2714,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
                                              params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                                              title_context=mixed_siblings, auto_quote_roles=params.auto_quote_roles)
-        return regions is not None or fits_context(text, analysis if grounded or count_tail else None)
+        return regions is not None or fits_context(text, analysis)
 
     def fits_pieces(pieces, index, prior_text, last):
         nonlocal cursor, depth, prior_analysis
