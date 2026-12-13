@@ -2005,14 +2005,29 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         at = bisect.bisect_right(positions, index)
         return [pos for pos in positions[at:at + count] if pos < end]
 
-    def has_local_speech_pair(index, mark):
+    def has_local_speech_pair(index, mark, *, follow_reopenings=False):
         if mark in _SELF_PAIRED:
             end = paragraph_end_after(index + 1)
             return (_is_straight_opener_shaped(text, index)
                     and _get_straight_term_close(text, index, end) is not None
                     and not _get_same_mark_terms_end(text, index, end))
-        ends = sorted(at for left, right in _PAIRED if left == mark
-                      for at in closers_after(index, 2, right))
+        while True:
+            ends = sorted(at for left, right in _PAIRED if left == mark
+                          for at in closers_after(index, 2, right))
+            if not follow_reopenings:
+                break
+            # Only a paragraph-initial repetition can extend this speech.
+            # Another opener in the prose makes the closer ambiguous.
+            end = paragraph_end_after(index + 1)
+            if text.find(mark, index + 1, ends[0] if ends else end) >= 0:
+                return False
+            if ends:
+                break
+            index = end
+            while index < len(text) and text[index].isspace():
+                index += 1
+            if index == len(text) or text[index] != mark:
+                return False
         return len(ends) == 1 or (len(ends) >= 2 and text.find(mark, ends[0] + 1, ends[1]) >= 0)
 
     def is_unverified_boundary(position):
@@ -2157,9 +2172,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # turn. Low quotes and reversed guillemets can follow a
                 # reporting clause directly. Keep the sentence boundary for
                 # « since a colon can introduce a nested quotation there.
+                low_or_reversed = char in ("„", "»")
                 if (local_restart is None and depth == 1 and char == (outer_opener or initial_outer_opener)
-                        and (char in ("„", "»") or _follows_sentence_end(text, uncertain_start, index))
-                        and has_local_speech_pair(index, char)):
+                        and (low_or_reversed or _follows_sentence_end(text, uncertain_start, index))
+                        and has_local_speech_pair(index, char, follow_reopenings=low_or_reversed)):
                     local_restart = (index, len(regions))
             uncertain_start = None
         if index == dash_title_start and not depth:
@@ -3995,6 +4011,11 @@ def _get_carried_paragraph_reading(text, analysis):
         return analysis
     boundary = _BLANK_LINE.search(text, mark)
     end = boundary.start() if boundary else len(text)
+
+    def next_mark(start, *, skip_inches=False):
+        return next((at for at in range(start, end) if text[at] in _PAIRED_QUOTE_CHARS
+                     and not (skip_inches and _is_inch_mark(text, at, text[at], True, opener=text[mark]))), end)
+
     terms_end = None
     if _is_straight_opener_shaped(text, mark):
         close = _get_straight_term_close(text, mark, end)
@@ -4007,15 +4028,24 @@ def _get_carried_paragraph_reading(text, analysis):
                 or _is_straight_utterance(text, close, end)):
             local = analyze_outer_quote_regions(text, auto_quote_roles=False)
             return {**analysis, "regions": local["regions"]}
-        after = terms_end or close + 1
-    elif _is_number_char(text[mark - 1]) and _is_measurement_continuation(text, mark, allow_unfinished=True):
-        after = mark + 1
+        stop = next_mark(terms_end or close + 1, skip_inches=bool(terms_end))
     else:
-        return analysis
-    # A measurement or an inline term can belong to a single narration
-    # row. Never extend the choice through the next speech or paragraph.
-    stop = next((at for at in range(after, end) if text[at] in _PAIRED_QUOTE_CHARS
-                 and not (terms_end and _is_inch_mark(text, at, text[at], True, opener=text[mark]))), end)
+        # A measurement can precede another dimension or quoted terms
+        # inside the carried speech. Neither starts a new turn.
+        stop = mark
+        while (stop < end and text[stop] in _SELF_PAIRED and _is_number_char(text[stop - 1])
+               and _is_measurement_continuation(text, stop, allow_unfinished=True)):
+            stop = next_mark(stop + 1)
+        if stop == mark:
+            return analysis
+        if stop < end and text[stop] in _SELF_PAIRED and _is_straight_opener_shaped(text, stop):
+            terms_end = _get_same_mark_terms_end(text, stop, end, stop_at_speech=True)
+            if terms_end:
+                stop = next_mark(terms_end, skip_inches=True)
+                # The walk can have closed at the inch mark. Read the
+                # remaining clause inside the speech until its real closer.
+                local = analyze_outer_quote_regions(text[terms_end:], initial_depth=1, auto_quote_roles=False)
+                analysis = {**analysis, "regions": local["regions"]}
     if not terms_end and stop < end and _is_straight_opener_shaped(text, stop) and text[stop] in QUOTE_MARKS:
         # A second pair starts a new speech only without a separate outer closer.
         local = analyze_outer_quote_regions(text, auto_quote_roles=False)

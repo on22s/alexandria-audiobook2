@@ -499,6 +499,12 @@ class OpenQuoteTests(unittest.TestCase):
         import tests.test_recovery_validation_matrix as matrix
 
         for first, narration, quote, tag, *second in (
+                ("„Geh.", "Die Tür fiel zu.", "„Lauf, Junge.\n\n„Lauf schneller.\n\n„Lauf weiter“", ", rief er."),
+                ("»Geh.", "Die Tür fiel zu.", "»Lauf, Junge.\n\n»Lauf weiter«", ", rief er."),
+                ("„Geh.", "Er rief:", "„Lauf, Junge.\n\n„Lauf weiter!“", " Dann ging er."),
+                ("„Jdi.", "Dveře se zavřely.", "„Utíkej, chlapče.\n\n„Utíkej dál“", ", křikl."),
+                ("„Idź.", "Drzwi się zamknęły.", "„Biegnij, chłopcze.\n\n„Biegnij dalej”", " – krzyknął."),
+                ('"Go.', "The door shut.", '"Run, boy.\n\n"Run on,"', " he cried."),
                 ("„Geh.", "Er drehte sich um und rief:", "„Lauf!“", " Dann ging er."),
                 ("»Geh.", "Er rief:", "»Lauf!«", " Dann ging er."),
                 ("„Jdi.", "Zavolal:", "„Utíkej!“", " Pak odešel."),
@@ -518,8 +524,12 @@ class OpenQuoteTests(unittest.TestCase):
             first += " " + " ".join(f"Tor {i}." for i in range(90))
             target = narration + " " + quote + tag
             opening = rows(("SPOKEN", first[1:]))
-            ending = rows(("NARRATOR", narration), ("SPOKEN", quote[1:-1].strip()), ("NARRATOR", tag.strip()))
-            wrong_ending = ending[:2] + rows(("SPOKEN", tag.strip()))
+            paragraphs = quote[1:-1].split("\n\n" + quote[0])
+            ending = rows(("NARRATOR", narration), *(("SPOKEN", part.strip()) for part in paragraphs),
+                          ("NARRATOR", tag.strip()))
+            wrong_ending = ending[:-1] + rows(("SPOKEN", tag.strip()))
+            # Straight marks cannot prove whether the second paragraph reopens the speech.
+            ambiguous = quote[0] == '"' and len(paragraphs) > 1
             if second:
                 prose, speech, attribution = second
                 target += "\n\n" + prose + " " + speech + attribution
@@ -528,7 +538,7 @@ class OpenQuoteTests(unittest.TestCase):
                 wrong_ending += later
             source = first + "\n\n" + target
             for mode in ("auto", "lexical", "llm"):
-                for cut in (True, False):
+                for cut in ((True,) if ambiguous else (True, False)):
                     count = 2 if cut else 1
                     truth = ending if cut else opening + ending
                     wrong = wrong_ending if cut else opening + wrong_ending
@@ -544,7 +554,7 @@ class OpenQuoteTests(unittest.TestCase):
                                 payloads = dict(matrix._payloads(), segment_by_source=replies)
                                 harness.worker(command, matrix._factory(payloads, fail=("attribute",)), policy="fail")
                                 checkpoint = harness.artifact_paths()["checkpoint"]
-                                if paste:
+                                if paste or ambiguous:
                                     failed = tp.load_generation_delta_checkpoint(checkpoint)
                                     self.assertEqual(("segment_failed", count - 1),
                                                      (failed["stage"], failed["chunks_done"]))
@@ -554,6 +564,11 @@ class OpenQuoteTests(unittest.TestCase):
                                     self.assertEqual("quote_region_misclassified",
                                                      refused.json()["detail"]["findings"][0]["code"])
                                     saved = harness.api("post", route, {"chunk": count, "entries": truth})
+                                    if ambiguous:
+                                        self.assertEqual(422, saved.status_code, saved.text)
+                                        self.assertEqual(count - 1, tp.load_generation_delta_checkpoint(
+                                            checkpoint)["chunks_done"])
+                                        continue
                                     self.assertEqual(200, saved.status_code, saved.text)
                                 result = tp.load_generation_delta_checkpoint(checkpoint)
                                 self.assertEqual(count, result["chunks_done"])
@@ -593,8 +608,35 @@ class OpenQuoteTests(unittest.TestCase):
                     self.assertEqual(role == "NARRATOR", tp.validate_segment_for_params(
                         text, reply, params, analysis)["passed"])
 
+            # A French colon can introduce a nested quotation. Keeping that
+            # reading costs a real new turn when the first closer was lost.
+            colon = "Il se retourna et cria : « Cours ! » Puis il partit."
+            _, analysis = pq.iter_chunk_quote_analyses(
+                ["« Rentre.", colon], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
+            reply = rows(("NARRATOR", "Il se retourna et cria :"), ("SPOKEN", "Cours !"), ("NARRATOR", "Puis il partit."))
+            self.assertFalse(tp.validate_segment_for_params(colon, reply, params, analysis)["passed"])
+
     def test_restart_needs_the_outer_style_and_depth(self):
+        # A restart needs an uninterrupted chain and one final closer.
+        for tail in ("„Lauf weiter.", "Lauf weiter“", "»Lauf weiter«", "„Lies „Blau“ vor.", "„Lauf“, sagte sie.“"):
+            with self.subTest(tail=tail):
+                text = "Er rief: „Lauf.\n\n" + tail
+                _, analysis = pq.iter_chunk_quote_analyses(["„Geh.", text], auto_quote_roles=False)
+                self.assertFalse(analysis.get("carried_speech_restart"))
+
+        for opener, closer in (("„", "“"), ("»", "«")):
+            for text, speech in (
+                    (f"Er hat gesagt, {opener}ich komme morgen{closer}, und ist gegangen.{closer} Sie weinte.",
+                     "Er hat gesagt, ich komme morgen, und ist gegangen."),
+                    (f"Er ging. {opener}Ich komme morgen{closer}, hat er gesagt.{closer} Sie weinte.",
+                     "Er ging. Ich komme morgen, hat er gesagt.")):
+                with self.subTest(text=text):
+                    _, analysis = pq.iter_chunk_quote_analyses([opener + "Geh nach Hause.", text], auto_quote_roles=False)
+                    reply = rows(("SPOKEN", speech), ("NARRATOR", "Sie weinte."))
+                    self.assertTrue(pq.validate_segment_quality(text, reply, analysis)["passed"])
+
         for first, depth, text, speech in (
+                ("“Go.", 1, "She called it “home” and I called it “prison.”", "She called it home and I called it prison."),
                 ("„Geh.", 1, "Er kam. “Run,” he said. Dann ging er.“", "Er kam. Run, he said. Dann ging er."),
                 ("„Das war «gut.", 2, "Er ging. „Lauf“, rief er.", "Er ging. Lauf, rief er.")):
             with self.subTest(first=first):
@@ -614,30 +656,35 @@ class OpenQuoteTests(unittest.TestCase):
 
         for mode in ("auto", "lexical", "llm"):
             params = LLMGenParams(segmentation=mode)
-            for speech, split in (
-                    ('Then rest. "Mercy" is the word,', rows(("NARRATOR", "is the word,"))),
-                    ('Then rest. "Mercy" and "grace" are words,',
+            for prefix, terms, split in (
+                    ("Then rest.", '"Mercy" is the word,', rows(("NARRATOR", "is the word,"))),
+                    ("Then rest.", '"Mercy" and "grace" are words,',
                      rows(("NARRATOR", "and"), ("SPOKEN", "grace"), ("NARRATOR", "are words,"))),
-                    ('Then rest. "Mercy" was 6" wide,', rows(("NARRATOR", 'was 6" wide,')))):
+                    ("Then rest.", '"Mercy" was 6" wide,', rows(("NARRATOR", 'was 6" wide,'))),
+                    ('The board is 5" wide.', '"Mercy" is the word,', rows(("NARRATOR", "is the word,"))),
+                    ('The board is 5" wide.', '"Mercy" and "grace" are words,',
+                     rows(("NARRATOR", "and"), ("SPOKEN", "grace"), ("NARRATOR", "are words,")))):
+                speech = prefix + " " + terms
                 text = speech + '" she said.'
                 _, analysis = pq.iter_chunk_quote_analyses(
                     ['"Go home.', text], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
                 truth = rows(("SPOKEN", speech), ("NARRATOR", "she said."))
-                wrong = rows(("NARRATOR", "Then rest."), ("SPOKEN", "Mercy")) + split + rows(("SPOKEN", "she said."))
+                wrong = rows(("NARRATOR", prefix), ("SPOKEN", "Mercy")) + split + rows(("SPOKEN", "she said."))
                 for accepted, reply in ((True, truth), (False, wrong)):
                     with self.subTest(mode=mode, speech=speech, accepted=accepted):
                         self.assertEqual(accepted, tp.validate_segment_for_params(text, reply, params, analysis)["passed"])
 
             # A distant unmatched mark cannot turn intervening speech into
             # more terms or put its reporting tag inside the doubtful range.
-            for quote in ("Run,", "Run"):
-                text = f'The sign said "closed".\n"{quote}" he said. "Stay." Then he left."'
+            for prefix, quote in (('The sign said "closed".', "Run,"), ('The sign said "closed".', "Run"),
+                                  ('The board is 5" wide.', "Run,")):
+                text = f'{prefix}\n"{quote}" he said. "Stay." Then he left."'
                 _, analysis = pq.iter_chunk_quote_analyses(
                     ['"Go home.', text], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
                 for role in ("NARRATOR", "SPOKEN"):
-                    reply = rows(("NARRATOR", 'The sign said "closed".'), ("SPOKEN", quote),
+                    reply = rows(("NARRATOR", prefix), ("SPOKEN", quote),
                                  (role, "he said."), ("SPOKEN", "Stay."), ("NARRATOR", "Then he left."))
-                    with self.subTest(mode=mode, quote=quote, role=role):
+                    with self.subTest(mode=mode, prefix=prefix, quote=quote, role=role):
                         self.assertEqual(role == "NARRATOR", tp.validate_segment_for_params(
                             text, reply, params, analysis)["passed"])
 
@@ -684,6 +731,13 @@ class OpenQuoteTests(unittest.TestCase):
     def test_straight_marks_in_a_doubted_paragraph(self):
         from generate_script import LLMGenParams
 
+        # Without a separate speech closer, a sign does not extend the
+        # doubtful range through unrelated measurements.
+        sign = 'The sign read "closed" on a 5"x6" board.'
+        _, analysis = pq.iter_chunk_quote_analyses(['"Go home.', sign], auto_quote_roles=False)
+        reading = pq._get_carried_paragraph_reading(sign, analysis)
+        self.assertEqual([(0, sign.index('"x'))], reading["unverified_carried_ranges"])
+
         for mode in ("auto", "lexical", "llm"):
             params = LLMGenParams(segmentation=mode)
             for first in ('“Go home.', '"Go home.'):
@@ -693,7 +747,8 @@ class OpenQuoteTests(unittest.TestCase):
                             [first, text], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
                         self.assertTrue(tp.validate_segment_for_params(
                             text, rows(("NARRATOR", text)), params, analysis)["passed"])
-                for prefix in ("Lamp 0 went dark.", 'The sign said "closed" in red.', 'The wall was 5" thick.'):
+                for prefix in ("Lamp 0 went dark.", 'The sign said "closed" in red.', 'The wall was 5" thick.',
+                               'The wall was 5" by 6" thick.'):
                     text = prefix + ' "Run," he said.'
                     _, analysis = pq.iter_chunk_quote_analyses(
                         [first, text], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
