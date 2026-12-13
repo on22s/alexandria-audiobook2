@@ -194,7 +194,7 @@ class NestedQuotePairingTests(unittest.TestCase):
                                  {k: v for k, v in failed.items() if k != "attempts"})
 
     def test_empty_and_digit_ended_low_high_pairs_stay_unvouched(self):
-        for source in ("„“Home we read «Pokój»! Jem called.", "„Wir treffen uns um 6“, sagte sie.",
+        for source in ("„“Home we read «Pokój»! Jem called.", "„Wir treffen uns um 6“, dann gingen wir.",
                        "„Mam deskę 6” szeroką” powiedział.", "“So „Old Days“ it is 6” wide every day,” Ma said."):
             with self.subTest(source=source):
                 analysis = pq.analyze_outer_quote_regions(source)
@@ -202,6 +202,7 @@ class NestedQuotePairingTests(unittest.TestCase):
                     self.assertEqual((None, None), tp.quote_regions_decision(mode, source, analysis))
                 self.assertEqual("quote_forced", tp.quote_regions_decision("quotes", source, analysis)[1])
                 self.assertTrue(tp.is_marks_split_unvouched(analysis))
+        self.assert_certified("„Wir treffen uns um 6“, sagte sie.", rows("Wir treffen uns um 6", ", sagte sie."))
         self.assert_certified("„Wir treffen uns um sechs“, sagte sie.", rows("Wir treffen uns um sechs", ", sagte sie."))
 
     def test_a_lost_closer_cannot_turn_a_tag_into_speech(self):
