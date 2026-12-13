@@ -326,6 +326,29 @@ class EpubExtractionReportTests(unittest.TestCase):
 
 
 class EpubReportUploadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_upload_keeps_both_warning_translations_without_report(self):
+        from tests.test_epub_readaloud import _put_member
+        nav = ('<?xml version="1.0" encoding="GBK"?>'
+               '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc">'
+               '<a href="body.xhtml">尴尬</a></nav></html>')
+        raw = _put_member(archive(), 'nav.xhtml', nav.encode())
+        for combined in (False, True):
+            async with uploads.UploadPublicationSourceTests().environment() as (_, directory, client):
+                book = _put_member(raw, 'OPS/./asset.css', b'') if combined else raw
+                response = await client.post('/api/upload?select_active=false', files={'file': ('sample.epub', book)})
+                self.assertEqual(200, response.status_code, response.text)
+                data = response.json()
+                self.assertNotIn('extraction_report', data)
+                self.assertIn('two encodings', data['readaloud_warning'])
+                if combined:
+                    self.assertIn('OPS/./asset.css', data['readaloud_warning'])
+                    self.assertEqual('script.upload.unsafe-member', data['readaloud_warning_key'])
+                    self.assertEqual({'member': 'OPS/./asset.css'}, data['readaloud_warning_values'])
+                    self.assertTrue(data['ambiguous_navigation_encoding'])
+                else:
+                    self.assertEqual('script.upload.ambiguous-navigation', data['readaloud_warning_key'])
+                    self.assertEqual({}, data['readaloud_warning_values'])
+
     async def test_export_warning_is_visible_without_report_opt_in(self):
         from tests.test_epub_readaloud import _put_member
         raw = _put_member(archive(), 'OPS/./asset.css', b'')
