@@ -14,13 +14,15 @@ MAPPING = ".local_books.tsv"
 
 def normalize_name(data):
     text = data.decode("utf-8", "surrogateescape")
-    # Split CamelCase before lowercasing so TitleVol3 reads as "title vol 3".
-    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text).lower().replace("&", " and ")
+    text = text.casefold().replace("&", " and ")
     return re.sub(r"[\W_]+", " ", text).strip()
 
 
 def count_tracked_matches(root):
+    # Give authors, series and other identifying fragments their own private
+    # rows. Splitting every title into words would flag ordinary prose.
     names = set()
+    headwords = set()
     pilot_tags = set()
     series_tags = set()
     for row in (root / MAPPING).read_bytes().splitlines():
@@ -35,40 +37,42 @@ def count_tracked_matches(root):
             # These one-word labels can also occur in unrelated prose.
             pilot_tags.add(normalize_name(value))
             continue
+        if key.startswith(b"local_series_lexicon_"):
+            headwords.add(value.decode("utf-8").casefold())
         for part in value.split(b"|"):
             name = part.replace(b"\\", b"/").rsplit(b"/", 1)[-1]
             names.add(normalize_name(name))
-            if key.endswith(b"_pair") or key.startswith(b"local_dataset_") or name != part:
+            if (key.endswith(b"_pair") or key.startswith(b"local_dataset_")
+                    or key.startswith((b"local_audio_", b"local_epub_", b"local_reading_")) or name != part):
                 names.add(normalize_name(os.path.splitext(name)[0]))
     if not (names or pilot_tags or series_tags) or "" in names | pilot_tags | series_tags:
         raise ValueError("Empty local book mapping or path")
     # Slugs can omit the conjunction entirely. Keep the spelled-out form too.
     names |= {name.replace(" and ", " ") for name in names}
-    # Bound on letters only. Digits can mark a volume at either end.
-    letter = r"[^\W\d_]"
-    patterns = {}
-    for name in names:
-        compact = name.replace(" ", "")
-        body = " ?".join(map(re.escape, compact)) if len(compact) >= 7 else re.escape(name)
-        patterns.setdefault(compact, []).append(re.compile(rf"(?<!{letter}){body}(?!{letter})"))
-    for name in series_tags:
-        patterns.setdefault(name.replace(" ", ""), []).append(
-            re.compile(rf"(?<!{letter}){re.escape(name)}(?!{letter})"))
-    for name in pilot_tags:
-        patterns.setdefault(name.replace(" ", ""), []).append(
-            re.compile(rf"(?<!{letter}){re.escape(name)} s[0-9]{{8}}"))
-    # Most tracked bytes are unrelated experiment data. Only normalize the
-    # punctuation and CamelCase boundaries of plausible matches.
-    prefixes = re.compile("|".join(re.escape(k[:8]) for k in patterns))
+    # Short numeric tags need the number attached. Otherwise a common
+    # three-letter abbreviation followed by a count looks like a book.
+    short = {n for n in names if len(n) <= 4 and re.fullmatch(r"[a-z]+\d+", n)}
+    names -= short
+    compact = {name.replace(" ", "").encode() for name in names}
+    tags = [(tag.replace(" ", "").encode(), re.compile(r"[\s_-]*".join(map(re.escape, tag.replace(" ", "")))))
+            for tag in series_tags]
+    tags.extend((tag.replace(" ", "").encode(), re.compile(re.escape(tag) + r"[\s_-]*s[0-9]{8}"))
+                for tag in pilot_tags)
+    tags.extend((tag.encode(), re.compile(re.sub(r"(?<=\D)(?=\d)", "[-_]*", tag))) for tag in short)
 
-    def matches(raw):
-        text = raw.decode("utf-8", "surrogateescape").lower().replace("&", " and ")
-        compact = re.sub(r"[\W_]+", "", text)
-        if not prefixes.search(compact):
-            return False
-        text = normalize_name(raw)
-        return any(key in compact and any(pattern.search(text) for pattern in group)
-                   for key, group in patterns.items())
+    def matches(raw, *, lexicon=False):
+        text = raw.decode("utf-8", "surrogateescape").casefold()
+        if lexicon:
+            # Dictionary headwords can also be series names. Keep checking
+            # every other field, including examples and model prose.
+            for word in headwords:
+                text = text.replace(f'"term": "{word}"', '')
+        if "base64," in text:
+            text = re.sub(r"data:image/[a-z0-9.+-]+;base64,[a-z0-9+/=]+", "", text)
+        joined = re.sub(r"[\W_]+", "", text.replace("&", " and ")).encode()
+        if any(name in joined for name in compact):
+            return True
+        return any(key in joined and pattern.search(text) for key, pattern in tags)
 
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root,
                                     env=get_isolated_git_environment()).split(b"\0")
@@ -76,7 +80,8 @@ def count_tracked_matches(root):
     for raw in filter(None, paths):
         path = root / os.fsdecode(raw)
         data = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes()
-        hits += matches(raw) or matches(data)
+        lexicon = path.name.startswith(("lexicon_", "respelling_")) and path.suffix == ".json"
+        hits += matches(raw) or matches(data, lexicon=lexicon)
     return hits
 
 
@@ -141,13 +146,46 @@ class LocalBookNameTests(unittest.TestCase):
                 "source": b"silver trail",
                 "upload": b"/elsewhere/Outer Rim.txt",
                 "key": b"outer_rim",
+                "compound": b"SampleOrbital",
+                "prefix": b"resampleorbit",
+                "short_joined": b"oxcart",
+                "short_number": b"toy2",
             }
             for name, data in records.items():
                 (root / name).write_bytes(data)
             subprocess.run(["git", "add", "--", *records], cwd=root, env=env, check=True)
             self.assertEqual(len(records), count_tracked_matches(root))
-            (root / "safe").write_bytes(b"SampleOrbital resampleorbit oxcart toy2 local_book_a $APP/uploads/Other.txt")
+            (root / "safe").write_bytes(b"Sample other orbit local_book_a $APP/uploads/Other.txt")
             subprocess.run(["git", "add", "safe"], cwd=root, env=env, check=True)
+            self.assertEqual(len(records), count_tracked_matches(root))
+
+    def test_private_parts_match_in_filenames_and_prose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = get_isolated_git_environment()
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / MAPPING).write_bytes(
+                b"local_audio_001\tPilot Blue Sun.mp3\n"
+                b"local_series_lexicon_101\tMoonbeam\n"
+                b"local_series_102\tAda Example\n"
+                b"local_tag_01\titem18\n")
+            records = {
+                "moonbeamatari.mp3": "",
+                "prose": "The model mentioned Moonbeam in its answer.",
+                "joined": "prefixMOONBEAMsuffix",
+                "author": "byADA_- ExampleVolume",
+                "stem": "prepilot-BLUE_sunpost",
+                "tag": "xITEM18suffix",
+                "split": "beforeitem-18after",
+                "lexicon_name.json": '{"term": "Ada Example"}',
+                "lexicon_example.json": '{"term": "Moonbeam", "note": "also Moonbeam"}',
+            }
+            for name, content in records.items():
+                (root / name).write_text(content)
+            (root / "lexicon_words.json").write_text('{"term": "Moonbeam"}')
+            (root / "control").write_text('{"item": 18, "moon": "blue"}')
+            subprocess.run(["git", "add", "--", *records, "control", "lexicon_words.json"],
+                           cwd=root, env=env, check=True)
             self.assertEqual(len(records), count_tracked_matches(root))
 
     def test_tracked_symlink_target_and_new_mapping_keys(self):

@@ -1,6 +1,6 @@
 {
  "note": "Can audiobook clips be located in the book's own text? If they can, a clip inherits the speaker its line was annotated with, and a per-character dataset stops depending on clustering audio.",
- "epub": "Gardens of the Moon  Malazan Book of the Fallen 1 (Steven Erikson) (z-library.sk, 1lib.sk, z-lib.sk).epub",
+ "epub": "local_reading_001.epub",
  "decoy_epub": "local_remaining_01_pair_source.epub",
  "source_dir": "local_source_001",
  "real": {
@@ -389,7 +389,7 @@
   },
   {
    "title": "local_source_006",
-   "epub": "Malazan Book of the Fallen -04- House of Chains.epub",
+   "epub": "local_reading_002.epub",
    "volume": "local_source_006_vol01.zip",
    "clips": 200,
    "composition": {

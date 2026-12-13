@@ -115,7 +115,7 @@ def has_adjacent_tag(index):
         # itself was unaffected (both arms ran), but the stratification that
         # exists to LOCATE a gain reported `available: 0` on 396 rows and its
         # conditional accuracy was 0.0 by construction. Measured after the
-        # fix on Arc 1 - Volume 1: 278 of 1,408 spoken lines (19.7%) have an
+        # fix on local_volume001: 278 of 1,408 spoken lines (19.7%) have an
         # adjacent tag, against 0 before.
         if 0 <= j < len(seg) and seg[j].get("speaker") == "NARRATOR":
             if re.search(SPEECH_VERB, (seg[j].get("text") or "").lower()):

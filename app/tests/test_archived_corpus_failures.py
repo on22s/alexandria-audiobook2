@@ -165,7 +165,9 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
             root = Path(tmp)
             listing = root / 'rows.json'
             listing.write_text(json.dumps({'books': [{'dataset': 'local_dataset_001.zip',
-                                                      'book': 'local_source_001'}]}))
+                                                      'book': 'local_source_001'},
+                                                     {'dataset': 'local_dataset_001.zip',
+                                                      'book': 'local_source_001', 'tag': 'prior_gate'}]}))
             mapping = root / '.local_books.tsv'
             for missing in ('local_source_001', 'local_dataset_001', None):
                 with self.subTest(missing=missing):
@@ -179,7 +181,8 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
                         self.assertIn(missing, result.stderr)
                     else:
                         self.assertEqual(0, result.returncode, result.stderr)
-                        self.assertEqual("local_dataset_001.zip\tPilot's [a].zip\tSample $USER & Orbit\t\n", result.stdout)
+                        self.assertEqual("local_dataset_001.zip\tPilot's [a].zip\tSample $USER & Orbit\t\n"
+                                         "prior_gate\tPilot's [a].zip\tSample $USER & Orbit\t\n", result.stdout)
 
     def test_restored_zip_name_keeps_ampersand_and_drops_crlf(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1380,7 +1380,7 @@ different things, and only one of them is more training:
   audiobook `(start, end)` offsets — which survive the renumbering a merge
   applies to sample names — shows **the entire 75-adapter library was built
   from one volume per narrator**: 75 of the 82 deduped datasets are `_vol01`,
-  and `gardens_of_the_moon_char1` is all 200 clips of source volume 15, with
+  and `local_series_104_char1` is all 200 clips of source volume 15, with
   **zero** overlap against any other volume. Fifty-one further volumes of that
   narrator, **10,147 unique clips**, had never been used by anything.
 
@@ -2217,7 +2217,7 @@ The decoy earns its place: without it, "100% of clips match the book" is
 equally consistent with a matcher that matches any English prose, and 0.5% on
 an unrelated novel is what makes the specificity a measurement rather than an
 assertion. It holds across English fantasy and Japanese light novels in
-translation (local_pilot_01, House of Chains, The Blade Itself, local_book_g_pair
+translation (local_pilot_01, local_reading_003, local_reading_004, local_book_g_pair
 , local_book_c, local_book_b, local_book_a).
 
 **Twenty titles have both an EPUB and audiobook clips**, so this is not a
@@ -6539,7 +6539,7 @@ not map, and no manifest records the pairing) and located **89.4–96.5%** of
 entries in each. Nothing was regenerated and `scripts/` was not modified.
 
 Asked which source to trust, the two candidates were measured rather than
-argued. Extracting `Arc 1 - Volume 1.epub` through the app's own
+argued. Extracting `local_epub_009.epub` through the app's own
 `extract_epub_text` against the plain-text copy: 0.414 M chars against 0.418 M,
 **89.3% of script lines located against 89.7%**, same convention detected. The
 text extractions are faithful; either source serves.

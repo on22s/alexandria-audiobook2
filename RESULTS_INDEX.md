@@ -1,12 +1,12 @@
 # Results index
 
-Generated 2026-12-13 from `ab_test_runtime/experiments/` — 1820 artifacts, 3123 arms.
+Generated 2026-12-13 from `ab_test_runtime/experiments/` — 1820 artifacts, 3091 arms.
 
 Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_index.csv`.
 
-`resolution_tier` says how confidently an artifact's origin is known: `provenance` records the script and its arguments and can be re-run exactly (`replayable=yes`); `git+naming` means the producing script and the commit that added the file are known but the arguments are not, so it can be read but not reproduced; `none` is neither. 999 of 4414 rows are replayable.
+`resolution_tier` says how confidently an artifact's origin is known: `provenance` records the script and its arguments and can be re-run exactly (`replayable=yes`); `git+naming` means the producing script and the commit that added the file are known but the arguments are not, so it can be read but not reproduced; `none` is neither. 999 of 4387 rows are replayable.
 
-`cited_by_goal` is populated on 340 rows of 4414. It lists goals that cite an artifact by filename. An empty value means no filename citation was found for that artifact.
+`cited_by_goal` is populated on 340 rows of 4387. It lists goals that cite an artifact by filename. An empty value means no filename citation was found for that artifact.
 
 `evidence_status` comes from the committed audit snapshots. `supported_structure` validates provenance shape only; `supported_measurement` is the strongest attribution classification. `not_audited` is explicit and must not be treated as support.
 
@@ -372,11 +372,9 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 52.6% | exploratory | ok | False | 19058.8s |
 | seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 54.9% | exploratory | ok | False | 18449.6s |
 | seriesa16 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 51.1% | exploratory | ok | False | 16187.8s |
-| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 101 | 65.3% | historical_only | ok | False | 125385.4s |
 | seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 47025.9s |
 | seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 44789.2s |
 | seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 46101.9s |
-| seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 101 | 82.2% | historical_only | ok | False | 125385.4s |
 | seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 79.7% | exploratory | ok | False | 47025.9s |
 | seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 44789.2s |
 | seriesa16 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 69.9% | exploratory | ok | False | 46101.9s |
@@ -408,12 +406,8 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | seriesa16 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 71.4% | exploratory | ok | False | 15444.0s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 3 | 0.0% | exploratory | ok | False | 1.9s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 3 | 0.0% | exploratory | ok | False | 2.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 68.4% | exploratory | ok | False | 57561.8s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 100.0% | exploratory | ok | False | 5016.9s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 100.0% | exploratory | ok | False | 5928.3s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 11010.4s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 100.0% | exploratory | ok | False | 970.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 30.0% | exploratory | ok | False | 8963.0s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 15616.2s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 0.0% | exploratory | ok | False | 28.6s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18920.4s |
@@ -423,12 +417,8 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 133 | 72.2% | exploratory | ok | False | 18279.0s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 3 | 0.0% | exploratory | ok | False | 1.9s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 3 | 0.0% | exploratory | ok | False | 2.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.9% | exploratory | ok | False | 57561.8s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 80.0% | exploratory | ok | False | 5016.9s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 80.0% | exploratory | ok | False | 5928.3s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.2% | exploratory | ok | False | 11010.4s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 970.0s |
-| seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 0.0% | exploratory | ok | False | 8963.0s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 66.2% | exploratory | ok | False | 15616.2s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 0.0% | exploratory | ok | False | 28.6s |
 | seriesa16 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.2% | exploratory | ok | False | 18920.4s |
@@ -444,8 +434,6 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 72.9% | exploratory | ok | False | 40304.5s |
 | seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 62.4% | exploratory | ok | False | 40991.3s |
 | seriesa16 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | tuned | 133 | 62.4% | exploratory | ok | False | 50138.1s |
-| seriesb03 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 100 | 90.0% | historical_only | ok | False | 125385.4s |
-| seriesb03 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 100 | 90.0% | historical_only | ok | False | 125385.4s |
 | seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 40304.5s |
 | seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 40991.3s |
 | seriesb03 | Qwen3-14B | local-lmstudio | lmstudio | 32768 | base | 385 | 68.8% | exploratory | ok | False | 23636.2s |
@@ -508,11 +496,9 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 33.3% | exploratory | ok | False | 19058.8s |
 | seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 37.7% | exploratory | ok | False | 18449.6s |
 | seriesd3 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 32.7% | exploratory | ok | False | 16187.8s |
-| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 100 | 78.0% | historical_only | ok | False | 125385.4s |
 | seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 47025.9s |
 | seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 44789.2s |
 | seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 162 | 62.3% | exploratory | ok | False | 46101.9s |
-| seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 100 | 70.0% | historical_only | ok | False | 125385.4s |
 | seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 63.0% | exploratory | ok | False | 47025.9s |
 | seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 57.4% | exploratory | ok | False | 44789.2s |
 | seriesd3 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 162 | 67.9% | exploratory | ok | False | 46101.9s |
@@ -544,12 +530,8 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | seriesd3 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 66.7% | exploratory | ok | False | 15444.0s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 2 | 0.0% | exploratory | ok | False | 1.9s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 2 | 0.0% | exploratory | ok | False | 2.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 57.4% | exploratory | ok | False | 57561.8s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 80.0% | exploratory | ok | False | 5016.9s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 30.0% | exploratory | ok | False | 5928.3s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 11010.4s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 80.0% | exploratory | ok | False | 970.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 0.0% | exploratory | ok | False | 8963.0s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 15616.2s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 0.0% | exploratory | ok | False | 28.6s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18920.4s |
@@ -559,12 +541,8 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 162 | 67.3% | exploratory | ok | False | 18279.0s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 2 | 0.0% | exploratory | ok | False | 1.9s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 2 | 0.0% | exploratory | ok | False | 2.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 58.6% | exploratory | ok | False | 57561.8s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 40.0% | exploratory | ok | False | 5016.9s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 10.0% | exploratory | ok | False | 5928.3s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 46.9% | exploratory | ok | False | 11010.4s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 0.0% | exploratory | ok | False | 970.0s |
-| seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 0.0% | exploratory | ok | False | 8963.0s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 46.9% | exploratory | ok | False | 15616.2s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 0.0% | exploratory | ok | False | 28.6s |
 | seriesd3 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 162 | 56.2% | exploratory | ok | False | 18920.4s |
@@ -652,7 +630,6 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 60.2% | exploratory | ok | False | 19058.8s |
 | setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 59.1% | exploratory | ok | False | 18449.6s |
 | setcx18 | Qwen3.5-9B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 58.0% | exploratory | ok | False | 16187.8s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 65.9% | historical_only | ok | False | 125385.4s |
 | setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9583.0s |
 | setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 8840.7s |
 | setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | supported_measurement | ok | False | 9701.7s |
@@ -660,7 +637,6 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 47025.9s |
 | setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 44789.2s |
 | setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | base | 88 | 72.7% | exploratory | ok | False | 46101.9s |
-| setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 76.1% | historical_only | ok | False | 125385.4s |
 | setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | supported_measurement | ok | False | 9583.0s |
 | setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 8840.7s |
 | setcx18 | Qwen3.8-27B | local-lmstudio | lmstudio | 32768 | tuned | 88 | 79.5% | supported_measurement | ok | False | 9701.7s |
@@ -696,12 +672,8 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | setcx18 | Qwen3.8-27B-BF16 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 77.3% | exploratory | ok | False | 15444.0s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 1 | 0.0% | exploratory | ok | False | 1.9s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 1 | 0.0% | exploratory | ok | False | 2.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 70.5% | exploratory | ok | False | 57561.8s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 5016.9s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 5928.3s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 11010.4s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 90.0% | exploratory | ok | False | 970.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 10 | 10.0% | exploratory | ok | False | 8963.0s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 15616.2s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 0.0% | exploratory | ok | False | 28.6s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 18920.4s |
@@ -711,12 +683,8 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | base | 88 | 76.1% | exploratory | ok | False | 18279.0s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 1 | 0.0% | exploratory | ok | False | 1.9s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 1 | 0.0% | exploratory | ok | False | 2.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 70.5% | exploratory | ok | False | 57561.8s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 5016.9s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 100.0% | exploratory | ok | False | 5928.3s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 61.4% | exploratory | ok | False | 11010.4s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 90.0% | exploratory | ok | False | 970.0s |
-| setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 10 | 10.0% | exploratory | ok | False | 8963.0s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 61.4% | exploratory | ok | False | 15616.2s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 0.0% | exploratory | ok | False | 28.6s |
 | setcx18 | Qwen3.8-27B-FP8 | local-lmstudio | lmstudio | 32768 | tuned | 88 | 75.0% | exploratory | ok | False | 18920.4s |
@@ -3314,7 +3282,7 @@ Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_
 
 ## Not indexed
 
-These artifacts exist and hold real results; this table only represents per-arm attribution accuracy, so they cannot be rendered as rows. Read them directly.
+These records have no published per-arm attribution scores. Local-only records explain why the original trace is unavailable.
 
 | artifact | why |
 |---|---|
@@ -3815,6 +3783,11 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `listening_verdicts.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `ljspeech_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `ljspeech_score.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `local_only__distill_eval__qwen38-effort-low-a6000-tnr4-20260906.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
+| `local_only__distill_eval__qwen38-multientry-thinking-low-full-a100-20260901.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
+| `local_only__distill_eval__qwen38-multientry-thinking-low-n10-a100-20260831.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
+| `local_only__distill_eval__qwen38-multientry-thinking-medium-n10-a100-20260831.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
+| `local_only__distill_eval__qwen38-multientry-thinking-xhigh-n10-a100-20260831.json` | Local only. The evaluation trace contains private book text. The repository omits the trace and its scores. |
 | `longref__en_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `longref__en_score.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `longref__ja_generate.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |

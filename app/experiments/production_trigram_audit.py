@@ -124,7 +124,7 @@ def main():
     books, totals, missing = [], {}, []
     for path in sorted(glob.glob(os.path.join(args.scripts, "*.json"))):
         name = os.path.basename(path)[:-len(".json")]
-        # "Arc 1 - Volume 1_3" is a re-run of "Arc 1 - Volume 1".
+        # "local_volume001_3" is a re-run of "local_volume001".
         base = name.rsplit("_", 1)[0] if name.rsplit("_", 1)[-1].isdigit() else name
         if base not in sources:
             missing.append(name)

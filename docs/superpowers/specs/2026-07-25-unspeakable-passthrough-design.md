@@ -75,16 +75,12 @@ depend on its current meaning for deterministic NARRATOR assignment.
 Scanned 2026-07-24 across all three library roots: 7,100 files, **5,850 unique
 books** after content-hash dedupe, **4,195 real novels** after dropping code,
 build logs, textbooks and RPG rulebooks. Exclusion is by **symbol density**
-(`(review_symbol + verbalize) / chars < 0.002`), not by title:
-`101CProgrammingChallenges.epub`, `lib_burst_generated.txt` and both
-`KonoSuba TRPG` rulebooks are excluded on content, while `Katanagatari` is
-kept.
+(`(review_symbol + verbalize) / chars < 0.002`). The filter rejects low-density
+files regardless of their titles.
 
-Do not filter on title keywords. Light novels routinely mimic textbook
-phrasing — "The Genius Prince's Guide to Raising a Nation Out of Debt",
-"Before the Tutorial Starts", "Min-Maxing My TRPG Build in Another World" —
-and a keyword filter drops 27 genuine novels while catching nothing the
-density filter misses.
+Do not filter on title keywords. Light novels often use textbook phrasing.
+A keyword filter drops 27 genuine novels and catches nothing the density
+filter misses.
 
 The top unfiltered "symbol" hits were a Unity build log and a C++ textbook,
 so never quote unfiltered counts.
@@ -110,9 +106,8 @@ Two consequences for sizing:
   verbalization. Build the pause conversion first; the `VERBALIZE` table is a
   long tail that can be deferred without losing much.
 
-The severe tail is almost entirely **Nisio Issin**: Katanagatari vols 1-4
-(29-38% of paragraphs) and the whole Monogatari series (24-38%), which use `◇`
-and `─` as scene separators at enormous density. Note that
+Most severe cases come from two local series by the same author.
+Both use `◇` and `─` as frequent scene separators. Note that
 **`seriesd3` is already in the A/B matrix** — model benchmarking has
 been running against one of the most symbol-dense books in the library.
 

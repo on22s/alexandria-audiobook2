@@ -3,6 +3,7 @@ import contextlib
 import copy
 import gc
 import hashlib
+import importlib.metadata
 import io
 import json
 from pathlib import Path
@@ -126,8 +127,9 @@ class TrainingOOMLoopTests(unittest.TestCase):
                     return SimpleNamespace(processor=object(), model=fixture.hf)
                 loader.from_pretrained = load
                 train_lora.train(fixture.args)
-            fetch.assert_called_once()
-            self.assertEqual('owner/base', fetch.call_args.kwargs['repo_id'])
+            fetch.assert_called_once_with(
+                repo_id='owner/base',
+                allow_patterns=['*.safetensors', '*.bin', '*.json', '*.txt', '*.model', '*.tiktoken', '*.jinja'])
             metadata = list(fixture.output.rglob('training_meta.json'))
             self.assertTrue((fixture.output / 'training_meta.json') in metadata)
             self.assertGreater(len(metadata), 1)
@@ -138,6 +140,20 @@ class TrainingOOMLoopTests(unittest.TestCase):
                                  saved['base_files_sha256'])
                 self.assertEqual({**versions, 'torch': '2.7+rocm6', 'torch_hip': '6.0', 'torch_cuda': None},
                                  saved['package_versions'])
+
+    def test_missing_distribution_is_saved_as_null(self):
+        def version(package):
+            if package == 'accelerate':
+                raise importlib.metadata.PackageNotFoundError(package)
+            return 'fake-' + package
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = TrainingFixture(tmp, ['success'])
+            with fixture.patches(), patch('importlib.metadata.version', side_effect=version):
+                train_lora.train(fixture.args)
+            saved = json.loads((fixture.output / 'training_meta.json').read_text())
+            self.assertIsNone(saved['package_versions']['accelerate'])
+            self.assertEqual('fake-soundfile', saved['package_versions']['soundfile'])
 
     def test_local_base_has_no_invented_revision(self):
         with tempfile.TemporaryDirectory() as tmp:

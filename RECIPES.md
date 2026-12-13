@@ -295,9 +295,9 @@ training manifests all record the same 1,993-window file. A rebuild with the
 archived builder and the prompt at `37b012bb` matched its SHA-256
 `484752e19b123e090325d93081ce157f854501cbf76207c14705c0696c9f57b1`.
 The builder put earlier entries in reading order but reversed the characters
-within each entry in BEFORE. It also omitted the restored speech quotes in
-the surrounding context. The prompt template matched serving. The evidence
-format did not. A separate 975-window fold-swap rebuild matched its own
+within each entry in BEFORE. Unlike current serving, the builder omitted
+speech quotes in the surrounding context. The prompt template matched
+current serving. The evidence format differed. A separate 975-window fold-swap rebuild matched its own
 manifest and showed the same reversal. These checks establish the contents
 of the recorded inputs. They cannot establish which rows each trainer kept.
 

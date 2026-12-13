@@ -88,10 +88,21 @@ class NameMatching(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual("ordinary", get_local_dataset_stem(tmp, "ordinary"))
-            Path(tmp, ".local_books.tsv").write_text("local_dataset_007\tPilot's Orbit [xyz].zip\n")
+            rows = ("local_dataset_007\tnotes.txt\r\n"
+                    "local_dataset_007\tPilot's Orbit [xyz].zip\r\n")
+            Path(tmp, ".local_books.tsv").write_bytes(rows.encode())
             self.assertEqual("Pilot's Orbit [xyz]", get_local_dataset_stem(tmp, "local_dataset_007"))
             with self.assertRaisesRegex(ValueError, "local_dataset_008"):
                 get_local_dataset_stem(tmp, "local_dataset_008")
+
+    def test_local_dataset_lookup_strips_raw_crlf(self):
+        import io
+        from unittest.mock import patch
+        from experiments.local_dataset import get_local_dataset_stem
+
+        # A regular text stream translates CRLF before the resolver sees it.
+        with patch("pathlib.Path.open", return_value=io.StringIO("local_dataset_007\tOrbit.zip\r\n")):
+            self.assertEqual("Orbit", get_local_dataset_stem(".", "local_dataset_007"))
 
     def test_punctuation_differences_do_not_break_the_match(self):
         """The bug this fixed matched 36 of 75 datasets and looked like

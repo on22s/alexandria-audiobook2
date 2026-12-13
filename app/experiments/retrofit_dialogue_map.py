@@ -21,7 +21,7 @@ not an experiment output. Retrofitted copies are written to a separate corpus
 and the originals are left exactly as they are.
 
 MATCHING A SCRIPT TO ITS SOURCE IS ITSELF A GUESS, so it is made falsifiable.
-Filenames do not map ("Arc 1 - Volume 1.json" against 50 candidate .txt files)
+Filenames do not map ("local_volume001.json" against 50 candidate .txt files)
 and no manifest records the pairing, so the source is chosen by CONTENT: sample
 entry texts, count how many appear verbatim in each candidate, and require a
 clear winner. A script whose best candidate is weak, or which two sources match

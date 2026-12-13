@@ -1,9 +1,9 @@
 {
   "scope": "legacy ExperimentRecord artifacts; integrity and current-gold compatibility, not perceptual evidence",
-  "source_structural_sha256": "0aba34a2cc807f70823003bbac581788c9bdedbc536d76de595f4bf45ff08e6a",
+  "source_structural_sha256": "fc1f5c14114f9d50e470865fb0df82e3d8b4b9af5369b7226ce87b17efd75d6c",
   "summary": {
-    "exploratory": 263,
-    "historical_only": 65,
+    "exploratory": 259,
+    "historical_only": 64,
     "provisional": 11,
     "supported_measurement": 42
   },
@@ -1703,96 +1703,6 @@
       "semantic_limit": "LoRA adapter arms that share one loaded model and differ only by peft disable_adapter(), scored on Japanese light-novel gold books. Three limits travel with every number here. (1) Light novels in translation only - nothing in this family speaks to PDNC or Chinese. (2) A single-book arm is 88 scoreable rows on setcx18, where a five-point gap is about five rows; the 14B strength ladder's +14.8 at r32 against +9.1 at the shipped r16 is exactly that size. (3) Measured 2026-09-03: every PDNC-trained adapter in this family learned from a corpus where 18.1% of rows carried apostrophes stripped to spaces upstream, which caps the TUNED arm and not the base one, so the deltas are a floor rather than the adapter's ceiling."
     },
     {
-      "artifact": "distill_eval__qwen38-effort-low-a6000-tnr4-20260906.json",
-      "family": "distill_eval",
-      "rows": 778,
-      "arms": [
-        "base",
-        "tuned"
-      ],
-      "classification": "historical_only",
-      "dirty": false,
-      "problems": [],
-      "current_gold": {
-        "available": true,
-        "hash_changed": true,
-        "missing_rows": 578,
-        "expected_changed_rows": 0,
-        "correctness_changed_rows": 0,
-        "line_count_changed": false
-      },
-      "semantic_limit": "LoRA adapter arms that share one loaded model and differ only by peft disable_adapter(), scored on Japanese light-novel gold books. Three limits travel with every number here. (1) Light novels in translation only - nothing in this family speaks to PDNC or Chinese. (2) A single-book arm is 88 scoreable rows on setcx18, where a five-point gap is about five rows; the 14B strength ladder's +14.8 at r32 against +9.1 at the shipped r16 is exactly that size. (3) Measured 2026-09-03: every PDNC-trained adapter in this family learned from a corpus where 18.1% of rows carried apostrophes stripped to spaces upstream, which caps the TUNED arm and not the base one, so the deltas are a floor rather than the adapter's ceiling."
-    },
-    {
-      "artifact": "distill_eval__qwen38-multientry-thinking-low-full-a100-20260901.json",
-      "family": "distill_eval",
-      "rows": 766,
-      "arms": [
-        "base",
-        "tuned"
-      ],
-      "classification": "exploratory",
-      "dirty": false,
-      "problems": [
-        "recorded commit ancestry is not verified in current history"
-      ],
-      "current_gold": {
-        "available": true,
-        "hash_changed": true,
-        "missing_rows": 590,
-        "expected_changed_rows": 0,
-        "correctness_changed_rows": 0,
-        "line_count_changed": false
-      },
-      "semantic_limit": "LoRA adapter arms that share one loaded model and differ only by peft disable_adapter(), scored on Japanese light-novel gold books. Three limits travel with every number here. (1) Light novels in translation only - nothing in this family speaks to PDNC or Chinese. (2) A single-book arm is 88 scoreable rows on setcx18, where a five-point gap is about five rows; the 14B strength ladder's +14.8 at r32 against +9.1 at the shipped r16 is exactly that size. (3) Measured 2026-09-03: every PDNC-trained adapter in this family learned from a corpus where 18.1% of rows carried apostrophes stripped to spaces upstream, which caps the TUNED arm and not the base one, so the deltas are a floor rather than the adapter's ceiling."
-    },
-    {
-      "artifact": "distill_eval__qwen38-multientry-thinking-low-n10-a100-20260831.json",
-      "family": "distill_eval",
-      "rows": 60,
-      "arms": [
-        "base",
-        "tuned"
-      ],
-      "classification": "exploratory",
-      "dirty": false,
-      "problems": [
-        "recorded commit ancestry is not verified in current history"
-      ],
-      "current_gold": {
-        "available": true,
-        "hash_changed": true,
-        "missing_rows": 40,
-        "expected_changed_rows": 0,
-        "correctness_changed_rows": 0,
-        "line_count_changed": false
-      },
-      "semantic_limit": "LoRA adapter arms that share one loaded model and differ only by peft disable_adapter(), scored on Japanese light-novel gold books. Three limits travel with every number here. (1) Light novels in translation only - nothing in this family speaks to PDNC or Chinese. (2) A single-book arm is 88 scoreable rows on setcx18, where a five-point gap is about five rows; the 14B strength ladder's +14.8 at r32 against +9.1 at the shipped r16 is exactly that size. (3) Measured 2026-09-03: every PDNC-trained adapter in this family learned from a corpus where 18.1% of rows carried apostrophes stripped to spaces upstream, which caps the TUNED arm and not the base one, so the deltas are a floor rather than the adapter's ceiling."
-    },
-    {
-      "artifact": "distill_eval__qwen38-multientry-thinking-medium-n10-a100-20260831.json",
-      "family": "distill_eval",
-      "rows": 60,
-      "arms": [
-        "base",
-        "tuned"
-      ],
-      "classification": "exploratory",
-      "dirty": false,
-      "problems": [
-        "recorded commit ancestry is not verified in current history"
-      ],
-      "current_gold": {
-        "available": true,
-        "hash_changed": true,
-        "missing_rows": 40,
-        "expected_changed_rows": 0,
-        "correctness_changed_rows": 0,
-        "line_count_changed": false
-      },
-      "semantic_limit": "LoRA adapter arms that share one loaded model and differ only by peft disable_adapter(), scored on Japanese light-novel gold books. Three limits travel with every number here. (1) Light novels in translation only - nothing in this family speaks to PDNC or Chinese. (2) A single-book arm is 88 scoreable rows on setcx18, where a five-point gap is about five rows; the 14B strength ladder's +14.8 at r32 against +9.1 at the shipped r16 is exactly that size. (3) Measured 2026-09-03: every PDNC-trained adapter in this family learned from a corpus where 18.1% of rows carried apostrophes stripped to spaces upstream, which caps the TUNED arm and not the base one, so the deltas are a floor rather than the adapter's ceiling."
-    },
-    {
       "artifact": "distill_eval__qwen38-multientry-thinking-off-full-a100-20260901.json",
       "family": "distill_eval",
       "rows": 766,
@@ -1817,29 +1727,6 @@
     },
     {
       "artifact": "distill_eval__qwen38-multientry-thinking-off-n10-a100-20260831.json",
-      "family": "distill_eval",
-      "rows": 60,
-      "arms": [
-        "base",
-        "tuned"
-      ],
-      "classification": "exploratory",
-      "dirty": false,
-      "problems": [
-        "recorded commit ancestry is not verified in current history"
-      ],
-      "current_gold": {
-        "available": true,
-        "hash_changed": true,
-        "missing_rows": 40,
-        "expected_changed_rows": 0,
-        "correctness_changed_rows": 0,
-        "line_count_changed": false
-      },
-      "semantic_limit": "LoRA adapter arms that share one loaded model and differ only by peft disable_adapter(), scored on Japanese light-novel gold books. Three limits travel with every number here. (1) Light novels in translation only - nothing in this family speaks to PDNC or Chinese. (2) A single-book arm is 88 scoreable rows on setcx18, where a five-point gap is about five rows; the 14B strength ladder's +14.8 at r32 against +9.1 at the shipped r16 is exactly that size. (3) Measured 2026-09-03: every PDNC-trained adapter in this family learned from a corpus where 18.1% of rows carried apostrophes stripped to spaces upstream, which caps the TUNED arm and not the base one, so the deltas are a floor rather than the adapter's ceiling."
-    },
-    {
-      "artifact": "distill_eval__qwen38-multientry-thinking-xhigh-n10-a100-20260831.json",
       "family": "distill_eval",
       "rows": 60,
       "arms": [

@@ -203,6 +203,11 @@ def main(argv=None):
             rows.append({"artifact": name, "evidence_status": get_evidence_status(name, legacy_status, structural_status),
                          "note": f"SKIPPED: not a result object ({type(d).__name__})"})
             continue
+        if name.startswith("local_only__") and d.get("local_only") is True:
+            rows.append({"artifact": name, "evidence_status": "not_audited",
+                         "note": "Local only. The evaluation trace contains private book text. "
+                                 "The repository omits the trace and its scores."})
+            continue
         if isinstance(d.get("provenance"), dict) and not isinstance(d.get("meta"), dict):
             rows.append({"artifact": name, "evidence_status": get_evidence_status(name, legacy_status, structural_status),
                          "note": "NOT INDEXED: TTS provenance artifact; read its "
@@ -523,9 +528,8 @@ def main(argv=None):
     skipped = [r for r in rows if r.get("note")]
     if skipped:
         md.append("\n## Not indexed\n")
-        md.append("These artifacts exist and hold real results; this table only "
-                  "represents per-arm attribution accuracy, so they cannot be "
-                  "rendered as rows. Read them directly.\n")
+        md.append("These records have no published per-arm attribution scores. "
+                  "Local-only records explain why the original trace is unavailable.\n")
         md.append("| artifact | why |")
         md.append("|---|---|")
         for r in sorted(skipped, key=lambda x: x["artifact"]):

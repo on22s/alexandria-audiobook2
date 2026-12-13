@@ -4189,6 +4189,7 @@
   ]
   , "test_collect_audit_snapshot": [
     "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_audit_replacement_after_close_cannot_mix_status_and_seed_snapshots"
+    , "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_local_only_marker_reports_the_omission_without_a_score"
     , "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_native_report_preserves_group_order_scored_rows_and_legacy_precedence"
     , "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_regeneration_keeps_report_bytes_across_calendar_days"
   ]
@@ -4979,6 +4980,7 @@
     , "tests.test_dataset_tone_spread.Correlate.test_too_few_points_is_not_a_correlation"
     , "tests.test_dataset_tone_spread.NameMatching.test_genuinely_different_names_still_differ"
     , "tests.test_dataset_tone_spread.NameMatching.test_local_dataset_lookup_preserves_punctuation_and_refuses_missing_keys"
+    , "tests.test_dataset_tone_spread.NameMatching.test_local_dataset_lookup_strips_raw_crlf"
     , "tests.test_dataset_tone_spread.NameMatching.test_punctuation_differences_do_not_break_the_match"
     , "tests.test_dataset_tone_spread.ToneStats.test_a_degenerate_input_returns_no_statistic"
     , "tests.test_dataset_tone_spread.ToneStats.test_more_voices_are_looser_still"
@@ -11013,6 +11015,7 @@
   , "test_local_book_names": [
     "tests.test_local_book_names.LocalBookNameTests.test_local_names_stay_out_of_tracked_files"
     , "tests.test_local_book_names.LocalBookNameTests.test_normalized_titles_stems_and_upload_paths"
+    , "tests.test_local_book_names.LocalBookNameTests.test_private_parts_match_in_filenames_and_prose"
     , "tests.test_local_book_names.LocalBookNameTests.test_tracked_names_include_paths_and_json_but_exclude_local_data"
     , "tests.test_local_book_names.LocalBookNameTests.test_tracked_symlink_target_and_new_mapping_keys"
   ]
@@ -21295,6 +21298,7 @@
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_interrupted_second_checkpoint_preserves_complete_first_safe_generation"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_less_than_half_success_refuses_all_adapter_and_metadata_publication"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_local_base_has_no_invented_revision"
+    , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_missing_distribution_is_saved_as_null"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_non_oom_error_aborts_without_checkpoint_or_reclamation"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_training_pins_and_records_the_same_base_for_every_checkpoint"
     , "tests.test_training_oom_recovery.TrainingSampleIsolationTests.test_cpu_allocation_records_one_extra_trainable_gradient_set"

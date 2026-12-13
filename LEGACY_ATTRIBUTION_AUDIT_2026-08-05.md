@@ -1,11 +1,11 @@
 # Legacy attribution audit — 2026-08-05
 
-All 381 legacy-metadata artifacts are listed exactly once. Classification describes whether the recorded measurement can be used with today's fixtures; it does not turn accuracy into a product or perceptual conclusion.
+All 376 legacy-metadata artifacts are listed exactly once. Classification describes whether the recorded measurement can be used with today's fixtures; it does not turn accuracy into a product or perceptual conclusion.
 
 ## Counts
 
-- `exploratory`: 263
-- `historical_only`: 65
+- `exploratory`: 259
+- `historical_only`: 64
 - `provisional`: 11
 - `supported_measurement`: 42
 
@@ -89,13 +89,8 @@ All 381 legacy-metadata artifacts are listed exactly once. Classification descri
 | `distill_eval__qwen35_9b_bf16_author_heldout_balanced-corrected-gold-production-off-diagnostic-a6000-20260901.json` | distill_eval | exploratory | 766 | 0 | 590 | False | recorded commit ancestry is not verified in current history |
 | `distill_eval__qwen35_9b_bf16_speaker_hardcases_split_nonmajor-corrected-gold-production-off-diagnostic-a6000-20260901.json` | distill_eval | exploratory | 766 | 0 | 590 | False | recorded commit ancestry is not verified in current history |
 | `distill_eval__qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-production-off-diagnostic-a6000-20260901.json` | distill_eval | exploratory | 766 | 0 | 590 | False | recorded commit ancestry is not verified in current history |
-| `distill_eval__qwen38-effort-low-a6000-tnr4-20260906.json` | distill_eval | historical_only | 778 | 0 | 578 | False |  |
-| `distill_eval__qwen38-multientry-thinking-low-full-a100-20260901.json` | distill_eval | exploratory | 766 | 0 | 590 | False | recorded commit ancestry is not verified in current history |
-| `distill_eval__qwen38-multientry-thinking-low-n10-a100-20260831.json` | distill_eval | exploratory | 60 | 0 | 40 | False | recorded commit ancestry is not verified in current history |
-| `distill_eval__qwen38-multientry-thinking-medium-n10-a100-20260831.json` | distill_eval | exploratory | 60 | 0 | 40 | False | recorded commit ancestry is not verified in current history |
 | `distill_eval__qwen38-multientry-thinking-off-full-a100-20260901.json` | distill_eval | exploratory | 766 | 0 | 590 | False | recorded commit ancestry is not verified in current history |
 | `distill_eval__qwen38-multientry-thinking-off-n10-a100-20260831.json` | distill_eval | exploratory | 60 | 0 | 40 | False | recorded commit ancestry is not verified in current history |
-| `distill_eval__qwen38-multientry-thinking-xhigh-n10-a100-20260831.json` | distill_eval | exploratory | 60 | 0 | 40 | False | recorded commit ancestry is not verified in current history |
 | `distill_eval__qwen38-nf4-heldout-one_pass-setcx18-tnr2-20260904.json` | distill_eval | supported_measurement | 176 | 0 | 0 | False |  |
 | `distill_eval__qwen38-nf4-heldout-stage1_only-setcx18-tnr2-20260904.json` | distill_eval | exploratory | 176 | 0 | 0 | False | base: every one of 88 predictions is 'UNKNOWN'; a constant predictor carries no information and is usually a parse failure; tuned: every one of 88 predictions is 'UNKNOWN'; a constant predictor carries no information and is usually a parse failure |
 | `distill_eval__qwen38-ratio-mix75-tnr0-20260904.json` | distill_eval | supported_measurement | 176 | 0 | 0 | False |  |

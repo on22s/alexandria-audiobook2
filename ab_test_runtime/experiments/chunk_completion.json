@@ -21,31 +21,31 @@
       "worst_book_pct": 1.0,
       "incomplete": [
         {
-          "book": "Arc 1 - Volume 1_5",
+          "book": "local_volume001_5",
           "status": "failed",
           "accepted": 45,
           "total": 70
         },
         {
-          "book": "Arc 2 - Volume 2_4",
+          "book": "local_volume002_4",
           "status": "failed",
           "accepted": 3,
           "total": 67
         },
         {
-          "book": "Arc 3 - Volume 7_3",
+          "book": "local_volume007_3",
           "status": "failed",
           "accepted": 25,
           "total": 66
         },
         {
-          "book": "Arc 3 - Volume 9_3",
+          "book": "local_volume009_3",
           "status": "failed",
           "accepted": 53,
           "total": 78
         },
         {
-          "book": "Arc 4 - Volume 10_3",
+          "book": "local_volume010_3",
           "status": "failed",
           "accepted": 14,
           "total": 80
@@ -57,25 +57,25 @@
           "total": 155
         },
         {
-          "book": "Arc 4 - Volume 12wn",
+          "book": "local_volume011wn",
           "status": "failed",
           "accepted": 2,
           "total": 117
         },
         {
-          "book": "Arc 4 - Volume 13wn",
+          "book": "local_volume012wn",
           "status": "failed",
           "accepted": 71,
           "total": 184
         },
         {
-          "book": "Arc 4 - Volume 14wn",
+          "book": "local_volume013wn",
           "status": "failed",
           "accepted": 20,
           "total": 47
         },
         {
-          "book": "Arc 4 - Volume 15wn",
+          "book": "local_volume014wn",
           "status": "failed",
           "accepted": 46,
           "total": 138
@@ -85,7 +85,7 @@
   },
   "per_book": [
     {
-      "book": "Arc 1 - Volume 1",
+      "book": "local_volume001",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 70,
@@ -93,7 +93,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 1 - Volume 1_3",
+      "book": "local_volume001_3",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 70,
@@ -101,7 +101,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 1 - Volume 1_4",
+      "book": "local_volume001_4",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 70,
@@ -109,7 +109,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 1 - Volume 1_5",
+      "book": "local_volume001_5",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 70,
@@ -117,7 +117,7 @@
       "completion_pct": 64.3
     },
     {
-      "book": "Arc 2 - Volume 2",
+      "book": "local_volume002",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 67,
@@ -125,7 +125,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 2 - Volume 2_3",
+      "book": "local_volume002_3",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 67,
@@ -133,7 +133,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 2 - Volume 2_4",
+      "book": "local_volume002_4",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 67,
@@ -141,7 +141,7 @@
       "completion_pct": 4.5
     },
     {
-      "book": "Arc 2 - Volume 3",
+      "book": "local_volume003",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 67,
@@ -149,7 +149,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 2 - Volume 3_3",
+      "book": "local_volume003_3",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 67,
@@ -157,7 +157,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 2 - Volume 3_4",
+      "book": "local_volume003_4",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 67,
@@ -165,7 +165,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 4",
+      "book": "local_volume004",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 69,
@@ -173,7 +173,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 4_3",
+      "book": "local_volume004_3",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 69,
@@ -181,7 +181,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 5",
+      "book": "local_volume005",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 67,
@@ -189,7 +189,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 5_3",
+      "book": "local_volume005_3",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 67,
@@ -197,7 +197,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 6",
+      "book": "local_volume006",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 66,
@@ -205,7 +205,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 6_3",
+      "book": "local_volume006_3",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 66,
@@ -213,7 +213,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 7",
+      "book": "local_volume007",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 66,
@@ -221,7 +221,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 7_3",
+      "book": "local_volume007_3",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 66,
@@ -229,7 +229,7 @@
       "completion_pct": 37.9
     },
     {
-      "book": "Arc 3 - Volume 8",
+      "book": "local_volume008",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 70,
@@ -237,7 +237,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 8_3",
+      "book": "local_volume008_3",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 70,
@@ -245,7 +245,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 9",
+      "book": "local_volume009",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 78,
@@ -253,7 +253,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 3 - Volume 9_3",
+      "book": "local_volume009_3",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 78,
@@ -261,7 +261,7 @@
       "completion_pct": 67.9
     },
     {
-      "book": "Arc 4 - Volume 10",
+      "book": "local_volume010",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 80,
@@ -269,7 +269,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "Arc 4 - Volume 10_3",
+      "book": "local_volume010_3",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 80,
@@ -285,7 +285,7 @@
       "completion_pct": 24.5
     },
     {
-      "book": "Arc 4 - Volume 12wn",
+      "book": "local_volume011wn",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 117,
@@ -293,7 +293,7 @@
       "completion_pct": 1.7
     },
     {
-      "book": "Arc 4 - Volume 13wn",
+      "book": "local_volume012wn",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 184,
@@ -301,7 +301,7 @@
       "completion_pct": 38.6
     },
     {
-      "book": "Arc 4 - Volume 14wn",
+      "book": "local_volume013wn",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 47,
@@ -309,7 +309,7 @@
       "completion_pct": 42.6
     },
     {
-      "book": "Arc 4 - Volume 15wn",
+      "book": "local_volume014wn",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 138,
@@ -317,7 +317,7 @@
       "completion_pct": 33.3
     },
     {
-      "book": "Arc 6 - Volume 21wn",
+      "book": "local_volume015wn",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 116,
@@ -325,7 +325,7 @@
       "completion_pct": 9.5
     },
     {
-      "book": "Arc 6 - Volume 22wn",
+      "book": "local_volume016wn",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 99,
@@ -333,7 +333,7 @@
       "completion_pct": 1.0
     },
     {
-      "book": "Arc 6 - Volume 23wn",
+      "book": "local_volume017wn",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 119,
@@ -341,7 +341,7 @@
       "completion_pct": 5.0
     },
     {
-      "book": "Arc 6 - Volume 24wn",
+      "book": "local_volume018wn",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 93,
@@ -349,7 +349,7 @@
       "completion_pct": 39.8
     },
     {
-      "book": "Arc 6 - Volume 25wn",
+      "book": "local_volume019wn",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 157,
