@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import warnings
 from unittest.mock import patch
@@ -20,6 +21,11 @@ from tests import test_chapter_export as fixtures
 
 # Allow three times the old 10 s budget for tool startup on loaded runners.
 COVER_TOOL_TIMEOUT = 30
+
+
+def get_cover_tool_timeout(started):
+    """Allow one extra fixture encode at this runner's speed, up to the cover test cap."""
+    return min(COVER_TOOL_TIMEOUT, 10 + time.monotonic() - started)
 
 
 def image_bytes(fmt):

@@ -9,6 +9,7 @@ from tests.export_staging_assertions import delivery_names
 import os
 from pathlib import Path
 import shutil
+import time
 import unittest
 from unittest.mock import patch
 
@@ -61,6 +62,7 @@ class M4bSourceCleanupTests(unittest.TestCase):
                                     manager.merge_m4b(source_cover=choice)
                                 self.assertIs(original_error, raised.exception)
                             else:
+                                started = time.monotonic()
                                 result = manager.merge_m4b(source_cover=choice,
                                     export_quality_callback=callbacks.append)
                                 expected = {'success': (True, 'audiobook.m4b'),
@@ -89,8 +91,9 @@ class M4bSourceCleanupTests(unittest.TestCase):
                     if fault == 'success':
                         self.assertNotEqual(previous, current)
                         self.assertEqual(1, len(callbacks))
+                        timeout = source_fixture.get_cover_tool_timeout(started)
                         self.assertTrue(any(s.get('disposition', {}).get('attached_pic')
-                                            for s in fixture.probe(root)['streams']))
+                                            for s in fixture.probe(root, timeout)['streams']))
                     else:
                         self.assertEqual(previous, current)
                         self.assertEqual([], callbacks)

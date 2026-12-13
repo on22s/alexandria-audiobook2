@@ -422,6 +422,12 @@ def get_process_identity(pid):
 def ensure_procfs_descendant_support():
     """Refuse work if Linux cannot enumerate the live reaper's children."""
     pid = os.getpid()
+    # NStgid lists process IDs from the procfs mount's PID namespace down
+    # to ours. Even equal numbers in two namespaces are unsafe for pidfds.
+    status = Path("/proc/self/status").read_bytes()
+    ids = next((line.split()[1:] for line in status.splitlines() if line.startswith(b"NStgid:")), [])
+    if ids != [str(pid).encode()]:
+        raise OSError(errno.ENOTSUP, "Subprocess ownership requires procfs in the current PID namespace")
     try:
         Path(f"/proc/{pid}/task/{pid}/children").read_text()
     except OSError as error:

@@ -20,6 +20,30 @@ def clear_pidfd_cache(test):
 
 
 class PidfdCompatibilityTests(unittest.TestCase):
+    def test_host_procfs_refuses_worker_before_launch_even_when_pid_numbers_coincide(self):
+        for ids in (b'4012 7', b'7 7', b'4012', b''):
+            with self.subTest(ids=ids), patch.object(ownership.ctypes, 'CDLL') as libc, \
+                 patch.object(ownership, 'ensure_pidfd_support'), patch.object(os, 'getpid', return_value=7), \
+                 patch.object(ownership, 'Path') as path, patch.object(subprocess, 'Popen') as launch, \
+                 patch.object(signal, 'signal'):
+                libc.return_value.prctl.return_value = 0
+                path.return_value.read_bytes.return_value = b'Name:\towner\nNStgid:\t' + ids + b'\n'
+                launch.side_effect = AssertionError('worker was launched')
+                with self.assertRaisesRegex(OSError, 'PID namespace'):
+                    ownership.run_owned_command(Mock(), ['fixture'], disconnect_signal=signal.SIGTERM)
+                launch.assert_not_called()
+                path.assert_called_once_with('/proc/self/status')
+
+    def test_local_procfs_still_requires_readable_children(self):
+        with patch.object(os, 'getpid', return_value=7), patch.object(ownership, 'Path') as path:
+            path.return_value.read_bytes.return_value = b'NStgid:\t7\n'
+            ownership.ensure_procfs_descendant_support()
+            path.assert_called_with('/proc/7/task/7/children')
+            path.return_value.read_text.side_effect = PermissionError(errno.EACCES, 'denied')
+            with self.assertRaisesRegex(OSError, 'task/children') as caught:
+                ownership.ensure_procfs_descendant_support()
+            self.assertEqual(errno.EACCES, caught.exception.errno)
+
     def setUp(self):
         clear_pidfd_cache(self)
 

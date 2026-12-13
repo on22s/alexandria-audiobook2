@@ -254,6 +254,15 @@ def assume_ample_free_disk(testcase):
     testcase.addCleanup(probe.stop)
 
 
+def _run_windows_shell_probe(command, **kwargs):
+    # A cold Git for Windows startup can time out. Retry the same read-only
+    # probe once, keeping both attempts bounded and validating the result.
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=10, **kwargs)
+    except subprocess.TimeoutExpired:
+        return subprocess.run(command, capture_output=True, text=True, timeout=10, **kwargs)
+
+
 @functools.lru_cache(maxsize=1)
 def get_bash_executable():
     """Prefer Git-for-Windows usr/bin Bash; reject WSL during fallback probing."""
@@ -261,8 +270,7 @@ def get_bash_executable():
     if os.name == 'nt':
         git = shutil.which('git')
         if git:
-            probe = subprocess.run([git, '--exec-path'], capture_output=True,
-                                   text=True, timeout=10, env=get_isolated_git_environment())
+            probe = _run_windows_shell_probe([git, '--exec-path'], env=get_isolated_git_environment())
             roots = list(Path(git).parents)
             if probe.returncode == 0:
                 roots = list(Path(probe.stdout.strip()).parents) + roots
@@ -272,9 +280,8 @@ def get_bash_executable():
                     uname = candidate.parent / 'uname.exe'
                     if not candidate.is_file() or not uname.is_file():
                         continue
-                    result = subprocess.run([str(candidate), '-c', '"$1" -s', 'fixture',
-                                             get_bash_path(uname)], capture_output=True,
-                                            text=True, timeout=10)
+                    result = _run_windows_shell_probe(
+                        [str(candidate), '-c', '"$1" -s', 'fixture', get_bash_path(uname)])
                     if result.returncode == 0 and result.stdout.upper().startswith(('MINGW', 'MSYS')):
                         return str(candidate)
     executable, detail = _source_probe_shell()
@@ -1204,6 +1211,32 @@ class RemoteFilesystemFixtureTests(unittest.TestCase):
 
 
 class FixtureCapabilityTests(unittest.TestCase):
+    def test_windows_bash_cold_start_retries_once_and_caches_only_native_shell(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'Program Files' / 'Git'
+            shell = root / 'usr/bin/bash.exe'
+            shell.parent.mkdir(parents=True)
+            shell.touch()
+            (shell.parent / 'uname.exe').touch()
+            git = str(root / 'cmd/git.exe')
+            git_info = subprocess.CompletedProcess([git], 0, str(root / 'libexec/git-core'))
+            slow = subprocess.TimeoutExpired(str(shell), 10)
+            native = subprocess.CompletedProcess([str(shell)], 0, 'MSYS_NT\n')
+            get_bash_executable.cache_clear()
+            self.addCleanup(get_bash_executable.cache_clear)
+            with patch(__name__ + '.os', SimpleNamespace(name='nt', fspath=os.fspath)), \
+                 patch(__name__ + '.get_isolated_git_environment', return_value={}), \
+                 patch.object(shutil, 'which', return_value=git), \
+                 patch.object(subprocess, 'run', side_effect=[git_info, slow, slow, git_info, slow, native]) as run:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    get_bash_executable()
+                self.assertEqual(3, run.call_count)
+                self.assertEqual(str(shell), get_bash_executable())
+                self.assertEqual(str(shell), get_bash_executable())
+                self.assertEqual(6, run.call_count)
+                self.assertEqual(run.call_args_list[-2], run.call_args_list[-1])
+
     def setUp(self):
         _probe_symlink.cache_clear()
         self.addCleanup(_probe_symlink.cache_clear)
