@@ -4554,6 +4554,7 @@
   "single_voice.source.unconfirmed": "加载的摘录快照未针对当前书籍/来源确认。",
   "single_voice.source.voices-loading": "此书籍的声音仍在加载。请等待声音完成，然后重新加载来源预览。",
   "single_voice.speaker-gone": "说话人“{name}”已不在本书的名单中；请重新选择说话人。",
+  "sound.assets.aliasing": "这个用旧版导入的音频可能会在混音时产生混叠失真。请重新导入原始文件，并为每个使用它的音效提示选择新导入的素材。",
   "sound.assets.audition-aria": "试听 {name}",
   "sound.assets.cleaned": "未完成导入已清理。",
   "sound.assets.cleanup": "清理未完成的导入",
