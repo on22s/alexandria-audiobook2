@@ -7,7 +7,7 @@
   {
    "adapter": "warm_baritone_30s_m_fantasy_1",
    "role": "failure",
-   "dataset": "local_dataset_039",
+   "dataset": "local_dataset_039_kurt_local_book_b_char1_vol01",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_2212.wav",

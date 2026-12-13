@@ -1,6 +1,6 @@
 # Results index
 
-Generated 2026-11-16 from `ab_test_runtime/experiments/` — 1820 artifacts, 3123 arms.
+Generated 2026-12-12 from `ab_test_runtime/experiments/` — 1820 artifacts, 3123 arms.
 
 Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_index.csv`.
 
@@ -4352,10 +4352,10 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `tight_gate__narrator_local_source_034__char1_vol0_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_local_source_034__char1_vol0_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_local_source_034__char1_vol0_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_017_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_017_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_017_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_017_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_017_leigh_local_book_c_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_017_leigh_local_book_c_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_017_leigh_local_book_c_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_017_leigh_local_book_c_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_033_j__local_source_029_local_source_029_summon_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_033_j__local_source_029_local_source_029_summon_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_033_j__local_source_029_local_source_029_summon_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4364,10 +4364,10 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `tight_gate__narrator_local_source_025__char1_vo_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_local_source_025__char1_vo_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__narrator_local_source_025__char1_vo_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_039_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_039_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_039_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_039_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_039_kurt_local_book_b_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_039_kurt_local_book_b_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_039_kurt_local_book_b_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_039_kurt_local_book_b_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_040_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_040_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_040_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4397,14 +4397,14 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `tight_gate__local_dataset_010_local_source_009_the_day__a_local_source_009_isek_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_010_local_source_009_the_day__a_local_source_009_isek_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_010_local_source_009_the_day__a_local_source_009_isek_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_045_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_045_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_045_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_045_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_042_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_042_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_042_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_042_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_local_book_a_pair_local_book_a_vol__10_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_local_book_a_pair_local_book_a_vol__10_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_local_book_a_pair_local_book_a_vol__10_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_local_book_a_pair_local_book_a_vol__10_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_local_book_a_pair_local_book_a_vol__10_char2_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_local_book_a_pair_local_book_a_vol__10_char2_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_local_book_a_pair_local_book_a_vol__10_char2_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__narrator_j_local_book_a_pair_local_book_a_vol__10_char2_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_043_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_043_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_043_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
@@ -4456,10 +4456,10 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `tight_gate__local_dataset_014_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_014_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_014_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_004_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_004_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_004_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
-| `tight_gate__local_dataset_004_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_004_kramer_the_local_book_d_char1_vol01_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_004_kramer_the_local_book_d_char1_vol01_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_004_kramer_the_local_book_d_char1_vol01_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `tight_gate__local_dataset_004_kramer_the_local_book_d_char1_vol01_s20260905__tight.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_006_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_006_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_006_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |

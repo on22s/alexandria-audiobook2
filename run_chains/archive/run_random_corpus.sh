@@ -12,11 +12,12 @@ OUT_DIR="$SCRIPT_DIR/random_test_output"
 MODEL="Qwen2.5-14B-Instruct-Q6_K.gguf"
 mkdir -p "$OUT_DIR"
 
-PAIRS=(
-    "$AUDIO_DIR/local_book_b_alt_pair|$SOURCE_DIR/local_book_b_pair"
-    "$AUDIO_DIR/local_book_h_pair|$SOURCE_DIR/local_book_h_pair"
-    "$AUDIO_DIR/local_book_a_pair|$SOURCE_DIR/local_book_a_pair"
-)
+source "$SCRIPT_DIR/../lib/local_books.sh" || exit 1
+PAIRS=()
+for id in local_book_b local_book_h local_book_a; do
+    pair=$(get_local_pair "$SCRIPT_DIR/../.." "$id") || exit 1
+    PAIRS+=("$pair")
+done
 
 start_epoch=$(date +%s)
 i=0
@@ -35,7 +36,7 @@ for pair in "${PAIRS[@]}"; do
     echo "═════════════════════════════════════════════════════════════════"
 
     # Running with --limit 5 to keep the test fast but verify the full GPU handoff
-    "$SCRIPT_DIR/run_with_restart.sh" \
+    "$SCRIPT_DIR/../../run_with_restart.sh" \
         --audio "$audio" \
         --model "$MODEL" \
         --source "$source" \

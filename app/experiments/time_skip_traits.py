@@ -1,6 +1,6 @@
 """Does per-line age follow a light-novel time skip? (#653, before per-state voices)
 
-Book: local_book_b_pair (the owner's copy; text and outputs stay out of
+Book: local_book_b Volume 01 (the owner's copy; text and outputs stay out of
 the repository). The narrator-protagonist Rudeus is reborn as a baby and the
 volume follows him to about seven, stating his age as it goes. The timeline
 below is those statements, by chapter - the gold for this check:

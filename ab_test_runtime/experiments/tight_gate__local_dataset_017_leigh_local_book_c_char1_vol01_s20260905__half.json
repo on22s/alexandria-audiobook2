@@ -1,5 +1,5 @@
 {
- "adapter": "ab_test_runtime/tight_selection/local_dataset_017_s20260905/half/adapter",
+ "adapter": "ab_test_runtime/tight_selection/local_dataset_017_leigh_local_book_c_char1_vol01_s20260905/half/adapter",
  "median_ecapa": 0.6689,
  "lines": 6,
  "generation_failures": 0,
@@ -19,12 +19,12 @@
    "harness_sha256": "49597fe00b76bd268f50ae3de5a54d48390c147e9a8921bfc41004dd98e949d0"
   },
   "args": {
-   "adapter": "ab_test_runtime/tight_selection/local_dataset_017_s20260905/half/adapter",
-   "dataset": "ab_test_runtime/tight_selection/local_dataset_017_s20260905/half",
+   "adapter": "ab_test_runtime/tight_selection/local_dataset_017_leigh_local_book_c_char1_vol01_s20260905/half/adapter",
+   "dataset": "ab_test_runtime/tight_selection/local_dataset_017_leigh_local_book_c_char1_vol01_s20260905/half",
    "lines": 6,
    "min_ecapa": 0.45,
    "seed": 1234,
-   "out": "ab_test_runtime/experiments/tight_gate__local_dataset_017_s20260905__half.json"
+   "out": "ab_test_runtime/experiments/tight_gate__local_dataset_017_leigh_local_book_c_char1_vol01_s20260905__half.json"
   },
   "seed": 1234
  }

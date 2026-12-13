@@ -3825,7 +3825,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_3",
-   "dataset": "local_dataset_045",
+   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char1_vol01",
    "num_samples_trained": 130,
    "final_loss": 4.00676232117873,
    "rows": [

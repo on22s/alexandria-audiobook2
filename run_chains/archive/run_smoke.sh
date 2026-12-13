@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# run_smoke.sh — single-book smoke test for preparer iteration.
-# Runs local_book_e_pair (~6.5 hr audio, ~19 hr wall) so the durability
-# fixes from c6529e7 (orphan WAV sweep, per-chunk fsync, tolerant
-# checkpoint loader) get exercised on a real book without committing
-# to the 6-day subset.
-
+# Archived preparer run. The local mapping supplies the original pairs.
 set -u
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
@@ -15,13 +10,12 @@ MODEL="Qwen2.5-14B-Instruct-Q6_K.gguf"
 FALLBACK="Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf"
 mkdir -p "$OUT_DIR"
 
-PAIRS=(
-    "$AUDIO_DIR/local_book_e_pair|$SOURCE_DIR/local_book_e_pair"
-    "$AUDIO_DIR/local_book_c_pair|$SOURCE_DIR/local_book_c_pair"
-    "$AUDIO_DIR/local_book_f_pair|$SOURCE_DIR/local_book_f_pair"
-    "$AUDIO_DIR/local_book_b_alt_pair|$SOURCE_DIR/local_book_b_alt_pair"
-    "$AUDIO_DIR/local_book_g_pair|$SOURCE_DIR/local_book_g_pair"
-)
+source "$SCRIPT_DIR/../lib/local_books.sh" || exit 1
+PAIRS=()
+for id in local_book_e local_book_c local_book_f local_book_b_alt local_book_g; do
+    pair=$(get_local_pair "$SCRIPT_DIR/../.." "$id") || exit 1
+    PAIRS+=("$pair")
+done
 
 notify() {
     local title="$1"; local body="$2"
@@ -49,7 +43,7 @@ for pair in "${PAIRS[@]}"; do
     echo "  output : $output"
     echo "═════════════════════════════════════════════════════════════════"
 
-    "$SCRIPT_DIR/run_with_restart.sh" \
+    "$SCRIPT_DIR/../../run_with_restart.sh" \
         --audio "$audio" \
         --model "$MODEL" \
         --fallback-model "$FALLBACK" \

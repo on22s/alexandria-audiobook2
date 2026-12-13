@@ -19,8 +19,8 @@
    "pool": 7350
   },
   {
-   "dataset": "local_dataset_004",
-   "book": "local_book_d_pair",
+   "dataset": "local_dataset_004_kramer_the_local_book_d_char1_vol01.zip",
+   "book": "local_book_d",
    "pool": 7050
   },
   {
@@ -84,8 +84,8 @@
    "pool": 4350
   },
   {
-   "dataset": "local_dataset_017",
-   "book": "local_book_c_pair",
+   "dataset": "local_dataset_017_leigh_local_book_c_char1_vol01.zip",
+   "book": "local_book_c",
    "pool": 4200
   },
   {
@@ -194,8 +194,8 @@
    "pool": 2100
   },
   {
-   "dataset": "local_dataset_039",
-   "book": "local_book_b_alt_pair",
+   "dataset": "local_dataset_039_kurt_local_book_b_char1_vol01.zip",
+   "book": "local_book_b",
    "pool": 1950
   },
   {
@@ -209,8 +209,8 @@
    "pool": 1800
   },
   {
-   "dataset": "local_dataset_042",
-   "book": "local_book_a_pair",
+   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol._10_char2_vol01.zip",
+   "book": "local_book_a",
    "pool": 1650
   },
   {
@@ -224,8 +224,8 @@
    "pool": 1500
   },
   {
-   "dataset": "local_dataset_045",
-   "book": "local_book_a_pair",
+   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol._10_char1_vol01.zip",
+   "book": "local_book_a",
    "pool": 1350
   },
   {

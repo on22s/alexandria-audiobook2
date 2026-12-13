@@ -294,7 +294,7 @@
    }
   },
   {
-   "tag": "local_dataset_017_s20260905",
+   "tag": "local_dataset_017_leigh_local_book_c_char1_vol01_s20260905",
    "arms": {
     "control": {
      "snr_db": 62.77006154342726,
@@ -465,7 +465,7 @@
    }
   },
   {
-   "tag": "local_dataset_039_s20260905",
+   "tag": "local_dataset_039_kurt_local_book_b_char1_vol01_s20260905",
    "arms": {
     "control": {
      "snr_db": 64.97840845729505,
@@ -913,7 +913,7 @@
    }
   },
   {
-   "tag": "local_dataset_045_s20260905",
+   "tag": "narrator_j_local_book_a_pair_local_book_a_vol__10_char1_vol01_s20260905",
    "arms": {
     "control": {
      "snr_db": 73.93669983254622,
@@ -970,7 +970,7 @@
    }
   },
   {
-   "tag": "local_dataset_042_s20260905",
+   "tag": "narrator_j_local_book_a_pair_local_book_a_vol__10_char2_vol01_s20260905",
    "arms": {
     "control": {
      "snr_db": 73.49153380056774,
@@ -1755,7 +1755,7 @@
    }
   },
   {
-   "tag": "local_dataset_004_s20260905",
+   "tag": "local_dataset_004_kramer_the_local_book_d_char1_vol01_s20260905",
    "arms": {
     "control": {
      "snr_db": 58.49688811978307,

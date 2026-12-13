@@ -408,7 +408,7 @@
   },
   {
    "title": "local_source_024",
-   "epub": "local_book_g_pair",
+   "epub": "local_book_g.epub",
    "volume": "local_source_024_vol01.zip",
    "clips": 200,
    "composition": {
@@ -428,9 +428,9 @@
    "order_n": 199
   },
   {
-   "title": "local_book_c_pair",
-   "epub": "local_book_c_pair",
-   "volume": "local_book_c_pair_vol01.zip",
+   "title": "local_book_c",
+   "epub": "local_book_c.epub",
+   "volume": "local_book_c_vol01.zip",
    "clips": 200,
    "composition": {
     "narration_only": 153,
@@ -449,9 +449,9 @@
    "order_n": 200
   },
   {
-   "title": "local_book_b_alt_pair",
-   "epub": "local_book_b_pair",
-   "volume": "local_book_b_alt_pair_vol01.zip",
+   "title": "local_book_b",
+   "epub": "local_book_b.epub",
+   "volume": "local_book_b_vol01.zip",
    "clips": 200,
    "composition": {
     "narration_only": 187,
@@ -469,9 +469,9 @@
    "order_n": 200
   },
   {
-   "title": "local_book_a_pair",
-   "epub": "local_book_a_pair",
-   "volume": "local_book_a_pair_vol01.zip",
+   "title": "local_book_a",
+   "epub": "local_book_a.epub",
+   "volume": "local_book_a_vol01.zip",
    "clips": 200,
    "composition": {
     "narration_only": 125,

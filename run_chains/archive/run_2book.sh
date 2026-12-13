@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# run_2book.sh — 2-book corpus run: local_book_a Vol.10 + local_book_b Vol.01
-# Subset of run_subset.sh; reproducible with hardcoded pairs.
-
+# Archived preparer run. The local mapping supplies the original pairs.
 set -u
 
 # Enable Triton-based Flash Attention on ROCm so Wav2Vec2 / Whisper attention
@@ -18,10 +16,12 @@ FALLBACK="Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf"
 mkdir -p "$OUT_DIR"
 
 # audio | source pairs (separator is `|`)
-PAIRS=(
-    "$AUDIO_DIR/local_book_a_pair|$SOURCE_DIR/local_book_a_pair"
-    "$AUDIO_DIR/local_book_b_alt_pair|$SOURCE_DIR/local_book_b_pair"
-)
+source "$SCRIPT_DIR/../lib/local_books.sh" || exit 1
+PAIRS=()
+for id in local_book_a local_book_b; do
+    pair=$(get_local_pair "$SCRIPT_DIR/../.." "$id") || exit 1
+    PAIRS+=("$pair")
+done
 
 notify() {
     local title="$1"; local body="$2"
@@ -49,7 +49,7 @@ for pair in "${PAIRS[@]}"; do
     echo "  output : $output"
     echo "═════════════════════════════════════════════════════════════════"
 
-    "$SCRIPT_DIR/run_with_restart.sh" \
+    "$SCRIPT_DIR/../../run_with_restart.sh" \
         --audio "$audio" \
         --model "$MODEL" \
         --fallback-model "$FALLBACK" \

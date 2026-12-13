@@ -21,16 +21,12 @@ MODELS=(
 )
 
 BOOK_TAGS=(local_series_0016 local_series_0103 local_series_0018 local_series_0106 local_tag_04 local_series_053 local_series_0023 collect_7)
-BOOK_PATHS=(
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/local_book_b/collect_0"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/Hai to Gensou no local_series_01 (local_series_01 of fantasy and ash)/epubs/collect_1"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/local_book_b/collect_2"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/Hai to Gensou no local_series_01 (local_series_01 of fantasy and ash)/epubs/collect_3"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/Light Novels/A Certain collect_4/collect_4/collect_4"
-  "/run/media/fakemitch/HHD2/old computer/Downloads/Nisio collect_5 by VOFAN/collect_5 3 (11)/collect_5"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/local_book_b/collect_6"
-  "$APP/uploads/collect_7"
-)
+source "$ROOT/run_chains/lib/local_books.sh" || exit 1
+BOOK_PATHS=()
+for i in "${!BOOK_TAGS[@]}"; do
+  book=$(get_local_book "$ROOT" "collect_$i") || exit 1
+  BOOK_PATHS+=("${book/#\$APP\//$APP/}")
+done
 
 get_model () {
   cd "$APP" && "$PY" - <<'PY'
@@ -70,7 +66,7 @@ mkdir -p "$OUT/inputs"
 
 for i in "${!BOOK_TAGS[@]}"; do
   if [ ! -f "${BOOK_PATHS[$i]}" ]; then
-    echo "ERROR missing book: ${BOOK_PATHS[$i]}" >&2
+    echo "ERROR missing book: collect_$i" >&2
     exit 1
   fi
 done

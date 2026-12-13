@@ -123,7 +123,7 @@ def format_duration(seconds):
 
 # Filename noise tokens common in audiobook/EPUB filenames but carrying
 # no information about WHICH book it is. Dropped before fuzzy scoring so
-# "local_book_d-converted" and "local_book_d_pair" line up by their title
+# "local_book_d-converted" and "local_book_d.epub" line up by their title
 # tokens alone.
 _FILENAME_NOISE_TOKENS = frozenset({
     # Audiobook pipeline / format markers

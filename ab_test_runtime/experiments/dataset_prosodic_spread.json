@@ -160,7 +160,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.8010813313080221,
    "adapter": "silky_alto_40s_f_cyberpunk",
-   "dataset": "local_dataset_017",
+   "dataset": "local_dataset_017_leigh_local_book_c_char1_vol01",
    "ecapa": 0.6427,
    "tightness": 0.8346
   },
@@ -241,7 +241,7 @@
    "f0_outlier_frac_2sd": 0.175,
    "f0_between_over_within": 0.4481195317487147,
    "adapter": "warm_baritone_30s_m_fantasy_1",
-   "dataset": "local_dataset_039",
+   "dataset": "local_dataset_039_kurt_local_book_b_char1_vol01",
    "ecapa": 0.6213,
    "tightness": 0.8373
   },
@@ -700,7 +700,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.32592914465214495,
    "adapter": "warm_baritone_40s_m_3",
-   "dataset": "local_dataset_045",
+   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char1_vol01",
    "ecapa": 0.4901,
    "tightness": 0.8828
   },
@@ -727,7 +727,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 1.1106446237352277,
    "adapter": "husky_baritone_40s_m_1",
-   "dataset": "local_dataset_042",
+   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char2_vol01",
    "ecapa": 0.5125,
    "tightness": 0.7239
   },
@@ -754,7 +754,7 @@
    "f0_outlier_frac_2sd": 0.05,
    "f0_between_over_within": 0.6893286644444399,
    "adapter": "warm_baritone_40s_m_fantasy",
-   "dataset": "local_dataset_072",
+   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_local_dataset_020",
    "ecapa": 0.6659,
    "tightness": 0.6857
   },
@@ -1186,7 +1186,7 @@
    "f0_outlier_frac_2sd": 0.05,
    "f0_between_over_within": 0.4617653926243763,
    "adapter": "warm_bass_50s_m_fantasy",
-   "dataset": "local_dataset_004",
+   "dataset": "local_dataset_004_kramer_the_local_book_d_char1_vol01",
    "ecapa": 0.6915,
    "tightness": 0.8858
   },

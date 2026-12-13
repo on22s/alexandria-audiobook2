@@ -64,7 +64,7 @@
   {
    "adapter": "husky_baritone_40s_m_1",
    "role": "failure",
-   "dataset": "local_dataset_042",
+   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char2_vol01",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_1402.wav",

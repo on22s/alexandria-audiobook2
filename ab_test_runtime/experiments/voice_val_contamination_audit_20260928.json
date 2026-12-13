@@ -434,21 +434,21 @@
    "dataset": "data",
    "zips": [
     {
-     "zip": "local_dataset_042",
+     "zip": "narrator_j_local_book_a_pair_local_book_a_vol._10_char2_vol01.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "local_dataset_042_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
+     "zip": "narrator_j_local_book_a_pair_local_book_a_vol._10_char2_vol01_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "local_dataset_042_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+     "zip": "narrator_j_local_book_a_pair_local_book_a_vol._10_char2_vol01_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
@@ -660,21 +660,21 @@
    "dataset": "data",
    "zips": [
     {
-     "zip": "local_dataset_017",
+     "zip": "local_dataset_017_leigh_local_book_c_char1_vol01.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "local_dataset_017_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range.zip",
+     "zip": "local_dataset_017_leigh_local_book_c_char1_vol01_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "local_dataset_017_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
+     "zip": "local_dataset_017_leigh_local_book_c_char1_vol01_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
@@ -1227,24 +1227,24 @@
   {
    "adapter": "warm_baritone_40s_m_3",
    "num_samples": 130,
-   "dataset": "local_dataset_045",
+   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char1_vol01",
    "zips": [
     {
-     "zip": "local_dataset_045",
+     "zip": "narrator_j_local_book_a_pair_local_book_a_vol._10_char1_vol01.zip",
      "train": 117,
      "val": 13,
      "ref_text_in_zip": true,
      "matched_by": "dataset name"
     },
     {
-     "zip": "local_dataset_045_intimate_dramatic_deep_voice_monotone_quiet_dynamic_range_.zip",
+     "zip": "narrator_j_local_book_a_pair_local_book_a_vol._10_char1_vol01_intimate_dramatic_deep_voice_monotone_quiet_dynamic_range_.zip",
      "train": 117,
      "val": 13,
      "ref_text_in_zip": true,
      "matched_by": "dataset name"
     },
     {
-     "zip": "local_dataset_045_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
+     "zip": "narrator_j_local_book_a_pair_local_book_a_vol._10_char1_vol01_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
      "train": 117,
      "val": 13,
      "ref_text_in_zip": true,
@@ -1317,21 +1317,21 @@
    "dataset": "train",
    "zips": [
     {
-     "zip": "local_dataset_072",
+     "zip": "narrator_j_local_book_a_pair_local_book_a_vol._10_local_dataset_020.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "local_dataset_072_intimate_dramatic_mid_voice_even_keeled_quiet_dynamic_rang.zip",
+     "zip": "narrator_j_local_book_a_pair_local_book_a_vol._10_local_dataset_020_intimate_dramatic_mid_voice_even_keeled_quiet_dynamic_rang.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,
      "matched_by": "reference text"
     },
     {
-     "zip": "local_dataset_072_bright_expressive_mid_voice_even_keeled_quiet_dynamic_rang.zip",
+     "zip": "narrator_j_local_book_a_pair_local_book_a_vol._10_local_dataset_020_bright_expressive_mid_voice_even_keeled_quiet_dynamic_rang.zip",
      "train": 180,
      "val": 20,
      "ref_text_in_zip": true,

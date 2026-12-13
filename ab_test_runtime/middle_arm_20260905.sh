@@ -25,6 +25,8 @@ SEED=20260905
 MAIN="$(git -C "$R" worktree list --porcelain 2>/dev/null | head -1 | awk '{print $2}')"
 PY="$R/app/env/bin/python"; [ -x "$PY" ] || PY="$MAIN/app/env/bin/python"
 [ -x "$PY" ] || { echo "no interpreter" >&2; exit 1; }
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" "$LIST" "$PY") || exit 1
 EMB="$R/dedup_analysis/embeddings_cache.pkl"
 [ -s "$EMB" ] || EMB="$MAIN/dedup_analysis/embeddings_cache.pkl"
 [ -s "$EMB" ] || { echo "no embedding cache" >&2; exit 1; }
@@ -34,16 +36,12 @@ echo "interpreter: $PY"; echo "ecapa: $ALEXANDRIA_SIBLING_PYTHON"
 
 EPOCHS=6; LR=1e-06; RANK=64; ALPHA=128; ACC=8
 
-mapfile -t ENTRIES < <("$PY" -c "
-import json
-d=json.load(open('$LIST'))
-for b in d['books']:
-    print(b['dataset']+'\t'+b['book'])")
+mapfile -t ENTRIES <<< "$rows"
 echo "datasets: ${#ENTRIES[@]}"
 
 for entry in "${ENTRIES[@]}"; do
-    zip="${entry%%$'\t'*}"; book="${entry##*$'\t'}"
-    tag="$(printf '%s' "${zip%.zip}" | tr -c 'A-Za-z0-9' '_' | cut -c1-60)_s${SEED}"
+    IFS=$'\t' read -r dataset zip book <<< "$entry"
+    tag="$(printf '%s' "${dataset%.zip}" | tr -c 'A-Za-z0-9' '_' | cut -c1-60)_s${SEED}"
     art="$R/ab_test_runtime/experiments/tight_gate__${tag}__middle.json"
     [ -s "$art" ] && { echo "SKIP $tag"; continue; }
     # The middle arm is only meaningful beside the two it sits between.

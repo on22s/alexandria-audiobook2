@@ -22,13 +22,14 @@ sources=()
 stems=()
 outputs=()
 declare -A output_lines=()
+invalid_inputs=()
 for index in "${!pairs[@]}"; do
     line=$((index + 1))
     pair=${pairs[index]}
-    if (( line == 1 )); then
-        pair=${pair#$'\xef\xbb\xbf'}
-    fi
-    pair=${pair%$'\r'}
+    pair=${pair#$'\xef\xbb\xbf'}
+    while [[ $pair == *$'\r' ]]; do
+        pair=${pair%$'\r'}
+    done
     if [[ $pair =~ ^[[:space:]]*(\#|$) ]]; then
         continue
     fi
@@ -37,16 +38,35 @@ for index in "${!pairs[@]}"; do
     IFS=$' \t' read -r audio <<< "${pair%%|*}"
     IFS=$' \t' read -r source <<< "${pair#*|}"
     if [[ $pair != *'|'* || $source = *'|'* || ! $audio =~ [^[:space:]] || ! $source =~ [^[:space:]] ]]; then
-        echo "Invalid run_subset.local.list line $line. Expected wav|source. '|' cannot appear in a path." >&2
-        exit 1
+        invalid_inputs+=("Invalid run_subset.local.list line $line. Expected wav|source. '|' cannot appear in a path.")
+        continue
     fi
-    [[ $audio = /* ]] || audio="${AUDIO_DIR:?Set AUDIO_DIR to the audiobook directory}/$audio"
-    [[ $source = /* ]] || source="${SOURCE_DIR:?Set SOURCE_DIR to the source-book directory}/$source"
+    for field in audio source; do
+        if [[ ${!field} != /* ]]; then
+            if [[ $field == audio ]]; then
+                directory=${AUDIO_DIR:-}
+            else
+                directory=${SOURCE_DIR:-}
+            fi
+            if [[ -z $directory ]]; then
+                invalid_inputs+=("Invalid run_subset.local.list line $line $field. Set ${field^^}_DIR.")
+                continue
+            fi
+            printf -v "$field" '%s/%s' "$directory" "${!field}"
+        fi
+        if [[ ! -f ${!field} || ! -r ${!field} ]]; then
+            invalid_inputs+=("Invalid run_subset.local.list line $line $field. Expected a readable file.")
+        fi
+    done
     stem=$(basename -- "$audio" | sed 's/\.[^.]*$//')
+    if [[ -z $stem ]]; then
+        invalid_inputs+=("Invalid run_subset.local.list line $line audio. Empty output stem.")
+        continue
+    fi
     name="$OUT_DIR/dataset_${stem}.zip"
     if [[ -n ${output_lines[$name]:-} ]]; then
-        echo "Duplicate output on lines ${output_lines[$name]} and $line." >&2
-        exit 1
+        invalid_inputs+=("Duplicate output on lines ${output_lines[$name]} and $line.")
+        continue
     fi
     output_lines[$name]=$line
     audios+=("$audio")
@@ -54,6 +74,10 @@ for index in "${!pairs[@]}"; do
     stems+=("$stem")
     outputs+=("$name")
 done
+if (( ${#invalid_inputs[@]} )); then
+    printf '%s\n' "${invalid_inputs[@]}" >&2
+    exit 1
+fi
 count=${#audios[@]}
 if (( count == 0 )); then
     echo "Provide at least one wav|source pair in run_subset.local.list." >&2
