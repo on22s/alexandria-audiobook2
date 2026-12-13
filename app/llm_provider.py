@@ -48,7 +48,7 @@ _DETERMINISTIC_ERROR_STATUSES = frozenset({400, 401, 403, 404, 405, 410, 413, 42
 # The serving experiment also accepts levels outside the Setup dropdown.
 SERVING_EFFORT_LEVELS = ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max")
 _REASONING_EFFORT_MESSAGES = {
-    "error.llm.effort_levels": "The server rejected the reasoning effort. Choose one of these levels in Setup: {levels}.",
+    "error.llm.effort_levels": "The server rejected the reasoning effort. The server supports: {levels}.",
     "error.llm.effort_unsupported": "The server rejected the reasoning effort. Choose Server default in Setup or check the supported levels.",
     "error.llm.thinking_disabled": "The server has thinking disabled (enable_thinking=false). Choose Server default in Setup or enable thinking on the server.",
 }
@@ -115,7 +115,11 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
         if response.status_code == 500:
             # The SDK normally reads streamed errors only after deciding to retry.
             if not response.is_closed:
-                response.read()
+                try:
+                    response.read()
+                except httpx2.HTTPError:
+                    # An unreadable body is a transient failure, so keep the normal retry.
+                    return super()._should_retry(response)
             if get_reasoning_effort_error(response):
                 return False
         return super()._should_retry(response)

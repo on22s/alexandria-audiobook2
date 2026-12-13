@@ -1724,7 +1724,7 @@
   "error.generation.delivery_clips_unusable": "Delivery clips cannot be used on {lines}. Fix the clip or clear these assignments, then generate again.",
   "error.generation.no_input": "No input file selected",
   "error.generation.no_recovery": "No failed or incomplete three-pass generation is available to resume.",
-  "error.llm.effort_levels": "The server rejected the reasoning effort. Choose one of these levels in Setup: {levels}.",
+  "error.llm.effort_levels": "The server rejected the reasoning effort. The server supports: {levels}.",
   "error.llm.effort_unsupported": "The server rejected the reasoning effort. Choose Server default in Setup or check the supported levels.",
   "error.llm.thinking_disabled": "The server has thinking disabled (enable_thinking=false). Choose Server default in Setup or enable thinking on the server.",
   "error.manual_llm.no_pending_request": "No request is waiting for a reply.",

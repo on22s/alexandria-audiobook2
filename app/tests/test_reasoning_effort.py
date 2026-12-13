@@ -151,7 +151,9 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
     def test_levels_come_only_from_the_refusal_and_other_500s_still_retry(self):
         from types import SimpleNamespace
         for suffix, levels in [(", supported levels: high, off", "high, off"),
-                               (", supported levels: high, sk-private", None)]:
+                               (", supported levels: high, sk-private", None),
+                               (", supported levels: low, high, xhigh.", "low, high, xhigh"),
+                               (", supported levels: " + ", ".join(["high"] * 50), None)]:
             details = llm_provider.classify_llm_error(SimpleNamespace(
                 status_code=400, body={"error": {"message": UNSUPPORTED + suffix}}))
             self.assertEqual("reasoning_effort", details["category"])
@@ -169,7 +171,10 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
                     client.chat.completions.with_streaming_response.create(model="qwen4", messages=[]):
                 self.fail("A template conflict must fail before any success response")
         self.assertEqual(1, len(calls))
-        for body in ({"message": "timeout with reasoning_effort=low"}, {"error": None}, {}):
+        for body in ({"message": "timeout with reasoning_effort=low"}, {"error": None}, {},
+                     # A proxy that quotes the phrase later in its own error is not a refusal.
+                     {"message": "upstream timeout; request was: " + CONFLICT},
+                     {"message": "upstream timeout; request was: " + UNSUPPORTED}):
             self.assertTrue(llm_provider.classify_llm_error(
                 SimpleNamespace(status_code=500, body=body))["retryable"])
         calls = []
@@ -183,4 +188,23 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
         with httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, patch("time.sleep"):
             client = llm_provider.OpenAI(api_key="fixture", http_client=transport)
             client.chat.completions.create(model="qwen4", messages=[])
+        self.assertEqual(2, len(calls))
+
+        class BrokenBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                raise httpx2.ReadError("connection dropped")
+
+        calls = []
+
+        def unreadable(request):
+            calls.append(request)
+            if len(calls) == 1:
+                return httpx2.Response(500, stream=BrokenBody())
+            return httpx2.Response(200, json={"choices": []})
+
+        # A 500 whose body cannot be read is transient and keeps the normal retry.
+        with httpx2.Client(transport=httpx2.MockTransport(unreadable)) as transport, patch("time.sleep"):
+            client = llm_provider.OpenAI(api_key="fixture", http_client=transport)
+            with client.chat.completions.with_streaming_response.create(model="qwen4", messages=[]):
+                pass
         self.assertEqual(2, len(calls))
