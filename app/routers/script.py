@@ -5994,7 +5994,8 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             # does: the gate reads its view, and the saved rows carry the role.
             bracket_paragraphs = (get_bracket_paragraphs(
                 failed["source"], chunk_analysis or analyze_outer_quote_regions(failed["source"]),
-                bracket_roles) if bracket_roles and isinstance(entries, list) else [])
+                bracket_roles, system_rows=entries if model_system else ())
+                if bracket_roles and isinstance(entries, list) else [])
             # Step 1's analysis carries the opening depth and limits unpaired
             # stretches to Auto, with the same book-end handling (#2713, #2815).
             report = validate_segment_quality(

@@ -4922,7 +4922,7 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
         # Keep attached punctuation and spaced closing marks with the row.
         while cursor < len(pieces) and not tokens(pieces[cursor].group()):
             gap = source[pieces[cursor - 1].end():pieces[cursor].start()] if cursor > start else ""
-            if gap and pieces[cursor].start() not in closers:
+            if gap and pieces[cursor].start() not in closers and not (outer and pieces[cursor].start() < close):
                 # A spaced trailing symbol (HP +) still belongs to its line.
                 next_start = pieces[cursor + 1].start() if cursor + 1 < len(pieces) else len(source)
                 if "\n" in gap or (next_start < len(source) and "\n" not in source[pieces[cursor].end():next_start]):
@@ -4936,12 +4936,23 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
             if outer and close < right:
                 text = source[left + 1:close].strip()
                 suffix = source[close + 1:right]
-                # The next row may start with punctuation printed outside the pair.
-                if (suffix and number < len(entries) and isinstance(entries[number], dict)
-                        and str(entries[number].get("text") or "").lstrip().startswith(suffix)
-                        and _get_system_pieces(reply) == _get_system_pieces(text)):
-                    while pieces[cursor - 1].start() > close:
-                        cursor -= 1
+                # Speech may drop punctuation outside the pair. The message
+                # can keep any prefix of it, never change the text inside.
+                if suffix and all(unicodedata.category(c) in ("Po", "Pd") for c in suffix):
+                    # Count punctuation pieces, independent of spaces in the
+                    # message or the spelling of an ellipsis.
+                    kept = len(_get_system_pieces(reply)) - len(_get_system_pieces(text))
+                    marks = list(_SYSTEM_WORDS.finditer(suffix))
+                    if not 0 <= kept <= len(marks):
+                        return number
+                    split = marks[kept].start() if kept < len(marks) else len(suffix)
+                    text += suffix[:split]
+                    # A following SYSTEM row checks its own punctuation too.
+                    if (number < len(entries) and is_model_system_row(entries[number], True)
+                            and split < len(suffix)
+                            and str(entries[number].get("text") or "").lstrip().startswith(suffix[split:])):
+                        while pieces[cursor - 1].start() > close + split:
+                            cursor -= 1
                 else:
                     text += suffix
             if _get_system_pieces(reply) != _get_system_pieces(text):
@@ -4949,39 +4960,51 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
     return None if consumed == len(source_tokens) and cursor == len(pieces) else len(entries)
 
 
-def _get_system_quote_analysis(source, entries, analysis, auto_quote_roles):
-    """An unmatched opener inside a verified message cannot start speech in the next row."""
-    if not any(is_model_system_row(row, True) and any(c in row["text"] for c in QUOTE_MARKS)
-               for row in entries):
+def get_system_quote_analysis(source, entries, analysis):
+    """Keep the chunk's analysis except where a literal SYSTEM mark opened speech."""
+    if not any(is_model_system_row(row, True) and isinstance(row.get("text"), str)
+               and any(c in row["text"] for c in QUOTE_MARKS) for row in entries):
         return analysis
     unmatched = _get_unpaired_quote_stretches(source)
     if not unmatched:
         return analysis
-    # Use the same ordered word positions as the fidelity check. Only an
-    # opener between words of one message belongs to that message.
-    masked = list(source)
-    boundaries = set()
+    # Match the mark as well as its word position. At a row boundary
+    # the opener may instead belong to the following speech.
+    marks = set()
     consumed = 0
     for row in entries:
-        end = consumed + len(tokens(row["text"]))
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return analysis
+        text = row["text"]
+        previous = 0
         if is_model_system_row(row, True):
-            boundaries.update(range(consumed + 1, end))
-        consumed = end
+            for index, char in enumerate(text):
+                if char in QUOTE_MARKS:
+                    consumed += len(tokens(text[previous:index]))
+                    marks.add((consumed, char))
+                    previous = index
+        consumed += len(tokens(text[previous:]))
+    literal = []
     previous = consumed = 0
-    for start, _ in unmatched:
+    for start, end in unmatched:
         consumed += len(tokens(source[previous:start]))
-        if source[start] in QUOTE_MARKS and consumed in boundaries:
-            masked[start] = " "
+        if (consumed, source[start]) in marks:
+            literal.append((start, end))
         previous = start
-    text = "".join(masked)
-    if text == source:
+    if not literal:
         return analysis
-    result = analyze_outer_quote_regions(text, initial_depth=(analysis or {}).get("initial_depth", 0),
-                                         auto_quote_roles=auto_quote_roles)
-    # With no delimiters left, the gate would otherwise analyze the original
-    # text again and open the same spurious speech.
-    if not result["regions"] and not any(c in text for c in _QUOTE_CHARS):
-        result["regions"] = [{"type": "NARRATOR", "text": text}]
+    # Use the caller's regions, including any carried speech, HTML
+    # attributes and open end. Auto must check these paragraphs too.
+    regions = analysis.get("regions") or []
+    affected = _get_unverified_entry_numbers(source, regions, literal)
+    result = {**analysis, "regions": [dict(region, type="NARRATOR") if number in affected else region
+                                      for number, region in enumerate(regions, 1)]}
+    # An uncertainty caused by the literal opener no longer exempts
+    # subsequent rows. Preserve ranges from an earlier chunk or speech.
+    for key in ("auto_quote_unpaired_ranges", "unverified_carried_ranges"):
+        if analysis.get(key):
+            result[key] = [(low, high) for low, high in analysis[key]
+                           if not any(start <= low and high <= end for start, end in literal)]
     return result
 
 
@@ -5050,6 +5073,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                          "message": "A run of source words is absent from the response."})
     # `auto_quote_roles` is the policy of an Auto run's segment gate: only Auto
     # segmentation passes one.
+    analysis = quote_analysis
     if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles):
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
         spans = get_auto_quote_reply_spans(source_text, analysis, auto_quote_roles)
@@ -5081,13 +5105,13 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             quote_analysis = {**(quote_analysis or {}), "regions": entries}
     else:
         if model_system and any(is_model_system_row(row, model_system) for row in entries):
-            analysis = quote_analysis or analyze_outer_quote_regions(source_text)
+            analysis = analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
             mismatch = _get_model_system_mismatch(source_text, source_tokens, entries, analysis)
             if mismatch is not None:
                 findings.append({"code": "segment_text_mismatch", "entry_number": mismatch,
                                  "message": "Keep the exact source text in order."})
             else:
-                quote_analysis = _get_system_quote_analysis(source_text, entries, quote_analysis, auto_quote_roles)
+                quote_analysis = get_system_quote_analysis(source_text, entries, analysis)
         quote_findings, quote_gate = _quote_region_findings(
             source_text, entries, quote_analysis, model_system=model_system,
             quoted_must_be_spoken=quoted_must_be_spoken,
