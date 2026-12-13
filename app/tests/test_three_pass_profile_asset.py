@@ -24,8 +24,10 @@ class ThreePassProfileAssetTests(unittest.TestCase):
                 with self.subTest(raw=raw):
                     if raw is not None:
                         path.write_bytes(raw)
-                    with self.assertRaisesRegex(ValueError, re.escape(str(path))):
+                    message = rf'^(?:Cannot load three-pass model profiles from|Invalid three-pass model profiles in) {re.escape(path.name)}: .+'
+                    with self.assertRaisesRegex(ValueError, message) as caught:
                         tp.load_default_model_profiles(str(path))
+                    self.assertNotIn(str(path.parent), tp.get_path_free_text(caught.exception))
 
     def test_cli_stops_before_model_healing_or_client_creation(self):
         with tempfile.TemporaryDirectory() as tmp:

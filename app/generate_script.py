@@ -19,6 +19,7 @@ import time
 import math
 from dataclasses import dataclass, field, replace
 from core import AUTO_PAUSE_MARKER, llm_timeout_seconds
+from review_startup import get_safe_file_name
 from generation_completion import get_file_sha256, get_generation_input
 from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
 from llm_provider import (make_llm_client, make_run_client, merge_provider_extra_body,
@@ -2679,10 +2680,11 @@ def main():
     args = parser.parse_args()
 
     input_file_path = args.input_file
-    print(f"Processing book from: {input_file_path}")
+    input_name = get_safe_file_name(input_file_path)
+    print(f"Processing book from: {input_name}")
 
     if not os.path.exists(input_file_path):
-        print(f"Error: Input file not found: {input_file_path}")
+        print(f"Error: Input file not found: {input_name}")
         sys.exit(1)
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -2759,7 +2761,7 @@ def main():
         print(f"Error: source is {replacement_share:.2%} replacement "
               f"characters ({replacement_count}), above the "
               f"{MAX_REPLACEMENT_SHARE:.2%} limit.")
-        print(replacement_repair_hint(input_file_path))
+        print(replacement_repair_hint())
         sys.exit(1)
     if replacement_count:
         print(f"WARNING: source carries {replacement_count} replacement "
@@ -3108,7 +3110,7 @@ def main():
     speakers = set(entry.get("speaker") or entry.get("type") or "UNKNOWN" for entry in all_entries)
     print(f"\nGenerated {len(all_entries)} script entries")
     print(f"Speakers found: {', '.join(sorted(speakers))}")
-    print(f"Output saved to: {output_path}")
+    print(f"Output saved to: {get_safe_file_name(output_path)}")
 
 
 if __name__ == '__main__':
