@@ -422,6 +422,8 @@ Empty rows fell in three of the four arms (10→7, 23→6, 23→3) and rose in o
 while the roster used the full name. `alias_correction_rescore.json` is a
 dated snapshot of the corrected scores. It records changes to 100 artifacts
 and 899 row-evaluations. One input trace is now local only.
+The snapshot still records its original output filename, which contains
+the label C592.
 For historical seriesd results covered by the snapshot, use its corrected
 scores. The original JSON still holds the earlier `correct` values.
 The rank numbers above include the correction; it narrows r32's advantage over
@@ -1405,7 +1407,7 @@ different things, and only one of them is more training:
       local_pilot_01           0.824       0.965      1 narrator
       Dracula [Audible Edition]     0.700       0.558      9-voice cast, caught
       local_series_301       0.528       0.619      cast, PASSED as 1 voice
-      86-- (two named narrators)    0.728       0.745      ambiguous, PASSED
+      local_title_002               0.728       0.745      ambiguous, PASSED
 
   Dracula was caught only because it is epistolary — long contiguous stretches
   are one actor, so its volumes cluster. **A cast whose actors alternate puts
@@ -2221,7 +2223,7 @@ translation (local_pilot_01, local_reading_003, local_reading_004, local_book_g_
 , local_book_c, local_book_b, local_book_a).
 
 **Twenty titles have both an EPUB and audiobook clips**, so this is not a
-one-book curiosity. The 29 annotated scripts are all Re:Zero and overlap none
+one-book curiosity. The 29 annotated scripts are all local_title_001 and overlap none
 of the 51 audiobooks, which is why the roster cannot be used directly today —
 the books would need annotating first, and attribution runs at 71–89% (1.1,
 1.3), so the labels would be imperfect rather than gold.
@@ -5202,7 +5204,7 @@ measured on real books rather than fixtures.
 **Probe** — `app/experiments/epub_extraction_fidelity.py`, which instruments
 the shipped extractor rather than reimplementing its judgement, and exits
 non-zero when anything is duplicated or dropped so a chain can gate on it.
-**Current** — across the six shipped ReZero EPUBs, 2026-08-16:
+**Current** — across the six shipped local_title_001 EPUBs, 2026-08-16:
 
 | | |
 |---|---|
@@ -6830,7 +6832,7 @@ Several read as names the roster filter did not catch, which is worth checking
 before any of them is measured — a name has its own discovery path.
 
 **THE EIGHTEEN TRIAGED — 2026-09-04, and only FIVE are this goal's kind of
-word.** All eighteen occur only in the Re:Zero scripts. Classified from the
+word.** All eighteen occur only in the local_title_001 scripts. Classified from the
 context sentence, the SudachiDict reading, and a web lookup for the cases the
 offline tools got wrong:
 

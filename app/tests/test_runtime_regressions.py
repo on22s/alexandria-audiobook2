@@ -227,7 +227,7 @@ class RuntimeTests(unittest.TestCase):
     def test_epub_title_already_present_with_different_punctuation_is_not_repeated(self):
         """A book and its own TOC may punctuate the same title differently.
 
-        Found by running the feature over six real ReZero EPUBs: 89 TOC
+        Found by running the feature over six real local_title_001 EPUBs: 89 TOC
         entries resolved, and all four the exact-match test called "missing"
         were already in the text, differing only in curly quotes, dash
         variants, or a `Volume 40` / `Light Novel` prefix. Inserting them

@@ -16930,8 +16930,8 @@
     },
     {
       "artifact": "nonprose_category_expansion.json",
-      "bytes": 381493,
-      "sha256": "6fe189fdc44532e36bb712b93abe9b41b51b7d1d5e8d9bc0b99984f43a47a1b0",
+      "bytes": 381501,
+      "sha256": "79528fa37c0c4b938988621f4fad430b1c2784b717c9bcabf3a855a6bccd81ae",
       "completeness": "complete",
       "stored_summary_problems": [],
       "arms_that_generated_nothing": {},
@@ -16948,8 +16948,8 @@
     },
     {
       "artifact": "nonprose_category_expansion_pilot.json",
-      "bytes": 22494,
-      "sha256": "8948ee6de2b84de8b6270341e7e7e5b3c9de111c9a659912c5f07ee7a2a8574b",
+      "bytes": 22502,
+      "sha256": "e2750794af8fad46c1af299af4addc22f2441f55abcaeaaad4091564fd1300d1",
       "completeness": "complete",
       "stored_summary_problems": [],
       "arms_that_generated_nothing": {},
@@ -16967,7 +16967,7 @@
     {
       "artifact": "nonprose_gate.json",
       "bytes": 10961,
-      "sha256": "484a034dec038789406891ee035811c012777cdafae7e13903103935cc16541d",
+      "sha256": "8d806a638dae1e687c03db43ff35aa2a64c53a6401df6652f0362e7055cc88e8",
       "completeness": "unknown",
       "stored_summary_problems": [],
       "arms_that_generated_nothing": {},
@@ -25663,8 +25663,8 @@
     },
     {
       "artifact": "shipped_term_triage.json",
-      "bytes": 3480,
-      "sha256": "995b029cd0c66f2c8cbec3ec265cf6c1a0dd6ff84e5eef7a8eb4516000a465dd",
+      "bytes": 3488,
+      "sha256": "fd39e72abb26e253ac8338360f5243e1ccfec27400d3597db8c08f2cc7fd0c10",
       "completeness": "unknown",
       "stored_summary_problems": [],
       "arms_that_generated_nothing": {},
@@ -31397,7 +31397,7 @@
     {
       "artifact": "validation_baseline.json",
       "bytes": 21630,
-      "sha256": "956eec448b85a9d4a284d32fed4541e6cee4c88c1b40a6ceea512582f95862c6",
+      "sha256": "d2b35158e7f51013857eff7308832d000a02586ef77abd0f220c34e91cbf39dc",
       "completeness": "unknown",
       "stored_summary_problems": [],
       "arms_that_generated_nothing": {},
@@ -31412,7 +31412,7 @@
     {
       "artifact": "validation_manifest.json",
       "bytes": 23696,
-      "sha256": "12650da8bfe8a4f17f8b20b0736e73cf073b15cd1fb2af4fbbf2020adec4e1f8",
+      "sha256": "ae9db633948345d6dfb695f81d1e02666878f1ab52178064f55fd6093b9cf741",
       "classification": "exploratory",
       "completeness": "unknown",
       "reason": "top-level list, no embedded identity"
@@ -31420,7 +31420,7 @@
     {
       "artifact": "validation_smoke.json",
       "bytes": 8625,
-      "sha256": "fb150d9cfa0e4a105dc56caff4bd36941efb6a660982456ead4ea40df8f83701",
+      "sha256": "c53c075d27530d20eceb088632da7a822a9ceb2c3e55699e3f139b0c67511843",
       "completeness": "unknown",
       "stored_summary_problems": [],
       "arms_that_generated_nothing": {},

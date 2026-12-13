@@ -31,7 +31,7 @@ the recording, and the two come apart exactly where it matters:
     local_pilot_01           0.824       0.965       1 narrator
     Dracula [Audible Edition]     0.700       0.558       9-voice cast, caught
     local_series_301       0.528       0.619       cast, PASSED as 1 voice
-    86-- (two named narrators)    0.728       0.745       ambiguous, PASSED
+    local_title_002               0.728       0.745       ambiguous, PASSED
 
 Dracula was caught only because it is epistolary - long contiguous stretches
 are one actor, so volumes cluster. A cast whose actors alternate puts all of

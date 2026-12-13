@@ -1822,7 +1822,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             # llama.cpp returns the trace in message.reasoning_content but
             # reports no reasoning_tokens in usage, so the allowance never
             # grew and a short chunk's ceiling (512) was spent entirely on
-            # thinking: Re:Zero vol. 3 failed pass 1 that way on 2026-09-15
+            # thinking: local_title_001 vol. 3 failed pass 1 that way on 2026-09-15
             # under Muse reasoning low. Estimate from the trace when the
             # server does not count it.
             if reasoning_tokens is None:
