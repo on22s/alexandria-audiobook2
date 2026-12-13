@@ -938,6 +938,7 @@ class EpubNavigationEvidence:
             try:
                 text = decode_epub_markup(self.read_member(path), resource=path, errors='strict')
                 visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
+                # The archive reader bounds this spine member before the XML walk.
                 root = ET.fromstring(visible)  # nosec B314
             except (KeyError, ValueError, ET.ParseError, expat.ExpatError):
                 continue  # The chapter reader owns any refusal.
