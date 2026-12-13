@@ -70,7 +70,7 @@ class UnclosedRubyTests(unittest.TestCase):
         # at EOF lost text a browser shows.
         raw = make_epub('<html><body><p>Before.</p><ruby>BaseWithoutClose',
                         middle_media_type='text/html')
-        self.assertIn('Before.BaseWithoutClose', extract(raw))
+        self.assertIn('Before.\n\nBaseWithoutClose', extract(raw))
 
     def test_unclosed_reading_at_eof_matches_the_closed_markup(self):
         # L2: HTMLParser never synthesizes </rt> either. An <rt> left open at
@@ -92,7 +92,7 @@ class UnclosedRubyTests(unittest.TestCase):
                 closed_text = extract(make_epub(
                     prefix + closed, middle_media_type='text/html'))
                 self.assertEqual(closed_text, open_text)
-                self.assertIn('Before.かんじ', open_text)
+                self.assertIn('Before.\n\nかんじ', open_text)
 
 
 class UnclosedSkipTagTests(unittest.TestCase):
