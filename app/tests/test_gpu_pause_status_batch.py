@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 from subprocess_ownership import start_owned_subprocess, stop_owned_subprocess
 from tests.test_gpu_job import isolated_env, GPU_JOB
 from tests.test_support import requires_linux_queue_tools, get_bash_executable
@@ -44,12 +46,44 @@ class PauseStatusBatchTests(unittest.TestCase):
                 (root/'q.log').write_text('2026-10-01T00:00:00Z START    long job\n')
                 yield root, env, child
             finally:
-                stop_owned_subprocess(child,timeout=3)
-                child.stdin.close()
+                original = sys.exc_info()[1]
+                failure = None
+                for cleanup in (lambda: stop_owned_subprocess(child,timeout=3),
+                                child.stdin.close, child._alexandria_control.close):
+                    try:
+                        cleanup()
+                    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as error:
+                        if original is None and failure is None:
+                            failure = error
+                        else:
+                            print(f'Queue fixture cleanup failed: {error}', file=sys.stderr)
+                if failure is not None:
+                    raise failure
 
     def status(self,env):
         result=subprocess.run([get_bash_executable(),str(SCRIPT),'status'],env=env,text=True,capture_output=True,timeout=10)
         self.assertEqual(0,result.returncode,result.stderr);return result.stdout
+
+    def test_stop_failure_still_closes_both_handles_and_keeps_first_error(self):
+        child = Mock()
+        child.poll.return_value = None
+        child.stdin.close.side_effect = OSError('stdin failed')
+        failure = RuntimeError('stop failed')
+
+        def launch(command, **kwargs):
+            Path(kwargs['env']['READY']).touch()
+            return child
+
+        with patch(__name__ + '.start_owned_subprocess', side_effect=launch), \
+             patch(__name__ + '.get_bash_executable', return_value='bash'), \
+             patch(__name__ + '.stop_owned_subprocess', side_effect=failure), \
+             patch.object(sys, 'stderr') as errors, self.assertRaises(RuntimeError) as caught:
+            with self.fixture():
+                pass
+        self.assertIs(failure, caught.exception)
+        child.stdin.close.assert_called_once_with()
+        child._alexandria_control.close.assert_called_once_with()
+        self.assertIn('stdin failed', str(errors.write.call_args_list))
 
     @requires_linux_queue_tools
     def test_start_survives_more_than_200_queued_records_but_terminal_still_clears(self):
