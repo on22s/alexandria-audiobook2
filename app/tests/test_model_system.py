@@ -34,6 +34,103 @@ ROLES = {"square": "speech"}
 
 
 class ModelSystemTests(unittest.TestCase):
+    def test_system_closer_does_not_claim_the_next_unpaired_opener(self):
+        source = "Skill «Dash»\n\n“Wait.\n\nShe ran."
+        reply = get_rows(("SYSTEM", "Skill «Dash»"), ("SPOKEN", "“Wait."), ("NARRATOR", "She ran."))
+        # The two marks share a word position. Only Auto lets the model
+        # resolve the unrelated unpaired speech, even without a saved analysis.
+        for auto in (False, True):
+            with self.subTest(auto=auto):
+                report = tp.validate_segment_quality(source, reply, model_system=True, auto_quote_roles=auto)
+                self.assertEqual(auto, report["passed"], report["findings"])
+
+    def test_system_opener_keeps_later_speech(self):
+        for mode in ("llm", "lexical", "auto"):
+            params = support.get_params(mode, model_system=True)
+            for mark in ('“', '"', '«', '„', '「', '『'):
+                message = f"Skill {mark}Dash acquired."
+                for quote in ("‘Stop!’", "'Stop!'", '“Stop!”', '"Stop!"', '«Stop!»', '「Stop!」', '„Stop!“', '『Stop!』'):
+                    source = f"Mara waited.\n\n{message}\n\nShe ran. {quote} Bob said."
+                    reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", message),
+                                     ("NARRATOR", "She ran."), ("SPOKEN", "Stop!"), ("NARRATOR", "Bob said."))
+                    with self.subTest(mode=mode, mark=mark, quote=quote):
+                        report = tp.validate_segment_for_params(source, reply, params)
+                        self.assertTrue(report["passed"], report["findings"])
+                        bad = [*reply[:3], dict(reply[3], type="NARRATOR"), reply[4]]
+                        report = tp.validate_segment_for_params(source, bad, params)
+                        self.assertIn(("quote_region_misclassified", 4),
+                                      [(f["code"], f["entry_number"]) for f in report["findings"]])
+                        if mark == "“":
+                            rows, _ = support.run_book(mode, source, reply, model_system=True)
+                            self.assertEqual([("NARRATOR", "Mara waited."), ("SYSTEM", message),
+                                              ("NARRATOR", "She ran."), ("MARA", "Stop!"), ("NARRATOR", "Bob said.")],
+                                             [(r["speaker"], r["text"]) for r in rows])
+
+    def test_system_opener_preserves_multiple_speeches_and_narrated_term(self):
+        for mode in ("llm", "lexical", "auto"):
+            params = support.get_params(mode, model_system=True)
+            for first, second in (('"Stop!"', '"Now."'), ("‘Stop!’", "‘Now.’")):
+                message = 'Skill "Dash acquired.'
+                lead = "She learned ‘Leap’ at dawn."
+                source = f"“Go,” she said.\n\n{message}\n\n{lead} {first} Bob said. {second}"
+                reply = get_rows(("SPOKEN", "Go,"), ("NARRATOR", "she said."), ("SYSTEM", message),
+                                 ("NARRATOR", lead), ("SPOKEN", "Stop!"), ("NARRATOR", "Bob said."),
+                                 ("SPOKEN", "Now."))
+                for flip in (None, 0, 3, 4, 5, 6):
+                    with self.subTest(mode=mode, first=first, flip=flip):
+                        rows = list(reply)
+                        if flip is not None:
+                            kind = "SPOKEN" if rows[flip]["type"] == "NARRATOR" else "NARRATOR"
+                            rows[flip] = dict(rows[flip], type=kind)
+                        report = tp.validate_segment_for_params(source, rows, params)
+                        self.assertEqual(flip is None, report["passed"], report["findings"])
+
+    def test_two_system_openers_leave_both_paragraphs_in_narration(self):
+        reply = get_rows(("SYSTEM", "Skill “Dash acquired."), ("NARRATOR", "Mara nodded."),
+                         ("SYSTEM", "Skill “Leap acquired."), ("NARRATOR", "She ran."))
+        source = "\n\n".join(row["text"] for row in reply)
+        for mode in ("llm", "lexical", "auto"):
+            params = support.get_params(mode, model_system=True)
+            for flip in (None, 1, 3):
+                with self.subTest(mode=mode, flip=flip):
+                    rows = [dict(row, type="SPOKEN") if i == flip else row for i, row in enumerate(reply)]
+                    report = tp.validate_segment_for_params(source, rows, params)
+                    self.assertEqual(flip is None, report["passed"], report["findings"])
+
+    def test_system_suffix_allows_a_dash_but_keeps_a_symbol(self):
+        for mode in ("llm", "lexical", "auto"):
+            params = support.get_params(mode, model_system=True)
+            for suffix in ("—", "+"):
+                source = f"“Level up”{suffix} the window said."
+                for left, right in ((suffix, ""), ("", suffix), ("", "")):
+                    with self.subTest(mode=mode, suffix=suffix, left=left, right=right):
+                        rows = get_rows(("SYSTEM", "Level up" + left),
+                                        ("NARRATOR", (right + " the window said.").strip()))
+                        report = tp.validate_segment_for_params(source, rows, params)
+                        self.assertEqual(suffix == "—" or left == "+", report["passed"], report["findings"])
+
+    def test_paste_after_system_opener_keeps_angle_speech(self):
+        message = "Skill “Dash acquired."
+        source = f"MIRA waited.\n\n{message}\n\n<Over here.>\n\nShe ran."
+        harness = _Harness({}, config=_config(force_segment_llm=True), source_text=source)
+        self.addCleanup(harness.close)
+        path = harness.root / "state.json"
+        atomic_json_write({**json.loads(path.read_bytes()), "model_system": True,
+                           bracket_roles.BRACKET_ROLES_KEY: {"angle": "speech"}}, path)
+        command, _, _, _ = harness.admit()
+        brackets._capture_run_info(self, lambda: self.assertNotEqual(
+            0, harness.worker(command, _factory(_payloads(), fail=("segment",)), policy="fail")))
+        reply = get_rows(("NARRATOR", "MIRA waited."), ("SYSTEM", message),
+                         ("SPOKEN", "<Over here.>"), ("NARRATOR", "She ran."))
+        api = "/api/generate_script/inject"
+        response = harness.api("post", api, {"chunk": 1, "entries": reply})
+        self.assertEqual(200, response.status_code, response.text)
+        checkpoint = Path(tp.three_pass_checkpoint_path(str(harness.script_path)))
+        saved = json.loads(checkpoint.read_bytes())["segmented"]
+        self.assertEqual([("NARRATOR", "MIRA waited.", None), ("NARRATOR", message, "system"),
+                          ("SPOKEN", "<Over here.>", "speech"), ("NARRATOR", "She ran.", None)],
+                         [(r["type"], r["text"], r.get("bracket_role")) for r in saved])
+
     def test_requests_and_rejection_match_the_disabled_golden_only_when_off(self):
         # SDK arguments for ordinary, context and compact requests on 791bb82e0.
         source = '[Access granted.]\n\n“Ready?” Mara asked.'
