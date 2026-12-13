@@ -73,6 +73,7 @@ class TextReaderTests(unittest.TestCase):
         for root, labels, expected in (
                 ('svg', '<title>T</title><text>B</text>', 'See T B.'),
                 ('svg', '<text>A<TSPAN>B</TSPAN>C</text><text>D</text>', 'See ABC D.'),
+                ('svg', '<text>A<textPath>B</textPath>C</text>', 'See ABC.'),
                 ('math', '<mi>T</mi><mi>B</mi>', 'See TB.')):
             for tag in (root, root.title(), root.upper()):
                 with self.subTest(tag=tag, labels=labels):
