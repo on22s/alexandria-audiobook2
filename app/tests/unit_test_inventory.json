@@ -14893,6 +14893,14 @@
     , "tests.test_reasoning_budget.TruncatedObservationTest.test_truncated_observation_is_inflated"
     , "tests.test_reasoning_budget.TruncatedObservationTest.test_truncation_does_not_affect_a_non_reasoning_model"
   ]
+  , "test_reasoning_effort": [
+    "tests.test_reasoning_effort.ReasoningEffortTests.test_connection_test_returns_safe_keyed_feedback"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_generation_stops_before_retry_pause_or_failover"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_levels_come_only_from_the_refusal_and_other_500s_still_retry"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_off_preserves_sampling_and_distinct_wire_values"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_serving_cli_forwards_off_and_uses_provider_retry_policy"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_setup_off_and_translated_refusal"
+  ]
   , "test_recall_ngram_sizes": [
     "tests.test_recall_ngram_sizes.RecallNgramSizeTests.test_invalid_sizes_cannot_turn_missing_output_into_perfect_recall"
     , "tests.test_recall_ngram_sizes.RecallNgramSizeTests.test_positive_sizes_preserve_order_repetitions_and_short_inputs"
@@ -20906,6 +20914,12 @@
     "tests.test_thunder_benchmark_documentation.ThunderBenchmarkDocumentationTests.test_dataset_builder_is_not_silently_equated_to_voice_design"
     , "tests.test_thunder_benchmark_documentation.ThunderBenchmarkDocumentationTests.test_guide_links_canonical_summary_and_preserves_scope_limits"
     , "tests.test_thunder_benchmark_documentation.ThunderBenchmarkDocumentationTests.test_summary_covers_every_registered_stage"
+  ]
+  , "test_thunder_fold_swap": [
+    "tests.test_thunder_fold_swap.FoldSwapArchiveParityTests.test_rows_match_the_archived_builder_apart_from_context_order"
+    , "tests.test_thunder_fold_swap.FoldSwapTests.test_issue_example_precedes_the_question_in_reading_order"
+    , "tests.test_thunder_fold_swap.FoldSwapTests.test_keep_last_2000_characters_even_when_boundary_splits_an_entry"
+    , "tests.test_thunder_fold_swap.FoldSwapTests.test_mixed_context_matches_app_on_both_sides"
   ]
   , "test_time_skip_traits": [
     "tests.test_time_skip_traits.TimeSkipScorerTest.test_a_correct_timeline_passes_and_an_adult_mind_fails"
