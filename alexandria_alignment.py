@@ -1202,6 +1202,7 @@ class ForeignLabelSpacing:
 
     def __init__(self):
         self._foreign = {}
+        self._outer = []
         self._has_text = False
         self._pending = False
 
@@ -1209,15 +1210,26 @@ class ForeignLabelSpacing:
         if is_foreign_namespace(namespace):
             self._foreign[depth] = namespace
             if is_foreign_label_boundary(self._foreign.get(depth - 1, ''), namespace):
-                self._pending = self._has_text
+                self._pending = self._pending or bool(self._has_text)
+            else:
+                # A graphic inside XHTML starts its own labels. Its first
+                # run can still supply the next label of the outer graphic.
+                self._outer.append((self._has_text, self._pending))
+                self._has_text = None
 
     def end_element(self, depth):
         if depth in self._foreign:
             namespace = self._foreign.pop(depth)
             if is_foreign_label_boundary(self._foreign.get(depth - 1, ''), namespace):
-                self._pending = self._has_text
-            elif not self._foreign:
-                self._has_text = self._pending = False
+                self._pending = self._pending or bool(self._has_text)
+            else:
+                outer_text, outer_pending = self._outer.pop()
+                # Only an empty root restores both flags. After a run,
+                # keep its last character but discard any inner gap.
+                if self._has_text is None or not self._foreign:
+                    self._has_text, self._pending = outer_text, outer_pending
+                else:
+                    self._pending = False
 
     def consume_text(self, text):
         """Return whether this visible run needs a leading soft space."""

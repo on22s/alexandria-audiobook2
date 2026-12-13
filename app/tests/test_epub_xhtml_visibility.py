@@ -122,6 +122,28 @@ class XhtmlVisibilityTests(unittest.TestCase):
 
         # Alignment and _clips join separate XML text nodes with a space.
         # Speech and sentence offsets must preserve the joins outside a graphic.
+        def check_graphic(body, spoken, reference, prior=()):
+            raw = make_epub(f'<p>Alpha.</p>{body}<p>Beta.</p>', toc_links=[('ch1.xhtml', 'Alpha')])
+            text = extract_epub_text('s.epub', archive_bytes=raw)
+            parts = ['Alpha.', *prior, spoken, 'Beta.']
+            self.assertEqual(parts, text.split('\n\n'))
+            self.assertEqual(['Alpha.', *prior, *reference.split(), 'Beta.'], _load_bytes(raw).split())
+            _, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+            self.assertEqual(parts, full.splitlines())
+            element = segments[-2]['element']
+            self.assertEqual(f'{{{XHTML_NS}}}p', element.tag)
+            events = _inline_events(element, _XHTML_BODY_EXCLUDE)
+            flat = ''.join(value if kind == 'text' else ' '
+                           for kind, value in events if kind in ('text', 'space'))
+            self.assertEqual(spoken, flat)
+            for aligned in (False, True):
+                output, _ = _build(raw, text.split('\n\n'), qwen=aligned)
+                rows, _ = _clips(output)
+                # The retained DOM still contains the aria-hidden label.
+                target = 'See X A here.' if 'aria-hidden' in body else reference
+                self.assertEqual(['Alpha.', *prior, target, 'Beta.'], [row[1] for row in rows])
+                self.assertEqual(parts, get_xhtml_segments(output, 'OEBPS/ch1.xhtml')[2].splitlines())
+
         for graphic, spoken, reference in (
                 (f'See<svg xmlns="{ns}"><rect/><text>A</text></svg> here.',
                  'SeeA here.', 'See A here.'),
@@ -141,32 +163,47 @@ class XhtmlVisibilityTests(unittest.TestCase):
                  'SeeA Bhere.', 'See A B here.'),
                 (f'See<svg xmlns="{ns}"><foreignObject><span xmlns="{XHTML_NS}">'
                  f'R<svg xmlns="{ns}"><rect/></svg>S</span></foreignObject></svg>here.',
-                 'SeeR Shere.', 'See R S here.'),
+                 'SeeRShere.', 'See R S here.'),
+                (f'<svg xmlns="{ns}"><foreignObject><span xmlns="{XHTML_NS}">'
+                 f'R<svg xmlns="{ns}"><rect/></svg></span></foreignObject><text>T</text></svg>',
+                 'R T', 'R T'),
+                (f'See<svg xmlns="{ns}"><foreignObject><span xmlns="{XHTML_NS}">'
+                 f'B<svg xmlns="{ns}"><rect/></svg>C</span></foreignObject></svg>here.',
+                 'SeeBChere.', 'See B C here.'),
+                (f'See<svg xmlns="{ns}"><foreignObject><span xmlns="{XHTML_NS}">'
+                 'B<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>C'
+                 '</span></foreignObject></svg>here.', 'SeeBxChere.', 'See B x C here.'),
+                (f'<svg xmlns="{ns}"><text>A</text><foreignObject><span xmlns="{XHTML_NS}">'
+                 f'<svg xmlns="{ns}"><text>B</text></svg></span></foreignObject><text>C</text></svg>',
+                 'A B C', 'A B C'),
                 (f'See<svg xmlns="{ns}"><text>Al</text><foreignObject>'
                  f'<span xmlns="{XHTML_NS}">p<em>ha</em></span></foreignObject></svg>here.',
                  'SeeAl phahere.', 'See Al p ha here.'),
                 (f'See<svg xmlns="{ns}"><text>A</text></svg><svg xmlns="{ns}"><text>B</text></svg>.',
                  'SeeAB.', 'See A B .')):
             with self.subTest(graphic=graphic):
-                body = f'<p>Alpha.</p><p>{graphic}</p><p>Beta.</p>'
-                raw = make_epub(body, toc_links=[('ch1.xhtml', 'Alpha')])
-                text = extract_epub_text('s.epub', archive_bytes=raw)
-                parts = ['Alpha.', spoken, 'Beta.']
-                self.assertEqual(parts, text.split('\n\n'))
-                self.assertEqual(f'Alpha. {reference} Beta.'.split(), _load_bytes(raw).split())
-                _, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
-                self.assertEqual(parts, full.splitlines())
-                events = _inline_events(segments[1]['element'], _XHTML_BODY_EXCLUDE)
-                flat = ''.join(value if kind == 'text' else ' '
-                               for kind, value in events if kind in ('text', 'space'))
-                self.assertEqual(spoken, flat)
-                for aligned in (False, True):
-                    output, _ = _build(raw, parts, qwen=aligned)
-                    rows, _ = _clips(output)
-                    # The retained DOM still contains the aria-hidden label.
-                    target = 'See X A here.' if 'aria-hidden' in graphic else reference
-                    self.assertEqual(['Alpha.', target, 'Beta.'], [row[1] for row in rows])
-                    self.assertEqual(parts, get_xhtml_segments(output, 'OEBPS/ch1.xhtml')[2].splitlines())
+                check_graphic(f'<p>{graphic}</p>', spoken, reference)
+
+        # A paragraph in foreignObject or mtext can be its own segment.
+        # Import also sees the outer graphic. Its labels must not pad the inner one.
+        svg = f'<svg xmlns="{ns}"><foreignObject>'
+        svg_end = '</foreignObject></svg>'
+        math = '<math xmlns="http://www.w3.org/1998/Math/MathML">'
+        icon = f'<svg xmlns="{ns}"><rect/><text>B</text></svg>'
+        para = f'<p xmlns="{XHTML_NS}">'
+        block = f'<div xmlns="{XHTML_NS}"><p>One.</p><p>A{icon}c.</p></div>'
+        with self.subTest(standalone_paragraph=True):
+            check_graphic(f'<div>{svg}{para}A{icon}</p>{svg_end}</div>', 'AB', 'A B')
+        for body, spoken, reference in (
+                (f'<div>{svg}{para}One.</p>{para}A{icon}c.</p>{svg_end}</div>', 'ABc.', 'A B c.'),
+                (f'<div>{svg}{block}{svg_end}</div>', 'ABc.', 'A B c.'),
+                (f'<div>{svg}<div xmlns="{XHTML_NS}"><p>One.</p>'
+                 f'<p>A{math}<mrow/><mi>b</mi></math>c.</p></div>{svg_end}</div>', 'Abc.', 'A b c.'),
+                (f'{svg}{block}{svg_end}', 'ABc.', 'A B c.'),
+                (f'<div>{math}<mtext><span xmlns="{XHTML_NS}"><p>One.</p>'
+                 f'<p>A{icon}c.</p></span></mtext></math></div>', 'ABc.', 'A B c.')):
+            with self.subTest(body=body):
+                check_graphic(body, spoken, reference, prior=['One.'])
 
         # Keep the literal reference once, after the space at the label boundary.
         doc = ('<!DOCTYPE html [<!ENTITY place "secret">]>'
