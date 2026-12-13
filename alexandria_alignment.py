@@ -144,9 +144,13 @@ def split_compounds(text: str) -> list:
 
 def get_source_word_lists(text: str) -> tuple:
     """Keep each normalized matching word paired with its source spelling."""
+    try:
+        from silent_word_characters import SILENT_WORD_CHARACTERS, remove_silent_word_characters
+    except ModuleNotFoundError:
+        from app.silent_word_characters import SILENT_WORD_CHARACTERS, remove_silent_word_characters
     display, matching = [], []
     for token in split_compounds(text):
-        words = to_words(token)
+        words = to_words(remove_silent_word_characters(token))
         if not words:
             continue
         if len(words) == 1:
@@ -156,7 +160,8 @@ def get_source_word_lists(text: str) -> tuple:
             # original offsets while finding the same lexical runs normalize uses.
             markers = {position for match in _EMPHASIS.finditer(token)
                        for position in (match.start(), match.end() - 1)}
-            offsets = [i for i in range(len(token)) if i not in markers]
+            offsets = [i for i, char in enumerate(token)
+                       if i not in markers and char not in SILENT_WORD_CHARACTERS]
             plain = ''.join(token[i] for i in offsets).translate(_SMART_QUOTES)
             spans = list(re.finditer(r"[\w']+|&", plain))
             if len(spans) != len(words):
@@ -1195,11 +1200,11 @@ def is_foreign_label_boundary(parent_namespace, child_namespace):
     return is_foreign_namespace(parent_namespace) and is_foreign_namespace(child_namespace)
 
 
-_EPUB_INVISIBLE = str.maketrans('', '', '\u200b\u200c\u200d\ufeff\u00ad\u2060')
+_EPUB_INVISIBLE = str.maketrans('', '', '\u200b\u200c\u200d\ufeff')
 
 
 def get_epub_word_text(text):
-    """Apply import's zero-width policy and speech's silent joins to EPUB text."""
+    """Apply the EPUB importer's zero-width policy without moving saved break hints."""
     return text.translate(_EPUB_INVISIBLE)
 
 

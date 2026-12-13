@@ -90,6 +90,7 @@ from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, EpubNavi
                           parse_epub_xhtml_chapter, parse_epub_xml,
                           split_epub_href, split_epub_navigation_href)
 from ruby_text import RUBY_TAG, RubyCollector
+from silent_word_characters import remove_silent_word_characters
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
                         get_token_key, get_validated_aligner_tokens,
@@ -1050,7 +1051,7 @@ def _get_script_words(text, *, stream=False):
     The script matches "and", but a literal & occupies zero characters
     in Qwen's stream. Keep that slot when slicing a multi-paragraph row.
     """
-    text = get_epub_word_text(text)
+    text = remove_silent_word_characters(get_epub_word_text(text))
     if '&' not in text:
         return get_normalized_words(text)
     from speech_policy import get_spoken_symbol

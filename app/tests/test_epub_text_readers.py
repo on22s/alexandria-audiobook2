@@ -94,10 +94,17 @@ class TextReaderTests(unittest.TestCase):
             for word in ('a' + mark + 'b', 'می' + mark + 'روم', '東' + mark + '京'):
                 with self.subTest(word=word):
                     expected = word.replace(mark, '') + '.'
-                    raw, parts = self.check_readers(f'<p>{word}.</p>', [expected])
-                    self.assertEqual(expected, reader.get_spoken_text(parts[1]))
-                    for _, tree in self.check_builds(raw, parts):
-                        self.assertIn(word, ''.join(tree.itertext()))
+                    # Source offsets keep discretionary break hints (#2316).
+                    printed = word + '.' if mark in '\u00ad\u2060' else expected
+                    raw, parts = self.check_readers(f'<p>{word}.</p>', [printed])
+                    prepared = reader.get_spoken_text(parts[1])
+                    self.assertEqual(expected, prepared)
+                    self.assertEqual(([printed], [expected[:-1]]), get_source_word_lists(printed))
+                    for text in (printed, prepared):
+                        for _, tree in self.check_builds(raw, [parts[0], text, parts[-1]]):
+                            self.assertIn(word, ''.join(tree.itertext()))
+        self.assertEqual((['a\u00adb', '&', 'c\u2060d.'], ['ab', 'and', 'cd']),
+                         get_source_word_lists('a\u00adb&c\u2060d.'))
         raw, parts = self.check_readers(
             f'<p>See<ruby><svg xmlns="{SVG}"><title>Q&#x200B;end</title>'
             '<text>One.</text></svg><rt/></ruby>end.</p>', ['SeeQendOne.end.'])
