@@ -80,6 +80,17 @@ class ModelSystemTests(unittest.TestCase):
                             report = tp.validate_segment_for_params(
                                 source, get_rows(*prefix, ("SYSTEM", f"{level} up.")), params, analysis)
                             self.assertIn("segment_text_mismatch", [f["code"] for f in report["findings"]])
+        # The same characters inside the SYSTEM row, before its own mark.
+        for fold in (chr(0xad), chr(0x2060), chr(0x301)):
+            source = f"now,» he said.\n\nMa{fold}ra read it. »Level up."
+            for mode in ("llm", "lexical", "auto"):
+                params = support.get_params(mode, model_system=True)
+                analysis = list(tp.iter_chunk_quote_analyses(
+                    ["Bob turned. «Listen to me", source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))[1]
+                with self.subTest(row_fold=hex(ord(fold)), mode=mode):
+                    for text, valid in ((f"Ma{fold}ra read it. »Level up.", True), (f"Ma{fold}ra read it. Level up.", False)):
+                        reply = get_rows(("SPOKEN", "now,"), ("NARRATOR", "he said."), ("SYSTEM", text))
+                        self.assertEqual(valid, tp.validate_segment_for_params(source, reply, params, analysis)["passed"])
         # A whole-message pair after folded characters is read at its folded offsets,
         # with the same verdicts as the plain spelling.
         for message, closer in (("“Level up.”", " Bob nodded."), ("“Level up”.", " Bob nodded.")):
