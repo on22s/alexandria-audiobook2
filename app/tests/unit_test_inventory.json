@@ -878,6 +878,7 @@
     , "tests.test_attribution_tag_forms.TagFormsTests.test_dotted_title_resolves_the_established_roster_identity"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_equivalent_titles_on_bare_aliases_and_chains"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_first_name_after_mrs_blocks_attestation_and_ambiguous_matches"
+    , "tests.test_attribution_tag_forms.TagFormsTests.test_identity_join_keeps_the_literal_saint_spelling"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_married_full_name_needs_distinct_roster_labels_to_refuse"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_married_title_needs_more_than_a_surname_alias_to_an_untitled_full_name"
     , "tests.test_attribution_tag_forms.TagFormsTests.test_new_source_attested_name_with_empty_or_partial_roster"

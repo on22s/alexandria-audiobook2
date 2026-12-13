@@ -171,6 +171,22 @@ class TagFormsTests(unittest.TestCase):
                     self.entry, [{"n": 0, "speaker": other}], source, known_names=names)
                 self.assertEqual(compatible, report["passed"], report)
 
+    def test_identity_join_keeps_the_literal_saint_spelling(self):
+        # A spelled Saint does not start a St. surname in the identity join, so the
+        # untitled SAINT CLARE stays a separate label from the proved MR. SAINT CLARE.
+        # The dotted form joins (see test_st_surname_with_and_without_a_title).
+        source = '“Bring the lantern.” said Mr. Saint Clare.'
+        names = {"MR. SAINT CLARE", "DR. SAINT CLARE", "SAINT CLARE"}
+        evidence = get_attribution_tag_evidence(self.entry, source, names)
+        self.assertEqual({0: "MR. SAINT CLARE"}, evidence)
+        for cached in (None, evidence):
+            for answer, passed in (("MR. SAINT CLARE", True), ("SAINT CLARE", False)):
+                with self.subTest(cached=cached is not None, answer=answer):
+                    report = validate_attribution(
+                        self.entry, [{"n": 0, "speaker": answer}], source,
+                        known_names=names, tag_evidence=cached)
+                    self.assertEqual(passed, report["passed"], report)
+
     def test_titled_st_names_use_the_whole_subject_in_both_orders(self):
         names = {"MR. ST. JOHN", "MR. ST. CLARE"}
         for name in ("Mr. St. John", "Mr. St. Clare"):
