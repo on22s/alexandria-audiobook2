@@ -1864,12 +1864,16 @@ def _follows_sentence_end(text, start, mark):
     return before[-1:] in _SENTENCE_END and not _BLANK_LINE.search(text, start + len(before), mark)
 
 
-def _get_same_mark_terms_end(text, index, end):
+def _is_straight_utterance(text, close, end):
+    return text[close - 1] in ",;:!?.…" or _is_quote_reporting_tag(text[close + 1:end])
+
+
+def _get_same_mark_terms_end(text, index, end, *, stop_at_speech=False):
     """Return the end of the inner terms only if a separate speech closer follows (#3023)."""
     mark = text[index]
     while index >= 0 and _is_straight_opener_shaped(text, index) and not _is_straight_closer_shaped(text, index):
         close = _get_straight_term_close(text, index, end)
-        if close is None:
+        if close is None or (stop_at_speech and _is_straight_utterance(text, close, end)):
             return None
         index = text.find(mark, close + 1, end)
         if index >= 0 and _is_straight_closer_shaped(text, index):
@@ -2149,11 +2153,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # settles an otherwise intact speech that began in this chunk.
             if index > uncertain_start and (uncertain_start == 0 or char in QUOTE_MARKS):
                 carried_ranges.append((uncertain_start, index))
-                # A new turn after doubtful prose can look nested to the
-                # walk. Keep the earlier regions for the reply gate. Two
-                # closers without a new opener still support real nesting.
-                if (depth == 1 and char == (outer_opener or initial_outer_opener)
-                        and _follows_sentence_end(text, uncertain_start, index)
+                # The gate reads every later paragraph from the first new
+                # turn. Low quotes and reversed guillemets can follow a
+                # reporting clause directly. Keep the sentence boundary for
+                # « since a colon can introduce a nested quotation there.
+                if (local_restart is None and depth == 1 and char == (outer_opener or initial_outer_opener)
+                        and (char in ("„", "»") or _follows_sentence_end(text, uncertain_start, index))
                         and has_local_speech_pair(index, char)):
                     local_restart = (index, len(regions))
             uncertain_start = None
@@ -3990,27 +3995,29 @@ def _get_carried_paragraph_reading(text, analysis):
         return analysis
     boundary = _BLANK_LINE.search(text, mark)
     end = boundary.start() if boundary else len(text)
+    terms_end = None
     if _is_straight_opener_shaped(text, mark):
         close = _get_straight_term_close(text, mark, end)
         if close is None:
             return analysis
         # A term can follow a full stop inside continued speech. A later
         # closer without its own opener still belongs to that speech.
-        if ((_follows_sentence_end(text, 0, mark) and not _get_same_mark_terms_end(text, mark, end))
-                or text[close - 1] in ",;:!?.…"
-                or _is_quote_reporting_tag(text[close + 1:end])):
+        terms_end = _get_same_mark_terms_end(text, mark, end, stop_at_speech=True)
+        if ((_follows_sentence_end(text, 0, mark) and not terms_end)
+                or _is_straight_utterance(text, close, end)):
             local = analyze_outer_quote_regions(text, auto_quote_roles=False)
             return {**analysis, "regions": local["regions"]}
-        after = close + 1
+        after = terms_end or close + 1
     elif _is_number_char(text[mark - 1]) and _is_measurement_continuation(text, mark, allow_unfinished=True):
         after = mark + 1
     else:
         return analysis
     # A measurement or an inline term can belong to a single narration
     # row. Never extend the choice through the next speech or paragraph.
-    stop = next((at for at in range(after, end) if text[at] in _PAIRED_QUOTE_CHARS), end)
-    if stop < end and _is_straight_opener_shaped(text, stop) and text[stop] in QUOTE_MARKS:
-        # A second pair after the term starts on the local parity too.
+    stop = next((at for at in range(after, end) if text[at] in _PAIRED_QUOTE_CHARS
+                 and not (terms_end and _is_inch_mark(text, at, text[at], True, opener=text[mark]))), end)
+    if not terms_end and stop < end and _is_straight_opener_shaped(text, stop) and text[stop] in QUOTE_MARKS:
+        # A second pair starts a new speech only without a separate outer closer.
         local = analyze_outer_quote_regions(text, auto_quote_roles=False)
         analysis = {**analysis, "regions": local["regions"]}
     return {**analysis, "unverified_carried_ranges": [(0, stop), *ranges[1:]]}
