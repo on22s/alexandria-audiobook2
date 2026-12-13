@@ -66,7 +66,7 @@ from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES, MA
 from collection_overview import MAX_OVERVIEW_BOOKS
 from voice_storage import translate_voice_storage_errors
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, DATE_ORDER_CHOICES
-from bracket_roles import BRACKET_ROLES_KEY, get_book_bracket_roles, is_model_system_allowed
+from bracket_roles import BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, get_book_bracket_roles, is_model_system_allowed
 from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditions_path,
                                      capture_sound_design_companions, MAX_RENDITION_BYTES)
 
@@ -586,7 +586,7 @@ def _save_script_sync(request):
         if bracket_roles:
             meta[BRACKET_ROLES_KEY] = bracket_roles
         if model_system:
-            meta["model_system"] = True
+            meta[MODEL_SYSTEM_KEY] = True
         strip_front_matter = _saved_book_strip_front_matter(
             active_state, script_bytes, active_state.get('input_file_path'))
         if strip_front_matter is not None:
@@ -847,9 +847,9 @@ def _load_script_sync(request: ScriptLoadRequest):
             state[BRACKET_ROLES_KEY] = bracket_roles
         else:
             state.pop(BRACKET_ROLES_KEY, None)
-        state.pop("model_system", None)
+        state.pop(MODEL_SYSTEM_KEY, None)
         if model_system:
-            state["model_system"] = True
+            state[MODEL_SYSTEM_KEY] = True
         replacements = {os.path.relpath(SCRIPT_PATH, DATA_DIR): script_bytes,
                         "state.json": json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8")}
         if _ledger_raw is not None:

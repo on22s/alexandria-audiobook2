@@ -32,6 +32,7 @@ SYSTEM_SPEAKER = "SYSTEM"
 # The key in the active book's state.json and in a saved book's .meta.json.
 # Present only off the default.
 BRACKET_ROLES_KEY = "three_pass_bracket_roles"
+MODEL_SYSTEM_KEY = "model_system"
 
 _MAX_SPAN_CHARS = 600
 _SPAN_PATTERNS = tuple(
@@ -45,11 +46,16 @@ _TOKEN = re.compile(r"\S+")
 
 def is_model_system_allowed(controls):
     """Read the book or run's opt-in. Never enable it from a truthy string."""
-    value = (controls.get("model_system", False) if isinstance(controls, dict)
-             else getattr(controls, "model_system", False))
+    value = (controls.get(MODEL_SYSTEM_KEY, False) if isinstance(controls, dict)
+             else getattr(controls, MODEL_SYSTEM_KEY, False))
     if type(value) is not bool:
         raise ValueError("model_system must be a boolean")
     return value
+
+
+def is_model_system_row(row, model_system):
+    """Only an opted-in Step 1 row may stand in for either quote role."""
+    return model_system is True and isinstance(row, dict) and row.get("type") == SYSTEM_SPEAKER
 
 
 def is_segment_type_allowed(kind, *, model_system=False):
@@ -60,9 +66,11 @@ def is_segment_type_allowed(kind, *, model_system=False):
 def get_model_system_prompt(controls):
     if not is_model_system_allowed(controls):
         return ""
-    return ('\n\nOverride the two-label and quote rules for system messages. '
+    return ('\n\nOverride the two-label rule for system messages. '
             'Use the additional type "SYSTEM" for game windows, status screens and system announcements '
-            'on any line, with or without brackets or quotes. Keep brackets and every word in source order. '
+            'on any line, with or without brackets or quotes. '
+            'Drop the quotation marks around a SYSTEM line as for speech. '
+            'Keep brackets and every word in source order. '
             'Keep character speech and narration separate from system messages.')
 
 
@@ -313,7 +321,8 @@ def get_bracket_role_rows(chunk, rows, paragraphs, *, origin="marks"):
         elif inside:
             retypes.update((index, paragraph[3]) for index in inside)
             if any(rows[index].get("type") == SYSTEM_SPEAKER for index in inside):
-                # The model overrode this paragraph's shape. Do not credit the shape.
+                # The model overrode the book choice. Count the paragraph as read.
+                counts["unapplied"] += 1
                 continue
         else:
             counts["unapplied"] += 1

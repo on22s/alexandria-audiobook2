@@ -33,7 +33,7 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
 
-from bracket_roles import is_segment_type_allowed
+from bracket_roles import SYSTEM_SPEAKER, is_model_system_row, is_segment_type_allowed
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
@@ -2662,6 +2662,7 @@ _AUTO_WRITTEN_SUFFIX = re.compile(
     r"^\s+(?:was|is|had been)\s+(?:printed|painted|engraved|inscribed|written)\b", re.I)
 _AUTO_REFERENCE_LEAD = re.compile(r"\b(?:about|under|beside|beneath|on)\s+$", re.I)
 _AUTO_WORDS = re.compile(r"\w+(?:['’-]\w+)*|[^\w\s]")
+_SYSTEM_WORDS = re.compile(r"\.{3}|" + _AUTO_WORDS.pattern)
 
 
 LEGACY_AUTO_QUOTE_ROLES = "mixed_v1"
@@ -3315,6 +3316,11 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
     the source word it was matching. The offset is None when that row runs
     past the end of the source.
     """
+    words = _SYSTEM_WORDS if model_system else _AUTO_WORDS
+
+    def current_is_system():
+        return is_model_system_row(entries[current[2]], model_system)
+
     def output_words():
         for i in range(first, len(entries)):
             row = entries[i]
@@ -3322,7 +3328,7 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                 yield "", None, i, False
                 return
             text = row["text"]
-            for match in _AUTO_WORDS.finditer(text):
+            for match in words.finditer(text):
                 space = match.start() > 0 and text[match.start() - 1].isspace()
                 yield match.group(), row["type"], i, space
 
@@ -3334,13 +3340,17 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
 
     def consume(start, end, role, skip=()):
         nonlocal current, previous_row, previous_end, failed_at
-        for match in _AUTO_WORDS.finditer(source, start, end):
+        for match in words.finditer(source, start, end):
             if match.start() in skip:
                 continue
             failed_at = match.start()
             # SYSTEM may replace either role, never the source token or its position.
-            if (current is None or current[0] != match.group()
-                    or current[1] != role and not (model_system and current[1] == "SYSTEM")):
+            if current is None:
+                return False
+            if current_is_system():
+                if _fold_segment_text(current[0]) != _fold_segment_text(match.group()):
+                    return False
+            elif current[0] != match.group() or current[1] != role:
                 return False
             if current[2] == previous_row:
                 has_space = any(c.isspace() for c in source[previous_end:match.start()])
@@ -3363,10 +3373,9 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         if current is None:
             return stopped(start)
         role = role or current[1]
-        if role == "SPOKEN" and previous_row == current[2] and current[1] != "SYSTEM":
+        if role == "SPOKEN" and previous_row == current[2] and not current_is_system():
             return stopped(start)
-        keep_marks = (current[1] in ("NARRATOR", "SYSTEM") and current[0] == source[start]
-                      and (role == "NARRATOR" or current[1] == "SYSTEM"))
+        keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
                        () if keep_marks else continuations):
             return stopped(failed_at)
@@ -3669,7 +3678,7 @@ def _contiguous_spoken_groups(entries, model_system=False):
     groups, current = [], []
     for entry in entries:
         if isinstance(entry, dict) and (entry.get("type") == "SPOKEN"
-                                       or model_system and entry.get("type") == "SYSTEM"):
+                                       or is_model_system_row(entry, model_system)):
             current.append(str(entry.get("text") or ""))
         elif current:
             groups.append(" ".join(current))
@@ -3927,7 +3936,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         if not isinstance(entry, dict):
             continue
         entry_type = entry.get("type")
-        if model_system and entry_type == "SYSTEM":
+        if is_model_system_row(entry, model_system):
             continue
         enforce_entry = (quoted_must_be_spoken if entry_type == "NARRATOR"
                          else unquoted_must_be_narrator)
@@ -4689,14 +4698,17 @@ def _iter_checkpoint_word_variants(source):
     yield _get_spaced_checkpoint_words, _get_spaced_checkpoint_words(source)
 
 
-def _get_ordinary_checkpoint_end(rows, cursor, source):
+def _get_ordinary_checkpoint_end(rows, cursor, source, *, model_system=False):
     """Locate the existing exact-word boundary before a role-checked chunk."""
+    if model_system:
+        source = _fold_segment_text(source)
     for get_words, target in _iter_checkpoint_word_variants(source):
         consumed = 0
         for pos in range(cursor, len(rows)):
             if not isinstance(rows[pos], dict) or not isinstance(rows[pos].get("text"), str):
                 return None
-            words = get_words(rows[pos]["text"])
+            text = rows[pos]["text"]
+            words = get_words(_fold_segment_text(text) if model_system else text)
             if words != target[consumed:consumed + len(words)]:
                 break
             consumed += len(words)
@@ -4749,7 +4761,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     from bracket_roles import get_source_typed_rows, is_bracket_system_row
     segmented = get_source_typed_rows(segmented)
     if model_system:
-        segmented = [{**row, "type": "SYSTEM"} if is_bracket_system_row(row) else row for row in segmented]
+        segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
     if auto_quote_roles:
         cursor = 0
         ordinary_start = 0
@@ -4763,7 +4775,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             start = cursor
             if ordinary_start < index:
                 start = _get_ordinary_checkpoint_end(
-                    segmented, cursor, " ".join(admitted_chunks[ordinary_start:index]))
+                    segmented, cursor, " ".join(admitted_chunks[ordinary_start:index]), model_system=model_system)
                 if start is None:
                     return False
             end, _ = _walk_auto_quote_rows(
@@ -4784,6 +4796,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             chunks_done = len(admitted_chunks)
     saved = ' '.join(row.get('text', '') for row in segmented if isinstance(row, dict))
     source = ' '.join(admitted_chunks[:chunks_done])
+    if model_system:
+        saved, source = _fold_segment_text(saved), _fold_segment_text(source)
     return any(get_words(saved) == target for get_words, target in _iter_checkpoint_word_variants(source))
 
 
@@ -4807,6 +4821,41 @@ def get_auto_quote_gate_policy(segmentation, quoted_must_be_spoken, unquoted_mus
     on. Every caller that asks whether a run uses them asks here (Rule 15).
     """
     return segmentation == "auto" and quoted_must_be_spoken and unquoted_must_be_narrator and policy
+
+
+def _fold_segment_text(text):
+    text = unicodedata.normalize("NFC", remove_silent_word_characters(text))
+    return text.translate(_APOSTROPHE_FOLD).replace("…", "...")
+
+
+def _matches_model_system_spans(source, source_tokens, entries, analysis):
+    """Locate SYSTEM rows in the ordered source, without the outer speech marks.
+
+    Words alone lose case, punctuation and brackets. Keep those as anchors on
+    both sides of each SYSTEM span, even when the same words appear twice.
+    Only SYSTEM rows need an exact match of spacing inside their span.
+    """
+    regions = analysis.get("regions") or ()
+    text = " ".join(region["text"] for region in regions) if regions else source
+    if tokens(text) != source_tokens:
+        return False
+    text = _fold_segment_text(text)
+    pieces = _AUTO_WORDS.finditer(text)
+    for row in entries:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return False
+        reply = _fold_segment_text(row["text"])
+        start = end = None
+        for word in _AUTO_WORDS.findall(reply):
+            piece = next(pieces, None)
+            if piece is None or piece.group() != word:
+                return False
+            if start is None:
+                start = piece.start()
+            end = piece.end()
+        if is_model_system_row(row, True) and (start is None or reply.split() != text[start:end].split()):
+            return False
+    return next(pieces, None) is None
 
 
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
@@ -4904,16 +4953,9 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             # occurrences, including repeated terms and model-resolved spans.
             quote_analysis = {**(quote_analysis or {}), "regions": entries}
     else:
-        if model_system:
-            # Ordinary recall thresholds can miss a short edit or a two-word
-            # swap. Allow the exact source or its delimiter-free segment text.
+        if model_system and any(is_model_system_row(row, model_system) for row in entries):
             analysis = quote_analysis or analyze_outer_quote_regions(source_text)
-            region_text = " ".join(region["text"] for region in analysis.get("regions", ()))
-            if (any(not isinstance(row, dict) or not isinstance(row.get("text"), str) for row in entries)
-                    or output_text.split() != source_text.split() and (
-                        output_text.split() != region_text.split()
-                        or not any(words(region_text) == target
-                                   for words, target in _iter_checkpoint_word_variants(source_text)))):
+            if not _matches_model_system_spans(source_text, source_tokens, entries, analysis):
                 findings.append({"code": "segment_text_mismatch",
                                  "message": "Keep the exact source text in order."})
         quote_findings, quote_gate = _quote_region_findings(
@@ -14346,7 +14388,7 @@ def _matches_region_partition(regions, entries, *, protected_report=(), model_sy
                 return False
             row = entries[index]
             if not isinstance(row, dict) or (row.get("type") != region["type"]
-                                             and not (model_system and row.get("type") == "SYSTEM")):
+                                             and not is_model_system_row(row, model_system)):
                 return False
             text = row.get("text")
             if not isinstance(text, str) or not text or not source.startswith(text, cursor):

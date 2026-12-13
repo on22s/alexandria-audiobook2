@@ -1,6 +1,7 @@
 """Step 1 model SYSTEM labels (#3130). Synthetic source and fixture replies only."""
 import contextlib
 import hashlib
+import io
 import json
 import tempfile
 import unittest
@@ -65,7 +66,10 @@ class ModelSystemTests(unittest.TestCase):
     def test_model_overrides_speech_for_one_row_and_keeps_both_brackets(self):
         for mode in ("auto", "llm", "lexical"):
             with self.subTest(mode=mode):
-                rows, calls = support.run_book(mode, SOURCE, REPLY, bracket_roles=ROLES, model_system=True)
+                with contextlib.redirect_stdout(io.StringIO()) as log:
+                    rows, calls = support.run_book(mode, SOURCE, REPLY, bracket_roles=ROLES, model_system=True)
+                self.assertIn("bracketed paragraphs in this run: 1 given the book's choice, 1 left as the rows read",
+                              log.getvalue())
                 self.assertIn("SOURCE TEXT:", calls[0])
                 self.assertEqual([r["text"] for r in REPLY], [r["text"] for r in rows])
                 self.assertEqual(["MARA", "SYSTEM", "SYSTEM", "MARA", "NARRATOR"], [r["speaker"] for r in rows])
@@ -90,6 +94,95 @@ class ModelSystemTests(unittest.TestCase):
                     self.assertFalse(passed(text, get_rows(("SYSTEM", changed))))
             self.assertFalse(passed("Rank up", get_rows(("ADMIN", "Rank up"))))
 
+    def test_typography_folds_with_and_without_system_rows(self):
+        for mode in ("llm", "auto", "lexical"):
+            for source, reply in (
+                    ("Mara’s cat waited. “It’s late,” Tom said.",
+                     get_rows(("NARRATOR", "Mara's cat waited."), ("SPOKEN", "It's late,"), ("NARRATOR", "Tom said."))),
+                    ("Mara waited… “Nice,” Tom said.",
+                     get_rows(("NARRATOR", "Mara waited..."), ("SPOKEN", "Nice,"), ("NARRATOR", "Tom said.")))):
+                for enabled in (False, True):
+                    with self.subTest(mode=mode, source=source, enabled=enabled):
+                        params = support.get_params(mode, model_system=enabled)
+                        report = tp.validate_segment_for_params(source, reply, params)
+                        self.assertTrue(report["passed"], report["findings"])
+                params = support.get_params(mode, model_system=True)
+                mixed = [reply[0], {"type": "SYSTEM", "text": "[It's ready...]"}, *reply[1:]]
+                chunk = source.replace(" “", " [It’s ready…] “")
+                report = tp.validate_segment_for_params(chunk, mixed, params)
+                self.assertTrue(report["passed"], report["findings"])
+                for text in ("It's ready...", "[It's ready!]", "[It's  ready ...]", "[ready... It's]"):
+                    changed = [reply[0], dict(mixed[1], text=text), *reply[1:]]
+                    self.assertFalse(tp.validate_segment_for_params(chunk, changed, params)["passed"])
+
+    def test_quoted_system_drops_outer_marks_and_keeps_brackets(self):
+        for mode, first in (("llm", "Mara waited."), ("auto", "The sign read “Closed” in red.")):
+            with self.subTest(mode=mode):
+                source = first + ' “[Level up!]” “Nice,” Mara said.'
+                params = support.get_params(mode, model_system=True)
+                self.assertEqual(mode == "auto", bool(tp.get_segment_analysis(source, params).get("auto_quote_spans")))
+                reply = get_rows(("NARRATOR", first), ("SYSTEM", "[Level up!]"),
+                                 ("SPOKEN", "Nice,"), ("NARRATOR", "Mara said."))
+                report = tp.validate_segment_for_params(source, reply, params)
+                self.assertTrue(report["passed"], report["findings"])
+                for changed in ("“[Level up!]”", "Level up!"):
+                    bad = [reply[0], dict(reply[1], text=changed), *reply[2:]]
+                    self.assertFalse(tp.validate_segment_for_params(source, bad, params)["passed"])
+                rows, calls = support.run_book(mode, source, reply, model_system=True)
+                self.assertEqual(("SYSTEM", "[Level up!]"), (rows[1]["speaker"], rows[1]["text"]))
+                self.assertEqual(1, sum("SOURCE TEXT:" in call for call in calls))
+                self.assertIn("Drop the quotation marks around a SYSTEM line", tp.get_model_system_prompt(params))
+
+    def test_system_rows_preserve_nested_quotes_and_dash_openings(self):
+        # A nested quotation belongs to the message. The repair must not split it into speech.
+        source = """‘The bell says “wait”, so listen’ 'Bring it!' She opened the gate."""
+        params = support.get_params("llm", model_system=True)
+        self.assertTrue(tp.get_segment_analysis(source, params)["exact_sibling_regions"])
+        reply = get_rows(("SYSTEM", "The bell says “wait”, so listen"), ("SPOKEN", "Bring it!"),
+                         ("NARRATOR", "She opened the gate."))
+        client, _ = support.make_client(reply)
+        rows = tp.segment_chunk(client, "m", source, params, max_retries=0)
+        self.assertEqual(reply, rows)
+        source = "She smiled.\n— Wait — I forgot the keys."
+        reply = get_rows(("NARRATOR", "She smiled."), ("SYSTEM", "Wait"), ("NARRATOR", "— I forgot the keys."))
+        analysis = tp.get_segment_analysis(source, params)
+        self.assertTrue(analysis["unverified_dash"])
+        self.assertTrue(tp.validate_segment_for_params(source, reply, params, analysis)["passed"])
+        reply[1]["type"] = "NARRATOR"
+        self.assertFalse(tp.validate_segment_for_params(source, reply, params, analysis)["passed"])
+
+    def test_resume_after_quoted_system_sends_only_the_failed_chunk(self):
+        opening = ("MIRA walked along the long road for most of the morning and thought about the village. " * 3).strip()
+        second = ("DANA counted the coins on the table and said nothing more about the long trip. " * 6).strip()
+        for mode in ("auto", "llm"):
+            for route in ("", "/retry"):
+                with self.subTest(mode=mode, route=route), contextlib.ExitStack() as stack:
+                    notice = "Level up!" if not route else "It’s ready…"
+                    first = opening + f'\n\nThe sign read “Closed” in red. “{notice}” a voice said. MIRA smiled at it.'
+                    text = "Level up!" if not route else "It's ready..."
+                    sign = (get_rows(("NARRATOR", "The sign read “Closed” in red.")) if mode == "auto"
+                            else support.get_marks_rows("The sign read “Closed” in red."))
+                    reply = [*get_rows(("NARRATOR", opening)), *sign, *get_rows(
+                        ("SYSTEM", text), ("NARRATOR", "a voice said. MIRA smiled at it."))]
+                    cfg = _config(custom_chunk=500, force_segment_llm=mode == "llm")
+                    harness = _Harness({}, config=cfg, source_text=first + "\n\n" + second)
+                    stack.callback(harness.close)
+                    atomic_json_write(dict(harness.state, model_system=True), harness.root / "state.json")
+                    command, _, _, receipt = harness.admit()
+                    self.assertEqual(2, receipt["chunk_count"])
+                    broken = dict(_payloads(), segment_by_source={first: reply, second: []})
+                    self.assertEqual(1, harness.worker(command, _factory(broken), policy="fail"))
+                    checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(str(harness.script_path))).read_bytes())
+                    self.assertEqual(("segment_failed", 1, second),
+                                     (checkpoint["stage"], checkpoint["chunks_done"], checkpoint["failed"]["source"]))
+                    self.assertEqual(bracket_roles.get_model_system_rows(reply), checkpoint["segmented"])
+                    response = harness.api("post", "/api/generate_script" + route, {})
+                    self.assertEqual(200, response.status_code, response.text)
+                    calls = []
+                    self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(_payloads(), calls=calls)))
+                    self.assertEqual(1, calls.count("segment"))
+                    self.assertEqual([text], [row["text"] for row in harness.rows() if row["speaker"] == "SYSTEM"])
+
     def test_quoted_system_survives_auto_prefix_validation(self):
         source = 'The sign read “Closed” in red. “Ready?” Mara asked.'
         reply = get_rows(("NARRATOR", "The sign read “Closed” in red."),
@@ -106,7 +199,30 @@ class ModelSystemTests(unittest.TestCase):
         rows, _ = support.run_book("auto", source, reply, model_system=True)
         self.assertEqual("SYSTEM", rows[1]["speaker"])
 
+        merged = get_rows(("NARRATOR", "The sign read “Closed”"), ("SYSTEM", "in red. Ready?"),
+                          ("NARRATOR", "Mara asked."))
+        self.assertTrue(tp.validate_segment_for_params(source, merged, params)["passed"])
+        wrong = [reply[0], reply[1], dict(reply[2], type="SPOKEN")]
+        report = tp.validate_segment_for_params(source, wrong, params)
+        self.assertEqual(3, report["findings"][0]["entry_number"])
+
+        # The interrupted worker consults its prefix only at a risky cut.
+        lead = "Her badge read Rev. Reed. The sign read “Closed” in red."
+        chunk = lead + " “Ready?” Mara ran past the Rev."
+        records = [{"text": chunk, "continues_paragraph_to_next": True},
+                   {"text": "Reed.", "continues_paragraph_from_previous": True}]
+        prefix = get_rows(("NARRATOR", lead), ("SYSTEM", "Ready?"), ("NARRATOR", "Mara ran past the Rev."))
+        checkpoint = dict(stage="segment", chunks_done=1, segmented=bracket_roles.get_model_system_rows(prefix))
+        cut = tp.get_interrupted_checkpoint_cut(records, checkpoint, vars(params))
+        self.assertEqual("unresolved_source_cut", cut["code"])
+        with self.assertRaisesRegex(ValueError, "interrupted source prefix"):
+            tp.get_interrupted_checkpoint_cut(records, checkpoint, dict(vars(params), model_system=False))
+
     def test_compact_labels_reach_the_script_without_a_full_text_retry(self):
+        mixed = compact_pass1.get_compact_entries(
+            [{"n": 1, "type": "SYSTEM"}], ["Notice “Run!” now."], tp.analyze_outer_quote_regions,
+            params=support.get_params("llm", model_system=True))
+        self.assertEqual(get_rows(("SYSTEM", "Notice"), ("SYSTEM", "Run!"), ("SYSTEM", "now.")), mixed["entries"])
         source = "Rank up!\n\n[Skill unlocked.]"
         labels = [{"n": 1, "type": "SYSTEM"}, {"n": 2, "type": "SYSTEM"}]
         self.assertTrue(compact_pass1.parse_compact(json.dumps(labels), 2)[1])
@@ -143,6 +259,12 @@ class ModelSystemTests(unittest.TestCase):
         self.assertEqual(200, harness.api("post", url, dict(body, model_system=True)).status_code)
         self.assertTrue(harness.api("get", url).json()["model_system"])
         self.assertTrue(harness.api("post", url, body).json()["model_system"])
+        with patch.object(script, "schedule_claimed_background_task", return_value="claim") as schedule, \
+                patch.object(script, "_stream_subprocess_to_logs", return_value=(1, [])) as launch:
+            response = harness.api("post", "/api/generate_script/preflight", {})
+            self.assertEqual(200, response.status_code, response.text)
+            schedule.call_args.args[-1]()
+            self.assertIn("--model-system", launch.call_args.args[0])
         current = {"settings": {"model_system": True}}
         change, = script.get_setup_changes({}, current)
         self.assertEqual(("setup.strategy.tp-bracket-model-system.label", False, True),
@@ -172,6 +294,11 @@ class ModelSystemTests(unittest.TestCase):
         changed = harness.api("post", api, {})
         self.assertEqual(409, changed.status_code, changed.text)
         self.assertIn("SYSTEM (was on, now off)", changed.text)
+        checkpoint = Path(tp.three_pass_checkpoint_path(str(harness.script_path)))
+        saved = json.loads(checkpoint.read_bytes())
+        atomic_json_write(dict(saved, failed=dict(saved["failed"], model_system=False)), checkpoint)
+        self.assertEqual(409, harness.api("get", api + "/recovery/detail").status_code)
+        atomic_json_write(saved, checkpoint)
         detail = harness.api("get", api + "/recovery/detail").json()
         self.assertIn("SYSTEM", detail["prompt"]["system"])
         reply = get_rows(("NARRATOR", "MIRA waited."), ("SYSTEM", "[Rank up!]"),
@@ -232,6 +359,11 @@ class ModelSystemTests(unittest.TestCase):
             path.write_text(json.dumps({"active_book_id": "book", "model_system": True}))
             self.assertEqual(200, client.post("/api/scripts/save", json={"name": "story"}).status_code)
             path.write_text(json.dumps({"active_book_id": "other"}))
+            self.assertEqual(200, client.post("/api/scripts/save", json={"name": "other"}).status_code)
+            self.assertEqual(200, client.post("/api/scripts/load", json={"name": "story"}).status_code)
+            self.assertIs(json.loads(path.read_bytes())["model_system"], True)
+            self.assertEqual(200, client.post("/api/scripts/load", json={"name": "other"}).status_code)
+            self.assertNotIn("model_system", json.loads(path.read_bytes()))
             self.assertEqual(200, client.post("/api/scripts/load", json={"name": "story"}).status_code)
             self.assertIs(json.loads(path.read_bytes())["model_system"], True)
             source = root / "other.txt"
@@ -300,7 +432,11 @@ assert.strictEqual(posts[2][1].model_system,false);
 response={...view('B'),model_system:true};
 await switchBook('B.txt');
 assert.strictEqual(input.checked,true);
-response=view('C');
+let release;
+response=new Promise(resolve=>{release=resolve;});
 await switchBook('C.txt');
+assert.strictEqual(input.checked,false);
+release(view('C'));
+await new Promise(setImmediate);
 assert.strictEqual(input.checked,false);
 """)
