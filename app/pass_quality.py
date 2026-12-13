@@ -5540,10 +5540,17 @@ def _get_system_single_spans(source):
     """
     spans = get_single_quoted_speech_spans(source)
     found = set(spans)
+    stranded = [pos for pos, char in enumerate(source)
+                if char in _SINGLE_QUOTE_OPEN_CLOSE and (not pos or not source[pos - 1].isalnum())]
+    # One stray mark: set each aside alone. Blanking marks in order would
+    # blank the `‘` of `‘Hero 'Dash acquired.’` before reaching the stray `'`.
+    for pos in stranded:
+        if not any(a <= pos <= b for a, _, _, b in found):
+            found.update(get_single_quoted_speech_spans(source[:pos] + " " + source[pos + 1:]))
+    # Several stray marks: set the rest aside together, in order.
     text = source
-    for pos, char in enumerate(source):
-        if (char in _SINGLE_QUOTE_OPEN_CLOSE and (not pos or not source[pos - 1].isalnum())
-                and not any(a <= pos <= b for a, _, _, b in found)):
+    for pos in stranded:
+        if not any(a <= pos <= b for a, _, _, b in found):
             text = text[:pos] + " " + text[pos + 1:]
             found.update(get_single_quoted_speech_spans(text))
     return sorted(found) if len(found) > len(spans) else spans
