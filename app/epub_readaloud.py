@@ -65,6 +65,8 @@ from alexandria_alignment import (
     is_toc_navigation,
     is_safe_epub_member_name,
     html_hidden_handling_applies,
+    is_aria_hidden,
+    is_foreign_namespace,
     is_html_hidden_attrs,
     is_xhtml_skipped_tag,
     split_xml_tokens,
@@ -213,7 +215,9 @@ def _namespace(tag):
     return ""
 
 
-def _is_hidden_element(element):
+def _is_hidden_element(element, excluded=_XHTML_EXCLUDE):
+    if excluded is _EXCLUDE_METADATA:
+        return is_aria_hidden(element.attrib, html_names=True)
     return is_html_hidden_attrs(element.attrib, element_namespace=_namespace(element.tag))
 
 
@@ -432,27 +436,35 @@ def _is_xhtml_break(tag, excluded_tags):
             and _local(tag).lower() == 'br')
 
 
+def _get_foreign_spaces(node, child, index, excluded):
+    """Separate nested labels without padding the outside of an inline graphic."""
+    if (excluded is _XHTML_BODY_EXCLUDE and is_foreign_namespace(_namespace(node.tag))
+            and is_foreign_namespace(_namespace(child.tag))):
+        return bool(index or node.text), bool(child.tail)
+    return False, False
+
+
 def _visible_pieces(node, excluded_tags=_EXCLUDE):
     """Yield visible text-node strings of a subtree in order."""
     excluded_tags = _get_flow_exclusions(node, excluded_tags)
     if node.text:
         yield node.text
-    for child in node:
-        if _is_excluded_tag(child.tag, excluded_tags) or _is_hidden_element(child):
+    for index, child in enumerate(node):
+        if _is_excluded_tag(child.tag, excluded_tags) or _is_hidden_element(child, excluded_tags):
             if child.tail:
                 yield child.tail
             continue
-        if _is_xhtml_break(child.tag, excluded_tags):
+        before, after = _get_foreign_spaces(node, child, index, excluded_tags)
+        block = _local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER
+        if before or block or _is_xhtml_break(child.tag, excluded_tags):
             yield " "
-        if _local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER:
-            yield " "
-            yield from _visible_pieces(child, excluded_tags)
-            yield " "
-        elif _local(child.tag) == RUBY_TAG:
+        if _local(child.tag) == RUBY_TAG:
             # Spoken form, by the same rule as script extraction (ruby_text).
             yield _get_ruby_element_spoken_text(child, excluded_tags)
         else:
             yield from _visible_pieces(child, excluded_tags)
+        if after or block:
+            yield " "
         if child.tail:
             yield child.tail
 
@@ -468,7 +480,7 @@ def get_open_group_carry(mapping):
     return None
 
 
-def _get_optional_titles(root, segments, toc, path):
+def _get_optional_titles(root, segments, toc, path, excluded=_XHTML_EXCLUDE):
     """Navigation labels that script extraction may speak before a segment.
 
     Extraction inserts a TOC label at its target (the document start, or
@@ -489,7 +501,7 @@ def _get_optional_titles(root, segments, toc, path):
         # Skip only hidden subtrees (hidden handling's scope). Ids inside
         # script/style stay indexed exactly as origin/main indexed them, so a
         # hidden-free book speaks the same navigation labels.
-        if _is_hidden_element(element):
+        if _is_hidden_element(element, excluded):
             continue
         for key in (element.get("id"), element.get("{http://www.w3.org/XML/1998/namespace}id")):
             if key and key not in by_id:
@@ -610,7 +622,7 @@ def _get_ruby_element_spoken_text(ruby, excluded_tags):
     def _walk(node):
         tag = _local(node.tag)
         if (_is_excluded_tag(node.tag, excluded_tags) or tag == RUBY_FALLBACK_TAG
-                or _is_hidden_element(node)):
+                or _is_hidden_element(node, excluded_tags)):
             return
         if tag == RUBY_READING_TAG:
             collector.start_reading()
@@ -640,7 +652,7 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
     if node.text:
         out.append(node.text)
     for child in node:
-        if _is_excluded_tag(child.tag, excluded_tags) or _is_hidden_element(child):
+        if _is_excluded_tag(child.tag, excluded_tags) or _is_hidden_element(child, excluded_tags):
             if child.tail:
                 out.append(child.tail)
             continue
@@ -658,16 +670,16 @@ def _has_direct_text(node, excluded_tags=_EXCLUDE):
     return bool(" ".join(_direct_pieces(node, excluded_tags=excluded_tags).split()))
 
 
-def _has_block_descendant(node):
+def _has_block_descendant(node, excluded=_XHTML_EXCLUDE):
     # origin/main counted any block descendant, including one inside
     # script/style (those subtrees are only skipped when narrating, not when
     # deciding whether a block is a segment root). Metadata and hidden
     # subtrees are outside the visible flow.
     for child in node:
         tag = _local(child.tag)
-        if child.tag == _XHTML_HEAD or _is_hidden_element(child):
+        if child.tag == _XHTML_HEAD or _is_hidden_element(child, excluded):
             continue
-        if tag in _BLOCK or _has_block_descendant(child):
+        if tag in _BLOCK or _has_block_descendant(child, excluded):
             return True
     return False
 
@@ -708,7 +720,7 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
         tag = _local(element.tag)
         if element.tag != _XHTML_HEAD and _is_excluded_tag(element.tag, excluded):
             continue
-        element_hidden = hidden_ancestor or _is_hidden_element(element)
+        element_hidden = hidden_ancestor or _is_hidden_element(element, excluded)
         in_head = in_head or element.tag == _XHTML_HEAD
         if tag == 'body':
             saw_body = True
@@ -735,7 +747,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
     def _process(el, policy):
         policy = _get_flow_exclusions(el, policy)
         tag = _local(el.tag)
-        if _is_excluded_tag(el.tag, policy) or _is_hidden_element(el):
+        if _is_excluded_tag(el.tag, policy) or _is_hidden_element(el, policy):
             return
         if tag == 'html':
             # Chunk timing can use the legacy root fragment when head text
@@ -744,10 +756,10 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
             if el is root and not saw_body and _has_direct_text(el, direct):
                 _emit(el, policy)
                 head = el.find(_XHTML_HEAD)
-                if segments and head is not None and not _is_hidden_element(head):
+                if segments and head is not None and not _is_hidden_element(head, policy):
                     title = head.find(f'{{{XHTML_NS}}}title')
-                    if title is not None and not _is_hidden_element(title):
-                        segments[-1]["bodyless_title"] = _visible_text(title)
+                    if title is not None and not _is_hidden_element(title, policy):
+                        segments[-1]["bodyless_title"] = _visible_text(title, policy)
                 return
             for child in el:
                 _process(child, policy)
@@ -756,7 +768,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
             if _has_direct_text(el, policy):
                 _emit(el, policy)
                 return
-            if tag in _BLOCK and not _has_block_descendant(el):
+            if tag in _BLOCK and not _has_block_descendant(el, policy):
                 _emit(el, policy)
                 return
             for child in el:
@@ -795,7 +807,7 @@ def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE):
     for child in root:
         tag = _local(child.tag)
         if (tag in _BLOCK or tag in _CONTAINER or _is_excluded_tag(child.tag, excluded)
-                or _is_hidden_element(child) or _has_block_descendant(child)):
+                or _is_hidden_element(child, excluded) or _has_block_descendant(child, excluded)):
             run = None
             if child.tail and child.tail.strip():
                 block = copy.copy(child)
@@ -960,7 +972,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                 # Duplicate stable ids would make SMIL references ambiguous.
                 raise ValueError(f"Duplicate element id in spine document: {element_id}")
             seen_ids.add(element_id)
-    if _is_hidden_element(root):
+    if _is_hidden_element(root, excluded):
         return root, [], ""
     try:
         if apply_hidden and _local(root.tag) == 'html' and _has_direct_text(root, _XHTML_EXCLUDE):
@@ -982,7 +994,8 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             while pending:
                 el, policy = pending.pop()
                 policy = _get_flow_exclusions(el, policy)
-                if _is_hidden_element(el) or _is_excluded_tag(el.tag, policy) and el.tag != _XHTML_HEAD:
+                if (_is_hidden_element(el, policy)
+                        or _is_excluded_tag(el.tag, policy) and el.tag != _XHTML_HEAD):
                     continue
                 if (policy is _XHTML_BODY_EXCLUDE and _local(el.tag) in _CONTAINER
                         and _has_loose_foreign_text(el)):
@@ -2088,11 +2101,11 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
     def walk(node):
         if node.text:
             add_text(node.text)
-        for child in node:
+        for index, child in enumerate(node):
             tag = _local(child.tag)
             if _is_excluded_tag(child.tag, excluded) or not isinstance(child.tag, str):
                 events.append(("atom", child))
-            elif _is_hidden_element(child):
+            elif _is_hidden_element(child, excluded):
                 # A hidden subtree carries no spoken text. Skip it exactly
                 # like _EXCLUDE in _visible_pieces: no atom and no clone, so
                 # the span output matches origin/main on the tree with the
@@ -2108,9 +2121,16 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
                 kind = "break" if _is_xhtml_break(child.tag, excluded) else "atom"
                 events.append((kind, child))
             else:
+                # Soft spaces count in sentence offsets but have no source
+                # element or text to clone into the retained document.
+                before, after = _get_foreign_spaces(node, child, index, excluded)
+                if before:
+                    events.append(("space", None))
                 events.append(("open", child))
                 walk(child)
                 events.append(("close", child))
+                if after:
+                    events.append(("space", None))
             if child.tail:
                 add_text(child.tail)
 
@@ -2171,7 +2191,7 @@ def _event_index(events):
             infos.append({"kind": kind, "value": value, "pos": cursor,
                           "end": cursor, "stack": tuple(stack)})
             positions.append(cursor)
-            if kind == "break":
+            if kind in ("break", "space"):
                 cursor += 1
     return infos, cursor, positions
 
@@ -2463,8 +2483,8 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
     element = segment["element"]
     try:
         events = _inline_events(element, excluded)
-        flat = "".join(" " if kind == "break" else value
-                       for kind, value in events if kind in ("text", "break"))
+        flat = "".join(value if kind == "text" else " "
+                       for kind, value in events if kind in ("text", "break", "space"))
     except ValueError:
         # Coarsened container with nested blocks: only a single
         # spoken sentence can be targeted at the existing mapped
@@ -3533,7 +3553,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         mapping, cursor, consumed_normalizations = map_spine_to_chunks(
             segments, script_entries, start=cursor, allow_span=True,
             optional_titles=_get_optional_titles(root, segments, meta.get("toc") or [],
-                                                 spine_item["path"]),
+                                                 spine_item["path"], _get_excluded_tags(mtype)),
             carry=carry, allow_open_end=True,
             source_normalizations=source_normalizations,
             initial_consumed_normalizations=consumed_normalizations,

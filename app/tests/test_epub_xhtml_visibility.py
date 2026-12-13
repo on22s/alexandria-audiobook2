@@ -5,8 +5,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from epub_readaloud import get_spine_documents, get_spoken_text, get_xhtml_segments
+from alexandria_alignment import HtmlFlowParser
 from routers.script import extract_epub_text
 from speech_policy import SCENE_BREAK_MARKER
 from tests.test_epub_navigation_document import navigation_epub
@@ -18,9 +20,12 @@ from tests.test_epub_readaloud_title_prefix import XHTML_NS, _build, _clips, _ma
 class XhtmlVisibilityTests(unittest.TestCase):
     def test_aria_hidden_and_visible_twins_in_three_readers(self):
         for media in ('application/xhtml+xml', 'text/html'):
-            for value, hidden in (('true', True), (' TRUE ', True), ('false', False), ('', False)):
-                with self.subTest(media=media, value=value):
-                    body = (f'<p>Alpha.</p><div aria-hidden="{value}">'
+            for name, value, hidden in (
+                    ('aria-hidden', 'true', True), ('aria-hidden', ' TRUE ', True),
+                    ('aria-hidden', 'false', False), ('aria-hidden', '', False),
+                    ('ARIA-HIDDEN', 'true', media == 'text/html')):
+                with self.subTest(media=media, name=name, value=value):
+                    body = (f'<p>Alpha.</p><div {name}="{value}">'
                             '<p aria-hidden="false">Star.</p></div><p>Beta.</p>')
                     raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Alpha')])
                     words = ['Alpha.', 'Beta.'] if hidden else ['Alpha.', 'Star.', 'Beta.']
@@ -31,10 +36,23 @@ class XhtmlVisibilityTests(unittest.TestCase):
                         rows, _ = _clips(_build(raw, words, qwen=aligned)[0])
                         self.assertEqual(words, [row[1] for row in rows])
 
-        malformed = '<html><body><p>Alpha.</p><p aria-hidden="true">Star.<p>Beta.</body></html>'
-        raw = make_epub('', raw_document=malformed, toc_links=[])
-        self.assertEqual(['Alpha.', 'Beta.'], extract_epub_text('s.epub', archive_bytes=raw).split())
-        self.assertEqual(['Alpha.', 'Beta.'], _load_bytes(raw).split())
+        raw = make_epub('<p>A<span aria-hidden="true"> x </span>B</p>', toc_links=[])
+        self.assertEqual('AB', extract_epub_text('s.epub', archive_bytes=raw))
+        self.assertEqual(['AB'], _load_bytes(raw).split())
+        self.assertEqual('AB', get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+
+        for name in ('aria-hidden', 'ARIA-HIDDEN', 'Aria-Hidden'):
+            with self.subTest(malformed=name):
+                malformed = f'<html><body><p>Alpha.</p><p {name}="true">Star.<p>Beta.</body></html>'
+                raw = make_epub('', raw_document=malformed, toc_links=[])
+                self.assertEqual(['Alpha.', 'Beta.'], extract_epub_text('s.epub', archive_bytes=raw).split())
+                self.assertEqual(['Alpha.', 'Beta.'], _load_bytes(raw).split())
+
+        # Neither a head nor a lowercase "hidden" hint triggers the XML check here.
+        doc = f'<html xmlns="{XHTML_NS}"><body><p ARIA-HIDDEN="true">Visible.</p></body></html>'
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        self.assertEqual('Visible.', extract_epub_text('s.epub', archive_bytes=raw))
+        self.assertEqual(['Visible.'], _load_bytes(raw).split())
 
         # Generic HTML properties split on XML whitespace. NBSP stays in
         # the token, so the first item remains story text in spine order.
@@ -47,10 +65,49 @@ class XhtmlVisibilityTests(unittest.TestCase):
             self.assertEqual(expected, ' '.join(_load_bytes(raw).split()))
             self.assertEqual(expected, ' '.join(extract_epub_text('s.epub', archive_bytes=raw).split()))
 
+    def test_malformed_aria_projection_has_one_gate(self):
+        doc = '<html><body><p ARIA-HIDDEN="true">Star.<p>Beta.</body></html>'
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        for reader in (lambda book: extract_epub_text('s.epub', archive_bytes=book), _load_bytes):
+            with self.subTest(reader=reader), mock.patch.object(
+                    HtmlFlowParser, 'needs_aria_projection', wraps=HtmlFlowParser.needs_aria_projection) as gate:
+                self.assertEqual(['Beta.'], reader(raw).split())
+                gate.assert_any_call(doc)
+
+    def test_foreign_children_keep_word_boundaries(self):
+        ns = 'http://www.w3.org/2000/svg'
+        for gap in ('', ' '):
+            for prefix in ('', 's:'):
+                with self.subTest(gap=gap, prefix=prefix):
+                    xmlns = 'xmlns:s' if prefix else 'xmlns'
+                    body = (f'<p>Alpha.</p><{prefix}svg {xmlns}="{ns}">'
+                            f'<{prefix}title>Map of the isle</{prefix}title>{gap}'
+                            f'<{prefix}desc>Shows the harbour.</{prefix}desc>{gap}'
+                            f'<{prefix}text>North.</{prefix}text></{prefix}svg>')
+                    raw = make_epub(body, toc_links=[('ch1.xhtml', 'Alpha')])
+                    parts = ['Alpha.', 'Map of the isle Shows the harbour. North.']
+                    self.assertEqual('\n\n'.join(parts), extract_epub_text('s.epub', archive_bytes=raw))
+                    self.assertEqual(' '.join(parts).split(), _load_bytes(raw).split())
+                    self.assertEqual(parts, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].splitlines())
+                    for aligned in (False, True):
+                        rows, root = _clips(_build(raw, parts, qwen=aligned)[0])
+                        expected = [parts[0], 'Map of the isle Shows the harbour.', 'North.'] if aligned else parts
+                        self.assertEqual(expected, [row[1] for row in rows])
+                        self.assertEqual(['Map of the isle'], [e.text for e in root.iter(f'{{{ns}}}title')])
+
+        # Headless XML with no skipped names still needs namespace resolution.
+        doc = (f'<html xmlns="{XHTML_NS}"><body><p>See <svg xmlns="{ns}">'
+               '<text>West</text><text>Bay</text></svg>.</p></body></html>')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        self.assertEqual('See West Bay.', extract_epub_text('s.epub', archive_bytes=raw))
+        self.assertEqual('See West Bay.', get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+
     def test_navigation_titles_skip_hidden_words_and_preserve_link_tails(self):
+        """By design, words join when the only space belongs to a hidden span."""
         for attrs, label, spoken in (
                 ('', 'One <span aria-hidden="true">Secret</span> Two', 'One Two'),
                 ('', 'One <span aria-hidden="false">Visible</span> Two', 'One Visible Two'),
+                ('', 'A<span aria-hidden="true"> x </span>B', 'AB'),
                 (' aria-hidden="true"', 'Secret', ''),
                 ('', '<span aria-hidden="true">Secret</span>', '')):
             with self.subTest(attrs=attrs, label=label):

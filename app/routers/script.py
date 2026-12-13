@@ -591,6 +591,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         self._after_block = None
         self._after_option = False
         self._at_divider = False
+        self._page_stack = []
         # Skipped-element names are kept on a stack only so the EOF
         # diagnostic can name the pending element. End tags pop count-wise
         # (the original tolerant balancing): on the qualified raw/RCDATA
@@ -642,8 +643,10 @@ class _HTMLTextExtractor(HtmlFlowParser):
             self._ruby_fallback_depth += 1
         if tag in self.HEADING_TAGS:
             self._heading_depth += 1
-        divider = self._is_explicit_divider(attrs)
-        if divider:
+        page = self._is_page_marker(attrs)
+        if tag not in HTML_VOID_TAGS and (page or self._page_stack):
+            self._page_stack.append(tag)
+        if self._is_explicit_divider(attrs):
             self._at_divider = True
             if not self._scene_break_text_seen:
                 self._drop_pending_scene_break()
@@ -661,7 +664,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
             self._after_block = None
             self._pending_newline = max(
                 self._pending_newline, 2 if tag in self.PARAGRAPH_TAGS else 1)
-            if tag == 'hr' and not self._at_divider:
+            if tag == 'hr' and not (page or self._page_stack or self._at_divider):
                 self._start_scene_break()
             elif tag != 'br' and self._scene_break_text_seen:
                 # Soft line breaks keep the following paragraph open.
@@ -680,6 +683,8 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
     def on_end(self, tag):
         tag = tag.lower()
+        if self._page_stack and tag == self._page_stack[-1]:
+            self._page_stack.pop()
         if tag == 'option':
             self._after_option = True
         if self._xhtml and tag == 'body':
@@ -710,13 +715,18 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
     @staticmethod
     def _is_explicit_divider(attrs):
-        for name, value in attrs:
-            if name == 'epub:type' and {'pagebreak', 'section-divider', 'backmatter',
-                                         'part', 'chapter', 'section'}.intersection((value or '').split()):
-                return True
-            if name == 'role' and 'doc-pagebreak' in (value or '').split():
-                return True
-        return False
+        # Like _is_footnote_container, both checks recognize only literal
+        # epub:type. HTMLParser cannot resolve another prefix for the OPS namespace.
+        return any(name == 'epub:type' and {'section-divider', 'backmatter', 'part',
+                                             'chapter', 'section'}.intersection((value or '').split())
+                   for name, value in attrs)
+
+    @staticmethod
+    def _is_page_marker(attrs):
+        # A page marker applies to its own rule or descendants, never a sibling.
+        return any((name == 'role' and 'doc-pagebreak' in (value or '').split())
+                   or (name == 'epub:type' and 'pagebreak' in (value or '').split())
+                   for name, value in attrs)
 
     @classmethod
     def _is_footnote_container(cls, tag, attrs):
@@ -1342,9 +1352,10 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     source = None
     omit_hidden = False
     if media_type == 'application/xhtml+xml':
+        has_aria = HtmlFlowParser.needs_aria_projection(html_content)
         has_hidden = _HIDDEN_MARKUP_HINT in html_content
         has_head = bool(XHTML_HEAD_OPEN_RE.search(html_content))
-        xml_semantics = (has_hidden or has_head) and html_hidden_handling_applies(
+        xml_semantics = (has_hidden or has_head or has_aria) and html_hidden_handling_applies(
             media_type, xml_well_formed=is_well_formed_xml(html_content))
         apply_head = has_head and xml_semantics
         omit_hidden = has_hidden and xml_semantics
@@ -1355,7 +1366,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
             # Kept only for the rare older-book fallback below.
             source = html_content
         html_content = cut_content
-        if not xml_semantics and 'aria-hidden' in html_content:
+        if not xml_semantics and has_aria:
             html_content = HtmlFlowParser.get_visible_markup(html_content)
     text, positions, anchor_counts = extract(html_content)
     head_body_start = xml_stats.pop('head_body_start')

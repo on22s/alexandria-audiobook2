@@ -170,10 +170,11 @@ def get_source_word_lists(text: str) -> tuple:
 _XHTML_NS = 'http://www.w3.org/1999/xhtml'
 
 
-def is_aria_hidden(attrs) -> bool:
+def is_aria_hidden(attrs, *, html_names=False) -> bool:
     """ARIA applies to spoken labels and prose in every vocabulary."""
     items = attrs.items() if hasattr(attrs, 'items') else attrs or ()
-    return any(name == 'aria-hidden' and (value or '').strip().lower() == 'true'
+    return any((name.lower() if html_names else name) == 'aria-hidden'
+               and (value or '').strip().lower() == 'true'
                for name, value in items)
 
 
@@ -1175,7 +1176,13 @@ def _needs_xhtml_text_projection(text):
 
 def needs_xhtml_projection(text):
     """Only a well-formed chapter can use the extra XML rules (#2660)."""
-    return _needs_xhtml_text_projection(text) or bool(_PREFIXED_TAG.search(text))
+    # A second default namespace can introduce unprefixed foreign children.
+    return (_needs_xhtml_text_projection(text) or bool(_PREFIXED_TAG.search(text))
+            or text.count('xmlns') > 1)
+
+
+def is_foreign_namespace(namespace):
+    return namespace not in ('', _XHTML_NS)
 
 
 def get_tolerant_xhtml_markup(text):
@@ -1352,7 +1359,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             self._close_implied(*self._RULES[tag])
         elif tag in self._TABLE:
             self._close_implied(self._TABLE, {'table'})
-        hidden = is_aria_hidden(attrs)
+        hidden = is_aria_hidden(attrs, html_names=True)
         if tag not in HTML_VOID_TAGS:
             if hidden and self._aria_depth is None:
                 self._aria_depth = len(self._open)
@@ -1381,6 +1388,11 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
 
     def on_text(self, data):
         self.parts.append(data if self.cdata_elem else escape(data, quote=False))
+
+    @staticmethod
+    def needs_aria_projection(text):
+        """HTMLParser folds attribute names, even on the malformed XHTML fallback."""
+        return 'aria-hidden' in text.lower()
 
     @classmethod
     def get_visible_markup(cls, markup):
@@ -2730,6 +2742,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     saw_visible_element = False
     ns_stack = [{}]
     renamed_ends = {}
+    foreign_depths = set()
+    foreign_text = foreign_break = False
     body_depth = 0
     non_spoken = set()
     seen_root = False
@@ -2792,10 +2806,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal cursor, omitted
         if not parameter and not ignored_depth and seen_root and name in internal_entities:
             start = parser.CurrentByteIndex
-            candidate.extend(view[cursor:start])
-            candidate.extend(b'&amp;')
             # The literal reference itself survives as visible text.
             character_data(name)
+            candidate.extend(view[cursor:start])
+            candidate.extend(b'&amp;')
             cursor = start + 1
             omitted = True
 
@@ -2828,7 +2842,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal omitted, saw_hidden, seen_root, xhtml_root, pending_ignored
         nonlocal saw_visible_element, ignored_head, head_invisible_depth
         nonlocal saw_body, head_body_start, keep_depth, head_hidden
-        nonlocal keep_self_closing
+        nonlocal keep_self_closing, foreign_break
         start = parser.CurrentByteIndex
         if start < 0:
             raise ValueError('invalid XML: element position unavailable')
@@ -2916,6 +2930,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         if on_element is not None and is_hidden:
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
         if not (is_skip or is_hidden or is_head):
+            if skip_set and xhtml_root and body_depth and is_foreign_namespace(namespace):
+                foreign_depths.add(len(ns_stack))
+                if len(ns_stack) - 1 in foreign_depths:
+                    foreign_break = foreign_text
             # HTMLParser has no namespace stack. Give XHTML blocks their
             # local names so adjacent prefixed paragraphs stay separate.
             replacement = None
@@ -2956,7 +2974,13 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
         nonlocal head_depth, head_title_depth, body_depth
         nonlocal pending_ignored, ignored_head, head_invisible_depth, keep_depth
-        nonlocal kept_output
+        nonlocal kept_output, foreign_text, foreign_break
+        if len(ns_stack) in foreign_depths:
+            foreign_depths.remove(len(ns_stack))
+            if len(ns_stack) - 1 in foreign_depths:
+                foreign_break = foreign_text
+            else:
+                foreign_text = foreign_break = False
         if len(ns_stack) in renamed_ends:
             end = parser.CurrentByteIndex
             candidate.extend(view[cursor:end + 2])
@@ -3023,6 +3047,18 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
 
     def character_data(text):
         nonlocal hidden_text_removed, visible_text_remains, dropped_text_line
+        nonlocal foreign_text, foreign_break, cursor, omitted
+        # Insert a space only between text runs inside foreign content.
+        # A lone inline element must not add spaces to the surrounding word.
+        if not ignored_depth and len(ns_stack) in foreign_depths and text:
+            if foreign_break and not text[0].isspace():
+                start = parser.CurrentByteIndex
+                candidate.extend(view[cursor:start])
+                candidate.extend(b' ')
+                cursor = start
+                omitted = True
+            foreign_text = not text[-1].isspace()
+            foreign_break = False
         if not text.strip():
             return
         dropped = False
@@ -3620,7 +3656,7 @@ def load_epub(path: str | BinaryIO) -> str:
             hidden_scan = strip_hidden_xml(decoded_text)
         hidden_applies = html_hidden_handling_applies(
             media_type, xml_well_formed=hidden_scan is not None)
-        if not hidden_applies and 'aria-hidden' in decoded_text.lower():
+        if not hidden_applies and HtmlFlowParser.needs_aria_projection(decoded_text):
             decoded_text = HtmlFlowParser.get_visible_markup(decoded_text)
         item.content = _utf8_markup(decoded_text)
         item_hidden = False

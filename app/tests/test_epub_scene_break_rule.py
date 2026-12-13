@@ -122,9 +122,11 @@ class SceneBreakExtractionTests(unittest.TestCase):
     def test_explicit_dividers_keep_words_without_scene_pauses(self):
         for divider in ('<hr epub:type="pagebreak"/>', '<hr role="doc-pagebreak"/>',
                         '<hr epub:type="other section-divider"/>',
-                        '<hr/><span role="doc-pagebreak" id="p2"/>',
-                        '<span epub:type="pagebreak"/><hr/>',
+                        '<div role="doc-pagebreak"><div></div><hr/></div>',
+                        '<div epub:type="pagebreak"><p>Notes.</p><hr/></div>',
                         '<section epub:type="chapter"><hr/></section>',
+                        '<hr/><section epub:type="part"><p>Notes.</p></section>',
+                        '<hr/><section epub:type="section"><p>Notes.</p></section>',
                         '<hr/><section epub:type="backmatter"><h4>Notes.</h4></section>',
                         '<hr/><p class="footnote">Notes.</p>'):
             with self.subTest(divider=divider):
@@ -132,6 +134,18 @@ class SceneBreakExtractionTests(unittest.TestCase):
                 expected = 'Alpha.\n\n' + ('Notes.\n\n' if 'Notes.' in divider else '') + 'Beta.'
                 self.assertEqual(expected, text)
                 self.assertEqual([], pauses(get_speakable_entries(annotate(text))))
+
+    def test_page_marker_beside_a_scene_rule_keeps_the_pause(self):
+        for body in ('<p>Alpha.</p><hr/><span role="doc-pagebreak" id="p2"/><p>Beta.</p>',
+                     '<p>Alpha.</p><span epub:type="pagebreak"/><hr/><p>Beta.</p>',
+                     '<p>Alpha.</p><hr/><p><span epub:type="pagebreak"/>Beta.</p>',
+                     '<p>Alpha.<span epub:type="pagebreak"/></p><hr/><p>Beta.</p>',
+                     '<p>Alpha.</p><div role="doc-pagebreak"><hr/></div><hr/><p>Beta.</p>'):
+            for media in ('application/xhtml+xml', 'text/html'):
+                with self.subTest(body=body, media=media):
+                    text = extract(body, media_type=media)
+                    self.assertEqual(f'Alpha.\n\n{SCENE_BREAK_MARKER}\n\nBeta.', text)
+                    self.assertEqual(1, len(pauses(get_speakable_entries(annotate(text)))))
 
     def test_scene_rule_survives_inline_notes_and_hidden_ornaments(self):
         for following in ('<p class="heading">Beta.</p>',

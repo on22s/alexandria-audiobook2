@@ -1167,7 +1167,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
              '<p>Before.</p><math xmlns="http://www.w3.org/1998/Math/MathML">'
              '<annotation-xml encoding="text/html"><p hidden="x">AX</p></annotation-xml>'
              '<mi>m</mi></math><p>After.</p>',
-             'Before.\n\nAXm\n\nAfter.', 'Before. AX m After.'),
+             'Before.\n\nAX m\n\nAfter.', 'Before. AX m After.'),
         ]
         for name, token, body, expected_extract, expected_load in cases:
             with self.subTest(case=name):
