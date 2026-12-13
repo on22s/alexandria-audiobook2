@@ -5472,10 +5472,19 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
         while cursor < len(pieces) and not tokens(pieces[cursor].group()):
             gap = source[pieces[cursor - 1].end():pieces[cursor].start()] if cursor > start else ""
             if gap and pieces[cursor].start() not in closers and not (outer and pieces[cursor].start() < close):
-                # A spaced trailing symbol (HP +) still belongs to its line.
-                next_start = pieces[cursor + 1].start() if cursor + 1 < len(pieces) else len(source)
-                if "\n" in gap or (next_start < len(source) and "\n" not in source[pieces[cursor].end():next_start]):
+                # A spaced trailing run of symbols or marks (HP +, Level up » ”)
+                # still belongs to its line when no word follows on that line.
+                if "\n" in gap:
                     break
+                ahead = cursor + 1
+                while (ahead < len(pieces)
+                       and "\n" not in source[pieces[ahead - 1].end():pieces[ahead].start()]
+                       and not tokens(pieces[ahead].group())):
+                    ahead += 1
+                if ahead < len(pieces) and "\n" not in source[pieces[ahead - 1].end():pieces[ahead].start()]:
+                    break
+                cursor = ahead
+                continue
             cursor += 1
         if is_model_system_row(row, True):
             if cursor == start:
@@ -5516,50 +5525,298 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
 
 
 # Every mark a SYSTEM row can copy as a literal character.
-_SYSTEM_PAIR_MARKS = set(QUOTE_MARKS) | _CURLY_AND_JAPANESE_CLOSE | {"‘", "’", "'"}
+_SYSTEM_DOUBLE_MARKS = set(QUOTE_MARKS) | _CURLY_AND_JAPANESE_CLOSE
+_SYSTEM_OPEN_MARKS = {"“", "„", "「", "『", "«", "»", "‘"}
+_SYSTEM_PAIR_MARKS = _SYSTEM_DOUBLE_MARKS | {"‘", "’", "'"}
+
+
+def _run_system_double_pairs(source, guil_override=None):
+    """-> (all_pairs, aside) for paired non-single quote marks in a SYSTEM window.
+
+    Uses the same pairing rules as `_paired_quote_intervals` in an iterative
+    stack walk (no recursion; each pass strictly grows `aside`, bounded by the
+    number of marks in `source`). Every balanced pair at any nesting depth is
+    returned in `all_pairs`, and only marks the walk cannot pair enter `aside`.
+    """
+    aside = set()
+    found = []
+    for _ in range(len(source) + 1):
+        work = _get_system_masked_source(source, aside) if aside else source
+        guillemet_open, guillemet_close = guil_override or _get_guillemet_direction(work)
+        pairs = {"“": "”", "「": "」", "『": "』"}
+        if guillemet_open:
+            pairs[guillemet_open] = guillemet_close
+        closers = set(pairs.values())
+        german_opens = _classify_german_high_marks(work)[1] if "„" in work else ()
+        last_char = {}
+        for pos, char in enumerate(work):
+            if char in _SYSTEM_DOUBLE_MARKS and not _is_inch_mark(work, pos, char):
+                last_char[char] = pos
+
+        def has_closer_after(expected, at, last_char=last_char):
+            if expected == "„":
+                return last_char.get("“", -1) > at or last_char.get("”", -1) > at
+            return last_char.get(expected, -1) > at
+
+        stack = []
+        found = []
+        new_aside = set()
+        need_rewalk = False
+        for pos, char in enumerate(work):
+            if char not in _SYSTEM_DOUBLE_MARKS:
+                continue
+            if char in _SELF_PAIRED:
+                if _is_inch_mark(work, pos, char):
+                    continue
+                if stack and stack[-1][1] == char and work[stack[-1][0] + 1:pos].strip():
+                    if (pos and work[pos - 1].isspace()
+                            and work[pos + 1:pos + 2].isalnum()
+                            and has_closer_after(char, pos)):
+                        new_aside.add(pos)
+                    else:
+                        found.append((stack.pop()[0], pos))
+                elif not has_closer_after(char, pos):
+                    match_idx = -1
+                    for j in range(len(stack) - 1, -1, -1):
+                        if stack[j][1] == char and work[stack[j][0] + 1:pos].strip():
+                            match_idx = j
+                            break
+                    if match_idx >= 0:
+                        while len(stack) > match_idx + 1:
+                            new_aside.add(stack.pop()[0])
+                        found.append((stack.pop()[0], pos))
+                    else:
+                        stack.append((pos, char))
+                else:
+                    stack.append((pos, char))
+            elif char == "„":
+                stack.append((pos, "„"))
+            elif char == "“":
+                if _is_inch_mark(work, pos, char):
+                    continue
+                opener_shaped = (work[pos + 1:pos + 2].isalnum()
+                                 and not work[pos - 1:pos].isalnum())
+                closer_shaped = (pos > 0 and not work[pos - 1].isspace()
+                                 and work[pos - 1] not in _SYSTEM_OPEN_MARKS
+                                 and not work[pos + 1:pos + 2].isalnum())
+                if (stack and stack[-1][1] == "„" and work[stack[-1][0] + 1:pos].strip()
+                        and (closer_shaped or (pos not in german_opens and not (opener_shaped and has_closer_after("”", pos))))):
+                    if opener_shaped and has_closer_after("„", pos):
+                        new_aside.add(pos)
+                    else:
+                        found.append((stack.pop()[0], pos))
+                elif len(stack) == 1 and stack[0][1] == "”" and is_paragraph_final_closer(work, pos):
+                    found.append((stack.pop()[0], pos))
+                elif closer_shaped:
+                    match_idx = -1
+                    for j in range(len(stack) - 1, -1, -1):
+                        if stack[j][1] == "„" and work[stack[j][0] + 1:pos].strip():
+                            match_idx = j
+                            break
+                    if match_idx >= 0:
+                        while len(stack) > match_idx + 1:
+                            new_aside.add(stack.pop()[0])
+                        found.append((stack.pop()[0], pos))
+                    else:
+                        stack.append((pos, "”"))
+                else:
+                    stack.append((pos, "”"))
+            elif char == "”" and stack and stack[-1][1] == "„":
+                if not work[stack[-1][0] + 1:pos].strip():
+                    new_aside.add(pos)
+                else:
+                    found.append((stack.pop()[0], pos))
+            elif char in pairs:
+                stack.append((pos, pairs[char]))
+            elif char in closers:
+                if char == "”" and not stack and is_paragraph_initial_opener(work, pos):
+                    stack.append((pos, "”"))
+                elif (stack and work[pos + 1:pos + 2].isalnum()
+                      and not work[pos - 1:pos].isalnum()
+                      and has_closer_after(char, pos)):
+                    new_aside.add(pos)
+                elif stack and stack[-1][1] == char and work[stack[-1][0] + 1:pos].strip():
+                    found.append((stack.pop()[0], pos))
+                else:
+                    match_idx = -1
+                    for j in range(len(stack) - 1, -1, -1):
+                        exp = stack[j][1]
+                        if ((exp == char or (char == "”" and exp == "„"))
+                                and work[stack[j][0] + 1:pos].strip()):
+                            match_idx = j
+                            break
+                    if match_idx < 0:
+                        new_aside.add(pos)
+                    elif (match_idx > 0 and work[stack[match_idx][0]] == "“"
+                          and stack[match_idx - 1][1] == "„"
+                          and not work[stack[match_idx][0] + 1:stack[match_idx][0] + 2].isalnum()
+                          and not has_closer_after("„", pos)):
+                        new_aside.add(pos)
+                        need_rewalk = True
+                    elif has_closer_after(stack[-1][1], pos) and has_closer_after(stack[match_idx][1], pos):
+                        new_aside.add(pos)
+                    else:
+                        while len(stack) > match_idx + 1:
+                            new_aside.add(stack.pop()[0])
+                        found.append((stack.pop()[0], pos))
+        if stack and not need_rewalk:
+            remaining = []
+            for pos, expected in stack:
+                char = work[pos]
+                match_idx = -1
+                for j in range(len(remaining) - 1, -1, -1):
+                    exp = remaining[j][1]
+                    if ((char in _SELF_PAIRED and exp == char and work[remaining[j][0] + 1:pos].strip())
+                            or (char == "“" and exp == "„" and work[remaining[j][0] + 1:pos].strip()
+                                and pos not in german_opens)
+                            or (char == "“" and exp == "”" and len(remaining) == 1
+                                and is_paragraph_final_closer(work, pos))):
+                        match_idx = j
+                        break
+                if match_idx >= 0:
+                    while len(remaining) > match_idx + 1:
+                        new_aside.add(remaining.pop()[0])
+                    remaining.pop()
+                    need_rewalk = True
+                else:
+                    remaining.append((pos, expected))
+            for pos, _ in remaining:
+                new_aside.add(pos)
+        if not new_aside:
+            return sorted(found), aside
+        if any(work[p] in "«»" for p in new_aside) or ("„" in work and any(work[p] in "“”" for p in new_aside)):
+            need_rewalk = True
+        aside |= new_aside
+        if not need_rewalk:
+            return sorted(found), aside
+    return sorted(found), aside
+
+
+def _get_system_double_pairs(source):
+    """-> (all_pairs, aside) for paired non-single quote marks in a SYSTEM window.
+
+    When stray guillemets tilt `_get_guillemet_direction` to the wrong direction,
+    also tries the opposite direction and adopts it when it pairs more marks
+    and the masked window agrees on that direction.
+    """
+    found, aside = _run_system_double_pairs(source)
+    if aside and "«" in source and "»" in source:
+        d_open, d_close = _get_guillemet_direction(source)
+        if d_open:
+            alt_dir = (d_close, d_open)
+            alt_found, alt_aside = _run_system_double_pairs(source, guil_override=alt_dir)
+            if (len(alt_found), -len(alt_aside)) > (len(found), -len(aside)):
+                masked_alt = _get_system_masked_source(source, alt_aside) if alt_aside else source
+                if _get_guillemet_direction(masked_alt) in (alt_dir, (None, None)):
+                    return alt_found, alt_aside
+    return found, aside
+
+
+def _get_system_single_pairs(text, double_pairs=()):
+    """-> (outer_spans, all_pairs) for single quotes in a SYSTEM window, in O(n).
+
+    Uses the scanner's own opener and closer predicates in a single linear pass.
+    When a closer matches an earlier opener on the stack (a stray mark inside
+    the span), the intervening stray opener is set aside. Any pair that crosses
+    a double-quote pair in `double_pairs` is skipped so the double pair stays
+    intact.
+    """
+    if "'" not in text and "\u2018" not in text:
+        return [], []
+    sorted_doubles = sorted(double_pairs)
+    double_starts = [a for a, _ in sorted_doubles]
+
+    def crosses_double(a, b):
+        hi = bisect.bisect_left(double_starts, b)
+        for i in range(hi):
+            da, db = sorted_doubles[i]
+            if (a < da < b < db) or (da < a < db < b):
+                return True
+        return False
+
+    outer_spans = []
+    all_pairs = []
+    ambiguous = []
+    memo = {}
+    index, length = 0, len(text)
+    chained = False
+    while index < length:
+        closer = _SINGLE_QUOTE_OPEN_CLOSE.get(text[index])
+        if closer is None or not (
+                _is_single_quote_opener(text, index)
+                or (index > 0 and text[index - 1] == "\u2019"
+                    and index + 1 < length and not text[index + 1].isspace())):
+            index += 1
+            continue
+        limit = _single_quote_span_limit(text, index)
+        stack = [(index, closer)]
+        local_pairs = []
+        cursor = index + 1
+        closed = False
+        while cursor < limit:
+            ch = text[cursor]
+            match_idx = -1
+            if ch in ("\u2019", "'"):
+                for j in range(len(stack) - 1, -1, -1):
+                    open_pos, level_closer = stack[j]
+                    if (ch == level_closer
+                            and text[open_pos + 1:cursor].strip()
+                            and not crosses_double(open_pos, cursor)
+                            and _record_single_quote_closer(text, cursor, limit, open_pos, ambiguous, memo)):
+                        match_idx = j
+                        break
+            if match_idx >= 0:
+                del stack[match_idx + 1:]
+                open_pos, _ = stack.pop()
+                local_pairs.append((open_pos, cursor))
+                if not stack:
+                    outer_spans.append((open_pos, open_pos + 1, cursor, cursor))
+                    all_pairs.extend(local_pairs)
+                    index = cursor + 1
+                    closed = True
+                    chained = False
+                    break
+            else:
+                inner_closer = _SINGLE_QUOTE_OPEN_CLOSE.get(ch)
+                if inner_closer is not None and (
+                        _is_single_quote_opener(text, cursor)
+                        or (text[cursor - 1] in _SINGLE_QUOTE_OPEN_CLOSE
+                            and cursor + 1 < length and not text[cursor + 1].isspace())):
+                    stack.append((cursor, inner_closer))
+            cursor += 1
+        if not closed:
+            if local_pairs:
+                all_pairs.extend(local_pairs)
+                for a, b in _get_outer_quote_intervals(local_pairs, (), skip_crossings=True) or ():
+                    outer_spans.append((a, a + 1, b, b))
+            next_index = limit
+            if not chained and len(stack) > 1:
+                max_reach = min(length, stack[-1][0] + _SINGLE_QUOTE_MAX_SPAN + 1)
+                if max_reach > limit:
+                    for probe in range(limit, max_reach):
+                        if text[probe] in ("\u2019", "'") and not text[probe + 1:probe + 2].isalpha():
+                            for open_pos, _ in stack[1:]:
+                                if _single_quote_span_limit(text, open_pos) > probe:
+                                    next_index = open_pos
+                                    chained = True
+                                    break
+                            break
+            else:
+                chained = False
+            index = max(next_index, index + 1)
+    return sorted(set(outer_spans)), sorted(set(all_pairs))
 
 
 def _get_system_outer_pairs(source):
-    unpaired = []
-    paired = _paired_quote_intervals(source, 0, len(source), unpaired=unpaired) or []
-    # The walk gives up a whole unpaired stretch. A pair wholly inside it, such
-    # as `“key”` in `"Find the “key””`, still pairs once the stretch's own marks
-    # are set aside.
-    for begin, end in unpaired:
-        inner = begin + (source[begin] in _SYSTEM_PAIR_MARKS)
-        found = [(inner + left, inner + right) for left, right in _get_system_outer_pairs(source[inner:end - 1])]
-        if not found and inner > begin:
-            # Both stray marks can follow a pair, as `« the ”` follows `„ up. “`.
-            # Then the stretch's own opener can still pair inside it.
-            found = [(begin + left, begin + right) for left, right in _paired_quote_intervals(
-                source[begin:end - 1], 0, end - 1 - begin, unpaired=[]) or ()]
-        paired += found
-    return _get_outer_quote_intervals(paired, _get_system_single_spans(source)) or ()
+    double_pairs, aside = _get_system_double_pairs(source)
+    clean_double = _get_system_masked_source(source, aside) if aside else source
+    single_spans, _ = _get_system_single_pairs(clean_double, double_pairs)
+    return _get_outer_quote_intervals(double_pairs, single_spans, skip_crossings=True) or ()
 
 
-def _get_system_single_spans(source):
-    """-> `get_single_quoted_speech_spans` of a message, with each stranded opener set aside.
-
-    The scanner abstains on a whole nest when its outer opener never closes,
-    so `‘Hero’` in `‘Dash ‘Hero’` is not read. Within one message that opener
-    is unpaired, as a strict walk's stretch is.
-    """
-    spans = get_single_quoted_speech_spans(source)
-    found = set(spans)
-    stranded = [pos for pos, char in enumerate(source)
-                if char in _SINGLE_QUOTE_OPEN_CLOSE and (not pos or not source[pos - 1].isalnum())]
-    # One stray mark: set each aside alone. Blanking marks in order would
-    # blank the `‘` of `‘Hero 'Dash acquired.’` before reaching the stray `'`.
-    for pos in stranded:
-        if not any(a <= pos <= b for a, _, _, b in found):
-            found.update(get_single_quoted_speech_spans(source[:pos] + " " + source[pos + 1:]))
-    # Several stray marks: set the rest aside together, in order.
-    text = source
-    for pos in stranded:
-        if not any(a <= pos <= b for a, _, _, b in found):
-            text = text[:pos] + " " + text[pos + 1:]
-            found.update(get_single_quoted_speech_spans(text))
-    return sorted(found) if len(found) > len(spans) else spans
+def _get_system_single_spans(source, *, double_pairs=()):
+    """-> `get_single_quoted_speech_spans` of a message, with stray openers set aside in O(n)."""
+    return _get_system_single_pairs(source, double_pairs)[0]
 
 
 def _fold_word_text(text):
@@ -5661,7 +5918,11 @@ def _get_system_literal_marks(source, entries, *, first=None):
                 low -= 1
             while high < len(source) and not source[high].isspace() and not source[high].isalnum():
                 high += 1
-        for left, right in _get_system_outer_pairs(source[low:high]):
+        window = source[low:high]
+        double_pairs, aside = _get_system_double_pairs(window)
+        clean_double = _get_system_masked_source(window, aside) if aside else window
+        _, single_pairs = _get_system_single_pairs(clean_double, double_pairs)
+        for left, right in (*double_pairs, *single_pairs):
             for offset in (low + left, low + right):
                 if literal.get(offset) == number:
                     del literal[offset]

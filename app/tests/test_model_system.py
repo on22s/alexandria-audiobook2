@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -407,9 +408,9 @@ class ModelSystemTests(unittest.TestCase):
            other=st.sampled_from(("dash", "square", "angle", "term", "notice", "narration")),
            fill=st.sampled_from(("", " ")),
            in_paragraph=st.booleans(),
-           inner=st.sampled_from(("", "“key”", "「key」", "‘key’", "«key»")),
-           inner_first=st.booleans())
-    def test_literal_mark_parity(self, mark, pair, carried, layout, other, fill, in_paragraph, inner, inner_first):
+           inner=st.sampled_from(("", "“key”", "「key」", "‘key’", "«key»", "‘Find “key”’")),
+           inner_pos=st.sampled_from(("before", "after", "inside")))
+    def test_literal_mark_parity(self, mark, pair, carried, layout, other, fill, in_paragraph, inner, inner_pos):
         # Build the controls independently of the production mask and its choice of pairs.
         paragraphs = {
             "turn": (f"{pair[0]}Stop!{pair[1]} Bob said.", [("SPOKEN", "Stop!"), ("NARRATOR", "Bob said.")]),
@@ -420,12 +421,20 @@ class ModelSystemTests(unittest.TestCase):
             "notice": ("„Level up.”", [("SYSTEM", "Level up.")]),
             "narration": ("Mara waited.", [("NARRATOR", "Mara waited.")]),
         }
-        # An inner pair beside the unpaired mark stays a pair (#3130 round 11).
+        # An inner pair beside or enclosing the unpaired mark stays a pair (#3130 rounds 11-12).
         # Skip marks that can pair with the inner pair's own marks.
-        assume(not set(mark) & set(inner) and not (mark == "„" and "“" in inner)
-               and not (mark in "«»" and "«" in inner))
-        template = (f"Skill {inner} Dash{{}} acquired." if inner_first else f"Skill {{}}Dash {inner} acquired.") \
-            if inner else "Skill {}Dash acquired."
+        assume(not set(mark) & set(inner) and not (mark in "„“”" and ("“" in inner or "”" in inner))
+               and not (mark in "«»" and "«" in inner)
+               and not (mark in "‘’'" and ("‘" in inner or "’" in inner)))
+        if not inner:
+            template = "Skill {}Dash acquired."
+        elif inner_pos == "before":
+            template = f"Skill {inner} Dash{{}} acquired."
+        elif inner_pos == "after":
+            template = f"Skill {{}}Dash {inner} acquired."
+        else:
+            at_key = inner.index("key")
+            template = f"Skill {inner[:at_key]}the {{}}{inner[at_key:]} acquired."
         message, cleaned = template.format(mark), template.format(fill)
         paragraphs["message"] = (
             ("Mara read it. " + message, [("NARRATOR", "Mara read it."), ("SYSTEM", message)])
@@ -1574,6 +1583,125 @@ class ModelSystemTests(unittest.TestCase):
         view = get_system_quote_analysis(source, reply, pass_quality.analyze_outer_quote_regions(source))
         masked = 'Quest  ' + " up" * 2000 + " “Find”     now"
         self.assertEqual(f"Bob nodded.\n\n{masked}", view["system_masked_source"])
+
+    def test_stray_mark_inside_pair_and_single_wrapped_double_pair_keep_speech(self):
+        # Stray marks inside any quote family or nested pair, or a single pair
+        # wrapping a double pair, keep all paired marks unmasked (#3130 round 12).
+        def judge(source, rows, mode):
+            params = support.get_params(mode, model_system=True)
+            analysis = next(tp.iter_chunk_quote_analyses(
+                [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+            return tp.validate_segment_for_params(source, get_rows(*rows), params, analysis)["passed"]
+
+        import pass_quality
+        cases = (
+            ("Quest Find “the »key” now", "Quest Find “the  key” now", ("llm", "lexical", "auto")),
+            ("Quest Find „the 』key“ now", "Quest Find „the  key“ now", ("llm", "lexical", "auto")),
+            ("Quest ‘Find the “key”’ now", None, ("llm", "lexical", "auto")),
+            ("Quest 'Find the „key“' now", None, ("llm", "lexical", "auto")),
+            ("Quest 'Find the „the »key« now“' now", None, ("llm", "lexical", "auto")),
+            ('Quest Find “the "key” now', "Quest Find “the  key” now", ("llm", "lexical", "auto")),
+            ("Quest Find «the ”key» now", "Quest Find «the  key» now", ("llm", "lexical", "auto")),
+            ("Quest Find 「the »key」 now", "Quest Find 「the  key」 now", ("llm", "lexical", "auto")),
+            ("Quest Find “the «key” now", "Quest Find “the  key” now", ("llm", "lexical", "auto")),
+            ('Quest Find "the »key" now', 'Quest Find "the  key" now', ("llm", "lexical", "auto")),
+            ("Quest Find „the »key“ now", "Quest Find „the  key“ now", ("llm", "lexical", "auto")),
+            ("Quest Find “the «the 』key»” now", "Quest Find “the «the  key»” now", ("llm", "lexical", "auto")),
+            ("Quest Find “the «the 『key»” now", "Quest Find “the «the  key»” now", ("llm", "lexical", "auto")),
+            ("«Notice « “„Quest »Skill Hero«”” acquired", " Notice   “„Quest »Skill Hero«”” acquired",
+             ("llm", "lexical", "auto")),
+            ("Quest „“ring ring“ now", "Quest „ ring ring“ now", ("llm", "lexical", "auto")),
+            ("Quest „“ ring ring“ now", "Quest „  ring ring“ now", ("llm", "lexical", "auto")),
+            ("Quest „the »key “ now", "Quest „the  key “ now", ("llm", "lexical", "auto")),
+            ('Quest »wait "Find 「wait gold Skill"« acquired', 'Quest »wait "Find  wait gold Skill"« acquired',
+             ("llm", "lexical", "auto")),
+            ("Skill “„ring “ring mark“ Hero” done", "Skill “„ring  ring mark“ Hero” done",
+             ("llm", "lexical", "auto")),
+            ("Quest ‘Find “the’ key” now", "Quest  Find “the  key” now", ("llm", "lexical", "auto")),
+            ("Skill ‘‘wait wait’ done", "Skill  ‘wait wait’ done", ("auto",)),
+            ("Notice ’'key Dash ring the' now", "Notice  'key Dash ring the' now", ("auto",)),
+        )
+        for message, masked, modes in cases:
+            source = f"Bob nodded.\n\n{message}"
+            reply = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
+            view = get_system_quote_analysis(source, reply, pass_quality.analyze_outer_quote_regions(source))
+            with self.subTest(message=message, mask_check=True):
+                expected_masked = None if masked is None else f"Bob nodded.\n\n{masked}"
+                self.assertEqual(expected_masked, view.get("system_masked_source"))
+            for mode in ("llm", "lexical", "auto"):
+                with self.subTest(message=message, mode=mode):
+                    self.assertTrue(judge(source, [("NARRATOR", "Bob nodded."), ("SYSTEM", message)], mode))
+                    if mode in modes:
+                        self.assertFalse(judge(source, [("SPOKEN", "Bob nodded."), ("SYSTEM", message)], mode))
+
+    def test_trailing_stray_marks_stay_with_system_row(self):
+        # Every trailing run of mark-only pieces and punctuation stays with its
+        # SYSTEM row when no word follows on the same line (#3130 round 12).
+        messages = (
+            "Quest Level up » ”",
+            "Quest Level up « »",
+            "Quest Level up ' '",
+            "Quest Level up ”.",
+            "Quest Level up 」」",
+            "Quest Level up »”",
+            "Quest Level up ” ”",
+            "Quest Level up ” ”.",
+            "Level up! ” »",
+            "Quest “Find the key” » ”",
+        )
+        for tail in ("", "\n\nShe ran."):
+            after = [("NARRATOR", "She ran.")] if tail else []
+            for message in messages:
+                source = f"Bob nodded.\n\n{message}{tail}"
+                reply = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message), *after)
+                for mode in ("llm", "lexical", "auto"):
+                    params = support.get_params(mode, model_system=True)
+                    analysis = next(tp.iter_chunk_quote_analyses(
+                        [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+                    with self.subTest(message=message, tail=bool(tail), mode=mode):
+                        report = tp.validate_segment_for_params(source, reply, params, analysis)
+                        self.assertTrue(report["passed"], report["findings"])
+        # A spaced mark run before another word on the same line belongs to that
+        # later row, and marks across a newline stay out of the earlier row.
+        for mode in ("llm", "lexical", "auto"):
+            params = support.get_params(mode, model_system=True)
+            same_line = "Mara read it. » ” Level up."
+            good = get_rows(("NARRATOR", "Mara read it."), ("SYSTEM", "» ” Level up."))
+            dropped = get_rows(("NARRATOR", "Mara read it."), ("SYSTEM", "Level up."))
+            with self.subTest(boundary="same_line", mode=mode):
+                self.assertTrue(tp.validate_segment_for_params(same_line, good, params)["passed"])
+                self.assertFalse(tp.validate_segment_for_params(same_line, dropped, params)["passed"])
+            cross_line = "Bob nodded.\n\nReady!\n\n» ”"
+            short = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", "Ready!"))
+            narr_short = get_rows(("SYSTEM", "Bob nodded."), ("NARRATOR", "Ready!"))
+            with self.subTest(boundary="cross_line", mode=mode):
+                self.assertFalse(tp.validate_segment_for_params(cross_line, short, params)["passed"])
+                self.assertFalse(tp.validate_segment_for_params(cross_line, narr_short, params)["passed"])
+
+    def test_long_single_quote_stray_message_runs_in_linear_time(self):
+        # Single-quote set-aside must stay linear on a 9,000-character message
+        # with 1,500 stray marks (#3130 round 12).
+        for message, masked, modes in (
+                ("Skill " + "‘Dash " * 1500 + "‘Hero’ acquired.",
+                 "Skill " + " Dash " * 1500 + "‘Hero’ acquired.", ("auto",)),
+                ("Skill ‘Hero’ " + "'em " * 1500 + "acquired.",
+                 "Skill ‘Hero’ " + " em " * 1500 + "acquired.", ("auto",))):
+            source = f"Bob nodded.\n\n{message}"
+            faithful = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
+            flip = get_rows(("SPOKEN", "Bob nodded."), ("SYSTEM", message))
+            start = time.monotonic()
+            for mode in ("llm", "auto"):
+                params = support.get_params(mode, model_system=True)
+                analysis = next(tp.iter_chunk_quote_analyses(
+                    [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+                view = get_system_quote_analysis(
+                    source, faithful, analysis, auto_quote_roles=tp.get_segment_auto_quote_policy(params))
+                self.assertEqual(f"Bob nodded.\n\n{masked}", view["system_masked_source"])
+                self.assertTrue(tp.validate_segment_for_params(source, faithful, params, analysis)["passed"])
+                if mode in modes:
+                    self.assertFalse(tp.validate_segment_for_params(source, flip, params, analysis)["passed"])
+            elapsed = time.monotonic() - start
+            self.assertLess(elapsed, 2.0, f"Single-quote set-aside took {elapsed:.2f}s on {len(message)} chars")
 
     def test_label_prefixed_cjk_message_keeps_its_label_in_a_system_row(self):
         # A row that keeps the printed name is read against the chunk as written.
