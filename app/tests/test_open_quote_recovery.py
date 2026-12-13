@@ -914,7 +914,17 @@ class OpenQuoteTests(unittest.TestCase):
                         self.assertEqual(role == "SPOKEN", tp.validate_segment_for_params(
                             text, reply, params, analysis)["passed"])
 
-        text = "»Luego volví a casa.»"
+        # A leading » alone cannot settle the paragraph. The second » can.
+        text = "»Luego volví a casa."
+        for mode in ("auto", "lexical", "llm"):
+            params = LLMGenParams(segmentation=mode)
+            _, analysis = pq.iter_chunk_quote_analyses(
+                ["«Vamos.", text], auto_quote_roles=tp.get_segment_auto_quote_policy(params))
+            for role in ("NARRATOR", "SPOKEN"):
+                self.assertTrue(tp.validate_segment_for_params(
+                    text, rows((role, text[1:])), params, analysis)["passed"])
+
+        text += "»"
         _, analysis = pq.iter_chunk_quote_analyses(["«Vamos.", text], auto_quote_roles=False)
         self.assertEqual([(0, 1)], analysis.get("unverified_carried_ranges"))
         self.assertTrue(tp.is_marks_split_unvouched(analysis))
