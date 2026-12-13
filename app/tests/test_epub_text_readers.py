@@ -128,7 +128,8 @@ class TextReaderTests(unittest.TestCase):
                                                     lambda: False, stage, prepared_texts=texts)
             jobs = json.loads((stage / 'qwen/job.json').read_text())['rows']
             self.assertEqual(['r0', 'r2'], [j['id'] for j in jobs])
-            self.assertEqual([], rows[1]['tokens'])
+            self.assertEqual([['Alpha'], [], ['Beta']],
+                             [[token['text'] for token in row['tokens']] for row in rows])
             self.assertEqual(2, report['windows'])
             self.assertEqual(3, len(rows))
 
@@ -148,6 +149,7 @@ class TextReaderTests(unittest.TestCase):
     def test_nested_ruby_uses_one_outer_reading(self):
         for markup, spoken in (
                 ('A<ruby>B<rt>b</rt></ruby><rt>outer</rt>', 'AB'),
+                ('A<ruby>B<rt>い</rt></ruby><rt>あ</rt>', 'あ'),
                 ('A<ruby>B<rt aria-hidden="true">b</rt></ruby><rt>とう</rt>', 'とう'),
                 ('<ruby>東<rt>とう</rt>京<rt>きょう</rt></ruby><rt>Tokyo</rt>', 'とうきょう'),
                 ('A<rp>(<rt>あ</rt>)</rp>B<rt>gloss</rt>', 'AB'),
@@ -160,6 +162,10 @@ class TextReaderTests(unittest.TestCase):
                     self.assertEqual(''.join(original.itertext()), ''.join(tree.itertext()))
 
     def test_nested_ruby_keeps_one_graphic_gap(self):
+        self.check_readers(
+            f'<p><svg xmlns="{SVG}"><foreignObject><span xmlns="{reader.XHTML_NS}">'
+            '<ruby>A<ruby>B</ruby><rt> </rt></ruby></span></foreignObject>'
+            '<text>Z</text></svg></p>', ['AB Z'])
         raw, parts = self.check_readers(
             f'<p><svg xmlns="{SVG}"><foreignObject><span xmlns="{reader.XHTML_NS}">'
             '<ruby>A<ruby>B </ruby><rt>あ</rt></ruby></span></foreignObject>'
