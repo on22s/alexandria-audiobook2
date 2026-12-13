@@ -34,6 +34,7 @@ import posixpath
 import zipfile
 import unicodedata
 import xml.parsers.expat as expat
+import xml.etree.ElementTree as ET
 from html import escape
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -2167,8 +2168,101 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
     return labels
 
 
-def get_epub_navigation_import_bytes(raw, resource):
+def get_ncx_point_target(point):
+    """Only a navPoint's own navLabel and content describe its target."""
+    text = point.find('{*}navLabel/{*}text')
+    content = point.find('{*}content')
+    label = ' '.join(''.join(text.itertext()).split()) if text is not None else ''
+    return label, content.get('src') if content is not None else None
+
+
+def get_chinese_navigation_encoding(utf8, declared):
+    """Compare all differing labels together. Only a CJK tie admits a package vote."""
+    def profile(text):
+        common = total = 0
+        for char in text:
+            if char.isascii() or re.fullmatch(
+                    r'[\u3000-\u303f\u2010-\u2027\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]', char):
+                continue
+            if not ('\u3400' <= char <= '\u4dbf' or '\u4e00' <= char <= '\u9fff'):
+                return None
+            total += 1
+            # GB2312 rows 16 through 55 contain the Level 1 ideographs.
+            if 0xb0 <= char.encode('gb2312', 'replace')[0] <= 0xd7:
+                common += 1
+        return common / total if total else 0
+
+    u, g = profile(utf8), profile(declared)
+    if u is None or g is None:
+        if u is None and g is None:
+            return None
+        return 'declared' if u is None else 'utf-8'
+    if u >= 0.5 and u - g >= 0.25:
+        return 'utf-8'
+    if g >= 0.5 and g - u >= 0.25:
+        return 'declared'
+    return 'tie'
+
+
+def _get_navigation_labels(text):
+    """Pair each visible navigation label with its own target, in document order."""
+    visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
+    # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
+    root = ET.fromstring(visible)  # nosec B314
+    labels = []
+    for node in root.iter():
+        tag = node.tag.rpartition('}')[2]
+        if tag in ('navPoint', 'pageTarget', 'navTarget'):
+            label, href = get_ncx_point_target(node)
+            labels.append((label, href, False))
+        elif tag == 'a':
+            labels.append((''.join(node.itertext()), node.get('href'), True))
+        elif tag == 'li':
+            for child in node.findall('{*}span'):
+                labels.append((''.join(child.itertext()), None, True))
+    return labels
+
+
+def _get_short_navigation_reading(raw, resource, evidence, *, exporting):
+    """Resolve #2957 without changing the chapter or long-document policy."""
+    name = _get_epub_legacy_encoding(raw)
+    if name not in ('gbk', 'gb18030') or raw.isascii():
+        return raw, []
+    try:
+        utf8 = raw.decode('utf-8')
+        declared = raw.decode(name)
+        _check_retained_epub_xml_declaration(raw)
+        if _get_contradicted_declaration_refusal(raw, resource) is not None:
+            return raw, []
+        pairs = [(u, g) for u, g in zip(_get_navigation_labels(utf8),
+                                        _get_navigation_labels(declared), strict=True)
+                 if u[0] != g[0]]
+    except (ValueError, ET.ParseError, expat.ExpatError):
+        return raw, []  # Leave invalid markup and single readings to the existing readers.
+    if not pairs:
+        return raw, []
+    labels = ''.join(u[0] for u, _ in pairs)
+    choice = evidence.get_heading_choice(resource, pairs) if evidence else None
+    if choice is None:
+        choice = get_chinese_navigation_encoding(labels, ''.join(g[0] for _, g in pairs))
+    if choice == 'tie':
+        choice = evidence.package_choice if evidence else None
+    warnings = []
+    if choice is None:
+        warnings.append({'resource': resource, 'reason': 'ambiguous_navigation_encoding'})
+    # Expat cannot stream GBK on NCX import. Keep original legacy bytes in
+    # the published NCX, even when import needs a UTF-8 copy for the parser.
+    if choice != 'utf-8' and exporting:
+        return raw, warnings
+    text = utf8 if choice == 'utf-8' else declared
+    return encode_epub_markup_as_utf8(text, preserve_declaration_limit=True), warnings
+
+
+def get_epub_navigation_import_bytes(raw, resource, *, evidence=None):
     """Keep links around mixed titles, but never narrate a mixed label."""
+    reading, warnings = _get_short_navigation_reading(raw, resource, evidence, exporting=False)
+    if warnings or reading != raw:
+        return reading, warnings
     labels = get_epub_mixed_navigation_labels(
         raw, resource, include_titles=True, include_ambiguous=True)
     warnings = [warning for *_, warning in labels if warning is not None]
@@ -2202,13 +2296,16 @@ def _replace_navigation_text(raw, labels, replacement_title):
 
 
 def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=None,
-                                     retained_only=False):
+                                     retained_only=False, evidence=None, on_warning=None):
     """Prepare navigation text for the retained book and any generated nav.
 
-    Short labels can be valid in both codecs. Trust the declared codec
-    below the usual threshold unless it cannot read the label (#2957).
+    Resolve short Chinese labels with the same evidence used for narration.
     Replace a mixed majority with a safe title, never a guessed decoding.
     """
+    raw, warnings = _get_short_navigation_reading(raw, resource, evidence, exporting=True)
+    if on_warning:
+        for warning in warnings:
+            on_warning(warning)
     labels = get_epub_mixed_navigation_labels(raw, resource, include_titles=True, exporting=True)
     raw = _replace_navigation_text(raw, labels, replacement_title)
     # A repaired link does not establish the encoding of the rest of the file.

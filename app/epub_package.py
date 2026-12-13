@@ -1,11 +1,16 @@
 """Shared container/OPF/XML parsing for extraction, read-aloud and review."""
+import codecs
 import copy
+import difflib
+from functools import cached_property
+import re
 import os
 import posixpath
 import sys
 import unicodedata
 from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
 
 # ``alexandria_alignment`` lives at the repository root. Make this module
 # importable on its own (app process, isolated test module, publication review)
@@ -15,7 +20,8 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
+from alexandria_alignment import (EpubMarkupRefusal, cut_xml_subtrees, decode_epub_markup,
+                                  get_ncx_point_target,
                                   encode_epub_markup_as_utf8,
                                   get_epub_declared_encoding,
                                   get_epub_markup_refusal, get_epub_navigation_import_bytes,
@@ -635,6 +641,7 @@ class EpubResourceResolver:
     """
 
     def __init__(self, archive_names, declared_paths=(), package_path=None):
+        self.package_path = package_path
         self._exact_counts = {}
         archive_names = list(archive_names)
         reserved = {get_epub_resource_key('mimetype')}
@@ -858,8 +865,142 @@ def _resolve_navigation_target_and_record_ambiguity(
     return resolved, recovered, False
 
 
-def _prepare_navigation_import(raw, member, report):
-    prepared, warnings = get_epub_navigation_import_bytes(raw, member)
+_TOC_QUOTES_RE = re.compile(r"[‘’“”\"'`]")
+_TOC_DASHES_RE = re.compile(r"[‐-―−-]")
+# Keep the same fuzzy heading threshold for decoding and duplicate suppression.
+_TITLE_PRESENT_RATIO = 0.75
+
+
+def _normalize_toc_label(value):
+    """Fold quote, dash and spacing differences between the TOC and its target."""
+    folded = unicodedata.normalize("NFKC", value)
+    folded = _TOC_QUOTES_RE.sub("", folded)
+    folded = _TOC_DASHES_RE.sub("-", folded)
+    return " ".join(folded.split()).casefold()
+
+
+class EpubNavigationEvidence:
+    """Read only spine evidence, and only for a short dual-valid navigation file."""
+
+    def __init__(self, read_member, resolver, manifest, spine, on_warning=None):
+        self.on_warning = on_warning
+        self.read_member = read_member
+        self.resolver = resolver
+        self.manifest = manifest
+        self.spine = spine
+
+    @cached_property
+    def chapters(self):
+        spine = self.spine
+        if spine is None and self.resolver.package_path:
+            # Standalone get_ncx_points has a manifest but no parsed spine.
+            try:
+                package = parse_epub_xml(self.read_member(self.resolver.package_path), package=True)
+                spine = package.find('{*}spine')
+            except (ValueError, KeyError, ET.ParseError):
+                return set()
+        paths = set()
+        if spine is None:
+            return paths
+        for ref in spine.findall('{*}itemref'):
+            item = self.manifest.get(ref.get('idref'))
+            if (not item or not is_html_document(item.get('media_type', ''))
+                    or is_navigation_document(item.get('properties'))):
+                continue
+            try:
+                path, _ = self.resolver.resolve(item['path'])
+            except EpubAmbiguousResourceError:
+                continue
+            if path and is_safe_epub_member_name(path):
+                paths.add(path)
+        return paths
+
+    def get_heading_choice(self, resource, pairs):
+        targets = {}
+        for utf8, declared in pairs:
+            for choice, (label, href, nav) in (('utf-8', utf8), ('declared', declared)):
+                path, fragment = _resolve_epub_href(resource, href or '', epub3_navigation=nav)
+                if not path:
+                    continue
+                try:
+                    path, _ = self.resolver.resolve(path)
+                except EpubAmbiguousResourceError:
+                    continue
+                if path not in self.chapters:
+                    continue
+                if nav and fragment:
+                    fragment = get_decoded_epub_fragment(fragment)
+                    if fragment is None:
+                        continue
+                targets.setdefault(path, []).append((choice, _normalize_toc_label(label), fragment))
+        matches = set()
+        for path, candidates in targets.items():
+            try:
+                text = decode_epub_markup(self.read_member(path), resource=path, errors='strict')
+                visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
+                root = ET.fromstring(visible)  # nosec B314
+            except (KeyError, ValueError, ET.ParseError, expat.ExpatError):
+                continue  # The chapter reader owns any refusal.
+            headings = set()
+            fragments = {fragment for _, _, fragment in candidates if fragment}
+            anchors = {}
+            for node in root.iter():
+                if node.tag.rpartition('}')[2] in ('title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
+                    headings.add(_normalize_toc_label(''.join(node.itertext())))
+                if node.get('id') in fragments:
+                    anchors[node.get('id')] = _normalize_toc_label(''.join(node.itertext()))
+            body = root.find('.//{*}body')
+            if body is not None:
+                first = next((line for part in body.itertext() for line in part.splitlines()
+                              if line.strip()), '')
+                headings.add(_normalize_toc_label(first))
+            for choice, label, fragment in candidates:
+                for heading in headings | {anchors.get(fragment, '')}:
+                    if label and (label == heading or (
+                            max(len(label), len(heading)) <= 500
+                            and difflib.SequenceMatcher(None, label, heading).ratio() >= _TITLE_PRESENT_RATIO)):
+                        matches.add(choice)
+                        break
+        return next(iter(matches)) if len(matches) == 1 else None
+
+    @cached_property
+    def package_choice(self):
+        """ASCII is neutral. Require positive chapter evidence and agreement."""
+        choices = set()
+        for path in [*self.chapters, self.resolver.package_path]:
+            if path == self.resolver.package_path and (not choices or not path):
+                return None
+            try:
+                raw = self.read_member(path)
+                if raw.isascii():
+                    continue
+                name = get_epub_declared_encoding(raw)[0] or 'utf-8'
+                codec = codecs.lookup(get_epub_xml_parser_encoding(raw) or name).name
+                if codec in ('utf-8', 'utf-8-sig'):
+                    if raw.decode('utf-8-sig').isascii():
+                        continue
+                    choices.add('utf-8')
+                elif codec in ('gbk', 'gb18030'):
+                    raw.decode(codec)
+                    try:
+                        raw.decode('utf-8')
+                    except UnicodeDecodeError:
+                        choices.add('declared')
+                    else:
+                        return None
+                else:
+                    return None
+            except (LookupError, ValueError):
+                return None
+        return next(iter(choices)) if len(choices) == 1 else None
+
+
+def _prepare_navigation_import(raw, member, report, evidence=None):
+    prepared, warnings = get_epub_navigation_import_bytes(raw, member, evidence=evidence)
+    if evidence and evidence.on_warning:
+        for warning in warnings:
+            if warning['reason'] == 'ambiguous_navigation_encoding':
+                evidence.on_warning(warning)
     if report is not None:
         if not warnings and get_epub_utf8_recovery(raw) is not None:
             report.apply_row('encoding_warning', resource=member, reason='recovered_utf8', count=1)
@@ -869,7 +1010,8 @@ def _prepare_navigation_import(raw, member, report):
 
 
 def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
-                           spine_index_by_key=None, read_member=None, validate_link=None, on_toc=None, on_link=None):
+                           spine_index_by_key=None, read_member=None, validate_link=None, on_toc=None, on_link=None,
+                           evidence=None):
     """Return None for no selected TOC, or its usable title locations (possibly empty)."""
     if resolver is None:
         resolver = EpubResourceResolver(
@@ -898,7 +1040,7 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
             # The retained reader supplies a bounded read callback.
             validate_retained_member_name(nav_member)
             raw = (read_member or zf.read)(nav_member)
-            raw = _prepare_navigation_import(raw, nav_member, report)
+            raw = _prepare_navigation_import(raw, nav_member, report, evidence)
             if raw is None:
                 decisions.append((nav_member, 'missing_or_malformed_navigation'))
                 continue
@@ -968,16 +1110,8 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
     return None, decisions
 
 
-def get_ncx_point_target(point):
-    """Only a navPoint's own navLabel and content describe its target."""
-    text = point.find('{*}navLabel/{*}text')
-    content = point.find('{*}content')
-    label = ' '.join(''.join(text.itertext()).split()) if text is not None else ''
-    return label, content.get('src') if content is not None else None
-
-
 def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=None,
-                           spine_index_by_key=None, read_member=None, on_link=None):
+                           spine_index_by_key=None, read_member=None, on_link=None, evidence=None):
     if resolver is None:
         resolver = EpubResourceResolver(
             zf.namelist(),
@@ -1001,7 +1135,7 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
         # archive admitted by validate_epub_archive.
         validate_retained_member_name(ncx_member)
         raw = (read_member or zf.read)(ncx_member)
-        raw = _prepare_navigation_import(raw, ncx_member, report)
+        raw = _prepare_navigation_import(raw, ncx_member, report, evidence)
         if raw is None:
             return [], [(ncx_member, 'missing_or_malformed_navigation')]
         root = parse_epub_xml(raw, ncx_member)
@@ -1052,9 +1186,12 @@ def get_ncx_id(manifest, spine=None):
 
 def get_epub_toc_entries(archive, package, namespace, manifest, *, resolver,
                          report=None, spine_index_by_key=None, read_member=None,
-                         validate_link=None, on_toc=None, on_link=None):
+                         validate_link=None, on_toc=None, on_link=None, evidence=None):
     """Select one EPUB 3 TOC across documents, then fall back to the spine NCX."""
-    options = dict(resolver=resolver, report=report, spine_index_by_key=spine_index_by_key,
+    if evidence is None:
+        evidence = EpubNavigationEvidence(read_member or archive.read, resolver, manifest,
+                                          package.find(namespace + 'spine'))
+    options = dict(resolver=resolver, report=report, spine_index_by_key=spine_index_by_key, evidence=evidence,
                    read_member=read_member, on_link=on_link)
     entries, decisions = _get_epub3_toc_entries(
         archive, manifest, validate_link=validate_link, on_toc=on_toc, **options)

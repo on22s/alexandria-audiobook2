@@ -1888,6 +1888,88 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             self.assertNotIn('Caf', ' '.join(messages))
 
 
+class ShortChineseNavigationTests(unittest.TestCase):
+    """#2957. Both readings are strict. Only one belongs in the audiobook."""
+
+    def _check(self, label, *, codec='utf-8', declaration='GBK', heading='', body='Body text.',
+               chapter_codec='utf-8', expected=None, warning=False, fragment=''):
+        from routers.script import extract_epub_text
+        expected = expected or label
+        chapter = (f'<?xml version="1.0" encoding="{chapter_codec}"?>'
+                   f'<html xmlns="{er.XHTML_NS}"><head><title>Book</title></head>'
+                   f'<body>{heading}<p>{body}</p></body></html>').encode(chapter_codec)
+        source = _make_single_chapter_epub(er.XHTML_MEDIA_TYPE, chapter)
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
+        for name, template in (('nav.xhtml', nav), ('toc.ncx', _NCX)):
+            with self.subTest(member=name, label=label, declaration=declaration):
+                header = f'<?xml version="1.0" encoding="{declaration}"?>'.encode()
+                member = header + template.replace(b'Chapter One', label.encode(codec)).replace(
+                    b'ch1.xhtml', ('ch1.xhtml' + fragment).encode())
+                self.assertNotEqual(member.decode(declaration), member.decode('utf-8'))
+                raw = (MislabelledPackageDocumentTests._epub2(source, member) if name == 'toc.ncx'
+                       else _put_member(source, 'OEBPS/nav.xhtml', member))
+                text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                self.assertEqual([expected], [r['label'] for r in report['rows']
+                                               if r['kind'] == 'navigation_target'])
+                self.assertEqual(1, text.count(expected), text)
+                self.assertIn(body, text)
+                plain, notice, _ = extract_epub_text('s.epub', archive_bytes=raw, include_navigation_only=True)
+                self.assertEqual(text, plain)
+                self.assertEqual(warning, bool(notice and notice.get('readaloud_warning')))
+                self.assertEqual(int(warning), sum(r.get('reason') == 'ambiguous_navigation_encoding'
+                                                   for r in report['rows']))
+                entries = [dict(index=i, prepared_text=line, start_frame=i * 12000,
+                                end_frame=(i + 1) * 12000, sample_rate=24000)
+                           for i, line in enumerate(text.splitlines()) if line.strip()]
+                built, exported = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=entries)
+                self.assertEqual(['ambiguous_navigation_encoding'] if warning else [],
+                                 [w['reason'] for w in exported.get('encoding_warnings', [])])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    page = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+                    self.assertEqual(expected, page.find('.//{*}a').text)
+                    if name == 'toc.ncx':
+                        retained = archive.read('OEBPS/toc.ncx')
+                        if expected == label and codec == 'utf-8':
+                            self.assertEqual(expected, ET.fromstring(retained).find('.//{*}text').text)
+                        else:
+                            self.assertEqual(member, retained)
+                        bundle = get_spine_documents(raw)
+                        self.assertEqual(expected, get_ncx_points(raw, bundle[3], bundle[0])[0]['label'])
+
+    def test_target_heading_overrules_character_tier(self):
+        self._check('尴尬', heading='<h2>尴尬</h2>')
+        self._check('尴尬', heading='<p>Opening.</p><p id="part">尴尬</p>', fragment='#part')
+        self._check('尴尬', heading='<p>尴尬</p>')
+        self._check('缁堢珷', codec='gbk', heading='<h3>缁堢珷</h3>')
+
+    def test_script_and_level_one_decide_without_headings(self):
+        # Chinese Wikisource navigation labels and diary headings.
+        for label in ('鶻溲篤釘', '封面', '关于', '正月', '终章'):
+            self._check(label)
+        self._check('二月', declaration='GB18030')
+        # A tie on the first label must not mask evidence in a later link.
+        pooled = ('<?xml version="1.0" encoding="GBK"?>'
+                  '<nav><a href="a">尾聲</a><a href="b">前言</a></nav>').encode()
+        prepared = alignment.get_epub_navigation_export_bytes(pooled)
+        self.assertEqual(['尾聲', '前言'], [a.text for a in ET.fromstring(prepared)])
+
+    def test_gbk_labels_survive_utf8_chapters(self):
+        for label in ('目录', '唯唯诺诺', '姊风爱'):
+            self._check(label, codec='gbk', body='这是正文。')
+
+    def test_only_an_all_chinese_tie_uses_package_evidence(self):
+        self._check('尾聲', body='这是正文。')
+        self._check('灏捐伈', codec='gbk', chapter_codec='gbk', body='这是正文。')
+
+    def test_unresolved_titles_warn_even_without_the_optional_report(self):
+        self._check('尾聲', expected='灏捐伈', warning=True)
+        # Neither reading is all Chinese. A UTF-8 chapter cannot break this tie.
+        self._check('前言é', body='这是正文。', expected='鍓嶈█茅', warning=True)
+
+
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):
     """#2448 rev2: every reader and the export give one named UTF-32 refusal."""
 
