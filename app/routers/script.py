@@ -4065,7 +4065,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                             try:
                                 changed = is_model_system_allowed(before) != is_model_system_allowed(after)
                             except ValueError as error:
-                                _refuse_recovery_identity(error, field="options.model_system")
+                                _refuse_recovery_identity(error, field='receipt.options.model_system.type')
                             if (changed and isinstance(before, dict) and isinstance(after, dict)
                                     and {**before, MODEL_SYSTEM_KEY: False} == {**after, MODEL_SYSTEM_KEY: False}):
                                 _refuse_recovery_setup_change(saved_receipt["spec"], receipt["spec"], field="receipt.options")
@@ -5551,7 +5551,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             try:
                 changed = is_model_system_allowed(failed) != is_model_system_allowed(spec['params'])
             except ValueError as error:
-                _refuse_recovery_evidence(error, field='checkpoint.failed.model_system')
+                _refuse_recovery_evidence(error, field='checkpoint.failed.model_system.type')
             if changed:
                 _refuse_recovery_evidence(field='checkpoint.failed.model_system')
             if not legacy and any(
