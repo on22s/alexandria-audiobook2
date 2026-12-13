@@ -309,7 +309,17 @@ def get_member_spelling_list(names: list) -> str:
         group = alike[get_look_alike_key(text)]
         if len(group) > 1:
             first_difference = len(os.path.commonprefix(sorted(group)))
-            label += " (" + _get_code_point_text(name, first_difference) + ")"
+            points = _get_code_point_text(name, first_difference)
+            peers = [peer for peer in names[:_MAX_LISTED_MEMBERS]
+                     if peer != name and peer in group]
+            if any(points == _get_code_point_text(peer, first_difference) for peer in peers):
+                # Equal windows can hide a later difference or a repeated
+                # suffix. Show each first mismatch, numbered from 1. An
+                # empty set marks a name that ends before that position.
+                offsets = sorted({len(os.path.commonprefix([name, peer])) for peer in peers})
+                points = " ".join(f"{i + 1}=U+{ord(name[i]):04X}" if i < len(name)
+                                  else f"{i + 1}=∅" for i in offsets)
+            label += " (" + points + ")"
         labels.append(label)
     if len(names) > _MAX_LISTED_MEMBERS:
         labels.append(f"… +{len(names) - _MAX_LISTED_MEMBERS}")

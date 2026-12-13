@@ -3903,6 +3903,7 @@
   "script.translated-edition.pair.label": "インストール済みの言語ペア",
   "script.translated-edition.refresh": "インストール済みの言語ペアを更新",
   "script.translated-edition.title": "翻訳版をプレビュー（提案のみ）",
+  "script.upload.ambiguous-navigation": "EPUB の目次は 2 種類の文字コードで読み取れます。録音前に章のタイトルを確認してください。",
   "script.upload.label": "本／小説を選択（テキスト、Markdown、EPUB、DOCX）",
   "setup.audio.batch-group-by-type.help": "声の種類ごとにまとめて GPU 効率を高めます（順次実行は無効）",
   "setup.audio.batch-group-by-type.label": "バッチ順を最適化",
