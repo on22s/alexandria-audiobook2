@@ -127,10 +127,6 @@ class Repair(unittest.TestCase):
 
     def test_all_contraction_stems_are_detected_and_repaired(self):
         """Every supported negative contraction stem detects damage and repairs cleanly."""
-        # The hand-written list above must not drift from production: a new
-        # stem in _STEMS would otherwise be silently left uncovered.
-        self.assertEqual(set(EXPECTED_CONTRACTION_STEMS), set(_STEMS))
-        self.assertEqual(len(EXPECTED_CONTRACTION_STEMS), len(_STEMS))
         for stem in EXPECTED_CONTRACTION_STEMS:
             with self.subTest(stem=stem):
                 damaged = f"They {stem} t know."
@@ -144,6 +140,11 @@ class Repair(unittest.TestCase):
                 self.assertEqual(changes[0]["rule"], "stripped_apostrophe")
                 self.assertFalse(looks_damaged(expected))
                 self.assertEqual(restore_stripped_apostrophes(expected), (expected, []))
+
+        # The hand-written list above must not drift from production: a new
+        # stem in _STEMS would otherwise be silently left uncovered.
+        self.assertEqual(set(EXPECTED_CONTRACTION_STEMS), set(_STEMS))
+        self.assertEqual(len(EXPECTED_CONTRACTION_STEMS), len(_STEMS))
 
     def test_leading_newline_offsets_and_line_numbers(self):
         """A leading newline must be counted when computing 1-based line numbers."""
