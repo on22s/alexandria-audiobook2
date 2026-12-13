@@ -251,6 +251,11 @@ class AutoQuoteMentionTests(unittest.TestCase):
             with self.subTest(body=body, tail=tail):
                 self.assert_bound_speech(f"彼は「{body}」{tail}", [narrator("彼は"), spoken(body), narrator(tail)])
 
+    def test_korean_speech_after_haneun_stays_bound(self):
+        # 라고 하는 names only before a separate noun; 하는데 reports speech.
+        self.assert_bound_speech("“가자”라고 하는데 그가 웃었다.",
+                                 [spoken("가자"), narrator("라고 하는데 그가 웃었다.")])
+
     def test_noun_linking_particle_binds_only_the_first_quote(self):
         text = "彼は「出口」と『青い空』を見た。"
         self.assert_hint(text, [narrator("彼は"), spoken("出口"), narrator("と『青い空』を見た。")])
