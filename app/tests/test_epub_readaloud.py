@@ -1892,7 +1892,8 @@ class ShortChineseNavigationTests(unittest.TestCase):
     """#2957. Both readings are strict. Only one belongs in the audiobook."""
 
     def _check(self, label, *, codec='utf-8', declaration='GBK', heading='', body='Body text.',
-               chapter_codec='utf-8', expected=None, warning=False, fragment='', book_title='Book'):
+               chapter_codec='utf-8', expected=None, warning=False, fragment='', book_title='Book',
+               spoken=None):
         from routers.script import extract_epub_text
         expected = expected or label
         chapter = (f'<?xml version="1.0" encoding="{chapter_codec}"?>'
@@ -1914,7 +1915,7 @@ class ShortChineseNavigationTests(unittest.TestCase):
                 text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
                 self.assertEqual([expected], [r['label'] for r in report['rows']
                                                if r['kind'] == 'navigation_target'])
-                self.assertEqual(1, text.count(expected), text)
+                self.assertEqual(1, text.count(spoken or expected), text)
                 self.assertIn(body, text)
                 plain, notice, _ = extract_epub_text('s.epub', archive_bytes=raw, include_navigation_only=True)
                 self.assertEqual(text, plain)
@@ -1954,6 +1955,22 @@ class ShortChineseNavigationTests(unittest.TestCase):
             self._check(label, heading=f'<h2>{label}</h2>')
         self._check('1. 尴尬', heading='<h2>1. 尴尬!</h2>')
         self._check('Chapter 12 缁堢珷', codec='gbk', heading='<h2>Chapter 12 缁堢珷</h2>')
+
+    def test_stronger_fuzzy_heading_decides_despite_a_shared_prefix(self):
+        for title in ('Chapter 12: 尴尬', 'Chapter 12 尴尬！'):
+            with self.subTest(title=title):
+                self._check('Chapter 12 尴尬', heading=f'<h2>{title}</h2>', spoken=title)
+        self._check('Chapter 12 缁堢珷', codec='gbk', heading='<h2>Chapter 12 缁堢珷！</h2>')
+
+    def test_equal_fuzzy_scores_leave_the_choice_to_character_evidence(self):
+        # Both readings score 24/27 against their best heading. The tier alone warns.
+        self._check('Chapter 12 尴尬', heading='<h2>Chapter 12! 尴?</h2><h3>Chapter 12! 灏</h3>',
+                    expected='Chapter 12 灏村艾', spoken='Chapter 12! 尴?', warning=True)
+
+    def test_mixed_script_utf8_reading_warns_without_heading_evidence(self):
+        for label in ('爱α恨', '爱а恨', 'α爱恨'):
+            self._check(label, expected=label.encode().decode('gbk'), body='这是正文。', warning=True)
+        self._check('爱α恨', heading='<h2>爱α恨</h2>')
 
     def test_book_title_does_not_vote_for_a_chapter_label(self):
         # The declared reading matches the book title repeated in the XHTML head.

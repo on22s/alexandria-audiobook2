@@ -2180,21 +2180,29 @@ def get_chinese_navigation_encoding(utf8, declared):
     """Compare all differing labels together. Only a CJK tie admits a package vote."""
     def profile(text):
         common = total = 0
+        foreign = foreign_letter = False
         for char in text:
             if char.isascii() or re.fullmatch(
                     r'[·°¨™□\u2010-\u2027\u2160-\u217f\u3000-\u303f\uff01-\uff65]', char):
                 continue
             if not ('\u3400' <= char <= '\u4dbf' or '\u4e00' <= char <= '\u9fff'):
-                return None
+                foreign = True
+                foreign_letter = foreign_letter or char.isalpha()
+                continue
             total += 1
             # GB2312 rows 16 through 55 contain the Level 1 ideographs.
             if 0xb0 <= char.encode('gb2312', 'replace')[0] <= 0xd7:
                 common += 1
-        return common / total if total else 0
+        if foreign:
+            return None, bool(total and foreign_letter)
+        return (common / total if total else 0), False
 
-    u, g = profile(utf8), profile(declared)
+    u, mixed = profile(utf8)
+    g, _ = profile(declared)
     if u is None or g is None:
-        if u is None and g is None:
+        # A mixed UTF-8 title such as 爱α恨 is plausible. Keep the
+        # declaration with a warning, unlike the non-CJK reading of 目录.
+        if mixed or (u is None and g is None):
             return None
         return 'declared' if u is None else 'utf-8'
     # Shared ASCII (such as a chapter number) is neutral. A GBK trail

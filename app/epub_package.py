@@ -934,7 +934,7 @@ class EpubNavigationEvidence:
                         continue
                 targets.setdefault(path, []).append((choice, _normalize_toc_label(label), fragment))
         exact = set()
-        fuzzy = set()
+        best = {'utf-8': 0.0, 'declared': 0.0}
         for path, candidates in targets.items():
             try:
                 text = decode_epub_markup(self.read_member(path), resource=path, errors='strict')
@@ -973,12 +973,17 @@ class EpubNavigationEvidence:
                     exact.add(choice)
                 elif not exact and len(label) <= 500:
                     for heading in headings | {anchors.get(fragment, '')}:
-                        if (len(heading) <= 500
-                                and difflib.SequenceMatcher(None, label, heading).ratio() >= _TITLE_PRESENT_RATIO):
-                            fuzzy.add(choice)
-                            break
-        matches = exact or fuzzy
-        return next(iter(matches)) if len(matches) == 1 else None
+                        if len(heading) <= 500:
+                            ratio = difflib.SequenceMatcher(None, label, heading).ratio()
+                            if ratio >= _TITLE_PRESENT_RATIO:
+                                best[choice] = max(best[choice], ratio)
+        if exact:
+            return next(iter(exact)) if len(exact) == 1 else None
+        if best['utf-8'] > best['declared']:
+            return 'utf-8'
+        if best['declared'] > best['utf-8']:
+            return 'declared'
+        return None
 
     @cached_property
     def package_choice(self):
