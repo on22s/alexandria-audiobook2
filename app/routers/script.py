@@ -4062,9 +4062,12 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         # Only a fresh Generate can supply a changed Setup value.
                         if not require_recovery and mismatch["field"] == "options":
                             before, after = mismatch["expected"], mismatch["found"]
-                            if (isinstance(before, dict) and isinstance(after, dict)
-                                    and {**before, MODEL_SYSTEM_KEY: False} == {**after, MODEL_SYSTEM_KEY: False}
-                                    and before.get(MODEL_SYSTEM_KEY, False) is not after.get(MODEL_SYSTEM_KEY, False)):
+                            try:
+                                changed = is_model_system_allowed(before) != is_model_system_allowed(after)
+                            except ValueError as error:
+                                _refuse_recovery_identity(error, field="options.model_system")
+                            if (changed and isinstance(before, dict) and isinstance(after, dict)
+                                    and {**before, MODEL_SYSTEM_KEY: False} == {**after, MODEL_SYSTEM_KEY: False}):
                                 _refuse_recovery_setup_change(saved_receipt["spec"], receipt["spec"], field="receipt.options")
                         _refuse_recovery_receipt_mismatch(mismatch)
                     attempt_id = _get_recovery_attempt_id(current_state, saved_receipt)
@@ -5545,7 +5548,11 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             if failed.get('source') != admitted_chunks[chunk - 1]:
                 _refuse_recovery_evidence(field='checkpoint.failed.source',
                                           expected=admitted_chunks[chunk - 1], found=failed.get('source'))
-            if failed.get(MODEL_SYSTEM_KEY, False) is not spec['params'].get(MODEL_SYSTEM_KEY, False):
+            try:
+                changed = is_model_system_allowed(failed) != is_model_system_allowed(spec['params'])
+            except ValueError as error:
+                _refuse_recovery_evidence(error, field='checkpoint.failed.model_system')
+            if changed:
                 _refuse_recovery_evidence(field='checkpoint.failed.model_system')
             if not legacy and any(
                     failed.get(key, True) is not spec['params'][key]

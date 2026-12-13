@@ -3308,6 +3308,30 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
 
 
+def _is_outer_system_quote(source, start, end, row_words, *, at_row_start):
+    """Drop the pair around a whole message, even before the narrator's punctuation."""
+    return at_row_start and end is not None and row_words == tokens(source[start + 1:end])
+
+
+def _is_system_space_optional(previous, word):
+    # Allow "HP +", spaced dashes and "Loading ...". A space after
+    # the ellipsis or beside a quoted term still separates the words.
+    return (word in ("…", "...") or any(unicodedata.category(c) in ("Pd", "Sm", "Sc", "Sk", "So")
+                                      for c in (previous[-1:], word[:1]) if c))
+
+
+def _get_system_pieces(text):
+    text = _fold_segment_text(text)
+    pieces = []
+    previous = ""
+    for match in _SYSTEM_WORDS.finditer(text):
+        word = match.group()
+        space = bool(previous and text[match.start() - 1].isspace() and not _is_system_space_optional(previous, word))
+        pieces.append((word, space))
+        previous = word
+    return pieces
+
+
 def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, model_system=False):
     """-> (end, stop): `_get_auto_quote_rows_end`'s end index, and where the walk stopped (#2792).
 
@@ -3352,7 +3376,8 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                     return False
             elif current[0] != match.group() or current[1] != role:
                 return False
-            if current[2] == previous_row and not current_is_system():
+            if current[2] == previous_row and not (
+                    current_is_system() and _is_system_space_optional(source[previous_end - 1], match.group())):
                 has_space = any(c.isspace() for c in source[previous_end:match.start()])
                 if current[3] != has_space:
                     return False
@@ -3376,11 +3401,8 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         if role == "SPOKEN" and previous_row == current[2] and not current_is_system():
             return stopped(start)
         if current_is_system():
-            # A quoted term is content unless the pair surrounds this entire row.
-            after = source[end + 1:end + 2]
-            keep_marks = (previous_row == current[2]
-                          or tokens(entries[current[2]]["text"]) != tokens(source[start + 1:end])
-                          or bool(after and after in _SENTENCE_END))
+            keep_marks = not _is_outer_system_quote(
+                source, start, end, tokens(entries[current[2]]["text"]), at_row_start=previous_row != current[2])
         else:
             keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
@@ -4788,6 +4810,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     segmented = get_source_typed_rows(segmented)
     if model_system:
         segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
+    # The SYSTEM retry needs line ends to keep a trailing symbol with its row.
+    separator = "\n\n" if model_system else " "
     if auto_quote_roles:
         cursor = 0
         ordinary_start = 0
@@ -4801,7 +4825,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             start = cursor
             if ordinary_start < index:
                 start = _get_ordinary_checkpoint_end(
-                    segmented, cursor, " ".join(admitted_chunks[ordinary_start:index]), model_system=model_system)
+                    segmented, cursor, separator.join(admitted_chunks[ordinary_start:index]), model_system=model_system)
                 if start is None:
                     return False
             end, _ = _walk_auto_quote_rows(
@@ -4821,7 +4845,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             admitted_chunks = admitted_chunks[ordinary_start:chunks_done]
             chunks_done = len(admitted_chunks)
     saved = ' '.join(row.get('text', '') for row in segmented if isinstance(row, dict))
-    source = ' '.join(admitted_chunks[:chunks_done])
+    source = separator.join(admitted_chunks[:chunks_done])
     original = source
     if model_system:
         saved, source = _fold_segment_text(saved), _fold_segment_text(source)
@@ -4873,8 +4897,8 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
     if tokens(source) != source_tokens:
         return 1
     paired = _paired_quote_intervals(source, 0, len(source), unpaired=[]) or []
-    pairs = set(_get_outer_quote_intervals(paired, get_single_quoted_speech_spans(source)) or ())
-    closers = {end for _, end in pairs}
+    pairs = dict(_get_outer_quote_intervals(paired, get_single_quoted_speech_spans(source)) or ())
+    closers = set(pairs.values())
     pieces = list(_AUTO_WORDS.finditer(source))
     cursor = consumed = 0
     for number, row in enumerate(entries, 1):
@@ -4891,6 +4915,10 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
             cursor += 1
         if consumed != target:
             return number
+        left = pieces[start].start() if start < len(pieces) else len(source)
+        close = pairs.get(left)
+        outer = is_model_system_row(row, True) and _is_outer_system_quote(
+            source, left, close, words, at_row_start=True)
         # Keep attached punctuation and spaced closing marks with the row.
         while cursor < len(pieces) and not tokens(pieces[cursor].group()):
             gap = source[pieces[cursor - 1].end():pieces[cursor].start()] if cursor > start else ""
@@ -4903,11 +4931,58 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
         if is_model_system_row(row, True):
             if cursor == start:
                 return number
-            left, right = pieces[start].start(), pieces[cursor - 1].end()
-            text = source[left + 1:right - 1] if (left, right - 1) in pairs else source[left:right]
-            if _AUTO_WORDS.findall(_fold_segment_text(reply)) != _AUTO_WORDS.findall(_fold_segment_text(text)):
+            right = pieces[cursor - 1].end()
+            text = source[left:right]
+            if outer and close < right:
+                text = source[left + 1:close].strip()
+                suffix = source[close + 1:right]
+                # The next row may start with punctuation printed outside the pair.
+                if (suffix and number < len(entries) and isinstance(entries[number], dict)
+                        and str(entries[number].get("text") or "").lstrip().startswith(suffix)
+                        and _get_system_pieces(reply) == _get_system_pieces(text)):
+                    while pieces[cursor - 1].start() > close:
+                        cursor -= 1
+                else:
+                    text += suffix
+            if _get_system_pieces(reply) != _get_system_pieces(text):
                 return number
     return None if consumed == len(source_tokens) and cursor == len(pieces) else len(entries)
+
+
+def _get_system_quote_analysis(source, entries, analysis, auto_quote_roles):
+    """An unmatched opener inside a verified message cannot start speech in the next row."""
+    if not any(is_model_system_row(row, True) and any(c in row["text"] for c in QUOTE_MARKS)
+               for row in entries):
+        return analysis
+    unmatched = _get_unpaired_quote_stretches(source)
+    if not unmatched:
+        return analysis
+    # Use the same ordered word positions as the fidelity check. Only an
+    # opener between words of one message belongs to that message.
+    masked = list(source)
+    boundaries = set()
+    consumed = 0
+    for row in entries:
+        end = consumed + len(tokens(row["text"]))
+        if is_model_system_row(row, True):
+            boundaries.update(range(consumed + 1, end))
+        consumed = end
+    previous = consumed = 0
+    for start, _ in unmatched:
+        consumed += len(tokens(source[previous:start]))
+        if source[start] in QUOTE_MARKS and consumed in boundaries:
+            masked[start] = " "
+        previous = start
+    text = "".join(masked)
+    if text == source:
+        return analysis
+    result = analyze_outer_quote_regions(text, initial_depth=(analysis or {}).get("initial_depth", 0),
+                                         auto_quote_roles=auto_quote_roles)
+    # With no delimiters left, the gate would otherwise analyze the original
+    # text again and open the same spurious speech.
+    if not result["regions"] and not any(c in text for c in _QUOTE_CHARS):
+        result["regions"] = [{"type": "NARRATOR", "text": text}]
+    return result
 
 
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
@@ -5011,6 +5086,8 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             if mismatch is not None:
                 findings.append({"code": "segment_text_mismatch", "entry_number": mismatch,
                                  "message": "Keep the exact source text in order."})
+            else:
+                quote_analysis = _get_system_quote_analysis(source_text, entries, quote_analysis, auto_quote_roles)
         quote_findings, quote_gate = _quote_region_findings(
             source_text, entries, quote_analysis, model_system=model_system,
             quoted_must_be_spoken=quoted_must_be_spoken,
