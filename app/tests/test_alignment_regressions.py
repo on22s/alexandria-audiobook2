@@ -403,18 +403,22 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                      'cover.png': b'synthetic image'}, metadata=metadata)
                 with self.assertRaisesRegex(
                         ValueError,
-                        r"Invalid EPUB: duplicate manifest id 'b'") as extraction:
-                    extract_epub_text('book.epub', archive_bytes=raw)
-                self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(
-                    extraction.exception))
+                        r"Invalid EPUB: duplicate manifest id 'b'"):
+                    try:
+                        extract_epub_text('book.epub', archive_bytes=raw)
+                    except ValueError as error:
+                        self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(error))
+                        raise
                 path = Path(tmp) / 'book.epub'
                 path.write_bytes(raw)
                 with self.assertRaisesRegex(
                         alignment.EpubMarkupRefusal,
-                        r"Invalid EPUB: duplicate manifest id 'b'") as loading:
-                    alignment.load_epub(str(path))
-                self.assertTrue(fuzz_common.is_expected_load_epub_value_error(
-                    loading.exception))
+                        r"Invalid EPUB: duplicate manifest id 'b'"):
+                    try:
+                        alignment.load_epub(str(path))
+                    except ValueError as error:
+                        self.assertTrue(fuzz_common.is_expected_load_epub_value_error(error))
+                        raise
 
     def test_duplicate_manifest_ids_are_refused_after_ebooklib_xml_recovery(self):
         chapter = '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>'
