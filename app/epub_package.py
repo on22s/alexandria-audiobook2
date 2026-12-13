@@ -3,9 +3,9 @@ import codecs
 import copy
 import difflib
 from functools import cached_property
-import re
 import os
 import posixpath
+import re
 import sys
 import unicodedata
 from urllib.parse import unquote, urlsplit
@@ -951,9 +951,16 @@ class EpubNavigationEvidence:
                     anchors[node.get('id')] = _normalize_toc_label(''.join(node.itertext()))
             body = root.find('.//{*}body')
             if body is not None:
-                first = next((line for part in body.itertext() for line in part.splitlines()
-                              if line.strip()), '')
-                headings.add(_normalize_toc_label(first))
+                # Join inline markup within the first paragraph. Its first
+                # text node alone may be just the first character of a title.
+                first = body.text or ''
+                if not first.strip():
+                    for child in body:
+                        first = ''.join(child.itertext()) or child.tail or ''
+                        if first.strip():
+                            break
+                if first.strip():
+                    headings.add(_normalize_toc_label(first.strip().splitlines()[0]))
             for choice, label, fragment in candidates:
                 for heading in headings | {anchors.get(fragment, '')}:
                     if label and (label == heading or (

@@ -1942,7 +1942,7 @@ class ShortChineseNavigationTests(unittest.TestCase):
     def test_target_heading_overrules_character_tier(self):
         self._check('尴尬', heading='<h2>尴尬</h2>')
         self._check('尴尬', heading='<p>Opening.</p><p id="part">尴尬</p>', fragment='#part')
-        self._check('尴尬', heading='<p>尴尬</p>')
+        self._check('尴尬', heading='<p>尴<em>尬</em></p>')
         self._check('缁堢珷', codec='gbk', heading='<h3>缁堢珷</h3>')
 
     def test_script_and_level_one_decide_without_headings(self):
@@ -1954,11 +1954,12 @@ class ShortChineseNavigationTests(unittest.TestCase):
         pooled = ('<?xml version="1.0" encoding="GBK"?>'
                   '<nav><a href="a">尾聲</a><a href="b">前言</a></nav>').encode()
         prepared = alignment.get_epub_navigation_export_bytes(pooled)
+        self.assertIn(b'utf-8', prepared.lower())
         self.assertEqual(['尾聲', '前言'], [a.text for a in ET.fromstring(prepared)])
 
     def test_gbk_labels_survive_utf8_chapters(self):
         for label in ('目录', '唯唯诺诺', '姊风爱'):
-            self._check(label, codec='gbk', body='这是正文。')
+            self._check(label, codec='gbk', body='这是正文。', warning=label == '姊风爱')
 
     def test_only_an_all_chinese_tie_uses_package_evidence(self):
         self._check('尾聲', body='这是正文。')
@@ -1966,6 +1967,7 @@ class ShortChineseNavigationTests(unittest.TestCase):
 
     def test_unresolved_titles_warn_even_without_the_optional_report(self):
         self._check('尾聲', expected='灏捐伈', warning=True)
+        self._check('尴尬', expected='灏村艾', body='这是正文。', warning=True)
         # Neither reading is all Chinese. A UTF-8 chapter cannot break this tie.
         self._check('前言é', body='这是正文。', expected='鍓嶈█茅', warning=True)
 

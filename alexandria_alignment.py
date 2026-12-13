@@ -2200,7 +2200,9 @@ def get_chinese_navigation_encoding(utf8, declared):
     if u >= 0.5 and u - g >= 0.25:
         return 'utf-8'
     if g >= 0.5 and g - u >= 0.25:
-        return 'declared'
+        # A rare UTF-8 pair such as 尴尬 can also produce common GBK
+        # ideographs. Keep the winner but flag it for the listener.
+        return 'declared_by_tier'
     return 'tie'
 
 
@@ -2248,7 +2250,7 @@ def _get_short_navigation_reading(raw, resource, evidence, *, exporting):
     if choice == 'tie':
         choice = evidence.package_choice if evidence else None
     warnings = []
-    if choice is None:
+    if choice in (None, 'declared_by_tier'):
         warnings.append({'resource': resource, 'reason': 'ambiguous_navigation_encoding'})
     # Expat cannot stream GBK on NCX import. Keep original legacy bytes in
     # the published NCX, even when import needs a UTF-8 copy for the parser.
