@@ -12330,6 +12330,7 @@
   , "test_open_quote_recovery": [
     "tests.test_open_quote_recovery.OpenQuoteTests.test_adaptive_split_keeps_the_parent_and_cut_in_doubt"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_bare_names_and_japanese_second_opener_keep_their_roles"
+    , "tests.test_open_quote_recovery.OpenQuoteTests.test_carried_closer_settles_the_same_words_as_in_one_chunk"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_carried_doubt_stops_at_a_marked_speech"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_carried_low_quote_keeps_titles_digits_and_other_styles"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_closed_or_repaired_speech_clears_its_own_doubt"
@@ -12364,6 +12365,7 @@
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_reopening_or_repair_does_not_clear_an_intervening_paragraph"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_repeated_nested_term_belongs_to_its_source_position"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_reporting_tags_do_not_depend_on_the_opening_mark"
+    , "tests.test_open_quote_recovery.OpenQuoteTests.test_restart_after_a_paragraph_separator_or_indentation"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_restart_needs_the_outer_style_and_depth"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_restart_with_a_nested_title_in_the_second_speech"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_second_corner_opener_leaves_the_tag_outside"
@@ -12381,12 +12383,15 @@
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_tag_identity_stops_at_paragraphs_and_questions"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_unclosed_speech_starts_only_constrain_narrator_rows"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_unmarked_cut_cannot_vouch_for_the_next_paragraph"
+    , "tests.test_open_quote_recovery.OpenQuoteTests.test_worker_and_paste_after_two_lost_closers"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_worker_and_paste_can_finish_uncertain_speech"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_worker_and_paste_close_carried_low_quotes"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_worker_and_paste_keep_the_tag_after_a_lost_closer"
+    , "tests.test_open_quote_recovery.OpenQuoteTests.test_worker_and_paste_require_speech_before_a_carried_closer"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_worker_cannot_save_adaptive_halves_as_speech_after_failure"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_worker_split_keeps_previous_ending_and_accepts_narration"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_wraps_and_paragraph_breaks"
+    , "tests.test_open_quote_recovery.OpenQuoteTests.test_wrong_reply_after_two_lost_closers_flags_only_the_narrated_speech"
   ]
   , "test_optimizer_owned_reload": [
     "tests.test_optimizer_owned_reload.OptimizerOwnershipTests.test_busy_review_is_rejected_before_any_cli_mutation"

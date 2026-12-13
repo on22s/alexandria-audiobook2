@@ -1921,6 +1921,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     unresolved_cut = unmarked_start
     carried_ranges = []
     local_restart = None
+    interrupted_turn = None
     mismatched_opener = False
     crossed_paragraph = False
     unverified_dash = False  # dash line had interior break without tag evidence
@@ -2005,7 +2006,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         at = bisect.bisect_right(positions, index)
         return [pos for pos in positions[at:at + count] if pos < end]
 
+    def is_settling_closer(index, mark):
+        # Inside the chunk the walk already knows which marks only close.
+        # At a cut, require the carried pair. Straight marks can also open
+        # a new turn, and a high German mark can open an English title.
+        if uncertain_start:
+            return mark not in QUOTE_MARKS
+        return (mark != initial_outer_opener and (initial_outer_opener, mark) in _PAIRED
+                and (mark != "“" or index in german_closes))
+
     def has_local_speech_pair(index, mark, *, follow_reopenings=False):
+        """Return None for a chain interrupted by an unmarked paragraph."""
         if mark in _SELF_PAIRED:
             end = paragraph_end_after(index + 1)
             return (_is_straight_opener_shaped(text, index)
@@ -2026,8 +2037,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             index = end
             while index < len(text) and text[index].isspace():
                 index += 1
-            if index == len(text) or text[index] != mark:
+            if index == len(text):
                 return False
+            if text[index] != mark:
+                # The chain ended without a closer. Only this unmarked
+                # paragraph can prove a new turn at the extra nesting level.
+                return None
         return len(ends) == 1 or (len(ends) >= 2 and text.find(mark, ends[0] + 1, ends[1]) >= 0)
 
     def is_unverified_boundary(position):
@@ -2164,19 +2179,26 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 and not (index == 0 and (initial_outer_opener, char) in _PAIRED)
                 and index not in german_inches
                 and not _is_inch_mark(text, index, char, bool(depth), opener=outer_opener)):
-            # A local opener bounds the uncertain prose. A real closer
-            # settles an otherwise intact speech that began in this chunk.
-            if index > uncertain_start and (uncertain_start == 0 or char in QUOTE_MARKS):
+            restart_depth = depth == 1 or (depth == 2 and interrupted_turn == char)
+            interrupted_turn = None
+            if index > uncertain_start and not is_settling_closer(index, char):
                 carried_ranges.append((uncertain_start, index))
                 # The gate reads every later paragraph from the first new
                 # turn. Low quotes and reversed guillemets can follow a
                 # reporting clause directly. Keep the sentence boundary for
                 # « since a colon can introduce a nested quotation there.
                 low_or_reversed = char in ("„", "»")
-                if (local_restart is None and depth == 1 and char == (outer_opener or initial_outer_opener)
-                        and (low_or_reversed or _follows_sentence_end(text, uncertain_start, index))
-                        and has_local_speech_pair(index, char, follow_reopenings=low_or_reversed)):
-                    local_restart = (index, len(regions))
+                if (local_restart is None and restart_depth and char == (outer_opener or initial_outer_opener)
+                        and (low_or_reversed or _follows_sentence_end(text, uncertain_start, index))):
+                    paired = has_local_speech_pair(index, char, follow_reopenings=low_or_reversed or char == "«")
+                    if paired:
+                        local_restart = (index, len(regions))
+                    elif paired is None and depth == 1:
+                        interrupted_turn = char
+            elif uncertain_start == 0 and text[:1] == "»" and initial_outer_opener == "«":
+                # Retain the paragraph-initial continuation mark for the
+                # gate, without exempting the words before the second ».
+                carried_ranges.append((0, 1))
             uncertain_start = None
         if index == dash_title_start and not depth:
             dash_title = True
@@ -4002,7 +4024,7 @@ def _get_carried_paragraph_reading(text, analysis):
             local = analyze_outer_quote_regions(text[1:], auto_quote_roles=False)
             regions = local["regions"] or [{"type": "NARRATOR", "text": text[1:].strip()}]
             return {**analysis, "regions": regions, "unverified_carried_ranges": [(0, 1), *ranges[1:]]}
-        if opener == "«" and text[mark:mark + 1] == "»":
+        if opener == "«" and mark == 1 and len(text) > 2:
             # A paragraph-initial » can mark continued speech. The next »
             # still separates the reporting clause from the doubtful words.
             local = analyze_outer_quote_regions(opener + text[1:], auto_quote_roles=False)
