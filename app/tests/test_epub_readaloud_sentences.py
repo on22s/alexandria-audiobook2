@@ -179,13 +179,15 @@ class SentenceSpanTests(unittest.TestCase):
                                  script_entries=_entries(), aligned_rows=aligned)
 
     def test_coarsened_container_is_explicitly_refused(self):
-        # Direct text + block children coarsen to one segment; the sentence
-        # wrapper cannot faithfully redistribute nested blocks and refuses.
-        source = _source_epub('<section>Lead in text. <p>Inner paragraph sentence.</p></section>')
-        entries = [{"index": 0,
-                    "prepared_text": "Lead in text. Inner paragraph sentence.",
+        # A block buried inside an inline graphic has no safe sibling target.
+        source = _source_epub(
+            '<div><svg xmlns="http://www.w3.org/2000/svg"><text>Lead.</text>'
+            '<foreignObject><p xmlns="http://www.w3.org/1999/xhtml">Inner. End.</p>'
+            '</foreignObject></svg></div>')
+        entries = [{"index": 0, "prepared_text": "Lead. Inner. End.",
                     "start_frame": 0, "end_frame": 48000, "sample_rate": 24000}]
-        aligned = [{"tokens": _aligned_tokens()}]
+        aligned = [{"tokens": [{"text": word, "start_time": i * 0.5, "end_time": (i + 1) * 0.5}
+                               for i, word in enumerate(("Lead", "Inner", "End"))]}]
         with self.assertRaises(ValueError) as caught:
             build_epub_readaloud(retained_epub_bytes=source, audio_bytes=b'\xff\xfbmp3',
                                  audio_filename='audiobook.mp3',

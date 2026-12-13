@@ -35,7 +35,7 @@ import zipfile
 import unicodedata
 import xml.parsers.expat as expat
 import xml.etree.ElementTree as ET
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from collections import Counter
@@ -46,6 +46,7 @@ try:
     import ebooklib
     from ebooklib import epub
     from bs4 import BeautifulSoup, CData, NavigableString
+    from bs4.element import RubyTextString
     from bs4.builder import HTMLParserTreeBuilder
     from bs4.builder._htmlparser import BeautifulSoupHTMLParser
     from lxml.etree import ParserError, XMLSyntaxError
@@ -143,9 +144,13 @@ def split_compounds(text: str) -> list:
 
 def get_source_word_lists(text: str) -> tuple:
     """Keep each normalized matching word paired with its source spelling."""
+    try:
+        from silent_word_characters import SILENT_WORD_CHARACTERS, remove_silent_word_characters
+    except ModuleNotFoundError:
+        from app.silent_word_characters import SILENT_WORD_CHARACTERS, remove_silent_word_characters
     display, matching = [], []
     for token in split_compounds(text):
-        words = to_words(token)
+        words = to_words(remove_silent_word_characters(token))
         if not words:
             continue
         if len(words) == 1:
@@ -155,7 +160,8 @@ def get_source_word_lists(text: str) -> tuple:
             # original offsets while finding the same lexical runs normalize uses.
             markers = {position for match in _EMPHASIS.finditer(token)
                        for position in (match.start(), match.end() - 1)}
-            offsets = [i for i in range(len(token)) if i not in markers]
+            offsets = [i for i, char in enumerate(token)
+                       if i not in markers and char not in SILENT_WORD_CHARACTERS]
             plain = ''.join(token[i] for i in offsets).translate(_SMART_QUOTES)
             spans = list(re.finditer(r"[\w']+|&", plain))
             if len(spans) != len(words):
@@ -1194,6 +1200,31 @@ def is_foreign_label_boundary(parent_namespace, child_namespace):
     return is_foreign_namespace(parent_namespace) and is_foreign_namespace(child_namespace)
 
 
+_EPUB_INVISIBLE = str.maketrans('', '', '\u200b\u200c\u200d\ufeff')
+
+
+def get_epub_word_text(text):
+    """Apply the EPUB importer's zero-width policy without moving saved break hints."""
+    return text.translate(_EPUB_INVISIBLE)
+
+
+def _get_ruby_collector():
+    # The standalone alignment CLI starts with only the root on sys.path.
+    try:
+        from ruby_text import RubyCollector
+    except ModuleNotFoundError:
+        from app.ruby_text import RubyCollector
+    return RubyCollector()
+
+
+_SVG_NS = 'http://www.w3.org/2000/svg'
+
+
+def get_foreign_tag_name(name, *, html):
+    """Match HTMLParser's lowercased names on the case-preserving export tree."""
+    return name.lower() if html else name
+
+
 class ForeignLabelSpacing:
     """Delay a label boundary until the next text run in this graphic.
 
@@ -1201,30 +1232,51 @@ class ForeignLabelSpacing:
     text without its inline tags becoming label boundaries themselves.
     """
 
-    def __init__(self):
+    def __init__(self, *, html=False):
+        self._html = html
         self._foreign = {}
         self._outer = []
         self._has_text = False
         self._pending = False
+        self._inline = set()
+        self._after_label = False
 
-    def start_element(self, depth, namespace):
+    def start_element(self, depth, namespace, name):
+        name = get_foreign_tag_name(name, html=self._html)
+        if self._html:
+            # HTML enters SVG at the element even without an xmlns attribute.
+            if name == 'svg' or self._foreign.get(depth - 1) == _SVG_NS:
+                namespace = _SVG_NS
+            else:
+                namespace = ''
         if is_foreign_namespace(namespace):
             self._foreign[depth] = namespace
             if is_foreign_label_boundary(self._foreign.get(depth - 1, ''), namespace):
-                self._pending = self._pending or bool(self._has_text)
+                if namespace == _SVG_NS and name in ('tspan', 'textPath', 'textpath', 'a'):
+                    self._inline.add(depth)
+                else:
+                    self._pending = self._pending or bool(self._has_text)
             else:
                 # A graphic inside XHTML starts its own labels. Its first
                 # run can still supply the next label of the outer graphic.
-                self._outer.append((self._has_text, self._pending))
+                label = name in HTML_SKIPPED_TAGS or name in ('svg', 'math')
+                self._outer.append((self._has_text, self._pending, label))
+                if label and self._after_label:
+                    self._pending = True
                 self._has_text = None
 
     def end_element(self, depth):
         if depth in self._foreign:
             namespace = self._foreign.pop(depth)
+            if depth in self._inline:
+                self._inline.remove(depth)
+                return
             if is_foreign_label_boundary(self._foreign.get(depth - 1, ''), namespace):
                 self._pending = self._pending or bool(self._has_text)
             else:
-                outer_text, outer_pending = self._outer.pop()
+                outer_text, outer_pending, label = self._outer.pop()
+                if label and self._has_text:
+                    self._after_label = True
                 # Only an empty root restores both flags. After a run,
                 # keep its last character but discard any inner gap.
                 if self._has_text is None or not self._foreign:
@@ -1239,6 +1291,8 @@ class ForeignLabelSpacing:
 
     def consume_text(self, text):
         """Return whether this visible run needs a leading soft space."""
+        if text:
+            self._after_label = False
         if not self._foreign or not text:
             return False
         space = self._pending and not text[0].isspace()
@@ -1390,13 +1444,20 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         self._open = []
         self._positions = {}
         self._aria_depth = None
+        self._labels = ForeignLabelSpacing(html=True)
+
+    def _get_flow_tag(self, tag):
+        if tag == 'title' and self._positions.get('svg') and not self._positions.get('head'):
+            return 'aa2-foreign'
+        return tag
 
     def _close_from(self, depth):
         while len(self._open) > depth:
             tag = self._open.pop()
             self._positions[tag].pop()
             if self._aria_depth is None:
-                self.on_end(tag)
+                self._labels.end_element(len(self._open) + 1)
+                self.on_end(self._get_flow_tag(tag))
             elif self._aria_depth == len(self._open):
                 self._aria_depth = None
 
@@ -1428,7 +1489,9 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             self._positions.setdefault(tag, []).append(len(self._open))
             self._open.append(tag)
         if self._aria_depth is None and not hidden:
-            self.on_start(tag, attrs)
+            if self._positions.get('svg') and tag not in HTML_VOID_TAGS and not self._positions.get('ruby'):
+                self._labels.start_element(len(self._open), '', tag)
+            self.on_start(self._get_flow_tag(tag), attrs)
 
     def handle_endtag(self, tag):
         if self._xhtml:
@@ -1438,18 +1501,25 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
 
     def handle_data(self, data):
         if self._aria_depth is None:
+            if not self._xhtml:
+                if self.cdata_elem == 'title' and self._get_flow_tag('title') != 'title':
+                    data = unescape(data)
+                if (self.cdata_elem not in ('script', 'style') and not self._positions.get('ruby')
+                        and self._labels.consume_text(data)):
+                    self.on_text(' ')
             self.on_text(data)
 
     # Alignment feeds the surviving markup to its usual BeautifulSoup reader.
     # The importer consumes the same events directly, retaining anchor offsets.
     def on_start(self, tag, attrs):
-        self.parts.append(self.get_starttag_text())
+        self.parts.append('<aa2-foreign>' if tag == 'aa2-foreign' else self.get_starttag_text())
 
     def on_end(self, tag):
         self.parts.append(f'</{tag}>')
 
     def on_text(self, data):
-        self.parts.append(data if self.cdata_elem else escape(data, quote=False))
+        self.parts.append(data if self.cdata_elem and self.cdata_elem != 'title'
+                          else escape(data, quote=False))
 
     @staticmethod
     def needs_aria_projection(text):
@@ -2912,7 +2982,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     renamed_ends = {}
     labels = ForeignLabelSpacing()
     ruby = None
-    ruby_depth = ruby_offset = fallback_depth = 0
+    ruby_offset = 0
     body_depth = 0
     non_spoken = set()
     seen_root = False
@@ -3011,7 +3081,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal omitted, saw_hidden, seen_root, xhtml_root, pending_ignored
         nonlocal saw_visible_element, ignored_head, head_invisible_depth
         nonlocal saw_body, head_body_start, keep_depth, head_hidden
-        nonlocal keep_self_closing, ruby, ruby_depth, ruby_offset, fallback_depth
+        nonlocal keep_self_closing, ruby, ruby_offset
         start = parser.CurrentByteIndex
         if start < 0:
             raise ValueError('invalid XML: element position unavailable')
@@ -3099,32 +3169,23 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         if on_element is not None and is_hidden:
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
         if not (is_skip or is_hidden or is_head):
-            if skip_set and xhtml_root and body_depth:
+            if (skip_set or project_foreign) and xhtml_root and body_depth:
                 if ruby is not None:
-                    if local == _RUBY_FALLBACK_TAG:
-                        fallback_depth += 1
-                    elif local == _RUBY_READING_TAG and not fallback_depth:
-                        ruby.start_reading()
+                    ruby.start_tag(local)
                 elif local == _RUBY_TAG:
-                    # The standalone alignment CLI has the repo root on
-                    # sys.path. The app imports its modules by bare name.
-                    try:
-                        from ruby_text import RubyCollector
-                    except ModuleNotFoundError:
-                        from app.ruby_text import RubyCollector
-                    ruby = RubyCollector()
-                    ruby_depth = len(ns_stack)
+                    ruby = _get_ruby_collector()
                     # Remember the projected offset before any prefix
                     # rewrite or hidden cut changes the length of the tag.
                     candidate.extend(view[cursor:start])
                     cursor = start
                     ruby_offset = len(candidate)
                 else:
-                    labels.start_element(len(ns_stack), namespace)
+                    labels.start_element(len(ns_stack), namespace, exact_local)
             # HTMLParser has no namespace stack. Give XHTML blocks their
             # local names so adjacent prefixed paragraphs stay separate.
             replacement = None
-            if skip_set and prefix and namespace == _XHTML_NS:
+            if (prefix and namespace == _XHTML_NS
+                    and (skip_set or (project_foreign and local not in HTML_SKIPPED_TAGS))):
                 replacement = exact_local.encode('utf-8')
             elif ((skip_set or project_foreign) and xhtml_root
                   and local in HTML_SKIPPED_TAGS and not skipped_name):
@@ -3161,19 +3222,15 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
         nonlocal head_depth, head_title_depth, body_depth
         nonlocal pending_ignored, ignored_head, head_invisible_depth, keep_depth
-        nonlocal kept_output, ruby, fallback_depth, omitted
+        nonlocal kept_output, ruby, omitted
         local = name.rpartition(':')[2].lower()
         if ruby is not None and not ignored_depth:
-            if len(ns_stack) == ruby_depth:
+            if ruby.end_tag(local):
                 space, _ = labels.consume_ruby(ruby)
                 if space:
                     candidate[ruby_offset:ruby_offset] = b' '
                     omitted = True
                 ruby = None
-            elif local == _RUBY_FALLBACK_TAG:
-                fallback_depth -= 1
-            elif local == _RUBY_READING_TAG and not fallback_depth:
-                ruby.end_reading()
         else:
             labels.end_element(len(ns_stack))
         if len(ns_stack) in renamed_ends:
@@ -3243,8 +3300,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal hidden_text_removed, visible_text_remains, dropped_text_line
         nonlocal cursor, omitted
         if not ignored_depth and ruby is not None:
-            if not fallback_depth:
-                ruby.add(text)
+            ruby.add(text)
         elif not ignored_depth and labels.consume_text(text):
             start = parser.CurrentByteIndex
             candidate.extend(view[cursor:start])
@@ -3391,33 +3447,57 @@ def strip_hidden_xml(content):
 
 
 def _extract_bs4_visible_text(soup) -> str:
-    """Return the visible text of ``soup`` in ``origin/main``'s join order.
+    """Join inline text literally. Separate blocks and projected graphic labels.
 
-    ``origin/main`` decomposed ``script``/``style`` and called
-    ``soup.get_text(separator=' ')``; this walks the tree without
-    ``decompose()`` so large chapters stay linear and produces the same
-    separator-joined string. ``title`` is skipped because extraction does
-    (``_HTMLTextExtractor.SKIP_TAGS``): ebooklib's body-only XHTML rendering
-    never contains it, but a ``text/html`` spine member is parsed whole
-    (#2369). Hidden decisions are not made here: ``load_epub`` cuts hidden
-    subtrees from the raw XML first, using the same parse as extraction
-    (Rule 15). XHTML CDATA has already become escaped text. Ignore
-    CDATA nodes that the HTML tokenizer keeps in a ``text/html`` item.
+    Skip subtrees without calling decompose() so large chapters stay linear.
+    A text/html item can include the whole head. Skip title like the importer
+    does (#2369). The projection has already marked visible SVG titles as
+    foreign text. XHTML CDATA reaches this walk as escaped text, so ignore
+    CDATA nodes left by the HTML tokenizer.
     """
     string_types = soup.interesting_string_types or soup.MAIN_CONTENT_STRING_TYPES
     chunks = []
-    stack = list(reversed(soup.contents))
+    ruby = None
+    boundary = False
+    stack = [(node, False) for node in reversed(soup.contents)]
     while stack:
-        node = stack.pop()
+        node, closing = stack.pop()
         if isinstance(node, NavigableString):
             if type(node) in string_types and type(node) is not CData:
-                chunks.append(str(node))
-            continue
-        name = getattr(node, 'name', None)
-        if not isinstance(name, str) or name.lower() in HTML_SKIPPED_TAGS:
-            continue
-        stack.extend(reversed(getattr(node, 'contents', None) or ()))
-    return ' '.join(chunks)
+                text = str(node)
+            elif ruby is not None and isinstance(node, RubyTextString):
+                text = str(node)
+            else:
+                continue
+            if ruby is not None:
+                ruby.add(text)
+                continue
+        else:
+            name = getattr(node, 'name', None)
+            if not isinstance(name, str) or name in HTML_SKIPPED_TAGS:
+                continue
+            if not closing:
+                stack.append((node, True))
+                stack.extend((child, False) for child in reversed(node.contents))
+            if ruby is not None:
+                if not closing:
+                    ruby.start_tag(name)
+                    continue
+                if not ruby.end_tag(name):
+                    continue
+                text, ruby = ruby.get_spoken_text(), None
+            else:
+                if name == _RUBY_TAG and not closing:
+                    ruby = _get_ruby_collector()
+                if name in HTML_BLOCKS or name in HTML_CONTAINERS or name in ('br', 'hr', 'option', 'body'):
+                    boundary = True
+                continue
+        if text:
+            if chunks and (boundary or text.isspace() or chunks[-1].isspace()):
+                chunks.append(' ')
+            chunks.append(text)
+            boundary = False
+    return get_epub_word_text(''.join(chunks))
 
 
 # ── Source loaders ─────────────────────────────────────────────────────────────
@@ -3862,7 +3942,8 @@ def load_epub(path: str | BinaryIO) -> str:
             hidden_scan = strip_hidden_xml(decoded_text)
         hidden_applies = html_hidden_handling_applies(
             media_type, xml_well_formed=hidden_scan is not None)
-        if not hidden_applies and HtmlFlowParser.needs_aria_projection(decoded_text):
+        if not hidden_applies and (HtmlFlowParser.needs_aria_projection(decoded_text)
+                                   or '<svg' in decoded_text.lower()):
             decoded_text = HtmlFlowParser.get_visible_markup(decoded_text)
         item.content = _utf8_markup(decoded_text)
         item_hidden = False

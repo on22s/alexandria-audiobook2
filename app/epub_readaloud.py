@@ -27,8 +27,9 @@ for mixed-encoding labels replaced with safe titles (#2959).
 Source coverage (R6): every ``body`` text node (excluding
 ``head``/``script``/``style``) is counted once in source order. Blocks
 (``p``/``h1``-``h6``/``li``/``blockquote``/...) and containers
-(``div``/``section``/...) partition the tree: a container with direct
-text coarsens to one segment holding its whole subtree so mixed
+(``div``/``section``/...) partition the tree: loose runs beside blocks
+get separate targets where the parent permits paragraphs. Otherwise
+the container stays one segment so mixed
 ``lead <p/> tail`` never duplicates or drops nodes. Mapping requires
 exact normalized token coverage (NFKC + casefold + word tokens;
 case/punctuation intentionally ignored) over contiguous chunks — many
@@ -54,7 +55,7 @@ import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
     EPUB_XML_DECL_MAX_BYTES,
     EpubMarkupRefusal,
-    ForeignLabelSpacing,
+    ForeignLabelSpacing, get_epub_word_text, get_foreign_tag_name,
     cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
@@ -88,7 +89,8 @@ from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, EpubNavi
                           is_navigation_document, is_ncx_document,
                           parse_epub_xhtml_chapter, parse_epub_xml,
                           split_epub_href, split_epub_navigation_href)
-from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
+from ruby_text import RUBY_TAG, RubyCollector
+from silent_word_characters import remove_silent_word_characters
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
                         get_token_key, get_validated_aligner_tokens,
@@ -438,7 +440,7 @@ def _is_xhtml_break(tag, excluded_tags):
 
 def _visible_pieces(node, excluded_tags=_EXCLUDE):
     """Yield visible text-node strings of a subtree in order."""
-    labels = ForeignLabelSpacing()
+    labels = ForeignLabelSpacing(html=excluded_tags is _EXCLUDE_METADATA)
 
     def pieces(text):
         if text:
@@ -448,8 +450,8 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE):
 
     def walk(element, excluded, depth):
         excluded = _get_flow_exclusions(element, excluded)
-        if excluded is _XHTML_BODY_EXCLUDE:
-            labels.start_element(depth, _namespace(element.tag))
+        if excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA:
+            labels.start_element(depth, _namespace(element.tag), _local(element.tag))
         yield from pieces(element.text)
         for child in element:
             if not (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)):
@@ -625,26 +627,24 @@ def _collect_ruby_element(ruby, excluded_tags):
 
     def _walk(node):
         tag = _local(node.tag)
-        if (_is_excluded_tag(node.tag, excluded_tags) or tag == RUBY_FALLBACK_TAG
-                or _is_hidden_element(node, excluded_tags)):
+        if _is_excluded_tag(node.tag, excluded_tags) or _is_hidden_element(node, excluded_tags):
             return
-        if tag == RUBY_READING_TAG:
-            collector.start_reading()
+        if node is not ruby:
+            collector.start_tag(tag)
         if node.text:
             collector.add(node.text)
         for child in node:
             _walk(child)
             if child.tail:
                 collector.add(child.tail)
-        if tag == RUBY_READING_TAG:
-            collector.end_reading()
+        collector.end_tag(tag)
 
     _walk(ruby)
     return collector
 
 
 def _visible_text(node, excluded_tags=_EXCLUDE):
-    return " ".join("".join(_visible_pieces(node, excluded_tags)).split())
+    return " ".join(get_epub_word_text("".join(_visible_pieces(node, excluded_tags))).split())
 
 
 def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
@@ -785,17 +785,14 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
     return segments
 
 
-def _has_loose_foreign_text(element):
-    if not any(_local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER for child in element):
+def _has_mixed_flow(element, excluded):
+    """Only split direct runs beside blocks in containers that accept prose."""
+    if (_namespace(element.tag) != XHTML_NS
+            or _local(element.tag) not in _SPAN_WRAP_PARENT_TAGS):
         return False
-    for child in element:
-        if _local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER:
-            continue
-        for node in child.iter():
-            if (_is_excluded_tag(node.tag, _XHTML_EXCLUDE)
-                    and not _is_excluded_tag(node.tag, _XHTML_BODY_EXCLUDE)):
-                return True
-    return False
+    return (any(_local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER
+                for child in element)
+            and _has_direct_text(element, excluded))
 
 
 def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE):
@@ -810,8 +807,9 @@ def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE):
         projected.text = root.text
     for child in root:
         tag = _local(child.tag)
-        if (tag in _BLOCK or tag in _CONTAINER or _is_excluded_tag(child.tag, excluded)
-                or _is_hidden_element(child, excluded) or _has_block_descendant(child, excluded)):
+        if (tag in _BLOCK or tag in _CONTAINER or _has_block_descendant(child, excluded)
+                or (_local(root.tag) == 'html' and
+                    (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)))):
             run = None
             if child.tail and child.tail.strip():
                 block = copy.copy(child)
@@ -991,21 +989,19 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                     return root, [{"fragment": root.get('id') or None,
                                    "text": text, "element": root}], text
                 root = _get_loose_flow_root(root)
-        if apply_hidden:
-            # A loose foreign run beside blocks needs its own SMIL target.
-            # Wrap only those runs, before assigning fragments to this tree.
-            pending = [(root, excluded)]
-            while pending:
-                el, policy = pending.pop()
-                policy = _get_flow_exclusions(el, policy)
-                if (_is_hidden_element(el, policy)
-                        or _is_excluded_tag(el.tag, policy) and el.tag != _XHTML_HEAD):
-                    continue
-                if (policy is _XHTML_BODY_EXCLUDE and _local(el.tag) in _CONTAINER
-                        and _has_loose_foreign_text(el)):
-                    projected = _get_loose_flow_root(el, policy)
-                    el.text, el[:] = projected.text, projected[:]
-                pending.extend((child, policy) for child in el)
+        # Give loose prose beside blocks its own target before assigning ids.
+        pending = [(root, excluded)]
+        while pending:
+            el, policy = pending.pop()
+            policy = _get_flow_exclusions(el, policy)
+            if (_is_hidden_element(el, policy)
+                    or _is_excluded_tag(el.tag, policy) and el.tag != _XHTML_HEAD):
+                continue
+            if ((policy is _XHTML_BODY_EXCLUDE or policy is _EXCLUDE_METADATA)
+                    and _has_mixed_flow(el, policy)):
+                projected = _get_loose_flow_root(el, policy)
+                el.text, el[:] = projected.text, projected[:]
+            pending.extend((child, policy) for child in el)
         segments, _head_body = _get_chapter_segments(root, legacy_bodyless_root, excluded)
     except RecursionError as error:
         raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
@@ -1042,6 +1038,29 @@ def get_normalized_words(text):
         if run:
             split.append(run)
     return split
+
+
+def is_wordless_epub_row(text):
+    """A recorded punctuation row has frames but no aligner token."""
+    return bool(text.strip()) and not get_token_key(text)
+
+
+def _get_script_words(text, *, stream=False):
+    """Keep one word position for each literal ampersand.
+
+    The script matches "and", but a literal & occupies zero characters
+    in Qwen's stream. Keep that slot when slicing a multi-paragraph row.
+    """
+    text = remove_silent_word_characters(get_epub_word_text(text))
+    if '&' not in text:
+        return get_normalized_words(text)
+    from speech_policy import get_spoken_symbol
+    words = []
+    for index, part in enumerate(text.split('&')):
+        if index:
+            words.append('' if stream else get_spoken_symbol('&'))
+        words.extend(get_normalized_words(part))
+    return words
 
 
 def get_spoken_text(text):
@@ -1277,7 +1296,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
         raise ValueError("There are no script entries with audio to synchronize.")
     if not isinstance(start, int) or start < 0 or start > len(script_entries):
         raise ValueError("Spine mapping cursor is invalid.")
-    script_words = [get_normalized_words(entry["prepared_text"]) for entry in script_entries]
+    script_words = [_get_script_words(entry["prepared_text"]) for entry in script_entries]
     # EPUB text is compared as it would be spoken (#1844), the way every
     # script chunk was: prepared_text is already speech-prepared.
     segment_words = [get_spoken_words(segment["text"]) for segment in spine_segments]
@@ -1346,6 +1365,17 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
         segment = spine_segments[segment_index]
         source_words = segment_words[segment_index]
         if not source_words:
+            # A separately recorded turn can use its own frames. A silent
+            # ornament without a matching audio row keeps no highlight.
+            if (cursor < len(script_entries) and not script_words[cursor]
+                    and script_entries[cursor]["prepared_text"].strip() in
+                    (segment["text"].strip(), get_spoken_text(segment["text"]).strip())):
+                entry = script_entries[cursor]
+                mapping.append({"fragment": segment["fragment"], "text": segment["text"],
+                                "segment_index": segment_index, "chunk_indexes": [cursor],
+                                "start_frame": entry["start_frame"], "end_frame": entry["end_frame"],
+                                "wordless": True})
+                cursor += 1
             continue
         if cursor >= len(script_entries):
             if source_normalizations:
@@ -2095,7 +2125,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
     event for event, without changing any emitted span.
     """
     events = []
-    labels = ForeignLabelSpacing()
+    labels = ForeignLabelSpacing(html=excluded is _EXCLUDE_METADATA)
 
     def add_text(value, in_ruby):
         # Soft spaces count in sentence offsets but have no source to clone.
@@ -2109,15 +2139,15 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
     def mark_empty_boundaries(node, depth):
         # Even a textless subtree can separate two runs inside a larger
         # graphic. Keep it as one atom when reconstructing the document.
-        labels.start_element(depth, _namespace(node.tag))
+        labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         for child in node:
             if not (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)):
                 mark_empty_boundaries(child, depth + 1)
         labels.end_element(depth)
 
     def walk(node, depth, in_ruby=False):
-        if not in_ruby and excluded is _XHTML_BODY_EXCLUDE:
-            labels.start_element(depth, _namespace(node.tag))
+        if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
+            labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         if node.text:
             add_text(node.text, in_ruby)
         for child in node:
@@ -2135,7 +2165,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
                     "Sentence spans are unsupported inside a coarsened "
                     "container with nested blocks; refusing to guess.")
             elif _is_textless_element(child):
-                if not in_ruby and excluded is _XHTML_BODY_EXCLUDE:
+                if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
                     mark_empty_boundaries(child, depth + 1)
                 kind = "break" if _is_xhtml_break(child.tag, excluded) else "atom"
                 events.append((kind, child))
@@ -2502,6 +2532,10 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
                                cancel_check=None, clone_budget=None, excluded=_XHTML_EXCLUDE):
     """Split one segment into sentence rows using actual aligned tokens."""
     element = segment["element"]
+    if row.get("wordless"):
+        if _validated_aligned_row(aligned_rows, row["chunk_indexes"][0]):
+            raise ValueError("Unexpected aligned tokens for a wordless paragraph.")
+        return [row], 0
     try:
         events = _inline_events(element, excluded)
         flat = "".join(value if kind == "text" else " "
@@ -2520,7 +2554,7 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
     # Fold punctuation-only ranges (empty normalized span, no
     # aligned tokens possible) into the adjacent spoken range so
     # every character is preserved exactly once without inventing
-    # timestamps. An all-punctuation segment still refuses below.
+    # timestamps. Separately recorded wordless turns returned above.
     ranges = [list(r) for r in ranges]
     _stream_probe, _idx_probe = get_normalized_stream(flat)
     import bisect as _bisect_probe
@@ -2560,6 +2594,8 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
         entry = script_entries[chunk_index]
         tokens = _validated_aligned_row(aligned_rows, chunk_index)
         row_text = entry["prepared_text"]
+        if not tokens and is_wordless_epub_row(row_text):
+            continue
         row_duration = (entry["end_frame"] - entry["start_frame"]) / float(sample_rate)
         validated = get_validated_aligner_tokens(
             tokens, row_duration, enforce_slice_limit=False)
@@ -2588,7 +2624,7 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
         # straddles the window edge has no honest owner and refuses.
         # Stream lengths: qwen_align leaves apostrophes and underscores out.
         group_words = [get_stream_chars(w) for i in row["chunk_indexes"]
-                       for w in get_normalized_words(script_entries[i]["prepared_text"])]
+                       for w in _get_script_words(script_entries[i]["prepared_text"], stream=True)]
         word_start, word_end = row["span_words"]
         window_start = sum(len(w) for w in group_words[:word_start])
         window_end = window_start + sum(len(w) for w in group_words[word_start:word_end])
@@ -2670,8 +2706,13 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
         spans_out.append((start, end, frame_start, frame_end))
         previous_frame_end = frame_end
 
-    if len(ranges) == 1:
-        _start, _end, frame_start, frame_end = spans_out[0]
+    # A standalone graphic is one target. Splitting its labels across
+    # sentence spans would duplicate the graphic and its internal references.
+    if (len(ranges) == 1 or (
+            len(element) == 1
+            and get_foreign_tag_name(_local(element[0].tag), html=excluded is _EXCLUDE_METADATA) == 'svg'
+            and not (element.text or '').strip() and not (element[0].tail or '').strip())):
+        frame_start, frame_end = spans_out[0][2], spans_out[-1][3]
         return [{"fragment": None, "text": segment["text"],
                  "segment_index": row["segment_index"],
                  "chunk_indexes": list(row["chunk_indexes"]),
@@ -3681,9 +3722,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     script_entries: [{index, prepared_text, start_frame, end_frame}]
     aligned_rows: optional (Qwen mode) list parallel to script_entries;
         each entry is {"tokens": [{text, start_time, end_time}]} with
-        row-relative seconds. When given, every row must carry tokens
-        and sentence-level fragments are built from them; None keeps the
-        chunk-bound behavior unchanged.
+        row-relative seconds. Spoken rows require tokens. Wordless rows
+        use their recorded frame bounds. None keeps chunk timing.
     Returns (epub_bytes, report).
     """
     if not script_entries:

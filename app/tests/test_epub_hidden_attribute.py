@@ -452,12 +452,9 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual('One.\n\nTwo bold',
                          extract_epub_text('synthetic.epub', archive_bytes=raw))
 
-    def test_text_html_rev6_rows_are_byte_identical_to_origin_main(self):
-        # Every row is well-formed XML *and* text/html. Review 6 showed the
-        # r5 XML-first route omitted text a browser renders outside the hidden
-        # region; the final scope removes that route, so each row must match
-        # origin/main's tolerant output byte for byte (hidden narrated, never
-        # dropped). Expected strings were captured from origin/main.
+    def test_html_keeps_hidden_words_and_separates_loose_text_after_blocks(self):
+        # The tolerant HTML path keeps hidden text. A closed block separates
+        # it from loose text on either side, even with no source whitespace.
         rows = [
             ('hidden_p_div',
              '<p>PRE.</p><p hidden="hidden">SEC<div>VIS</div></p><p>POST.</p>',
@@ -479,13 +476,13 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
              'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
             ('hidden_td_caption',
              '<p>PRE.</p><table><tr><td hidden="hidden">SEC<caption>VIS</caption></td></tr></table><p>POST.</p>',
-             'PRE.\n\nSECVIS\n\nPOST.'),
+             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
             ('hidden_th_caption',
              '<p>PRE.</p><table><tr><th hidden="hidden">SEC<caption>VIS</caption></th></tr></table><p>POST.</p>',
-             'PRE.\n\nSECVIS\n\nPOST.'),
+             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
             ('hidden_td_colgroup',
              '<p>PRE.</p><table><tr><td hidden="hidden">SEC<colgroup><col/></colgroup>VIS</td></tr></table><p>POST.</p>',
-             'PRE.\n\nSECVIS\n\nPOST.'),
+             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
             ('foster_p_from_table',
              '<p>PRE.</p><table hidden="hidden"><tr><td>SEC</td></tr><p>VIS</p></table><p>POST.</p>',
              'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
@@ -497,28 +494,28 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
              'PRE.\n\nSEC\n\nVIS\nX1\n\nPOST.'),
             ('nested_a',
              '<p>PRE.</p><a hidden="hidden">SEC<a>VIS</a></a><p>POST.</p>',
-             'PRE.SECVIS\n\nPOST.'),
+             'PRE.\n\nSECVIS\n\nPOST.'),
             ('nested_button',
              '<p>PRE.</p><button hidden="hidden">SEC<button>VIS</button></button><p>POST.</p>',
-             'PRE.SECVIS\n\nPOST.'),
+             'PRE.\n\nSECVIS\n\nPOST.'),
             ('nested_nobr',
              '<p>PRE.</p><nobr hidden="hidden">SEC<nobr>VIS</nobr></nobr><p>POST.</p>',
-             'PRE.SECVIS\n\nPOST.'),
+             'PRE.\n\nSECVIS\n\nPOST.'),
             ('nested_select',
              '<p>PRE.</p><select hidden="hidden"><option>SEC</option><select><option>VIS</option></select></select><p>POST.</p>',
-             'PRE.SECVIS\n\nPOST.'),
+             'PRE.\n\nSECVIS\n\nPOST.'),
             ('h1_h2',
              '<p>PRE.</p><h1 hidden="hidden">SEC<h2>VIS</h2></h1><p>POST.</p>',
              'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
             ('select_input_p',
              '<p>PRE.</p><select hidden="hidden"><option>SEC</option><input value="i"/><p>VIS</p></select><p>POST.</p>',
-             'PRE.SEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
             ('bare_svg',
              '<p>PRE.</p><svg><text hidden="hidden">SEC</text></svg><p>VIS</p>',
-             'PRE.SEC\n\nVIS'),
+             'PRE.\n\nSEC\n\nVIS'),
             ('bare_math',
              '<p>PRE.</p><math><mi hidden="hidden">SEC</mi></math><p>VIS</p>',
-             'PRE.SEC\n\nVIS'),
+             'PRE.\n\nSEC\n\nVIS'),
         ]
         self.assertEqual(20, len(rows))
         for name, body, expected in rows:
@@ -1125,7 +1122,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
 
                 raw_html = make_epub(body, media_type='text/html', toc_links=[])
                 self.assertEqual(
-                    'PRE.SEC\n\nVIS',
+                    'PRE.\n\nSEC\n\nVIS',
                     extract_epub_text('synthetic.epub', archive_bytes=raw_html))
 
     def test_annotation_xml_in_inherited_xhtml_namespace_obeys_hidden(self):
@@ -1141,7 +1138,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                 '<p>After.</p>')
             with self.subTest(encoding=encoding):
                 raw = make_epub(body, toc_links=[])
-                self.assertEqual('Before.x\n\nAfter.',
+                self.assertEqual('Before.\n\nx\n\nAfter.',
                                  extract_epub_text('synthetic.epub', archive_bytes=raw))
                 with tempfile.TemporaryDirectory() as tmp:
                     epub_path = Path(tmp) / 'annotation.epub'
@@ -1149,7 +1146,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                     loaded = ' '.join(alignment.load_epub(str(epub_path)).split())
                 self.assertEqual('Before. x After.', loaded)
                 raw_html = make_epub(body, media_type='text/html', toc_links=[])
-                self.assertEqual('Before.\n\nNotex\n\nAfter.',
+                self.assertEqual('Before.\n\nNote\n\nx\n\nAfter.',
                                  extract_epub_text('synthetic.epub', archive_bytes=raw_html))
 
     def test_foreign_content_children_do_not_reenter_html(self):
@@ -1167,7 +1164,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
              '<p>Before.</p><math xmlns="http://www.w3.org/1998/Math/MathML">'
              '<annotation-xml encoding="text/html"><p hidden="x">AX</p></annotation-xml>'
              '<mi>m</mi></math><p>After.</p>',
-             'Before.\n\nAX m\n\nAfter.', 'Before. AX m After.'),
+             'Before.\n\nAX\n\nm\n\nAfter.', 'Before. AX m After.'),
         ]
         for name, token, body, expected_extract, expected_load in cases:
             with self.subTest(case=name):
@@ -4964,22 +4961,17 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 read_aloud),
             'reading text after a nested reading ends': (self._narrated_doc(
                 body='<p>A <ruby>Kan<rt>x<rt>y</rt>表紙</rt></ruby> b.</p>'),
-                every_html - {'application/xhtml+xml load_epub',
-                              'text/html load_epub'} | read_aloud),
+                every_html | read_aloud),
             'prefixed ruby': (self._narrated_doc(
                 body='<p>A <x:ruby xmlns:x="urn:x">Kan<x:rt>表紙</x:rt></x:ruby>'
                      ' b.</p>'), every_html),
             'RUBY and RT in capitals': (self._narrated_doc(
                 body='<p>A <RUBY>Kan<RT>表紙</RT></RUBY> b.</p>'), read_aloud),
-            'reading after a nested ruby closes the collector': (self._narrated_doc(
-                body='<p>A <ruby>Kan<ruby>B</ruby><rt>表紙</rt></ruby> b.</p>'),
-                {'application/xhtml+xml extraction', 'text/html extraction'}),
             # A nested reading's end closes the reading for both collectors.
             'reading text after a nested reading, inside a prefixed style': (
                 self._narrated_doc(body='<x:style xmlns:x="urn:x"><ruby>Kan<rt>x'
                                         '<rt>y</rt>表紙</rt></ruby></x:style>'),
-                {'text/html extraction', 'application/xhtml+xml extraction',
-                 'application/xhtml+xml read-aloud'}),
+                every_html | {'application/xhtml+xml read-aloud'}),
             'reading text after a nested reading, inside a body title': (
                 self._narrated_doc(body='<title><ruby>Kan<rt>x<rt>y</rt>表紙</rt>'
                                         '</ruby></title>'), html_read_aloud),
@@ -5057,6 +5049,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # (read-aloud narrates that body only when the rest of the page says
         # nothing).
         conservative = {
+            'outer annotation after a nested ruby': self._narrated_doc(
+                body='<p>A <ruby>Kan<ruby>B</ruby><rt>表紙</rt></ruby> b.</p>'),
             'element inside a reading': self._narrated_doc(
                 body='<p>A <ruby>Kan<rt><span>表紙</span></rt></ruby> b.</p>'),
             'element inside a fallback parenthesis': self._narrated_doc(
