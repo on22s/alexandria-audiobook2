@@ -11741,9 +11741,12 @@
     , "tests.test_model_residency.ModelResidencyTests.test_unknown_device_refuses_and_mps_uses_its_own_sync_and_cache"
   ]
   , "test_model_system": [
-    "tests.test_model_system.ModelSystemTests.test_batch_jobs_send_the_flag_only_for_the_selected_book"
+    "tests.test_model_system.ModelSystemTests.test_auto_prefix_accepts_folded_apostrophe_before_quote_spans"
+    , "tests.test_model_system.ModelSystemTests.test_batch_jobs_send_the_flag_only_for_the_selected_book"
     , "tests.test_model_system.ModelSystemTests.test_compact_labels_reach_the_script_without_a_full_text_retry"
     , "tests.test_model_system.ModelSystemTests.test_exact_text_and_other_roles_still_bind"
+    , "tests.test_model_system.ModelSystemTests.test_malformed_saved_choice_refuses_setup"
+    , "tests.test_model_system.ModelSystemTests.test_mixed_rows_keep_ordinary_word_normalization"
     , "tests.test_model_system.ModelSystemTests.test_model_overrides_speech_for_one_row_and_keeps_both_brackets"
     , "tests.test_model_system.ModelSystemTests.test_native_cli_reads_the_flag_without_a_receipt"
     , "tests.test_model_system.ModelSystemTests.test_old_run_stays_off_after_setup_opts_in"
@@ -11757,6 +11760,7 @@
     , "tests.test_model_system.ModelSystemTests.test_setup_saves_clears_and_reports_the_change"
     , "tests.test_model_system.ModelSystemTests.test_sizing_and_identity_follow_the_setting_and_quotes_only_stays_local"
     , "tests.test_model_system.ModelSystemTests.test_snapshot_uses_the_admitted_choice"
+    , "tests.test_model_system.ModelSystemTests.test_system_keeps_inner_marks_and_ignores_dash_spacing"
     , "tests.test_model_system.ModelSystemTests.test_system_on_a_borderline_angle_line_keeps_the_editor_choice"
     , "tests.test_model_system.ModelSystemTests.test_system_rows_preserve_nested_quotes_and_dash_openings"
     , "tests.test_model_system.ModelSystemTests.test_typography_folds_with_and_without_system_rows"
