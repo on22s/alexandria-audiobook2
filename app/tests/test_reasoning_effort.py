@@ -1,0 +1,186 @@
+"""Offline request and refusal contracts for profile reasoning effort."""
+import io
+import json
+from contextlib import redirect_stdout
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+import httpx2
+from openai import InternalServerError
+
+from config_settings import LLMConfig
+from experiments import lora_serving_eval as serving
+from generate_script import LLMGenParams, call_llm_for_entries
+import llm_provider
+from routers import system
+from tests import test_llm_profile_requests_js as setup
+
+
+UNSUPPORTED = 'reasoning_effort "medium" is not supported by the chat template'
+LEVELS = UNSUPPORTED + ', supported levels: low, high, xhigh'
+CONFLICT = 'Conflicting thinking settings: enable_thinking=false with reasoning_effort=low.'
+PROFILE = dict(base_url="http://localhost:1234/v1", api_key="fixture", model_name="qwen4")
+STATIC = Path(__file__).resolve().parents[1] / "static"
+
+
+class ReasoningEffortTests(unittest.TestCase):
+    def test_setup_off_and_translated_refusal(self):
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        options = html.split('id="llm-reasoning-effort">')[1].split('</select>')[0]
+        for value in ("none", "off"):
+            self.assertIn(f'value="{value}" data-i18n="setup.llm.llm-reasoning-effort.option.{value}"', options)
+        setup.LlmProfileRequestJsTests().run_js("""
+element('llm-reasoning-effort').value='off';
+ctx.syncCurrentLlmProfile();
+ctx.populateLlmInputs('remote');
+ctx.populateLlmInputs('local');
+for (const item of Object.values(elements)) { item.value = String(item.value); }
+assert.strictEqual(ctx.getEditedLlmProfile().reasoning_effort,'off');
+ctx.formatServerValues=(key,english,values)=>key+' '+values.levels;
+ctx.API.post=async()=>({ok:false,step:'completion',error:'fallback',
+    message_key:'error.llm.effort_levels',message_values:{levels:'high, low'}});
+await ctx.testLlmConnection();
+assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high, low/);
+""")
+
+    def test_off_preserves_sampling_and_distinct_wire_values(self):
+        requests = []
+
+        def respond(request):
+            requests.append(request.content)
+            return httpx2.Response(200, json={"choices": []})
+
+        with httpx2.Client(transport=httpx2.MockTransport(respond)) as transport:
+            sdk = llm_provider.OpenAI(api_key="fixture", http_client=transport)
+            for effort in ("medium", "none", "off"):
+                profile = LLMConfig(**PROFILE, reasoning_effort=effort).model_dump()
+                with patch.object(llm_provider, "OpenAI", return_value=sdk):
+                    client = llm_provider.make_llm_client(profile, timeout=5)
+                client.chat.completions.create(
+                    model="qwen4", messages=[{"role": "user", "content": "Hello"}],
+                    temperature=0, max_tokens=8)
+                self.assertEqual(
+                    b'{"model":"qwen4","messages":[{"role":"user","content":"Hello"}],'
+                    b'"max_tokens":8,"temperature":0,"reasoning_effort":"' + effort.encode() + b'"}',
+                    requests[-1])
+            client.chat.completions.create(model="gpt-5", messages=[], temperature=0.3)
+            self.assertEqual(0.3, json.loads(requests[-1])["temperature"])
+
+    def test_serving_cli_forwards_off_and_uses_provider_retry_policy(self):
+        class StopAfterParsing(Exception):
+            pass
+
+        with patch("sys.argv", ["eval", "--base-only", "--reasoning-effort", "off"]), \
+                patch.object(serving, "OpenAI") as constructor, \
+                patch.object(serving, "get_eval_metadata", side_effect=StopAfterParsing) as metadata:
+            with self.assertRaises(StopAfterParsing):
+                serving.main()
+            constructor.assert_called_once()
+            self.assertEqual("off", metadata.call_args.args[2])
+        self.assertIs(llm_provider.OpenAI, serving.OpenAI)
+
+    def test_connection_test_returns_safe_keyed_feedback(self):
+        app = FastAPI()
+        app.include_router(system.router)
+        for status, effort, message, key, values in (
+                (400, "medium", LEVELS, "effort_levels", {"levels": "low, high, xhigh"}),
+                (400, "off", UNSUPPORTED.replace("medium", "off"), "effort_unsupported", {}),
+                (500, "low", CONFLICT, "thinking_disabled", {})):
+            calls = []
+
+            def respond(request, calls=calls, status=status, message=message):
+                if request.method == "GET":
+                    return httpx2.Response(200, json={"data": [{"id": "qwen4"}]})
+                calls.append(json.loads(request.content)["reasoning_effort"])
+                return httpx2.Response(status, json={"error": {"message": message, "debug": "private"}})
+
+            with self.subTest(status=status, effort=effort), TestClient(app) as http, \
+                    httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, \
+                    patch.object(llm_provider, "OpenAI", return_value=llm_provider.OpenAI(
+                        api_key="fixture", http_client=transport)), \
+                    patch.object(system, "claim_gpu_task", return_value="claim"), \
+                    patch.object(system, "release_gpu_task_claim") as release, \
+                    patch.object(system, "_log_llm_failure", return_value="log"), \
+                    patch("time.sleep"):
+                result = http.post("/api/llm/test", json={**PROFILE, "reasoning_effort": effort}).json()
+                self.assertEqual([effort], calls)
+                release.assert_called_once_with("llm_test", "claim")
+                self.assertFalse(result["ok"])
+                self.assertEqual("completion", result["step"])
+                self.assertEqual("error.llm." + key, result["message_key"])
+                self.assertEqual(values, result["message_values"])
+                self.assertNotIn("private", str(result))
+                english = json.loads((STATIC / "i18n/ui.en.json").read_text(encoding="utf-8"))
+                self.assertEqual(english[result["message_key"]].format(**values), result["error"])
+
+    def test_generation_stops_before_retry_pause_or_failover(self):
+        for status, message, key, expected in (
+                (400, LEVELS, "effort_levels", "low, high, xhigh"),
+                (422, UNSUPPORTED + " with response_format", "effort_unsupported", "Server default"),
+                (500, CONFLICT, "thinking_disabled", "enable_thinking=false")):
+            calls, attempts = [], []
+
+            def respond(request, calls=calls, status=status, message=message):
+                calls.append(request)
+                return httpx2.Response(status, headers={"x-should-retry": "true"}, text=message)
+
+            with self.subTest(status=status), httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, \
+                    patch("time.sleep"), redirect_stdout(io.StringIO()) as log:
+                client = llm_provider.OpenAI(api_key="fixture", http_client=transport)
+                params = LLMGenParams(reasoning_effort="low" if status == 500 else "medium",
+                                      api_retry_limit=2, on_api_exhaustion="pause",
+                                      response_schema={"schema": {"type": "array"}})
+                with patch.object(client, "failover", create=True, return_value=False) as switch, \
+                        patch("generate_script.pause_for_operator", return_value=False) as pause:
+                    result = call_llm_for_entries(client, "qwen4", "System", "Hello", params,
+                                                  "effort.log", "fixture", attempt_observer=attempts.append)
+                self.assertEqual([], result)
+                self.assertEqual(1, len(calls))
+                self.assertEqual(1, len(attempts))
+                switch.assert_not_called()
+                pause.assert_not_called()
+                self.assertFalse(attempts[0]["retryable"])
+                self.assertEqual(status, attempts[0]["http_status"])
+                self.assertIn(expected, attempts[0]["error"])
+                self.assertEqual("error.llm." + key, attempts[0]["message_key"])
+                self.assertIn(expected, log.getvalue())
+
+    def test_levels_come_only_from_the_refusal_and_other_500s_still_retry(self):
+        from types import SimpleNamespace
+        for suffix, levels in [(", supported levels: high, off", "high, off"),
+                               (", supported levels: high, sk-private", None)]:
+            details = llm_provider.classify_llm_error(SimpleNamespace(
+                status_code=400, body={"error": {"message": UNSUPPORTED + suffix}}))
+            self.assertEqual("reasoning_effort", details["category"])
+            self.assertEqual(levels, details["message_values"].get("levels"))
+            self.assertNotIn("private", str(details))
+        calls = []
+
+        def streamed(request):
+            calls.append(request)
+            return httpx2.Response(500, stream=httpx2.ByteStream(CONFLICT.encode()))
+
+        with httpx2.Client(transport=httpx2.MockTransport(streamed)) as transport, patch("time.sleep"):
+            client = llm_provider.OpenAI(api_key="fixture", http_client=transport)
+            with self.assertRaisesRegex(InternalServerError, "Conflicting thinking settings"), \
+                    client.chat.completions.with_streaming_response.create(model="qwen4", messages=[]):
+                self.fail("A template conflict must fail before any success response")
+        self.assertEqual(1, len(calls))
+        for body in ({"message": "timeout with reasoning_effort=low"}, {"error": None}, {}):
+            self.assertTrue(llm_provider.classify_llm_error(
+                SimpleNamespace(status_code=500, body=body))["retryable"])
+        calls = []
+
+        def respond(request):
+            calls.append(request)
+            if len(calls) == 1:
+                return httpx2.Response(500, json={"error": {"message": "timeout with reasoning_effort=low"}})
+            return httpx2.Response(200, json={"choices": []})
+
+        with httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, patch("time.sleep"):
+            client = llm_provider.OpenAI(api_key="fixture", http_client=transport)
+            client.chat.completions.create(model="qwen4", messages=[])
+        self.assertEqual(2, len(calls))

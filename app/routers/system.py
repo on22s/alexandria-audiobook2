@@ -869,7 +869,7 @@ def _run_llm_test(profile: dict) -> dict:
     Returns a dict describing each step. On failure, writes a log file and
     includes its path so the user can hand it back for debugging.
     """
-    from llm_provider import MissingAPIKeyError, make_llm_client
+    from llm_provider import MissingAPIKeyError, get_reasoning_effort_error, make_llm_client
     base_url = profile.get("base_url", "")
     model_name = profile.get("model_name", "")
     try:
@@ -907,8 +907,9 @@ def _run_llm_test(profile: dict) -> dict:
         )
         reply = (resp.choices[0].message.content or "").strip()
     except Exception as e:
-        return {"ok": False, "step": "completion",
-                "error": "The test request did not complete. Check the endpoint and model, then try again.",
+        failure = get_reasoning_effort_error(e) or {
+            "error": "The test request did not complete. Check the endpoint and model, then try again."}
+        return {"ok": False, "step": "completion", **failure,
                 "models": models, "model_present": model_present,
                 "log_file": _log_llm_failure("test", e, operation='completion', resource=base_url)}
     return {"ok": True, "base_url": base_url, "model": model_name,

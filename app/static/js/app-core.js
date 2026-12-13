@@ -2451,9 +2451,12 @@
                     banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 } else {
                     out.className = 'ms-2 small d-inline-flex flex-wrap align-items-center gap-2';
+                    const detail = res.message_key
+                        ? formatServerValues(res.message_key, res.error, res.message_values || {})
+                        : res.error;
                     out.innerHTML = [
                         `<span class="llm-test-pill is-bad"><i class="fas fa-circle-xmark me-1"></i>${escapeHtml(t('setup.llm.test.pill-failed', 'Failed at {step}', {step: res.step || ''}))}</span>`,
-                        `<span class="llm-test-pill is-bad">${escapeHtml(res.error || t('setup.llm.test.no-detail', 'The server did not say why.'))}</span>`,
+                        `<span class="llm-test-pill is-bad">${escapeHtml(detail || t('setup.llm.test.no-detail', 'The server did not say why.'))}</span>`,
                         res.log_file ? `<span class="llm-test-pill">${escapeHtml(t('setup.llm.test.pill-log', 'Log: {log}', {log: res.log_file}))}</span>` : '',
                         `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="troubleshootLlmConnection()">${escapeHtml(t('setup.llm.test.troubleshoot', 'Troubleshoot'))}</button>`,
                     ].join('');
