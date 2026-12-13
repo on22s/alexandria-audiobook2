@@ -1,6 +1,6 @@
 {
   "books": {
-    "index18": {
+    "setcx18": {
       "n": 88,
       "base": 61.36363636363637,
       "tuned": 68.18181818181817,
@@ -9,7 +9,7 @@
       "broken": 10,
       "p": 0.32693958282471036
     },
-    "mushoku16": {
+    "seriesa16": {
       "n": 133,
       "base": 51.127819548872175,
       "tuned": 61.65413533834586,
@@ -30,406 +30,406 @@
   },
   "mismatched_prompts": [
     [
-      "mushoku16",
-      "mushoku16:mushoku16-00370"
+      "seriesa16",
+      "seriesa16:seriesa16-00370"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-01051"
+      "seriesa16",
+      "seriesa16:seriesa16-01051"
     ]
   ],
   "unknown_prompts": [
     [
-      "index18",
-      "index18:index18-00017"
+      "setcx18",
+      "setcx18:setcx18-00017"
     ],
     [
-      "index18",
-      "index18:index18-00068"
+      "setcx18",
+      "setcx18:setcx18-00068"
     ],
     [
-      "index18",
-      "index18:index18-00078"
+      "setcx18",
+      "setcx18:setcx18-00078"
     ],
     [
-      "index18",
-      "index18:index18-00141"
+      "setcx18",
+      "setcx18:setcx18-00141"
     ],
     [
-      "index18",
-      "index18:index18-00147"
+      "setcx18",
+      "setcx18:setcx18-00147"
     ],
     [
-      "index18",
-      "index18:index18-00214"
+      "setcx18",
+      "setcx18:setcx18-00214"
     ],
     [
-      "index18",
-      "index18:index18-00342"
+      "setcx18",
+      "setcx18:setcx18-00342"
     ],
     [
-      "index18",
-      "index18:index18-00343"
+      "setcx18",
+      "setcx18:setcx18-00343"
     ],
     [
-      "index18",
-      "index18:index18-00359"
+      "setcx18",
+      "setcx18:setcx18-00359"
     ],
     [
-      "index18",
-      "index18:index18-00377"
+      "setcx18",
+      "setcx18:setcx18-00377"
     ],
     [
-      "index18",
-      "index18:index18-00389"
+      "setcx18",
+      "setcx18:setcx18-00389"
     ],
     [
-      "index18",
-      "index18:index18-00435"
+      "setcx18",
+      "setcx18:setcx18-00435"
     ],
     [
-      "index18",
-      "index18:index18-00446"
+      "setcx18",
+      "setcx18:setcx18-00446"
     ],
     [
-      "index18",
-      "index18:index18-00488"
+      "setcx18",
+      "setcx18:setcx18-00488"
     ],
     [
-      "index18",
-      "index18:index18-00490"
+      "setcx18",
+      "setcx18:setcx18-00490"
     ],
     [
-      "index18",
-      "index18:index18-00501"
+      "setcx18",
+      "setcx18:setcx18-00501"
     ],
     [
-      "index18",
-      "index18:index18-00505"
+      "setcx18",
+      "setcx18:setcx18-00505"
     ],
     [
-      "index18",
-      "index18:index18-00535"
+      "setcx18",
+      "setcx18:setcx18-00535"
     ],
     [
-      "index18",
-      "index18:index18-00557"
+      "setcx18",
+      "setcx18:setcx18-00557"
     ],
     [
-      "index18",
-      "index18:index18-00578"
+      "setcx18",
+      "setcx18:setcx18-00578"
     ],
     [
-      "index18",
-      "index18:index18-00586"
+      "setcx18",
+      "setcx18:setcx18-00586"
     ],
     [
-      "index18",
-      "index18:index18-00648"
+      "setcx18",
+      "setcx18:setcx18-00648"
     ],
     [
-      "index18",
-      "index18:index18-00656"
+      "setcx18",
+      "setcx18:setcx18-00656"
     ],
     [
-      "index18",
-      "index18:index18-00663"
+      "setcx18",
+      "setcx18:setcx18-00663"
     ],
     [
-      "index18",
-      "index18:index18-00728"
+      "setcx18",
+      "setcx18:setcx18-00728"
     ],
     [
-      "index18",
-      "index18:index18-00763"
+      "setcx18",
+      "setcx18:setcx18-00763"
     ],
     [
-      "index18",
-      "index18:index18-00799"
+      "setcx18",
+      "setcx18:setcx18-00799"
     ],
     [
-      "index18",
-      "index18:index18-00808"
+      "setcx18",
+      "setcx18:setcx18-00808"
     ],
     [
-      "index18",
-      "index18:index18-00817"
+      "setcx18",
+      "setcx18:setcx18-00817"
     ],
     [
-      "index18",
-      "index18:index18-00842"
+      "setcx18",
+      "setcx18:setcx18-00842"
     ],
     [
-      "index18",
-      "index18:index18-00879"
+      "setcx18",
+      "setcx18:setcx18-00879"
     ],
     [
-      "index18",
-      "index18:index18-00887"
+      "setcx18",
+      "setcx18:setcx18-00887"
     ],
     [
-      "index18",
-      "index18:index18-00976"
+      "setcx18",
+      "setcx18:setcx18-00976"
     ],
     [
-      "index18",
-      "index18:index18-00978"
+      "setcx18",
+      "setcx18:setcx18-00978"
     ],
     [
-      "index18",
-      "index18:index18-00980"
+      "setcx18",
+      "setcx18:setcx18-00980"
     ],
     [
-      "index18",
-      "index18:index18-00985"
+      "setcx18",
+      "setcx18:setcx18-00985"
     ],
     [
-      "index18",
-      "index18:index18-00997"
+      "setcx18",
+      "setcx18:setcx18-00997"
     ],
     [
-      "index18",
-      "index18:index18-01010"
+      "setcx18",
+      "setcx18:setcx18-01010"
     ],
     [
-      "index18",
-      "index18:index18-01093"
+      "setcx18",
+      "setcx18:setcx18-01093"
     ],
     [
-      "index18",
-      "index18:index18-01111"
+      "setcx18",
+      "setcx18:setcx18-01111"
     ],
     [
-      "index18",
-      "index18:index18-01140"
+      "setcx18",
+      "setcx18:setcx18-01140"
     ],
     [
-      "index18",
-      "index18:index18-01157"
+      "setcx18",
+      "setcx18:setcx18-01157"
     ],
     [
-      "index18",
-      "index18:index18-01176"
+      "setcx18",
+      "setcx18:setcx18-01176"
     ],
     [
-      "index18",
-      "index18:index18-01213"
+      "setcx18",
+      "setcx18:setcx18-01213"
     ],
     [
-      "index18",
-      "index18:index18-01292"
+      "setcx18",
+      "setcx18:setcx18-01292"
     ],
     [
-      "index18",
-      "index18:index18-01310"
+      "setcx18",
+      "setcx18:setcx18-01310"
     ],
     [
-      "index18",
-      "index18:index18-01315"
+      "setcx18",
+      "setcx18:setcx18-01315"
     ],
     [
-      "index18",
-      "index18:index18-01327"
+      "setcx18",
+      "setcx18:setcx18-01327"
     ],
     [
-      "index18",
-      "index18:index18-01333"
+      "setcx18",
+      "setcx18:setcx18-01333"
     ],
     [
-      "index18",
-      "index18:index18-01355"
+      "setcx18",
+      "setcx18:setcx18-01355"
     ],
     [
-      "index18",
-      "index18:index18-01361"
+      "setcx18",
+      "setcx18:setcx18-01361"
     ],
     [
-      "index18",
-      "index18:index18-01387"
+      "setcx18",
+      "setcx18:setcx18-01387"
     ],
     [
-      "index18",
-      "index18:index18-01421"
+      "setcx18",
+      "setcx18:setcx18-01421"
     ],
     [
-      "index18",
-      "index18:index18-01450"
+      "setcx18",
+      "setcx18:setcx18-01450"
     ],
     [
-      "index18",
-      "index18:index18-01478"
+      "setcx18",
+      "setcx18:setcx18-01478"
     ],
     [
-      "index18",
-      "index18:index18-01484"
+      "setcx18",
+      "setcx18:setcx18-01484"
     ],
     [
-      "index18",
-      "index18:index18-01531"
+      "setcx18",
+      "setcx18:setcx18-01531"
     ],
     [
-      "index18",
-      "index18:index18-01539"
+      "setcx18",
+      "setcx18:setcx18-01539"
     ],
     [
-      "index18",
-      "index18:index18-01560"
+      "setcx18",
+      "setcx18:setcx18-01560"
     ],
     [
-      "index18",
-      "index18:index18-01568"
+      "setcx18",
+      "setcx18:setcx18-01568"
     ],
     [
-      "index18",
-      "index18:index18-01570"
+      "setcx18",
+      "setcx18:setcx18-01570"
     ],
     [
-      "index18",
-      "index18:index18-01635"
+      "setcx18",
+      "setcx18:setcx18-01635"
     ],
     [
-      "index18",
-      "index18:index18-01673"
+      "setcx18",
+      "setcx18:setcx18-01673"
     ],
     [
-      "index18",
-      "index18:index18-01716"
+      "setcx18",
+      "setcx18:setcx18-01716"
     ],
     [
-      "index18",
-      "index18:index18-01794"
+      "setcx18",
+      "setcx18:setcx18-01794"
     ],
     [
-      "index18",
-      "index18:index18-01797"
+      "setcx18",
+      "setcx18:setcx18-01797"
     ],
     [
-      "index18",
-      "index18:index18-01805"
+      "setcx18",
+      "setcx18:setcx18-01805"
     ],
     [
-      "index18",
-      "index18:index18-01828"
+      "setcx18",
+      "setcx18:setcx18-01828"
     ],
     [
-      "index18",
-      "index18:index18-01836"
+      "setcx18",
+      "setcx18:setcx18-01836"
     ],
     [
-      "index18",
-      "index18:index18-01921"
+      "setcx18",
+      "setcx18:setcx18-01921"
     ],
     [
-      "index18",
-      "index18:index18-01948"
+      "setcx18",
+      "setcx18:setcx18-01948"
     ],
     [
-      "index18",
-      "index18:index18-01986"
+      "setcx18",
+      "setcx18:setcx18-01986"
     ],
     [
-      "index18",
-      "index18:index18-02064"
+      "setcx18",
+      "setcx18:setcx18-02064"
     ],
     [
-      "index18",
-      "index18:index18-02082"
+      "setcx18",
+      "setcx18:setcx18-02082"
     ],
     [
-      "index18",
-      "index18:index18-02156"
+      "setcx18",
+      "setcx18:setcx18-02156"
     ],
     [
-      "index18",
-      "index18:index18-02158"
+      "setcx18",
+      "setcx18:setcx18-02158"
     ],
     [
-      "index18",
-      "index18:index18-02186"
+      "setcx18",
+      "setcx18:setcx18-02186"
     ],
     [
-      "index18",
-      "index18:index18-02194"
+      "setcx18",
+      "setcx18:setcx18-02194"
     ],
     [
-      "index18",
-      "index18:index18-02282"
+      "setcx18",
+      "setcx18:setcx18-02282"
     ],
     [
-      "index18",
-      "index18:index18-02283"
+      "setcx18",
+      "setcx18:setcx18-02283"
     ],
     [
-      "index18",
-      "index18:index18-02316"
+      "setcx18",
+      "setcx18:setcx18-02316"
     ],
     [
-      "index18",
-      "index18:index18-02351"
+      "setcx18",
+      "setcx18:setcx18-02351"
     ],
     [
-      "index18",
-      "index18:index18-02363"
+      "setcx18",
+      "setcx18:setcx18-02363"
     ],
     [
-      "index18",
-      "index18:index18-02371"
+      "setcx18",
+      "setcx18:setcx18-02371"
     ],
     [
-      "index18",
-      "index18:index18-02393"
+      "setcx18",
+      "setcx18:setcx18-02393"
     ],
     [
-      "index18",
-      "index18:index18-02401"
+      "setcx18",
+      "setcx18:setcx18-02401"
     ],
     [
-      "index18",
-      "index18:index18-02516"
+      "setcx18",
+      "setcx18:setcx18-02516"
     ],
     [
-      "index18",
-      "index18:index18-02525"
+      "setcx18",
+      "setcx18:setcx18-02525"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-00539"
+      "seriesa16",
+      "seriesa16:seriesa16-00539"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-00546"
+      "seriesa16",
+      "seriesa16:seriesa16-00546"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-00551"
+      "seriesa16",
+      "seriesa16:seriesa16-00551"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-00552"
+      "seriesa16",
+      "seriesa16:seriesa16-00552"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-00558"
+      "seriesa16",
+      "seriesa16:seriesa16-00558"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-00818"
+      "seriesa16",
+      "seriesa16:seriesa16-00818"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-00887"
+      "seriesa16",
+      "seriesa16:seriesa16-00887"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-00895"
+      "seriesa16",
+      "seriesa16:seriesa16-00895"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-01658"
+      "seriesa16",
+      "seriesa16:seriesa16-01658"
     ],
     [
-      "mushoku16",
-      "mushoku16:mushoku16-01976"
+      "seriesa16",
+      "seriesa16:seriesa16-01976"
     ]
   ],
   "pooled_matched_only": {
@@ -468,7 +468,7 @@
     "args": {
       "artifacts": [
         "ab_test_runtime/evidence_20260907/distill_eval__qwen3-14b-lr2e4_r16-h100-20260901.json",
-        "ab_test_runtime/evidence_20260907/distill_eval__qwen3-14b-lr2e4_r16-mushoku16-h100-20260904b.json"
+        "ab_test_runtime/evidence_20260907/distill_eval__qwen3-14b-lr2e4_r16-seriesa16-h100-20260904b.json"
       ],
       "arms": [
         "base",

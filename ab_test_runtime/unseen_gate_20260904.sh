@@ -51,7 +51,18 @@ run_one() {
     return 0
 }
 
-while IFS='|' read -r name clean zip book; do
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" /dev/stdin "$PY" <<'EOF'
+breathy_tenor_50s_m_fantasy	local_dataset_001.zip	local_source_001	ab_test_runtime/decontaminate/batch1/breathy_tenor_50s_m_fantasy/adapter
+husky_tenor_30s_m_literary	local_dataset_029.zip	local_source_025	ab_test_runtime/retrain_honest/husky_tenor_30s_m_literary/adapter
+husky_tenor_30s_m	local_dataset_062.zip	local_source_047	ab_test_runtime/retrain_honest/husky_tenor_30s_m/adapter
+silky_baritone_40s_m_scifi	local_dataset_019.zip	local_source_018	ab_test_runtime/decontaminate/batch3/silky_baritone_40s_m_scifi/adapter
+breathy_baritone_40s_m_military_2	local_dataset_032.zip	local_source_028	ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/adapter
+husky_baritone_40s_m_scifi	local_dataset_013.zip	local_source_012	ab_test_runtime/decontaminate/batch2/husky_baritone_40s_m_scifi/adapter
+EOF
+) || exit 1
+
+while IFS=$'\t' read -r name zip book clean; do
     [ -z "$name" ] && continue
     if ! build_holdout "$name" "$zip" "$book"; then
         echo "SKIP $name - holdout refused"
@@ -59,12 +70,5 @@ while IFS='|' read -r name clean zip book; do
     fi
     run_one "$name" "$R/lora_models/$name" shipped
     run_one "$name" "$R/$clean" clean
-done <<'EOF'
-breathy_tenor_50s_m_fantasy|ab_test_runtime/decontaminate/batch1/breathy_tenor_50s_m_fantasy/adapter|narrator_ralph_lister_gardens_of_the_moon_char1_vol01.zip|Ralph Lister Gardens of the Moon-converted
-husky_tenor_30s_m_literary|ab_test_runtime/retrain_honest/husky_tenor_30s_m_literary/adapter|narrator_cindy_kay_water_moon:_a_novel_[b0d26l1r1d]_char1_vol01.zip|Cindy Kay Water Moon: A Novel [B0D26L1R1D]
-husky_tenor_30s_m|ab_test_runtime/retrain_honest/husky_tenor_30s_m/adapter|narrator_various_waking_gods_[b01ngublbw]_char1_vol01.zip|Various Waking Gods [B01NGUBLBW]
-silky_baritone_40s_m_scifi|ab_test_runtime/decontaminate/batch3/silky_baritone_40s_m_scifi/adapter|narrator_todd_mclaren_altered_carbon_[b002v1o6x8]_char1_vol01.zip|Todd McLaren Altered Carbon [B002V1O6X8]
-breathy_baritone_40s_m_military_2|ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/adapter|narrator_qarie_marshall_wolverine:_road_of_bones_[1662042051]_char1_vol01.zip|Qarie Marshall Wolverine: Road of Bones [1662042051]
-husky_baritone_40s_m_scifi|ab_test_runtime/decontaminate/batch2/husky_baritone_40s_m_scifi/adapter|narrator_jon_lindstrom_nightfall_and_other_stories_[059341635x]_char1_vol01.zip|Jon Lindstrom Nightfall and Other Stories [059341635X]
-EOF
+done <<< "$rows"
 echo "ALL DONE"

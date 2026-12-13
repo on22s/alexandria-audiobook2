@@ -1,6 +1,6 @@
 """The source gate grades replacement characters and still refuses controls.
 
-WHY IT CHANGED. The gate refused a book at ANY U+FFFD. index18 - one of the
+WHY IT CHANGED. The gate refused a book at ANY U+FFFD. setcx18 - one of the
 four gold-annotated books every attribution goal measures on - carries 6,662 of
 them, 1.40% of the file, from a wrong-codec decode. It was excluded everywhere.
 
@@ -15,7 +15,7 @@ downstream parsing, so they are a different question from a lost accent.
 
 THE THRESHOLD IS EVIDENCE-BASED, NOT ROUND. 0.5% sits between the two measured
 figures for the same book, so the raw file is still rejected and the repaired
-one runs. These tests pin both sides of that, using index18's real numbers -
+one runs. These tests pin both sides of that, using setcx18's real numbers -
 a threshold that admitted the corrupt file would defeat the point.
 """
 import unittest
@@ -23,7 +23,7 @@ import unittest
 import generate_script
 
 
-TOTAL_CHARS = 476376          # index18
+TOTAL_CHARS = 476376          # setcx18
 CORRUPT_COUNT = 6662          # 1.398%
 REPAIRED_COUNT = 1235         # 0.259%
 
@@ -48,7 +48,7 @@ class SourceGateThresholdTest(unittest.TestCase):
     def test_the_limit_is_small_enough_to_stay_meaningful(self):
         """A limit set high enough to admit anything is not a gate.
 
-        1% would accept index18 uncorrected on some chapters; 5% would accept
+        1% would accept setcx18 uncorrected on some chapters; 5% would accept
         essentially any mis-decoded file. This pins the order of magnitude so
         a later 'just raise it a bit' has to argue with a number.
         """

@@ -1,6 +1,6 @@
 """A corpus file too damaged to read must stop work, not flavour it.
 
-index18 carries 6,662 replacement characters - 1.4% of its text against a 0.5%
+setcx18 carries 6,662 replacement characters - 1.4% of its text against a 0.5%
 gate - and no quotation mark or apostrophe survives. The bytes are literally
 EF BF BD, so the file was written after a lossy decode and the original
 characters are gone. 32 experiment artifacts name that book, and GOALS.md
@@ -100,7 +100,7 @@ class ParagraphStructureTest(unittest.TestCase):
 class InvisibleCharacterTest(unittest.TestCase):
     """Characters a reader cannot see, and text matching cannot survive.
 
-    index18 carries 318 zero-width joiners spliced between ellipsis
+    setcx18 carries 318 zero-width joiners spliced between ellipsis
     characters; three other books carry non-breaking spaces where a space
     belongs. Anything that locates a line in its source - the dialogue span
     map, the lexicon scan, chunk fingerprinting - fails on a character it

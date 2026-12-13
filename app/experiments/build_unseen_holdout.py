@@ -9,7 +9,7 @@ exists today". That was wrong, and cheaply checkable.
 Every dataset zip is a 200-clip slice of an audiobook that was segmented into
 dozens of 200-clip volumes. Matching the trained clips back by their absolute
 (start, end) offsets shows the whole shipped library was built from ONE volume
-per narrator: `narrator_ralph_lister_gardens_of_the_moon_char1_vol01` is all
+per narrator: `local_dataset_001` is all
 200 clips of source volume 15, and 51 further volumes of the same narrator have
 never been used by anything. This script assembles held-out sets from them.
 
@@ -28,7 +28,7 @@ per-actor blocks the chunking happened to produce, not how many people are in
 the recording, and the two come apart exactly where it matters:
 
     book                       within-vol  between-vol    truth
-    Gardens of the Moon           0.824       0.965       1 narrator
+    local_pilot_01           0.824       0.965       1 narrator
     Dracula [Audible Edition]     0.700       0.558       9-voice cast, caught
     Waking Gods ("Various")       0.528       0.619       cast, PASSED as 1 voice
     86-- (two named narrators)    0.728       0.745       ambiguous, PASSED
@@ -51,7 +51,7 @@ empty band between, the same way the identity gate's 0.45 does. It is a
 6-book calibration and should be revisited when a seventh disagrees.
 
 WHAT THIS IS NOT. Character identity is not established here. The clips carry
-speaker "UNKNOWN" and the dedup heatmap for Gardens of the Moon puts all 52
+speaker "UNKNOWN" and the dedup heatmap for local_pilot_01 puts all 52
 volumes at 0.59-0.75 with no cluster structure - one narrator performing every
 character. So a held-out sample is drawn from the SAME mixture of narration and
 character voices as the training slice, which is what makes it the right

@@ -2,20 +2,20 @@
 # Four books the app has never generated, against the current pipeline.
 #
 # WHY THESE. Goal 3.1's claim rests on four books; the corpus holds eight, and
-# the other four have never been generated once. index18 showed what an unseen
+# the other four have never been generated once. setcx18 showed what an unseen
 # book does to this pipeline - five distinct blockers, none of which any
 # previously-tested book had exposed - so these are where the next ones live.
 #
-# ORDER IS SMALLEST FIRST, deliberately. A blocker found on mushoku18 in three
-# hours is worth more than the same blocker found on arc4_volume10wn in eight,
+# ORDER IS SMALLEST FIRST, deliberately. A blocker found on seriesa18 in three
+# hours is worth more than the same blocker found on set7_part01 in eight,
 # and each book's result informs whether the next is worth starting.
 #
 # WHAT EACH IS FOR:
-#   mushoku18        20.3% quote imbalance, the highest in the corpus
-#   grimgar06        25 paragraphs of publisher matter, same series as
-#                    grimgar03 so the comparison is close
-#   mushoku23        large, 829 KB
-#   arc4_volume10wn  the fan-compiler "wn" format strip_known_front_matter was
+#   seriesa18        20.3% quote imbalance, the highest in the corpus
+#   seriesb06        25 paragraphs of publisher matter, same series as
+#                    seriesb03 so the comparison is close
+#   seriesa23        large, 829 KB
+#   set7_part01  the fan-compiler "wn" format strip_known_front_matter was
 #                    written for, never exercised on the current single-pass path
 #
 # COMPLETION ONLY. None has a gold fixture, so accuracy cannot be scored. That
@@ -116,7 +116,7 @@ PYEOF
 }
 
 failed_books=0; skipped_books=0; total_books=0; failed_names=""
-for book in mushoku18 grimgar06 mushoku23 arc4_volume10wn; do
+for book in seriesa18 seriesb06 seriesa23 set7_part01; do
     total_books=$((total_books + 1))
     echo ""
     echo "=== $book  $(date -u +%FT%TZ) ==="
@@ -145,7 +145,7 @@ for book in mushoku18 grimgar06 mushoku23 arc4_volume10wn; do
     grep -E "^Error" "$L/unseen_$book.log" | tail -2 | sed 's/^/  /' | cut -c1-95
 done
 echo ""
-# A BOOK THAT FAILED MUST NOT REPORT DONE. grimgar06 died on 2026-08-19 with
+# A BOOK THAT FAILED MUST NOT REPORT DONE. seriesb06 died on 2026-08-19 with
 # rc=1 ("chunk 29/70 failed validation after retries"), wrote no output, and
 # this script still printed DONE and exited 0 - so gpu_job.sh logged OK and the
 # chain counted the stage as a pass. One of four books produced nothing and

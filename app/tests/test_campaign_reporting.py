@@ -64,7 +64,7 @@ class CampaignReportingTests(unittest.TestCase):
             "    doc = {'status': 'complete', 'limit': limit, 'candidates_considered':limit, 'run_identity':{'limit':limit}, 'results':[{'term':'term'+str(i)} for i in range(limit)]}",
             "else:",
             "    out = root/'ab_test_runtime/experiments'/('lora_serving_eval__'+args[0]+'.json')",
-            "    doc = {'meta': {'validation': 'ok', 'finished': 1}, 'summary': {'base': {'n': 1, 'correct': 0}, 'lora': {'n': 1, 'correct': 1}}, 'rows': [dict(arm=a, id='index18:0', line='Hello', expected='ALICE', correct=(a == 'lora'), candidates=['ALICE'], in_candidates=True, predicted=('ALICE' if a == 'lora' else '')) for a in ('base', 'lora')]}",
+            "    doc = {'meta': {'validation': 'ok', 'finished': 1}, 'summary': {'base': {'n': 1, 'correct': 0}, 'lora': {'n': 1, 'correct': 1}}, 'rows': [dict(arm=a, id='setcx18:0', line='Hello', expected='ALICE', correct=(a == 'lora'), candidates=['ALICE'], in_candidates=True, predicted=('ALICE' if a == 'lora' else '')) for a in ('base', 'lora')]}",
             "out.parent.mkdir(parents=True, exist_ok=True)",
             "out.write_text(json.dumps(doc))",
         ]) + "\n")
@@ -78,7 +78,7 @@ class CampaignReportingTests(unittest.TestCase):
             "tag = sys.argv[sys.argv.index('--tag') + 1]",
             "(root/'captured_environment.json').write_text(os.environ['EXPERIMENT_ENV'])",
             "out = root/'ab_test_runtime/experiments'/('lora_serving_eval__'+tag+'.json')",
-            "out.write_text(json.dumps({'meta': {'validation': 'ok', 'finished': 1}, 'summary': {'base': {'n': 1, 'correct': 0}, 'lora': {'n': 1, 'correct': 1}}, 'rows': [dict(arm=a, id='index18:0', line='Hello', expected='ALICE', correct=(a == 'lora'), candidates=['ALICE'], in_candidates=True, predicted=('ALICE' if a == 'lora' else '')) for a in ('base', 'lora')]}))",
+            "out.write_text(json.dumps({'meta': {'validation': 'ok', 'finished': 1}, 'summary': {'base': {'n': 1, 'correct': 0}, 'lora': {'n': 1, 'correct': 1}}, 'rows': [dict(arm=a, id='setcx18:0', line='Hello', expected='ALICE', correct=(a == 'lora'), candidates=['ALICE'], in_candidates=True, predicted=('ALICE' if a == 'lora' else '')) for a in ('base', 'lora')]}))",
         ]) + "\n")
         self._write("app/experiments/pair_e_row.py", "\n".join([
             "import json, sys",

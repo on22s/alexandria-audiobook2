@@ -1316,7 +1316,7 @@ APP="/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app"
 OUT="/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_threepass"
 PY="$APP/env/bin/python"; LMS="/home/fakemitch/.lmstudio/bin/lms"
 cd "$APP" || exit 1
-BOOK="Arc 4 - Volume 10wn"
+BOOK="collect_7"
 MODEL="gemma-4-e4b-uncensored-hauhaucs-aggressive"
 mkdir -p "$OUT/three_pass" "$OUT/single_pass"
 "$LMS" unload --all >/dev/null 2>&1

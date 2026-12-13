@@ -1,7 +1,7 @@
 """Does telling the model to trust an adjacent speech tag over everything else help?
 
 This one comes straight out of a labelling failure rather than a hypothesis.
-Adjudicating grimgar03's keep-assault scene, the wide-context judge got 19 of
+Adjudicating seriesb03's keep-assault scene, the wide-context judge got 19 of
 19 wrong in a single way: it took names from surrounding prose instead of from
 the attribution tag sitting immediately beside the line.
 
@@ -32,9 +32,9 @@ ARMS, differing only in the system prompt:
 
 WHERE IT SHOULD AND SHOULD NOT WORK, registered before running. Adjacent tags
 are what speech-verb density measures, and the books differ nearly fourfold:
-grimgar03 62.5%, mushoku16 27.1%. So a real effect should be LARGER on
-grimgar03. A uniform gain across both books would suggest the sentence is doing
-something generic rather than exploiting tags, and a gain on mushoku16 alone
+seriesb03 62.5%, seriesa16 27.1%. So a real effect should be LARGER on
+seriesb03. A uniform gain across both books would suggest the sentence is doing
+something generic rather than exploiting tags, and a gain on seriesa16 alone
 would contradict the mechanism outright.
 
 The risk is a model that follows the rule too literally and attributes a line
@@ -64,8 +64,8 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "grimgar03")
-# GOLD follows BOOK by default. It used to hardcode grimgar03's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.

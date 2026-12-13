@@ -554,12 +554,14 @@
     , "tests.test_archive_member_types.ArchiveMemberTypeTests.test_validator_rejects_every_special_member_type"
   ]
   , "test_archived_corpus_failures": [
-    "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_dated_chains_resolve_all_books_before_dispatch"
+    "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_dataset_ids_restore_exact_inputs_without_changing_the_tag"
+    , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_dated_chains_resolve_all_books_before_dispatch"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_failed_workers_still_attempt_later_pairs_and_cannot_print_success"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_interrupt_preserves_130_and_does_not_dispatch_more_pairs"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_missing_mapping_refuses_before_worker"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_restored_zip_name_keeps_ampersand_and_drops_crlf"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_success_requires_all_three_workers"
+    , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_unreadable_local_inputs_fail_before_dispatch"
   ]
   , "test_argparse_help_strings": [
     "tests.test_argparse_help_strings.ArgparseHelpStringTest.test_no_help_string_contains_an_unescaped_percent"
@@ -3397,8 +3399,8 @@
   ]
   , "test_chapter_cuts": [
     "tests.test_chapter_cuts.Headings.test_control_has_same_count_and_avoids_headings"
-    , "tests.test_chapter_cuts.Headings.test_grimgar_needs_the_volume_line_then_a_numbered_title"
-    , "tests.test_chapter_cuts.Headings.test_mushoku_separators_match_only_whole_line_marks"
+    , "tests.test_chapter_cuts.Headings.test_seriesa_separators_match_only_whole_line_marks"
+    , "tests.test_chapter_cuts.Headings.test_seriesb_needs_the_volume_line_then_a_numbered_title"
     , "tests.test_chapter_cuts.MakeWindows.test_cut_restarts_the_stride_and_shortens_the_window_before_it"
     , "tests.test_chapter_cuts.MakeWindows.test_cuts_outside_range_or_duplicated_are_ignored"
     , "tests.test_chapter_cuts.MakeWindows.test_no_cuts_is_fixed_stride"
@@ -3856,7 +3858,7 @@
     , "tests.test_chunk_quality.AcceptedNearMissResumeTests.test_marker_cannot_resume_hard_failures_wrong_source_or_malformed_quality"
     , "tests.test_chunk_quality.AcceptedNearMissResumeTests.test_roundtrip_keeps_explicitly_accepted_real_near_miss"
     , "tests.test_chunk_quality.ChunkQualityTests.test_adaptive_split_fails_cleanly_when_both_halves_fail"
-    , "tests.test_chunk_quality.ChunkQualityTests.test_adaptive_split_handles_grimgar_sized_failure"
+    , "tests.test_chunk_quality.ChunkQualityTests.test_adaptive_split_handles_seriesb_sized_failure"
     , "tests.test_chunk_quality.ChunkQualityTests.test_adaptive_split_labels_full_and_split_attempt_telemetry"
     , "tests.test_chunk_quality.ChunkQualityTests.test_adaptive_split_recombines_and_carries_context"
     , "tests.test_chunk_quality.ChunkQualityTests.test_adaptive_split_recurses_when_a_half_itself_needs_splitting"
@@ -4976,6 +4978,7 @@
     , "tests.test_dataset_tone_spread.Correlate.test_it_reports_both_coefficients_and_their_p_values"
     , "tests.test_dataset_tone_spread.Correlate.test_too_few_points_is_not_a_correlation"
     , "tests.test_dataset_tone_spread.NameMatching.test_genuinely_different_names_still_differ"
+    , "tests.test_dataset_tone_spread.NameMatching.test_local_dataset_lookup_preserves_punctuation_and_refuses_missing_keys"
     , "tests.test_dataset_tone_spread.NameMatching.test_punctuation_differences_do_not_break_the_match"
     , "tests.test_dataset_tone_spread.ToneStats.test_a_degenerate_input_returns_no_statistic"
     , "tests.test_dataset_tone_spread.ToneStats.test_more_voices_are_looser_still"
@@ -6090,7 +6093,7 @@
     "tests.test_distill_eval_books.BookArgumentTests.test_duplicate_books_are_refused_not_deduplicated"
     , "tests.test_distill_eval_books.BookArgumentTests.test_every_book_named_once_is_accepted"
     , "tests.test_distill_eval_books.BookArgumentTests.test_every_default_book_has_a_gold_fixture"
-    , "tests.test_distill_eval_books.BookArgumentTests.test_grimgar03_is_the_largest_and_so_the_costliest_to_drop"
+    , "tests.test_distill_eval_books.BookArgumentTests.test_seriesb03_is_the_largest_and_so_the_costliest_to_drop"
     , "tests.test_distill_eval_books.BookArgumentTests.test_the_default_covers_all_four_gold_books"
     , "tests.test_distill_eval_books.BookArgumentTests.test_three_copies_are_refused_and_named_once"
     , "tests.test_distill_eval_books.BookArgumentTests.test_what_was_scored_is_recorded_as_data"
@@ -11001,6 +11004,7 @@
     "tests.test_local_book_names.LocalBookNameTests.test_local_names_stay_out_of_tracked_files"
     , "tests.test_local_book_names.LocalBookNameTests.test_normalized_titles_stems_and_upload_paths"
     , "tests.test_local_book_names.LocalBookNameTests.test_tracked_names_include_paths_and_json_but_exclude_local_data"
+    , "tests.test_local_book_names.LocalBookNameTests.test_tracked_symlink_target_and_new_mapping_keys"
   ]
   , "test_local_gpu_job": [
     "tests.test_local_gpu_job.LocalGpuJobTests.test_runner_uses_one_approved_lock_queue_and_checked_timeout"
@@ -21263,7 +21267,9 @@
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_final_regression_keeps_best_weights_while_publishing_final_run_metadata"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_interrupted_second_checkpoint_preserves_complete_first_safe_generation"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_less_than_half_success_refuses_all_adapter_and_metadata_publication"
+    , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_local_base_has_no_invented_revision"
     , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_non_oom_error_aborts_without_checkpoint_or_reclamation"
+    , "tests.test_training_oom_recovery.TrainingOOMLoopTests.test_training_pins_and_records_the_same_base_for_every_checkpoint"
     , "tests.test_training_oom_recovery.TrainingSampleIsolationTests.test_cpu_allocation_records_one_extra_trainable_gradient_set"
     , "tests.test_training_oom_recovery.TrainingSampleIsolationTests.test_failed_merge_cannot_mutate_prior_gradients_even_after_first_attempt_is_combined"
     , "tests.test_training_oom_recovery.TrainingSampleIsolationTests.test_failure_before_backward_restores_exact_previous_gradients"

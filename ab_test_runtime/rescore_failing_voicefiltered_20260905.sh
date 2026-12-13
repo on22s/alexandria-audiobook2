@@ -47,6 +47,8 @@ LORA="$R/lora_models"
 [ -n "$(has_adapters "$LORA")" ] || { echo "no shipped adapters found" >&2; exit 1; }
 echo "shipped adapters: $LORA"
 
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" "$R/ab_test_runtime/rescore_failing_list.tsv" "$PY") || exit 1
 while IFS=$'\t' read -r name zip book libscore; do
     [ -z "$name" ] && continue
     art="$R/ab_test_runtime/experiments/rescore_vf__${name}.json"
@@ -70,5 +72,5 @@ while IFS=$'\t' read -r name zip book libscore; do
     rc=$?
     ts="$(date -Is)"
     echo "[$ts] GATE $name rc=$rc (library $libscore)"
-done < "$R/ab_test_runtime/rescore_failing_list.tsv"
+done <<< "$rows"
 echo "ALL DONE $(date -Is)"

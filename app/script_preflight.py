@@ -655,7 +655,7 @@ def _finding(severity, code, message, entry_numbers=None, **details):
 # count, and the per-entry audit blocked at any count - so a repaired book
 # generated single-pass and was refused three-pass, for the same input.
 #
-# 0.5% sits between index18 corrupt (1.40%) and index18 after deterministic
+# 0.5% sits between setcx18 corrupt (1.40%) and setcx18 after deterministic
 # repair (0.26%), so a mis-decoded file is still rejected and a repaired one
 # runs. Raising it is a decision about accepting damaged prose, and belongs
 # here where every caller sees the same number.
@@ -2883,7 +2883,7 @@ def find_adjacent_duplicate_blocks(texts, source_text, *, source_normalized=None
                 source_occurrences = get_source_block_occurrences(
                     source_normalized, left, count_phrase=count_phrase)
                 # A block the SOURCE itself repeats is faithful
-                # transcription, not a defect. grimgar03 opens with its
+                # transcription, not a defect. seriesb03 opens with its
                 # title eight times; the whole-book gate rejected the
                 # finished book for reproducing it, after all 49 chunks had
                 # generated cleanly. script_repair.py already made this
@@ -3276,7 +3276,7 @@ def audit_script(entries, source_text=None, is_generic_speaker_fn=None):
             # Non-blocking: the SOURCE gate already decided whether this book's
             # damage is acceptable. Re-refusing here would mean a source we
             # admitted could never produce an entry we accept - which is how
-            # index18 passed the front door and then failed at chunk 31.
+            # setcx18 passed the front door and then failed at chunk 31.
             findings.append(_finding("manual_review", "replacement_character",
                                      "Entry contains replacement characters "
                                      "the source gate already accepted.",

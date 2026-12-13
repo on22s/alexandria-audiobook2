@@ -36,14 +36,19 @@ get_local_dataset_rows() {
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as source:
     for row in json.load(source)["books"]:
-        print(row["dataset"], row["dataset"], row["book"], sep="\t")
+        print(row.get("tag", row["dataset"]), row["dataset"], row["book"], sep="\t")
 ' "$list") || return 1
     else
         rows=$(cat "$list") || return 1
     fi
     while IFS=$'\t' read -r name zip book score; do
         [[ -n $name ]] || continue
-        if [[ $book == local_book_* ]]; then
+        if [[ $zip == local_dataset_*.zip ]]; then
+            zip=$(get_local_book "$root" "${zip%.zip}") || return 1
+        fi
+        if [[ $book == local_source_* ]]; then
+            book=$(get_local_book "$root" "$book") || return 1
+        elif [[ $book == local_book_* ]]; then
             title=$(get_local_book "$root" "$book") || return 1
             slug=${title,,}
             zip=${zip/"$book"/"${slug// /_}"}

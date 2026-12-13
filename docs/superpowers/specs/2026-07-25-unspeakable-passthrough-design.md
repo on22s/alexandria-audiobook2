@@ -8,7 +8,7 @@ session can implement without re-deriving the investigation._
 Symbols and code-switched text pass every gate in the pipeline and reach TTS as
 literal text. The segment fidelity gate verifies text is **preserved**, never
 that it is **speakable**, so a scene-break glyph or a pictographic kana sails
-through while the run reports success. On `mushoku16`, **57 of 76 `■`
+through while the run reports success. On `seriesa16`, **57 of 76 `■`
 survived into the final script** alongside `'Eris pouts, her mouth へ.'`, and
 the run reported a single failure.
 
@@ -19,9 +19,9 @@ Measured against the 356 diagnostic failures in
 
 | claim | verdict |
 |---|---|
-| Symbols cause chunk failures | **No.** Excluding index18 (whose "symbols" are U+FFFD), 3 of 152 failures contain a symbol = 2%, *below* the 18% baseline rate for random chunks. |
-| Code-switching causes failures | **No.** 0 of 356 failures contain CJK, despite `arc4_volume10wn` holding 340 CJK characters. |
-| These corrupt the output silently | **Yes.** 28 of 1,995 `mushoku16` entries reached the script carrying unvoiceable characters. |
+| Symbols cause chunk failures | **No.** Excluding setcx18 (whose "symbols" are U+FFFD), 3 of 152 failures contain a symbol = 2%, *below* the 18% baseline rate for random chunks. |
+| Code-switching causes failures | **No.** 0 of 356 failures contain CJK, despite `set7_part01` holding 340 CJK characters. |
+| These corrupt the output silently | **Yes.** 28 of 1,995 `seriesa16` entries reached the script carrying unvoiceable characters. |
 
 Do not implement this expecting failure counts to improve. They will not move.
 The win is audio quality, and it is invisible to every metric currently
@@ -57,7 +57,7 @@ narrator speaks".
 return not any(char.isalnum() for char in str(text or ""))
 ```
 
-It only fires when an entry has **no** alphanumerics at all. `mushoku16`'s
+It only fires when an entry has **no** alphanumerics at all. `seriesa16`'s
 glyphs are embedded inside otherwise-speakable prose:
 
 ```
@@ -104,7 +104,7 @@ so never quote unfiltered counts.
 Two consequences for sizing:
 
 - **This is broad but shallow.** Nearly every book has a few; almost none have
-  many. `mushoku16`'s 1.40% sits at the **86th percentile** — it was already a
+  many. `seriesa16`'s 1.40% sits at the **86th percentile** — it was already a
   worse-than-typical case, not a representative one.
 - **Scene breaks are the whole game.** 105,897 occurrences against 17,115 for
   verbalization. Build the pause conversion first; the `VERBALIZE` table is a
@@ -113,7 +113,7 @@ Two consequences for sizing:
 The severe tail is almost entirely **Nisio Issin**: Katanagatari vols 1-4
 (29-38% of paragraphs) and the whole Monogatari series (24-38%), which use `◇`
 and `─` as scene separators at enormous density. Note that
-**`owarimonogatari3` is already in the A/B matrix** — model benchmarking has
+**`seriesd3` is already in the A/B matrix** — model benchmarking has
 been running against one of the most symbol-dense books in the library.
 
 ### Character frequency (250 sampled affected novels)
@@ -361,7 +361,7 @@ zero for the scene-break and verbalize classes across all 11 books.
   text, that is a separate decision.
 - Sizing is now measured rather than guessed (see Library prevalence above):
   median book 0.26% of paragraphs, only 1.5% of novels above 10%. The extended
-  corpus will likely read milder than `mushoku16`, which is at the 86th
+  corpus will likely read milder than `seriesa16`, which is at the 86th
   percentile.
 - Scene-break conversion alone captures ~86% of all occurrences. If time is
   limited, build that and defer verbalization, emoji policy and emoticons.

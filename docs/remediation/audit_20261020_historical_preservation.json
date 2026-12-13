@@ -83,7 +83,7 @@
       "sha256": "b2ea77a108a97e020c303de062446a20251a6e255dc7c3d83fbadab036b35773"
     },
     {
-      "path": "ab_test_runtime/experiments/three_pass_grimgar25_20260815/run.sh",
+      "path": "ab_test_runtime/experiments/three_pass_seriesb25_20260815/run.sh",
       "bytes": 1055,
       "sha256": "6fd52da920666bddab915dfb333ff510606fdc5b7a72805718d3d19810847bac"
     },

@@ -38,7 +38,7 @@ from three_pass_generate import get_deterministic_named_entry
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("grimgar03", "index18", "mushoku16", "owarimonogatari3")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 SPECIAL = {"UNKNOWN", "UNNAMED", "NOT_DIALOGUE"}
 
 
@@ -77,7 +77,7 @@ def agreement_analysis():
         disagree = [0, 0]
         for gid, expected in want.items():
             # cascade_state keys are the numeric part of the gold id:
-            # "grimgar03-00001" is stored as "1".
+            # "seriesb03-00001" is stored as "1".
             short = str(int(gid.rsplit("-", 1)[-1])) if "-" in gid else gid
             a = (w1.get(short) or w1.get(gid) or "").upper()
             b = (w4.get(short) or w4.get(gid) or "").upper()

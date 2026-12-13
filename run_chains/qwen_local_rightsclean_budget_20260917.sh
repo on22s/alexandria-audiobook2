@@ -27,7 +27,7 @@ start_managed_server "$PORT" "$STAGE_LOG_DIR/server.log" 180 2 "$BIN" -m "$MODEL
 
 sha=$(sha256sum "$ADAPTER" | awk '{print $1}')
 export EXPERIMENT_ENV="{\"available\":true,\"loaded\":true,\"gpu\":\"AMD Radeon RX 9070 XT\",\"model_format\":\"Q4_K_M base + f16 LoRA\",\"runtime\":\"llama.cpp-hip (Manjaro package)\",\"context_length\":32768,\"parallel\":1,\"adapter_sha256\":\"$sha\",\"adapter\":\"rights-clean stack (20 PDNC + RiQuA + prose plays), 2026-09-14\",\"instrument\":\"in-repo product harness, batch 25, max_tokens 4096, request-level JSON schema, reasoning low with server --reasoning-budget 1024\"}"
-for book in grimgar03 index18 mushoku16 owarimonogatari3; do
+for book in seriesb03 setcx18 seriesa16 seriesd3; do
     TAG="qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-${book}-20260917"
     run_stage "qwen_local_rc_$book" 4h -- \
         env REQUIRE_VRAM_GB=0 \

@@ -10,7 +10,7 @@ raised
     TypeError: Object of type ThreePassModelProfile is not JSON serializable
 
 as soon as a profile was configured. It surfaced running --dedupe-speakers on
-index18: the run died inside a cache write that its own comment calls
+setcx18: the run died inside a cache write that its own comment calls
 "best-effort".
 
 three_pass_generate had already worked around this locally with

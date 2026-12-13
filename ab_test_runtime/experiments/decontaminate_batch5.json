@@ -7,7 +7,7 @@
   {
    "adapter": "warm_baritone_30s_m_fantasy_1",
    "role": "failure",
-   "dataset": "narrator_cliff_kurt_local_book_b_char1_vol01",
+   "dataset": "local_dataset_039",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_2212.wav",
@@ -22,7 +22,7 @@
   {
    "adapter": "warm_baritone_30s_m_fantasy_2",
    "role": "failure",
-   "dataset": "narrator_robert_west_damsels_of_jormia_char1_vol01",
+   "dataset": "local_dataset_034",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_3008.wav",
@@ -37,7 +37,7 @@
   {
    "adapter": "warm_baritone_30s_m_scifi",
    "role": "failure",
-   "dataset": "narrator_jay_snyder_ex_heroes_char1_vol01",
+   "dataset": "local_dataset_043",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_2813.wav",
@@ -52,7 +52,7 @@
   {
    "adapter": "warm_baritone_40s_m_1",
    "role": "failure",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char8_vol01",
+   "dataset": "local_dataset_053",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_4611.wav",
@@ -67,7 +67,7 @@
   {
    "adapter": "warm_baritone_40s_m_2",
    "role": "failure",
-   "dataset": "narrator_gareth_armstrong_the_devastation_of_baal_space_marine_conquests_warhammer_40000_book_1_b07ctt3bgq_char1_vol01",
+   "dataset": "local_dataset_070",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_3801.wav",
@@ -82,7 +82,7 @@
   {
    "adapter": "warm_baritone_40s_m_4",
    "role": "failure",
-   "dataset": "narrator_paul_boehmer_vampire_hunter_d_char1_vol01",
+   "dataset": "local_dataset_071",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_0200.wav",
@@ -97,7 +97,7 @@
   {
    "adapter": "warm_baritone_40s_m_5",
    "role": "failure",
-   "dataset": "narrator_rc_bray_lost_gods_char1_vol01",
+   "dataset": "local_dataset_016",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_3811.wav",
@@ -112,7 +112,7 @@
   {
    "adapter": "warm_baritone_40s_m_military",
    "role": "failure",
-   "dataset": "narrator_simon_vance_the_blinding_knife_b0096gj7g2_char1_vol01",
+   "dataset": "local_dataset_003",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_9000.wav",
@@ -127,7 +127,7 @@
   {
    "adapter": "warm_baritone_40s_m_scifi",
    "role": "failure",
-   "dataset": "narrator_c_j_mission_monster_core_2_1774241641_char1_vol01",
+   "dataset": "local_dataset_038",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_0204.wav",
@@ -142,7 +142,7 @@
   {
    "adapter": "warm_baritone_50s_m",
    "role": "failure",
-   "dataset": "narrator_jot_davies_the_vagrant_b00vus19w4_char1_vol01",
+   "dataset": "local_dataset_021",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_1411.wav",

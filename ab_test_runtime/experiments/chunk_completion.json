@@ -51,7 +51,7 @@
           "total": 80
         },
         {
-          "book": "Arc 4 - Volume 10wn",
+          "book": "collect_7",
           "status": "failed",
           "accepted": 38,
           "total": 155
@@ -277,7 +277,7 @@
       "completion_pct": 17.5
     },
     {
-      "book": "Arc 4 - Volume 10wn",
+      "book": "collect_7",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 155,

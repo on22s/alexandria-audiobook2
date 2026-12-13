@@ -12,7 +12,7 @@ such books, which is right, and is why it measures 1 of 29 saved books.
 THE MAP DOES NOT COME FROM THE MODEL, so it does not need the model re-run.
 `dialogue_spans.mark_entries` locates each entry's text in the SOURCE and reads
 the convention from there. Measured on the worst case in the library -
-arc4_volume10wn, the 2%-retention book - it still locates 89.4% of entries and
+set7_part01, the 2%-retention book - it still locates 89.4% of entries and
 marks 770 spoken. So 29 books can be re-founded on evidence for the cost of
 some CPU, instead of ~37 hours of regeneration.
 

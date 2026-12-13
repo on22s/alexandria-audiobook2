@@ -5600,7 +5600,7 @@ def get_name_attestation_verdict(name, source_text, min_attestations=MIN_NAME_AT
     # Match case-insensitively and judge by the first letter, because str.title()
     # capitalises after every non-letter: "BRI-CHAN".title() is "Bri-Chan" but
     # the book writes "Bri-chan". That spelling mismatch rejected three real
-    # grimgar03 characters - Bri-chan (55 mentions), Zodiac-kun, Barbara-sensei -
+    # seriesb03 characters - Bri-chan (55 mentions), Zodiac-kun, Barbara-sensei -
     # as inventions, which is every honorific-suffixed name in a translated work.
     occurrences = list(re.finditer(r"(?<!\w)" + re.escape(name) + r"(?!\w)",
                                    source_text, re.IGNORECASE))

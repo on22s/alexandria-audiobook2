@@ -7802,7 +7802,7 @@
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__local-owarimonogatari3-diagnostic-20260907.json",
+   "artifact": "lora_serving_eval__local-seriesd3-diagnostic-20260907.json",
    "reason": "no PDNC rows"
   },
   {
@@ -7826,19 +7826,19 @@
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-grimgar03-20260914.json",
+   "artifact": "lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-seriesb03-20260914.json",
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-index18-20260914.json",
+   "artifact": "lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-setcx18-20260914.json",
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-mushoku16-20260914.json",
+   "artifact": "lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-seriesa16-20260914.json",
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-owarimonogatari3-20260914.json",
+   "artifact": "lora_serving_eval__muse-glimmer-30b-base-local-9070xt-product-batch25-q3-jsonschema-reasoninglow-seriesd3-20260914.json",
    "reason": "no PDNC rows"
   },
   {
@@ -7970,15 +7970,15 @@
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__new-author_heldout_balanced-grimgar03.json",
+   "artifact": "lora_serving_eval__new-author_heldout_balanced-seriesb03.json",
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__new-speaker_hardcases_split_nonmajor-grimgar03.json",
+   "artifact": "lora_serving_eval__new-speaker_hardcases_split_nonmajor-seriesb03.json",
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__new-speaker_longcontext_tophalf_5epoch-grimgar03.json",
+   "artifact": "lora_serving_eval__new-speaker_longcontext_tophalf_5epoch-seriesb03.json",
    "reason": "no PDNC rows"
   },
   {
@@ -8070,19 +8070,19 @@
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-grimgar03-20260917.json",
+   "artifact": "lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-seriesb03-20260917.json",
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-index18-20260917.json",
+   "artifact": "lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-setcx18-20260917.json",
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-mushoku16-20260917.json",
+   "artifact": "lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-seriesa16-20260917.json",
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-owarimonogatari3-20260917.json",
+   "artifact": "lora_serving_eval__qwen3-14b-rightsclean-local-9070xt-product-batch25-budget1024-schema-seriesd3-20260917.json",
    "reason": "no PDNC rows"
   },
   {
@@ -8354,11 +8354,11 @@
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__qwen38-index18-UD-Q2_K_XL-graphs_off-a6000-tnr0-20260902.json",
+   "artifact": "lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-graphs_off-a6000-tnr0-20260902.json",
    "reason": "no PDNC rows"
   },
   {
-   "artifact": "lora_serving_eval__qwen38-index18-UD-Q2_K_XL-reasoning_off-a6000-tnr0-20260902.json",
+   "artifact": "lora_serving_eval__qwen38-setcx18-UD-Q2_K_XL-reasoning_off-a6000-tnr0-20260902.json",
    "reason": "no PDNC rows"
   },
   {

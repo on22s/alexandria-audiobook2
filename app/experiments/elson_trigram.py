@@ -168,8 +168,8 @@ def split_id(row_id):
     """-> (book, quote id) for both artifact id conventions.
 
     PDNC arms write "<fixture>:<quote id>"; the light-novel arms write a bare
-    "index18-00017". Reading the second as the first made the book name
-    "index18-00017", every gold lookup missed, and the run reported zero rows
+    "setcx18-00017". Reading the second as the first made the book name
+    "setcx18-00017", every gold lookup missed, and the run reported zero rows
     with no error - the shape of failure this file exists to avoid.
     """
     book, sep, quote = (row_id or "").partition(":")

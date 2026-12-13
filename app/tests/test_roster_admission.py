@@ -1,7 +1,7 @@
 """Every path that adds a name to the roster must use the same gate.
 
 The roster is fed back to every later batch as the list of established
-characters, so one bad name there propagates: measured on mushoku16, WEARING
+characters, so one bad name there propagates: measured on seriesa16, WEARING
 was invented at entry 11 and reached entry 1,106. build_roster guards
 admission with MIN_ROSTER_ATTESTATIONS, deliberately stricter than the
 per-entry output gate, because a roster mistake is repeated and an entry

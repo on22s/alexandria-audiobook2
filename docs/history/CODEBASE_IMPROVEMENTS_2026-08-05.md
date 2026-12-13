@@ -16,8 +16,8 @@ largely where it was.
 
 | book | base | +LoRA |
 | --- | ---: | ---: |
-| grimgar03 | 64.4% | **80.3%** |
-| owarimonogatari3 | 45.7% | **57.4%** |
+| seriesb03 | 64.4% | **80.3%** |
+| seriesd3 | 45.7% | **57.4%** |
 | overall | 58.9% | **73.5%** |
 
 And `distill_eval__pdnc_only.json`, 772 lines, positive on all four books,

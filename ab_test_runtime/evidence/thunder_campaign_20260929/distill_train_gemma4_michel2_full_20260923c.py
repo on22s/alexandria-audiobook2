@@ -4,10 +4,10 @@ The cost curve made the cascade a 70B-class commitment: a 32B scored -2.2 on
 routed rows and a 27B +3.0/+3.7, against the 70B's +11.1 to +22.0. This is the
 attempt to move that capability into the 14B instead of renting it per book.
 
-`distill_collect` produced 1,091 rows from two books with no gold - grimgar06
-(498) and mushoku18 (593) - each one a line where two cheap passes disagreed
+`distill_collect` produced 1,091 rows from two books with no gold - seriesb06
+(498) and seriesa18 (593) - each one a line where two cheap passes disagreed
 and the 70B answered. The overlap check said the teacher supplies an answer
-neither cheap pass produced on 26% of grimgar06's rows and 45% of mushoku18's,
+neither cheap pass produced on 26% of seriesb06's rows and 45% of seriesa18's,
 so there is something to learn rather than a re-weighting of existing guesses.
 
 THE PROMPT MUST MATCH PRODUCTION. The adapter is only useful if it drops into
@@ -18,7 +18,7 @@ real mismatch between training and inference and it is the most likely reason
 this fails: the model would be trained one-at-a-time and used in batches.
 Recorded here rather than discovered later.
 
-EVALUATION IS CROSS-BOOK BY CONSTRUCTION. grimgar06 and mushoku18 share no
+EVALUATION IS CROSS-BOOK BY CONSTRUCTION. seriesb06 and seriesa18 share no
 rows with the four gold books, so scoring the adapter on those four measures
 transfer, not memorisation. Run `distill_eval.py` after training; do not read
 the training loss as a result.

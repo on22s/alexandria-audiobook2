@@ -20,7 +20,7 @@ QUALIFICATION_CORPUS="${QUALIFICATION_CORPUS:-$SCRIPT_DIR/qualification_corpus.t
 QUALIFICATION_TIMEOUT_SECONDS="${QUALIFICATION_TIMEOUT_SECONDS:-900}"
 RUN_FAILURES=0
 cd "$APP" || exit 1
-BOOK="Arc 4 - Volume 10wn"
+BOOK=collect_7
 GEMMA="gemma-4-e4b-uncensored-hauhaucs-aggressive"
 QWEN9="qwen3.5-9b-uncensored-hauhaucs-aggressive"
 QWEN27="qwen3.6-27b-uncensored-hauhaucs-aggressive"
@@ -165,6 +165,10 @@ phase () {  # backend engine
 }
 
 main () {
+  source "$SCRIPT_DIR/../run_chains/lib/local_books.sh" || return 1
+  BOOK=$(get_local_book "$SCRIPT_DIR/.." collect_7) || return 1
+  BOOK=${BOOK##*/}
+  BOOK=${BOOK%.txt}
   ORIGINAL_MODEL="$(get_model)"
   set_model "$ORIGINAL_MODEL"  # preflight effective config/mode before any runtime mutation
   trap 'set_model "$ORIGINAL_MODEL"' EXIT

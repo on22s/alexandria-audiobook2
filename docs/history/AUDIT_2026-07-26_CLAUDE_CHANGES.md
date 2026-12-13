@@ -174,9 +174,9 @@ File: `app/fixtures/attribution_gold.json:68`
 
 The fixture contains exact duplicate identities:
 
-- `mushoku16-00716`: 3 copies
-- `mushoku16-00717`: 2 copies
-- `mushoku16-00723`: 2 copies
+- `seriesa16-00716`: 3 copies
+- `seriesa16-00717`: 2 copies
+- `seriesa16-00723`: 2 copies
 
 `score_run` iterates every fixture entry. Three real lines therefore contribute
 seven votes to accuracy and confusion results, skewing model comparisons.

@@ -6,7 +6,7 @@
  "results": [
   {
    "adapter": "breathy_alto_50s_f_fantasy",
-   "dataset": "narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control",
+   "dataset": "local_dataset_014_control",
    "num_samples_trained": 180,
    "final_loss": 4.1626470261149935,
    "rows": [
@@ -259,7 +259,7 @@
   },
   {
    "adapter": "silky_baritone_30s_m",
-   "dataset": "narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01_control",
+   "dataset": "local_dataset_023_control",
    "num_samples_trained": 180,
    "final_loss": 4.101599415143331,
    "rows": [

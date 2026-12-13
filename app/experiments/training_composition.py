@@ -3,14 +3,14 @@
 The learning curve saturates near 800 rows, so volume is exhausted and
 composition is the remaining variable. One pattern is visible in what we have:
 
-    training books        grimgar06, mushoku18 (+ arc4_volume10wn, mushoku23)
-    mushoku16             same series as mushoku18 - largest gain, +9.0
-    grimgar03             same series as grimgar06 - +4.2
-    owarimonogatari3      no same-series data - +4.3, and 3 of the 5 character
+    training books        seriesb06, seriesa18 (+ set7_part01, seriesa23)
+    seriesa16             same series as seriesa18 - largest gain, +9.0
+    seriesb03             same series as seriesb06 - +4.2
+    seriesd3      no same-series data - +4.3, and 3 of the 5 character
                           regressions
-    index18               no same-series data - +7.6, the SECOND LARGEST gain
+    setcx18               no same-series data - +7.6, the SECOND LARGEST gain
 
-index18 already breaks it at the book level. That is why this is run at
+setcx18 already breaks it at the book level. That is why this is run at
 character level, where there are roughly twenty points rather than four, and
 why the result is reported as suggestive.
 
@@ -32,17 +32,17 @@ sys.path.insert(0, APP)
 from experiments.stats import exact_mcnemar
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("grimgar03", "index18", "mushoku16", "owarimonogatari3")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 SPECIAL = {"UNKNOWN", "UNNAMED", "NOT_DIALOGUE"}
 LEAD_SHARE = 0.05
 
 # Series membership, by the book naming already used throughout the corpus.
-SERIES = {"grimgar03": "grimgar", "grimgar06": "grimgar",
-          "mushoku16": "mushoku", "mushoku18": "mushoku",
-          "mushoku23": "mushoku", "index18": "index",
-          "owarimonogatari3": "owarimonogatari",
-          "arc4_volume10wn": "arc4"}
-TRAINED_ON = ("grimgar06", "mushoku18", "arc4_volume10wn", "mushoku23")
+SERIES = {"seriesb03": "seriesb", "seriesb06": "seriesb",
+          "seriesa16": "seriesa", "seriesa18": "seriesa",
+          "seriesa23": "seriesa", "setcx18": "index",
+          "seriesd3": "seriesd",
+          "set7_part01": "set7"}
+TRAINED_ON = ("seriesb06", "seriesa18", "set7_part01", "seriesa23")
 
 
 def leads_for(book):
@@ -133,7 +133,7 @@ def main():
           f"{(seen_mean - unseen_mean)*100:+.1f} points in favour of "
           f"{'seen' if seen_mean > unseen_mean else 'unseen'} series")
     print("\n  SUGGESTIVE ONLY. Two series with in-training data and two "
-          "without cannot\n  establish a compositional effect, and index18 - "
+          "without cannot\n  establish a compositional effect, and setcx18 - "
           "no same-series data, second\n  largest gain - already contradicts "
           "the simple story at book level. A four\n  point pattern is exactly "
           "what was retracted for the contiguity mechanism.\n  Testing this "

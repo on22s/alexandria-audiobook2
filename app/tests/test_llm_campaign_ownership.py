@@ -86,7 +86,7 @@ if '--out' in args:
  doc={fx['book']:{a:{'n':len(rows),'correct':len(rows),'rows':rows} for a in ('base','lora')}}
 else:
  out=r/'ab_test_runtime/experiments'/('lora_serving_eval__'+args[args.index('--tag')+1]+'.json')
- doc={'meta': {'validation': 'ok', 'finished': 1}, 'summary': {'base': {'n': 1, 'correct': 0}, 'lora': {'n': 1, 'correct': 1}}, 'rows': [dict(arm=a, id='index18:0', line='Hello', expected='ALICE', correct=(a == 'lora'), candidates=['ALICE'], in_candidates=True, predicted=('ALICE' if a == 'lora' else '')) for a in ('base', 'lora')]}
+ doc={'meta': {'validation': 'ok', 'finished': 1}, 'summary': {'base': {'n': 1, 'correct': 0}, 'lora': {'n': 1, 'correct': 1}}, 'rows': [dict(arm=a, id='setcx18:0', line='Hello', expected='ALICE', correct=(a == 'lora'), candidates=['ALICE'], in_candidates=True, predicted=('ALICE' if a == 'lora' else '')) for a in ('base', 'lora')]}
 out.write_text(json.dumps(doc))
 '''
         for name in ('pdnc_eval.py', 'lora_serving_eval.py'):

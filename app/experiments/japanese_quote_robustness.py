@@ -66,7 +66,7 @@ def main():
     for p in sorted(glob.glob(aozora + "/*.txt")):
         jobs.append((os.path.basename(p)[:-4] + " (ja)",
                      open(p, encoding="utf-8").read()))
-    for book in ("index18", "grimgar03"):
+    for book in ("setcx18", "seriesb03"):
         p = M + f"inputs/{book}.txt"
         if os.path.exists(p):
             jobs.append((book + " (en)", open(p, encoding="utf-8").read()))

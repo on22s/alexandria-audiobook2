@@ -111,7 +111,7 @@ def build_deterministic_repair(entries, source_text, merge_empty_into_pause=True
         #      faithful transcription. Deleting a copy would corrupt the text
         #      the model was asked to reproduce exactly.
         #
-        # grimgar03 opens with its title 8 times - the source carries it 49
+        # seriesb03 opens with its title 8 times - the source carries it 49
         # times in all - and every one of 17 attempts was rejected for
         # correctly reproducing that. The book could not be generated at all.
         if occurrences is None or occurrences == 0:

@@ -5,14 +5,14 @@
  "ecapa_error": null,
  "results": [
   {
-   "adapter": "narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861",
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char1_vol01_control",
+   "adapter": "local_dataset_046_control_1789349861",
+   "dataset": "local_dataset_046_control",
    "num_samples_trained": 180,
    "final_loss": 4.038698062631819,
    "rows": [
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3200.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_0.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3200.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_0.wav",
      "dur_ratio": 0.733,
      "vtl_ratio": 1.0167,
      "f0_median_ratio": 1.5961,
@@ -23,8 +23,8 @@
      "ecapa": 0.47826698422431946
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3214.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_1.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3214.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_1.wav",
      "dur_ratio": 1.002,
      "vtl_ratio": 0.9886,
      "f0_median_ratio": 0.4913,
@@ -35,8 +35,8 @@
      "ecapa": 0.09874970465898514
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3220.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_2.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3220.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_2.wav",
      "dur_ratio": 0.992,
      "vtl_ratio": 0.9777,
      "f0_median_ratio": 0.7112,
@@ -47,8 +47,8 @@
      "ecapa": 0.0837288647890091
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3228.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_3.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3228.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_3.wav",
      "dur_ratio": 0.884,
      "vtl_ratio": 1.0273,
      "f0_median_ratio": 0.798,
@@ -59,8 +59,8 @@
      "ecapa": 0.10229510813951492
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3238.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_4.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3238.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_4.wav",
      "dur_ratio": 0.918,
      "vtl_ratio": 1.0154,
      "f0_median_ratio": 0.7777,
@@ -71,8 +71,8 @@
      "ecapa": 0.024556532502174377
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3243.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_5.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3243.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_5.wav",
      "dur_ratio": 1.211,
      "vtl_ratio": 1.0108,
      "f0_median_ratio": 0.7539,
@@ -83,8 +83,8 @@
      "ecapa": -0.02683394029736519
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3256.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_6.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3256.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_6.wav",
      "dur_ratio": 0.825,
      "vtl_ratio": 0.9212,
      "f0_median_ratio": 1.1765,
@@ -95,8 +95,8 @@
      "ecapa": 0.7113343477249146
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3261.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_7.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3261.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_7.wav",
      "dur_ratio": 1.008,
      "vtl_ratio": 1.1219,
      "f0_median_ratio": 0.7387,
@@ -107,8 +107,8 @@
      "ecapa": -0.04581921547651291
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3281.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_8.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3281.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_8.wav",
      "dur_ratio": 0.914,
      "vtl_ratio": 0.9857,
      "f0_median_ratio": 1.335,
@@ -119,8 +119,8 @@
      "ecapa": 0.5478978753089905
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3287.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_9.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3287.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_9.wav",
      "dur_ratio": 1.118,
      "vtl_ratio": 1.0241,
      "f0_median_ratio": 0.8171,
@@ -131,8 +131,8 @@
      "ecapa": 0.42383843660354614
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3293.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_10.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3293.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_10.wav",
      "dur_ratio": 1.148,
      "vtl_ratio": 0.9442,
      "f0_median_ratio": 1.0321,
@@ -143,8 +143,8 @@
      "ecapa": 0.5512470006942749
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3308.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_11.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3308.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_11.wav",
      "dur_ratio": 0.828,
      "vtl_ratio": 0.9449,
      "f0_median_ratio": 1.5236,
@@ -155,8 +155,8 @@
      "ecapa": 0.012037590146064758
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3313.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_12.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3313.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_12.wav",
      "dur_ratio": 1.036,
      "vtl_ratio": 0.9223,
      "f0_median_ratio": 0.8633,
@@ -167,8 +167,8 @@
      "ecapa": 0.04650311917066574
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3330.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_13.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3330.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_13.wav",
      "dur_ratio": 1.03,
      "vtl_ratio": 0.9172,
      "f0_median_ratio": 1.413,
@@ -179,8 +179,8 @@
      "ecapa": 0.4765337407588959
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3331.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_14.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3331.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_14.wav",
      "dur_ratio": 0.792,
      "vtl_ratio": 0.9567,
      "f0_median_ratio": 1.4808,
@@ -191,8 +191,8 @@
      "ecapa": 0.03264986723661423
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3351.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_15.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3351.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_15.wav",
      "dur_ratio": 1.014,
      "vtl_ratio": 0.9332,
      "f0_median_ratio": 1.3745,
@@ -203,8 +203,8 @@
      "ecapa": -0.009899023920297623
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3362.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_16.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3362.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_16.wav",
      "dur_ratio": 0.934,
      "vtl_ratio": 0.9783,
      "f0_median_ratio": 1.4475,
@@ -215,8 +215,8 @@
      "ecapa": 0.19511795043945312
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3367.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_17.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3367.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_17.wav",
      "dur_ratio": 0.86,
      "vtl_ratio": 0.9168,
      "f0_median_ratio": 1.8544,
@@ -227,8 +227,8 @@
      "ecapa": 0.5436153411865234
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3378.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_18.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3378.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_18.wav",
      "dur_ratio": 0.714,
      "vtl_ratio": 0.8976,
      "f0_median_ratio": 2.4909,
@@ -239,8 +239,8 @@
      "ecapa": 0.6725789308547974
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/sample_3383.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_control_1789349861/gen_19.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/sample_3383.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_control_1789349861/gen_19.wav",
      "dur_ratio": 0.88,
      "vtl_ratio": 0.9559,
      "f0_median_ratio": 0.6303,
@@ -258,14 +258,14 @@
    "ecapa": 0.1487
   },
   {
-   "adapter": "narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001",
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned",
+   "adapter": "local_dataset_046_pruned_1789350001",
+   "dataset": "local_dataset_046_pruned",
    "num_samples_trained": 158,
    "final_loss": 4.141500233094903,
    "rows": [
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3200.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_0.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3200.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_0.wav",
      "dur_ratio": 0.645,
      "vtl_ratio": 0.9381,
      "f0_median_ratio": 1.9313,
@@ -276,8 +276,8 @@
      "ecapa": 0.414290189743042
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3220.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_1.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3220.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_1.wav",
      "dur_ratio": 0.972,
      "vtl_ratio": 0.9455,
      "f0_median_ratio": 0.7665,
@@ -288,8 +288,8 @@
      "ecapa": 0.06462066620588303
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3228.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_2.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3228.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_2.wav",
      "dur_ratio": 1.256,
      "vtl_ratio": 1.0214,
      "f0_median_ratio": 1.0146,
@@ -300,8 +300,8 @@
      "ecapa": 0.3654951751232147
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3238.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_3.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3238.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_3.wav",
      "dur_ratio": 0.877,
      "vtl_ratio": 1.0603,
      "f0_median_ratio": 0.7554,
@@ -312,8 +312,8 @@
      "ecapa": 0.0026162881404161453
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3243.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_4.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3243.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_4.wav",
      "dur_ratio": 1.027,
      "vtl_ratio": 1.0619,
      "f0_median_ratio": 0.4406,
@@ -324,8 +324,8 @@
      "ecapa": 0.0534449964761734
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3256.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_5.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3256.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_5.wav",
      "dur_ratio": 0.802,
      "vtl_ratio": 0.8945,
      "f0_median_ratio": 1.4905,
@@ -336,8 +336,8 @@
      "ecapa": 0.41327202320098877
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3261.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_6.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3261.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_6.wav",
      "dur_ratio": 1.257,
      "vtl_ratio": 1.1391,
      "f0_median_ratio": 0.8785,
@@ -348,8 +348,8 @@
      "ecapa": 0.033386360853910446
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3281.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_7.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3281.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_7.wav",
      "dur_ratio": 0.983,
      "vtl_ratio": 0.8451,
      "f0_median_ratio": 1.5064,
@@ -360,8 +360,8 @@
      "ecapa": 0.37342172861099243
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3293.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_8.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3293.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_8.wav",
      "dur_ratio": 1.136,
      "vtl_ratio": 0.9489,
      "f0_median_ratio": 1.0228,
@@ -372,8 +372,8 @@
      "ecapa": 0.49738043546676636
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3313.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_9.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3313.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_9.wav",
      "dur_ratio": 0.991,
      "vtl_ratio": 0.915,
      "f0_median_ratio": 1.1485,
@@ -384,8 +384,8 @@
      "ecapa": 0.029392670840024948
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3330.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_10.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3330.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_10.wav",
      "dur_ratio": 1.021,
      "vtl_ratio": 0.9462,
      "f0_median_ratio": 1.0743,
@@ -396,8 +396,8 @@
      "ecapa": 0.32909852266311646
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3331.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_11.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3331.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_11.wav",
      "dur_ratio": 0.76,
      "vtl_ratio": 0.7937,
      "f0_median_ratio": 2.3224,
@@ -408,8 +408,8 @@
      "ecapa": 0.02687394618988037
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3351.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_12.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3351.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_12.wav",
      "dur_ratio": 1.024,
      "vtl_ratio": 0.8511,
      "f0_median_ratio": 1.1694,
@@ -420,8 +420,8 @@
      "ecapa": 0.021624747663736343
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3362.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_13.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3362.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_13.wav",
      "dur_ratio": 0.792,
      "vtl_ratio": 0.9559,
      "f0_median_ratio": 2.0651,
@@ -432,8 +432,8 @@
      "ecapa": -0.0020911768078804016
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3367.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_14.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3367.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_14.wav",
      "dur_ratio": 0.848,
      "vtl_ratio": 0.7579,
      "f0_median_ratio": 1.8392,
@@ -444,8 +444,8 @@
      "ecapa": 0.08568955212831497
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/sample_3378.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/narrator_keith_silverstein_kizumonogatari_char1_vol01_pruned_1789350001/gen_15.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/sample_3378.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/husky_baritone_20s_m_supernatural/fidelity_work/local_dataset_046_pruned_1789350001/gen_15.wav",
      "dur_ratio": 0.754,
      "vtl_ratio": 0.8894,
      "f0_median_ratio": 2.7964,

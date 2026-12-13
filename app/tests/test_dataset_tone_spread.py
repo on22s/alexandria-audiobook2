@@ -81,12 +81,24 @@ class Correlate(unittest.TestCase):
 
 
 class NameMatching(unittest.TestCase):
+    def test_local_dataset_lookup_preserves_punctuation_and_refuses_missing_keys(self):
+        from pathlib import Path
+        import tempfile
+        from experiments.local_dataset import get_local_dataset_stem
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual("ordinary", get_local_dataset_stem(tmp, "ordinary"))
+            Path(tmp, ".local_books.tsv").write_text("local_dataset_007\tPilot's Orbit [xyz].zip\n")
+            self.assertEqual("Pilot's Orbit [xyz]", get_local_dataset_stem(tmp, "local_dataset_007"))
+            with self.assertRaisesRegex(ValueError, "local_dataset_008"):
+                get_local_dataset_stem(tmp, "local_dataset_008")
+
     def test_punctuation_differences_do_not_break_the_match(self):
         """The bug this fixed matched 36 of 75 datasets and looked like
         missing data rather than a naming mismatch."""
         self.assertEqual(
-            _norm("narrator_water_moon:_a_novel_[b0d26l1r1d]_char1_vol01"),
-            _norm("narrator_water_moon_a_novel_b0d26l1r1d_char1_vol01"))
+            _norm("narrator_sample_orbit:_a_tale_[xyz]_char1_vol01"),
+            _norm("narrator_sample_orbit_a_tale_xyz_char1_vol01"))
 
     def test_genuinely_different_names_still_differ(self):
         self.assertNotEqual(_norm("narrator_a_char1_vol01"),

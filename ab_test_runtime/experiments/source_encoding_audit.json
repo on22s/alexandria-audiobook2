@@ -4,56 +4,56 @@
  "gate": 0.005,
  "results": [
   {
-   "book": "arc4_volume10wn",
+   "book": "set7_part01",
    "replacements": 0,
    "chars": 912865,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "grimgar03",
+   "book": "seriesb03",
    "replacements": 0,
    "chars": 305782,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "grimgar06",
+   "book": "seriesb06",
    "replacements": 0,
    "chars": 432387,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "index18",
+   "book": "setcx18",
    "replacements": 0,
    "chars": 477276,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "mushoku16",
+   "book": "seriesa16",
    "replacements": 0,
    "chars": 282575,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "mushoku18",
+   "book": "seriesa18",
    "replacements": 0,
    "chars": 376431,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "mushoku23",
+   "book": "seriesa23",
    "replacements": 0,
    "chars": 785927,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "owarimonogatari3",
+   "book": "seriesd3",
    "replacements": 0,
    "chars": 660312,
    "share": 0.0,

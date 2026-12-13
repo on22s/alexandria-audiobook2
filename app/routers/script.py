@@ -497,15 +497,15 @@ def _write_batch_review_report(state: dict, names: List[str], bidirectional: boo
 
 
 # Characters that are invisible to a reader and fatal to everything that
-# matches text. index18 carries 318 zero-width joiners spliced between ellipsis
+# matches text. setcx18 carries 318 zero-width joiners spliced between ellipsis
 # characters, and three books carry non-breaking spaces where a space belongs
 # (101, 39 and 19 of them). Any code that locates a line in its source - the
 # dialogue span map, the lexicon scan, chunk fingerprinting - fails on a
 # character it cannot see and cannot explain why.
 #
 # Deliberately NOT stripped: standalone numeric lines. They look like page
-# numbers and are chapter numbers here (1-8 in index18, 001-008 in
-# owarimonogatari3), so dropping them would delete the book's structure to
+# numbers and are chapter numbers here (1-8 in setcx18, 001-008 in
+# seriesd3), so dropping them would delete the book's structure to
 # tidy its whitespace.
 _INVISIBLE = str.maketrans({
     "\u200b": "", "\u200c": "", "\u200d": "", "\ufeff": "",   # zero width

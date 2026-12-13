@@ -64,7 +64,7 @@ stage_commit_artifacts pdnc_sequence_repeat "$REPO" "$runtime/experiments/pdnc_s
 
 # 3. The book that genuinely failed twice. Its three companions are on disk and
 #    skipped in seconds; this now exits non-zero if it produces nothing.
-run_stage grimgar06_retry 5h --needs-vram -- \
+run_stage seriesb06_retry 5h --needs-vram -- \
     env REQUIRE_VRAM_GB=0 "$REPO/run_chains/unseen_books_20260819b.sh"
 # This generator writes under unseen_books, outside the experiment commit scope.
 

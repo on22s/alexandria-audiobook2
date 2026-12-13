@@ -20,7 +20,7 @@
   },
   "args": {
    "adapter": "lora_models/warm_baritone_40s_m_1",
-   "dataset": "narrator_dracula_[audible_edition]_[b0078pa1oa]_char8_vol01_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
+   "dataset": "local_dataset_053_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
    "lines": 6,
    "min_ecapa": 0.45,
    "seed": 20260902,

@@ -20,7 +20,7 @@
   },
   "args": {
    "adapter": "lora_models/husky_baritone_20s_m_supernatural",
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char1_vol01_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
+   "dataset": "local_dataset_046_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
    "lines": 6,
    "min_ecapa": 0.45,
    "seed": 20260902,

@@ -766,7 +766,7 @@
    "share_over_3_clauses": 0.0016
   },
   {
-   "file": "index18__three_pass.json",
+   "file": "setcx18__three_pass.json",
    "source": "three_pass_artifacts",
    "model": "unknown",
    "instructs": 2479,
@@ -787,7 +787,7 @@
    "share_over_3_clauses": 0.0198
   },
   {
-   "file": "mushoku16__three_pass.json",
+   "file": "seriesa16__three_pass.json",
    "source": "three_pass_artifacts",
    "model": "unknown",
    "instructs": 2056,
@@ -808,7 +808,7 @@
    "share_over_3_clauses": 0.0131
   },
   {
-   "file": "owarimonogatari3__three_pass.json",
+   "file": "seriesd3__three_pass.json",
    "source": "three_pass_artifacts",
    "model": "unknown",
    "instructs": 3929,
@@ -1112,7 +1112,7 @@
    {
     "instruct": "LIMEIA speaks with a sharp, sarcastic tone, emphasizing words with a clipped, almost mocking cadence.",
     "detail": "mentions 'LIMEIA'",
-    "file": "index18__three_pass.json",
+    "file": "setcx18__three_pass.json",
     "model": "unknown"
    }
   ]

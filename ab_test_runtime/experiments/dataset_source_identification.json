@@ -47,7 +47,7 @@
   },
   "warm_baritone_30s_m_2": {
    "verdict": "IDENTIFIED",
-   "source_book": "Christian J. Gilliland, Hazel Cohen Elemental Summoner 1 [B09BXYJXYT].flac",
+   "source_book": "local_source_029.flac",
    "top_score": 0.9987,
    "runner_up": "Michael Page House of Chains.mp3",
    "runner_up_score": 0.3475,
@@ -60,19 +60,19 @@
     {
      "clip": "sample_0239.wav",
      "start": 2140.82,
-     "best": "Christian J. Gilliland, Hazel Cohen Elemental Summoner 1 [B09BXYJXYT].flac",
+     "best": "local_source_029.flac",
      "score": 0.9977
     },
     {
      "clip": "sample_0312.wav",
      "start": 2778.44,
-     "best": "Christian J. Gilliland, Hazel Cohen Elemental Summoner 1 [B09BXYJXYT].flac",
+     "best": "local_source_029.flac",
      "score": 0.9995
     },
     {
      "clip": "sample_0353.wav",
      "start": 3150.14,
-     "best": "Christian J. Gilliland, Hazel Cohen Elemental Summoner 1 [B09BXYJXYT].flac",
+     "best": "local_source_029.flac",
      "score": 0.999
     }
    ],
@@ -97,7 +97,7 @@
     {
      "clip": "sample_2439.wav",
      "start": 21457.84,
-     "best": "Tara Sands Shorefall: A Novel [0593148053].flac",
+     "best": "local_source_008.flac",
      "score": 0.423
     },
     {
@@ -121,7 +121,7 @@
   },
   "warm_alto_50s_f_gothic": {
    "verdict": "IDENTIFIED",
-   "source_book": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+   "source_book": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
    "top_score": 0.9981,
    "runner_up": "Suzy Jackson Skyward.mp3",
    "runner_up_score": 0.3242,
@@ -134,19 +134,19 @@
     {
      "clip": "sample_4039.wav",
      "start": 37508.66,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.9966
     },
     {
      "clip": "sample_4112.wav",
      "start": 38246.18,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.999
     },
     {
      "clip": "sample_4153.wav",
      "start": 38645.18,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.9988
     }
    ],
@@ -158,9 +158,9 @@
   },
   "silky_baritone_45s_m": {
    "verdict": "IDENTIFIED",
-   "source_book": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+   "source_book": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
    "top_score": 0.9967,
-   "runner_up": "Scott Brick Foundation's Edge [B005WL4R7E].flac",
+   "runner_up": "local_source_020.flac",
    "runner_up_score": 0.4013,
    "margin": 0.5954,
    "margin_required": 0.15,
@@ -171,19 +171,19 @@
     {
      "clip": "sample_0839.wav",
      "start": 7819.6,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.9993
     },
     {
      "clip": "sample_0912.wav",
      "start": 8431.98,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.9922
     },
     {
      "clip": "sample_0953.wav",
      "start": 8785.12,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.9986
     }
    ],
@@ -195,7 +195,7 @@
   },
   "velvety_mezzo_30s_f_gothic": {
    "verdict": "IDENTIFIED",
-   "source_book": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+   "source_book": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
    "top_score": 0.9985,
    "runner_up": "Bahni TurpinMoon Witch, Spider King [0525526870].mp3",
    "runner_up_score": 0.3165,
@@ -208,19 +208,19 @@
     {
      "clip": "sample_2239.wav",
      "start": 20952.02,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.9977
     },
     {
      "clip": "sample_2312.wav",
      "start": 21594.72,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.9985
     },
     {
      "clip": "sample_2353.wav",
      "start": 21950.94,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.9993
     }
    ],
@@ -399,13 +399,13 @@
     {
      "clip": "sample_4912.wav",
      "start": 45052.46,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.2883
     },
     {
      "clip": "sample_4953.wav",
      "start": 45423.06,
-     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven CrossleyDracula [Audible Edition] [B0078PA1OA].m4b",
+     "best": "Alan Cumming, Tim Curry, Simon Vance, Katherine Kellgren, Susan Duerden, John Lee, Graeme Malcolm, Steven Crossleylocal_source_041.m4b",
      "score": 0.4066
     }
    ],

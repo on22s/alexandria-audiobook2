@@ -19,38 +19,56 @@ def normalize_name(data):
     return re.sub(r"[\W_]+", " ", text).strip()
 
 
-def count_tracked_matches(root, *, titles_only=False):
+def count_tracked_matches(root):
     names = set()
+    pilot_tags = set()
+    series_tags = set()
     for row in (root / MAPPING).read_bytes().splitlines():
         key, value = row.split(b"\t", 1)
         if not key or not value:
             raise ValueError("Invalid local book mapping")
-        if titles_only and not re.fullmatch(rb"local_book_[a-d](?:_alias)?", key):
+        if key.startswith(b"local_tag_"):
+            # A tag like item18 must not match a JSON field "item": 18.
+            series_tags.add(normalize_name(value))
+            continue
+        if key.startswith(b"local_pilot_"):
+            # These one-word labels can also occur in unrelated prose.
+            pilot_tags.add(normalize_name(value))
             continue
         for part in value.split(b"|"):
             name = part.replace(b"\\", b"/").rsplit(b"/", 1)[-1]
             names.add(normalize_name(name))
-            if key.endswith(b"_pair") or name != part:
+            if key.endswith(b"_pair") or key.startswith(b"local_dataset_") or name != part:
                 names.add(normalize_name(os.path.splitext(name)[0]))
-    if not names or "" in names:
+    if not (names or pilot_tags or series_tags) or "" in names | pilot_tags | series_tags:
         raise ValueError("Empty local book mapping or path")
     # Slugs can omit the conjunction entirely. Keep the spelled-out form too.
     names |= {name.replace(" and ", " ") for name in names}
-    compact = {name.replace(" ", "") for name in names}
-    # Bound on letters only: digits act as separators (title03, 03title),
-    # but a longer word (sampleorbital, resampleorbit) is not a match.
+    # Bound on letters only. Digits can mark a volume at either end.
     letter = r"[^\W\d_]"
-    spaced = [re.compile(rf"(?<!{letter}){re.escape(name)}(?!{letter})") for name in names]
-    # Allow joins inside a title, but only for titles long enough to be distinctive.
-    joined = {name: re.compile(rf"(?<!{letter})" + " ?".join(map(re.escape, name)) + rf"(?!{letter})")
-              for name in compact if len(name) >= 7}
+    patterns = {}
+    for name in names:
+        compact = name.replace(" ", "")
+        body = " ?".join(map(re.escape, compact)) if len(compact) >= 7 else re.escape(name)
+        patterns.setdefault(compact, []).append(re.compile(rf"(?<!{letter}){body}(?!{letter})"))
+    for name in series_tags:
+        patterns.setdefault(name.replace(" ", ""), []).append(
+            re.compile(rf"(?<!{letter}){re.escape(name)}(?!{letter})"))
+    for name in pilot_tags:
+        patterns.setdefault(name.replace(" ", ""), []).append(
+            re.compile(rf"(?<!{letter}){re.escape(name)} s[0-9]{{8}}"))
+    # Most tracked bytes are unrelated experiment data. Only normalize the
+    # punctuation and CamelCase boundaries of plausible matches.
+    prefixes = re.compile("|".join(re.escape(k[:8]) for k in patterns))
 
     def matches(raw):
+        text = raw.decode("utf-8", "surrogateescape").lower().replace("&", " and ")
+        compact = re.sub(r"[\W_]+", "", text)
+        if not prefixes.search(compact):
+            return False
         text = normalize_name(raw)
-        if any(pattern.search(text) for pattern in spaced):
-            return True
-        compact_text = text.replace(" ", "")
-        return any(name in compact_text and pattern.search(text) for name, pattern in joined.items())
+        return any(key in compact and any(pattern.search(text) for pattern in group)
+                   for key, group in patterns.items())
 
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root,
                                     env=get_isolated_git_environment()).split(b"\0")
@@ -69,7 +87,7 @@ class LocalBookNameTests(unittest.TestCase):
         subprocess.run(["git", "check-ignore", "-q", MAPPING], cwd=ROOT,
                        env=get_isolated_git_environment(), check=True)
         if (ROOT / MAPPING).exists():
-            self.assertEqual(0, count_tracked_matches(ROOT, titles_only=True))
+            self.assertEqual(0, count_tracked_matches(ROOT))
 
     def test_tracked_names_include_paths_and_json_but_exclude_local_data(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -128,7 +146,28 @@ class LocalBookNameTests(unittest.TestCase):
                 (root / name).write_bytes(data)
             subprocess.run(["git", "add", "--", *records], cwd=root, env=env, check=True)
             self.assertEqual(len(records), count_tracked_matches(root))
-            self.assertEqual(len(records) - 4, count_tracked_matches(root, titles_only=True))
             (root / "safe").write_bytes(b"SampleOrbital resampleorbit oxcart toy2 local_book_a $APP/uploads/Other.txt")
             subprocess.run(["git", "add", "safe"], cwd=root, env=env, check=True)
             self.assertEqual(len(records), count_tracked_matches(root))
+
+    def test_tracked_symlink_target_and_new_mapping_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = get_isolated_git_environment()
+            subprocess.run(['git', 'init', '-q'], cwd=root, env=env, check=True)
+            (root / MAPPING).write_text('local_source_001\tOrbit Sample\nlocal_dataset_001\tPilot_Rain.zip\n'
+                                        'local_series_001\tMoonbeam\nlocal_tag_01\titem18\n'
+                                        'local_pilot_01\tSample\n')
+            (root / 'data').write_text('pilot_rain')
+            (root / 'tag').write_text('moonbeam12')
+            subprocess.run(['git', 'add', 'data', 'tag'], cwd=root, env=env, check=True)
+            (root / 'series').write_text('item18')
+            (root / 'pilot').write_text('sample_s20260905')
+            (root / 'control').write_text('{"item": 18, "sample": true}')
+            subprocess.run(['git', 'add', 'series', 'pilot', 'control'], cwd=root, env=env, check=True)
+            self.assertEqual(4, count_tracked_matches(root))
+            if os.name == 'posix':
+                with self.subTest(kind='symlink'):
+                    (root / 'link').symlink_to('missing/Orbit Sample')
+                    subprocess.run(['git', 'add', 'link'], cwd=root, env=env, check=True)
+                    self.assertEqual(5, count_tracked_matches(root))

@@ -13,7 +13,7 @@ import unittest
 
 REPO=Path(__file__).resolve().parents[2]
 PUBLIC=('TheGambler','TheSignOfTheFour','TheMysteriousAffairAtStyles','AHandfulOfDust')
-PRIVATE=('index18','mushoku16','owarimonogatari3')
+PRIVATE=('setcx18','seriesa16','seriesd3')
 
 
 class ChainRequiredInputsTests(unittest.TestCase):
@@ -82,11 +82,11 @@ if '--out' in args:
         self.assertEqual('STALE staged source',staged.read_text())
 
     def test_missing_private_source_refuses_without_using_stale_staged_copy(self):
-        missing=self.root/'ab_test_runtime/tpvs_inputs/mushoku16.txt';missing.unlink()
-        staged=self.write('ab_test_runtime/dialogue_map_5_3_inputs/mushoku16.txt','STALE private source')
+        missing=self.root/'ab_test_runtime/tpvs_inputs/seriesa16.txt';missing.unlink()
+        staged=self.write('ab_test_runtime/dialogue_map_5_3_inputs/seriesa16.txt','STALE private source')
         result,calls=self.run_chain('dialogue_map_5_3_20260826.sh')
         self.assertNotEqual(0,result.returncode,result.stdout+result.stderr);self.assertEqual([],calls)
-        self.assertIn('mushoku16',result.stdout+result.stderr)
+        self.assertIn('seriesa16',result.stdout+result.stderr)
         self.assertEqual('STALE private source',staged.read_text())
 
     def test_copy_failure_refuses_before_worker_and_preserves_source(self):

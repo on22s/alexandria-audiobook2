@@ -20,7 +20,7 @@ MODELS=(
   qwen3.6-27b-uncensored-hauhaucs-aggressive
 )
 
-BOOK_TAGS=(mushoku16 grimgar03 mushoku18 grimgar06 index18 owarimonogatari3 mushoku23 arc4_volume10wn)
+BOOK_TAGS=(seriesa16 seriesb03 seriesa18 seriesb06 setcx18 seriesd3 seriesa23 set7_part01)
 source "$ROOT/run_chains/lib/local_books.sh" || exit 1
 BOOK_PATHS=()
 for i in "${!BOOK_TAGS[@]}"; do

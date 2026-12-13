@@ -7,7 +7,7 @@
   {
    "adapter": "husky_baritone_40s_m_military",
    "role": "failure",
-   "dataset": "narrator_suzie_yeung_stephen_fu_86_char2_vol01",
+   "dataset": "local_dataset_055",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_2216.wav",
@@ -22,7 +22,7 @@
   {
    "adapter": "husky_baritone_20s_m_anime",
    "role": "control",
-   "dataset": "narrator_cristina_vee_nekomonogatari_char2_vol01",
+   "dataset": "local_dataset_057",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_2212.wav",

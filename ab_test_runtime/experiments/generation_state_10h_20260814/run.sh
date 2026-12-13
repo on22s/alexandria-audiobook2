@@ -39,7 +39,7 @@ run_probe() {
   base=$(printf "%04d_%s_seed%s_%s" "$trial" "$condition" "$seed" "$stamp")
   echo "TRIAL_START $base $(date -u +%FT%TZ)"
   timeout --signal=TERM --kill-after=20 1200 env/bin/python -u experiments/generation_state_probe.py \
-    --source ../ab_test_runtime/results/collect_all_20260722-155801/inputs/grimgar06.txt \
+    --source ../ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb06.txt \
     --chunk 25 --condition "$condition" --seed "$seed" --out "$run_dir/$base.json" \
     > "$log_dir/$base.log" 2>&1
   rc=$?; echo "TRIAL_END $base rc=$rc $(date -u +%FT%TZ)"

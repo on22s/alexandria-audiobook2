@@ -110,7 +110,7 @@ class DiagnosticConstructorTests(unittest.TestCase):
             if name.endswith("fixtures/attribution_gold_random.json"):
                 opened.append(name)
                 return real_open(gold, *args, **kwargs)
-            if name.endswith("inputs/mushoku16.txt"):
+            if name.endswith("inputs/seriesa16.txt"):
                 opened.append(name)
                 return real_open(source, *args, **kwargs)
             return real_open(path, *args, **kwargs)
@@ -127,7 +127,7 @@ class DiagnosticConstructorTests(unittest.TestCase):
                  "named": [{"speaker": "ALICE", "text": text}]}), \
              patch.object(tp, "attribute_batch", side_effect=attribute), \
              patch("experiments.manifest.ExperimentRecord", FixtureRecord), \
-             patch.dict("os.environ", {"EXPERIMENT_BOOK": "mushoku16",
+             patch.dict("os.environ", {"EXPERIMENT_BOOK": "seriesa16",
                                         "EXPERIMENT_GOLD": "fixtures/attribution_gold_random.json"}), \
              contextlib.redirect_stdout(io.StringIO()):
             namespace = runpy.run_path(str(APP / "experiments" / "two_by_two.py"), run_name="__main__")

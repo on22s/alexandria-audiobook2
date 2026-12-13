@@ -17,8 +17,8 @@ costs one result, not the night.
     script   scratchpad/local_queue.sh
     logs     scratchpad/q_*.log
 
-1. shippable eval on index18 + mushoku16 (completes the four-book llama.cpp number)
-2. contiguity on index18 + mushoku16 (makes that finding four-for-four)
+1. shippable eval on setcx18 + seriesa16 (completes the four-book llama.cpp number)
+2. contiguity on setcx18 + seriesa16 (makes that finding four-for-four)
 3. re-score all offline analyses and regenerate the results index
 
 ## Cloud queue (A6000, ~$0.49/hr)
@@ -26,9 +26,9 @@ costs one result, not the night.
     scripts  ~/cloud_queue.sh then ~/cloud_queue2.sh (chained by ~/chain.sh)
     logs     ~/q_*.log and ~/q2_*.log
 
-1. cascade expensive phases, index18 cascade, gated history (3rd design),
+1. cascade expensive phases, setcx18 cascade, gated history (3rd design),
    learning curve 25% and 50%
-2. teacher labels from arc4_volume10wn and mushoku23
+2. teacher labels from set7_part01 and seriesa23
 3. **retrain on all four books' labels** (~2,000 rows vs the current 1,091) and
    evaluate on all four gold books — the one remaining lever that produces more
    ACCURACY rather than more understanding
@@ -49,7 +49,7 @@ Everything needed to resume lives in the snapshot. Restoring takes ~20 minutes.
 ## Headline results so far
 
 - **Distillation works.** +11.7 in bf16/transformers, **+4.2 in the shippable
-  Q4+LoRA/llama.cpp stack** on grimgar03. Read the second number: the first was
+  Q4+LoRA/llama.cpp stack** on seriesb03. Read the second number: the first was
   measured against a baseline the stack itself depressed by ~11 points.
 - **The 70B is needed to CREATE the adapter, not to RUN it.** Self-training on
   the model's own answers: +1.3, p=0.58.

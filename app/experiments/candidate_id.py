@@ -32,7 +32,7 @@ MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 BASE_URL = "http://localhost:1234/v1"
 
-BOOK = os.environ.get("EXPERIMENT_BOOK", "mushoku16")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesa16")
 GOLD_PATH = APP + os.environ.get(
     "EXPERIMENT_GOLD", "fixtures/attribution_gold_random.json")
 gold = json.load(open(GOLD_PATH))

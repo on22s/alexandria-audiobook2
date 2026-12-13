@@ -1,7 +1,7 @@
 """Collect 70B answers on hard rows, to train a 14B on what it cannot do.
 
 The cost curve settled that the cascade needs a 70B specifically: a 32B scored
--2.2 on mushoku16's routed rows and a 27B +3.0/+3.7 on the new books, against
+-2.2 on seriesa16's routed rows and a 27B +3.0/+3.7 on the new books, against
 the 70B's +11.1 to +22.0. So "escalate to something bigger" is false and
 "escalate to a 70B" is true, which makes the design a 70B-class commitment.
 
@@ -15,7 +15,7 @@ that disagree - isolates about 40% of rows where the 14B is unreliable and the
 70B is not, and that disagreement needs no labels to compute. So the training
 set builds itself on any segmented book.
 
-WHY UNLABELLED BOOKS. grimgar06 and mushoku18 are segmented and have no gold,
+WHY UNLABELLED BOOKS. seriesb06 and seriesa18 are segmented and have no gold,
 which makes them free training data and, more importantly, keeps the four gold
 books clean as an evaluation set. Training on a book and then reporting
 accuracy on it would measure memorisation.
@@ -48,7 +48,7 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 PHASE = os.environ.get("EXPERIMENT_PHASE", "cheap")     # cheap | teacher
-BOOK = os.environ.get("EXPERIMENT_BOOK", "grimgar06")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb06")
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
 TEACHER = os.environ.get("EXPERIMENT_TEACHER", "llama-3.3-70b")
 BASE_URL = os.environ.get("EXPERIMENT_BASE_URL", "http://127.0.0.1:8090/v1")

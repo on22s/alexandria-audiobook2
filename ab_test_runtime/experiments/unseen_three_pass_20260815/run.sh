@@ -48,7 +48,7 @@ echo "MODEL_READY $(date -u +%FT%TZ) pid=$server_pid"
 
 overall_rc=0
 cd "$repo/app" || exit 1
-for book in mushoku18 grimgar06 mushoku23 arc4_volume10wn; do
+for book in seriesa18 seriesb06 seriesa23 set7_part01; do
     output="$run_dir/$book.json"
     log="$run_dir/logs/$book.log"
     echo "BOOK_START $book $(date -u +%FT%TZ)"

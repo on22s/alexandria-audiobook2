@@ -30,7 +30,7 @@ M = (REPO + "/"
      "ab_test_runtime/results/matrix_20260725-115148/")
 MODEL = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 APP = REPO + "/app/"
-BOOK = os.environ.get("EXPERIMENT_BOOK", "mushoku16")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesa16")
 GOLD_PATH = APP + os.environ.get(
     "EXPERIMENT_GOLD", "fixtures/attribution_gold_random.json")
 gold = json.load(open(GOLD_PATH))
