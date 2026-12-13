@@ -5325,6 +5325,9 @@ _OTHER_TITLE_PREFIXES = frozenset({
     "major", "lieutenant", "reverend", "pastor", "bishop", "saint", "the", "his", "her",
 })
 NAME_TITLE_PREFIXES = DOTTED_TITLE_PREFIXES | _OTHER_TITLE_PREFIXES
+# Compare titles only during attribution. These are not speaker aliases or
+# additional sentence-splitting abbreviations.
+_ALIAS_TITLES = {"doctor": "dr", "mister": "mr", "missus": "mrs", "saint": "st"}
 # A married-woman title names the wife, not the man whose name follows it:
 # "Mrs. John Vale" is Fanny, so the title-stripped "John Vale" must not become
 # an identity key for John. These are the married-woman entries of the title
@@ -5431,6 +5434,9 @@ def _is_single_letter_uncased_name(text):
 
 def _count_uncased_occurrences(name, source_text, *, flexible_whitespace=False):
     """Count occurrences of an uncased name with the script heuristics.
+
+    Narrator admission sets flexible_whitespace to accept any nonempty
+    whitespace run between parts. Roster and Pass 2 keep literal spacing.
 
     KNOWN RESIDUALS, pinned by tests.test_unattested_speakers so that changing
     these heuristics is deliberate:
@@ -5588,7 +5594,9 @@ _TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + r"-]*"
 # NAME_TITLE_PREFIXES reads, so an out-of-vocabulary abbreviation keeps main's
 # abstention instead of becoming evidence for a different character.
 _TAG_DOTTED_TITLE = (r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES)) + r")\.")
-_DOTTED_TITLE_START = re.compile(rf"^{_TAG_DOTTED_TITLE}[ \t]", re.IGNORECASE)
+# St. may also introduce a direct tag, but only with a titled match.
+_TAG_ALIAS_TITLE = r"st\."
+_DOTTED_TITLE_START = re.compile(rf"^(?:{_TAG_DOTTED_TITLE}|{_TAG_ALIAS_TITLE})[ \t]", re.IGNORECASE)
 # A name is never a bare known dotted title. When the words after "Mr. Vale"
 # do not complete a tag ("says Mr. Vale with the air of a man,"), the matcher
 # used to back off to the bare title and read "Mr" as the whole name, with
@@ -7866,7 +7874,7 @@ _TAG_OTHER_TITLE_START = re.compile(_TAG_OTHER_TITLE, re.I)
 _TAG_PERIOD = re.compile(r"[ \t]*\.")
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
-    rf"(?P<before>{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"
+    rf"(?P<before>(?:{_TAG_ALIAS_TITLE}[ \t]+)?{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"
     rf"(?:{_SOURCE_TAG_VERBS}(?:[ \t]+(?P<adv_after>{_TAG_ADVERB}))?(?:[ \t]+to[ \t]+(?P<obj_b>{_TAG_OBJECT}))?|"
     rf"(?:told|tells)[ \t]+(?P<obj_t>{_TAG_OBJECT})(?:[ \t]+(?P<adv_after_t>{_TAG_ADVERB}))?)|"
     rf"{_SOURCE_TAG_VERBS}[ \t]+(?P<after>(?:{_TAG_OTHER_TITLE}[ \t]+)?{_TAG_NAME})"
@@ -7901,7 +7909,7 @@ def _is_valid_tag_name(value):
     )
 
 
-def _resolve_alias_canonical(name, aliases, alias_index=None, known_names=()):
+def _resolve_alias_canonical(name, aliases, alias_index=None, known_names=(), *, tag_titles=()):
     """Follow speaker_aliases with the shared main-key-first resolution order.
 
     Every hop asks the one ordered index (`get_alias_resolution_index`) over the
@@ -7913,7 +7921,8 @@ def _resolve_alias_canonical(name, aliases, alias_index=None, known_names=()):
     `BOB`, while `{"JOSÉ": "ANNA"}` no longer pulls the cast canonical `JOSE`
     into `ANNA`. Cycle detection is main's: a main key that comes round again
     stops the walk, so the helper answers exactly as main even on a
-    graph-refused registry (#2464 rev5 N3).
+    graph-refused registry (#2464 rev5 N3). For a title-stripped lookup,
+    stop with no match if any alias hop contradicts the source title.
     """
     if not aliases or not name:
         return name
@@ -7931,15 +7940,24 @@ def _resolve_alias_canonical(name, aliases, alias_index=None, known_names=()):
         if matched is None:
             break
         current = aliases[matched]
+        if tag_titles:
+            titles, _ = _get_speaker_title_and_words(current, compare_aliases=True)
+            if titles and titles != tag_titles:
+                return None
     return current
 
 
-def _get_speaker_title_and_words(label):
+def _get_speaker_title_and_words(label, *, compare_aliases=False):
     """Split a label into its leading titles and the remaining words."""
     words = remove_silent_word_characters(str(label or "")).split()
     titles = []
-    while words and _get_title_key(words[0]) in NAME_TITLE_PREFIXES:
-        titles.append(_get_title_key(words[0]))
+    while words:
+        title = _get_title_key(words[0])
+        if compare_aliases:
+            title = _ALIAS_TITLES.get(title, title)
+        if title not in NAME_TITLE_PREFIXES and not (compare_aliases and title == "st"):
+            break
+        titles.append(title)
         words = words[1:]
     return titles, words
 
@@ -7961,7 +7979,7 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
     """
     from speaker_identity import (get_main_speaker_identity_key,
                                   get_speaker_identity_key)
-    titles, words = _get_speaker_title_and_words(name)
+    titles, words = _get_speaker_title_and_words(name, compare_aliases=True)
     if not titles or not words:
         return None
     personal_name = " ".join(words)
@@ -7971,7 +7989,7 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
     folded_key = get_speaker_identity_key(personal_name)
     exact_matches, folded_matches = set(), set()
     for label in labels:
-        label_titles, label_words = _get_speaker_title_and_words(label)
+        label_titles, label_words = _get_speaker_title_and_words(label, compare_aliases=True)
         label_name = " ".join(label_words)
         if get_main_speaker_identity_key(label_name) == personal_key:
             matches = exact_matches
@@ -7979,8 +7997,14 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
             matches = folded_matches
         else:
             continue
-        canonical = _resolve_alias_canonical(label, aliases, alias_index)
-        canonical_titles, _ = _get_speaker_title_and_words(canonical)
+        canonical = _resolve_alias_canonical(label, aliases, alias_index, tag_titles=titles)
+        if canonical is None:
+            continue
+        canonical_titles, _ = _get_speaker_title_and_words(canonical, compare_aliases=True)
+        # St. alone can be an abbreviation. Require a titled identity
+        # before using a bare alias across its period (#2953).
+        if "st" in titles and not (label_titles or canonical_titles):
+            continue
         if any(candidate_titles and candidate_titles != titles
                for candidate_titles in (label_titles, canonical_titles)):
             continue
@@ -7995,8 +8019,8 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
     if not candidates:
         candidates = set()
         for canonical in folded_titled_candidates:
-            canonical_titles, _ = _get_speaker_title_and_words(canonical)
-            if not canonical_titles or canonical_titles == titles:
+            canonical_titles, _ = _get_speaker_title_and_words(canonical, compare_aliases=True)
+            if canonical_titles == titles or (not canonical_titles and "st" not in titles):
                 candidates.add(canonical)
         candidates = candidates or folded_matches
     return next(iter(candidates)) if len(candidates) == 1 else None
@@ -15022,7 +15046,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     def resolve_tag_speaker(match):
         """Speaker named by a direct or continuation tag, or None when unsure."""
         name = match["before"] or match["after"]
-        if match["after"] and _TAG_OTHER_TITLE_START.match(name):
+        if match["after"] and _TAG_OTHER_TITLE_START.match(name) and not _is_dotted_title_name(name):
             # A complete roster label such as MLLE ANNE still identifies
             # the speaker. Never infer a new identity across this period.
             label = " ".join(name.replace(".", "", 1).split())

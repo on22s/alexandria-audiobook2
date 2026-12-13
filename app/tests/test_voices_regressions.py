@@ -2194,6 +2194,26 @@ class MemberSpellingListTests(unittest.TestCase):
             with self.subTest(names=ascii(names)):
                 self.assertEqual(value, core_module.get_member_spelling_list(names))
 
+    def test_dotted_dotless_i_ligatures_and_micro_sign_show_code_points(self):
+        for plain, other, points in (("Mira", "Mı̇ra", "U+0131 U+0307"),
+                                     ("Griffin", "Griﬃn", "U+FB03"),
+                                     ("μara", "µara", "U+00B5")):
+            with self.subTest(name=other):
+                labels = core_module.get_member_spelling_list([plain, other]).split(", ")
+                self.assertIn("U+", labels[0])
+                self.assertIn(points, labels[1])
+        self.assertEqual('"Mira", "Mıra"', core_module.get_member_spelling_list(["Mira", "Mıra"]))
+
+    def test_cut_members_show_differences_far_apart_and_missing_suffixes(self):
+        first = "A" * 85 + "x" + "B" * 60
+        names = [first, first.replace("x", "X"), first[:129] + "b" + first[130:]]
+        for group in (names, names[::-1], names + [first[:-1], first + "B"]):
+            labels = core_module.get_member_spelling_list(group).split(", ")
+            self.assertEqual(len(group), len(set(labels)))
+            self.assertIn("U+0078", labels[group.index(first)])
+            self.assertIn("U+0062", labels[group.index(names[2])])
+            self.assertTrue(all(label.count("U+") <= 32 for label in labels))
+
     def test_a_long_name_is_cut_and_marked(self):
         # N2: two 1,005-character members gave a 16,194-character detail.
         names = ["Kılıç" + "a" * 1000, "KILIÇ" + "A" * 1000]

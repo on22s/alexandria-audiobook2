@@ -92,6 +92,37 @@ class TagFormsTests(unittest.TestCase):
         self.assertEqual({0: 'MRS. WATSON'}, get_attribution_tag_evidence(
             entry, source, {'HOLMES'}, {'WATSON': 'MRS. WATSON'}))
 
+    def test_equivalent_titles_on_bare_aliases_and_chains(self):
+        for short, full in (("Dr.", "DOCTOR"), ("Mr.", "MISTER"),
+                            ("Mrs.", "MISSUS"), ("St.", "SAINT")):
+            target = full + " ADA VALE"
+            for aliases in ({"VALE": target}, {"VALE": "ADA", "ADA": target}):
+                for tag in (f"said {short} Vale.", f"{short} Vale said."):
+                    with self.subTest(tag=tag, aliases=aliases):
+                        source = '“Bring the lantern.” ' + tag
+                        names = {"BEA", target}
+                        self.assertEqual({0: target}, get_attribution_tag_evidence(
+                            self.entry, source, names, aliases))
+                        for answer in (target, short + " Vale", "BEA"):
+                            report = validate_attribution(
+                                self.entry, [{"n": 0, "speaker": answer}], source,
+                                known_names=names, speaker_aliases=aliases)
+                            self.assertEqual(answer != "BEA", report["passed"], report)
+
+    def test_title_fallback_preserves_conflicts_order_and_ambiguity(self):
+        def evidence(tag, aliases, names=()):
+            return get_attribution_tag_evidence(
+                self.entry, '“Bring the lantern.” said ' + tag + '.', names, aliases)
+
+        self.assertEqual({}, evidence("Mr. Vale", {"VALE": "MISSUS ADA VALE"}))
+        self.assertEqual({}, evidence("Mrs. Vale", {"VALE": "ADA", "ADA": "MISTER VALE"}))
+        self.assertEqual({}, evidence("Dr. Vale", {"VALE": "MR. DR. VALE"}))
+        self.assertEqual({}, evidence("Dr. Vale", {"VALE": "MR. ADA", "MR. ADA": "DOCTOR ADA"}))
+        self.assertEqual({}, evidence("Dr. Vale", {"VALE": "DOCTOR ADA"}, {"DOCTOR VALE"}))
+        self.assertEqual({}, evidence("St. Vale", {}, {"VALE"}))
+        self.assertEqual({0: "ADA"}, evidence("Dr. Vale", {"VALE": "ADA"}))
+        self.assertEqual({0: "ADA"}, evidence("Vale", {"VALE": "ADA"}, {"VALE"}))
+
     def test_dotted_title_checks_the_target_of_a_bare_alias(self):
         source = ('"Where is he?" said Holmes. "Gone," said Mr. Watson. '
                   'Mr. John Watson waited by the gate.')

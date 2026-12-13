@@ -1,14 +1,9 @@
-"""Frozen copy of main's speaker-identity behaviour, for the differential test.
+"""Selected speaker-identity algorithms from 7a0cc2b95 for differential tests.
 
-Copied from `origin/main` (7a0cc2b95) when #2464 was repaired. It is the real
-main algorithm — source-only indexes, main's pre-#2378 identity key, main's
-key-level cycle stop, main's one-hop `canonical()`, main's protected-edge rule
-and main's persona/repair flow — so a difference the differential observes is a
-difference from the tree this PR merges into, not from a reconstruction of it
-(#2464 gate-3 N2). The only edits are the `main_` name prefix and imports of
-the constants that did not change.
-
-This file is test support: nothing in the app imports it.
+This reference shares current helpers and constants. It models the old
+source-only indexes, cycle stop, one-hop canonical lookup and repair ranking.
+The attribution tests reconstruct single-word tags and gate decisions. They
+also compare selected outputs recorded from the original tree (#2498).
 """
 import collections
 import unicodedata
@@ -238,7 +233,7 @@ def main_canonical(name, aliases):
 
 
 def main_find_splits(config, aliases, line_counts):
-    """main's `find_splits`, verbatim except the shared helpers."""
+    """Group and rank split voices as in 7a0cc2b95, including the review reason."""
     # main's key here is its own identity key; use it, not head's fold.
     def identity_key(value):
         return main_identity_key(value)
@@ -280,11 +275,19 @@ def main_find_splits(config, aliases, line_counts):
         by_lines = max(keys, key=lambda k: line_counts.get(k, 0))
         disputed = (by_lines != winner
                     and line_counts.get(by_lines, 0) > line_counts.get(winner, 0))
+        reason = "richer voice configuration"
+        if disputed:
+            reason += (f"; NOTE {by_lines!r} has more lines "
+                       f"({line_counts.get(by_lines, 0)} vs "
+                       f"{line_counts.get(winner, 0)})")
         best_rank = max(ranks.values())
         ambiguous = (best_rank >= TYPE_RANK["design"] and
                      len({sigs[k] for k in keys if ranks[k] == best_rank}) > 1)
+        if ambiguous:
+            reason = ("AMBIGUOUS - conflicting deliberate voice configurations; "
+                      "needs a human choice")
         splits.append({"canonical": canon, "keys": ranked, "winner": winner,
-                       "disputed": disputed, "ambiguous": ambiguous,
+                       "reason": reason, "disputed": disputed, "ambiguous": ambiguous,
                        "lines": {k: line_counts.get(k, 0) for k in ranked},
                        "signatures": {k: sigs[k] for k in ranked}})
     return splits

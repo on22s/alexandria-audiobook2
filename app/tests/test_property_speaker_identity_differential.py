@@ -9,9 +9,9 @@ The baseline is the vendored main algorithm in
 `tests.main_speaker_identity_reference`: main's source-only indexes, main's
 pre-#2378 identity key, main's key-level cycle stop, main's one-hop
 `canonical()`, main's protected-edge merge map and main's persona/repair flow.
-It reproduces the real `origin/main` tree on the report's seeded run, so a
-difference here is a difference from the tree this PR merges into (#2464
-gate-3 N2). Each property either requires exact equality (main's key matched)
+The single-word tag and validation helpers below approximate those paths.
+The recorded cases check actual proof offsets, gate decisions and split reasons
+from 7a0cc2b95. Each property either requires exact equality (main's key matched)
 or proves the only difference is an intended fold-only link: head's chain
 extends main's at a spelling main's key cannot find, a persona proposal links
 fold-equal spellings, or two config keys that share one folded identity are
@@ -464,6 +464,41 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
                      if not any(name in split["keys"] for split in splits)]
         for name in untouched:
             self.assertEqual(config[name], merged[name])
+
+
+class RecordedBaselineTests(unittest.TestCase):
+    """Synthetic outputs from the production functions at 7a0cc2b95 (#2498)."""
+
+    def test_split_review_reasons(self):
+        for kind, reason in (
+                ("custom", "richer voice configuration; NOTE 'Mira' has more lines (5 vs 3)"),
+                ("clone", "AMBIGUOUS - conflicting deliberate voice configurations; needs a human choice")):
+            config = {"MIRA": {"type": "lora", "adapter_id": "a"},
+                      "Mira": {"type": kind, "voice": "b", "adapter_id": "b"}}
+            counts = {"MIRA": 3, "Mira": 5}
+            baseline = main_ref.main_find_splits(config, {}, counts)
+            self.assertEqual(reason, baseline[0]["reason"])
+            self.assertEqual(baseline, head_find_splits(config, {}, counts))
+
+    def test_tag_proof_and_gate_with_separate_accent_siblings(self):
+        from pass_quality import get_attribution_tag_proofs, validate_attribution
+        entries = [{"type": "SPOKEN", "text": "Yes,"}]
+        source = "“Yes,” said José."
+        names = {"JOSE", "JOSÉ", "ROSE", "MIRA"}
+        for alias, expected, accepted in (("JOSÉ", "ROSE", {"JOSÉ", "ROSE"}),
+                                          ("JOSE", "JOSÉ", {"JOSÉ"})):
+            aliases = {alias: "ROSE"}
+            proof = get_attribution_tag_proofs(entries, source, names, aliases)[0][0]
+            self.assertEqual((expected, [1, 5], [6, 16], [12, 16]),
+                             (proof["speaker"], proof["quote_bounds"],
+                              proof["reporting_tag_bounds"], proof["name_bounds"]))
+            for answer in names:
+                report = validate_attribution(
+                    entries, [{"n": 0, "speaker": answer}], source_text=source,
+                    known_names=names, speaker_aliases=aliases)
+                self.assertEqual(answer in accepted, report["passed"], report)
+                self.assertEqual([] if answer in accepted else ["speaker_contradicts_source_tag"],
+                                 [finding["code"] for finding in report["findings"]])
 
 
 class DifferentialAttributionTests(unittest.TestCase):
