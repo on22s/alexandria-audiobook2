@@ -72,6 +72,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_paragraph_initial_opener,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, get_auto_quote_reply_spans, matches_auto_quote_roles,
+                          get_system_quote_analysis,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
                           ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES,
                           CLAUSE_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, BOUND_AUTO_QUOTE_ROLES,
@@ -1787,16 +1788,20 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         # A truthful model reply can keep the quotation marks on a modifier.
         # Splitting it mechanically would undo the source-grounded role decision.
         policy = get_segment_auto_quote_policy(params)
-        spans = get_auto_quote_reply_spans(chunk, quote_analysis or {}, policy)
+        reading = quote_analysis or {}
+        if is_model_system_allowed(params):
+            reading = get_system_quote_analysis(chunk, repaired["entries"], reading,
+                                                auto_quote_roles=policy)
+        spans = get_auto_quote_reply_spans(reading.get("system_masked_source", chunk), reading, policy)
         if spans and policy and matches_auto_quote_roles(
-                chunk, repaired["entries"], spans, quote_analysis.get("auto_quote_continuations", ())):
+                chunk, repaired["entries"], spans, reading.get("auto_quote_continuations", ())):
             return repaired
         # A spoken row may still carry its outer marks beside a narrated
         # hint. Repair those marks without retyping the narrator's words.
-        keep_roles = (spans and is_attached_auto_quote_policy(policy)) or (quote_analysis or {}).get("html_attributes")
+        keep_roles = (spans and is_attached_auto_quote_policy(policy)) or reading.get("html_attributes")
         if keep_roles and policy is not True:
             return repaired
-        adopted = (quote_analysis or {}).get("adopted_single_quote_spans", ())
+        adopted = reading.get("adopted_single_quote_spans", ())
         cursor = 0
         quote_split = []
         for number, entry in enumerate(repaired["entries"], 1):
@@ -1859,14 +1864,14 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                 entry = {**entry, "text": text[1:-1]}
                 repaired.setdefault("changes", []).append({
                     "entry_number": number, "code": "stripped_dialogue_delimiters"})
-            if entry.get("type") == "SPOKEN" and quote_analysis:
+            if entry.get("type") == "SPOKEN" and reading:
                 # A source boundary can supply the missing half of a quote.
                 # Remove only the visible outer delimiter; the state-aware
                 # fidelity gate still rejects wrong typing or missing words.
                 text = str(entry.get("text") or "").strip()
-                if quote_analysis.get("initial_depth") and text.endswith(('”', '"', '」', '』')):
+                if reading.get("initial_depth") and text.endswith(('”', '"', '」', '』')):
                     entry = {**entry, "text": text[:-1]}
-                elif quote_analysis.get("final_depth") and text.startswith(('“', '"', '「', '『')):
+                elif reading.get("final_depth") and text.startswith(('“', '"', '「', '『')):
                     entry = {**entry, "text": text[1:]}
             quote_split.append(entry)
         repaired["entries"] = quote_split

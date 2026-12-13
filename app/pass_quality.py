@@ -3610,19 +3610,6 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                 space = match.start() > 0 and text[match.start() - 1].isspace()
                 yield match.group(), row["type"], i, space
 
-    if model_system:
-        literal = _get_system_literal_marks(source, entries, first=first)
-        if literal:
-            # A span can cross two messages or borrow the next speech's
-            # opener. Check the same corrected positions on resume.
-            # Keep pairs contained in one message for the outer-mark
-            # check below. An entire quoted message drops its delimiters.
-            for left, right, _ in spans:
-                if left in literal and literal[left] == literal.get(right):
-                    del literal[left], literal[right]
-            masked = _get_system_masked_source(source, literal)
-            roles = {(a, b): role for a, b, role in spans}
-            spans, _ = _get_system_quote_spans(masked, roles=roles)
     output = output_words()
     current = next(output, None)
     previous_row = None
@@ -4202,9 +4189,6 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     # Keep the supplied depth and pairing evidence even when it has no regions.
     if quote_analysis and quote_analysis.get("unverified_carried_ranges"):
         quote_analysis = _get_carried_paragraph_reading(source_text, quote_analysis)
-        # A restart rebuilt the local regions after the SYSTEM correction.
-        if model_system and quote_analysis.get("carried_speech_restart"):
-            quote_analysis = get_system_quote_analysis(source_text, entries, quote_analysis)
     range_analysis = quote_analysis
     if quote_analysis and not quote_analysis.get("regions"):
         quote_analysis = None
@@ -4331,7 +4315,6 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # An identical term elsewhere may carry real outer delimiters.
         # The partition vouches only for the marks, never for other roles.
         spoken_ranges = [*content_ranges, *inner_terms]
-    spoken_numbers = None
     cursor = 0
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
@@ -4364,15 +4347,6 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                              "message": "An entry combines quote delimiters with narration or dialogue; split at the quote boundary."})
             continue
         in_expected = _region_contains_entry(expected, text)
-        # Identical words on both sides of a message do not make the
-        # two occurrences interchangeable. Locate them in reply order.
-        if (in_expected and source_analysis.get("system_speech_ranges")
-                and not source_analysis.get("initial_depth") and _ROW_PLACEMENT_WORDS.search(text)
-                and _region_contains_entry(other, text)):
-            if spoken_numbers is None:
-                spoken_numbers = _get_unverified_entry_numbers(
-                    source_text, entries, source_analysis["system_speech_ranges"])
-            in_expected = (number in spoken_numbers) == (entry_type == "SPOKEN")
         if (not in_expected and entry.get("type") == "SPOKEN" and adopted_spans
                 and _matches_unadopted_single_quote_span(
                     text, unadopted_spans, source_text)):
@@ -4426,7 +4400,7 @@ def _introduced_character_findings(source_text, output_text, entries, quote_anal
             quote_regions = []
         else:
             quote_regions = (quote_analysis or {}).get("regions")
-            if not quote_regions:
+            if not quote_regions and "system_masked_source" not in (quote_analysis or {}):
                 analyzed = analyze_outer_quote_regions(source_text)
                 quote_regions = [] if analyzed.get("unverified_dash") else analyzed.get("regions", [])
         source_narration_text = " ".join(region["text"] for region in quote_regions
@@ -5226,6 +5200,12 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
                     segmented, cursor, separator.join(admitted_chunks[ordinary_start:index]), model_system=model_system)
                 if start is None:
                     return False
+            if model_system:
+                analysis = get_system_quote_analysis(
+                    chunk, segmented, analysis, auto_quote_roles=auto_quote_roles, first=start)
+                spans = get_auto_quote_reply_spans(analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
+                if not spans:
+                    continue
             end, _ = _walk_auto_quote_rows(
                 chunk, segmented, spans, start, analysis.get("auto_quote_continuations", ()), model_system=model_system)
             if end is None and analysis.get("auto_quote_strict_unbalanced"):
@@ -5294,12 +5274,11 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
     source = unicodedata.normalize("NFC", remove_silent_word_characters(source))
     if tokens(source) != source_tokens:
         return 1
-    paired = _paired_quote_intervals(source, 0, len(source), unpaired=[]) or []
-    pairs = dict(_get_outer_quote_intervals(paired, get_single_quoted_speech_spans(source)) or ())
+    pairs = _get_system_outer_pairs(source)
     literal = _get_system_literal_marks(source, entries)
     # The original pair can still wrap one whole message. A mark in
     # a different row must never be consumed as its spaced closer.
-    pairs = {left: right for left, right in pairs.items() if literal.get(left) == literal.get(right)}
+    pairs = {left: right for left, right in pairs if literal.get(left) == literal.get(right)}
     closers = set(pairs.values())
     pieces = list(_AUTO_WORDS.finditer(source))
     cursor = consumed = 0
@@ -5362,6 +5341,11 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
     return None if consumed == len(source_tokens) and cursor == len(pieces) else len(entries)
 
 
+def _get_system_outer_pairs(source):
+    paired = _paired_quote_intervals(source, 0, len(source), unpaired=[]) or []
+    return _get_outer_quote_intervals(paired, get_single_quoted_speech_spans(source)) or ()
+
+
 def _get_system_literal_marks(source, entries, *, first=None):
     """Locate marks the model copied into a SYSTEM row, before pairing quotes."""
     marks = set(QUOTE_MARKS) | _CURLY_AND_JAPANESE_CLOSE | {"‘", "’", "'"}
@@ -5412,80 +5396,56 @@ def _get_system_masked_source(source, positions):
     return "".join(" " if i in positions else char for i, char in enumerate(source))
 
 
-def _get_system_quote_spans(masked, cursor=0, *, adopted=(), roles=None):
-    """Pair only the remaining marks, preserving roles Auto already settled."""
-    unmatched = []
-    paired = _paired_quote_intervals(masked, cursor, len(masked), unpaired=unmatched)
-    singles = get_single_quoted_speech_spans(masked)
-    spoken = {span[0] for span in singles if span in adopted or is_speech_shaped_single_span(masked, span)
-              or _AUTO_SPEECH_TAIL.match(masked[span[3] + 1:span[3] + 1 + _AUTO_CONTEXT])}
-    outer = _get_outer_quote_intervals(paired, singles) or []
-    spans = []
-    for left, right in outer:
-        role = roles.get((left, right)) if roles else None
-        if role is None and (masked[left] not in _SINGLE_QUOTE_OPEN_CLOSE or left in spoken):
-            role = "SPOKEN"
-        spans.append((left, right, role or "NARRATOR"))
-    return spans, unmatched
-
-
-def _get_system_speech_regions(source, analysis, masked, literal):
-    """Read speech on both sides of literal marks, retaining chunk context."""
-    regions = analysis.get("regions") or []
-    cursor = 0
-    result = []
-    if analysis.get("initial_depth"):
-        # The incoming speech has no opener in this chunk. Keep the
-        # caller's reading up to the first literal mark.
-        cursor = min(literal)
-        prefix = _get_unverified_entry_numbers(source, regions, [(0, cursor)])
-        result = [r for i, r in enumerate(regions, 1) if i in prefix and _ROW_PLACEMENT_WORDS.search(r["text"])]
-    spans, unmatched = _get_system_quote_spans(masked, cursor, adopted=analysis.get("adopted_single_quote_spans", ()))
-    speech = [(left, right) for left, right, role in spans if role == "SPOKEN"]
-    # An unfinished outer speech may still contain a complete inner quote.
-    # Its words stay together through the end of the chunk.
-    for low, high in unmatched:
-        if high == len(source) and masked[low] in QUOTE_MARKS:
-            speech = [(left, right) for left, right in speech if right < low]
-            speech.append((low, high))
-    for left, right in speech:
-        if left < cursor:
-            continue
-        if source[cursor:left].strip():
-            result.append({"type": "NARRATOR", "text": source[cursor:left].strip()})
-        result.append({"type": "SPOKEN", "text": source[left + 1:right].strip()})
-        cursor = right + 1
-    if source[cursor:].strip():
-        result.append({"type": "NARRATOR", "text": source[cursor:].strip()})
-    return result, speech
-
-
-def get_system_quote_analysis(source, entries, analysis):
-    """Keep the caller's context while reading held marks as message content."""
-    positions = _get_system_literal_marks(source, entries)
+def get_system_quote_analysis(source, entries, analysis, *, auto_quote_roles=False, first=None):
+    """Read the chunk with literal SYSTEM marks hidden, at the admitted depth."""
+    positions = _get_system_literal_marks(source, entries, first=first)
+    # A pair wholly inside one message still has to pass the outer-mark
+    # check. Only a pair across rows can borrow a speech delimiter.
+    if len(positions) > 1:
+        for left, right in _get_system_outer_pairs(source):
+            if left in positions and positions[left] == positions.get(right):
+                del positions[left], positions[right]
     if not positions:
         return analysis
     masked = _get_system_masked_source(source, positions)
-    literal = [(start, end) for start, end in _get_unpaired_quote_stretches(source) if start in positions]
-    # A literal opener can borrow a closer or remain open across several
-    # paired turns. In either case Q-OPEN can defer later paragraphs.
-    # The next genuinely unpaired mark starts its own uncertainty.
+    if analysis.get("html_attributes"):
+        from bracket_html import get_masked_attributes
+        masked, _ = get_masked_attributes(masked, analysis["html_lines"])
+    result = analyze_outer_quote_regions(
+        masked, initial_depth=analysis.get("initial_depth", 0),
+        initial_outer_opener=analysis.get("initial_outer_opener"),
+        allow_open_end=bool(analysis.get("final_depth")),
+        unmarked_start=analysis.get("unmarked_start", False),
+        previous_tail=analysis.get("previous_quote_tail", ""),
+        auto_quote_roles=auto_quote_roles)
+    for key in ("html_lines", "html_attributes", "html_hints"):
+        if key in analysis:
+            result[key] = analysis[key]
+    # The gate and bracket mapper need the original spelling. Locate
+    # repeated regions in order before restoring the hidden characters.
+    cursor = 0
+    for region in result["regions"]:
+        text = region["text"]
+        left = masked.find(text, cursor)
+        if left < 0:
+            continue
+        cursor = left + len(text)
+        region["text"] = source[left:cursor]
+    result["system_masked_source"] = masked
+    # Keep admitted uncertainty outside the literal stretch. A separate
+    # unfinished speech has its own range, even if the original walk missed it.
     if analysis.get("unverified_carried_ranges"):
         start = min(positions)
         stop = next((low for low, _ in _get_unpaired_quote_stretches(masked) if low >= start), len(source))
-        literal.append((start, stop))
-    regions, speech = _get_system_speech_regions(source, analysis, masked, positions)
-    result = {**analysis, "regions": regions, "system_speech_ranges": speech}
-    if analysis.get("unresolved_single_boundary") and not any(
-            char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(masked, i)
-            for i, char in enumerate(masked)):
-        result.pop("unresolved_single_boundary")
-    # An uncertainty caused by the literal opener no longer exempts
-    # subsequent rows. Preserve ranges from an earlier chunk or speech.
-    for key in ("auto_quote_unpaired_ranges", "unverified_carried_ranges"):
-        if analysis.get(key):
-            result[key] = [(low, high) for low, high in analysis[key]
-                           if not any(start <= low and high <= end for start, end in literal)]
+        kept = [(low, high) for low, high in analysis["unverified_carried_ranges"]
+                if not (start <= low and high <= stop)]
+        # A restart reads the remaining paragraphs at local depth. Its
+        # incoming uncertainty must not spread over that settled reading.
+        for low, high in result.get("unverified_carried_ranges", ()):
+            incoming = low == 0 and result.get("unmarked_start") and not result.get("carried_speech_restart")
+            if (low >= stop or incoming) and not any(a <= low and high <= b for a, b in kept):
+                kept.append((low, high))
+        result["unverified_carried_ranges"] = sorted(kept)
     return result
 
 
@@ -5554,10 +5514,16 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                          "message": "A run of source words is absent from the response."})
     # `auto_quote_roles` is the policy of an Auto run's segment gate: only Auto
     # segmentation passes one.
+    system_rows = model_system and any(is_model_system_row(row, True) for row in entries)
+    gate_source = source_text
+    if system_rows:
+        analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
+        quote_analysis = get_system_quote_analysis(source_text, entries, analysis, auto_quote_roles=auto_quote_roles)
+        gate_source = quote_analysis.get("system_masked_source", source_text)
     analysis = quote_analysis
     if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles):
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
-        spans = get_auto_quote_reply_spans(source_text, analysis, auto_quote_roles)
+        spans = get_auto_quote_reply_spans(gate_source, analysis, auto_quote_roles)
         if is_attached_auto_quote_policy(auto_quote_roles):
             quote_analysis = analysis
     else:
@@ -5585,15 +5551,13 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             # occurrences, including repeated terms and model-resolved spans.
             quote_analysis = {**(quote_analysis or {}), "regions": entries}
     else:
-        if model_system and any(is_model_system_row(row, model_system) for row in entries):
-            analysis = analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
-            quote_analysis = get_system_quote_analysis(source_text, entries, analysis)
+        if system_rows:
             mismatch = _get_model_system_mismatch(source_text, source_tokens, entries, quote_analysis)
             if mismatch is not None:
                 findings.append({"code": "segment_text_mismatch", "entry_number": mismatch,
                                  "message": "Keep the exact source text in order."})
         quote_findings, quote_gate = _quote_region_findings(
-            source_text, entries, quote_analysis, model_system=model_system,
+            gate_source, entries, quote_analysis, model_system=model_system,
             quoted_must_be_spoken=quoted_must_be_spoken,
             unquoted_must_be_narrator=unquoted_must_be_narrator)
     findings.extend(quote_findings)
