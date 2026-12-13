@@ -2193,7 +2193,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     paired = has_local_speech_pair(index, char, follow_reopenings=low_or_reversed or char == "«")
                     if paired:
                         local_restart = (index, len(regions))
-                    elif paired is None and depth == 1:
+                    elif paired is None and depth == 1 and not _is_straight_closer_shaped(text, index):
                         interrupted_turn = char
             elif uncertain_start == 0 and text[:1] == "»" and initial_outer_opener == "«":
                 # Retain the paragraph-initial continuation mark for the

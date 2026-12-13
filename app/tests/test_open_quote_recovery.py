@@ -726,6 +726,15 @@ class OpenQuoteTests(unittest.TestCase):
             self.assertFalse(tp.validate_segment_for_params(colon, reply, params, analysis)["passed"])
 
     def test_restart_needs_the_outer_style_and_depth(self):
+        # A misprinted closer after a comma cannot establish an earlier
+        # turn. Restarting here would let the first tag pass as speech.
+        text = "Ruh dich aus,» sagte er.\n\nEr ging. »Komm«, rief sie."
+        for auto in (False, True):
+            _, analysis = pq.iter_chunk_quote_analyses(["»Geh.", text], auto_quote_roles=auto)
+            reply = rows(("SPOKEN", "Ruh dich aus,"), ("SPOKEN", "sagte er."), ("NARRATOR", "Er ging."),
+                         ("SPOKEN", "Komm"), ("NARRATOR", ", rief sie."))
+            self.assertFalse(pq.validate_segment_quality(text, reply, analysis, auto_quote_roles=auto)["passed"])
+
         # English curly quotes use the existing missing-closer repair.
         _, english = pq.iter_chunk_quote_analyses(["“Go.", "She went. “Run.\n\n“Run on,” she said."])
         self.assertFalse(english.get("carried_speech_restart"))
