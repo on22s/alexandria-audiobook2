@@ -1564,6 +1564,17 @@ class ModelSystemTests(unittest.TestCase):
                         if mode in modes:
                             self.assertFalse(judge(source, [("SPOKEN", narration), ("SYSTEM", message)], mode))
 
+    def test_long_stretch_of_stray_marks_keeps_its_inner_pair(self):
+        # The stretch from the stray `"` to the last `”` spans the whole long
+        # message. Reading it must not recurse once per character (#3130 round 11).
+        import pass_quality
+        message = 'Quest "' + " up" * 2000 + " “Find” » ” now"
+        source = f"Bob nodded.\n\n{message}"
+        reply = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
+        view = get_system_quote_analysis(source, reply, pass_quality.analyze_outer_quote_regions(source))
+        masked = 'Quest  ' + " up" * 2000 + " “Find”     now"
+        self.assertEqual(f"Bob nodded.\n\n{masked}", view["system_masked_source"])
+
     def test_label_prefixed_cjk_message_keeps_its_label_in_a_system_row(self):
         # A row that keeps the printed name is read against the chunk as written.
         for message, speech in (("Quest 「Find the 『key』」」", None), ("Quest 「Find the key」", "Find the key")):

@@ -11895,6 +11895,7 @@
     , "tests.test_model_system.ModelSystemTests.test_literal_straight_mark_cannot_defer_the_next_paragraph"
     , "tests.test_model_system.ModelSystemTests.test_literal_straight_mark_does_not_supply_a_spaced_closer"
     , "tests.test_model_system.ModelSystemTests.test_literal_system_opener_drops_only_its_own_uncertainty"
+    , "tests.test_model_system.ModelSystemTests.test_long_stretch_of_stray_marks_keeps_its_inner_pair"
     , "tests.test_model_system.ModelSystemTests.test_malformed_saved_choice_refuses_setup"
     , "tests.test_model_system.ModelSystemTests.test_merged_system_row_with_misprinted_closer_matches_masked_chunk"
     , "tests.test_model_system.ModelSystemTests.test_mixed_rows_keep_ordinary_word_normalization"
