@@ -554,8 +554,11 @@
     , "tests.test_archive_member_types.ArchiveMemberTypeTests.test_validator_rejects_every_special_member_type"
   ]
   , "test_archived_corpus_failures": [
-    "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_failed_workers_still_attempt_later_pairs_and_cannot_print_success"
+    "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_dated_chains_resolve_all_books_before_dispatch"
+    , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_failed_workers_still_attempt_later_pairs_and_cannot_print_success"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_interrupt_preserves_130_and_does_not_dispatch_more_pairs"
+    , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_missing_mapping_refuses_before_worker"
+    , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_restored_zip_name_keeps_ampersand_and_drops_crlf"
     , "tests.test_archived_corpus_failures.ArchivedCorpusFailureTests.test_success_requires_all_three_workers"
   ]
   , "test_argparse_help_strings": [
@@ -6674,6 +6677,7 @@
     , "tests.test_epub_extraction_report.EpubExtractionReportTests.test_skipped_spine_targets_and_empty_body_labels_are_explained"
     , "tests.test_epub_extraction_report.EpubExtractionReportTests.test_tolerant_xhtml_and_existing_title_suppression_are_reported_without_repair"
     , "tests.test_epub_extraction_report.EpubExtractionReportTests.test_unresolved_duplicate_and_outside_targets_are_explicit"
+    , "tests.test_epub_extraction_report.EpubReportUploadTests.test_export_warning_is_visible_without_report_opt_in"
     , "tests.test_epub_extraction_report.EpubReportUploadTests.test_opt_in_response_matches_published_text_and_default_upload"
     , "tests.test_epub_extraction_report.EpubReportUploadTests.test_upload_surfaces_missing_and_ambiguous_spine_refusals"
     , "tests.test_epub_extraction_report.EpubSpineResolutionAndMissingResourceTests.test_a_text_item_cannot_read_an_image_items_exact_file"
@@ -6932,6 +6936,7 @@
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_refusal_uses_the_single_extraction_pass"
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_corrupt_bzip2_is_a_bad_upload_but_storage_errors_are_retryable"
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_every_corrupt_archive_gets_the_same_keyed_refusal"
+    , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_invalid_opf_character_reference_has_a_keyed_refusal"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_private_use_label_is_malformed_under_every_japanese_label"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_declaration_keeps_the_shared_refusals"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_navigation_document_supplies_its_chapter_labels"
@@ -6953,6 +6958,7 @@
     , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_extraction_alignment_and_readaloud_agree_on_narrated_chapters"
     , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_in_spine_navigation_with_linear_no_keeps_the_navigation_reason"
     , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_is_linear_spine_item_is_the_one_shared_rule"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_itemref_outside_spine_is_ignored"
     , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_missing_explicit_and_malformed_linear_values_are_narrated"
     , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_non_linear_document_is_skipped_and_reported"
     , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_readaloud_spine_carries_the_shared_linear_decision"
@@ -7292,15 +7298,35 @@
   , "test_epub_structure": [
     "tests.test_epub_structure.EpubStructureTests.test_a_heading_that_opens_with_the_title_is_not_doubled"
     , "tests.test_epub_structure.EpubStructureTests.test_alias_spine_members_are_refused_by_every_reader"
+    , "tests.test_epub_structure.EpubStructureTests.test_another_nav_declaration_prevents_unsafe_nav_omission_without_ncx"
+    , "tests.test_epub_structure.EpubStructureTests.test_case_recovery_uses_container_identity_even_with_declared_paths"
     , "tests.test_epub_structure.EpubStructureTests.test_empty_first_toc_stops_the_search_across_documents"
     , "tests.test_epub_structure.EpubStructureTests.test_existing_title_is_spoken_and_highlighted_once"
+    , "tests.test_epub_structure.EpubStructureTests.test_external_only_toc_has_no_usable_labels"
     , "tests.test_epub_structure.EpubStructureTests.test_first_xml_toc_in_all_readers"
     , "tests.test_epub_structure.EpubStructureTests.test_inline_and_terminal_targets_start_a_paragraph"
     , "tests.test_epub_structure.EpubStructureTests.test_interior_label_stays_out_of_both_paragraphs"
-    , "tests.test_epub_structure.EpubStructureTests.test_navigation_aliases_refused_before_import_and_publication"
+    , "tests.test_epub_structure.EpubStructureTests.test_landmark_cleanup_preserves_valid_groups_and_removes_empty_wrappers"
+    , "tests.test_epub_structure.EpubStructureTests.test_landmarks_only_link_to_retained_files"
+    , "tests.test_epub_structure.EpubStructureTests.test_literal_unsafe_nav_is_replaced_only_with_a_usable_ncx"
+    , "tests.test_epub_structure.EpubStructureTests.test_malformed_nav_warns_and_only_a_usable_ncx_can_replace_it"
+    , "tests.test_epub_structure.EpubStructureTests.test_missing_or_empty_navigation_warns_before_export"
+    , "tests.test_epub_structure.EpubStructureTests.test_missing_spine_toc_id_falls_back_to_first_ncx"
+    , "tests.test_epub_structure.EpubStructureTests.test_ncx_conversion_checks_nesting_empty_points_and_recovered_case"
+    , "tests.test_epub_structure.EpubStructureTests.test_ncx_titles_map_in_both_timing_modes"
+    , "tests.test_epub_structure.EpubStructureTests.test_rebuilt_nav_warning_names_every_unused_navigation_file"
+    , "tests.test_epub_structure.EpubStructureTests.test_removing_a_broken_landmarks_nav_keeps_wrapper_content"
     , "tests.test_epub_structure.EpubStructureTests.test_script_copy_recovers_from_package_navigation_refusal"
+    , "tests.test_epub_structure.EpubStructureTests.test_spine_selects_the_second_ncx_for_every_reader"
     , "tests.test_epub_structure.EpubStructureTests.test_strict_archive_members_and_tolerant_double_slash"
+    , "tests.test_epub_structure.EpubStructureTests.test_structure_refusals_warn_without_changing_extraction"
+    , "tests.test_epub_structure.EpubStructureTests.test_symlink_and_duplicate_warn_before_strict_export"
     , "tests.test_epub_structure.EpubStructureTests.test_title_in_later_chunk_of_a_paragraph_span"
+    , "tests.test_epub_structure.EpubStructureTests.test_unlabeled_ncx_parent_keeps_its_child_without_borrowing_its_label"
+    , "tests.test_epub_structure.EpubStructureTests.test_unsafe_nav_requires_a_usable_ncx_and_is_never_retained"
+    , "tests.test_epub_structure.EpubStructureTests.test_unsafe_nav_without_ncx_imports_without_titles_and_refuses_export"
+    , "tests.test_epub_structure.EpubStructureTests.test_unsafe_ncx_is_never_opened_by_name_or_retained"
+    , "tests.test_epub_structure.EpubStructureTests.test_unsafe_package_refused_with_and_without_report"
     , "tests.test_epub_structure.EpubStructureTests.test_unused_member_names_match_publication_rules"
   ]
   , "test_epub_tolerant_metadata_diagnostics": [
@@ -7585,6 +7611,13 @@
     , "tests.test_experiment_conventions.FixtureIntegrityTests.test_no_fixture_entry_id_is_duplicated"
     , "tests.test_experiment_conventions.ProvenanceArityTests.test_every_provenance_call_passes_an_argument"
     , "tests.test_experiment_conventions.ProvenanceArityTests.test_the_check_catches_a_planted_call"
+  ]
+  , "test_experiment_ecapa_python": [
+    "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_configured_interpreter_when_speechbrain_is_missing"
+    , "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_explicit_choices_override_resolver"
+    , "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_instrument_names_the_missing_prerequisite"
+    , "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_missing_resolver_reports_unavailable"
+    , "tests.test_experiment_ecapa_python.ExperimentInterpreterTests.test_running_interpreter_when_speechbrain_is_available"
   ]
   , "test_experiment_guards_tranche7": [
     "tests.test_experiment_guards_tranche7.AdapterScaleToggleTests.test_honest_server_accepted_by_every_copy"
@@ -8878,7 +8911,8 @@
     , "tests.test_gpu_lock_policy_2098.GpuLockPolicy2098Test.test_rewritten_config_is_read_once_per_admission"
   ]
   , "test_gpu_owner_death": [
-    "tests.test_gpu_owner_death.GpuOwnerDeathTests.test_hup_keeps_lease_until_worker_tree_stops"
+    "tests.test_gpu_owner_death.GpuOwnerDeathTests.test_hup_before_wait_exits_129_even_when_worker_exits_zero"
+    , "tests.test_gpu_owner_death.GpuOwnerDeathTests.test_hup_keeps_lease_until_worker_tree_stops"
     , "tests.test_gpu_owner_death.GpuOwnerDeathTests.test_sigkill_keeps_lease_until_worker_tree_stops"
     , "tests.test_gpu_owner_death.GpuOwnerDeathTests.test_sigkill_preserves_full_grace_for_paused_term_refusing_tree"
   ]
@@ -10844,6 +10878,11 @@
     "tests.test_local_audio_url_js.LocalAudioUrlTests.test_actual_handlers_preserve_raw_paths_and_cache_query"
     , "tests.test_local_audio_url_js.LocalAudioUrlTests.test_actual_ui_urls_fetch_distinct_static_file_bytes"
   ]
+  , "test_local_book_names": [
+    "tests.test_local_book_names.LocalBookNameTests.test_local_names_stay_out_of_tracked_files"
+    , "tests.test_local_book_names.LocalBookNameTests.test_normalized_titles_stems_and_upload_paths"
+    , "tests.test_local_book_names.LocalBookNameTests.test_tracked_names_include_paths_and_json_but_exclude_local_data"
+  ]
   , "test_local_gpu_job": [
     "tests.test_local_gpu_job.LocalGpuJobTests.test_runner_uses_one_approved_lock_queue_and_checked_timeout"
   ]
@@ -12245,6 +12284,7 @@
     , "tests.test_overnight_llm_campaign.OvernightLlmCampaignTests.test_original_worker_caps_and_canonical_dispatch_are_preserved"
     , "tests.test_overnight_llm_campaign.OvernightLlmCampaignTests.test_preflight_failure_blocks_four_gpu_workers_but_recount_still_runs"
     , "tests.test_overnight_llm_campaign.OvernightLlmCampaignTests.test_stale_backup_survives_as_authoritative_input_until_restored"
+    , "tests.test_overnight_llm_campaign.OvernightLlmCampaignTests.test_term_during_first_stage_restores_original_config_and_stops_server"
   ]
   , "test_overnight_stage_failures": [
     "tests.test_overnight_stage_failures.OvernightStageFailuresTests.test_all_workers_failing_cannot_report_success"
@@ -13015,6 +13055,7 @@
     "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_corpus_still_dispatches_to_shared_restart_entry"
     , "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_direct_entry_waits_for_real_lock_then_runs_under_verified_lease"
     , "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_forged_or_stale_inherited_claim_and_missing_wrapper_fail_before_child"
+    , "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_ignored_hup_stops_direct_entry_while_queued"
     , "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_nested_owner_preserves_retry_resume_and_exit_classification"
   ]
   , "test_preparer_run_manifest": [
@@ -14696,6 +14737,7 @@
     , "tests.test_readalong_r4.R4PublicationTests.test_cancellation_between_publications_rolls_back"
     , "tests.test_readalong_r4.R4PublicationTests.test_directory_first_target_preserves_directory_and_stage"
     , "tests.test_readalong_r4.R4PublicationTests.test_directory_later_target_rolls_back_earlier_regular_file"
+    , "tests.test_readalong_r4.R4PublicationTests.test_epub_parse_failure_does_not_expose_parser_details_or_publish"
     , "tests.test_readalong_r4.R4PublicationTests.test_epub_receipt_failure_restores_all_prior_outputs"
     , "tests.test_readalong_r4.R4PublicationTests.test_fault_injector_forwards_descriptor_relative_staging_renames"
     , "tests.test_readalong_r4.R4PublicationTests.test_regular_hardlink_target_preserves_other_link"
@@ -19748,11 +19790,14 @@
     "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_both_completion_receipts_preserve_full_zip_name_and_actual_size"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_duplicate_outputs_report_only_line_numbers_before_dispatch"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_each_run_clears_prior_status_and_preserves_prior_zip_artifacts"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_empty_stem_is_refused_even_for_existing_file"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_invalid_fields_explain_separator_and_stop_before_dispatch"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_invalid_list_never_starts_a_partial_run"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_literal_pairs_reach_worker_in_order"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_missing_inputs_report_each_line_and_field_before_dispatch"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_missing_list_explains_format_before_requiring_directories"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_only_the_local_list_is_ignored"
+    , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_preflight_collects_format_stem_duplicate_and_input_errors"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_refused_start_preserves_both_receipts"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_skip_blank_lines_and_comments_but_require_a_pair"
     , "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_strip_initial_bom_and_trim_both_fields"
