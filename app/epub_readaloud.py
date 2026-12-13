@@ -89,7 +89,7 @@ from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, EpubNavi
                           is_navigation_document, is_ncx_document,
                           parse_epub_xhtml_chapter, parse_epub_xml,
                           split_epub_href, split_epub_navigation_href)
-from ruby_text import RUBY_TAG, RubyCollector
+from ruby_text import RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from silent_word_characters import remove_silent_word_characters
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -645,6 +645,51 @@ def _collect_ruby_element(ruby, excluded_tags):
 
 def _visible_text(node, excluded_tags=_EXCLUDE):
     return " ".join(get_epub_word_text("".join(_visible_pieces(node, excluded_tags))).split())
+
+
+def _get_visible_label_text(segment, media_type):
+    """Return source visible text for a chapter label, keeping ruby bases over readings."""
+    element = segment["element"]
+    if not any(_local(node.tag) == RUBY_READING_TAG for node in element.iter()):
+        return segment["text"]
+    excluded = (_XHTML_BODY_EXCLUDE if segment.get("in_body")
+                else _get_excluded_tags(media_type))
+    clone = copy.deepcopy(element)
+    for parent in reversed(list(clone.iter())):
+        for child in list(parent):
+            if _local(child.tag) == RUBY_READING_TAG:
+                _remove_keeping_tail(parent, child)
+    return _visible_text(clone, excluded)
+
+
+def _truncate_fallback_label(text, limit=80):
+    """Cut a fallback excerpt at a word boundary without splitting a combining sequence."""
+    if len(text) <= limit:
+        return text
+    cut = text.rfind(' ', 0, limit + 1)
+    if cut > 0:
+        return text[:cut]
+    end = limit
+    while end > 0 and (unicodedata.combining(text[end])
+                       or unicodedata.category(text[end]).startswith('M')):
+        end -= 1
+    return text[:end] if end > 0 else text[:limit]
+
+
+def _get_fallback_chapter_label(segments, media_type, chapter_title):
+    """Pick a source-text fallback label: heading first, then first clean visible excerpt."""
+    if chapter_title:
+        return chapter_title
+    first_visible = None
+    for segment in segments:
+        candidate = _get_visible_label_text(segment, media_type)
+        if not candidate:
+            continue
+        if first_visible is None:
+            first_visible = candidate
+        if '\ufffd' not in candidate:
+            return _truncate_fallback_label(candidate)
+    return _truncate_fallback_label(first_visible or segments[0]["text"])
 
 
 def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
@@ -3855,11 +3900,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                                  if meta["toc"] else None))
         if not mapping:
             continue
-        heading = next((segment['text'] for segment in segments
-                        if _local(segment['element'].tag) in ('h1', 'h2', 'h3')), None)
+        heading = next((label for segment in segments
+                        if _local(segment['element'].tag) in ('h1', 'h2', 'h3')
+                        for label in (_get_visible_label_text(segment, mtype),) if label), None)
         # A repeated link must not copy a chapter-sized heading per label.
         if heading and len(heading) <= 512 and '\ufffd' not in heading:
             chapter_titles[spine_item['path']] = heading
+        fallback_label = _get_fallback_chapter_label(
+            segments, mtype, chapter_titles.get(spine_item['path']))
         carry = get_open_group_carry(mapping)
         if aligned_rows is None and any(row.get("crosses_document") for row in mapping):
             raise ValueError(
@@ -3953,7 +4001,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         # If every TOC link is dead, use a short opening excerpt for a chapter without a heading.
         smil_records.append({"smil_path": smil_name, "spine_path": spine_item["path"],
                              "mapping": mapping, "existing_ids": existing_ids,
-                             "fallback_label": chapter_titles.get(spine_item["path"]) or segments[0]["text"][:80]})
+                             "fallback_label": fallback_label})
     if not smil_records:
         raise ValueError("No spine document could be synchronized; refusing to substitute a text-only EPUB.")
     if carry is not None:
@@ -4274,6 +4322,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                             validate_readaloud_link(path, link.get('href'), member_index, resolver=nav_resolver)
                         except MissingNavTarget:
                             pass  # The NCX list replaces this link below.
+                if any(len(group) for group in toc.iter() if _local(group.tag) in ('ol', 'ul')):
+                    _repair_toc_list(toc)
                 _prepare_fallback_toc_list(toc).extend(ol)
             ET.register_namespace('', XHTML_NS)
             output_members[path] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
