@@ -27,7 +27,7 @@ from llm_provider import (make_llm_client, make_run_client, merge_provider_extra
                           get_completion_sampling_options)
 from llm_provider import classify_llm_error, get_retry_delay, get_run_model_binding, get_run_fingerprint_identity
 from llm_provider import (FailoverClient, RunProfileChanged, RunRequestAdmissionError,
-                          is_failover_eligible)
+                          get_reasoning_effort_error, is_failover_eligible)
 from chunk_quality import (validate_chunk_quality, is_trigram_only_near_miss, is_segment_near_miss,
                            get_near_miss_rank, get_chunk_schema_findings)
 from validation_reporting import format_validation_findings, get_log_safe_value, get_text_fingerprint
@@ -1264,6 +1264,8 @@ def create_completion(client, response_format, schema_rejected_by=None,
         try:
             return client.chat.completions.create(response_format=response_format, **kwargs)
         except Exception as error:  # noqa: BLE001 - classified below
+            if get_reasoning_effort_error(error):
+                raise
             if portable_response_format and is_ordered_schema_rejection(error):
                 if ordered_schema_rejected_by is not None:
                     ordered_schema_rejected_by.add(endpoint)
@@ -1941,6 +1943,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 error_details = {"category": category, "status_code": None, "retryable": False}
             else:
                 error_details = classify_llm_error(e)
+            diagnostic = error_details.get("error", e)
             api_retry_limit = (params.api_retry_limit if params.api_retry_limit is not None
                                else max_retries)
             can_retry = error_details["retryable"] and api_failures < api_retry_limit
@@ -1965,7 +1968,9 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                   **({"provider_response_received": True} if unrecorded_reply else {}),
                                   **({"reasoning_reservation": dict(params.reasoning_reservation)}
                                      if getattr(params, "reasoning_reservation", None) is not None else {}),
-                                  "error": f"{type(e).__name__}: {e}",
+                                  "error": f"{type(e).__name__}: {diagnostic}",
+                                  **{key: error_details[key] for key in ("message_key", "message_values")
+                                     if key in error_details},
                                   "error_category": error_details["category"],
                                   "http_status": error_details["status_code"],
                                   "retryable": error_details["retryable"],
@@ -1991,7 +1996,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                   "failure_codes": (["api_error"] if error_details["category"] == "api_error"
                                                     else ["api_error", error_details["category"]])})
             print(f"Error calling LLM API (attempt {attempt_number}) after {time.time() - t0:.1f}s "
-                  f"[{error_details['category']}]: {e}")
+                  f"[{error_details['category']}]: {diagnostic}")
             if _serving_profile_changed():
                 return _retry_same_request()
             if can_retry:
