@@ -155,6 +155,7 @@ class DiagnosticLogs(unittest.TestCase):
         for message, expected in [
                 ("lock on 'Zq7 Rock '80s/a.mp3'", "lock on 'a.mp3'"),
                 ("lock on 'Zq7 O'Brien '90s/a.mp3' failed", "lock on 'a.mp3' failed"),
+                ('open "Zq7 Rock "80s/a.mp3" failed', 'open "a.mp3" failed'),
                 ("open(b'1Zq7 Dir/a.epub')", "open(b'a.epub')"),
                 ("'5' items in /srv/Zq7 Dir/a.mp3", "'5' items in a.mp3")]:
             with self.subTest(message=message):
@@ -174,6 +175,9 @@ class DiagnosticLogs(unittest.TestCase):
                 ('peer 10.0.7.7 failed', 'peer <redacted> failed'),
                 ('peer 2001:db8::7 failed', 'peer <redacted> failed'),
                 ('peer 10.0.7.7:443 failed', 'peer <redacted> failed'),
+                ('peer fe80::1%eth0 failed', 'peer <redacted> failed'),
+                ('peer 10.0.7.7. failed', 'peer <redacted>. failed'),
+                ("Connecting to 'atlas' failed; atlas down", 'Connecting to <redacted> failed; <redacted> down'),
                 ('failed (10.0.7.7:443)', 'failed (<redacted>)'),
                 ('(1e5%Connection to zq7host lost)', '(1e5%Connection to <redacted> lost)'),
                 ('Connection refused by zq7host', 'Connection refused by <redacted>'),
@@ -195,6 +199,22 @@ class DiagnosticLogs(unittest.TestCase):
                     self.assertEqual(prefix + '<redacted>' + mark + ' retry <redacted> down',
                                      get_path_free_text(phrase + 'zq7host.example' + mark + ' retry zq7host.example down'))
         self.assertEqual('Connecting to database...', get_path_free_text('Connecting to database...'))
+
+    def test_connection_reset_by_peer_stays_readable(self):
+        self.assertEqual('ConnectionResetError (Connection reset by peer)',
+                         get_safe_error(ConnectionResetError(104, 'Connection reset by peer')))
+        for text in ('Connection reset by peer. The peer may be down.', 'Connection closed by peer',
+                     'Connection reset by server', 'Connection reset by remote host'):
+            with self.subTest(text=text):
+                self.assertEqual(text, get_path_free_text(text))
+        self.assertEqual('Connection reset by remote host <redacted> port 22',
+                         get_path_free_text('Connection reset by remote host 10.0.7.7 port 22'))
+
+    def test_two_lock_timeouts_on_one_line_stay_separate(self):
+        line = ('Could not acquire file lock on /srv/Zq7 Dir/a.lock within 5 seconds. '
+                'Could not acquire file lock on /srv/Zq7 Dir/b.lock within 7 seconds.')
+        self.assertEqual('Could not acquire file lock on a.lock within 5 seconds. '
+                         'Could not acquire file lock on b.lock within 7 seconds.', get_path_free_text(line))
 
     def test_openssh_addresses_keep_failure_and_filename(self):
         for message, expected in [

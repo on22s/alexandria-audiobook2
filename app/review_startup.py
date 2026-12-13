@@ -486,11 +486,11 @@ def get_safe_file_name(path):
 _STRING_PREFIX = r"(?:[bruft]|[bft]r|r[bft])"
 _WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
 _DECADE = re.compile(r"\d{2}s\b", re.I)
-_LOCK_PATH = re.compile(r"(Could not acquire file lock on )(.+\.lock)(?= within \S+ seconds\.)")
+_LOCK_PATH = re.compile(r"(Could not acquire file lock on )((?:(?! within ).)+\.lock)(?= within \S+ seconds\.)")
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]*://\S+)"
     r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to|The authenticity of host)[ \t]+"
-    r"|(?:Connection (?:closed|reset) by(?: remote host)?|Permanently added"
+    r"|(?:Connection (?:closed|reset) by(?: remote host)?(?![ \t]+(?:peer|server|remote host)\b)|Permanently added"
     r"|ssh -p \d+|ssh(?= [\w.-]+ failed\b)|Host key verification failed for"
     r"|getaddrinfo failed for|Name or service not known:|connect failed: Connection refused"
     # These phrases also introduce prose. Require an explicit host, address
@@ -619,7 +619,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     host_end = end
                 token = (match['ssh'] or '') + marker + (':' if colon else '') + suffix
             elif (match['quote'] or (match['prefix'] and not quote)) and not (syntax_source and escaped and not gap):
-                decade = quote == token == "'" and _DECADE.match(line, end)
+                decade = quote == token and _DECADE.match(line, end)
                 if quote is None or (quote == token and not decade):
                     quotes.append(len(pieces))
                     quote = None if quote else token[-1]
