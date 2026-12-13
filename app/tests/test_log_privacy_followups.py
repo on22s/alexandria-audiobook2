@@ -151,6 +151,85 @@ class WorkerLogs(unittest.TestCase):
 class DiagnosticLogs(unittest.TestCase):
     run_worker = test_private_task_logs.NicknameLogs.run_worker
 
+    def test_decade_in_a_quoted_folder_keeps_the_file_only(self):
+        for message, expected in [
+                ("lock on 'Zq7 Rock '80s/a.mp3'", "lock on 'a.mp3'"),
+                ("lock on 'Zq7 O'Brien '90s/a.mp3' failed", "lock on 'a.mp3' failed"),
+                ("open(b'1Zq7 Dir/a.epub')", "open(b'a.epub')"),
+                ("'5' items in /srv/Zq7 Dir/a.mp3", "'5' items in a.mp3")]:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
+    def test_user_field_keeps_the_reason_and_file(self):
+        for fields in ('user=zq7user host=zq7host', 'user = "Zq7 User" host=zq7host', 'user: zq7user host=zq7host',
+                       "user='zq7user' host=zq7host"):
+            with self.subTest(fields=fields):
+                self.assertEqual('<redacted> <redacted>: Permission denied in a.mp3',
+                                 get_path_free_text(fields + ': Permission denied in /srv/Zq7 Dir/a.mp3'))
+        for text in ('user cancelled', 'current user is offline', 'superuser=ok', 'user name missing'):
+            self.assertEqual(text, get_path_free_text(text))
+
+    def test_peer_addresses_and_malformed_host_repeats(self):
+        for message, expected in [
+                ('peer 10.0.7.7 failed', 'peer <redacted> failed'),
+                ('peer 2001:db8::7 failed', 'peer <redacted> failed'),
+                ('peer 10.0.7.7:443 failed', 'peer <redacted> failed'),
+                ('failed (10.0.7.7:443)', 'failed (<redacted>)'),
+                ('(1e5%Connection to zq7host lost)', '(1e5%Connection to <redacted> lost)'),
+                ('Connection refused by zq7host', 'Connection refused by <redacted>'),
+                ('host="zq7 host" retry zq7 host', '<redacted> retry <redacted>'),
+                ('host="zq7 host" retry zq7 or host', '<redacted> retry zq7 or host')]:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+        for text in ('version 10.0.7.7', 'version (10.0.7.7)', 'peer 1.2.3 failed', 'peer 999.1.1.1 failed',
+                     'peer 01:02:03:04', 'peer worker.py:42', 'peer review failed; review retry',
+                     'Connection refused by the server', 'peer atlas failed'):
+            self.assertEqual(text, get_path_free_text(text))
+
+    def test_host_at_the_end_of_a_clause(self):
+        self.assertEqual('<redacted> retry <redacted>', get_path_free_text("host='zq7host.example;' retry zq7host.example"))
+        for phrase in ('Connection to ', 'connect to host ', 'Connection closed by ', 'Connecting to ', 'host='):
+            for mark in (';', '!', '?', '.', '...'):
+                with self.subTest(phrase=phrase, mark=mark):
+                    prefix = '' if phrase == 'host=' else phrase
+                    self.assertEqual(prefix + '<redacted>' + mark + ' retry <redacted> down',
+                                     get_path_free_text(phrase + 'zq7host.example' + mark + ' retry zq7host.example down'))
+        self.assertEqual('Connecting to database...', get_path_free_text('Connecting to database...'))
+
+    def test_openssh_addresses_keep_failure_and_filename(self):
+        for message, expected in [
+                ('Connection reset by 10.0.7.7 port 22', 'Connection reset by <redacted> port 22'),
+                ('Connection reset by zq7host.example port 22', 'Connection reset by <redacted> port 22'),
+                ("The authenticity of host 'zq7host.example (10.0.7.7)' can't be established.",
+                 "The authenticity of host <redacted> can't be established."),
+                ("The authenticity of host 'zq7host.example (10.0.7.7)' retry zq7host.example at 10.0.7.7",
+                 "The authenticity of host <redacted> retry <redacted> at <redacted>"),
+                ('Connection to zq7host.example (10.0.7.7) refused', 'Connection to <redacted> (<redacted>) refused'),
+                ('Connection to zq7host.example (2001:db8::7) refused', 'Connection to <redacted> (<redacted>) refused'),
+                ('Connection to zq7host.example (retry) refused', 'Connection to <redacted> (retry) refused')]:
+            with self.subTest(message=message):
+                self.assertEqual(expected + ' in a.mp3', get_path_free_text(message + ' in /srv/Zq7 Dir/a.mp3'))
+
+    def test_plain_connection_status_does_not_hide_later_prose(self):
+        for status in ('failed', 'closed', 'timed out', 'refused'):
+            with self.subTest(status=status):
+                self.assertEqual(f'Connection to <redacted> {status}; model not loaded',
+                                 get_path_free_text(f'Connection to model {status}; model not loaded'))
+        self.assertEqual('Connecting to <redacted> failed', get_path_free_text('Connecting to atlas failed'))
+        self.assertEqual('Connection to <redacted> failed; <redacted> retry <redacted>',
+                         get_path_free_text('Connection to atlas failed; host=atlas retry atlas'))
+
+    def test_frame_comment_concatenation_and_nul(self):
+        for line, expected in [
+                ('x = 1  # ratio a/b in /srv/Zq7 Dir/a.epub', 'x = 1  # ratio a/b in a.epub'),
+                ("x = ('/srv/Zq7 ' 'Dir/a.epub')", "x = ('' 'a.epub')"),
+                ("x = ('Zq7 ' 'Dir/a.epub')", "x = ('' 'a.epub')"),
+                ("x = a/b\x00c  # /srv/Zq7 Dir/a.epub", "x = a/b\x00c  # a.epub"),
+                ("x = a/b\x00c  # host=zq7host", "x = a/b\x00c  # <redacted>"),
+                ("x = ('one' 'two', 'Zq7 Dir/a.epub')", "x = ('one' 'two', 'a.epub')")]:
+            with self.subTest(line=line):
+                self.assertEqual('    ' + expected, get_path_free_text('    ' + line, syntax_source=True, frame_source=True))
+
     def test_connection_errors_hide_host_fields_and_ports_but_keep_file_names(self):
         host = 'zq7host.example'
         conn = HTTPConnection(host, 7860)
@@ -270,7 +349,8 @@ class DiagnosticLogs(unittest.TestCase):
                 ("host='zq7host:' refused", '<redacted> refused'),
                 ('Connection to atlas port 22 timed out', 'Connection to <redacted> port 22 timed out'),
                 ('Connection to atlas closed by remote host.', 'Connection to <redacted> closed by remote host.'),
-                ('Connecting to atlas failed; atlas down', 'Connecting to <redacted> failed; <redacted> down'),
+                ('Connecting to atlas failed; atlas down', 'Connecting to <redacted> failed; atlas down'),
+                ('Connecting to host atlas failed; atlas down', 'Connecting to host <redacted> failed; <redacted> down'),
                 ('Connection to atlas timed out', 'Connection to <redacted> timed out'),
                 ('Connection to atlas refused', 'Connection to <redacted> refused'),
                 ('Failed to resolve atlas.example', 'Failed to resolve <redacted>'),
