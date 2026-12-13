@@ -1,9 +1,11 @@
 """Actual mixed MP3 publication preserves old delivery on stale sources."""
+import time
 import unittest
 from unittest.mock import patch
 import audio_pcm_mux
 from project import ProjectManager
 from tests import test_sound_design_approval as fixtures
+from tests.test_m4b_cover_admission import get_cover_tool_timeout
 from sound_design_delivery import save_sound_delivery_mp3
 
 
@@ -297,6 +299,7 @@ class SoundDeliveryExportTests(unittest.TestCase):
             approval = save_sound_candidate_approval(self.root,candidate.name,revision,
                 options,full_mix_reviewed=True)
             manager = ProjectManager(str(self.root))
+            started = time.monotonic()
             result = save_sound_delivery(manager,candidate.name,revision,approval['approval_revision'],options)
             self.assertEqual('mixed_audiobook.m4b',result['file'])
             self.assertEqual('verified',result['quality']['status'])
@@ -312,7 +315,7 @@ class SoundDeliveryExportTests(unittest.TestCase):
             # The first chapter owns the intervening half-second pause.
             self.assertAlmostEqual(.7,boundary,delta=.001)
             probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_chapters',
-                '-of','json',str(self.root/result['file'])],timeout=10))
+                '-of','json',str(self.root/result['file'])],timeout=get_cover_tool_timeout(started)))
             chapters=probe['chapters'];self.assertEqual(2,len(chapters))
             self.assertAlmostEqual(0,float(chapters[0]['start_time']),places=3)
             self.assertAlmostEqual(boundary,float(chapters[0]['end_time']),places=3)
@@ -348,10 +351,12 @@ class SoundDeliveryExportTests(unittest.TestCase):
             approval = save_sound_candidate_approval(self.root,candidate.name,revision,
                 options,full_mix_reviewed=True)
             manager = ProjectManager(str(self.root))
+            started = time.monotonic()
             result = save_sound_delivery(manager,candidate.name,revision,approval['approval_revision'],options)
+            timeout = get_cover_tool_timeout(started)
             output = self.root/result['file']
             actual = subprocess.check_output(['ffmpeg','-v','error','-i',str(output),
-                '-map','0:v:0','-c:v','copy','-f','image2pipe','-'],timeout=10)
+                '-map','0:v:0','-c:v','copy','-f','image2pipe','-'],timeout=timeout)
             self.assertEqual(cover,actual)
             before = output.read_bytes()
             import audio_m4b_pcm
@@ -373,7 +378,7 @@ class SoundDeliveryExportTests(unittest.TestCase):
                     if fault == 'substituted':
                         command += ['-map','1:v:0','-disposition:v:0','attached_pic']
                     command += ['-c','copy',str(changed)]
-                    subprocess.run(command,check=True,timeout=10,capture_output=True)
+                    subprocess.run(command,check=True,timeout=timeout,capture_output=True)
                     os.replace(changed,final)
                     return result
                 with self.subTest(fault=fault), patch.object(audio_m4b_pcm,'run_owned_media_check',side_effect=corrupt_cover):
@@ -426,10 +431,11 @@ class SoundDeliveryExportTests(unittest.TestCase):
             manager = ProjectManager(str(self.root))
             def deliver():
                 return save_sound_delivery(manager,candidate.name,revision,approved['approval_revision'],options)
+            started = time.monotonic()
             result = deliver()
             output = self.root/result['file']
             actual = subprocess.check_output(['ffmpeg','-v','error','-i',str(output),
-                '-map','0:v:0','-c:v','copy','-f','image2pipe','-'],timeout=10)
+                '-map','0:v:0','-c:v','copy','-f','image2pipe','-'],timeout=get_cover_tool_timeout(started))
             self.assertEqual(cover,actual)
             self.assertFalse(list(self.root.rglob('.m4b-source-cover-*')))
             before = output.read_bytes()
