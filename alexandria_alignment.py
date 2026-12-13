@@ -1231,10 +1231,6 @@ class ForeignLabelSpacing:
                 else:
                     self._pending = False
 
-    @property
-    def in_graphic(self):
-        return bool(self._foreign)
-
     def consume_ruby(self, collector):
         """Consume one spoken run, even when a reading replaces the base."""
         spoken = collector.get_spoken_text()
