@@ -1,7 +1,7 @@
 {
  "scope": "generation arms compared on the source-derived dialogue map (`spoken`/`source_span`), not on punctuation",
  "books": {
-  "local_tag_04": {
+  "setcx18": {
    "single": {
     "entries": 3832,
     "located": 3221,
@@ -30,7 +30,7 @@
     "mcnemar_p": 1.8299205748632546e-06
    }
   },
-  "local_series_0016": {
+  "seriesa16": {
    "single": {
     "entries": 4044,
     "located": 3870,
@@ -59,7 +59,7 @@
     "mcnemar_p": 5.531660512897515e-50
    }
   },
-  "local_series_053": {
+  "seriesd3": {
    "single": {
     "entries": 4701,
     "located": 4354,

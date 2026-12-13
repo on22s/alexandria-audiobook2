@@ -41,7 +41,7 @@ from experiments.scoring import alias_groups, same_speaker
 from experiments.stats import clopper_pearson
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("local_series_0103", "local_tag_04", "local_series_0016", "local_series_053")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 SPECIAL = {"UNKNOWN", "UNNAMED", "NOT_DIALOGUE"}
 POLICIES = ("keep", "second", "previous", "narrator")
 
@@ -58,7 +58,7 @@ def gold_for(book):
 
 
 def short_id(gid):
-    """cascade_state stores 'local_series_0103-00001' as '1'."""
+    """cascade_state stores 'seriesb03-00001' as '1'."""
     return str(int(gid.rsplit("-", 1)[-1])) if "-" in gid else gid
 
 

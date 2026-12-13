@@ -16,7 +16,7 @@ class ShippingCohortTests(unittest.TestCase):
     def artifact(self, model='stack-a', arms=('base', 'lora')):
         return {'meta': {'experiment': 'lora_serving_eval', 'model': model, 'validation': 'ok',
                          'decoding': {'arms': list(arms)}, 'gold_files': {'fixture': 'known hash'}},
-                'rows': [{'arm': arm, 'id': 'local_series_0103:0', 'line': 'A line.', 'expected': 'ALICE',
+                'rows': [{'arm': arm, 'id': 'seriesb03:0', 'line': 'A line.', 'expected': 'ALICE',
                           'predicted': 'BOB', 'correct': False} for arm in arms]}
 
     def run_cli(self, ledger, out, artifact=None):
@@ -53,7 +53,7 @@ class ShippingCohortTests(unittest.TestCase):
                 if change == 'partial_arm':
                     doc = self.artifact(arms=('base',))
                 elif change == 'missing_row':
-                    doc['rows'][1]['id'] = 'local_series_0103:1'
+                    doc['rows'][1]['id'] = 'seriesb03:1'
                 elif change == 'duplicate':
                     doc['rows'].append(copy.deepcopy(doc['rows'][0]))
                 elif change in ('expected', 'line'):

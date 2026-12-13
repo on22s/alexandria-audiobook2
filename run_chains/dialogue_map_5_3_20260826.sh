@@ -3,7 +3,7 @@
 #
 # WHY FRESH. The first answer came from retrofitting the source-derived map
 # onto scripts generated on 2026-08-09, and it split 2-1: single-pass better on
-# local_tag_04 and local_series_053, three-pass much better on local_series_0016. Those
+# setcx18 and seriesd3, three-pass much better on seriesa16. Those
 # scripts predate a fortnight of changes to both generators - near-miss repair,
 # narrator hints, source speaker labels, the dialogue map itself - so a verdict
 # taken on them describes a pipeline that no longer exists.
@@ -29,7 +29,7 @@
 # dialogue names nobody, across a cast of 104. AlicesAdventuresInWonderland, at
 # 82% Explicit, is deliberately NOT here; it would flatter both arms.
 #
-# COST, scaled from local_series_0016's measured 75.5 min single / 39.7 min three-pass
+# COST, scaled from seriesa16's measured 75.5 min single / 39.7 min three-pass
 # at 0.29 MB: the four PDNC books total 1.27 MB, so roughly 5.5h single and 3h
 # three-pass, plus the three light novels re-run. Call it 12-14 hours. The user
 # has said the card is available for this; the alternative is deciding 5.3 on a
@@ -78,7 +78,7 @@ for b in TheGambler TheSignOfTheFour TheMysteriousAffairAtStyles AHandfulOfDust;
     destinations+=("$inputs/$dst.txt")
     gold_files+=("$REPO/app/fixtures/attribution_gold_$dst.json")
 done
-for b in local_tag_04 local_series_0016 local_series_053; do
+for b in setcx18 seriesa16 seriesd3; do
     src=""
     for d in "$runtime/results/collect_all_20260722-155801/inputs" "$runtime/tpvs_inputs"; do
         if [ -f "$d/$b.txt" ]; then
@@ -118,7 +118,7 @@ stage_commit_artifacts generate_pdnc "$REPO" "$runtime/experiments/three_pass_vs
 run_stage generate_light_novels 6h -- \
     env REQUIRE_LLM=1 "$REPO/gpu_job.sh" map_5_3_ln \
     "$python" -u "$REPO/app/experiments/three_pass_vs_single.py" \
-    --books local_tag_04 local_series_0016 local_series_053 \
+    --books setcx18 seriesa16 seriesd3 \
     --inputs "$inputs" --work "$work" --reuse-complete \
     --pass2-on-exhaustion fallback \
     --out "$runtime/experiments/three_pass_vs_single_mapped.json"
@@ -134,9 +134,9 @@ stage_commit_artifacts dialogue_map_compare "$REPO" "$runtime/experiments/dialog
 run_stage text_fidelity 30m -- \
     "$python" -u "$REPO/app/experiments/script_text_fidelity.py" \
     --work "$work" \
-    --source local_series_0016="$inputs/local_series_0016.txt" \
-    --source local_series_053="$inputs/local_series_053.txt" \
-    --source local_tag_04="$inputs/local_tag_04.txt" \
+    --source seriesa16="$inputs/seriesa16.txt" \
+    --source seriesd3="$inputs/seriesd3.txt" \
+    --source setcx18="$inputs/setcx18.txt" \
     --source pdnc_thegambler="$inputs/pdnc_thegambler.txt" \
     --source pdnc_thesignofthefour="$inputs/pdnc_thesignofthefour.txt" \
     --source pdnc_themysteriousaffairatstyles="$inputs/pdnc_themysteriousaffairatstyles.txt" \

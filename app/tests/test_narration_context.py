@@ -2,7 +2,7 @@
 
 Narration needs no LLM to resolve, so it used to be filtered out of the
 attribution batch entirely and the model was handed a wall of bare quotes.
-Measured against 147 hand-judged lines of local_series_0016, 22% of the pipeline's
+Measured against 147 hand-judged lines of seriesa16, 22% of the pipeline's
 wrong answers had the true speaker's name in a narration line adjacent to the
 one it was judging - "... Nina said it with a small voice." was answered
 UNKNOWN. Keeping narration in the batch moved that gold set from 29.9% to

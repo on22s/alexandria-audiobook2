@@ -4,9 +4,9 @@
 # THE TARGET SAYS "every book >= 75% on the local model" and records "two of
 # four already clear it". No local artifact covers all four books. The 22 local
 # light-novel artifacts are one, two or three books each, and the three-book
-# ones are {local_series_0103, local_series_0016, local_series_053} - they omit local_tag_04,
-# because locally local_tag_04 was the corrupt copy. On the cloud the omitted book
-# was local_series_0103, because its input text was never shipped.
+# ones are {seriesb03, seriesa16, seriesd3} - they omit setcx18,
+# because locally setcx18 was the corrupt copy. On the cloud the omitted book
+# was seriesb03, because its input text was never shipped.
 #
 # So "two of four" is assembled from runs that never shared a corpus, a model
 # build or a date. That is not a claim any single measurement supports, and
@@ -17,7 +17,7 @@
 # against, and nothing here tries to improve it.
 #
 # THE INPUTS ARE THE CLEAN ONES, copied from tnr-2 rather than reconstructed:
-# local_tag_04 there carries 0 replacement characters against the corrupt copy's
+# setcx18 there carries 0 replacement characters against the corrupt copy's
 # 6,662, and the chain refuses if that is not true of the file it finds.
 #
 # Resumable by artifact. rc after a pipeline is ${PIPESTATUS[0]}, per #505.
@@ -39,20 +39,20 @@ curl -s --max-time 10 "${BASE_URL%/v1}/props" >/dev/null 2>&1 || {
     echo "no llama.cpp at $BASE_URL - start a server for $MODEL first" >&2
     exit 1
 }
-for b in local_series_0103 local_tag_04 local_series_0016 local_series_053; do
+for b in seriesb03 setcx18 seriesa16 seriesd3; do
     test -s "$GOLD/inputs/$b.txt" || { echo "input missing: $b" >&2; exit 1; }
     test -s "$GOLD/checkpoints/${b}__three_pass.json.threepass_checkpoint.json" \
         || { echo "checkpoint missing: $b" >&2; exit 1; }
 done
-bad=$(grep -c $'\xef\xbf\xbd' "$GOLD/inputs/local_tag_04.txt" 2>/dev/null) || true
+bad=$(grep -c $'\xef\xbf\xbd' "$GOLD/inputs/setcx18.txt" 2>/dev/null) || true
 [ "${bad:-0}" -eq 0 ] || {
-    echo "local_tag_04 holds $bad replacement characters - that is the corrupt copy," >&2
+    echo "setcx18 holds $bad replacement characters - that is the corrupt copy," >&2
     echo "which has 6,662 of them and zero quote marks. Use the clean text." >&2
     exit 1
 }
 echo "gold: $GOLD"
 "$PY" -u app/experiments/lora_serving_eval.py \
-    --books local_series_0103 local_tag_04 local_series_0016 local_series_053 \
+    --books seriesb03 setcx18 seriesa16 seriesd3 \
     --model "$MODEL" --base_url "$BASE_URL" --base-only \
     --input-dir "$GOLD/inputs" --checkpoint-dir "$GOLD/checkpoints" \
     --tag "$TAG" 2>&1 | tail -40

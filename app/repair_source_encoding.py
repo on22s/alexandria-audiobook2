@@ -1,6 +1,6 @@
 """Restore characters a broken decode replaced with U+FFFD, where it is safe.
 
-WHAT HAPPENED TO THE FILE. local_tag_04 carries 6,662 U+FFFD - 1.40% of it - and the
+WHAT HAPPENED TO THE FILE. setcx18 carries 6,662 U+FFFD - 1.40% of it - and the
 source gate refuses the book, so it is excluded from every goal that measures
 on it. The content is not lost. The file was decoded with the wrong codec and
 every non-ASCII character became the replacement character:
@@ -70,7 +70,7 @@ RULES = [
      re.compile(r"(?<=[.!?,;:])" + FFFD + r"(?=\n)"),
      CLOSE_DOUBLE),
     # Opening quote: a line begins, then the quote, then a capital or letter.
-    # The negative lookahead excludes a copyright line: local_tag_04 carries
+    # The negative lookahead excludes a copyright line: setcx18 carries
     # "(c)KAZUMA KAMACHI 2009", where the destroyed character is a copyright
     # sign, not a quotation mark. Without it that line gains an opening quote
     # that never closes.
@@ -115,7 +115,7 @@ RULES = [
 # Named phrases whose damaged form is unambiguous. These are the only sites
 # where getting it wrong is AUDIBLE: an accented letter inside a word changes
 # how it is pronounced, where a dash or an ellipsis is just a pause. 37 of the
-# 41 in-word runs in local_tag_04 are this one French phrase.
+# 41 in-word runs in setcx18 are this one French phrase.
 PHRASES = {
     "d" + FFFD * 2 + "tat": "d\u2019\u00e9tat",
     "d" + FFFD * 2 + "tats": "d\u2019\u00e9tats",
@@ -135,7 +135,7 @@ LAST_RESORT = "\u2014"
 # A run of the same damaged pair repeated - "?!?!?!..." twenty-five times over
 # - is a stylised scream in the source. Substituting one character for another
 # preserves the repetition, and a long repeating token sequence sends the model
-# into a generation loop: local_tag_04's chunk 10 ran to the 16,384-token ceiling on
+# into a generation loop: setcx18's chunk 10 ran to the 16,384-token ceiling on
 # every attempt, three runs in a row, on a 50-character run of exactly this.
 #
 # Collapsing keeps the meaning (a drawn-out cry) and removes the trap. The
@@ -169,7 +169,7 @@ def collapse_repetitions(text):
     # these runs for the residual-damage report rather than inventing prose.
 
     # Repetitions that were already in the file before this decode error -
-    # local_tag_04 was damaged twice, and an earlier lossy conversion turned
+    # setcx18 was damaged twice, and an earlier lossy conversion turned
     # non-ASCII characters into literal "?", leaving runs like "O?o?o?o?h?h?h".
     # They are the same failure mode and are recorded separately, because
     # shortening them is a change to text this tool did not damage.
@@ -202,9 +202,9 @@ def apply_phrases(text):
 # So the repairer measures its own output. Anything worse than this is
 # reported as a failure of the repair, not accepted silently.
 # Calibrated across the whole corpus, not two books. An earlier value of 5%
-# came from local_series_0103 and local_series_0016 alone and would have condemned healthy
-# files: local_series_053 sits at 11.7% and generates 110/110 chunks,
-# local_series_0023 at 8.8%, local_series_0018 at 20.3%. Repaired local_tag_04 is 8.2% - below a
+# came from seriesb03 and seriesa16 alone and would have condemned healthy
+# files: seriesd3 sits at 11.7% and generates 110/110 chunks,
+# seriesa23 at 8.8%, seriesa18 at 20.3%. Repaired setcx18 is 8.2% - below a
 # book that demonstrably works. 25% leaves room for that spread while still
 # catching a file whose speech structure has genuinely collapsed.
 MAX_UNBALANCED_QUOTE_SHARE = 0.25
@@ -217,7 +217,7 @@ def quote_balance(text):
     """-> (unbalanced_lines, lines_containing_quotes, share).
 
     Counts straight quotes as well as curly ones. Several books in this corpus
-    mix them - local_series_0018 opens with a straight quote and closes with a curly
+    mix them - seriesa18 opens with a straight quote and closes with a curly
     one - and an earlier version counting only curly marks scored it 61.4%
     unbalanced, which was the metric failing rather than the book being
     damaged. A straight quote is its own opener and closer, so an even count
@@ -253,15 +253,15 @@ def quote_balance(text):
 # and a long run of either makes the model generate to its token ceiling.
 # The unit must be TWO DIFFERENT characters, at least one of them punctuation.
 # A run of the SAME character is ordinary typography and appears in books that
-# generate perfectly: local_series_0103 has a 22-dash scene break, local_series_0016 has
+# generate perfectly: seriesb03 has a 22-dash scene break, seriesa16 has
 # ellipsis leader dots. Flagging those told a healthy book it was damaged.
-# What actually loops the model is an ALTERNATING pattern - local_tag_04's
+# What actually loops the model is an ALTERNATING pattern - setcx18's
 # "-?-?-?-?" repeated 25 times ran every attempt to the 16,384-token ceiling.
 # THRESHOLD FROM MEASUREMENT, not intuition. Across 36 books:
-#   runs that demonstrably broke generation (local_tag_04)  25 and 42 repetitions
+#   runs that demonstrably broke generation (setcx18)  25 and 42 repetitions
 #   legitimate typography, maximum observed            13 repetitions
-#     local_series_0106  "I-I-I-I-"      a stutter, 7
-#     local_series_07       "*  *  *  * "   Japanese scene break, 10-12
+#     seriesb06  "I-I-I-I-"      a stutter, 7
+#     set7       "*  *  *  * "   Japanese scene break, 10-12
 #     Mysterious ". . . . . ."   spaced ellipsis, 6-13
 # 15 sits in the gap. Two earlier versions of this detector flagged scene
 # breaks and ellipses in books that generate 100% of their chunks, which is
@@ -407,7 +407,7 @@ def repair(text, last_resort=True):
         # Close the speech first. A dialogue line that opens a quote and ends
         # in a damaged run ended with a dash AND a closing quote - cut-off
         # speech, "...my Florice-". Replacing both with dashes leaves the
-        # quote open, and 69 lines in local_tag_04 came out that way: the model
+        # quote open, and 69 lines in setcx18 came out that way: the model
         # then generated until it hit the 16k token ceiling, failed coverage,
         # and retried for 6.5 minutes a time. Structure the reader depends on
         # has to survive a substitution that cannot recover the character.
@@ -418,7 +418,7 @@ def repair(text, last_resort=True):
         # positional rules above match it and the marker fell through to a
         # dash - leaving "—cannon shots,”", which combines a quote delimiter
         # with narration and is exactly what the segment gate rejects. 45
-        # lines in local_tag_04 had this shape and it failed pass 1 on chunk 98.
+        # lines in setcx18 had this shape and it failed pass 1 on chunk 98.
         paired = 0
         for index, line in enumerate(lines):
             if line.count(CLOSE_DOUBLE) <= line.count(OPEN_DOUBLE):
@@ -519,7 +519,7 @@ def main():
     # Two signals, and only one of them is proven harmful.
     #
     # The REGRESSIONS are shapes measured to break generation: a dialogue line
-    # that opens a quote and ends in a substituted dash left local_tag_04's chunk 10
+    # that opens a quote and ends in a substituted dash left setcx18's chunk 10
     # generating until it hit the token ceiling, nine times. Any of these
     # refuses the write.
     #
@@ -565,7 +565,7 @@ def main():
         print(f"\nREFUSING TO WRITE: {regressions}. A substitution destroyed "
               "sentence structure - a dialogue line that opens a quote and "
               "ends in a dash, or closes one it never opened. This exact shape "
-              "left local_tag_04 generating until it hit its token ceiling, nine "
+              "left setcx18 generating until it hit its token ceiling, nine "
               "times on one chunk. Removing every replacement character while "
               "breaking the prose is not a repair. Use --force only after "
               "reading the report.")

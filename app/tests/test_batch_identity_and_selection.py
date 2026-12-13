@@ -4,9 +4,9 @@ able to re-ask only the batches that disagreed.
 WHAT THIS IS FOR. On 2026-09-04 two Qwen3-14B evaluations that shared a base
 model, a book and greedy decoding disagreed on 3 of 133 base rows:
 
-    local_series_0016-00923   NANAHOSHI vs HITOGAMI
-    local_series_0016-00927   NANAHOSHI vs HITOGAMI
-    local_series_0016-00352   SYLPHY    vs NORN
+    seriesa16-00923   NANAHOSHI vs HITOGAMI
+    seriesa16-00927   NANAHOSHI vs HITOGAMI
+    seriesa16-00352   SYLPHY    vs NORN
 
 Two questions follow, and neither could be answered from the artifacts.
 Were the runs asked the SAME question? `prompt_sha256` is in every row's

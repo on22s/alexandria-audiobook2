@@ -21,7 +21,7 @@
       "worst_book_pct": 1.0,
       "incomplete": [
         {
-          "book": "local_epub_009_5",
+          "book": "local_volume001_5",
           "status": "failed",
           "accepted": 45,
           "total": 70
@@ -85,7 +85,7 @@
   },
   "per_book": [
     {
-      "book": "local_epub_009",
+      "book": "local_volume001",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 70,
@@ -93,7 +93,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "local_epub_009_3",
+      "book": "local_volume001_3",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 70,
@@ -101,7 +101,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "local_epub_009_4",
+      "book": "local_volume001_4",
       "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
       "status": "complete",
       "total_chunks": 70,
@@ -109,7 +109,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "local_epub_009_5",
+      "book": "local_volume001_5",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 70,

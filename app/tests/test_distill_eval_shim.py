@@ -248,7 +248,7 @@ class DistillEvalProvenanceTest(unittest.TestCase):
         with open(path, encoding="utf-8") as handle:
             source = handle.read()
         self.assertNotIn("1,091 routed rows", source)
-        self.assertNotIn("local_series_0106 and", source)
+        self.assertNotIn("seriesb06 and", source)
         self.assertIn("missing manifest is recorded as unknown", source)
 
     def test_missing_training_manifest_is_unknown_not_held_out(self):

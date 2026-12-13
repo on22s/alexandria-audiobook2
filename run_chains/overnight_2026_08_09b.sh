@@ -3,7 +3,7 @@
 #
 # WHY ONE RUN ANSWERS BOTH. 5.3 has NO BASELINE because the only three-pass
 # comparison on disk recorded timing but never accuracy, and its single arm
-# failed outright on local_series_0103 and local_tag_04. 3.1 is OPEN because no saved book
+# failed outright on seriesb03 and setcx18. 3.1 is OPEN because no saved book
 # was ever generated with qwen3-14b, so its failure figures come from a model
 # that does not ship. Generating all four books through both arms produces the
 # accuracy comparison 5.3 wants AND a chunk-completion record attributable to
@@ -61,7 +61,7 @@ echo "  qwen3-14b responding"
 echo ""
 echo "=== three_pass_vs_single  $(date -u +%FT%TZ) ==="
 "$REPO/gpu_job.sh" three_pass_qwen3 timeout 72000 "$PY" -u experiments/three_pass_vs_single.py \
-    --books local_series_0103 local_tag_04 local_series_0016 local_series_053 --model qwen3-14b \
+    --books seriesb03 setcx18 seriesa16 seriesd3 --model qwen3-14b \
     --out "$REPO/ab_test_runtime/experiments/three_pass_vs_single_qwen3.json" \
     > "$L/three_pass_qwen3.log" 2>&1
 echo "  rc=$?"

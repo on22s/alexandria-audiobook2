@@ -99,7 +99,7 @@ def main():
                     help="adapter directory under lora_models/")
     ap.add_argument("--source", default=os.path.join(
         REPO, "ab_test_runtime", "results", "collect_all_20260722-155801",
-        "inputs", "local_series_0103.txt"))
+        "inputs", "seriesb03.txt"))
     ap.add_argument("--lines", type=int, default=400)
     ap.add_argument("--anchor-lines", type=int, default=8,
                     help="how many opening lines form the reference anchor")

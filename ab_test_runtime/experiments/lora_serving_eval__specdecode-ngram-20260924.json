@@ -40,11 +40,11 @@
    "keep_traces": false,
    "provider_extra_body": null
   },
-  "gold_path": "app/fixtures/attribution_gold_local_series_0103.json",
+  "gold_path": "app/fixtures/attribution_gold_seriesb03.json",
   "gold_sha256": "79d754e1d55c1f6e981556487a28f625e6d5bdae92b40e61c8c72b2fcf516fbd",
   "gold_lines": 396,
   "gold_files": {
-   "local_series_0103": "79d754e1d55c1f6e981556487a28f625e6d5bdae92b40e61c8c72b2fcf516fbd"
+   "seriesb03": "79d754e1d55c1f6e981556487a28f625e6d5bdae92b40e61c8c72b2fcf516fbd"
   },
   "read_inputs": {},
   "checkpoint": {
@@ -71,7 +71,7 @@
  "rows": [
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00001",
+   "id": "seriesb03:seriesb03-00001",
    "line": "Ranta! Don’t wander off too far!",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -115,7 +115,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00003",
+   "id": "seriesb03:seriesb03-00003",
    "line": "That line you saw is something anyone who’s gained some experience will have seen once or twice—or felt, rather. That might be the more correct way to describe it.",
    "expected": "BARBARA",
    "predicted": "BARBARA-SENSEI",
@@ -159,7 +159,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00100",
+   "id": "seriesb03:seriesb03-00100",
    "line": "About you, Haruhiro,",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -203,7 +203,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00102",
+   "id": "seriesb03:seriesb03-00102",
    "line": "Man, I think you’re misunderstanding something.",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -247,7 +247,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00109",
+   "id": "seriesb03:seriesb03-00109",
    "line": "...the way you were moving was weird, man.",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -291,7 +291,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00239",
+   "id": "seriesb03:seriesb03-00239",
    "line": "You’re repeating yourself, Haruhiro-kuuuun,",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -335,7 +335,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00246",
+   "id": "seriesb03:seriesb03-00246",
    "line": "Y-You’re not holding back...! Ow! That hurts! Sto— Are you trying to kill me?! Fine! I’ll talk! I’ll talk, okay! Okay?! It’s an order! There’s an order!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -379,7 +379,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00350",
+   "id": "seriesb03:seriesb03-00350",
    "line": "Won’t any spot do?",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -423,7 +423,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00358",
+   "id": "seriesb03:seriesb03-00358",
    "line": "Riverside Iron Fortress. This fortress, it’s about 40 km west of Deadhead, on the bank of a jet river, and if you go further upstream, you’ll run into the territory of the former Kingdom of Nananka. You know what that is? No, I bet you don’t. The former Kingdom of Nananka. It means orcs, man, orcs. Nowadays, there’s a country full of orcs there. So, they’re able to travel by boat and carry in supplies and troops. Deadhead’s a teeny-tiny little keep, but when the Frontier Army attacks, they raise smoke signals, or something. When they do that, reinforcements get sent in from Riverside immediately.",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -467,7 +467,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00360",
+   "id": "seriesb03:seriesb03-00360",
    "line": "But it’s a full 40 km away.",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -511,7 +511,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00361",
+   "id": "seriesb03:seriesb03-00361",
    "line": "The orcish army’s got what they call dragoons,",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -555,7 +555,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00363",
+   "id": "seriesb03:seriesb03-00363",
    "line": "They’re called dragoons, but they don’t ride dragons, they ride these huge lizards,",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -599,7 +599,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00369",
+   "id": "seriesb03:seriesb03-00369",
    "line": "Clever thinking, just what I’d expect from my business partner.",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -643,7 +643,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00451",
+   "id": "seriesb03:seriesb03-00451",
    "line": "I know, right? I am awesome, aren’t I? You really do get it, Moguzo,",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -687,7 +687,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00456",
+   "id": "seriesb03:seriesb03-00456",
    "line": "No, a business partner...",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -731,7 +731,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00462",
+   "id": "seriesb03:seriesb03-00462",
    "line": "What’s wrong, Shihoru?",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -775,7 +775,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00468",
+   "id": "seriesb03:seriesb03-00468",
    "line": "Shihoru. I’ll bet you were imagining something weird.",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -819,7 +819,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00472",
+   "id": "seriesb03:seriesb03-00472",
    "line": "So, that means I don’t have the same delusion energy coursing through me that you do, get it?",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -863,7 +863,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00578",
+   "id": "seriesb03:seriesb03-00578",
    "line": "Majority vote.",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -907,7 +907,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00596",
+   "id": "seriesb03:seriesb03-00596",
    "line": "Well...",
    "expected": "YUME",
    "predicted": "YUME",
@@ -951,7 +951,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00742",
+   "id": "seriesb03:seriesb03-00742",
    "line": "could it be... Like, for me, I joined a party, and I think I met them all for the first time here, but maybe that’s not the case, right?",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -995,7 +995,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00761",
+   "id": "seriesb03:seriesb03-00761",
    "line": "Ah... Yeah, that’s right, isn’t it?",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -1039,7 +1039,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00846",
+   "id": "seriesb03:seriesb03-00846",
    "line": "I should never have become a thief,",
    "expected": "CHOCO",
    "predicted": "CHOCO",
@@ -1083,7 +1083,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00852",
+   "id": "seriesb03:seriesb03-00852",
    "line": "I’d say so.",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -1127,7 +1127,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00853",
+   "id": "seriesb03:seriesb03-00853",
    "line": "I want to take it easy,",
    "expected": "CHOCO",
    "predicted": "CHOCO",
@@ -1171,7 +1171,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00856",
+   "id": "seriesb03:seriesb03-00856",
    "line": "Do you find it all a pain?",
    "expected": "CHOCO",
    "predicted": "CHOCO",
@@ -1215,7 +1215,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00967",
+   "id": "seriesb03:seriesb03-00967",
    "line": "Haruhiro, you weakling!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -1259,7 +1259,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00974",
+   "id": "seriesb03:seriesb03-00974",
    "line": "That’s got nothing to do with this!",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -1303,7 +1303,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00977",
+   "id": "seriesb03:seriesb03-00977",
    "line": "...Y-Yume, he means...",
    "expected": "SHIHORU",
    "predicted": "SHIHORU",
@@ -1347,7 +1347,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00987",
+   "id": "seriesb03:seriesb03-00987",
    "line": "Heh, heh, heh, heh, heh, heh...",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -1391,7 +1391,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-00991",
+   "id": "seriesb03:seriesb03-00991",
    "line": "Awful personalityyyyyy? Huhhhhhhhhh? What are you talking abouuuuuuut? I just tell it like it is, you knoooooooow?",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -1435,7 +1435,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01094",
+   "id": "seriesb03:seriesb03-01094",
    "line": "Even if I forced them to let me squeeze them, it’d be pointless, wouldn’t it? What then? I want a ‘You can squeeze them.’ Or rather, a ‘Please, squeeze them.’ It’s gotta be something like that. You’ve gotta have love.",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -1479,7 +1479,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01223",
+   "id": "seriesb03:seriesb03-01223",
    "line": "You’re hopeless, you know that. Well, if you insist...",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -1523,7 +1523,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01225",
+   "id": "seriesb03:seriesb03-01225",
    "line": "I’m not goooonna tell you, moooorons.",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -1567,7 +1567,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01226",
+   "id": "seriesb03:seriesb03-01226",
    "line": "Man, don’t screw with us...!",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -1611,7 +1611,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01228",
+   "id": "seriesb03:seriesb03-01228",
    "line": "Y-You’re awful, Ranta-kun!",
    "expected": "MOGUZO",
    "predicted": "MOGUZO",
@@ -1655,7 +1655,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01229",
+   "id": "seriesb03:seriesb03-01229",
    "line": "Gwaaaahahahahahahaha! Don’t think you’ll get a secret out of me so easily! I got your secrets perfectly, though!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -1699,7 +1699,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01235",
+   "id": "seriesb03:seriesb03-01235",
    "line": "You! Can’t! Do! It!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -1743,7 +1743,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01236",
+   "id": "seriesb03:seriesb03-01236",
    "line": "I swear, I’ll make you talk!",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -1787,7 +1787,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01348",
+   "id": "seriesb03:seriesb03-01348",
    "line": "Hoooooooo. Hahhhhhhhhh... Ah! Th-That calmed me down a bit... maybe.",
    "expected": "MOGUZO",
    "predicted": "MOGUZO",
@@ -1831,7 +1831,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01349",
+   "id": "seriesb03:seriesb03-01349",
    "line": "Normally, breathing is something you do unconsciously,",
    "expected": "MERRY",
    "predicted": "MERRY",
@@ -1875,7 +1875,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01357",
+   "id": "seriesb03:seriesb03-01357",
    "line": "I think that’s got to put a lot of pressure on you, doesn’t it?",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -1919,7 +1919,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01364",
+   "id": "seriesb03:seriesb03-01364",
    "line": "If anyone’s leveled up to the max, it’s me, duh! If I’ve leveled up 30 times, Moguzo’s leveled up, like, 25, maybe!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -1963,7 +1963,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01365",
+   "id": "seriesb03:seriesb03-01365",
    "line": "That’s awfully humble, coming from you,",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -2007,7 +2007,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01471",
+   "id": "seriesb03:seriesb03-01471",
    "line": "...Not ‘might.’",
    "expected": "MERRY",
    "predicted": "MERRY",
@@ -2051,7 +2051,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01482",
+   "id": "seriesb03:seriesb03-01482",
    "line": "Shut up!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -2095,7 +2095,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01486",
+   "id": "seriesb03:seriesb03-01486",
    "line": "What are you, a squid, then?!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -2139,7 +2139,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01487",
+   "id": "seriesb03:seriesb03-01487",
    "line": "...Fine. Whatever.",
    "expected": "MR. TALL",
    "predicted": "MR. TALL",
@@ -2183,7 +2183,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01488",
+   "id": "seriesb03:seriesb03-01488",
    "line": "Wahahahahahahahahahahahahahahaha! I won! Victory is mine!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -2227,7 +2227,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01596",
+   "id": "seriesb03:seriesb03-01596",
    "line": "Heh, heh, heh...",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -2271,7 +2271,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01598",
+   "id": "seriesb03:seriesb03-01598",
    "line": "I got my vice! Finally, I graduated from being a virgin! Congratulations, me!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -2315,7 +2315,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01757",
+   "id": "seriesb03:seriesb03-01757",
    "line": "No butts, no farting around, none of your crap! We’re going!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -2359,7 +2359,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01864",
+   "id": "seriesb03:seriesb03-01864",
    "line": "Why’re you acting like you can afford to ask questions right now?!",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -2403,7 +2403,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01866",
+   "id": "seriesb03:seriesb03-01866",
    "line": "I’m acting like I can afford to because I can, duh! Whoa...?!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -2447,7 +2447,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01869",
+   "id": "seriesb03:seriesb03-01869",
    "line": "Shut up, moron! Take that! Reject...!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -2491,7 +2491,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-01884",
+   "id": "seriesb03:seriesb03-01884",
    "line": "It’s no good! It doesn’t look like they’ve broken it! I can’t see from here, but it looks like they’re fighting a hard battle!",
    "expected": "BRITNEY",
    "predicted": "BRI-CHAN",
@@ -2535,7 +2535,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02009",
+   "id": "seriesb03:seriesb03-02009",
    "line": "Hunghh...!",
    "expected": "MOGUZO",
    "predicted": "MOGUZO",
@@ -2579,7 +2579,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02013",
+   "id": "seriesb03:seriesb03-02013",
    "line": "We didn’t need your help.",
    "expected": "RON",
    "predicted": "RON",
@@ -2623,7 +2623,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02095",
+   "id": "seriesb03:seriesb03-02095",
    "line": "Is there nothing you really, really like?",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -2667,7 +2667,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02105",
+   "id": "seriesb03:seriesb03-02105",
    "line": "Yeah, that’s it,",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -2711,7 +2711,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02109",
+   "id": "seriesb03:seriesb03-02109",
    "line": "Yeah, even I can totally see why.",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -2755,7 +2755,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02244",
+   "id": "seriesb03:seriesb03-02244",
    "line": "—Nwah!",
    "expected": "RANTA",
    "predicted": "RANTA",
@@ -2799,7 +2799,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02248",
+   "id": "seriesb03:seriesb03-02248",
    "line": "Ah! Ah...! Ah! Ah...!",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -2843,7 +2843,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02261",
+   "id": "seriesb03:seriesb03-02261",
    "line": "Yume, look after Merry!",
    "expected": "HARUHIRO",
    "predicted": "HARUHIRO",
@@ -2887,7 +2887,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02417",
+   "id": "seriesb03:seriesb03-02417",
    "line": "—O Light, may Lumiaris’ divine protection be upon you... cure!",
    "expected": "MERRY",
    "predicted": "MERRY",
@@ -2931,7 +2931,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0103:local_series_0103-02423",
+   "id": "seriesb03:seriesb03-02423",
    "line": "No! Don’t try to handle things all by yourself!",
    "expected": "MOGUZO",
    "predicted": "MOGUZO",

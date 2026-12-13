@@ -31,11 +31,11 @@
    "max_tokens": 2000,
    "thinking_mode": "off"
   },
-  "gold_path": "app/fixtures/attribution_gold_local_tag_04.json",
+  "gold_path": "app/fixtures/attribution_gold_setcx18.json",
   "gold_sha256": "f8dd1d79d667e2e0ebad04ec7642a08bbc879588a086807fee3c930f333c6cb0",
   "gold_lines": 99,
   "gold_files": {
-   "local_tag_04": "f8dd1d79d667e2e0ebad04ec7642a08bbc879588a086807fee3c930f333c6cb0"
+   "setcx18": "f8dd1d79d667e2e0ebad04ec7642a08bbc879588a086807fee3c930f333c6cb0"
   },
   "read_inputs": {},
   "checkpoint": {
@@ -45,73 +45,73 @@
    "temporary": true
   },
   "gold_population": {
-   "local_tag_04": {
+   "setcx18": {
     "fixture_entries": 99,
     "eligible_entries": 88,
     "excluded_entries": 11,
     "exclusions": [
      {
-      "id": "local_tag_04-00380",
+      "id": "setcx18-00380",
       "expected_speaker": "WILLIAM ORWELL",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "local_tag_04-00513",
+      "id": "setcx18-00513",
       "expected_speaker": "KNIGHT LEADER",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "local_tag_04-00687",
+      "id": "setcx18-00687",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-00716",
+      "id": "setcx18-00716",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-00807",
+      "id": "setcx18-00807",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-00863",
+      "id": "setcx18-00863",
       "expected_speaker": "TOUMA KAMIJOU",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "local_tag_04-00920",
+      "id": "setcx18-00920",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-01150",
+      "id": "setcx18-01150",
       "expected_speaker": "VILIAN",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "local_tag_04-01505",
+      "id": "setcx18-01505",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-02183",
+      "id": "setcx18-02183",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-02185",
+      "id": "setcx18-02185",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
@@ -122,7 +122,7 @@
   "generation_diagnostics": [
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 1,
     "outcome": "accepted",
     "error": null,
@@ -138,7 +138,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 2,
     "outcome": "accepted",
     "error": null,
@@ -154,7 +154,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 3,
     "outcome": "accepted",
     "error": null,
@@ -170,7 +170,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 4,
     "outcome": "accepted",
     "error": null,
@@ -186,7 +186,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 5,
     "outcome": "accepted",
     "error": null,
@@ -202,7 +202,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 6,
     "outcome": "accepted",
     "error": null,
@@ -218,7 +218,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 7,
     "outcome": "accepted",
     "error": null,
@@ -234,7 +234,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 8,
     "outcome": "accepted",
     "error": null,
@@ -250,7 +250,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 9,
     "outcome": "accepted",
     "error": null,
@@ -266,7 +266,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 10,
     "outcome": "accepted",
     "error": null,
@@ -282,7 +282,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 11,
     "outcome": "accepted",
     "error": null,
@@ -298,7 +298,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 12,
     "outcome": "accepted",
     "error": null,
@@ -314,7 +314,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 13,
     "outcome": "accepted",
     "error": null,
@@ -330,7 +330,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 14,
     "outcome": "accepted",
     "error": null,
@@ -346,7 +346,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 15,
     "outcome": "accepted",
     "error": null,
@@ -362,7 +362,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 16,
     "outcome": "accepted",
     "error": null,
@@ -378,7 +378,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 17,
     "outcome": "accepted",
     "error": null,
@@ -394,7 +394,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 18,
     "outcome": "accepted",
     "error": null,
@@ -410,7 +410,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 19,
     "outcome": "accepted",
     "error": null,
@@ -426,7 +426,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 20,
     "outcome": "accepted",
     "error": null,
@@ -442,7 +442,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 21,
     "outcome": "accepted",
     "error": null,
@@ -458,7 +458,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 22,
     "outcome": "accepted",
     "error": null,
@@ -474,7 +474,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 23,
     "outcome": "accepted",
     "error": null,
@@ -490,7 +490,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 24,
     "outcome": "accepted",
     "error": null,
@@ -506,7 +506,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 25,
     "outcome": "accepted",
     "error": null,
@@ -522,7 +522,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 26,
     "outcome": "accepted",
     "error": null,
@@ -538,7 +538,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 27,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 12-entry batch",
@@ -561,7 +561,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 28,
     "outcome": "accepted",
     "error": null,
@@ -577,7 +577,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 29,
     "outcome": "accepted",
     "error": null,
@@ -593,7 +593,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 30,
     "outcome": "accepted",
     "error": null,
@@ -609,7 +609,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 31,
     "outcome": "accepted",
     "error": null,
@@ -625,7 +625,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 32,
     "outcome": "accepted",
     "error": null,
@@ -641,7 +641,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 33,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 18-entry batch",
@@ -664,7 +664,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 34,
     "outcome": "accepted",
     "error": null,
@@ -680,7 +680,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 35,
     "outcome": "accepted",
     "error": null,
@@ -696,7 +696,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 36,
     "outcome": "accepted",
     "error": null,
@@ -712,7 +712,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 37,
     "outcome": "accepted",
     "error": null,
@@ -728,7 +728,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 38,
     "outcome": "accepted",
     "error": null,
@@ -744,7 +744,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 39,
     "outcome": "accepted",
     "error": null,
@@ -760,7 +760,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 40,
     "outcome": "accepted",
     "error": null,
@@ -776,7 +776,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 41,
     "outcome": "accepted",
     "error": null,
@@ -792,7 +792,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 42,
     "outcome": "accepted",
     "error": null,
@@ -808,7 +808,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 43,
     "outcome": "accepted",
     "error": null,
@@ -824,7 +824,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 44,
     "outcome": "accepted",
     "error": null,
@@ -840,7 +840,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 45,
     "outcome": "accepted",
     "error": null,
@@ -856,7 +856,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 46,
     "outcome": "accepted",
     "error": null,
@@ -872,7 +872,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 47,
     "outcome": "accepted",
     "error": null,
@@ -888,7 +888,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 48,
     "outcome": "accepted",
     "error": null,
@@ -904,7 +904,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 49,
     "outcome": "accepted",
     "error": null,
@@ -920,7 +920,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 50,
     "outcome": "accepted",
     "error": null,
@@ -936,7 +936,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 51,
     "outcome": "accepted",
     "error": null,
@@ -952,7 +952,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 52,
     "outcome": "accepted",
     "error": null,
@@ -968,7 +968,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 53,
     "outcome": "accepted",
     "error": null,
@@ -984,7 +984,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 54,
     "outcome": "accepted",
     "error": null,
@@ -1000,7 +1000,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 55,
     "outcome": "accepted",
     "error": null,
@@ -1016,7 +1016,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 56,
     "outcome": "accepted",
     "error": null,
@@ -1032,7 +1032,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 57,
     "outcome": "accepted",
     "error": null,
@@ -1048,7 +1048,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 58,
     "outcome": "accepted",
     "error": null,
@@ -1064,7 +1064,7 @@
    },
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 59,
     "outcome": "accepted",
     "error": null,
@@ -1080,7 +1080,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 1,
     "outcome": "accepted",
     "error": null,
@@ -1096,7 +1096,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 2,
     "outcome": "accepted",
     "error": null,
@@ -1112,7 +1112,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 3,
     "outcome": "accepted",
     "error": null,
@@ -1128,7 +1128,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 4,
     "outcome": "accepted",
     "error": null,
@@ -1144,7 +1144,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 5,
     "outcome": "accepted",
     "error": null,
@@ -1160,7 +1160,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 6,
     "outcome": "accepted",
     "error": null,
@@ -1176,7 +1176,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 7,
     "outcome": "accepted",
     "error": null,
@@ -1192,7 +1192,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 8,
     "outcome": "accepted",
     "error": null,
@@ -1208,7 +1208,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 9,
     "outcome": "accepted",
     "error": null,
@@ -1224,7 +1224,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 10,
     "outcome": "accepted",
     "error": null,
@@ -1240,7 +1240,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 11,
     "outcome": "accepted",
     "error": null,
@@ -1256,7 +1256,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 12,
     "outcome": "accepted",
     "error": null,
@@ -1272,7 +1272,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 13,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 12-entry batch",
@@ -1295,7 +1295,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 14,
     "outcome": "accepted",
     "error": null,
@@ -1311,7 +1311,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 15,
     "outcome": "accepted",
     "error": null,
@@ -1327,7 +1327,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 16,
     "outcome": "accepted",
     "error": null,
@@ -1343,7 +1343,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 17,
     "outcome": "accepted",
     "error": null,
@@ -1359,7 +1359,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 18,
     "outcome": "accepted",
     "error": null,
@@ -1375,7 +1375,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 19,
     "outcome": "accepted",
     "error": null,
@@ -1391,7 +1391,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 20,
     "outcome": "accepted",
     "error": null,
@@ -1407,7 +1407,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 21,
     "outcome": "accepted",
     "error": null,
@@ -1423,7 +1423,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 22,
     "outcome": "accepted",
     "error": null,
@@ -1439,7 +1439,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 23,
     "outcome": "accepted",
     "error": null,
@@ -1455,7 +1455,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 24,
     "outcome": "accepted",
     "error": null,
@@ -1471,7 +1471,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 25,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 15-entry batch",
@@ -1494,7 +1494,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 26,
     "outcome": "accepted",
     "error": null,
@@ -1510,7 +1510,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 27,
     "outcome": "accepted",
     "error": null,
@@ -1526,7 +1526,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 28,
     "outcome": "accepted",
     "error": null,
@@ -1542,7 +1542,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 29,
     "outcome": "accepted",
     "error": null,
@@ -1558,7 +1558,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 30,
     "outcome": "accepted",
     "error": null,
@@ -1574,7 +1574,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 31,
     "outcome": "accepted",
     "error": null,
@@ -1590,7 +1590,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 32,
     "outcome": "accepted",
     "error": null,
@@ -1606,7 +1606,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 33,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 18-entry batch",
@@ -1629,7 +1629,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 34,
     "outcome": "accepted",
     "error": null,
@@ -1645,7 +1645,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 35,
     "outcome": "accepted",
     "error": null,
@@ -1661,7 +1661,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 36,
     "outcome": "accepted",
     "error": null,
@@ -1677,7 +1677,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 37,
     "outcome": "accepted",
     "error": null,
@@ -1693,7 +1693,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 38,
     "outcome": "accepted",
     "error": null,
@@ -1709,7 +1709,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 39,
     "outcome": "accepted",
     "error": null,
@@ -1725,7 +1725,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 40,
     "outcome": "accepted",
     "error": null,
@@ -1741,7 +1741,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 41,
     "outcome": "accepted",
     "error": null,
@@ -1757,7 +1757,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 42,
     "outcome": "accepted",
     "error": null,
@@ -1773,7 +1773,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 43,
     "outcome": "accepted",
     "error": null,
@@ -1789,7 +1789,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 44,
     "outcome": "accepted",
     "error": null,
@@ -1805,7 +1805,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 45,
     "outcome": "accepted",
     "error": null,
@@ -1821,7 +1821,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 46,
     "outcome": "accepted",
     "error": null,
@@ -1837,7 +1837,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 47,
     "outcome": "accepted",
     "error": null,
@@ -1853,7 +1853,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 48,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 13-entry batch",
@@ -1876,7 +1876,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 49,
     "outcome": "accepted",
     "error": null,
@@ -1892,7 +1892,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 50,
     "outcome": "accepted",
     "error": null,
@@ -1908,7 +1908,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 51,
     "outcome": "accepted",
     "error": null,
@@ -1924,7 +1924,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 52,
     "outcome": "accepted",
     "error": null,
@@ -1940,7 +1940,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 53,
     "outcome": "accepted",
     "error": null,
@@ -1956,7 +1956,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 54,
     "outcome": "accepted",
     "error": null,
@@ -1972,7 +1972,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 55,
     "outcome": "accepted",
     "error": null,
@@ -1988,7 +1988,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 56,
     "outcome": "accepted",
     "error": null,
@@ -2004,7 +2004,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 57,
     "outcome": "accepted",
     "error": null,
@@ -2020,7 +2020,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 58,
     "outcome": "accepted",
     "error": null,
@@ -2036,7 +2036,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 59,
     "outcome": "accepted",
     "error": null,
@@ -2081,7 +2081,7 @@
  "rows": [
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00017",
+   "id": "setcx18:setcx18-00017",
    "line": "Ah-ha-ha!! Ah-ha-ha-ha-ha-ha-ha-ha-ha-ha-ha!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -2118,7 +2118,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2127,7 +2127,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00068",
+   "id": "setcx18:setcx18-00068",
    "line": "I will duel you.",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -2164,7 +2164,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2173,7 +2173,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00078",
+   "id": "setcx18:setcx18-00078",
    "line": "'The decade since you left’it’s right here. I am no longer the one who fell to you at Dover.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -2210,7 +2210,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2219,7 +2219,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00141",
+   "id": "setcx18:setcx18-00141",
    "line": "The story has one thing to teach us. To divide your fate’to always have more than one trump card ready.",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -2256,7 +2256,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2265,7 +2265,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00147",
+   "id": "setcx18:setcx18-00147",
    "line": "Mgha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha…",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -2302,7 +2302,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2311,7 +2311,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00214",
+   "id": "setcx18:setcx18-00214",
    "line": "Sword shards.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -2348,7 +2348,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2357,7 +2357,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00342",
+   "id": "setcx18:setcx18-00342",
    "line": "These are my two options: kill you or not kill you.",
    "expected": "WILLIAM ORWELL",
    "predicted": "KNIGHT LEADER",
@@ -2394,7 +2394,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2403,7 +2403,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00343",
+   "id": "setcx18:setcx18-00343",
    "line": "'I see. You’ve made your choice, then.",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -2440,7 +2440,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2449,7 +2449,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00359",
+   "id": "setcx18:setcx18-00359",
    "line": "And yet you still do not speak of your own intentions even now.",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -2486,7 +2486,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2495,7 +2495,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00377",
+   "id": "setcx18:setcx18-00377",
    "line": "If you will not withdraw, you will die here.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -2532,7 +2532,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2541,7 +2541,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00389",
+   "id": "setcx18:setcx18-00389",
    "line": "O?o?o?o?o?o?o?o?o?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h!!",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -2578,7 +2578,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2587,7 +2587,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00435",
+   "id": "setcx18:setcx18-00435",
    "line": "W-well, don’t ask me…'?! S-Sister Agnes, please help me out here' Eeek!!",
    "expected": "ANGELINE",
    "predicted": "ANGELINE",
@@ -2624,7 +2624,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2633,7 +2633,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00446",
+   "id": "setcx18:setcx18-00446",
    "line": "This is nothing more than a simple way to rip information out of him, no love or lust involved, but if we don’t cut it out now, this knight seems like he’ll be corrupted on his own.",
    "expected": "LUCIA",
    "predicted": "LUCIA",
@@ -2670,7 +2670,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2679,7 +2679,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00488",
+   "id": "setcx18:setcx18-00488",
    "line": "'You still don’t get it,",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -2716,7 +2716,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2725,7 +2725,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00490",
+   "id": "setcx18:setcx18-00490",
    "line": "This really isn’t enough to go through the trouble of talking about.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -2762,7 +2762,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2771,7 +2771,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00501",
+   "id": "setcx18:setcx18-00501",
    "line": "I already told you. There is no point in speaking of it.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -2808,7 +2808,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2817,7 +2817,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00505",
+   "id": "setcx18:setcx18-00505",
    "line": "My reason is not one I need to explain or defend, nor one I need everyone else to understand. As you said many times over, these are merely the trivial personal emotions of a mercenary. I won’t use words to tell you to understand. All you need to do is silently carry out the acts you believe in.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -2854,7 +2854,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2863,7 +2863,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00535",
+   "id": "setcx18:setcx18-00535",
    "line": "'Come to think of it—You’ve always been’that kind of man…",
    "expected": "KNIGHT LEADER",
    "predicted": "KOUYAGI",
@@ -2900,7 +2900,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2909,7 +2909,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00557",
+   "id": "setcx18:setcx18-00557",
    "line": "Hmph. I would have preferred not to see that hateful face again.",
    "expected": "ACQUA",
    "predicted": "ACQUA OF THE BACK",
@@ -2946,7 +2946,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2955,7 +2955,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00578",
+   "id": "setcx18:setcx18-00578",
    "line": "You’d better not underestimate me too much. Did you forget the Curtana Original is in my hands?",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2992,7 +2992,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3001,7 +3001,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00586",
+   "id": "setcx18:setcx18-00586",
    "line": "In the same way, when an object with more than three dimensions, or space, is sliced, the cross section is output into the world as a three-dimensional object. The result is that thing’the exposure of the cross section’remains of the object.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -3038,7 +3038,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3047,7 +3047,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00648",
+   "id": "setcx18:setcx18-00648",
    "line": "'It should be obvious.",
    "expected": "QUEEN ELIZARD",
    "predicted": "LUCIA",
@@ -3084,7 +3084,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3093,7 +3093,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00656",
+   "id": "setcx18:setcx18-00656",
    "line": "Hmm. That seemed to me a waste of an excellent car.",
    "expected": "LAURA STUART",
    "predicted": "KOUYAGI",
@@ -3130,7 +3130,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3139,7 +3139,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00663",
+   "id": "setcx18:setcx18-00663",
    "line": "Hmph. Did I go too far? Well, this does mean I have a guarantee that my revolution will succeed as long as I have this sword, so.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -3176,7 +3176,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3185,7 +3185,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00728",
+   "id": "setcx18:setcx18-00728",
    "line": "'Helicopters are useful, but the problem is they mess up my hair, so.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -3222,7 +3222,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3231,7 +3231,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00763",
+   "id": "setcx18:setcx18-00763",
    "line": "Why’did you save me?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "INDEX",
@@ -3268,7 +3268,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3277,7 +3277,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00799",
+   "id": "setcx18:setcx18-00799",
    "line": "But I’m glad you’re the same as usual.",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -3314,7 +3314,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3323,7 +3323,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00808",
+   "id": "setcx18:setcx18-00808",
    "line": "I—I can’t; I still reek of alcohol!!",
    "expected": "ITSUWA",
    "predicted": "UNKNOWN",
@@ -3360,7 +3360,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3369,7 +3369,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00817",
+   "id": "setcx18:setcx18-00817",
    "line": "But if your info that Acqua defeated the one big obstacle’the Knight Leader’is true, then it looks like whatever happened, things have taken a turn for the better.",
    "expected": "SAIJI TATEMIYA",
    "predicted": "TATEMIYA",
@@ -3406,7 +3406,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3415,7 +3415,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00842",
+   "id": "setcx18:setcx18-00842",
    "line": "Besides, why do you think the second princess went back to the Palace?",
    "expected": "SAIJI TATEMIYA",
    "predicted": "TATEMIYA",
@@ -3452,7 +3452,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3461,7 +3461,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00879",
+   "id": "setcx18:setcx18-00879",
    "line": "That too, but…",
    "expected": "KANZAKI",
    "predicted": "KAMIJOU",
@@ -3498,7 +3498,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3507,7 +3507,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00887",
+   "id": "setcx18:setcx18-00887",
    "line": "What is it?",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -3544,7 +3544,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3553,7 +3553,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00976",
+   "id": "setcx18:setcx18-00976",
    "line": "'I have no idea what just happened, but this is where I’m supposed to thank you?",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -3590,7 +3590,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3599,7 +3599,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00978",
+   "id": "setcx18:setcx18-00978",
    "line": "Huh?",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -3636,7 +3636,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3645,7 +3645,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00980",
+   "id": "setcx18:setcx18-00980",
    "line": "There’s this wall thingy with a blip-blop attached here.",
    "expected": "INDEX",
    "predicted": "INDEX",
@@ -3682,7 +3682,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3691,7 +3691,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00985",
+   "id": "setcx18:setcx18-00985",
    "line": "Mgh?! Cough-hack-wheeze-cough!!",
    "expected": "MIKOTO",
    "predicted": "UNKNOWN",
@@ -3728,7 +3728,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3737,7 +3737,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00997",
+   "id": "setcx18:setcx18-00997",
    "line": "No, no. There’s some kind of shutter down over the entrance and I can’t get in. I mean, it’s an emergency so I can’t blame them, and we’re past the last train at this hour anyway, so normally you’d have the shutters down.",
    "expected": "KAMIJOU",
    "predicted": "UNKNOWN",
@@ -3774,7 +3774,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3783,7 +3783,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01010",
+   "id": "setcx18:setcx18-01010",
    "line": "I have no idea what you’ve gotten yourself caught up in, but this isn’t the thing to ask a girl for help with,",
    "expected": "MIKOTO",
    "predicted": "UNKNOWN",
@@ -3820,7 +3820,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3829,7 +3829,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01093",
+   "id": "setcx18:setcx18-01093",
    "line": "A wall turning into a person and attacking you? Who the hell even thinks of that?!",
    "expected": "KAMIJOU",
    "predicted": "INDEX",
@@ -3866,7 +3866,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3875,7 +3875,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01111",
+   "id": "setcx18:setcx18-01111",
    "line": "You’ve’gotta be kidding me.",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -3912,7 +3912,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3921,7 +3921,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01140",
+   "id": "setcx18:setcx18-01140",
    "line": "However, that is not a good reason for you to die. If that Soul Arm exists to prioritize the elimination of dangerous factors that could defeat its role as a wall, then I am the most well suited to be the decoy.",
    "expected": "VILIAN",
    "predicted": null,
@@ -3958,7 +3958,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04|batch_failed",
+   "candidate_provenance": "base|setcx18|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -3967,7 +3967,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01157",
+   "id": "setcx18:setcx18-01157",
    "line": "IAWTOOSWITRB, SOTG!! (In accordance with the order of she who inherits the royal blood, swiftly open the gate!!)'",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -4004,7 +4004,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4013,7 +4013,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01176",
+   "id": "setcx18:setcx18-01176",
    "line": "Oh. That means you can indirectly attack the Curtana Original now, right?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "ITSUWA",
@@ -4050,7 +4050,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4059,7 +4059,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01213",
+   "id": "setcx18:setcx18-01213",
    "line": "Look, you people—If you know that, then do your jobs already.",
    "expected": "TSUSHIMA",
    "predicted": "TSUSHIMA",
@@ -4096,7 +4096,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4105,7 +4105,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01292",
+   "id": "setcx18:setcx18-01292",
    "line": "S-Sister Agnes! The Far Eastern religion seems to be having an interesting discussion about wasting their excessive breasts! Should we leave them alone?!",
    "expected": "ANGELINE",
    "predicted": "ANGELINE",
@@ -4142,7 +4142,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4151,7 +4151,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01310",
+   "id": "setcx18:setcx18-01310",
    "line": "Everyone was all in a fluster and left without me. They spoke of bringing only what they absolutely needed, but I ended up with more luggage than I expected.",
    "expected": "ORSOLA",
    "predicted": "SHERRY CROMWELL",
@@ -4188,7 +4188,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4197,7 +4197,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01315",
+   "id": "setcx18:setcx18-01315",
    "line": "Ah-ha-ha. Have I been found out?",
    "expected": "ORSOLA",
    "predicted": "ORSOLA AQUINAS",
@@ -4234,7 +4234,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4243,7 +4243,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01327",
+   "id": "setcx18:setcx18-01327",
    "line": "No, this is just my style, so I don’t mind if my clothes are—Bgfftt?!",
    "expected": "SHERRY",
    "predicted": null,
@@ -4280,7 +4280,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04|batch_failed",
+   "candidate_provenance": "base|setcx18|batch_failed",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4289,7 +4289,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01333",
+   "id": "setcx18:setcx18-01333",
    "line": "Ugh. You’re an old-lady character, mentally! I can’t trust anything you say about trends and fads!!",
    "expected": "SHERRY",
    "predicted": null,
@@ -4326,7 +4326,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04|batch_failed",
+   "candidate_provenance": "base|setcx18|batch_failed",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4335,7 +4335,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01355",
+   "id": "setcx18:setcx18-01355",
    "line": "It would not change what I would do. I would only bring you to your knees a second time.",
    "expected": "WILLIAM",
    "predicted": "WILLIAM ORWELL",
@@ -4372,7 +4372,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4381,7 +4381,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01361",
+   "id": "setcx18:setcx18-01361",
    "line": "'Unfitting, from a man who tried to behead the third princess with an executor’s ax.",
    "expected": "WILLIAM",
    "predicted": "KNIGHT LEADER",
@@ -4418,7 +4418,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4427,7 +4427,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01387",
+   "id": "setcx18:setcx18-01387",
    "line": "I do apologize. I’ve been doing nothing but pushing you hard. If I’m able to regain my political authority, I’d want to make you the first decorated horse in the world,",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -4464,7 +4464,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4473,7 +4473,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01421",
+   "id": "setcx18:setcx18-01421",
    "line": "D-don’t even go there. I only did what I had to as a parent.",
    "expected": "ELIZARD",
    "predicted": "VILIAN",
@@ -4510,7 +4510,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4519,7 +4519,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01450",
+   "id": "setcx18:setcx18-01450",
    "line": "A normal member of society? His life would be on the line if the knights detected his actions—I need to give more respect to the gentlemen in this country,",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -4556,7 +4556,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4565,7 +4565,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01478",
+   "id": "setcx18:setcx18-01478",
    "line": "Yes, we understand that. I’m not saying that a normal high school student should come with us for a battle with someone stronger than a saint.",
    "expected": "KAORI KANZAKI",
    "predicted": "KANZAKI",
@@ -4602,7 +4602,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4611,7 +4611,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01484",
+   "id": "setcx18:setcx18-01484",
    "line": "Survive until the end. That is the most important mission given to you.",
    "expected": "KAORI KANZAKI",
    "predicted": "KANZAKI",
@@ -4648,7 +4648,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4657,7 +4657,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01531",
+   "id": "setcx18:setcx18-01531",
    "line": "'Anyway, there’s not gonna be any collateral damage with all that shooting going on, is there?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -4694,7 +4694,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4703,7 +4703,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01539",
+   "id": "setcx18:setcx18-01539",
    "line": "Everyone’all over the United Kingdom, not only London’is sharing the pain. We would be pushing our luck if we wanted the British royal family alone to emerge unharmed—And if it meant calming this nationwide disturbance, we would smash that sort of palace into little pieces.",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -4740,7 +4740,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4749,7 +4749,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01560",
+   "id": "setcx18:setcx18-01560",
    "line": "'A remnant of the omnidimensional slice from the Curtana Original'?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -4786,7 +4786,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4795,7 +4795,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01568",
+   "id": "setcx18:setcx18-01568",
    "line": "Shit!! Run away!!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -4832,7 +4832,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4841,7 +4841,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01570",
+   "id": "setcx18:setcx18-01570",
    "line": "In’dex'? Kanzaki, Itsuwa!! Damn it! Where is everyone?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -4878,7 +4878,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4887,7 +4887,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01635",
+   "id": "setcx18:setcx18-01635",
    "line": "The knights were on the verge of collapse, and you forced me to reignite their passion, so. Though I did use somewhat rough methods.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -4924,7 +4924,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4933,7 +4933,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01673",
+   "id": "setcx18:setcx18-01673",
    "line": "W?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -4970,7 +4970,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -4979,7 +4979,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01716",
+   "id": "setcx18:setcx18-01716",
    "line": "To either take away control, or to seal it. I’ll do it.",
    "expected": "INDEX",
    "predicted": "INDEX",
@@ -5016,7 +5016,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5025,7 +5025,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01794",
+   "id": "setcx18:setcx18-01794",
    "line": "Then I will stop hiding and stand up as well. As princess of a nation, I will be a roof to protect everyone from this kind of torment and fear!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -5062,7 +5062,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5071,7 +5071,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01797",
+   "id": "setcx18:setcx18-01797",
    "line": "Rest in peace, dreamer,",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -5108,7 +5108,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5117,7 +5117,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01805",
+   "id": "setcx18:setcx18-01805",
    "line": "This is the limit of relying on others!!",
    "expected": "CARISSA",
    "predicted": "VILIAN",
@@ -5154,7 +5154,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5163,7 +5163,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01828",
+   "id": "setcx18:setcx18-01828",
    "line": "I suppose that’s as far as unmanned ones can go, so. Actually, they were designed for attack, and I used them for the opposite, for interception. Their specs might not have been the only issue here.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -5200,7 +5200,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5209,7 +5209,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01836",
+   "id": "setcx18:setcx18-01836",
    "line": "Orders for the destroyer Wimbledon currently patrolling in the Strait of Dover. Prepare the cruise missiles loaded with bunker cluster warheads. Set the warheads' detonation depth to negative five meters, aim them at Buckingham Palace’and fire at once.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -5246,7 +5246,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5255,7 +5255,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01921",
+   "id": "setcx18:setcx18-01921",
    "line": "This is the conclusion: Carissa has two goals. The first is to make herself an overwhelming tyrant to eliminate France and the Roman Orthodox Church, protecting the United Kingdom even if later generations would call Carissa a dark stain on the nation’s history. The second is to seal away the ultimate, most terrible weapon, the Curtana Original, and, by removing an incompetent monarchy, make it so the will of the people could halt the nation’s rampage—Even if, after it all, the stars aligned to create a new system of monarchy different from ours’if that monarch tried to make the wrong decision’she wanted to leave them a weakness' that would make the monarch bend their ear to the people. It is for those goals that Carissa, now a tyrant, tries to shoulder alone the sin of wielding the wicked weapon Curtana and massacring foreign enemies wholesale.",
    "expected": "LIMEIA",
    "predicted": "CARISSA",
@@ -5292,7 +5292,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5301,7 +5301,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01948",
+   "id": "setcx18:setcx18-01948",
    "line": "Ha-ha-ha!! Do you think if you break the Curtana Original, it’ll send the missile a self-destruct signal for lack of orders from me? It’s not a nuclear weapon! Unfortunately, that warhead doesn’t have that feature!!",
    "expected": "CARISSA",
    "predicted": "VILIAN",
@@ -5338,7 +5338,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5347,7 +5347,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-01986",
+   "id": "setcx18:setcx18-01986",
    "line": "I see. I hadn’t expected the charismatic, virtuous Vilian to be followed by my sister the intellectual!!",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -5384,7 +5384,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5393,7 +5393,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02064",
+   "id": "setcx18:setcx18-02064",
    "line": "Maybe,",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -5430,7 +5430,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5439,7 +5439,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02082",
+   "id": "setcx18:setcx18-02082",
    "line": "In fact, the more you have, the more strands of the web there are to cut.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -5476,7 +5476,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5485,7 +5485,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02156",
+   "id": "setcx18:setcx18-02156",
    "line": "I will gratefully accept all who wish to help me! You are even free to side with the usurpers! If you can show us a completely different alternative path, feel free to do so!! And you don’t need to force yourself to fight simply because you have the power!! If you don’t want it, you can will it to return. If you decide you trust someone else more than yourself, you can will it to transfer and it will!! In every sense, in this moment alone, this great power is yours. If you want to fight, or even if you want to flee, you can decide for yourselves!!",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -5522,7 +5522,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5531,7 +5531,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02158",
+   "id": "setcx18:setcx18-02158",
    "line": "Don’t let yourselves cater to the whims of others telling you what to do or that something is right! Reject even your own words!! Think about everything with all the information at your disposal, without any objective priorities, and after you’ve finished considering it all, stay true to the justice and courage and nerve you have left at the end!!",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -5568,7 +5568,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5577,7 +5577,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02186",
+   "id": "setcx18:setcx18-02186",
    "line": "If we do anything underhanded, that crowned hag is gonna blow her top. Let’s stay out of things this time and observe the places that aren’t being watched anymore, from the outside.",
    "expected": "SMARTVERI",
    "predicted": "UNKNOWN",
@@ -5614,7 +5614,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5623,7 +5623,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02194",
+   "id": "setcx18:setcx18-02194",
    "line": "You betcha, Bayloupe. Florice and Lancis are connected, too.",
    "expected": "LESSER",
    "predicted": "LESSER",
@@ -5660,7 +5660,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5669,7 +5669,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02282",
+   "id": "setcx18:setcx18-02282",
    "line": "If that happens, we’ll simply have to admit it. Admit that magic exists in this world, and that it works in the shadows to protect them every day. We can call it a rebirth of the magical nation of Britain.",
    "expected": "ELIZARD",
    "predicted": "KNIGHT LEADER",
@@ -5706,7 +5706,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5715,7 +5715,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02283",
+   "id": "setcx18:setcx18-02283",
    "line": "But that would be…",
    "expected": "KNIGHT LEADER",
    "predicted": "ELIZARD",
@@ -5752,7 +5752,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5761,7 +5761,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02316",
+   "id": "setcx18:setcx18-02316",
    "line": "'I-if he fought for everyone this time, then I can interpret that as me having a debt to him, too, right?",
    "expected": "ITSUWA",
    "predicted": "KANZAKI",
@@ -5798,7 +5798,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5807,7 +5807,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02351",
+   "id": "setcx18:setcx18-02351",
    "line": "Well, yes. It is indeed a terrible loss. In fact, what you suggested might have actually been easier,",
    "expected": "FIAMMA",
    "predicted": "FIAMMA OF THE RIGHT",
@@ -5844,7 +5844,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5853,7 +5853,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02363",
+   "id": "setcx18:setcx18-02363",
    "line": "Damn. Failed partway through again. I have to say, I’ve acquired quite a troublesome companion.",
    "expected": "FIAMMA",
    "predicted": "FIAMMA OF THE RIGHT",
@@ -5890,7 +5890,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5899,7 +5899,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02371",
+   "id": "setcx18:setcx18-02371",
    "line": "Impossible—It actually’existed'?!",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -5936,7 +5936,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5945,7 +5945,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02393",
+   "id": "setcx18:setcx18-02393",
    "line": "I see. I should have expected as much from that rare right hand I rightly desire. Now that I see it up close, I’m even more surprised at its singularity.",
    "expected": "FIAMMA",
    "predicted": "FIAMMA OF THE RIGHT",
@@ -5982,7 +5982,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -5991,7 +5991,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02401",
+   "id": "setcx18:setcx18-02401",
    "line": "It’s pretty great. You want to see?",
    "expected": "FIAMMA",
    "predicted": "KAMIJOU",
@@ -6028,7 +6028,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6037,7 +6037,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02516",
+   "id": "setcx18:setcx18-02516",
    "line": "The 103,000 grimoires cannot be managed through our personal feelings alone. If we hadn’t made her fully controllable and the mechanism safe, should she be caught in a crisis, we wouldn’t be able to argue against the opinions that it would be safer just to kill her because the Index is a threat—An extreme argument, but to stop it, we had to prepare several safety mechanisms.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -6074,7 +6074,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6083,7 +6083,7 @@
   },
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-02525",
+   "id": "setcx18:setcx18-02525",
    "line": "We’ll take care of the Index for the time being. We were the ones who built the Index of Prohibited Books and her system, so we’ll have experts apply healing to her and work to block as much of Fiamma’s influence as we can. But that won’t be enough. Unless we defeat him and completely destroy the remote-control Soul Arm, we can never guarantee her safety.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -6120,7 +6120,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6129,7 +6129,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00017",
+   "id": "setcx18:setcx18-00017",
    "line": "Ah-ha-ha!! Ah-ha-ha-ha-ha-ha-ha-ha-ha-ha-ha!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -6166,7 +6166,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6175,7 +6175,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00068",
+   "id": "setcx18:setcx18-00068",
    "line": "I will duel you.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -6212,7 +6212,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6221,7 +6221,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00078",
+   "id": "setcx18:setcx18-00078",
    "line": "'The decade since you left’it’s right here. I am no longer the one who fell to you at Dover.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -6258,7 +6258,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6267,7 +6267,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00141",
+   "id": "setcx18:setcx18-00141",
    "line": "The story has one thing to teach us. To divide your fate’to always have more than one trump card ready.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -6304,7 +6304,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6313,7 +6313,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00147",
+   "id": "setcx18:setcx18-00147",
    "line": "Mgha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha…",
    "expected": "TOUMA KAMIJOU",
    "predicted": "FLORICE",
@@ -6350,7 +6350,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6359,7 +6359,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00214",
+   "id": "setcx18:setcx18-00214",
    "line": "Sword shards.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -6396,7 +6396,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6405,7 +6405,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00342",
+   "id": "setcx18:setcx18-00342",
    "line": "These are my two options: kill you or not kill you.",
    "expected": "WILLIAM ORWELL",
    "predicted": "KNIGHT LEADER",
@@ -6442,7 +6442,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6451,7 +6451,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00343",
+   "id": "setcx18:setcx18-00343",
    "line": "'I see. You’ve made your choice, then.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -6488,7 +6488,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6497,7 +6497,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00359",
+   "id": "setcx18:setcx18-00359",
    "line": "And yet you still do not speak of your own intentions even now.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -6534,7 +6534,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6543,7 +6543,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00377",
+   "id": "setcx18:setcx18-00377",
    "line": "If you will not withdraw, you will die here.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -6580,7 +6580,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6589,7 +6589,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00389",
+   "id": "setcx18:setcx18-00389",
    "line": "O?o?o?o?o?o?o?o?o?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h!!",
    "expected": "WILLIAM ORWELL",
    "predicted": "KANZAKI",
@@ -6626,7 +6626,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6635,7 +6635,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00435",
+   "id": "setcx18:setcx18-00435",
    "line": "W-well, don’t ask me…'?! S-Sister Agnes, please help me out here' Eeek!!",
    "expected": "ANGELINE",
    "predicted": "ANGELINE",
@@ -6672,7 +6672,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6681,7 +6681,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00446",
+   "id": "setcx18:setcx18-00446",
    "line": "This is nothing more than a simple way to rip information out of him, no love or lust involved, but if we don’t cut it out now, this knight seems like he’ll be corrupted on his own.",
    "expected": "LUCIA",
    "predicted": "LUCIA",
@@ -6718,7 +6718,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6727,7 +6727,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00488",
+   "id": "setcx18:setcx18-00488",
    "line": "'You still don’t get it,",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -6764,7 +6764,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6773,7 +6773,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00490",
+   "id": "setcx18:setcx18-00490",
    "line": "This really isn’t enough to go through the trouble of talking about.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -6810,7 +6810,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6819,7 +6819,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00501",
+   "id": "setcx18:setcx18-00501",
    "line": "I already told you. There is no point in speaking of it.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -6856,7 +6856,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6865,7 +6865,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00505",
+   "id": "setcx18:setcx18-00505",
    "line": "My reason is not one I need to explain or defend, nor one I need everyone else to understand. As you said many times over, these are merely the trivial personal emotions of a mercenary. I won’t use words to tell you to understand. All you need to do is silently carry out the acts you believe in.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -6902,7 +6902,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6911,7 +6911,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00535",
+   "id": "setcx18:setcx18-00535",
    "line": "'Come to think of it—You’ve always been’that kind of man…",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -6948,7 +6948,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -6957,7 +6957,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00557",
+   "id": "setcx18:setcx18-00557",
    "line": "Hmph. I would have preferred not to see that hateful face again.",
    "expected": "ACQUA",
    "predicted": null,
@@ -6994,7 +6994,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04|batch_failed",
+   "candidate_provenance": "tuned|setcx18|batch_failed",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7003,7 +7003,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00578",
+   "id": "setcx18:setcx18-00578",
    "line": "You’d better not underestimate me too much. Did you forget the Curtana Original is in my hands?",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -7040,7 +7040,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7049,7 +7049,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00586",
+   "id": "setcx18:setcx18-00586",
    "line": "In the same way, when an object with more than three dimensions, or space, is sliced, the cross section is output into the world as a three-dimensional object. The result is that thing’the exposure of the cross section’remains of the object.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -7086,7 +7086,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7095,7 +7095,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00648",
+   "id": "setcx18:setcx18-00648",
    "line": "'It should be obvious.",
    "expected": "QUEEN ELIZARD",
    "predicted": "LAURA STUART",
@@ -7132,7 +7132,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7141,7 +7141,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00656",
+   "id": "setcx18:setcx18-00656",
    "line": "Hmm. That seemed to me a waste of an excellent car.",
    "expected": "LAURA STUART",
    "predicted": "LAURA STUART",
@@ -7178,7 +7178,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7187,7 +7187,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00663",
+   "id": "setcx18:setcx18-00663",
    "line": "Hmph. Did I go too far? Well, this does mean I have a guarantee that my revolution will succeed as long as I have this sword, so.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -7224,7 +7224,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7233,7 +7233,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00728",
+   "id": "setcx18:setcx18-00728",
    "line": "'Helicopters are useful, but the problem is they mess up my hair, so.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -7270,7 +7270,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7279,7 +7279,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00763",
+   "id": "setcx18:setcx18-00763",
    "line": "Why’did you save me?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -7316,7 +7316,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7325,7 +7325,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00799",
+   "id": "setcx18:setcx18-00799",
    "line": "But I’m glad you’re the same as usual.",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -7362,7 +7362,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7371,7 +7371,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00808",
+   "id": "setcx18:setcx18-00808",
    "line": "I—I can’t; I still reek of alcohol!!",
    "expected": "ITSUWA",
    "predicted": "ITSUWA",
@@ -7408,7 +7408,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7417,7 +7417,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00817",
+   "id": "setcx18:setcx18-00817",
    "line": "But if your info that Acqua defeated the one big obstacle’the Knight Leader’is true, then it looks like whatever happened, things have taken a turn for the better.",
    "expected": "SAIJI TATEMIYA",
    "predicted": "KAMIJOU",
@@ -7454,7 +7454,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7463,7 +7463,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00842",
+   "id": "setcx18:setcx18-00842",
    "line": "Besides, why do you think the second princess went back to the Palace?",
    "expected": "SAIJI TATEMIYA",
    "predicted": "TATEMIYA",
@@ -7500,7 +7500,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7509,7 +7509,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00879",
+   "id": "setcx18:setcx18-00879",
    "line": "That too, but…",
    "expected": "KANZAKI",
    "predicted": "KANZAKI",
@@ -7546,7 +7546,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7555,7 +7555,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00887",
+   "id": "setcx18:setcx18-00887",
    "line": "What is it?",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -7592,7 +7592,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7601,7 +7601,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00976",
+   "id": "setcx18:setcx18-00976",
    "line": "'I have no idea what just happened, but this is where I’m supposed to thank you?",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -7638,7 +7638,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7647,7 +7647,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00978",
+   "id": "setcx18:setcx18-00978",
    "line": "Huh?",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -7684,7 +7684,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7693,7 +7693,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00980",
+   "id": "setcx18:setcx18-00980",
    "line": "There’s this wall thingy with a blip-blop attached here.",
    "expected": "INDEX",
    "predicted": "INDEX",
@@ -7730,7 +7730,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7739,7 +7739,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00985",
+   "id": "setcx18:setcx18-00985",
    "line": "Mgh?! Cough-hack-wheeze-cough!!",
    "expected": "MIKOTO",
    "predicted": null,
@@ -7776,7 +7776,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04|batch_failed",
+   "candidate_provenance": "tuned|setcx18|batch_failed",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7785,7 +7785,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00997",
+   "id": "setcx18:setcx18-00997",
    "line": "No, no. There’s some kind of shutter down over the entrance and I can’t get in. I mean, it’s an emergency so I can’t blame them, and we’re past the last train at this hour anyway, so normally you’d have the shutters down.",
    "expected": "KAMIJOU",
    "predicted": null,
@@ -7822,7 +7822,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04|batch_failed",
+   "candidate_provenance": "tuned|setcx18|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7831,7 +7831,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01010",
+   "id": "setcx18:setcx18-01010",
    "line": "I have no idea what you’ve gotten yourself caught up in, but this isn’t the thing to ask a girl for help with,",
    "expected": "MIKOTO",
    "predicted": null,
@@ -7868,7 +7868,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04|batch_failed",
+   "candidate_provenance": "tuned|setcx18|batch_failed",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7877,7 +7877,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01093",
+   "id": "setcx18:setcx18-01093",
    "line": "A wall turning into a person and attacking you? Who the hell even thinks of that?!",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -7914,7 +7914,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7923,7 +7923,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01111",
+   "id": "setcx18:setcx18-01111",
    "line": "You’ve’gotta be kidding me.",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -7960,7 +7960,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -7969,7 +7969,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01140",
+   "id": "setcx18:setcx18-01140",
    "line": "However, that is not a good reason for you to die. If that Soul Arm exists to prioritize the elimination of dangerous factors that could defeat its role as a wall, then I am the most well suited to be the decoy.",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -8006,7 +8006,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8015,7 +8015,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01157",
+   "id": "setcx18:setcx18-01157",
    "line": "IAWTOOSWITRB, SOTG!! (In accordance with the order of she who inherits the royal blood, swiftly open the gate!!)'",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -8052,7 +8052,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8061,7 +8061,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01176",
+   "id": "setcx18:setcx18-01176",
    "line": "Oh. That means you can indirectly attack the Curtana Original now, right?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KANZAKI",
@@ -8098,7 +8098,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8107,7 +8107,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01213",
+   "id": "setcx18:setcx18-01213",
    "line": "Look, you people—If you know that, then do your jobs already.",
    "expected": "TSUSHIMA",
    "predicted": "ITSUWA",
@@ -8144,7 +8144,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8153,7 +8153,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01292",
+   "id": "setcx18:setcx18-01292",
    "line": "S-Sister Agnes! The Far Eastern religion seems to be having an interesting discussion about wasting their excessive breasts! Should we leave them alone?!",
    "expected": "ANGELINE",
    "predicted": "ANGELINE",
@@ -8190,7 +8190,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8199,7 +8199,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01310",
+   "id": "setcx18:setcx18-01310",
    "line": "Everyone was all in a fluster and left without me. They spoke of bringing only what they absolutely needed, but I ended up with more luggage than I expected.",
    "expected": "ORSOLA",
    "predicted": "SHERRY CROMWELL",
@@ -8236,7 +8236,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8245,7 +8245,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01315",
+   "id": "setcx18:setcx18-01315",
    "line": "Ah-ha-ha. Have I been found out?",
    "expected": "ORSOLA",
    "predicted": "ACQUA OF THE BACK",
@@ -8282,7 +8282,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8291,7 +8291,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01327",
+   "id": "setcx18:setcx18-01327",
    "line": "No, this is just my style, so I don’t mind if my clothes are—Bgfftt?!",
    "expected": "SHERRY",
    "predicted": null,
@@ -8328,7 +8328,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04|batch_failed",
+   "candidate_provenance": "tuned|setcx18|batch_failed",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8337,7 +8337,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01333",
+   "id": "setcx18:setcx18-01333",
    "line": "Ugh. You’re an old-lady character, mentally! I can’t trust anything you say about trends and fads!!",
    "expected": "SHERRY",
    "predicted": null,
@@ -8374,7 +8374,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04|batch_failed",
+   "candidate_provenance": "tuned|setcx18|batch_failed",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8383,7 +8383,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01355",
+   "id": "setcx18:setcx18-01355",
    "line": "It would not change what I would do. I would only bring you to your knees a second time.",
    "expected": "WILLIAM",
    "predicted": "KNIGHT LEADER",
@@ -8420,7 +8420,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8429,7 +8429,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01361",
+   "id": "setcx18:setcx18-01361",
    "line": "'Unfitting, from a man who tried to behead the third princess with an executor’s ax.",
    "expected": "WILLIAM",
    "predicted": "KNIGHT LEADER",
@@ -8466,7 +8466,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8475,7 +8475,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01387",
+   "id": "setcx18:setcx18-01387",
    "line": "I do apologize. I’ve been doing nothing but pushing you hard. If I’m able to regain my political authority, I’d want to make you the first decorated horse in the world,",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -8512,7 +8512,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8521,7 +8521,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01421",
+   "id": "setcx18:setcx18-01421",
    "line": "D-don’t even go there. I only did what I had to as a parent.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -8558,7 +8558,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8567,7 +8567,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01450",
+   "id": "setcx18:setcx18-01450",
    "line": "A normal member of society? His life would be on the line if the knights detected his actions—I need to give more respect to the gentlemen in this country,",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -8604,7 +8604,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8613,7 +8613,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01478",
+   "id": "setcx18:setcx18-01478",
    "line": "Yes, we understand that. I’m not saying that a normal high school student should come with us for a battle with someone stronger than a saint.",
    "expected": "KAORI KANZAKI",
    "predicted": "KANZAKI",
@@ -8650,7 +8650,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8659,7 +8659,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01484",
+   "id": "setcx18:setcx18-01484",
    "line": "Survive until the end. That is the most important mission given to you.",
    "expected": "KAORI KANZAKI",
    "predicted": "KANZAKI",
@@ -8696,7 +8696,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8705,7 +8705,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01531",
+   "id": "setcx18:setcx18-01531",
    "line": "'Anyway, there’s not gonna be any collateral damage with all that shooting going on, is there?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -8742,7 +8742,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8751,7 +8751,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01539",
+   "id": "setcx18:setcx18-01539",
    "line": "Everyone’all over the United Kingdom, not only London’is sharing the pain. We would be pushing our luck if we wanted the British royal family alone to emerge unharmed—And if it meant calming this nationwide disturbance, we would smash that sort of palace into little pieces.",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -8788,7 +8788,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8797,7 +8797,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01560",
+   "id": "setcx18:setcx18-01560",
    "line": "'A remnant of the omnidimensional slice from the Curtana Original'?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -8834,7 +8834,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8843,7 +8843,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01568",
+   "id": "setcx18:setcx18-01568",
    "line": "Shit!! Run away!!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -8880,7 +8880,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8889,7 +8889,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01570",
+   "id": "setcx18:setcx18-01570",
    "line": "In’dex'? Kanzaki, Itsuwa!! Damn it! Where is everyone?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -8926,7 +8926,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8935,7 +8935,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01635",
+   "id": "setcx18:setcx18-01635",
    "line": "The knights were on the verge of collapse, and you forced me to reignite their passion, so. Though I did use somewhat rough methods.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -8972,7 +8972,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -8981,7 +8981,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01673",
+   "id": "setcx18:setcx18-01673",
    "line": "W?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -9018,7 +9018,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9027,7 +9027,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01716",
+   "id": "setcx18:setcx18-01716",
    "line": "To either take away control, or to seal it. I’ll do it.",
    "expected": "INDEX",
    "predicted": "INDEX",
@@ -9064,7 +9064,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9073,7 +9073,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01794",
+   "id": "setcx18:setcx18-01794",
    "line": "Then I will stop hiding and stand up as well. As princess of a nation, I will be a roof to protect everyone from this kind of torment and fear!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -9110,7 +9110,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9119,7 +9119,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01797",
+   "id": "setcx18:setcx18-01797",
    "line": "Rest in peace, dreamer,",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -9156,7 +9156,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9165,7 +9165,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01805",
+   "id": "setcx18:setcx18-01805",
    "line": "This is the limit of relying on others!!",
    "expected": "CARISSA",
    "predicted": "VILIAN",
@@ -9202,7 +9202,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9211,7 +9211,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01828",
+   "id": "setcx18:setcx18-01828",
    "line": "I suppose that’s as far as unmanned ones can go, so. Actually, they were designed for attack, and I used them for the opposite, for interception. Their specs might not have been the only issue here.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -9248,7 +9248,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9257,7 +9257,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01836",
+   "id": "setcx18:setcx18-01836",
    "line": "Orders for the destroyer Wimbledon currently patrolling in the Strait of Dover. Prepare the cruise missiles loaded with bunker cluster warheads. Set the warheads' detonation depth to negative five meters, aim them at Buckingham Palace’and fire at once.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -9294,7 +9294,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9303,7 +9303,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01921",
+   "id": "setcx18:setcx18-01921",
    "line": "This is the conclusion: Carissa has two goals. The first is to make herself an overwhelming tyrant to eliminate France and the Roman Orthodox Church, protecting the United Kingdom even if later generations would call Carissa a dark stain on the nation’s history. The second is to seal away the ultimate, most terrible weapon, the Curtana Original, and, by removing an incompetent monarchy, make it so the will of the people could halt the nation’s rampage—Even if, after it all, the stars aligned to create a new system of monarchy different from ours’if that monarch tried to make the wrong decision’she wanted to leave them a weakness' that would make the monarch bend their ear to the people. It is for those goals that Carissa, now a tyrant, tries to shoulder alone the sin of wielding the wicked weapon Curtana and massacring foreign enemies wholesale.",
    "expected": "LIMEIA",
    "predicted": null,
@@ -9340,7 +9340,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04|batch_failed",
+   "candidate_provenance": "tuned|setcx18|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9349,7 +9349,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01948",
+   "id": "setcx18:setcx18-01948",
    "line": "Ha-ha-ha!! Do you think if you break the Curtana Original, it’ll send the missile a self-destruct signal for lack of orders from me? It’s not a nuclear weapon! Unfortunately, that warhead doesn’t have that feature!!",
    "expected": "CARISSA",
    "predicted": null,
@@ -9386,7 +9386,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04|batch_failed",
+   "candidate_provenance": "tuned|setcx18|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9395,7 +9395,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-01986",
+   "id": "setcx18:setcx18-01986",
    "line": "I see. I hadn’t expected the charismatic, virtuous Vilian to be followed by my sister the intellectual!!",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -9432,7 +9432,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9441,7 +9441,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02064",
+   "id": "setcx18:setcx18-02064",
    "line": "Maybe,",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -9478,7 +9478,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9487,7 +9487,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02082",
+   "id": "setcx18:setcx18-02082",
    "line": "In fact, the more you have, the more strands of the web there are to cut.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -9524,7 +9524,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9533,7 +9533,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02156",
+   "id": "setcx18:setcx18-02156",
    "line": "I will gratefully accept all who wish to help me! You are even free to side with the usurpers! If you can show us a completely different alternative path, feel free to do so!! And you don’t need to force yourself to fight simply because you have the power!! If you don’t want it, you can will it to return. If you decide you trust someone else more than yourself, you can will it to transfer and it will!! In every sense, in this moment alone, this great power is yours. If you want to fight, or even if you want to flee, you can decide for yourselves!!",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -9570,7 +9570,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9579,7 +9579,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02158",
+   "id": "setcx18:setcx18-02158",
    "line": "Don’t let yourselves cater to the whims of others telling you what to do or that something is right! Reject even your own words!! Think about everything with all the information at your disposal, without any objective priorities, and after you’ve finished considering it all, stay true to the justice and courage and nerve you have left at the end!!",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -9616,7 +9616,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9625,7 +9625,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02186",
+   "id": "setcx18:setcx18-02186",
    "line": "If we do anything underhanded, that crowned hag is gonna blow her top. Let’s stay out of things this time and observe the places that aren’t being watched anymore, from the outside.",
    "expected": "SMARTVERI",
    "predicted": "KANZAKI",
@@ -9662,7 +9662,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9671,7 +9671,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02194",
+   "id": "setcx18:setcx18-02194",
    "line": "You betcha, Bayloupe. Florice and Lancis are connected, too.",
    "expected": "LESSER",
    "predicted": "LESSER",
@@ -9708,7 +9708,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9717,7 +9717,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02282",
+   "id": "setcx18:setcx18-02282",
    "line": "If that happens, we’ll simply have to admit it. Admit that magic exists in this world, and that it works in the shadows to protect them every day. We can call it a rebirth of the magical nation of Britain.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -9754,7 +9754,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9763,7 +9763,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02283",
+   "id": "setcx18:setcx18-02283",
    "line": "But that would be…",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -9800,7 +9800,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9809,7 +9809,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02316",
+   "id": "setcx18:setcx18-02316",
    "line": "'I-if he fought for everyone this time, then I can interpret that as me having a debt to him, too, right?",
    "expected": "ITSUWA",
    "predicted": "KANZAKI",
@@ -9846,7 +9846,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9855,7 +9855,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02351",
+   "id": "setcx18:setcx18-02351",
    "line": "Well, yes. It is indeed a terrible loss. In fact, what you suggested might have actually been easier,",
    "expected": "FIAMMA",
    "predicted": "FIAMMA OF THE RIGHT",
@@ -9892,7 +9892,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9901,7 +9901,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02363",
+   "id": "setcx18:setcx18-02363",
    "line": "Damn. Failed partway through again. I have to say, I’ve acquired quite a troublesome companion.",
    "expected": "FIAMMA",
    "predicted": "FIAMMA OF THE RIGHT",
@@ -9938,7 +9938,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9947,7 +9947,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02371",
+   "id": "setcx18:setcx18-02371",
    "line": "Impossible—It actually’existed'?!",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -9984,7 +9984,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -9993,7 +9993,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02393",
+   "id": "setcx18:setcx18-02393",
    "line": "I see. I should have expected as much from that rare right hand I rightly desire. Now that I see it up close, I’m even more surprised at its singularity.",
    "expected": "FIAMMA",
    "predicted": "FIAMMA OF THE RIGHT",
@@ -10030,7 +10030,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -10039,7 +10039,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02401",
+   "id": "setcx18:setcx18-02401",
    "line": "It’s pretty great. You want to see?",
    "expected": "FIAMMA",
    "predicted": "FIAMMA OF THE RIGHT",
@@ -10076,7 +10076,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -10085,7 +10085,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02516",
+   "id": "setcx18:setcx18-02516",
    "line": "The 103,000 grimoires cannot be managed through our personal feelings alone. If we hadn’t made her fully controllable and the mechanism safe, should she be caught in a crisis, we wouldn’t be able to argue against the opinions that it would be safer just to kill her because the Index is a threat—An extreme argument, but to stop it, we had to prepare several safety mechanisms.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -10122,7 +10122,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -10131,7 +10131,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-02525",
+   "id": "setcx18:setcx18-02525",
    "line": "We’ll take care of the Index for the time being. We were the ones who built the Index of Prohibited Books and her system, so we’ll have experts apply healing to her and work to block as much of Fiamma’s influence as we can. But that won’t be enough. Unless we defeat him and completely destroy the remote-control Soul Arm, we can never guarantee her safety.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -10168,7 +10168,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,

@@ -34,10 +34,10 @@ while [ "$(date +%s)" -lt "$campaign_end" ]; do
   limit=10800; [ "$remaining" -lt "$limit" ] && limit=$remaining
   if [ $((pair % 2)) -eq 1 ]; then order=baseline-first; else order=repair-first; fi
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
-  base=$(printf "%03d_local_series_0106_chunk25_%s_%s" "$pair" "$order" "$stamp")
+  base=$(printf "%03d_seriesb06_chunk25_%s_%s" "$pair" "$order" "$stamp")
   echo "PAIR_START $base limit=$limit $(date -u +%FT%TZ)"
   timeout --signal=TERM --kill-after=30 "$limit" env/bin/python -u experiments/targeted_missing_repair.py \
-    --source ../ab_test_runtime/results/collect_all_20260722-155801/inputs/local_series_0106.txt \
+    --source ../ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb06.txt \
     --chunk 25 --order "$order" --out "$run_dir/$base.json" > "$log_dir/$base.log" 2>&1
   rc=$?; echo "PAIR_END $base rc=$rc $(date -u +%FT%TZ)"
   [ "$rc" -eq 124 ] && break; [ "$rc" -eq 0 ] || exit "$rc"

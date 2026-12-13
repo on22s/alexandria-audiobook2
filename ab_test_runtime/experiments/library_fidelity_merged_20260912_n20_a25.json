@@ -4308,7 +4308,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_1",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char2_vol01",
+   "dataset": "local_dataset_042",
    "num_samples_trained": 180,
    "final_loss": 4.2343544549412195,
    "rows": [

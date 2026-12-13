@@ -1,14 +1,14 @@
 """Does supplying the previous speaker help, and can we supply it accurately?
 
 Everything measured on 2026-07-27 converges here. Blind adjudication of the 26
-local_series_0103 rows that EVERY model run fails with the true speaker among five
+seriesb03 rows that EVERY model run fails with the true speaker among five
 candidates found three causes: four contested gold labels, two rows of an
 undeclared alias, and **twenty rows of unmarked alternating dialogue**. On
 those twenty the models do not guess randomly - they converge on the WRONG
 TURN. All nine runs answered MOGUZO where the answer was RANTA; eight answered
 RON for RANTA; eight answered SHIHORU for MOGUZO.
 
-64% of local_series_0103's gold lines sit directly against another spoken segment with
+64% of seriesb03's gold lines sit directly against another spoken segment with
 no narration between them, so turn-taking is the only available evidence on
 most of the fixture. Production pass 2 attributes batches of 25 entries
 INDEPENDENTLY and never sees its own prior decisions.
@@ -23,8 +23,8 @@ the answer unbuilt:
                 well enough SOMETIMES, and is that enough?
 
 The gated arm was added after the first run's null was found to be a pooling
-artifact. Per book the oracle is worth +9.3 on local_series_053 and +3.7 on
-local_series_0016 while predicted costs ~3 on both: the representation works and the
+artifact. Per book the oracle is worth +9.3 on seriesd3 and +3.7 on
+seriesa16 while predicted costs ~3 on both: the representation works and the
 state source fails. The gate supplies history only where the no-history pass
 independently agrees, trading coverage for correctness with no gold, so a win
 is shippable.
@@ -70,8 +70,8 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0103")
-# GOLD follows BOOK by default. It used to hardcode local_series_0103's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.

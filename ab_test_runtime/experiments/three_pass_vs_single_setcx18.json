@@ -1,0 +1,38 @@
+{
+ "books": [
+  "setcx18"
+ ],
+ "results": [],
+ "failures": [
+  {
+   "book": "setcx18",
+   "arm": "three_pass",
+   "rc": 1
+  }
+ ],
+ "provenance": {
+  "script": "three_pass_vs_single.py",
+  "written": "2026-08-19T05:54:59",
+  "host": "mitch-linux",
+  "git": {
+   "commit": "ef0a60ae272a61767275827e024079868ebfeb11",
+   "branch": "agent/pause-status-isolation-20260817",
+   "dirty": false,
+   "modified_tracked_files": null,
+   "untracked_harness_files": null,
+   "harness_sha256": "1cb0b5ba45817d177d3fdf237e89a5c173b91f0e37de1731bcdb6e1b3f640da9"
+  },
+  "args": {
+   "books": [
+    "setcx18"
+   ],
+   "inputs": "ab_test_runtime/tpvs_inputs",
+   "work": "ab_test_runtime/three_pass_vs_single",
+   "timeout": 14400,
+   "reuse_complete": true,
+   "model": "qwen3-14b",
+   "pass2_on_exhaustion": "fallback",
+   "out": "ab_test_runtime/experiments/three_pass_vs_single_setcx18.json"
+  }
+ }
+}

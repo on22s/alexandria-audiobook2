@@ -484,9 +484,9 @@ class ExperimentRecord:
         self.name = name
         self.started = time.time()
         # A MULTI-BOOK RUN USED TO STAMP ONE BOOK'S GOLD. The nine cloud
-        # evaluations of 2026-08-28/29 scored 383 rows across local_series_053
-        # (162), local_series_0016 (133) and local_tag_04 (88) and recorded
-        # gold_path=attribution_gold_local_tag_04.json with a correct hash - which
+        # evaluations of 2026-08-28/29 scored 383 rows across seriesd3
+        # (162), seriesa16 (133) and setcx18 (88) and recorded
+        # gold_path=attribution_gold_setcx18.json with a correct hash - which
         # verifies 88 of 383 rows. A change to the other two golds would have
         # left no trace.
         #

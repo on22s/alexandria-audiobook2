@@ -77,9 +77,9 @@ def build(repo, fixture_path, expected_name="TSUKIHI"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", default=os.path.join(
-        APP, "fixtures", "attribution_gold_local_series_053.json"))
+        APP, "fixtures", "attribution_gold_seriesd3.json"))
     parser.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "audit", "tsukihi_alias_rescore.json"))
+        REPO, "ab_test_runtime", "audit", "alias_correction_rescore.json"))
     args = parser.parse_args()
     result = build(REPO, args.fixture)
     result["provenance"] = provenance(__file__, args)

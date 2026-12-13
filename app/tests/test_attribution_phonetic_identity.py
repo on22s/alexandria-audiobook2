@@ -42,7 +42,7 @@ class PhoneticIdentityTests(unittest.TestCase):
     def test_gold_fixtures_keep_answers_and_aliases_with_consistent_variant_declarations(self):
         root = Path(accuracy.__file__).parent / 'fixtures'
         for name in ('attribution_gold.json', 'attribution_gold_random.json',
-                     'attribution_gold_local_series_0016.json', 'attribution_gold_local_series_0016_provisional.json'):
+                     'attribution_gold_seriesa16.json', 'attribution_gold_seriesa16_provisional.json'):
             with self.subTest(fixture=name):
                 def unique_keys(pairs):
                     result = {}
@@ -54,15 +54,15 @@ class PhoneticIdentityTests(unittest.TestCase):
                 rel = path.absolute().relative_to(REPO).as_posix()
                 raw, _ = read_gold_fixture(str(path), rel)
                 gold = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_keys)
-                self.assertEqual('local_series_0016', gold['book'])
+                self.assertEqual('seriesa16', gold['book'])
                 self.assertTrue(accuracy.same_person_phonetic('RUDEUS', 'RUDIUS', [],
                                                             accuracy.get_phonetic_alias_groups(gold)))
 
     def test_real_stored_prediction_uses_documented_variant_without_changing_primary_score(self):
         root = Path(accuracy.__file__).parent.parent
-        artifact = root / 'ab_test_runtime/experiments/closed_set__local_series_0016__mistralai__magistral-small__local-llamacpp.json'
+        artifact = root / 'ab_test_runtime/experiments/closed_set__seriesa16__mistralai__magistral-small__local-llamacpp.json'
         row = next(r for r in json.loads(artifact.read_text())['rows']
-                   if r['id'] == 'local_series_0016-01051' and r['arm'] == 'closed-6')
+                   if r['id'] == 'seriesa16-01051' and r['arm'] == 'closed-6')
         gold = accuracy.load_gold(str(root / 'app/fixtures/attribution_gold_random.json'))
         item = next(r for r in gold['entries'] if r['id'] == row['id'])
         self.assertEqual('RUDEUS', item['expected_speaker'])

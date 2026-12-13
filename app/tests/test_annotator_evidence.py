@@ -41,7 +41,7 @@ class MatchBookTest(unittest.TestCase):
         self.assertEqual("TheSignOfTheFour", match_book("thesignofthefour", raw))
 
     def test_an_unknown_stem_is_none_rather_than_a_wrong_book(self):
-        self.assertIsNone(match_book("local_series_0016", {"PrideAndPrejudice": {}}))
+        self.assertIsNone(match_book("seriesa16", {"PrideAndPrejudice": {}}))
 
 
 class ClassifyTest(unittest.TestCase):

@@ -3,7 +3,7 @@
 WHAT THIS REPLACES
 ------------------
 Brief section 6.3 reports the closed-set decomposition and the whole pipeline
-ranking qwen3-14b and gemma in opposite orders on local_series_0103 - 60.8% vs 57.2%
+ranking qwen3-14b and gemma in opposite orders on seriesb03 - 60.8% vs 57.2%
 one way, 59.4% vs 53.9% the other - and attributes it to the decomposition
 freezing segmentation. That attribution was asserted, not tested, and the
 comparison has THREE unseparated differences, not one:
@@ -90,8 +90,8 @@ APP = REPO + "/app/"
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 OVERNIGHT = REPO + "/ab_test_runtime/results/overnight_20260726-185022/"
 
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0103")
-# GOLD follows BOOK by default. It used to hardcode local_series_0103's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.

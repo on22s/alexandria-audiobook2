@@ -3,7 +3,7 @@
  "candidates_considered": 3,
  "results": [
   {
-   "book": "local_epub_007",
+   "book": "local_epub_007.epub",
    "extractors": {
     "ours_stdlib": {
      "chars": 410509,
@@ -39,7 +39,7 @@
    }
   },
   {
-   "book": "local_epub_008",
+   "book": "local_epub_008.epub",
    "extractors": {
     "ours_stdlib": {
      "chars": 498113,
@@ -129,8 +129,8 @@
   },
   "args": {
    "epubs": [
-    "/run/media/fakemitch/HDD1/audiobook/Officially Translated Light Novels/Another/local_epub_007",
-    "/run/media/fakemitch/HDD1/audiobook/Officially Translated Light Novels/local_series_114/local_epub_008",
+    "local_epub_007.epub",
+    "local_epub_008.epub",
     "local_book_b_vol20.epub"
    ],
    "out": "ab_test_runtime/experiments/epub_extractor_comparison.json"

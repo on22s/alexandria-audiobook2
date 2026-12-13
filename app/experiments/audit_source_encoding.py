@@ -1,13 +1,13 @@
 """Which corpus files are too damaged to draw conclusions from?
 
-local_tag_04 carries 6,662 replacement characters - 1.4% of its text, against a
+setcx18 carries 6,662 replacement characters - 1.4% of its text, against a
 gate of 0.5% - and not one quotation mark or apostrophe survives. The bytes are
 literally EF BF BD, the UTF-8 encoding of U+FFFD, so the file was WRITTEN after
 a lossy decode: the original characters are gone and no amount of re-reading
 this file recovers them. Only re-extracting from the EPUB does, and that EPUB
 is not on this machine.
 
-That matters beyond one book. 32 experiment artifacts name local_tag_04, and
+That matters beyond one book. 32 experiment artifacts name setcx18, and
 GOALS.md quotes per-book figures from it in the four-book set the method
 findings rest on. A book whose dialogue markup was destroyed before any model
 saw it cannot be evidence about segmentation or attribution - and it has been

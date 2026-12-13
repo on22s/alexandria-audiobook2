@@ -1,193 +1,193 @@
 [
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-00171",
+  "book": "seriesb03",
+  "id": "seriesb03-00171",
   "fixture": "SASSA",
   "openai": "UNNAMED"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-00341",
+  "book": "seriesb03",
+  "id": "seriesb03-00341",
   "fixture": "HARUHIRO",
   "openai": "MOGUZO"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-00391",
+  "book": "seriesb03",
+  "id": "seriesb03-00391",
   "fixture": "RANTA",
   "openai": "NOT_DIALOGUE"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-00495",
+  "book": "seriesb03",
+  "id": "seriesb03-00495",
   "fixture": "YUME",
   "openai": "RANTA"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-00540",
+  "book": "seriesb03",
+  "id": "seriesb03-00540",
   "fixture": "HARUHIRO",
   "openai": "MOGUZO"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-00717",
+  "book": "seriesb03",
+  "id": "seriesb03-00717",
   "fixture": "CHOCO",
   "openai": "HARUHIRO"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-01126",
+  "book": "seriesb03",
+  "id": "seriesb03-01126",
   "fixture": "HARUHIRO",
   "openai": "RANTA"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-01471",
+  "book": "seriesb03",
+  "id": "seriesb03-01471",
   "fixture": "MERRY",
   "openai": "SHIHORU"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-01559",
+  "book": "seriesb03",
+  "id": "seriesb03-01559",
   "fixture": "SHIHORU",
   "openai": "YUME"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-01736",
+  "book": "seriesb03",
+  "id": "seriesb03-01736",
   "fixture": "UNNAMED",
   "openai": "UNKNOWN"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-01846",
+  "book": "seriesb03",
+  "id": "seriesb03-01846",
   "fixture": "ORC",
   "openai": "UNNAMED"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-01888",
+  "book": "seriesb03",
+  "id": "seriesb03-01888",
   "fixture": "UNNAMED",
   "openai": "UNKNOWN"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-01892",
+  "book": "seriesb03",
+  "id": "seriesb03-01892",
   "fixture": "UNNAMED",
   "openai": "UNKNOWN"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-01914",
+  "book": "seriesb03",
+  "id": "seriesb03-01914",
   "fixture": "RANTA",
   "openai": "YUME"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-02154",
+  "book": "seriesb03",
+  "id": "seriesb03-02154",
   "fixture": "HARUHIRO",
   "openai": "CHOCO"
  },
  {
-  "book": "local_series_0103",
-  "id": "local_series_0103-02573",
+  "book": "seriesb03",
+  "id": "seriesb03-02573",
   "fixture": "UNNAMED",
   "openai": "UNKNOWN"
  },
  {
-  "book": "local_tag_04",
-  "id": "local_tag_04-00380",
+  "book": "setcx18",
+  "id": "setcx18-00380",
   "fixture": "WILLIAM ORWELL",
   "openai": "NOT_DIALOGUE"
  },
  {
-  "book": "local_tag_04",
-  "id": "local_tag_04-00807",
+  "book": "setcx18",
+  "id": "setcx18-00807",
   "fixture": "UNNAMED",
   "openai": "UNKNOWN"
  },
  {
-  "book": "local_tag_04",
-  "id": "local_tag_04-00920",
+  "book": "setcx18",
+  "id": "setcx18-00920",
   "fixture": "UNNAMED",
   "openai": "KANZAKI"
  },
  {
-  "book": "local_tag_04",
-  "id": "local_tag_04-01805",
+  "book": "setcx18",
+  "id": "setcx18-01805",
   "fixture": "CARISSA",
   "openai": "VILIAN"
  },
  {
-  "book": "local_tag_04",
-  "id": "local_tag_04-02186",
+  "book": "setcx18",
+  "id": "setcx18-02186",
   "fixture": "UNNAMED",
   "openai": "SMARTVERI"
  },
  {
-  "book": "local_series_0016",
-  "id": "local_series_0016-01011",
+  "book": "seriesa16",
+  "id": "seriesa16-01011",
   "fixture": "NANAHOSHI",
   "openai": "RUDEUS"
  },
  {
-  "book": "local_series_0016",
-  "id": "local_series_0016-01346",
+  "book": "seriesa16",
+  "id": "seriesa16-01346",
   "fixture": "SYLPHY",
   "openai": "RUDEUS"
  },
  {
-  "book": "local_series_0016",
-  "id": "local_series_0016-01470",
+  "book": "seriesa16",
+  "id": "seriesa16-01470",
   "fixture": "RUDEUS",
   "openai": "ORSTED"
  },
  {
-  "book": "local_series_053",
-  "id": "local_series_053-00099",
+  "book": "seriesd3",
+  "id": "seriesd3-00099",
   "fixture": "HACHIKUJI",
   "openai": "ARARAGI"
  },
  {
-  "book": "local_series_053",
-  "id": "local_series_053-00788",
+  "book": "seriesd3",
+  "id": "seriesd3-00788",
   "fixture": "ARARAGI",
   "openai": "HACHIKUJI"
  },
  {
-  "book": "local_series_053",
-  "id": "local_series_053-00789",
+  "book": "seriesd3",
+  "id": "seriesd3-00789",
   "fixture": "HACHIKUJI",
   "openai": "ARARAGI"
  },
  {
-  "book": "local_series_053",
-  "id": "local_series_053-02558",
+  "book": "seriesd3",
+  "id": "seriesd3-02558",
   "fixture": "ARARAGI",
   "openai": "HACHIKUJI"
  },
  {
-  "book": "local_series_053",
-  "id": "local_series_053-03440",
+  "book": "seriesd3",
+  "id": "seriesd3-03440",
   "fixture": "ARARAGI",
   "openai": "IZUKO GAEN"
  },
  {
-  "book": "local_series_053",
-  "id": "local_series_053-03647",
+  "book": "seriesd3",
+  "id": "seriesd3-03647",
   "fixture": "UNKNOWN",
   "openai": "OUGI OSHINO"
  },
  {
-  "book": "local_series_053",
-  "id": "local_series_053-03714",
+  "book": "seriesd3",
+  "id": "seriesd3-03714",
   "fixture": "KOYOMI ARARAGI",
   "openai": "NOT_DIALOGUE"
  },
  {
-  "book": "local_series_053",
-  "id": "local_series_053-03930",
+  "book": "seriesd3",
+  "id": "seriesd3-03930",
   "fixture": "UNKNOWN",
   "openai": "OUGI OSHINO"
  }

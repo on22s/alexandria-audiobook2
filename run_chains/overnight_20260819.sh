@@ -52,27 +52,27 @@ run_stage two_stage_attribution 4h -- \
 stage_commit_artifacts two_stage_attribution "$REPO" "$runtime/experiments/two_stage_attribution__current.json" "$runtime/experiments/two_stage_attribution__current.json.ckpt" "$runtime/experiments/two_stage_attribution__current.json.ckpt.stale"
 
 # ---- 3. The narrator prior, on the book it was built for --------------------
-# local_series_0018 is first person, its narrator speaks aloud, and 51% of its spoken
+# seriesa18 is first person, its narrator speaks aloud, and 51% of its spoken
 # lines stayed with NARRATOR. Same book, same settings, one variable.
 if [ "$(left)" -gt 7200 ]; then
-    run_stage local_series_0018_narrator 5h -- \
+    run_stage seriesa18_narrator 5h -- \
         env REQUIRE_LLM=1 REQUIRE_VRAM_GB=0 \
-        "$REPO/gpu_job.sh" local_series_0018_narrator \
-        "$python" -u "$REPO/app/generate_script.py" "$inputs/local_series_0018.txt" \
+        "$REPO/gpu_job.sh" seriesa18_narrator \
+        "$python" -u "$REPO/app/generate_script.py" "$inputs/seriesa18.txt" \
         --narrator RUDEUS \
-        --output "$runtime/unseen_books/local_series_0018_narrator.json"
+        --output "$runtime/unseen_books/seriesa18_narrator.json"
     # This generator writes under unseen_books, outside the experiment commit scope.
 fi
 
-# ---- 4. local_tag_04, now that its text is not corrupt ---------------------------
+# ---- 4. setcx18, now that its text is not corrupt ---------------------------
 # The old file had no quotation marks at all; 32 artifacts and several goal
 # claims rest on that. This is the first generation from a clean extraction.
 if [ "$(left)" -gt 7200 ]; then
-    run_stage local_tag_04_clean 4h -- \
+    run_stage setcx18_clean 4h -- \
         env REQUIRE_LLM=1 REQUIRE_VRAM_GB=0 \
-        "$REPO/gpu_job.sh" local_tag_04_clean \
-        "$python" -u "$REPO/app/generate_script.py" "$inputs/local_tag_04.txt" \
-        --output "$runtime/unseen_books/local_tag_04_clean.json"
+        "$REPO/gpu_job.sh" setcx18_clean \
+        "$python" -u "$REPO/app/generate_script.py" "$inputs/setcx18.txt" \
+        --output "$runtime/unseen_books/setcx18_clean.json"
     # This generator writes under unseen_books, outside the experiment commit scope.
 fi
 
@@ -107,9 +107,9 @@ reclaim_vram reclaim_after_replay
 # CPU work, safe to run beside anything and independent of the card.
 run_stage dialogue_map_corpus 30m -- \
     "$python" -u "$REPO/app/experiments/measure_dialogue_attribution.py" \
-    "$runtime/unseen_books/local_series_0018.json" \
-    "$runtime/unseen_books/local_series_0023.json" \
-    "$runtime/unseen_books/collect_7.json"
+    "$runtime/unseen_books/seriesa18.json" \
+    "$runtime/unseen_books/seriesa23.json" \
+    "$runtime/unseen_books/set7_part01.json"
 run_stage indexes 20m -- "$python" -u "$REPO/refresh_indexes.py"
 
 stage_summary overnight_20260819

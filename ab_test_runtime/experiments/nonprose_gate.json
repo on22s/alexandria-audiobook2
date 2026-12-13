@@ -5,22 +5,22 @@
    "total": 98119,
    "share": 0.186467452786922,
    "per_book": {
-    "local_epub_009": {
+    "local_volume001": {
      "n": 3384,
      "flagged": 533,
      "share": 0.15750591016548462
     },
-    "local_epub_009_2": {
+    "local_volume001_2": {
      "n": 2385,
      "flagged": 370,
      "share": 0.15513626834381553
     },
-    "local_epub_009_3": {
+    "local_volume001_3": {
      "n": 3388,
      "flagged": 535,
      "share": 0.15791027154663517
     },
-    "local_epub_009_4": {
+    "local_volume001_4": {
      "n": 3355,
      "flagged": 533,
      "share": 0.15886736214605068
@@ -157,22 +157,22 @@
    "total": 98119,
    "share": 0.026111150745523292,
    "per_book": {
-    "local_epub_009": {
+    "local_volume001": {
      "n": 3384,
      "flagged": 45,
      "share": 0.013297872340425532
     },
-    "local_epub_009_2": {
+    "local_volume001_2": {
      "n": 2385,
      "flagged": 39,
      "share": 0.016352201257861635
     },
-    "local_epub_009_3": {
+    "local_volume001_3": {
      "n": 3388,
      "flagged": 49,
      "share": 0.014462809917355372
     },
-    "local_epub_009_4": {
+    "local_volume001_4": {
      "n": 3355,
      "flagged": 42,
      "share": 0.012518628912071535
@@ -309,22 +309,22 @@
    "total": 98119,
    "share": 0.025356964502288037,
    "per_book": {
-    "local_epub_009": {
+    "local_volume001": {
      "n": 3384,
      "flagged": 44,
      "share": 0.013002364066193853
     },
-    "local_epub_009_2": {
+    "local_volume001_2": {
      "n": 2385,
      "flagged": 37,
      "share": 0.01551362683438155
     },
-    "local_epub_009_3": {
+    "local_volume001_3": {
      "n": 3388,
      "flagged": 48,
      "share": 0.014167650531286895
     },
-    "local_epub_009_4": {
+    "local_volume001_4": {
      "n": 3355,
      "flagged": 41,
      "share": 0.012220566318926976
@@ -459,11 +459,11 @@
  },
  "sampled_flags": [
   "Copyright.",
-  "local_title_001 Vol. One.",
+  "TA0001 Vol. One.",
   "TAPPEI NAGATSUKI.",
   "Translation by ZephyrRz.",
   "Cover art by Shinichirou Otsuka.",
-  "local_title_001 KARA HAJIMERU ISEKAI SEIKATSU Vol. One.",
+  "TA0001 synthetic subtitle entry 0001 Vol. One.",
   "First published in Japan in 2014 by KADOKAWA CORPORATION, Tokyo.",
   "First Yen On Edition July 2016.",
   "PROLOGUE. THE WASTE HEAT OF THE BEGINNING.",
@@ -504,11 +504,11 @@
   "\"END\".",
   "AFTERWORD.",
   "Copyright.",
-  "local_title_001 Vol. One.",
+  "TA0001 Vol. One.",
   "TAPPEI NAGATSUKI.",
   "Translation by ZephyrRz.",
   "Cover art by Shinichirou Otsuka.",
-  "local_title_001 KARA HAJIMERU ISEKAI SEIKATSU Vol. One.",
+  "TA0001 synthetic subtitle entry 0001 Vol. One.",
   "First published in Japan in 2014 by KADOKAWA CORPORATION, Tokyo.",
   "English translation \u00a9 2016 by Yen Press, LLC.",
   "1290 Avenue of the Americas.",

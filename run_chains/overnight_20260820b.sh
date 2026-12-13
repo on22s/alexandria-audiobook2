@@ -41,7 +41,7 @@ stage_commit_artifacts none_allrows_3200 "$REPO" "$runtime/experiments/respellin
 # The book that has now failed three times, at chunks 29, 29 and 27 - a
 # stochastic collapse rather than one bad passage. It reports failure loudly
 # now, so a fourth failure is information rather than a silent OK.
-run_stage local_series_0106_retry 5h --needs-vram -- \
+run_stage seriesb06_retry 5h --needs-vram -- \
     env REQUIRE_VRAM_GB=0 "$REPO/run_chains/unseen_books_20260819b.sh"
 # This generator writes under unseen_books, outside the experiment commit scope.
 

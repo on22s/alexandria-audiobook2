@@ -76,6 +76,15 @@ gate () {
     return 0
 }
 
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" /dev/stdin "$PY" <<'EOF'
+breathy_mezzo_20s_f_scifi	local_dataset_050.zip	local_source_042
+breathy_tenor_18s_m_supernatural	local_dataset_041.zip	local_source_037
+warm_alto_40s_f_1	local_dataset_067.zip	local_source_044
+warm_tenor_20s_m	local_dataset_059.zip	local_source_046
+EOF
+) || exit 1
+
 while IFS=$'\t' read -r name zip book; do
     [ -z "$name" ] && continue
     dir="$WORK/$name"
@@ -100,10 +109,5 @@ while IFS=$'\t' read -r name zip book; do
     # Both arms, one held-out set: the rebuilt adapter and the shipped one.
     gate "$name" "$out"          rebuilt "$dir/tight"
     gate "$name" "$LORA/$name"   shipped "$dir/tight"
-done <<'EOF'
-breathy_mezzo_20s_f_scifi	local_dataset_050	local_book_e_pair
-breathy_tenor_18s_m_supernatural	local_dataset_041	local_source_037
-warm_alto_40s_f_1	local_dataset_067	local_source_044
-warm_tenor_20s_m	local_dataset_059	local_source_046
-EOF
+done <<< "$rows"
 echo "ALL DONE $(date -Is)"

@@ -13,7 +13,7 @@ import json, os, re, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_053")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesd3")
 JUDGE = os.environ.get("EXPERIMENT_JUDGE", "frontier-model (single judge, provisional)")
 BUNDLE = os.environ.get("EXPERIMENT_BUNDLE", os.path.join(
     REPO, "ab_test_runtime", "fixtures_draft", f"labelling_bundle__{BOOK}.json"))
@@ -54,14 +54,14 @@ fixture = {
                  "context_segments": bundle.get("context_segments")},
     "entries": entries,
     # Declared by hand after labelling: two names for one character make a
-    # correct answer score as wrong. local_series_0103 needed BRI-CHAN/BRITNEY and
+    # correct answer score as wrong. seriesb03 needed BRI-CHAN/BRITNEY and
     # ZODIAC/ZODIAC-KUN, and the second was only found by adjudication.
     "aliases": bundle.get("aliases", []),
     "provisional": True,
 }
 # Preserve anything the previous fixture carried that this script does not
 # construct. Rebuilding from scratch has now silently destroyed metadata
-# twice: local_series_0103's alias groups, then the convention rulings and roster
+# twice: seriesb03's alias groups, then the convention rulings and roster
 # additions minutes after they were recorded. Anything a human decided lives
 # in these files, and a regenerate must not be able to erase it.
 if os.path.exists(OUT):
@@ -74,7 +74,7 @@ if os.path.exists(OUT):
             continue
         if key == "aliases":
             # UNION, never replace. Taking whichever list is "fresher" dropped
-            # four of local_series_053's nine groups the first time this ran.
+            # four of seriesd3's nine groups the first time this ran.
             # An alias group is a fact about the book; it can be added to and
             # should never silently shrink.
             groups = [set(g) for g in (fixture.get("aliases") or [])]
@@ -100,7 +100,7 @@ if segmenter_errors:
 print(f"wrote {OUT}: {len(entries)} entries, {len(counts)} distinct speakers")
 print(f"  most common: {counts.most_common(5)}")
 # UNKNOWN and UNNAMED are both dropped from scoring but mean different things,
-# and reporting them together hid that on local_tag_04: 9 rows read as 7.5%
+# and reporting them together hid that on setcx18: 9 rows read as 7.5%
 # "underdetermined" when 8 of them were determinate lines spoken by characters
 # with no name, and one was a named character the roster had simply omitted.
 # Ambiguity bounds what any model could achieve; missing names are a roster

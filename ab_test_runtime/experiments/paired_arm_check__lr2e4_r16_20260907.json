@@ -1,6 +1,6 @@
 {
   "books": {
-    "local_tag_04": {
+    "setcx18": {
       "n": 88,
       "base": 61.36363636363637,
       "tuned": 68.18181818181817,
@@ -9,7 +9,7 @@
       "broken": 10,
       "p": 0.32693958282471036
     },
-    "local_series_0016": {
+    "seriesa16": {
       "n": 133,
       "base": 51.127819548872175,
       "tuned": 61.65413533834586,
@@ -30,406 +30,406 @@
   },
   "mismatched_prompts": [
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-00370"
+      "seriesa16",
+      "seriesa16:seriesa16-00370"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-01051"
+      "seriesa16",
+      "seriesa16:seriesa16-01051"
     ]
   ],
   "unknown_prompts": [
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00017"
+      "setcx18",
+      "setcx18:setcx18-00017"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00068"
+      "setcx18",
+      "setcx18:setcx18-00068"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00078"
+      "setcx18",
+      "setcx18:setcx18-00078"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00141"
+      "setcx18",
+      "setcx18:setcx18-00141"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00147"
+      "setcx18",
+      "setcx18:setcx18-00147"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00214"
+      "setcx18",
+      "setcx18:setcx18-00214"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00342"
+      "setcx18",
+      "setcx18:setcx18-00342"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00343"
+      "setcx18",
+      "setcx18:setcx18-00343"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00359"
+      "setcx18",
+      "setcx18:setcx18-00359"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00377"
+      "setcx18",
+      "setcx18:setcx18-00377"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00389"
+      "setcx18",
+      "setcx18:setcx18-00389"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00435"
+      "setcx18",
+      "setcx18:setcx18-00435"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00446"
+      "setcx18",
+      "setcx18:setcx18-00446"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00488"
+      "setcx18",
+      "setcx18:setcx18-00488"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00490"
+      "setcx18",
+      "setcx18:setcx18-00490"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00501"
+      "setcx18",
+      "setcx18:setcx18-00501"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00505"
+      "setcx18",
+      "setcx18:setcx18-00505"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00535"
+      "setcx18",
+      "setcx18:setcx18-00535"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00557"
+      "setcx18",
+      "setcx18:setcx18-00557"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00578"
+      "setcx18",
+      "setcx18:setcx18-00578"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00586"
+      "setcx18",
+      "setcx18:setcx18-00586"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00648"
+      "setcx18",
+      "setcx18:setcx18-00648"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00656"
+      "setcx18",
+      "setcx18:setcx18-00656"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00663"
+      "setcx18",
+      "setcx18:setcx18-00663"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00728"
+      "setcx18",
+      "setcx18:setcx18-00728"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00763"
+      "setcx18",
+      "setcx18:setcx18-00763"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00799"
+      "setcx18",
+      "setcx18:setcx18-00799"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00808"
+      "setcx18",
+      "setcx18:setcx18-00808"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00817"
+      "setcx18",
+      "setcx18:setcx18-00817"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00842"
+      "setcx18",
+      "setcx18:setcx18-00842"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00879"
+      "setcx18",
+      "setcx18:setcx18-00879"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00887"
+      "setcx18",
+      "setcx18:setcx18-00887"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00976"
+      "setcx18",
+      "setcx18:setcx18-00976"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00978"
+      "setcx18",
+      "setcx18:setcx18-00978"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00980"
+      "setcx18",
+      "setcx18:setcx18-00980"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00985"
+      "setcx18",
+      "setcx18:setcx18-00985"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-00997"
+      "setcx18",
+      "setcx18:setcx18-00997"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01010"
+      "setcx18",
+      "setcx18:setcx18-01010"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01093"
+      "setcx18",
+      "setcx18:setcx18-01093"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01111"
+      "setcx18",
+      "setcx18:setcx18-01111"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01140"
+      "setcx18",
+      "setcx18:setcx18-01140"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01157"
+      "setcx18",
+      "setcx18:setcx18-01157"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01176"
+      "setcx18",
+      "setcx18:setcx18-01176"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01213"
+      "setcx18",
+      "setcx18:setcx18-01213"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01292"
+      "setcx18",
+      "setcx18:setcx18-01292"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01310"
+      "setcx18",
+      "setcx18:setcx18-01310"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01315"
+      "setcx18",
+      "setcx18:setcx18-01315"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01327"
+      "setcx18",
+      "setcx18:setcx18-01327"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01333"
+      "setcx18",
+      "setcx18:setcx18-01333"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01355"
+      "setcx18",
+      "setcx18:setcx18-01355"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01361"
+      "setcx18",
+      "setcx18:setcx18-01361"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01387"
+      "setcx18",
+      "setcx18:setcx18-01387"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01421"
+      "setcx18",
+      "setcx18:setcx18-01421"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01450"
+      "setcx18",
+      "setcx18:setcx18-01450"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01478"
+      "setcx18",
+      "setcx18:setcx18-01478"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01484"
+      "setcx18",
+      "setcx18:setcx18-01484"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01531"
+      "setcx18",
+      "setcx18:setcx18-01531"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01539"
+      "setcx18",
+      "setcx18:setcx18-01539"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01560"
+      "setcx18",
+      "setcx18:setcx18-01560"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01568"
+      "setcx18",
+      "setcx18:setcx18-01568"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01570"
+      "setcx18",
+      "setcx18:setcx18-01570"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01635"
+      "setcx18",
+      "setcx18:setcx18-01635"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01673"
+      "setcx18",
+      "setcx18:setcx18-01673"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01716"
+      "setcx18",
+      "setcx18:setcx18-01716"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01794"
+      "setcx18",
+      "setcx18:setcx18-01794"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01797"
+      "setcx18",
+      "setcx18:setcx18-01797"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01805"
+      "setcx18",
+      "setcx18:setcx18-01805"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01828"
+      "setcx18",
+      "setcx18:setcx18-01828"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01836"
+      "setcx18",
+      "setcx18:setcx18-01836"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01921"
+      "setcx18",
+      "setcx18:setcx18-01921"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01948"
+      "setcx18",
+      "setcx18:setcx18-01948"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-01986"
+      "setcx18",
+      "setcx18:setcx18-01986"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02064"
+      "setcx18",
+      "setcx18:setcx18-02064"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02082"
+      "setcx18",
+      "setcx18:setcx18-02082"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02156"
+      "setcx18",
+      "setcx18:setcx18-02156"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02158"
+      "setcx18",
+      "setcx18:setcx18-02158"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02186"
+      "setcx18",
+      "setcx18:setcx18-02186"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02194"
+      "setcx18",
+      "setcx18:setcx18-02194"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02282"
+      "setcx18",
+      "setcx18:setcx18-02282"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02283"
+      "setcx18",
+      "setcx18:setcx18-02283"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02316"
+      "setcx18",
+      "setcx18:setcx18-02316"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02351"
+      "setcx18",
+      "setcx18:setcx18-02351"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02363"
+      "setcx18",
+      "setcx18:setcx18-02363"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02371"
+      "setcx18",
+      "setcx18:setcx18-02371"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02393"
+      "setcx18",
+      "setcx18:setcx18-02393"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02401"
+      "setcx18",
+      "setcx18:setcx18-02401"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02516"
+      "setcx18",
+      "setcx18:setcx18-02516"
     ],
     [
-      "local_tag_04",
-      "local_tag_04:local_tag_04-02525"
+      "setcx18",
+      "setcx18:setcx18-02525"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-00539"
+      "seriesa16",
+      "seriesa16:seriesa16-00539"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-00546"
+      "seriesa16",
+      "seriesa16:seriesa16-00546"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-00551"
+      "seriesa16",
+      "seriesa16:seriesa16-00551"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-00552"
+      "seriesa16",
+      "seriesa16:seriesa16-00552"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-00558"
+      "seriesa16",
+      "seriesa16:seriesa16-00558"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-00818"
+      "seriesa16",
+      "seriesa16:seriesa16-00818"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-00887"
+      "seriesa16",
+      "seriesa16:seriesa16-00887"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-00895"
+      "seriesa16",
+      "seriesa16:seriesa16-00895"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-01658"
+      "seriesa16",
+      "seriesa16:seriesa16-01658"
     ],
     [
-      "local_series_0016",
-      "local_series_0016:local_series_0016-01976"
+      "seriesa16",
+      "seriesa16:seriesa16-01976"
     ]
   ],
   "pooled_matched_only": {
@@ -468,7 +468,7 @@
     "args": {
       "artifacts": [
         "ab_test_runtime/evidence_20260907/distill_eval__qwen3-14b-lr2e4_r16-h100-20260901.json",
-        "ab_test_runtime/evidence_20260907/distill_eval__qwen3-14b-lr2e4_r16-local_series_0016-h100-20260904b.json"
+        "ab_test_runtime/evidence_20260907/distill_eval__qwen3-14b-lr2e4_r16-seriesa16-h100-20260904b.json"
       ],
       "arms": [
         "base",

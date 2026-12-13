@@ -21,7 +21,7 @@
  "coverage_min": 0.9692,
  "coverage_max": 0.9929,
  "coverage_mean": 0.9833,
- "worst_book": "local_tag_04",
+ "worst_book": "setcx18",
  "per_book": {
   "AHandfulOfDust": {
    "source_words": 72251,
@@ -210,13 +210,13 @@
     "effectively": 1
    }
   },
-  "local_tag_04": {
+  "setcx18": {
    "source_words": 85060,
    "script_words": 82512,
    "missing_words": 2618,
    "extra_words": 70,
    "coverage": 0.9692,
-   "arm": "local_tag_04__single.json",
+   "arm": "setcx18__single.json",
    "missing_tokens": {
     "the": 120,
     "a": 79,
@@ -257,13 +257,13 @@
     "see": 1
    }
   },
-  "local_series_0016": {
+  "seriesa16": {
    "source_words": 49198,
    "script_words": 48776,
    "missing_words": 466,
    "extra_words": 44,
    "coverage": 0.9905,
-   "arm": "local_series_0016__single.json",
+   "arm": "seriesa16__single.json",
    "missing_tokens": {
     "a": 18,
     "to": 14,
@@ -304,13 +304,13 @@
     "m": 1
    }
   },
-  "local_series_053": {
+  "seriesd3": {
    "source_words": 121478,
    "script_words": 119441,
    "missing_words": 2100,
    "extra_words": 63,
    "coverage": 0.9827,
-   "arm": "local_series_053__single.json",
+   "arm": "seriesd3__single.json",
    "missing_tokens": {
     "the": 67,
     "a": 53,

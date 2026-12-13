@@ -49,7 +49,7 @@ class ChunkQualityTests(unittest.TestCase):
         self.assertEqual([], generate_script.split_failed_chunk("short text"))
         self.assertEqual([], generate_script.split_failed_chunk("x" * 2000))
 
-    def test_adaptive_split_handles_local_series_01_sized_failure(self):
+    def test_adaptive_split_handles_seriesb_sized_failure(self):
         source = "\n\n".join((label + " " + "word " * 70).strip()
                               for label in ("First", "Second", "Third", "Fourth"))
 
@@ -763,7 +763,7 @@ class TrigramNearMissAcceptanceTests(unittest.TestCase):
 class NearMissAcrossSplitTests(unittest.TestCase):
     """A part that nearly succeeded must not be thrown away by its sibling.
 
-    local_series_0106 failed five times over two days on chunk 27. The full chunk never
+    seriesb06 failed five times over two days on chunk 27. The full chunk never
     produced a trigram-only near-miss - its token recall was below 0.90 too, so
     two codes fired and nothing was captured. The adaptive split then produced
     one part at ordered_trigram_recall 0.8868, a clean trigram-only near-miss

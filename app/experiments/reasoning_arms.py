@@ -68,12 +68,12 @@ TAG = os.environ.get("EXPERIMENT_TAG",
                      "local" if "localhost" in BASE_URL or "127.0.0.1"
                      in BASE_URL else "remote")
 BATCH = 25
-# All five arms were measured on local_series_0016 only. Every one of the four negatives
+# All five arms were measured on seriesa16 only. Every one of the four negatives
 # is therefore a single-book result, and closed-6 has already reversed between
-# books - so the arms have to be re-run on local_series_0103 before any of them is
+# books - so the arms have to be re-run on seriesb03 before any of them is
 # treated as settled. BOOK reaches the output filename deliberately: without it
 # a second book would overwrite the first book's artifact in place.
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0016")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesa16")
 GOLD = os.environ.get("EXPERIMENT_GOLD", "fixtures/attribution_gold_random.json")
 GOLD_PATH = APP + GOLD
 
@@ -135,7 +135,7 @@ def ask(window, arm, client, seg, roster):
     # rejection of the request itself. This harness needed it more, not less -
     # its arms run for hours where a closed-set run takes minutes, so it is far
     # more exposed to a dropped tunnel, and it lost magistral-small's entire
-    # five-arm run on local_series_0103 to one such drop before this existed.
+    # five-arm run on seriesb03 to one such drop before this existed.
     last = None
     for attempt in range(MAX_ATTEMPTS):
         try:

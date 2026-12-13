@@ -72,14 +72,14 @@ def oracle_strata():
         arms = rows_by_arm(doc)
         if "closed-oracle" not in arms:
             continue
-        book = ("local_series_0103" if "local_series_0103" in str(doc["meta"].get("gold_path"))
-                else "local_series_0016")
+        book = ("seriesb03" if "seriesb03" in str(doc["meta"].get("gold_path"))
+                else "seriesa16")
         per_model[(doc["meta"]["model"], book, name)] = arms["closed-oracle"]
 
     # Errors shared by every model on a book are the interesting ones: a line
     # that several independent models get wrong with the answer in front of them
     # is a candidate bad-gold row, not a capability ceiling.
-    for book in ("local_series_0016", "local_series_0103"):
+    for book in ("seriesa16", "seriesb03"):
         sets = {m: {r["id"] for r in rs if not r["correct"]}
                 for (m, b, _), rs in per_model.items() if b == book}
         if len(sets) < 2:
@@ -127,8 +127,8 @@ def representativeness():
     print("\n" + "=" * 72)
     print("2. FIXTURE REPRESENTATIVENESS - is the scored subset harder?")
     print("=" * 72)
-    for book, goldfile in (("local_series_0103", "attribution_gold_local_series_0103_provisional.json"),
-                           ("local_series_0016", "attribution_gold_random.json")):
+    for book, goldfile in (("seriesb03", "attribution_gold_seriesb03_provisional.json"),
+                           ("seriesa16", "attribution_gold_random.json")):
         gold = json.load(open(REPO + "/app/fixtures/" + goldfile))
         cp = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{book}/result.json.threepass_checkpoint.json")
         seg = cp["segmented"]
@@ -166,8 +166,8 @@ def routing_features():
     print("\n" + "=" * 72)
     print("3. SELECTIVE-THINKING ROUTING - what separates RESCUE from HARM?")
     print("=" * 72)
-    pairs = [("local_series_0103", "because_production__local_series_0103__qwen__qwen3-14b__local.json"),
-             ("local_series_0016", "because_production__local_series_0016__qwen__qwen3-14b__local.json")]
+    pairs = [("seriesb03", "because_production__seriesb03__qwen__qwen3-14b__local.json"),
+             ("seriesa16", "because_production__seriesa16__qwen__qwen3-14b__local.json")]
     for book, f in pairs:
         try:
             doc = load(f)

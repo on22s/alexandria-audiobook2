@@ -282,7 +282,7 @@ for name in sorted(os.listdir(inputs)):
 PY
 ```
 
-Expected output: `local_tag_04.txt` shows `damaged=6662 repaired=6036 residual=626`,
+Expected output: `setcx18.txt` shows `damaged=6662 repaired=6036 residual=626`,
 and every other book shows `damaged=0 repaired=0 residual=0
 clean_unchanged=True`.
 
@@ -305,7 +305,7 @@ git commit -m "Neutralize unrecoverable U+FFFD residue with a recorded count"
 
 Context: `generate_script.py:1161-1167` is production's equivalent gate. It
 calls `audit_unicode_text` and `sys.exit(1)` on replacement or unsafe control
-characters. `three_pass_generate.py` has no such gate, which is why `local_tag_04`
+characters. `three_pass_generate.py` has no such gate, which is why `setcx18`
 burned 2.1 hours per model. The current block reads:
 
 ```python
@@ -356,8 +356,8 @@ class PrepareSourceTextTest(unittest.TestCase):
             prepare_source_text("ab�cd�ef�g")
         self.assertIn("density", str(caught.exception).lower())
 
-    def test_local_tag_04_density_is_admitted(self):
-        # local_tag_04 sits at 1.4%, below the 2% ceiling: 14 damaged in 1000.
+    def test_setcx18_density_is_admitted(self):
+        # setcx18 sits at 1.4%, below the 2% ceiling: 14 damaged in 1000.
         source = ("x" * 986) + ("�" * 14)
         text, report = prepare_source_text(source)
         self.assertNotIn("�", text)
@@ -452,16 +452,16 @@ Expected: PASS, 16 tests total
 ```bash
 cd app && ./env/bin/python -c "
 from three_pass_generate import prepare_source_text
-book = open('../ab_test_runtime/results/collect_all_20260723-040555/inputs/local_tag_04.txt', encoding='utf-8').read()
+book = open('../ab_test_runtime/results/collect_all_20260723-040555/inputs/setcx18.txt', encoding='utf-8').read()
 text, report = prepare_source_text(book)
 print(report)
 assert chr(0xFFFD) not in text
-print('local_tag_04 now passes the gate')
+print('setcx18 now passes the gate')
 "
 ```
 
 Expected: `{'repaired': 6036, 'residual': 626, ...}` then
-`local_tag_04 now passes the gate`.
+`setcx18 now passes the gate`.
 
 - [ ] **Step 6: Run the existing three-pass suite for regressions**
 
@@ -1310,7 +1310,7 @@ other three-pass process is running with
 cd /home/fakemitch/pinokio/api/alexandria-audiobook2.git/app
 mkdir -p ../ab_test_runtime/probe_thinking/off
 ./env/bin/python three_pass_generate.py \
-  ../ab_test_runtime/results/collect_all_20260723-040555/inputs/local_series_0016.txt \
+  ../ab_test_runtime/results/collect_all_20260723-040555/inputs/seriesa16.txt \
   --reasoning-effort none --collect-all-failures \
   --output ../ab_test_runtime/probe_thinking/off/result.json \
   2>&1 | tee ../ab_test_runtime/probe_thinking/off/run.log
@@ -1347,7 +1347,7 @@ manifest at `off/result.json.threepass_manifest.json` records
 cd /home/fakemitch/pinokio/api/alexandria-audiobook2.git/app
 mkdir -p ../ab_test_runtime/probe_thinking/on
 ./env/bin/python three_pass_generate.py \
-  ../ab_test_runtime/results/collect_all_20260723-040555/inputs/local_series_0016.txt \
+  ../ab_test_runtime/results/collect_all_20260723-040555/inputs/seriesa16.txt \
   --collect-all-failures \
   --output ../ab_test_runtime/probe_thinking/on/result.json \
   2>&1 | tee ../ab_test_runtime/probe_thinking/on/run.log
@@ -1427,7 +1427,7 @@ sample. Do not start the full matrix without explicit approval.
   are tracked. Use `git add -f` for anything new under it.
 - `ab_test_runtime/results/` and `ab_test_runtime/probe_thinking/` are ignored
   and must stay uncommitted — they hold multi-megabyte checkpoints.
-- The paused matrix's `local_series_053` checkpoint (stage `attribute`,
+- The paused matrix's `seriesd3` checkpoint (stage `attribute`,
   1,632/3,901 entries) is preserved. Do not delete or overwrite anything under
   `ab_test_runtime/results/collect_all_20260723-040555/`.
 - Per CLAUDE.md Rule 8, report skipped tests as skipped. Per Rule 7, checkpoint

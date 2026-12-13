@@ -35,8 +35,8 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
-BOOKS = ("local_series_0103", "local_series_0106", "local_tag_04", "local_series_0016", "local_series_0018",
-         "local_series_053")
+BOOKS = ("seriesb03", "seriesb06", "setcx18", "seriesa16", "seriesa18",
+         "seriesd3")
 PAST = (r"\b(was|were|had|did|could|would|should|said|saw|looked|turned|walked|"
         r"ran|stood|sat|felt|thought|knew|seemed|began|opened|closed|reached)\b")
 THIRD = r"\b(he|she|they|him|her|them|his|hers|their|its)\b"

@@ -59,7 +59,7 @@ class HonorificSuffixTest(unittest.TestCase):
 
     str.title() capitalises after every non-letter, so "BRI-CHAN".title() is
     "Bri-Chan" and never matched the book's "Bri-chan". That rejected three real
-    local_series_0103 characters as inventions - Bri-chan alone is named 55 times - and
+    seriesb03 characters as inventions - Bri-chan alone is named 55 times - and
     would reject every honorific-suffixed name in any translated book.
     """
 
@@ -94,7 +94,7 @@ class HonorificSuffixTest(unittest.TestCase):
 
     def test_a_misspelling_of_a_real_name_is_still_rejected(self):
         # BARABARA-SENSEI (doubled 'ba') is not BARBARA-SENSEI, and shipped 18
-        # times on local_series_0103.
+        # times on seriesb03.
         source = self._book("Barbara-sensei drew her sword.",
                             "Barbara-sensei laughed again.")
         self.assertTrue(is_attested_name("BARBARA-SENSEI", source))

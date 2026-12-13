@@ -139,7 +139,7 @@ class AttributionTest(unittest.TestCase):
     Measured 2026-08-20: counting UNKNOWN as success because it is not NARRATOR
     put three-pass ahead by 10-37 points on all three books. Counting it
     honestly flipped two of the three back to single-pass. Three-pass carries
-    118 UNKNOWN lines on local_series_0016 alone, so this is not a rounding concern.
+    118 UNKNOWN lines on seriesa16 alone, so this is not a rounding concern.
     """
 
     def setUp(self):

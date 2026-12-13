@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Re-run the rank comparison on ALL FOUR light novels.
 #
-# WHY. Every rank-seed-control artifact is 383 rows over three books. local_series_0103
+# WHY. Every rank-seed-control artifact is 383 rows over three books. seriesb03
 # is 396 of the 793 gold rows - more than the other three combined - and is
 # absent from 54 of 58 multi-book evaluations. The rank comparison that flipped
 # sign across seeds was measured without it:
@@ -9,10 +9,10 @@
 #     seed 20260904   r32 beat r16 by +2.87   p=0.117
 #     seed 20260905   r32 LOST to r16 by -1.04
 #
-# THE CAUSE, diagnosed on 2026-09-05 in g3smoke.sh and not by me: local_series_0103's
+# THE CAUSE, diagnosed on 2026-09-05 in g3smoke.sh and not by me: seriesb03's
 # INPUT TEXT was never shipped to the cloud boxes. The gold fixture - 396 rows,
 # the largest of the four - was on every box all along, so 25 chain scripts
-# hardcode `--books local_tag_04 local_series_0016 local_series_053` because that was the
+# hardcode `--books setcx18 seriesa16 seriesd3` because that was the
 # largest set the input directory could actually serve. distill_eval's own
 # default is all four. The workaround outlived the cause: the text has since
 # been shipped, and the newer chains do pass four books, but 25 older ones
@@ -21,11 +21,11 @@
 # TWO WRONG EXPLANATIONS WERE TRIED FIRST, both by me and both fitting the
 # evidence I had gathered rather than the evidence I had not. That the
 # evaluator silently skipped an unloadable book: it does not, load_book raises.
-# That tnr-3 lacked local_series_0103's CHECKPOINT: it did lack it, but the checkpoint
+# That tnr-3 lacked seriesb03's CHECKPOINT: it did lack it, but the checkpoint
 # is not what the old chains were missing, and copying it fixed nothing. The
 # real answer was sitting in a chain header on the box.
 #
-# WHAT THIS COULD CHANGE. local_series_0103's base arm reads 89.1% against 68-75% for
+# WHAT THIS COULD CHANGE. seriesb03's base arm reads 89.1% against 68-75% for
 # the other three, so it is the easiest book as well as the biggest. Adding it
 # raises both arms and may or may not preserve the ordering; that is the point.
 # These results are NOT comparable to the 383-row artifacts and must not be
@@ -50,11 +50,11 @@ ARMS="${RANK_ARMS:-r16 r32}"
 
 test -s "$MODEL/config.json" || { echo "base model missing: $MODEL" >&2; exit 1; }
 # THE INPUT TEXT is the file whose absence caused this, so it is named first
-# and by name. A box without local_series_0103.txt cannot serve the book, which is why
+# and by name. A box without seriesb03.txt cannot serve the book, which is why
 # 25 chains hardcoded a three-book list around it. The checkpoint is checked
 # too because the evaluator RAISES on a missing one - a crash rather than a
 # quiet three-book run, but still worth catching before the model loads.
-for b in local_series_0103 local_tag_04 local_series_0016 local_series_053; do
+for b in seriesb03 setcx18 seriesa16 seriesd3; do
     test -s "$INPUT/$b.txt" || {
         echo "input text missing: $b.txt - THIS is what made 25 chains" >&2
         echo "hardcode a three-book list. Ship the text before running." >&2
@@ -81,7 +81,7 @@ for arm in $ARMS; do
     [ -f "$A/adapter_model.safetensors" ] || { echo "MISSING adapter $A"; continue; }
     "$PY" -u app/experiments/distill_eval.py \
         --adapter "$A" --model "$MODEL" \
-        --books local_series_0103 local_tag_04 local_series_0016 local_series_053 \
+        --books seriesb03 setcx18 seriesa16 seriesd3 \
         --input-dir "$INPUT" --checkpoint-dir "$CKPT" \
         --max_tokens 2000 --tag "$tag" \
         > "/home/ubuntu/${tag}.eval.log" 2>&1

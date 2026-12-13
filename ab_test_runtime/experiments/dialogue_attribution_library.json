@@ -4,7 +4,7 @@
  "spoken_line_threshold": 0.85,
  "results": [
   {
-   "book": "local_epub_009_2",
+   "book": "local_volume001_2",
    "entries": 2386,
    "measurable": true,
    "spoken_lines": 859,
@@ -32,7 +32,7 @@
    ]
   },
   {
-   "book": "local_epub_009_3",
+   "book": "local_volume001_3",
    "entries": 3388,
    "measurable": true,
    "spoken_lines": 1266,
@@ -60,7 +60,7 @@
    ]
   },
   {
-   "book": "local_epub_009_4",
+   "book": "local_volume001_4",
    "entries": 3356,
    "measurable": true,
    "spoken_lines": 1258,
@@ -88,7 +88,7 @@
    ]
   },
   {
-   "book": "local_epub_009",
+   "book": "local_volume001",
    "entries": 3385,
    "measurable": true,
    "spoken_lines": 1259,
@@ -821,10 +821,10 @@
   },
   "args": {
    "scripts": [
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_epub_009_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_epub_009_3.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_epub_009_4.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_epub_009.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume001_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume001_3.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume001_4.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume001.json",
     "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume002_2.json",
     "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume002_3.json",
     "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume002.json",

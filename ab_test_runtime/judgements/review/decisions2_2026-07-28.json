@@ -1,100 +1,100 @@
 {
  "reviewed_at": "2026-07-28T22:11:05.457Z",
  "decisions": {
-  "local_series_0103-00341": {
+  "seriesb03-00341": {
    "choice": "openai"
   },
-  "local_series_0103-00495": {
+  "seriesb03-00495": {
    "choice": "fixture"
   },
-  "local_series_0103-00540": {
+  "seriesb03-00540": {
    "choice": "fixture"
   },
-  "local_series_0103-00717": {
+  "seriesb03-00717": {
    "choice": "fixture"
   },
-  "local_series_0103-01126": {
+  "seriesb03-01126": {
    "choice": "fixture"
   },
-  "local_series_0103-01471": {
+  "seriesb03-01471": {
    "choice": "fixture"
   },
-  "local_series_0103-01559": {
+  "seriesb03-01559": {
    "choice": "fixture"
   },
-  "local_series_0103-01736": {
+  "seriesb03-01736": {
    "choice": "fixture"
   },
-  "local_series_0103-01888": {
+  "seriesb03-01888": {
    "choice": "fixture"
   },
-  "local_series_0103-01892": {
+  "seriesb03-01892": {
    "choice": "fixture"
   },
-  "local_series_0103-01914": {
+  "seriesb03-01914": {
    "choice": "fixture"
   },
-  "local_series_0103-02154": {
+  "seriesb03-02154": {
    "choice": "fixture"
   },
-  "local_series_0103-02573": {
+  "seriesb03-02573": {
    "choice": "fixture"
   },
-  "local_tag_04-00807": {
+  "setcx18-00807": {
    "choice": "fixture"
   },
-  "local_tag_04-01805": {
+  "setcx18-01805": {
    "choice": "fixture"
   },
-  "local_series_0016-01011": {
+  "seriesa16-01011": {
    "choice": "fixture"
   },
-  "local_series_0016-01346": {
+  "seriesa16-01346": {
    "choice": "fixture"
   },
-  "local_series_0016-01470": {
+  "seriesa16-01470": {
    "choice": "fixture"
   },
-  "local_series_053-00099": {
+  "seriesd3-00099": {
    "choice": "fixture"
   },
-  "local_series_053-00788": {
+  "seriesd3-00788": {
    "choice": "fixture"
   },
-  "local_series_053-00789": {
+  "seriesd3-00789": {
    "choice": "fixture"
   },
-  "local_series_053-02558": {
+  "seriesd3-02558": {
    "choice": "fixture"
   },
-  "local_series_053-03440": {
+  "seriesd3-03440": {
    "choice": "fixture"
   },
-  "local_series_0103-00171": {
+  "seriesb03-00171": {
    "choice": "fixture"
   },
-  "local_series_0103-00391": {
+  "seriesb03-00391": {
    "choice": "fixture"
   },
-  "local_series_0103-01846": {
+  "seriesb03-01846": {
    "choice": "fixture"
   },
-  "local_tag_04-00380": {
+  "setcx18-00380": {
    "choice": "fixture"
   },
-  "local_tag_04-00920": {
+  "setcx18-00920": {
    "choice": "fixture"
   },
-  "local_tag_04-02186": {
+  "setcx18-02186": {
    "choice": "openai"
   },
-  "local_series_053-03647": {
+  "seriesd3-03647": {
    "choice": "openai"
   },
-  "local_series_053-03714": {
+  "seriesd3-03714": {
    "choice": "fixture"
   },
-  "local_series_053-03930": {
+  "seriesd3-03930": {
    "choice": "openai"
   },
   "conv::letter": {

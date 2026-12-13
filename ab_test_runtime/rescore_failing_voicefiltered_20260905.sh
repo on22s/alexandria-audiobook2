@@ -15,8 +15,8 @@
 #
 # THE HYPOTHESIS IS ABOUT THE CLIPS, NOT THE ADAPTER. library_voice_fidelity
 # scores each adapter against its OWN dataset's val split, and those splits
-# predate the same-voice guard added on 2026-09-05 - the one that found local_series_301
-#  has twelve narrators and Dracula nine, and that 16 of 17 local_series_301
+# predate the same-voice guard added on 2026-09-05 - the one that found
+# local_series_301 has twelve narrators and Dracula nine, and that 16 of 17 local_series_301
 # volumes are a different voice from the trained one. If a val split carries
 # wrong-speaker clips, the library measured the adapter against somebody else
 # and recorded it as a broken voice.
@@ -47,6 +47,8 @@ LORA="$R/lora_models"
 [ -n "$(has_adapters "$LORA")" ] || { echo "no shipped adapters found" >&2; exit 1; }
 echo "shipped adapters: $LORA"
 
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" "$R/ab_test_runtime/rescore_failing_list.tsv" "$PY") || exit 1
 while IFS=$'\t' read -r name zip book libscore; do
     [ -z "$name" ] && continue
     art="$R/ab_test_runtime/experiments/rescore_vf__${name}.json"
@@ -70,5 +72,5 @@ while IFS=$'\t' read -r name zip book libscore; do
     rc=$?
     ts="$(date -Is)"
     echo "[$ts] GATE $name rc=$rc (library $libscore)"
-done < "$R/ab_test_runtime/rescore_failing_list.tsv"
+done <<< "$rows"
 echo "ALL DONE $(date -Is)"

@@ -17,7 +17,7 @@ import glob, json, os, re, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_tag_04")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "setcx18")
 BUNDLE = os.environ.get("EXPERIMENT_BUNDLE", os.path.join(
     REPO, "ab_test_runtime", "fixtures_draft", f"labelling_bundle__{BOOK}.json"))
 REPLIES = os.environ.get("EXPERIMENT_REPLIES", os.path.join(
@@ -117,7 +117,7 @@ total = len(seen)
 # copies that list into the fixture, and an alias that stays only on the
 # individual entry is an alias the scorer never sees - which silently marks a
 # correct answer wrong, exactly the ZODIAC/ZODIAC-KUN failure that took blind
-# adjudication to find in local_series_0103.
+# adjudication to find in seriesb03.
 pairs = sorted({(e["expected_speaker"], e["alias"]) for e in bundle["entries"]
                 if e.get("alias") and e["alias"] != e["expected_speaker"]})
 existing = [set(group) for group in bundle.get("aliases", [])]

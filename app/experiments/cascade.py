@@ -4,8 +4,8 @@ Priced offline from artifacts already collected, the rule looked like the best
 result of the investigation:
 
                   cascade   w1 alone   70B everywhere   70B calls
-    local_series_0103      78.0%      57.0%         79.2%          40%
-    local_series_0016      65.5%      49.6%         66.9%          60%
+    seriesb03      78.0%      57.0%         79.2%          40%
+    seriesa16      65.5%      49.6%         66.9%          60%
 
 Within 1.2 points of running the big model on everything, on both books, for
 40-60% of its calls. The mechanism is sharp: on rows where the cheap model's w1
@@ -60,8 +60,8 @@ if PHASE not in ("cheap", "expensive"):
     raise SystemExit("EXPERIMENT_PHASE must be 'cheap' or 'expensive'")
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
 BIG_MODEL = os.environ.get("EXPERIMENT_BIG_MODEL", "llama-3.3-70b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0103")
-# GOLD follows BOOK by default. It used to hardcode local_series_0103's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.
@@ -76,7 +76,7 @@ BATCH = 25
 # detector is an arm we no longer believe in. Priced offline on collected
 # artifacts, batch-size disagreement separates BETTER and costs less:
 #
-#     trigger        local_series_0103   local_series_0016   coverage   cheap calls
+#     trigger        seriesb03   seriesa16   coverage   cheap calls
 #     w1 vs w4         +26.6         --        40%      98 + 98
 #     b25 vs b50       +36.4       +23.2      37-42%    98 + 52
 #
@@ -159,7 +159,7 @@ def run_batches(model, indices, width, label):
 
     The first version chunked `indices` directly, so a batch was 25 scattered
     gold lines rather than 25 consecutive segments. That cost the cheap
-    baseline 17.9 points on local_series_0016 - far outside the +-2.3 local/cloud
+    baseline 17.9 points on seriesa16 - far outside the +-2.3 local/cloud
     bound - and it is not what production does. Production walks the book in
     windows and sends every non-deterministic entry in each.
 
@@ -272,8 +272,8 @@ record = ExperimentRecord(
     {"temperature": 0.0, "attribute_temperature": 0.0, "max_tokens": 12000,
      "batch": BATCH, "route_rule": "w1 != w4 on the cheap model", "width": 1},
     environment=json.loads(_env) if _env else None,
-    notes="Live end-to-end cascade. Offline pricing predicted 78.0% local_series_0103 "
-          "and 65.5% local_series_0016, against 79.2%/66.9% for the big model on every "
+    notes="Live end-to-end cascade. Offline pricing predicted 78.0% seriesb03 "
+          "and 65.5% seriesa16, against 79.2%/66.9% for the big model on every "
           "row. Routing is decided only from answers produced in this run.",
     inputs=[SOURCE_PATH, CHECKPOINT_PATH])
 record.meta["cascade_input_identity"] = input_identity

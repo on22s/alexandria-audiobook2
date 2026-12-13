@@ -1,5 +1,5 @@
 {
-  "trained_zip": "local_dataset_001",
+  "trained_zip": "local_dataset_001.zip",
   "source_dir": "local_source_001",
   "source_volumes": 52,
   "volumes_excluded_as_training_data": [

@@ -4,7 +4,7 @@ and if it does, is it the ORDER that helps or just seeing the lines together?
 Where this comes from. Blind adjudication of the rows every model fails found
 twenty cases of unmarked alternating dialogue where the models do not guess
 randomly, they converge on the WRONG TURN: all nine runs answered MOGUZO where
-the answer was RANTA. 64% of local_series_0103's gold lines abut another spoken segment
+the answer was RANTA. 64% of seriesb03's gold lines abut another spoken segment
 with no narration between them. Production attributes batches of 25 entries
 independently and never sees its own decisions.
 
@@ -64,8 +64,8 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0103")
-# GOLD follows BOOK by default. It used to hardcode local_series_0103's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.

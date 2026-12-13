@@ -29,7 +29,7 @@
   {
    "adapter": "warm_baritone_40s_m_fantasy",
    "role": "failure",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_local_dataset_020",
+   "dataset": "local_dataset_072",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "old_ecapa_contaminated": 0.099,
    "new_ecapa_heldout": 0.6691,

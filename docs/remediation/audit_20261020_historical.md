@@ -12,7 +12,7 @@ For queue dependencies, wait_for_chain distinguishes stopped status 1 from inspe
 
 ## E03: dated chunk-probe recipe
 
-`ab_test_runtime/experiments/three_pass_local_series_0125_20260815/run.sh` assumes a local absolute checkout, an app/env interpreter, llama-server on port 8090, and its dated input/output paths. Its readiness loop continues after all probes fail, and an unsuccessful cd does not prevent relative worker dispatch. A CPU-only extraction of the original loop/cd/timeout tail reproduces both cases without starting the original server. The native timeout worker exit 7 remains exit 7: a blanket claim that every worker failure becomes success is refuted.
+`ab_test_runtime/experiments/three_pass_seriesb25_20260815/run.sh` assumes a local absolute checkout, an app/env interpreter, llama-server on port 8090, and its dated input/output paths. Its readiness loop continues after all probes fail, and an unsuccessful cd does not prevent relative worker dispatch. A CPU-only extraction of the original loop/cd/timeout tail reproduces both cases without starting the original server. The native timeout worker exit 7 remains exit 7: a blanket claim that every worker failure becomes success is refuted.
 
 Archive this recipe unchanged. A future probe runner must select the current engine constructor/runtime, explicitly confirm readiness, guard cwd, supervise its own server/worker and write a new receipt tied to the exact source. Do not overwrite result.json or old logs in the dated directory.
 
