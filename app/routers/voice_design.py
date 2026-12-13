@@ -34,7 +34,7 @@ from core import (
 )
 from delivery_clip_design import get_references_in_use, is_delivery_clip_filename
 from utils import atomic_json_write, file_lock, get_unique_id
-from voice_storage import translate_voice_storage_errors
+from voice_storage import translate_disk_full, translate_voice_storage_errors
 from voice_reference_import import import_reference_audio
 from audio_channel_staging import AudioChannelStaging
 from audio_channel_preview import render_audio_channel_preview
@@ -219,7 +219,7 @@ async def voice_design_preview(request: VoiceDesignPreviewRequest):
 
 def _generate_voice_design_preview(request):
     try:
-        with translate_voice_storage_errors():
+        with translate_disk_full():
             return _render_voice_design_preview(request)
     except AppError:
         raise
@@ -247,18 +247,19 @@ def _render_voice_design_preview(request):
     )
     # Return relative URL for the static mount
     filename = os.path.basename(wav_path)
-    try:
-        _write_preview_receipt(filename, wav_path, seed=request.seed,
-                               language=effective_language,
-                               description=request.description,
-                               sample_text=request.sample_text)
-    except OSError:
-        # A new WAV without its receipt could be mistaken for a legacy preview.
+    with translate_voice_storage_errors():
         try:
-            Path(wav_path).unlink(missing_ok=True)
+            _write_preview_receipt(filename, wav_path, seed=request.seed,
+                                   language=effective_language,
+                                   description=request.description,
+                                   sample_text=request.sample_text)
         except OSError:
-            logger.warning("Could not remove unreceipted voice preview", exc_info=True)
-        raise
+            # A new WAV without its receipt could be mistaken for a legacy preview.
+            try:
+                Path(wav_path).unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove unreceipted voice preview", exc_info=True)
+            raise
     return {"status": "ok", "audio_url": f"/designed_voices/previews/{filename}"}
 
 

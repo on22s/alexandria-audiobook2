@@ -1183,6 +1183,79 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             opf = archive.read('OEBPS/content.opf').replace(b'version="3.0"', b'version="2.0"')
         return _add_ncx(_put_member(source, 'OEBPS/content.opf', opf), ncx, keep_nav=False)
 
+    def test_bom_ncx_decode_failure_names_the_member(self):
+        from routers.script import extract_epub_text
+        for name in ('x-bogus', 'idna', 'undefined'):
+            with self.subTest(name=name):
+                declaration = f'<?xml version="1.0" encoding="{name}"?>'.encode()
+                ncx = codecs.BOM_UTF8 + declaration + _NCX.replace(b'Chapter One', 'Café Noël'.encode() + b'\x92')
+                raw = self._epub2(_make_source_epub(), ncx)
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                            r'not valid utf-8.*cannot decode.*OEBPS/toc\.ncx') as caught:
+                    build_epub_readaloud(retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                                         audio_filename='audiobook.mp3', script_entries=_script_entries())
+                text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                self.assertIn('Hello synthetic world.', text)
+                self.assertIn(str(caught.exception), report['readaloud_warning'])
+
+    def _nav_with_legacy_majority(self, element, *, title=b'Chapter One'):
+        source = _make_source_epub()
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
+        legacy = 'Un été à la plage où l’on dîne '.encode('cp1252') * 3
+        doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
+               + nav.replace(b'<ol>', b'<p>' + legacy + b'</p>' + element + b'<ol>'))
+        return _put_member(source, 'OEBPS/nav.xhtml', doc.replace(b'Chapter One', title))
+
+    def test_navigation_checks_later_mixed_runs_even_when_legacy_bytes_win_overall(self):
+        # Only the second mixed run has a UTF-8 majority.
+        label = 'Café Noël'.encode()
+        legacy = 'Un été à la plage où l’on dîne '.encode('cp1252') * 3
+        runs = ('Café'.encode() + b' \x92\x92<em>' + label + b' ' + label + b'\x92</em><b>' + legacy + b'</b>')
+        raw = self._nav_with_legacy_majority(b'<h2>' + runs + b'</h2>')
+        built, report = build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+        self.assertEqual([{'resource': 'OEBPS/nav.xhtml', 'reason': 'mixed_navigation_title',
+                           'label_position': None}], report['encoding_warnings'])
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            root = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+        self.assertEqual('Navigation', ''.join(root.find('.//{*}h2').itertext()))
+        raw = self._nav_with_legacy_majority(b'<p>' + runs + b'</p>')
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'mixed encoding.*OEBPS/nav.xhtml'):
+            build_epub_readaloud(retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                                 audio_filename='audiobook.mp3', script_entries=_script_entries())
+
+    def test_mixed_navigation_prose_alone_does_not_drop_spoken_titles(self):
+        from routers.script import extract_epub_text
+        raw = self._nav_with_legacy_majority(b'<p>' + 'Café Noël'.encode() + b'\x92</p>', title=b'Prologue')
+        text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+        self.assertIn('Prologue', text)
+        self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=raw))
+        self.assertEqual(['selected_epub3_navigation'], [
+            row['reason'] for row in report['rows'] if row['kind'] == 'navigation_source'])
+        self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
+        self.assertNotIn('readaloud_warning', report)
+
+    def test_ambiguous_navigation_headings_keep_declared_text_without_a_label_warning(self):
+        from routers.script import extract_epub_text
+        label = 'Café Noël'.encode()
+        legacy = 'Un été à la plage où l’on dîne’'.encode('cp1252')
+        for suffix in (b'', b'<em>' + legacy + b'</em>'):
+            with self.subTest(suffix=suffix):
+                raw = self._nav_with_legacy_majority(b'<h2>' + label + suffix + b'</h2>')
+                _, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                self.assertFalse([row for row in report['rows'] if row['kind'] == 'encoding_warning'])
+                built, exported = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self.assertFalse(exported.get('encoding_warnings'))
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    heading = ET.fromstring(archive.read('OEBPS/nav.xhtml')).find('.//{*}h2')
+                self.assertEqual(label.decode('cp1252'), heading.text)
+                if suffix:
+                    self.assertEqual(legacy.decode('cp1252'), heading.find('{*}em').text)
+
     def test_navigation_export_obeys_bom_and_recovers_unreadable_legacy_labels(self):
         from routers.script import extract_epub_text
         source = _make_source_epub()

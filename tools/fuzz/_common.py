@@ -321,8 +321,8 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB exceeds source upload limit",
     "Invalid EPUB package member",
     "Unsafe EPUB package member",
-    # routers.script.extract_epub_text refuses any archive name that
-    # read-along export would refuse, even an unused one.
+    # An unsafe spine member or unresolved navigation alternative stops
+    # extraction. An unused unsafe name only blocks publication.
     "Unsafe EPUB archive member: ",
     "Invalid EPUB: no rootfile found in container.xml",
     "Invalid EPUB: duplicate manifest id ",
@@ -424,7 +424,8 @@ _RESOURCE_SITES = {
 }
 _EXTRACT_SITES = {
     _SCRIPT: {"extract_epub_text"},
-    _PACKAGE: {"get_epub_package", "read_member", "parse_epub_xml", "resolve"},
+    _PACKAGE: {"get_epub_package", "read_member", "parse_epub_xml", "resolve",
+               "get_epub_navigation_omissions", "validate_retained_member_name"},
     _ALIGNMENT: _MARKUP_SITES | {"validate_epub_archive", "validate_epub_manifest_ids"},
 }
 _LOAD_SITES = {

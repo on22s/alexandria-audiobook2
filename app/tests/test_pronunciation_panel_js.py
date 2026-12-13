@@ -58,6 +58,10 @@ context.fetch=async()=>({ok:true,blob:async()=>({})});await context.auditionPron
     def test_failed_audition_has_explicit_error_and_no_player(self):
         self.run_js(r'''
 await context.loadPronunciationPanel();await context.previewPronunciationPanel();document.getElementById('pronunciation-line').value='0';document.getElementById('pronunciation-audition-original').value='Rom';document.getElementById('pronunciation-audition-spoken').value='Rohm';context.fetch=async()=>({ok:false,status:409,json:async()=>({detail:'Book changed'})});await context.auditionPronunciation('spoken');assert.equal(run('pronunciationAudioUrl'),null);assert.equal(errors.length,1);assert(document.getElementById('pronunciation-status').textContent.includes('refused'));
+context.describeApiError=error=>error.messageKey==='error.book.busy'?'Libro ocupado':error.message;
+context.API.get=async()=>{throw Object.assign(new Error('Book busy'),{messageKey:'error.book.busy'});};
+await context.loadDateOrder();
+assert(document.getElementById('date-order-status').textContent.includes('Libro ocupado'));
 const dateRow=document.getElementById('date-order-row');dateRow.hidden=true;context.API.get=async()=>{throw new Error('Book state (state.json) is unreadable');};await context.loadDateOrder();assert.equal(dateRow.hidden,false);assert.equal(document.getElementById('date-order-choice').disabled,true);assert(document.getElementById('date-order-status').textContent.includes('state.json'));
 const datePosts=posts.length;await context.saveDateOrder();assert.equal(posts.length,datePosts);
 ''')
