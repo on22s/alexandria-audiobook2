@@ -21,16 +21,12 @@ MODELS=(
 )
 
 BOOK_TAGS=(mushoku16 grimgar03 mushoku18 grimgar06 index18 owarimonogatari3 mushoku23 arc4_volume10wn)
-BOOK_PATHS=(
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/Mushoku Tensei/Mushoku Tensei - Baka-Tsuki Volume 16.epub"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/Hai to Gensou no Grimgar (grimgar of fantasy and ash)/epubs/Hai to Gensou no Grimgar - Volume 03 - You Have to Accept That Things Won't Always Go Your Way.epub"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/Mushoku Tensei/Mushoku Tensei - Baka-Tsuki Volume 18.epub"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/Hai to Gensou no Grimgar (grimgar of fantasy and ash)/epubs/Hai to Gensou no Grimgar - Volume 06 - Towards a Glory Not Worth Taking.epub"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/Light Novels/A Certain Magical Index/A Certain Magical Index - Volume 18/A Certain Magical Index - Volume 18.txt"
-  "/run/media/fakemitch/HHD2/old computer/Downloads/Nisio Issin, Illustrated by VOFAN/Owarimonogatri Part 3 (11)/Owarimonogatri Part 3 - Nisio Issin, Illustrated by VOFAN.epub"
-  "/run/media/fakemitch/HHD2/old computer/audio book folder/already moved light novels/Mushoku Tensei/Mushoku Tensei - Baka-Tsuki Volume 23.epub"
-  "$APP/uploads/Arc 4 - Volume 10wn.txt"
-)
+source "$ROOT/run_chains/lib/local_books.sh" || exit 1
+BOOK_PATHS=()
+for i in "${!BOOK_TAGS[@]}"; do
+  book=$(get_local_book "$ROOT" "collect_$i") || exit 1
+  BOOK_PATHS+=("${book/#\$APP\//$APP/}")
+done
 
 get_model () {
   cd "$APP" && "$PY" - <<'PY'
@@ -70,7 +66,7 @@ mkdir -p "$OUT/inputs"
 
 for i in "${!BOOK_TAGS[@]}"; do
   if [ ! -f "${BOOK_PATHS[$i]}" ]; then
-    echo "ERROR missing book: ${BOOK_PATHS[$i]}" >&2
+    echo "ERROR missing book: collect_$i" >&2
     exit 1
   fi
 done

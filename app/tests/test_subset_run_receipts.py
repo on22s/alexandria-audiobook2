@@ -48,6 +48,13 @@ class SubsetRunReceiptTests(unittest.TestCase):
                         SUBSET_TMUX_STATE=str(self.root / "tmux-seen"))
         self.output = self.root / "test_corpus_output"
         self.output.mkdir()
+        for folder, files in (("audio", ["Synthetic Narrator Book One.wav", "One.wav", "Part one.wav",
+                                          "Sample One.wav", "Sample Two.wav"]),
+                              ("sources", ["Synthetic Book.txt", "One.txt", "Book one.txt", "Book $USER.txt",
+                                            "Sample One.epub", "Sample Two.txt"])):
+            (self.root / folder).mkdir()
+            for name in files:
+                (self.root / folder / name).touch()
 
     def run_script(self, script, **env):
         return subprocess.run(["bash", str(self.root / script)], env=dict(self.env, **env),
@@ -88,12 +95,37 @@ class SubsetRunReceiptTests(unittest.TestCase):
                     flag.write_bytes(flag.name.encode())
                 result = self.run_script("run_subset.sh", **settings)
                 self.assertNotEqual(0, result.returncode)
+                for key in settings:
+                    field = key.removesuffix("_DIR").lower()
+                    self.assertEqual(f"Invalid run_subset.local.list line 1 {field}. Set {key}.\n",
+                                     result.stderr)
                 self.assertFalse(self.calls.exists())
                 for flag in flags:
                     self.assertTrue(flag.exists(), flag.name)
                     self.assertEqual(flag.name.encode(), flag.read_bytes())
 
+    def test_preflight_collects_format_stem_duplicate_and_input_errors(self):
+        receipt = self.output / "DONE.flag"
+        receipt.write_text("prior")
+        self.pairs.write_text("One.wav|One.txt\nwrong separator\n.wav|Missing.txt\n"
+                              "other/One.wav|Absent.txt\nLater.wav|One.txt\n")
+        result = self.run_script("run_subset.sh")
+        self.assertEqual(1, result.returncode)
+        for detail in ("line 2. Expected wav|source", "line 3 audio. Empty output stem",
+                       "line 3 source", "Duplicate output on lines 1 and 4", "line 4 audio",
+                       "line 4 source", "line 5 audio"):
+            self.assertIn(detail, result.stderr)
+        for private in ("wrong separator", "Missing", "Absent", "One.wav", str(self.root)):
+            self.assertNotIn(private, result.stdout + result.stderr)
+        self.assertFalse(self.calls.exists())
+        self.assertEqual("prior", receipt.read_text())
+
     def test_duplicate_outputs_report_only_line_numbers_before_dispatch(self):
+        for name in ("audio/a/Clip.wav", "audio/b/Clip.wav", "audio/Clip.flac",
+                     "sources/a/Clip.txt", "sources/b/Clip.txt", "sources/Other.txt"):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
         first = "a/Clip.wav|a/Clip.txt\n"
         for content, lines in ((first * 2, "1 and 2"),
                                (first + "b/Clip.wav|b/Clip.txt\n", "1 and 2"),
@@ -128,19 +160,57 @@ class SubsetRunReceiptTests(unittest.TestCase):
         self.assertRegex((self.output / "DONE.flag").read_text(), r"(?m)^Books: +1$")
 
     def test_strip_initial_bom_and_trim_both_fields(self):
-        self.pairs.write_bytes(b"\xef\xbb\xbf \tPart one.wav \t| \tBook one.txt\t \r\n")
+        self.pairs.write_bytes(b"\xef\xbb\xbf \tPart one.wav \t| \tBook one.txt\t \r\n"
+                               b"\xef\xbb\xbfOne.wav|One.txt\r\r\n")
         result = self.run_script("run_subset.sh")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual(f"{self.root}/audio/Part one.wav\n{self.root}/sources/Book one.txt\n".encode(),
-                         self.calls.read_bytes())
+        self.assertEqual(f"{self.root}/audio/Part one.wav\n{self.root}/sources/Book one.txt\n"
+                         f"{self.root}/audio/One.wav\n{self.root}/sources/One.txt\n",
+                         self.calls.read_bytes().decode())
+        self.assertTrue((self.output / "dataset_One.zip").exists())
         self.assertTrue((self.output / "dataset_Part one.zip").exists())
 
+    def test_missing_inputs_report_each_line_and_field_before_dispatch(self):
+        receipt = self.output / "DONE.flag"
+        receipt.write_text("prior")
+        self.pairs.write_text("One.wav|One.txt\n# note\nMissing.wav|One.txt\nOther.wav # note|Absent.txt\n"
+                              f"{self.root}/audio/|One.txt\n")
+        result = self.run_script("run_subset.sh")
+        self.assertNotEqual(0, result.returncode)
+        for line, field in ((3, "audio"), (4, "audio"), (4, "source"), (5, "audio")):
+            self.assertIn(f"line {line} {field}", result.stderr)
+        for private in ("Missing", "Absent", "One.wav", str(self.root)):
+            self.assertNotIn(private, result.stderr + result.stdout)
+        self.assertFalse(self.calls.exists())
+        self.assertEqual("prior", receipt.read_text())
+
+        unreadable = self.root / "sources/Private.txt"
+        unreadable.touch(mode=0)
+        if not os.access(unreadable, os.R_OK):  # root can read mode 000
+            self.pairs.write_text("One.wav|One.txt\nPart one.wav|Private.txt\n")
+            result = self.run_script("run_subset.sh")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("line 2 source", result.stderr)
+            self.assertNotIn("Private", result.stderr)
+            self.assertFalse(self.calls.exists())
+
+    def test_empty_stem_is_refused_even_for_existing_file(self):
+        (self.root / "audio/.wav").touch()
+        self.pairs.write_text("One.wav|One.txt\n.wav|One.txt\n")
+        result = self.run_script("run_subset.sh")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("line 2", result.stderr)
+        self.assertFalse(self.calls.exists())
+
     def test_literal_pairs_reach_worker_in_order(self):
-        self.pairs.write_bytes(b"Part one.wav|Book $USER.txt\r\n/fixture/Two.wav|/fixture/Two.epub")
+        audio, source = self.root / "Two.wav", self.root / "Two.epub"
+        audio.touch()
+        source.touch()
+        self.pairs.write_bytes(f"Part one.wav|Book $USER.txt\r\n{audio}|{source}".encode())
         result = self.run_script("run_subset.sh")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual([str(self.root / "audio/Part one.wav"), str(self.root / "sources/Book $USER.txt"),
-                          "/fixture/Two.wav", "/fixture/Two.epub", ""], self.calls.read_bytes().decode().split("\n"))
+                          str(audio), str(source), ""], self.calls.read_bytes().decode().split("\n"))
         self.assertRegex((self.output / "DONE.flag").read_text(), r"(?m)^Books: +2$")
 
     def test_only_the_local_list_is_ignored(self):

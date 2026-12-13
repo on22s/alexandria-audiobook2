@@ -64,7 +64,7 @@
   {
    "adapter": "husky_baritone_40s_m_1",
    "role": "failure",
-   "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol_10_char2_vol01",
+   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char2_vol01",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_1402.wav",
