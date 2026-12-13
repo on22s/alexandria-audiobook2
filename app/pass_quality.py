@@ -3420,15 +3420,24 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
 
 
-def _get_outer_quote_intervals(paired, single_spans):
+def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
     # Work on outer siblings only. The single-quote scanner also sees inner
     # quotes in double-quoted dialogue, and conversely a single can nest a pair.
     intervals = sorted(paired + [(a, b) for a, _, _, b in single_spans])
     outer = []
+    crossing_end = -1
     for start, end in intervals:
+        if start <= crossing_end:
+            crossing_end = max(crossing_end, end)
+            continue
         if outer and start <= outer[-1][1]:
             if end > outer[-1][1]:
-                return None  # crossing, unverified boundaries
+                if not skip_crossings:
+                    return None  # Auto needs a complete reading.
+                # A tag only needs its own quote. Discard the connected
+                # crossing spans, including any quotes nested inside them.
+                outer.pop()
+                crossing_end = end
             continue
         outer.append((start, end))
     return outer
@@ -5739,6 +5748,11 @@ _KOREAN_SUFFIX_RE = re.compile(
     r"(?:께서|에게서|에게|한테서|한테|으로부터|로부터|으로|부터|까지|보다|처럼|하고|이랑|마저|조차|라고|이라|라서|여서|이다|였다|[이가은는을를의에도만로와과랑야아께])?"
     r"[은는도만]?"
 )
+# A consonant-final given name can insert 이 before a particle.
+# Keep this distinct from the subject particle 이 and the honorifics above.
+_KOREAN_EPENTHETIC_SUFFIX_RE = re.compile(
+    r"이(?:께서|에게서|에게|한테서|한테|로부터|부터|까지|보다|처럼|하고|마저|조차|라고|라서|여서|였다|[가를의에로와랑야께])[은는도만]?"
+)
 # The source-tag regex shares the dotted title vocabulary with sentence
 # splitting. Other identity titles do not permit a period in a source tag.
 _OTHER_TITLE_PREFIXES = frozenset({
@@ -5885,6 +5899,9 @@ def _count_uncased_occurrences(name, source_text, *, flexible_whitespace=False):
     arabic = bool(_ARABIC_CHAR_RE.match(name))
     hebrew = bool(_HEBREW_CHAR_RE.match(name))
     hangul = bool(_HANGUL_CHAR_RE.search(name))
+    # A single syllable plus 이 can be an ordinary noun such as 길이.
+    batchim = bool(len(name) >= 2 and "가" <= name[-2] <= "힣" and "가" <= name[-1] <= "힣"
+                   and (ord(name[-1]) - ord("가")) % 28)
     count = 0
     for found in matches:
         start, end = found.start(), found.end()
@@ -5897,7 +5914,8 @@ def _count_uncased_occurrences(name, source_text, *, flexible_whitespace=False):
         if end < len(source_text) and _is_word_char(source_text[end]):
             if not hangul:
                 continue
-            tail = _KOREAN_SUFFIX_RE.match(source_text, end)
+            tail = (batchim and _KOREAN_EPENTHETIC_SUFFIX_RE.match(source_text, end)
+                    or _KOREAN_SUFFIX_RE.match(source_text, end))
             tail_end = tail.end() if tail else end
             if tail_end == end or (tail_end < len(source_text) and _is_word_char(source_text[tail_end])):
                 continue
@@ -5923,6 +5941,38 @@ def get_uncased_name_attestation_verdict(name, source_text, min_attestations,
     threshold = max(UNCASED_MIN_NAME_ATTESTATIONS, min_attestations)
     return (NAME_ATTESTATION_ATTESTED if count >= threshold
             else NAME_ATTESTATION_UNVERIFIABLE)
+
+
+# Nominative ending -> independent inflections and forms needing corroboration.
+# Александра, Александру and Александре can all refer to Александра.
+# Keep the direct Мария -> Марию match for -ия names (#3072).
+_RUSSIAN_CASE_ENDINGS = {
+    "ия": (("ии", "ию", "ией", "иею"), ()),
+    "ий": (("ием",), ("ия", "ии", "ию")),
+    "а": (("ы", "ой", "ою"), ("и", "у", "е")),
+    "я": (("и", "е", "ю", "ей", "ею", "ёй", "ёю"), ()),
+    "й": (("ем",), ("я", "ю", "е")),
+    "ь": (("ем", "ью"), ("я", "ю", "е", "и")),
+    "": (("ом",), ("а", "у", "е")),
+}
+
+
+def _get_name_attestation_pattern(name):
+    """Match whole forms in the original text so case and offsets survive."""
+    if re.fullmatch("[а-яё]{3,}", name, re.IGNORECASE):
+        lower = name.lower()
+        ending = lower[-2:] if lower.endswith(("ия", "ий")) else lower[-1]
+        if ending in "бвгджзклмнпрстфхцчшщ":
+            ending = ""
+        if ending in _RUSSIAN_CASE_ENDINGS:
+            stem = lower.removesuffix(ending)
+            cases, shared = _RUSSIAN_CASE_ENDINGS[ending]
+            forms = [ending, "(?P<inflected>" + "|".join(cases) + ")"]
+            if shared:
+                forms.append("(?P<shared>" + "|".join(shared) + ")")
+            return stem + "(?:" + "|".join(forms) + ")"
+    # re.IGNORECASE cannot expand a single sharp s to two letters.
+    return re.sub("ss|ß", "(?:ss|ß)", re.escape(name), flags=re.IGNORECASE)
 
 
 def get_name_attestation_verdict(name, source_text, min_attestations=MIN_NAME_ATTESTATIONS):
@@ -5974,10 +6024,20 @@ def get_name_attestation_verdict(name, source_text, min_attestations=MIN_NAME_AT
     # the book writes "Bri-chan". That spelling mismatch rejected three real
     # seriesb03 characters - Bri-chan (55 mentions), Zodiac-kun, Barbara-sensei -
     # as inventions, which is every honorific-suffixed name in a translated work.
-    occurrences = list(re.finditer(r"(?<!\w)" + re.escape(name) + r"(?!\w)",
+    occurrences = list(re.finditer(r"(?<!\w)" + _get_name_attestation_pattern(name) + r"(?!\w)",
                                    source_text, re.IGNORECASE))
-    capitalized = sum(1 for found in occurrences if found.group()[:1].isupper())
-    lowercase = len(occurrences) - capitalized
+    # Inflections add positive evidence only. Lowercase uses of the literal
+    # name still count against it. Shared forms need another capitalized form.
+    capitalized = lowercase = shared = 0
+    for found in occurrences:
+        if found.group()[:1].isupper():
+            capitalized += 1
+            if found.lastgroup == "shared":
+                shared += 1
+        elif found.lastgroup is None:
+            lowercase += 1
+    if shared and shared == capitalized:
+        return NAME_ATTESTATION_UNATTESTED
     if is_weak_sentence_name(name):
         capitalized = sum(1 for found in occurrences
                           if found.group()[:1].isupper() and
@@ -6032,7 +6092,9 @@ _DOTTED_TITLE_START = re.compile(rf"^(?:{_TAG_DOTTED_TITLE}|{_TAG_ALIAS_TITLE})[
 # After a title, St. belongs to the name. Do not stop at "Mr. St".
 _TAG_ST_NAME = (rf"(?:{_TAG_DOTTED_TITLE}|{'|'.join(sorted(_ALIAS_TITLES))})[ \t]+"
                 rf"{_TAG_ALIAS_TITLE}[ \t]+{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,2}}?")
-_TAG_NAME = (rf"(?:{_TAG_ST_NAME}|(?:{_TAG_DOTTED_TITLE}[ \t]+)?(?!{_TAG_DOTTED_TITLE}[ \t])"
+# Read through the initials before trying the shorter "Mrs. J".
+_TAG_INITIALS = rf"(?:{_TAG_DOTTED_TITLE}|missus)[ \t]+(?:(?-i:[A-Z])\.[ \t]+)+{_TAG_WORD}"
+_TAG_NAME = (rf"(?:{_TAG_ST_NAME}|{_TAG_INITIALS}|(?:{_TAG_DOTTED_TITLE}[ \t]+)?(?!{_TAG_DOTTED_TITLE}[ \t])"
              rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?)")
 _TAG_ADVERB = r"(?-i:[a-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)"
 _TAG_OBJECT_PRONOUNS = frozenset({
@@ -8308,11 +8370,11 @@ _SOURCE_SPEECH_TAG = re.compile(
     rf"{_SOURCE_TAG_VERBS}[ \t]+(?P<after>(?:{_TAG_OTHER_TITLE}[ \t]+)?{_TAG_NAME})"
     rf"(?:[ \t]+{_TAG_ADVERB})?(?:[ \t]+to[ \t]+(?P<obj_a>{_TAG_OBJECT}))?)"
     r"(?=[ \t]*[,.!?:;])", re.IGNORECASE)
-_TAG_QUOTE_PAIRS = frozenset(_PAIRED)
+_TAG_QUOTE_PAIRS = frozenset(_PAIRED).union(_SINGLE_QUOTE_OPEN_CLOSE.items())
 # Openers the next-quote guard recognises after a subject-first tag. ‘ is not
 # a PAIRED convention (’ is also the apostrophe), but Gutenberg texts use it
 # for the next quotation.
-_TAG_NEXT_QUOTE_OPENERS = frozenset(QUOTE_MARKS) | {"‘"}
+_TAG_NEXT_QUOTE_OPENERS = frozenset(QUOTE_MARKS).union(_SINGLE_QUOTE_OPEN_CLOSE)
 # Continuation guards use the same paragraph boundary as quote pairing.
 _PARAGRAPH_BREAK = _BLANK_LINE
 # Gutenberg texts are hard-wrapped, so the tag's comma and the next quotation
@@ -8402,6 +8464,16 @@ def _uses_title_lookup(name):
     return _is_dotted_title_name(name) or (len(words) == 2 and words[0].casefold() in _ALIAS_TITLES)
 
 
+def _get_st_surname_words(titles, words):
+    """Return the name after St. or Saint, alone or following another title."""
+    if titles == ["st"]:
+        return words
+    if (titles and "st" not in titles and len(words) > 1
+            and _get_title_key(words[0], compare_aliases=True) == "st"):
+        return words[1:]
+    return []
+
+
 def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases, alias_index):
     """Resolve a dotted or spelled-out title after checking its exact form.
 
@@ -8422,11 +8494,17 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
     if not personal_key:
         return None
     folded_key = get_speaker_identity_key(personal_name)
+    surname = get_main_speaker_identity_key(" ".join(_get_st_surname_words(titles, words)))
     exact_matches, folded_matches = set(), set()
     for label in labels:
         label_titles, label_words = _get_speaker_title_and_words(label, compare_aliases=True)
         label_name = " ".join(label_words)
         if get_main_speaker_identity_key(label_name) == personal_key:
+            matches = exact_matches
+        elif (surname and titles == label_titles
+              and surname == get_main_speaker_identity_key(" ".join(
+                  _get_st_surname_words(label_titles, label_words)))):
+            # Only a matching outer title licenses the other spelling.
             matches = exact_matches
         elif get_speaker_identity_key(label_name) == folded_key:
             matches = folded_matches
@@ -8460,12 +8538,6 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def _is_st_surname(titles, other_titles, other_words, *, compare_aliases=False):
-    """In St. Clare next to Mr. St. Clare, St. starts the surname on both sides."""
-    return (titles == ["st"] and bool(other_titles) and "st" not in other_titles
-            and bool(other_words) and _get_title_key(other_words[0], compare_aliases=compare_aliases) == "st")
-
-
 def _is_same_tag_identity(speaker, expected, established_pool):
     """True when speaker and expected are compatible forms of the same character.
 
@@ -8496,10 +8568,16 @@ def _is_same_tag_identity(speaker, expected, established_pool):
         return True
     sp_titles, sp_raw_words = _get_speaker_title_and_words(speaker, compare_aliases=True)
     exp_titles, exp_raw_words = _get_speaker_title_and_words(expected, compare_aliases=True)
-    if _is_st_surname(sp_titles, exp_titles, exp_raw_words):
-        sp_titles, sp_raw_words = [], remove_silent_word_characters(speaker).split()
-    elif _is_st_surname(exp_titles, sp_titles, sp_raw_words):
-        exp_titles, exp_raw_words = [], remove_silent_word_characters(expected).split()
+    sp_surname = _get_st_surname_words(sp_titles, sp_raw_words)
+    exp_surname = _get_st_surname_words(exp_titles, exp_raw_words)
+    if sp_surname and exp_surname:
+        # Compare the same surname as the proof. Keep outer titles and
+        # original accents for the distinct-roster checks below.
+        sp_raw_words, exp_raw_words = ["st", *sp_surname], ["st", *exp_surname]
+        if sp_titles == ["st"]:
+            sp_titles = []
+        if exp_titles == ["st"]:
+            exp_titles = []
     sp_words = [key for key in (get_speaker_identity_key(word)
                                 for word in sp_raw_words) if key]
     exp_words = [key for key in (get_speaker_identity_key(word)
@@ -15326,7 +15404,7 @@ def _get_attribution_name_resolution(established_names, aliases, alias_index):
             # but never treat a title alone as a character identity.
             title_count = len(label.split()) - len(words)
             if title_count:
-                first = 2 if _get_title_key(words[0]) == "st" else 1
+                first = 2 if _get_title_key(words[0], compare_aliases=True) == "st" else 1
                 forms.append(" ".join(label.split()[:title_count + first]))
         form_canonicals.extend((form, canonical) for form in forms)
         if label in established_names and label not in alias_sources:
@@ -15392,17 +15470,20 @@ def _get_tag_attestation_memo(source_digest):
 def _get_tag_source_index(source_text):
     """Reuse one book's quote positions. Names and occurrence counts depend on the batch."""
     from dialogue_spans import spoken_spans
-    # Continuation checks use the original delimiter offsets.
     spans = spoken_spans(source_text, "paired_quotes", strip_edges=False)
-    quote_bounds = {}
+    if "‘" in source_text or "'" in source_text:
+        paired = [(start - 1, end) for start, end in spans]
+        singles = get_unambiguous_single_quoted_speech_spans(
+            source_text, paired_openers=[start for start, _ in paired])
+        if singles:
+            outer = _get_outer_quote_intervals(paired, singles, skip_crossings=True)
+            spans = [(start + 1, end) for start, end in outer]
     span_index = {}
     for span_pos, (start, end) in enumerate(spans):
         content = source_text[start:end]
         content_start = start + len(content) - len(content.lstrip(_HORIZONTAL_SPACE))
         content_end = end - len(content) + len(content.rstrip(_HORIZONTAL_SPACE))
-        quote_bounds[remove_silent_word_characters(
-            source_text[content_start:content_end])] = (content_start, content_end)
-        span_index[(content_start, content_end)] = span_pos
+        span_index[content_end] = (content_start, span_pos)
     if any(char in source_text for char in SILENT_WORD_CHARACTERS):
         from array import array
         folded, offsets = remove_silent_word_characters_with_offsets(source_text)
@@ -15416,7 +15497,7 @@ def _get_tag_source_index(source_text):
     undotted = {word[0].casefold() for word in re.finditer(rf"\b{_TAG_WORD}", folded)
                 if len(word[0]) > 1 and word[0][0].isupper()
                 and not _TAG_PERIOD.match(folded, word.end())}
-    return spans, quote_bounds, span_index, folded, offsets, undotted
+    return spans, span_index, folded, offsets, undotted
 
 
 class _AttributionTags(dict):
@@ -15431,7 +15512,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                                speaker_aliases=None):
     """Map batch indexes to uniquely resolved tags on the quotations they follow.
 
-    Repeated text and incomplete quotation spans are deliberately uncheckable.
+    A unique final fragment can carry a direct tag if the preceding spoken
+    row supplies the rest of the quote.
+    Repeated text stays uncheckable.
     Source matching is one shared traversal per batch, outside the retry loop.
 
     Returns ``(proofs, continuation_evidence)``. A continuation entry receives
@@ -15456,7 +15539,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     form_index, identities, established_forms, identity_labels = (
         _get_attribution_name_resolution(established_names, aliases, alias_index))
     roster_keys = {remove_silent_word_characters(label).casefold() for label in established_names}
-    spans, quote_bounds, span_index, folded_source, source_offsets, undotted = _get_tag_source_index(source_text)
+    spans, span_index, folded_source, source_offsets, undotted = _get_tag_source_index(
+        source_text)
     # One folded traversal for the whole batch (#2316), so repeated retries do
     # not rescan the source and an occurrence count still spans every entry.
     folded_needles = [remove_silent_word_characters(entry.get("text", "").strip())
@@ -15579,11 +15663,21 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             continue
         start = source_offsets[matches[0]]
         end = source_offsets[matches[0] + len(needle) - 1] + 1
-        if quote_bounds.get(needle) != (start, end):
+        if end not in span_index:
             continue
-        before = source_text[max(0, start - 8):start].rstrip(_HORIZONTAL_SPACE)
-        after = source_text[end:end + 160].lstrip(_HORIZONTAL_SPACE)
-        if not before or not after or (before[-1], after[0]) not in _TAG_QUOTE_PAIRS:
+        content_start, span_pos = span_index[end]
+        raw_start, close = spans[span_pos]
+        opener = raw_start - 1
+        if start != content_start:
+            # Whole-book validation sees both sides of a split. A suffix
+            # alone does not prove the split, even if its words are unique.
+            if (start < content_start or not source_text[start - 1].isspace()
+                    or not index or entries[index - 1].get("type") != "SPOKEN"
+                    or remove_silent_word_characters(source_text[content_start:start].rstrip())
+                    != remove_silent_word_characters(entries[index - 1].get("text", "").strip())):
+                continue
+        after = source_text[close:close + 160]
+        if not after or (source_text[opener], after[0]) not in _TAG_QUOTE_PAIRS:
             continue
         # The direct tag reads the paragraph with each single hard line wrap
         # as spaces of the same length, so a tag split by a wrap ("said Anna
@@ -15625,9 +15719,6 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 continue
             # Identity uses only fields the original evidence decision reads.
             # Opaque unrelated row metadata must not break the legacy projection.
-            opener = max(0, start - 8) + len(before) - 1
-            suffix = source_text[end:end + 160]
-            close = end + len(suffix) - len(after)
             base = close + 1
             group = "before" if tag.group("before") else "after"
             evidence[index] = {
@@ -15657,14 +15748,14 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         # the same paragraph (``"Go," Nita said. "Now."``) names this
         # continuation's speaker. This is validation-only name evidence: it
         # never produces a proof, so it cannot reach the exact-shift repair.
-        span_pos = span_index.get((start, end))
-        if span_pos is None or span_pos == 0:
+        if (span_pos == 0 or start != content_start
+                or source_text[opener] in _SINGLE_QUOTE_OPEN_CLOSE):
             continue
         prev_start, prev_end = spans[span_pos - 1]
         cur_start = spans[span_pos][0]
         if (prev_start <= 0 or prev_end >= len(source_text) or cur_start <= 0
                 or (source_text[prev_start - 1], source_text[prev_end])
-                not in _TAG_QUOTE_PAIRS):
+                not in _PAIRED):
             continue
         between = source_text[prev_end + 1:cur_start - 1]
         # A paragraph break is two line breaks with only horizontal whitespace
@@ -15853,17 +15944,28 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
 
 def _has_conflicting_tag_title(subject, speaker, established_names):
     """An unresolved title can rule out an answer without naming a speaker."""
-    from speaker_identity import get_main_speaker_identity_key
+    from speaker_identity import get_main_speaker_identity_key, get_speaker_identity_key
     titles, words = _get_speaker_title_and_words(subject, compare_aliases=True)
     answer_titles, answer_words = _get_speaker_title_and_words(speaker, compare_aliases=True)
     titles = [title for title in titles if title in _COMPARABLE_TAG_TITLES]
     answer_titles = [title for title in answer_titles if title in _COMPARABLE_TAG_TITLES]
     if not titles or not words:
         return False
+    # An extra word in St. John Rivers leaves St. John possible. A different
+    # word in the same position (St. Clare) excludes it.
+    surname = _get_st_surname_words(titles, words)
+    answer_surname = _get_st_surname_words(answer_titles, answer_words)
+    # The reader can stop at the J in St. J. Rivers. An initial on either
+    # side leaves the surname uncertain, but outer titles can still conflict.
+    if not any(len(get_speaker_identity_key(parts[0])) == 1
+               for parts in (surname, answer_surname) if parts):
+        if any(get_speaker_identity_key(a) != get_speaker_identity_key(b)
+               for a, b in zip(surname, answer_surname, strict=False)):
+            return True
     # A titled Saint John can fit St. John without proving they are the same person.
-    if _is_dotted_title_name(subject) and _is_st_surname(titles, answer_titles, answer_words, compare_aliases=True):
+    if _is_dotted_title_name(subject) and titles == ["st"] and answer_surname:
         return False
-    if answer_titles and not _is_st_surname(answer_titles, titles, words, compare_aliases=True):
+    if answer_titles and not (answer_titles == ["st"] and surname):
         return answer_titles != titles
     # Mrs. Ada Vale may be Ada Vale herself. Only separate roster labels
     # for the same full name distinguish the two people here.

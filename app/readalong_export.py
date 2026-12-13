@@ -841,6 +841,7 @@ def collect_aligned_rows(data, language_name, capability, cancel_check, staging_
     aligned_rows fits build_epub_readaloud's aligned_rows shape and
     tokens carry row-relative seconds.
     """
+    from epub_readaloud import is_wordless_epub_row
     from qwen_align import (MAX_TEXT_CHARS, count_units, cover_ranges,
                             get_aligner_windows, split_sentences,
                             validate_sequential_windows)
@@ -854,6 +855,8 @@ def collect_aligned_rows(data, language_name, capability, cancel_check, staging_
     align_dir = Path(staging_path) / "qwen"
     align_dir.mkdir(parents=True, exist_ok=True)
 
+    if len(timeline) != len(bounds):
+        raise ValueError("Qwen alignment refused: missing row bounds.")
     if len(timeline) > 10000 or len(bounds) > 10000:
         raise ValueError("Qwen alignment refused: too many rows for one build.")
     # Planning pass: bounds are enforced before any WAV is written and
@@ -872,6 +875,11 @@ def collect_aligned_rows(data, language_name, capability, cancel_check, staging_
             prepared = get_speech_preparation(chunk.get("text", ""), chunk.get("instruct"))["text"]
         if len(prepared) > MAX_TEXT_CHARS:
             raise ValueError("Qwen alignment refused: row %d exceeds its size limit." % position)
+        total_chars += len(prepared)
+        if total_chars > 10 * 1024 * 1024:
+            raise ValueError("Qwen alignment refused: book exceeds its size limit.")
+        if is_wordless_epub_row(prepared):
+            continue
         sentences = cover_ranges(prepared, split_sentences(prepared))
         if not sentences:
             raise ValueError("Qwen alignment refused: row %d has no sentences." % position)
@@ -884,7 +892,6 @@ def collect_aligned_rows(data, language_name, capability, cancel_check, staging_
         except ValueError as error:
             raise ValueError("Qwen alignment row %d could not be planned: %s" % (position, str(error)[:512])) from error
         total_windows += len(windows)
-        total_chars += len(prepared)
         # The actual job payload carries each row's text once plus
         # per-window metadata (char offsets/estimates, no piece text),
         # so the estimate counts prepared once, not twice via pieces.
@@ -893,13 +900,14 @@ def collect_aligned_rows(data, language_name, capability, cancel_check, staging_
             piece = prepared[window["char_start"]:window["char_end"]]
             if not piece.strip():
                 raise ValueError("Qwen alignment window has no text.")
-        if total_windows > 10000 or total_chars > 10 * 1024 * 1024 \
-                or estimated_job_bytes > MAX_JOB_BYTES:
+        if total_windows > 10000 or estimated_job_bytes > MAX_JOB_BYTES:
             raise ValueError("Qwen alignment refused: book exceeds its size limit.")
         rows.append({"position": position, "text": prepared,
                      "start_frame": int(start_frame), "end_frame": int(end_frame),
                      "duration": row_duration, "windows": windows,
                      "total_frames": total_frames})
+    if not rows:
+        raise ValueError("Qwen alignment refused: book has no alignable words.")
     jobs = []
     with open(pcm_path, "rb") as pcm_stream:
         for row in rows:
@@ -949,7 +957,7 @@ def collect_aligned_rows(data, language_name, capability, cancel_check, staging_
         raise ValueError(
             "Qwen alignment worker returned wrong row keys; refusing to publish.")
 
-    aligned_rows = []
+    aligned_rows = [{"tokens": []} for _ in timeline]
     window_total = 0
     for row in rows:
         row_id = "r%d" % row["position"]
@@ -961,7 +969,7 @@ def collect_aligned_rows(data, language_name, capability, cancel_check, staging_
                 row_duration_sec=row["duration"])
         except ValueError as error:
             raise ValueError("Qwen alignment row %d failed validation: %s" % (row['position'], str(error)[:512])) from error
-        aligned_rows.append({"tokens": row_tokens})
+        aligned_rows[row["position"]] = {"tokens": row_tokens}
         window_total += len(row["windows"])
     report = {"rows": len(aligned_rows), "windows": window_total,
               "slices": window_total}
@@ -2029,7 +2037,7 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
                 if progress_callback is not None:
                     progress_callback(
                         "Qwen alignment verified (mode=qwen, device=%s, dtype=%s, "
-                        "language=%s, %s, qwen-asr %s): %d rows, %d windows."
+                        "language=%s, %s, qwen-asr %s): %d rows including wordless rows, %d windows."
                         % (timing.get("device"), timing.get("dtype"), language,
                            _QWEN_MODEL_NAME, _version,
                            alignment["rows"], alignment["windows"]))

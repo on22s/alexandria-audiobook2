@@ -122,9 +122,9 @@ from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cu
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
 from utils import file_lock, is_nonverbal_text, is_path_inside
-from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
+from ruby_text import RUBY_TAG, RubyCollector
 from alexandria_alignment import (
-    HTML_RCDATA_TAGS,
+    HTML_RCDATA_TAGS, get_epub_word_text,
     HTML_SKIPPED_TAGS,
     HTML_SKIP_OPEN_RE,
     XHTML_HEAD_OPEN_RE,
@@ -495,26 +495,17 @@ def _write_batch_review_report(state: dict, names: List[str], bidirectional: boo
     return path
 
 
-# Characters that are invisible to a reader and fatal to everything that
-# matches text. setcx18 carries 318 zero-width joiners spliced between ellipsis
-# characters, and three books carry non-breaking spaces where a space belongs
-# (101, 39 and 19 of them). Any code that locates a line in its source - the
-# dialogue span map, the lexicon scan, chunk fingerprinting - fails on a
-# character it cannot see and cannot explain why.
-#
-# Deliberately NOT stripped: standalone numeric lines. They look like page
-# numbers and are chapter numbers here (1-8 in setcx18, 001-008 in
-# seriesd3), so dropping them would delete the book's structure to
-# tidy its whitespace.
+# Normalize fixed spaces for text matching. alexandria_alignment.get_epub_word_text
+# removes zero-width characters for all three EPUB readers.
+# Keep standalone numeric lines because they can be chapter numbers.
 _INVISIBLE = str.maketrans({
-    "\u200b": "", "\u200c": "", "\u200d": "", "\ufeff": "",   # zero width
     "\u00a0": " ", "\u202f": " ", "\u2009": " ",              # fixed spaces
 })
 
 
 def normalize_extracted_text(text):
     """-> text with invisible characters removed and blank runs collapsed."""
-    text = text.translate(_INVISIBLE)
+    text = get_epub_word_text(text).translate(_INVISIBLE)
     # Three or more newlines carry no more meaning than two, and uneven runs
     # make paragraph counts depend on the publisher's spacer markup.
     return re.sub(r"\n{3,}", "\n\n", text)
@@ -549,11 +540,6 @@ class _HTMLTextExtractor(HtmlFlowParser):
     the plain paragraph break main produced (#2328).
     """
     BLOCK_TAGS = HTML_BLOCKS | HTML_CONTAINERS | {'br', 'hr'}
-    # These blocks can end in loose prose (notably a figure's tail).
-    # Retain the older blocks' tolerant inline joins, including text/html.
-    LOOSE_TEXT_BOUNDARIES = BLOCK_TAGS - HTML_HEADINGS - {
-        'p', 'li', 'div', 'blockquote', 'tr', 'td', 'th', 'section', 'article', 'br', 'hr',
-    }
     SKIP_TAGS = HTML_SKIPPED_TAGS
     HEADING_TAGS = HTML_HEADINGS
     # EPUB footnote sections, matched on the semantics a publisher can state
@@ -605,7 +591,6 @@ class _HTMLTextExtractor(HtmlFlowParser):
         # Ruby is narrated by ruby_text's rule (a kana reading replaces its
         # base), the same rule the read-aloud mapper applies.
         self._ruby = None
-        self._ruby_fallback_depth = 0
         # A rule is a candidate scene break until the block that follows it
         # ends. The block's own words decide whether the rule is a scene break
         # or decoration: a chapter heading's underline and a footnote
@@ -632,16 +617,12 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
     def on_start(self, tag, attrs):
         tag = tag.lower()
-        # Foreign prefixes can survive the XML walk even in an XHTML root.
-        # Separate their text after a block, but keep inline words whole.
-        if self._xhtml and (tag == 'body' or (self._after_block and (':' in tag or tag == 'aa2-foreign'))):
+        if self._xhtml and tag == 'body':
             self._pending_newline = 2
-        if tag == RUBY_TAG and self._ruby is None and not self._skip_stack:
+        if self._ruby is not None:
+            self._ruby.start_tag(tag)
+        elif tag == RUBY_TAG and not self._skip_stack:
             self._ruby = RubyCollector()
-        elif tag == RUBY_READING_TAG and self._ruby is not None:
-            self._ruby.start_reading()
-        elif tag == RUBY_FALLBACK_TAG and self._ruby is not None:
-            self._ruby_fallback_depth += 1
         if tag in self.HEADING_TAGS:
             self._heading_depth += 1
         page = self._is_page_marker(attrs)
@@ -710,13 +691,8 @@ class _HTMLTextExtractor(HtmlFlowParser):
             if self._scene_break_text_seen:
                 # The block that followed the rule has ended.
                 self._resolve_pending_scene_break()
-        if self._ruby is not None:
-            if tag == RUBY_READING_TAG:
-                self._ruby.end_reading()
-            elif tag == RUBY_FALLBACK_TAG and self._ruby_fallback_depth:
-                self._ruby_fallback_depth -= 1
-            elif tag == RUBY_TAG:
-                self._flush_ruby()
+        if self._ruby is not None and self._ruby.end_tag(tag):
+            self._flush_ruby()
 
     @staticmethod
     def _is_explicit_divider(attrs):
@@ -861,12 +837,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         """Emit the open ruby collector's text, if any."""
         if self._ruby is None:
             return
-        # An <rt> left open (at EOF, or before </ruby>) never delivered its
-        # end tag. Close it here so the truncated element narrates exactly like
-        # the closed markup, including a kana reading that replaces its base.
-        self._ruby.end_reading()
-        spoken, self._ruby, self._ruby_fallback_depth = (
-            self._ruby.get_spoken_text(), None, 0)
+        spoken, self._ruby = self._ruby.finish(), None
         if spoken:
             self._append_text(spoken)
 
@@ -881,7 +852,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         self._flush_ruby()
 
     def on_text(self, data):
-        if self._skip_stack or self._ruby_fallback_depth:
+        if self._skip_stack:
             return
         if self.cdata_elem == 'textarea':
             # RCDATA decodes character references; HTMLParser suppresses its
@@ -895,7 +866,8 @@ class _HTMLTextExtractor(HtmlFlowParser):
         self._append_text(data)
 
     def _append_text(self, data):
-        if self._after_block in self.LOOSE_TEXT_BOUNDARIES and data.strip():
+        if self._after_block and data.strip():
+            data = data.lstrip(" ")
             self._pending_newline = 2
         if self._pending_newline and self.parts:
             newlines = '\n' * self._pending_newline
