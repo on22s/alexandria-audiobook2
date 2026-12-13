@@ -6532,6 +6532,7 @@
   "script.start.unconfirmed": "台本生成の開始を確認できませんでした",
   "script.start.unconfirmed-recovery": "もう一度開始する前に、台本タスクの状態、選択した本、セットアップの接続テストを確認してください。",
   "script.upload.loading": "ファイルを読み込み中…",
+  "script.upload.missing-nav-target": "読み上げ付き EPUB の書き出し時に、{href} など、存在しないファイルへの目次リンクを除外します。",
   "script.upload.no-file": "ファイルが読み込まれていません。先にテキストファイルを選択してください。",
   "script.upload.readaloud-warning": "読み上げ同期付きのエクスポートはできません。{detail}",
   "script.upload.rebuilt-nav": "EPUB のナビゲーションファイル {members} を使用できませんでした。読み上げ付き EPUB の書き出し時に NCX からナビゲーションを再作成します。",
