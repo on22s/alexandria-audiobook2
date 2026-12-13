@@ -28,6 +28,7 @@ def run_owned_media_check(command, check_active, timeout, *, output_limit=0,
     """Drain finite chunks on both pipes while the caller controls lifetime."""
     output, errors = bytearray(), []
     diagnostics = deque(maxlen=12)
+    primary_error = None
     process = None
     readers = []
     started = time.monotonic()
@@ -105,11 +106,14 @@ def run_owned_media_check(command, check_active, timeout, *, output_limit=0,
         if result:
             raise MediaProcessError('Finished export could not be decoded: ' + '\n'.join(diagnostics)[-2048:])
         return bytes(output)
+    except BaseException as exc:
+        primary_error = exc
+        raise
     finally:
         if process is not None:
             try:
                 if process.poll() is None or any(thread.is_alive() for thread in readers):
-                    with keep_export_cancellation_primary():
+                    with keep_export_cancellation_primary(primary_error, cancellation_errors):
                         stop_owned_subprocess(process, timeout=1, force_after_grace=True)
                 for thread in readers:
                     thread.join(timeout=2)

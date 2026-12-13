@@ -215,6 +215,11 @@ class SoundDesignAssetStore:
 
     @contextmanager
     def open_verified_asset(self, asset_id, *, cancel_check=None):
+        with self.open_verified_files(asset_id, cancel_check=cancel_check) as (_, pcm, descriptor, evidence):
+            yield pcm, descriptor, evidence
+
+    @contextmanager
+    def open_verified_files(self, asset_id, *, cancel_check=None):
         """Verify and retain original/canonical files with detached admitted facts.
 
         Evidence comes from the same validated manifest row and held descriptors,
@@ -239,7 +244,7 @@ class SoundDesignAssetStore:
                 ('sha256', 'frames', 'frame_rate', 'channels', 'sample_width')}}
             _check_cancelled(cancel_check)
             evidence = {'source': dict(row['source']), 'canonical': dict(row['canonical'])}
-            yield opened[-1][1], descriptor, evidence
+            yield opened[0][1], opened[1][1], descriptor, evidence
             _check_cancelled(cancel_check)
             for path, stream, before in opened:
                 _ensure_plain_path(path, self.root)

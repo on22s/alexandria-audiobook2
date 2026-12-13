@@ -478,13 +478,22 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 self.assertTrue(analysis.get("auto_quote_unverified"))
                 self.assertEqual((None, None, "auto_quote_unverified"), decide(text, analysis))
 
-        # Other modes, and Auto with roles off, are unchanged for a wrong-way closer.
+        # The repair after an unmarked paragraph cannot vouch for its narration.
         analysis = analyze(WRONG_WAY_REPAIRED)
+        self.assertTrue(tp.is_marks_split_unvouched(analysis))
+        self.assertEqual((analysis["regions"], "quote_forced"),
+                         tp.quote_regions_decision("quotes", WRONG_WAY_REPAIRED, analysis))
+        for mode in ("auto", "lexical", "llm"):
+            self.assertEqual((None, None), tp.quote_regions_decision(
+                mode, WRONG_WAY_REPAIRED, analysis, auto_quote_roles=False))
+
+        # A marked next paragraph keeps the prior wrong-way repair.
+        marked = WRONG_WAY_REPAIRED.replace("\n\n", "\n\n“")
+        analysis = analyze(marked)
         for mode, roles in (("quotes", POLICY), ("auto", False)):
             with self.subTest(mode=mode, roles=roles):
                 self.assertEqual((analysis["regions"], "quote_presegmented_repaired"), tp.quote_regions_decision(
-                    mode, WRONG_WAY_REPAIRED, analysis, auto_quote_roles=roles))
-        self.assertEqual((None, None), tp.quote_regions_decision("llm", WRONG_WAY_REPAIRED, analysis))
+                    mode, marked, analysis, auto_quote_roles=roles))
 
     def test_chunks_with_no_quote_marks_behave_as_on_main(self):
         for text in ("Alice stood by the window. Rain tapped against the shutter.",

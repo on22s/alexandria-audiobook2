@@ -201,11 +201,12 @@ The Editor’s Sound asset library panel provides import/cancel, refresh, short
 audition and explicit incomplete-import cleanup. The adjacent Sound cues panel
 uses these imported assets for versioned cue authoring.
 
-Admission fully decodes WAV, FLAC, MP3 or OGG through an owned FFmpeg process,
-preserving the probed rate and mono/stereo geometry. It rejects nonfinite or
-out-of-range decoded samples. Canonical identity includes the exact PCM hash,
-frame count, rate, channels and sample width; deduplication also checks the
-original bytes and conversion version. `open_canonical` verifies both retained
+Import validates the full WAV, FLAC, MP3 or OGG at its source rate through an
+owned FFmpeg process. It rejects nonfinite or out-of-range source samples.
+The store keeps the original file and a 24 kHz mono or stereo PCM copy.
+Canonical identity includes the exact PCM hash, frame count, rate, channels
+and sample width. Deduplication also checks the original bytes and conversion
+version. `open_canonical` verifies both retained
 files and holds their descriptors through use. Consumers must finish this
 context successfully before publishing a result.
 
@@ -337,15 +338,21 @@ The mixer regenerates the exact cue projection and refuses stale, unresolved or
 scope-crossing cues before conversion. Canonical asset descriptors must agree
 with immutable store facts; conflicting descriptors for the same identity are
 refused. Asset conversion retains the reviewed dialogue clock/channels and uses
-32-bit intermediate PCM. A fixed crop retains only its required converted prefix;
-repeated uses share one converted copy. All canonical bytes observed by conversion
+32-bit intermediate PCM. For v2 assets, 24 kHz books use the stored PCM.
+At other rates, FFmpeg converts a verified snapshot of the original directly
+to the book rate with soxr or the swr fallback. The projected frame count
+still comes from the stored PCM. Legacy v1 cues keep their original conversion.
+To prevent aliasing, re-import the original file and select the new asset for
+each affected cue. A fixed crop retains only its required converted prefix.
+Repeated uses share one converted copy. All canonical bytes observed by conversion
 are hashed, including the unused tail of a crop, and checked against the selected
 fingerprint. Dry content and selected canonical content are checked again before
 returning facts. Retained original files are not rewritten.
 
 Rendering uses at most 8,192 frames per block. The default logical staging budget
-is 4 GiB, counting the complete retained dry store, unique converted prefixes,
-and scoped output together. This is separate from immutable asset retention and
+is 4 GiB. It covers the complete retained dry store, unique converted prefixes,
+scoped output and the largest original snapshot needed at any one time.
+This is separate from immutable asset retention and
 does not represent filesystem allocation overhead. At most 128 simultaneous
 source voices are supported, including overlapping cycles within ambience. A
 conservative interval proof avoids costly preflight when possible. If that proof

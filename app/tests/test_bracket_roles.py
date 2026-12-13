@@ -1273,6 +1273,19 @@ class HtmlContextTests(unittest.TestCase):
         analyses = list(iter_chunk_quote_analyses(trailing, bracket_roles=self.ROLES))
         self.assertEqual([[1], [1]], [a["html_hints"] for a in analyses[-2:]])
 
+    def test_adaptive_split_preserves_html_lines_and_renumbers_hints(self):
+        prose = " ".join(f"Lamp {i} went dark." for i in range(40))
+        source = prose + "\n\n<input disabled>\n\n<audio muted>\n\n" + prose
+        params = support.get_params("lexical", bracket_roles={"angle": "speech"})
+        with patch.object(tp, "segment_chunk", return_value=[]) as request:
+            self.assertEqual([], tp.segment_chunk_adaptively(None, "stub", source, params))
+        whole, left, right = request.call_args_list
+        self.assertEqual(source, whole.args[2])
+        for call, tag, hints in ((left, "<input disabled>", [3]), (right, "<audio muted>", [1])):
+            analysis = call.kwargs["quote_analysis"]
+            self.assertEqual({call.args[2].index(tag): "borderline"}, analysis.get("html_lines"))
+            self.assertEqual(hints, analysis.get("html_hints"))
+
     def test_pure_markup_is_local_and_compact_numbers_the_hint_units(self):
         source = "<FORM>\n\n<input disabled>\n\n</FORM>"
         params = support.get_params("auto", bracket_roles=self.ROLES)

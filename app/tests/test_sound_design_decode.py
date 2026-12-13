@@ -55,8 +55,8 @@ class SoundDesignDecodeTests(unittest.TestCase):
 
     def test_resampler_choice_follows_the_ffmpeg_build(self):
         for text, expected in ((b'  configuration:\n    --enable-gpl\n    --enable-libsoxr\n', 'soxr'),
-                               (b'  configuration:\n    --enable-gpl\n    --disable-libsoxr-extra\n', 'swr2'),
-                               (b'', 'swr2')):
+                               (b'  configuration:\n    --enable-gpl\n    --disable-libsoxr-extra\n', 'swr3'),
+                               (b'', 'swr3')):
             with self.subTest(expected=expected), patch.object(decoder, '_run_owned_check', return_value=text) as run:
                 self.assertEqual(expected, decoder.get_sound_design_resampler())
                 self.assertEqual(['ffmpeg', '-hide_banner', '-buildconf'], run.call_args.args[0])
@@ -93,7 +93,7 @@ class SoundDesignDecodeTests(unittest.TestCase):
 
     def test_each_resampler_runs_its_pinned_filter(self):
         filters = {'soxr': 'aresample=24000:resampler=soxr:precision=28',
-                   'swr2': 'aresample=24000:resampler=swr:filter_size=256:cutoff=0.94:kaiser_beta=14'}
+                   'swr3': 'aresample=24000:resampler=swr:filter_size=256:cutoff=0.96:kaiser_beta=14'}
         for resampler, expected in filters.items():
             with self.subTest(resampler=resampler), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
@@ -127,7 +127,7 @@ class SoundDesignDecodeTests(unittest.TestCase):
                 self.assertEqual(expected, [timeout for _, timeout in calls])
 
     def test_allowance_boundaries_follow_the_resampled_frame_count(self):
-        resamplers = ['swr2'] + (['soxr'] if decoder.get_sound_design_resampler() == 'soxr' else [])
+        resamplers = ['swr3'] + (['soxr'] if decoder.get_sound_design_resampler() == 'soxr' else [])
         # (source rate, source frames, PCM allowance in bytes, stored frames or None if refused)
         cases = [(48000, 48000, 96000, 24000), (48000, 48001, 96000, None),
                  (192000, 192003, 96000, 24000), (192000, 192004, 96000, None),
@@ -141,6 +141,16 @@ class SoundDesignDecodeTests(unittest.TestCase):
                         patch.object(decoder, 'get_sound_design_resampler', return_value=resampler):
                     root = Path(directory).resolve()
                     sf.write(root/'source.wav', np.zeros(frames, dtype=np.int32), rate, subtype='PCM_32')
+                    if rate == 192000 and resampler == 'swr3':
+                        # swr's final flush depends on the filter and FFmpeg build.
+                        # Measure the uncapped output independently. With 0.96 on
+                        # FFmpeg 9, 192003 yields 24001 and 192004 yields 24000.
+                        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(root/'source.wav'),
+                            '-af', 'aresample=24000:resampler=swr:filter_size=256:cutoff=0.96:kaiser_beta=14',
+                            '-threads', '1', '-f', 'f64le', 'pipe:1'], check=True,
+                            capture_output=True, timeout=10).stdout
+                        self.assertIn(len(raw), (24000 * 8, 24001 * 8))
+                        stored = 24000 if len(raw) == 24000 * 8 else None
                     if stored is None:
                         with self.assertRaisesRegex(ValueError, 'allowance'):
                             self.decode(root, 'source.wav', pcm_limit=pcm_limit)
@@ -148,13 +158,14 @@ class SoundDesignDecodeTests(unittest.TestCase):
                         result = self.decode(root, 'source.wav', pcm_limit=pcm_limit)
                         self.assertEqual((stored, 24000), (result['frames'], result['frame_rate']))
             # The 24-hour cap counts seconds, so it allows 24 kHz frames per second.
-            for frames, stored in ((16000, 24000), (16001, None)):
-                with self.subTest(resampler=resampler, max_seconds=1, frames=frames), \
+            for rate, frames, stored in ((16000, 16000, 24000), (16000, 16001, None),
+                                         (48000, 30000, 15000), (48000, 48001, None)):
+                with self.subTest(resampler=resampler, max_seconds=1, rate=rate, frames=frames), \
                         tempfile.TemporaryDirectory() as directory, \
                         patch.object(decoder, 'get_sound_design_resampler', return_value=resampler), \
                         patch.object(decoder, 'MAX_SECONDS', 1):
                     root = Path(directory).resolve()
-                    sf.write(root/'source.wav', np.zeros(frames, dtype=np.int32), 16000, subtype='PCM_32')
+                    sf.write(root/'source.wav', np.zeros(frames, dtype=np.int32), rate, subtype='PCM_32')
                     if stored is None:
                         with self.assertRaisesRegex(ValueError, 'allowance'):
                             self.decode(root, 'source.wav')
@@ -173,25 +184,29 @@ class SoundDesignDecodeTests(unittest.TestCase):
                 self.decode(root, 'source.wav')
 
     def test_clipped_overshoot_is_counted_in_the_identity_and_logged(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            # Loud limited material: white noise driven 6 dB into a hard limiter.
-            limited = np.clip(2 * np.random.default_rng(3).standard_normal(48000), -1, 1)
-            sf.write(root/'loud.wav', limited, 48000, subtype='FLOAT')
-            with self.assertLogs(decoder.logger, 'WARNING') as logs:
-                result = self.decode(root, 'loud.wav')
-            actual = np.frombuffer((root/'asset.pcm').read_bytes(), dtype='<i4')
-            clipped = int(np.count_nonzero((actual == 2**31 - 1) | (actual == -2**31)))
-            self.assertGreater(clipped, 0)
-            resampler = decoder.get_sound_design_resampler()
-            self.assertEqual(f'{decoder.CONVERSION}:{resampler}:clipped={clipped}', result['conversion'])
-            self.assertIn(f'clipped {clipped} of 24000 samples', logs.output[0])
-            self.assertTrue(decoder.is_current_sound_design_conversion(result['conversion']))
-            # A source that stays inside full scale records nothing.
-            sf.write(root/'quiet.wav', .5 * limited, 48000, subtype='FLOAT')
-            with self.assertNoLogs(decoder.logger, 'WARNING'):
-                result = self.decode(root, 'quiet.wav', 'quiet.pcm')
-            self.assertEqual(f'{decoder.CONVERSION}:{resampler}', result['conversion'])
+        for channels in (1, 2):
+            with self.subTest(channels=channels), tempfile.TemporaryDirectory() as directory:
+                self.check_clipped_samples(Path(directory).resolve(), channels)
+
+    def check_clipped_samples(self, root, channels):
+        # Loud limited material: white noise driven 6 dB into a hard limiter.
+        limited = np.clip(2 * np.random.default_rng(3).standard_normal((48000, channels)), -1, 1)
+        sf.write(root/'loud.wav', limited, 48000, subtype='FLOAT')
+        with self.assertLogs(decoder.logger, 'WARNING') as logs:
+            result = self.decode(root, 'loud.wav')
+        actual = np.frombuffer((root/'asset.pcm').read_bytes(), dtype='<i4')
+        full_scale = (actual == 2**31 - 1) | (actual == -2**31)
+        self.assertTrue(full_scale.reshape(-1, channels).any(axis=0).all())
+        clipped = int(full_scale.sum())
+        resampler = decoder.get_sound_design_resampler()
+        self.assertEqual(f'{decoder.CONVERSION}:{resampler}:clipped={clipped}', result['conversion'])
+        self.assertIn(f'clipped {clipped} of {24000 * channels} samples', logs.output[0])
+        self.assertTrue(decoder.is_current_sound_design_conversion(result['conversion']))
+        # A source that stays inside full scale records nothing.
+        sf.write(root/'quiet.wav', .5 * limited, 48000, subtype='FLOAT')
+        with self.assertNoLogs(decoder.logger, 'WARNING'):
+            result = self.decode(root, 'quiet.wav', 'quiet.pcm')
+        self.assertEqual(f'{decoder.CONVERSION}:{resampler}', result['conversion'])
 
     def test_only_samples_past_full_scale_count_as_clipped(self):
         # Exactly full scale is a valid sample. Only the two values past it count.
@@ -204,7 +219,7 @@ class SoundDesignDecodeTests(unittest.TestCase):
             with patch.object(decoder, '_run_owned_check', side_effect=fake), \
                     self.assertLogs(decoder.logger, 'WARNING'):
                 result = self.decode(root, 'source.wav')
-            self.assertEqual(f'{decoder.CONVERSION}:swr2:clipped=2', result['conversion'])
+            self.assertEqual(f'{decoder.CONVERSION}:swr3:clipped=2', result['conversion'])
 
     def test_full_scale_resampled_source_clips_overshoot_and_is_not_refused(self):
         for rate in (48000, 22050):

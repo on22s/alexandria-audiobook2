@@ -199,9 +199,10 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
             return {"regions": []}
         return analyze_outer_quote_regions(unit)
 
-    use_analysis = TPG.get_segment_auto_quote_policy(params) or quote_analysis.get("html_lines")
+    use_analysis = (TPG.get_segment_auto_quote_policy(params) or quote_analysis.get("html_lines")
+                    or quote_analysis.get("initial_depth") or quote_analysis.get("unverified_carried_ranges"))
     return call_llm_for_entries(
-        client, model_name, sys_prompt, user_prompt, bounded,
+        client, model_name, sys_prompt, TPG.get_segment_user_prompt(user_prompt, quote_analysis), bounded,
         log_name="llm_responses.log", label="SEGMENT_COMPACT", max_retries=0,
         transform_entries=lambda rows: get_compact_entries(rows, units, analyze_unit, params=params),
         validate_entries=lambda entries: TPG.validate_segment_for_params(

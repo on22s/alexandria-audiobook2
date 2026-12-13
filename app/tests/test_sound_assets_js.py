@@ -31,6 +31,22 @@ class SoundAssetsJsTests(unittest.TestCase):
         result = subprocess.run(['node', '-e', script, str(SOURCE)], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_only_legacy_assets_off_the_24k_clock_warn_about_aliasing(self):
+        self.run_js(r'''
+const legacy = sample(), sameRate = sample('ready','b'), current = sample('ready','c');
+legacy.canonical.conversion = sameRate.canonical.conversion = 'ffmpeg-f64le-normalized-s32le-v1';
+legacy.canonical.frame_rate = 48000;
+current.canonical.conversion = 'ffmpeg-f64le-24000hz-normalized-s32le-v2:soxr';
+const ready = api.refresh();
+requests[0].resolve({assets:[legacy,sameRate,current,sample('incomplete','d')]});
+await ready;
+const notes = list.querySelectorAll('p').filter(node=>node.textContent.includes('aliasing'));
+assert.equal(notes.length,1);
+assert(list.children[0].children.includes(notes[0]));
+assert(notes[0].textContent.includes('Re-import'));
+assert(notes[0].textContent.includes('each cue'));
+''')
+
     def test_newer_refresh_wins_and_labels_remain_literal(self):
         self.run_js(r'''
 const old=api.refresh(),current=api.refresh();requests[1].resolve({assets:[sample()]});await current;
