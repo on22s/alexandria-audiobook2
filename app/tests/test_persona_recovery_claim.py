@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi import BackgroundTasks, HTTPException
+import book_state_transaction as books
 import core
 import voice_config_store as voice_store
 from routers import script, voices
@@ -115,10 +116,17 @@ class PersonaRecoveryClaimTests(unittest.TestCase):
                 before = self.config.read_bytes()
                 tasks = RejectTasks() if mode == 'register' else BackgroundTasks()
                 original = voice_store.atomic_json_write
+                failure = PermissionError('private config path')
                 with patch.object(voice_store, 'atomic_json_write',
-                                  side_effect=OSError('disk full') if mode == 'save' else original):
-                    with self.assertRaises((OSError, RuntimeError)):
+                                  side_effect=failure if mode == 'save' else original):
+                    with self.assertRaises(core.AppError if mode == 'save' else RuntimeError) as caught:
                         asyncio.run(voices.recover_persona(tasks, self.request()))
+                if mode == 'save':
+                    self.assertIs(failure, caught.exception.__cause__)
+                    self.assertEqual(409, caught.exception.status_code)
+                    self.assertEqual(books.BOOK_STORAGE_FAILURE_DETAIL, caught.exception.detail)
+                    self.assertEqual('safety.generation.book_recovery_detail', caught.exception.message_key)
+                    self.assertEqual({'detail': books.BOOK_STORAGE_FAILURE_DETAIL}, caught.exception.message_values)
                 self.assertFalse(self.state['persona']['running'])
                 self.assertNotIn('persona', core._task_claims)
                 self.assertFalse(self.state['persona']['accepts_manual_requests'])
