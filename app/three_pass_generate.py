@@ -137,10 +137,10 @@ def load_default_model_profiles(path=None):
         with open(path, encoding="utf-8") as handle:
             loaded = json.load(handle)
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Cannot load three-pass model profiles from {path}: {exc}") from exc
+        raise ValueError(f"Cannot load three-pass model profiles from {get_safe_file_name(path)}: {exc}") from exc
     if not isinstance(loaded, dict) or any(not isinstance(profile, dict)
                                            for profile in loaded.values()):
-        raise ValueError(f"Invalid three-pass model profiles in {path}: expected model-to-profile objects")
+        raise ValueError(f"Invalid three-pass model profiles in {get_safe_file_name(path)}: expected model-to-profile objects")
     return loaded
 
 
@@ -3731,7 +3731,7 @@ def _load_three_pass_checkpoint(output_path, fingerprint, chunk_count=None, *,
                     return None
             validate_three_pass_checkpoint(data, chunk_count)
         except (OSError, ValueError, UnicodeError) as exc:
-            raise RuntimeError(f"Invalid three-pass checkpoint {path}: {exc}") from exc
+            raise RuntimeError(f"Invalid three-pass checkpoint {get_safe_file_name(path)}: {exc}") from exc
     return data
 
 

@@ -647,6 +647,79 @@ runpy.run_path('review_script.py', run_name='__main__')
 class FatalErrorTests(unittest.TestCase):
     """A fatal error names the file it hit, never the folders above it."""
 
+    def test_relative_folders_are_cut_where_the_path_is_known(self):
+        # The words before a relative path can also be ordinary prose (#3113).
+        for name in ("Zq7 Dir/a.epub", "O'Zq7 Dir/a.epub", "d'Zq7 Dir/a.epub",
+                     "'q' Zq7 Dir/a.epub", "chunk 3'Zq7 Dir/a.epub", "ファイル'Zq7 Dir/a.epub"):
+            with self.subTest(name=name), patch.object(sys, 'argv', ['generate_script.py', name]), \
+                    redirect_stdout(io.StringIO()) as out:
+                with self.assertRaises(SystemExit):
+                    generate_script.main()
+                self.assertEqual('Processing book from: a.epub\nError: Input file not found: a.epub\n', out.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp, "Zq7 O'Brien Dir")
+            root.mkdir()
+            source, output = root / 'input.txt', root / 'saved.json'
+            text = 'Anne waited for the boat. Then she went back to town.'
+            source.write_text(text, encoding='utf-8')
+            entries = [dict(speaker='NARRATOR', instruct='Neutral.', text=text)]
+            with patch.object(sys, 'argv', ['generate_script.py', str(source), '--output', str(output)]), \
+                    patch.object(generate_script, 'get_runtime_data_dir', return_value=tmp), \
+                    patch.object(generate_script, 'load_app_config', return_value=CONFIG), \
+                    patch.object(generate_script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')), \
+                    patch.object(generate_script, 'make_run_client', return_value=None), \
+                    patch.object(generate_script, 'process_chunk_adaptively', return_value=(entries, False)), \
+                    redirect_stdout(io.StringIO()) as out:
+                generate_script.main()
+                self.assertIn('Output saved to: saved.json', out.getvalue())
+                self.assertNotIn('Zq7', out.getvalue())
+                source.write_text('\ufffd' * 100, encoding='utf-8')
+                with self.assertRaises(SystemExit):
+                    generate_script.main()
+                self.assertIn('repair_source_encoding.py', out.getvalue())
+                self.assertNotIn('Zq7', out.getvalue())
+
+        name = "Zq7 O'Brien Dir/book.json"
+        with patch('builtins.open', side_effect=OSError('denied')), self.assertRaises(ValueError) as caught:
+            tp.load_default_model_profiles(name)
+        self.assertEqual('Cannot load three-pass model profiles from book.json: denied', str(caught.exception))
+        with patch('builtins.open', return_value=io.StringIO('[]')), self.assertRaises(ValueError) as caught:
+            tp.load_default_model_profiles(name)
+        self.assertEqual('Invalid three-pass model profiles in book.json: expected model-to-profile objects',
+                         str(caught.exception))
+        with patch('os.path.exists', return_value=True), patch.object(tp, 'file_lock'), \
+                patch.object(tp, '_refuse_fenced_active_checkpoint'), \
+                patch.object(tp, 'load_generation_delta_checkpoint', side_effect=ValueError('bad data')), \
+                self.assertRaises(RuntimeError) as caught:
+            tp._load_three_pass_checkpoint(name, {})
+        self.assertEqual(f'Invalid three-pass checkpoint {Path(tp.three_pass_checkpoint_path(name)).name}: bad data',
+                         str(caught.exception))
+        with patch('os.path.exists', return_value=True), patch('builtins.open', side_effect=OSError('denied')), \
+                redirect_stdout(io.StringIO()), self.assertRaises(ValueError) as caught:
+            review.dedupe_speakers(None, 'fixture', [{'speaker': 'Anne', 'text': 'Hello.'}], name)
+        self.assertEqual('Invalid alias registry at book.json: denied', str(caught.exception))
+        for folder in ("Zq7 Dir", "O'Zq7 Dir", "d'Zq7 Dir", "'q' Zq7 Dir", "chunk 3'Zq7 Dir", "ファイル'Zq7 Dir"):
+            error = TimeoutError(f'Could not acquire file lock on {folder}/a.epub.lock within 5 seconds.')
+            with self.subTest(folder=folder):
+                self.assertEqual('TimeoutError (Could not acquire file lock on a.epub.lock within 5 seconds.)',
+                                 get_safe_error(error))
+        for text in ("Can't open a.mp3", "O'Brien's book", "progress 3/10 chunks"):
+            self.assertEqual(text, review.get_review_failure_message(ValueError(text)))
+
+    def test_traceback_keeps_format_counters_beside_private_paths(self):
+        for counter in ("print('%d/%d' % (done, total), done // total)", 'f"bad chunk {i}/{n}: {reason}"'):
+            with self.subTest(counter=counter), tempfile.TemporaryDirectory() as tmp:
+                source = f"show({counter}, 'Zq7 Books / a.epub', 'Zq7 Dir/b.epub')"
+                script = Path(tmp, 'worker.py')
+                script.write_text(source + '\n', encoding='utf-8')
+                try:
+                    exec(compile(source, str(script), 'exec'), {})
+                except NameError as error:
+                    trace = get_path_free_traceback(error)
+                self.assertIn(f"    show({counter}, ' a.epub', 'b.epub')\n", trace)
+                self.assertNotIn('Zq7', trace)
+
     def test_worker_import_crashes_report_only_file_names(self):
         # Fail on the first worker import after the hook, before any model code.
         crash = """

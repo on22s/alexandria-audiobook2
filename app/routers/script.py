@@ -133,8 +133,12 @@ from alexandria_alignment import (
     get_tolerant_xhtml_markup,
     Html5CommentMixin,
     get_xhtml_text_cut,
-    EPUB_CORRUPT_ARCHIVE_ERRORS,
+    EPUB_CORRUPT_ARCHIVE_ERRORS, EPUB_XML_DECL_MAX_BYTES,
     decode_epub_markup,
+    EpubMarkupRefusal,
+    get_epub_mixed_encoding_count,
+    get_epub_navigation_export_bytes,
+    get_epub_utf8_recovery,
     validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_safe_epub_member_name,
@@ -143,7 +147,7 @@ from alexandria_alignment import (
 )
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_navigation_omissions,
                           EpubMissingSpineResourceError, EpubResourceResolver,
-                          get_declared_manifest_paths,
+                          _prepare_navigation_import, get_declared_manifest_paths,
                           get_epub_manifest, get_epub_package, get_epub_toc_entries,
                           get_spine_index_by_key, get_spine_itemrefs,
                           is_html_document, is_linear_spine_item,
@@ -1355,6 +1359,16 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     return text, positions, anchor_counts, xml_stats
 
 
+def _apply_epub_encoding_warnings(report, data, visible, member, spine_index):
+    """Report only text kept in the script, under its own source encoding."""
+    for reason, count in (
+            ('literal_replacement_character', visible.count('\ufffd')),
+            ('ambiguous_mixed_encoding', get_epub_mixed_encoding_count(data, visible))):
+        if count:
+            report.apply_row('encoding_warning', resource=member, spine_index=spine_index,
+                             reason=reason, count=count)
+
+
 def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, include_report=False,
                       include_navigation_only=False):
     """Extract plain text from an EPUB file, ordered by spine (reading order).
@@ -1472,9 +1486,39 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 reason = 'unsafe_navigation_replaced_by_ncx' if used_ncx else 'unsafe_navigation_skipped'
             skipped.append((member, reason))
         navigation = skipped + navigation
+        navigation_head = None
+        if report is not None or (include_navigation_only and blocker is None):
+            # Export also keeps NCX files that supplied no titles. Check
+            # their retained bytes even when the upload omits the report.
+            reported = {resource for resource, _ in navigation}
+            checked = {resource for resource, reason in navigation if reason == 'selected_epub2_navigation'}
+            for item in toc_manifest.values():
+                if not is_ncx_document(item['media_type']):
+                    continue
+                try:
+                    member, _ = resolver.resolve(item['path'], context='navigation document')
+                except EpubAmbiguousResourceError:
+                    continue
+                if member and member not in checked and is_safe_epub_member_name(member):
+                    checked.add(member)
+                    if blocker is not None and member in reported:
+                        continue
+                    raw = zf.read(member)
+                    if report is not None and member not in reported:
+                        _prepare_navigation_import(raw, member, report)
+                    if blocker is None:
+                        try:
+                            get_epub_navigation_export_bytes(raw, member, retained_only=True)
+                        except EpubMarkupRefusal as error:
+                            blocker = error
         if report is not None:
             for resource, reason in navigation:
                 report.apply_row('navigation_source', resource=resource, reason=reason)
+                if reason in ('selected_epub2_navigation', 'selected_epub3_navigation'):
+                    # Inserted titles use the navigation codec, not the chapter's.
+                    # Keep only the bounded declaration for the report.
+                    with zf.open(resource) as stream:
+                        navigation_head = (resource, stream.read(EPUB_XML_DECL_MAX_BYTES + 3))
         toc_by_path = {}
         for path, fragment, label in toc_entries:
             toc_by_path.setdefault(path, []).append((fragment, label))
@@ -1633,6 +1677,12 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             hidden_count = xml_stats['hidden_elements']
             first_hidden_location = xml_stats['first_hidden_location']
             hidden_anchors = xml_stats['hidden_anchors']
+            if report is not None:
+                recovered_page = get_epub_utf8_recovery(html_bytes)
+                if recovered_page is not None:
+                    report.apply_row('encoding_warning', resource=href, spine_index=spine_index,
+                                     reason='recovered_utf8', count=1)
+                _apply_epub_encoding_warnings(report, recovered_page or html_bytes, text, href, spine_index)
             body_characters = len(text.strip())
             processed_paths.add(href)
             decisions = (_get_epub_toc_title_decisions(text, anchor_positions, targets,
@@ -1645,6 +1695,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     report.apply_resource_recovery(
                         context='spine', spine_index=spine_index, item_id=item_id,
                         href=declared_href, member=href)
+                if navigation_head is not None:
+                    member, head = navigation_head
+                    titles = '\n'.join(row['label'] for row in decisions
+                                       if row['reason'] == 'insert_navigation_label')
+                    _apply_epub_encoding_warnings(report, head, titles, member, spine_index)
                 for decision in decisions:
                     report.apply_row('navigation_target', resource=href, spine_index=spine_index,
                                      coordinate_scope='plain_resource_before_titles_and_normalization',
