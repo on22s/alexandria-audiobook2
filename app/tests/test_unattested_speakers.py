@@ -411,5 +411,52 @@ class UncasedScriptAttestationTest(unittest.TestCase):
         self.assertEqual([], build_roster([{"speaker": "太郎"}], compound_only))
 
 
+class InflectedNameTests(unittest.TestCase):
+    def check_name(self, name, source, attested):
+        from three_pass_generate import build_roster
+
+        expected = NAME_ATTESTATION_ATTESTED if attested else NAME_ATTESTATION_UNATTESTED
+        self.assertEqual(expected, get_name_attestation_verdict(name, source))
+        report = validate_attribution([{"type": "SPOKEN", "text": "Go."}],
+                                      [{"n": 0, "speaker": name}], source)
+        self.assertEqual([] if attested else ["speaker_not_in_source"],
+                         [finding["code"] for finding in report["findings"]])
+        self.assertEqual([name.upper()] if attested else [],
+                         build_roster([{"speaker": name}], source))
+
+    def test_korean_epenthesis_requires_batchim_and_a_complete_particle(self):
+        for particle in ("가", "를", "에게", "한테", "의", "와", "야", "께서", "처럼",
+                         "부터", "까지", "에게서도"):
+            with self.subTest(particle=particle):
+                self.check_name("지영", ("지영이" + particle + " 왔다. ") * 3, True)
+        self.check_name("민준", "민준이가 왔다. 민준이를 보았다. 민준이에게 물었다.", True)
+        self.assertEqual(NAME_ATTESTATION_UNVERIFIABLE,
+                         get_name_attestation_verdict("민준", "민준이가 왔다."))
+        for name, word in (("민수", "민수이가"), ("민준", "민준이름"),
+                           ("지영", "지영이가방"), ("지영", "지영이이"), ("지영", "김지영이가")):
+            with self.subTest(word=word):
+                self.check_name(name, (word + " ") * 3, False)
+
+    def test_sharp_s_preserves_capitalization_word_boundaries_and_counts(self):
+        for name, word in (("WEISS", "Weiß"), ("WEIß", "Weiss"), ("WEISS", "WEIẞ")):
+            with self.subTest(name=name, word=word):
+                self.check_name(name, f"Hier, sagte {word}.", True)
+        for source in ("Weißer.", "Schneeweiß.", "weiß.", "Weiß. weiss. weiß."):
+            with self.subTest(source=source):
+                self.check_name("WEISS", source, False)
+
+    def test_russian_cases_count_whole_capitalized_names_only(self):
+        for name, word in (("МАРИЯ", "Марию"), ("МАРИЯ", "Марии"), ("АННА", "Анной"),
+                           ("ОЛЬГА", "Ольги"), ("АЛЕКСЕЙ", "Алексею"), ("ИВАН", "Иваном"),
+                           ("ДМИТРИЙ", "Дмитрии"), ("ИГОРЬ", "Игорю"), ("ИЛЬЯ", "Ильёй")):
+            with self.subTest(name=name, word=word):
+                self.check_name(name, f"Ждали {word}.", True)
+        self.check_name("ИВАН", "Иван. Ивана. Ивану. Иваном. " + "Тихо. " * 1200, True)
+        for name, word in (("МАРИЯ", "Марину"), ("ИВАН", "Иванову"), ("АННА", "Аннет"),
+                           ("ИВАН", "ивану"), ("ИВАН", "Иванович"), ("IVAN", "Ivana")):
+            with self.subTest(name=name, word=word):
+                self.check_name(name, word + ".", False)
+
+
 if __name__ == "__main__":
     unittest.main()

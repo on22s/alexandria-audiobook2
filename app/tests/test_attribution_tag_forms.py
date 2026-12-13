@@ -429,3 +429,118 @@ class TagFormsTests(unittest.TestCase):
     def test_repeated_quote_remains_uncheckable(self):
         self.assertEqual({}, self.evidence('said Hallward.', ['BASIL HALLWARD'],
             '“Bring the lantern.” said Hallward.'))
+
+
+class SourceProofTests(unittest.TestCase):
+    def check_tag(self, source, names, expected, refused, *, text="Wait,", aliases=None, **context):
+        entries = [{"type": "SPOKEN", "text": text}]
+        proofs, continuations = get_attribution_tag_proofs(entries, source, names, aliases, **context)
+        self.assertEqual({}, continuations)
+        evidence = get_attribution_tag_evidence(entries, source, names, aliases, **context)
+        self.assertEqual({0: expected} if expected else {}, evidence)
+        for answer in names:
+            for cached in (None, evidence):
+                with self.subTest(source=source, answer=answer, cached=cached is not None):
+                    report = validate_attribution(
+                        entries, [{"n": 0, "speaker": answer}], source, known_names=names,
+                        tag_evidence=cached, speaker_aliases=aliases, **context)
+                    self.assertEqual(answer not in refused, report["passed"], report)
+                    if answer in refused:
+                        self.assertEqual(["speaker_contradicts_source_tag"],
+                                         [finding["code"] for finding in report["findings"]])
+        return proofs
+
+    def test_british_tags_keep_offsets_and_ignore_apostrophes(self):
+        names = {"MARA", "BEN"}
+        for opening, closing in (("‘", "’"), ("'", "'")):
+            for text in ("Wait,", "Can't O'Brien wait?"):
+                with self.subTest(opening=opening, text=text):
+                    source = f"{opening}{text}{closing} Mara said. Ben left."
+                    proof = self.check_tag(source, names, "MARA", {"BEN"}, text=text)[0]
+                    self.assertEqual("Mara", source[slice(*proof["name_bounds"])])
+                    self.assertEqual(text, source[slice(*proof["quote_bounds"])])
+        for source, text in (("Can't O'Brien wait? Mara said.", "t O"),
+                             ("'Wait!' Mara said, 'Go.'", "Wait!"),
+                             ("‘Wait,’ Mara said. ‘Wait,’ Ben said.", "Wait,"),
+                             ("“She cried, ‘Wait,’ Mara said.”", "Wait,"),
+                             ("“Wait,” Mara said. ‘Go.’", "Go."),
+                             ("‘Wait,’ Mara said. “Go.”", "Go."),
+                             ("‘Wait,’ Mara said, ‘Go.’", "Go.")):
+            with self.subTest(source=source):
+                self.check_tag(source, names, None, set(), text=text)
+        self.check_tag("'Wait,' said O'Brien.", {"O'BRIEN", "BEN"}, "O'BRIEN", {"BEN"})
+
+    def test_closing_tag_on_a_carried_quote_needs_a_known_opening(self):
+        names = {"MARA", "BEN"}
+        text = "under the stone,"
+        chunk = text + "” Mara whispered. Ben left."
+        self.check_tag(chunk, names, None, set(), text=text)
+        self.check_tag("“Look " + chunk, names, None, set(), text=text)
+        entries = [{"type": "SPOKEN", "text": part} for part in ("Look", text)]
+        self.assertEqual({1: "MARA"}, get_attribution_tag_evidence(entries, "“Look " + chunk, names))
+        for close in ('”', '"', '’', "'"):
+            source = text + close + " Mara whispered. Ben left."
+            proof = self.check_tag(source, names, "MARA", {"BEN"}, text=text, initial_depth=1)[0]
+            self.assertIsNone(proof["opener_offset"])
+            self.assertEqual(len(text), proof["closing_offset"])
+            self.assertEqual("Mara", source[slice(*proof["name_bounds"])])
+        self.check_tag("Look " + chunk, names, None, set(), text=text, initial_depth=1)
+        self.check_tag("“Thunder the stone,” Mara said.", names, None, set(), text=text)
+        self.check_tag("“Look " + chunk + " " + text, names, None, set(), text=text)
+        self.check_tag("Can't O'Brien wait? Mara said.", names, None, set(),
+                       text="Can", initial_depth=1)
+        self.check_tag('Wait," Mara said. "Go," Ben said.', names, "BEN", {"MARA"},
+                       text="Go,", initial_depth=1)
+
+    def test_unresolved_st_surnames_distinguish_clare_from_john(self):
+        self.check_tag("“Wait,” said St. John.", {"MR. ST. JOHN RIVERS", "BEA"}, None, set())
+        for spelling in ("St.", "Saint"):
+            for first, other in (("Clare", "John"), ("John", "Clare")):
+                with self.subTest(spelling=spelling, first=first):
+                    same = f"MR. {spelling} {first}".upper()
+                    wrong = f"DR. {spelling} {other}".upper()
+                    self.check_tag(f"“Wait,” said St. {first}.",
+                                   {same, f"DR. {spelling} {first}".upper(), wrong, "BEA"}, None, {wrong})
+                    bare = f"ST. {first}".upper()
+                    different = f"SAINT {other}".upper()
+                    self.check_tag(f"“Wait,” said Mr. {spelling} {first}.",
+                                   {bare, different, "BEA"}, None, {different})
+
+    def test_mrs_st_clare_does_not_identify_the_untitled_person(self):
+        source = "“Wait,” said Mrs. St. Clare."
+        names = {"ST. CLARE", "MR. ST. CLARE", "BEA"}
+        self.check_tag(source, names, None, {"MR. ST. CLARE"})
+        self.check_tag(source, names | {"MRS. ST. CLARE"}, "MRS. ST. CLARE", names)
+
+    def test_saint_after_a_title_needs_one_compatible_roster_name(self):
+        for printed, listed in (("Saint", "ST."), ("St.", "SAINT")):
+            for surname in ("John", "Clare"):
+                with self.subTest(printed=printed, surname=surname):
+                    source = f"“Wait,” said Mr. {printed} {surname}."
+                    names = {f"MR. {listed} JOHN", f"MR. {listed} CLARE"}
+                    expected = f"MR. {listed} {surname}".upper()
+                    self.check_tag(source, names, expected, names - {expected})
+                    self.check_tag(source, {"ST. " + surname.upper(), "BEA"}, None, set())
+        self.check_tag("“Wait,” said Mr. Saint John.", {"MR. ST. JOHN", "MR ST JOHN", "BEA"},
+                       None, set())
+        self.check_tag("“Wait,” said Mr. Saint John.", {"MR. SAINT JOHN RIVERS", "BEA"},
+                       "MR. SAINT JOHN RIVERS", {"BEA"})
+        self.check_tag("“Wait,” said Saint Clare.", {"MR. ST. CLARE", "BEA"}, None, {"MR. ST. CLARE"})
+
+    def test_mrs_initial_keeps_surname_in_proof_and_unresolved_subject(self):
+        for tag in ("said Mrs. J. Vale.", "Mrs. J. Vale said."):
+            with self.subTest(tag=tag):
+                source = "“Wait,” " + tag
+                names = {"MR. J. VALE", "MRS. J. VALE", "J. VALE", "BEA"}
+                proof = self.check_tag(source, names, "MRS. J. VALE", names - {"MRS. J. VALE"})[0]
+                self.assertEqual("Mrs. J. Vale", source[slice(*proof["name_bounds"])])
+                unresolved = self.check_tag(source, {"J. VALE", "BEA"}, None, set())
+                self.assertEqual({0: "Mrs. J. Vale"}, unresolved.unresolved_titles)
+                self.check_tag(source, names | {"MRS J VALE"}, None, {"MR. J. VALE", "J. VALE"})
+
+    def test_sr_alias_abstains_but_sister_does_not_mean_senior(self):
+        for target in ("SISTER ADA VALE", "SAINT ADA VALE"):
+            self.check_tag("“Wait,” said Sr. Vale.", {target, "BEA"}, None, set(),
+                           aliases={"VALE": target})
+        self.check_tag("“Wait,” said Sister Mary.", {"SR MARY", "MARY SR", "BEA LEE"},
+                       "SISTER MARY", {"MARY SR", "BEA LEE"})
