@@ -1955,22 +1955,52 @@ class ShortChineseNavigationTests(unittest.TestCase):
             self._check(label, heading=f'<h2>{label}</h2>')
         self._check('1. 尴尬', heading='<h2>1. 尴尬!</h2>')
         self._check('Chapter 12 缁堢珷', codec='gbk', heading='<h2>Chapter 12 缁堢珷</h2>')
+        self._check('Chapter 12 缁堢珷', codec='gbk',
+                    heading='<h2>Chapter 12 缁堢珷</h2><h3>12 终章</h3>')
 
     def test_stronger_fuzzy_heading_decides_despite_a_shared_prefix(self):
-        for title in ('Chapter 12: 尴尬', 'Chapter 12 尴尬！'):
+        for title in ('Chapter 12: 尴尬', 'Chapter 12 尴尬！', 'Chapter Twelve 尴尬'):
             with self.subTest(title=title):
                 self._check('Chapter 12 尴尬', heading=f'<h2>{title}</h2>', spoken=title)
         self._check('Chapter 12 缁堢珷', codec='gbk', heading='<h2>Chapter 12 缁堢珷！</h2>')
+        # Both readings qualify. The UTF-8 match scores 1, the GBK match 6/7.
+        self._check('Chapter 12 尴尬', heading='<h2>XII 尴尬</h2><h3>灏村艾。</h3>', spoken='XII 尴尬')
+
+    def test_ascii_heading_cannot_change_a_gbk_title(self):
+        for label, heading, spoken in (
+                ('Chapter 12 皎潔', '<h2>Chapter 12</h2>', 'Chapter 12'),
+                ('Chapter 12 皎潔', '<h2>Chapter 12</h2><h3>皎潔</h3>', 'Chapter 12'),
+                ('Chapter 12 一聽', '<h2>Chapter 12</h2>', 'Chapter 12'),
+                ('Part 1. 皎潔', '<h2>Part 1.</h2>', 'Part 1.')):
+            with self.subTest(heading=heading):
+                self._check(label, codec='gbk', heading=heading, chapter_codec='gbk', spoken=spoken)
+
+    def test_fuzzy_limits_apply_before_removing_ascii(self):
+        for prefix, number in (('A' * 499, '1'), ('A', '1' * 499)):
+            self._check(prefix + '尴尬', heading=f'<h2>{number}尴尬</h2>',
+                        expected=prefix + '灏村艾', spoken=number + '尴尬', warning=True)
 
     def test_equal_fuzzy_scores_leave_the_choice_to_character_evidence(self):
-        # Both readings score 24/27 against their best heading. The tier alone warns.
+        # Neither partial heading clears the threshold.
         self._check('Chapter 12 尴尬', heading='<h2>Chapter 12! 尴?</h2><h3>Chapter 12! 灏</h3>',
                     expected='Chapter 12 灏村艾', spoken='Chapter 12! 尴?', warning=True)
+        # Both readings score 1 after removing ASCII. The tier alone warns.
+        self._check('Chapter 12 尴尬', heading='<h2>12 尴尬</h2><h3>12 灏村艾</h3>',
+                    expected='Chapter 12 灏村艾', spoken='12 尴尬', warning=True)
 
     def test_mixed_script_utf8_reading_warns_without_heading_evidence(self):
         for label in ('爱α恨', '爱а恨', 'α爱恨'):
             self._check(label, expected=label.encode().decode('gbk'), body='这是正文。', warning=True)
         self._check('爱α恨', heading='<h2>爱α恨</h2>')
+
+    def test_mixed_letters_in_separate_labels_warn_for_the_whole_document(self):
+        # One encoding must cover both labels, even when only one contains a Latin letter.
+        raw = ('<?xml version="1.0" encoding="GBK"?>'
+               '<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+               '<a href="a">é</a><a href="b">尴尬</a></nav>').encode()
+        prepared, warnings = alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml')
+        self.assertEqual(['茅', '灏村艾'], [link.text for link in ET.fromstring(prepared)])
+        self.assertEqual(['ambiguous_navigation_encoding'], [w['reason'] for w in warnings])
 
     def test_book_title_does_not_vote_for_a_chapter_label(self):
         # The declared reading matches the book title repeated in the XHTML head.

@@ -972,9 +972,17 @@ class EpubNavigationEvidence:
                 if label in headings or label == anchors.get(fragment):
                     exact.add(choice)
                 elif not exact and len(label) <= 500:
+                    # A shared chapter number can favour the shorter decoding.
+                    # Only the non-ASCII text can support a fuzzy match.
+                    label_text = ''.join(c for c in label if not c.isascii())
+                    if not label_text:
+                        continue
                     for heading in headings | {anchors.get(fragment, '')}:
-                        if len(heading) <= 500:
-                            ratio = difflib.SequenceMatcher(None, label, heading).ratio()
+                        if len(heading) > 500:
+                            continue
+                        heading_text = ''.join(c for c in heading if not c.isascii())
+                        if heading_text:
+                            ratio = difflib.SequenceMatcher(None, label_text, heading_text).ratio()
                             if ratio >= _TITLE_PRESENT_RATIO:
                                 best[choice] = max(best[choice], ratio)
         if exact:
