@@ -171,12 +171,21 @@ def get_source_word_lists(text: str) -> tuple:
 _XHTML_NS = 'http://www.w3.org/1999/xhtml'
 
 
-def is_html_hidden_attrs(attrs, *, element_namespace) -> bool:
-    """Return whether an element carries the HTML ``hidden`` attribute.
+def is_aria_hidden(attrs, *, html_names=False) -> bool:
+    """ARIA applies to spoken labels and prose in every vocabulary."""
+    items = attrs.items() if hasattr(attrs, 'items') else attrs or ()
+    return any((name.lower() if html_names else name) == 'aria-hidden'
+               and (value or '').strip().lower() == 'true'
+               for name, value in items)
 
-    This matches what both Chrome and Firefox do when they render an XHTML
-    document as XML, attribute for attribute. An element is hidden only when
-    **both** hold:
+
+def is_html_hidden_attrs(attrs, *, element_namespace) -> bool:
+    """Return whether narration skips this element and its descendants.
+
+    An unqualified aria-hidden="true" silences any vocabulary. A child
+    cannot override a hidden ancestor. HTML ``hidden`` is more restricted.
+
+    The HTML attribute hides an element only when **both** hold:
 
     * the element itself is in the XHTML namespace
       (``http://www.w3.org/1999/xhtml``), and
@@ -193,7 +202,7 @@ def is_html_hidden_attrs(attrs, *, element_namespace) -> bool:
     Attribute *values* do not matter: ``hidden=""``, ``hidden="hidden"``,
     ``hidden="false"`` and ``hidden="until-found"`` all hide. ``until-found``
     is treated as hidden because find-in-page reveal does not occur during
-    linear audiobook narration. ``aria-hidden``, ``data-hidden`` and CSS
+    linear audiobook narration. ``data-hidden`` and CSS
     ``display:none`` are out of scope.
 
     One predicate for script extraction, XML subtree omission, EPUB read-aloud
@@ -201,6 +210,8 @@ def is_html_hidden_attrs(attrs, *, element_namespace) -> bool:
     element's resolved namespace: Expat/ElementTree paths pass the URI or ``''``
     for the null namespace, never ``None``.
     """
+    if is_aria_hidden(attrs):
+        return True
     if not attrs or element_namespace != _XHTML_NS:
         return False
     names = attrs.keys() if hasattr(attrs, 'keys') else (name for name, _value in attrs)
@@ -1145,17 +1156,19 @@ XHTML_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
 _PREFIXED_TAG = re.compile(r'<[^\s<>/:!?="\']+:')
 
 
-def is_xhtml_skipped_tag(name, namespace='', *, xhtml_root=True, skip_set=HTML_SKIPPED_TAGS):
-    """Match skipped names throughout XHTML, including embedded vocabularies.
+def is_xhtml_skipped_tag(name, namespace='', *, xhtml_root=True, in_body=False,
+                         skip_set=HTML_SKIPPED_TAGS):
+    """Foreign vocabularies can use script, style and title as body prose.
 
-    `name` may be a qualified name such as `x:script`; the part after the
-    colon is matched. Import also accepts documents whose root is outside XHTML. Keep their
-    foreign prefixed prose. Read-aloud refuses those documents at the root.
+    Keep XHTML and unqualified HTML names silent. Outside an XHTML root,
+    preserve import's historical treatment of foreign prefixed prose.
     """
-    is_skip = name.lower() in skip_set or (
-        ':' in name and (xhtml_root or namespace in ('', _XHTML_NS, 'http://www.w3.org/2000/svg'))
-        and name.rpartition(':')[2].lower() in skip_set)
-    return is_skip
+    local = name.rpartition(':')[2].lower()
+    if local not in skip_set:
+        return False
+    if xhtml_root:
+        return not in_body or namespace in ('', _XHTML_NS)
+    return ':' not in name or namespace in ('', _XHTML_NS, 'http://www.w3.org/2000/svg')
 
 
 def _needs_xhtml_text_projection(text):
@@ -1164,7 +1177,74 @@ def _needs_xhtml_text_projection(text):
 
 def needs_xhtml_projection(text):
     """Only a well-formed chapter can use the extra XML rules (#2660)."""
-    return _needs_xhtml_text_projection(text) or bool(_PREFIXED_TAG.search(text))
+    # A second default namespace can introduce unprefixed foreign children.
+    return (_needs_xhtml_text_projection(text) or bool(_PREFIXED_TAG.search(text))
+            or text.count('xmlns') > 1)
+
+
+def is_foreign_namespace(namespace):
+    return namespace not in ('', _XHTML_NS)
+
+
+def is_foreign_label_boundary(parent_namespace, child_namespace):
+    """Only a foreign child of a foreign parent separates labels.
+
+    The label text itself can be XHTML, as in SVG foreignObject or MathML mtext.
+    """
+    return is_foreign_namespace(parent_namespace) and is_foreign_namespace(child_namespace)
+
+
+class ForeignLabelSpacing:
+    """Delay a label boundary until the next text run in this graphic.
+
+    Track foreign elements by depth so embedded XHTML can supply label
+    text without its inline tags becoming label boundaries themselves.
+    """
+
+    def __init__(self):
+        self._foreign = {}
+        self._outer = []
+        self._has_text = False
+        self._pending = False
+
+    def start_element(self, depth, namespace):
+        if is_foreign_namespace(namespace):
+            self._foreign[depth] = namespace
+            if is_foreign_label_boundary(self._foreign.get(depth - 1, ''), namespace):
+                self._pending = self._pending or bool(self._has_text)
+            else:
+                # A graphic inside XHTML starts its own labels. Its first
+                # run can still supply the next label of the outer graphic.
+                self._outer.append((self._has_text, self._pending))
+                self._has_text = None
+
+    def end_element(self, depth):
+        if depth in self._foreign:
+            namespace = self._foreign.pop(depth)
+            if is_foreign_label_boundary(self._foreign.get(depth - 1, ''), namespace):
+                self._pending = self._pending or bool(self._has_text)
+            else:
+                outer_text, outer_pending = self._outer.pop()
+                # Only an empty root restores both flags. After a run,
+                # keep its last character but discard any inner gap.
+                if self._has_text is None or not self._foreign:
+                    self._has_text, self._pending = outer_text, outer_pending
+                else:
+                    self._pending = False
+
+    def consume_ruby(self, collector):
+        """Consume one spoken run, even when a reading replaces the base."""
+        spoken = collector.get_spoken_text()
+        return self.consume_text(spoken), spoken
+
+    def consume_text(self, text):
+        """Return whether this visible run needs a leading soft space."""
+        if not self._foreign or not text:
+            return False
+        space = self._pending and not text[0].isspace()
+        self._has_text = not text[-1].isspace()
+        self._pending = False
+        return space
 
 
 def get_tolerant_xhtml_markup(text):
@@ -1262,6 +1342,125 @@ class Html5CommentMixin:
     def close(self):
         self._html5_at_end = True
         super().close()
+
+
+HTML_HEADINGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
+HTML_BLOCKS = HTML_HEADINGS | {
+    'p', 'li', 'blockquote', 'dt', 'dd', 'figcaption', 'pre', 'td', 'th', 'address',
+}
+HTML_CONTAINERS = frozenset({
+    'div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'figure',
+    'ul', 'ol', 'dl', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'fieldset', 'nav', 'hgroup',
+})
+HTML_VOID_TAGS = frozenset({
+    'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+    'link', 'meta', 'param', 'source', 'track', 'wbr',
+})
+
+
+class HtmlFlowParser(Html5CommentMixin, HTMLParser):
+    """Balance optional ends before applying inherited aria-hidden in text/html.
+
+    Track open positions by tag. A nested list or table shields the outer
+    item, and an unmatched end never needs a scan of the whole stack.
+    """
+    _CELLS = {'td', 'th', 'caption', 'colgroup'}
+    _ROWS = _CELLS | {'tr'}
+    _TABLE = _ROWS | {'thead', 'tbody', 'tfoot'}
+    _RULES = {
+        'li': ({'li'}, {'ol', 'ul', 'menu'}),
+        'dt': ({'dt', 'dd'}, {'dl'}),
+        'dd': ({'dt', 'dd'}, {'dl'}),
+        'td': (_CELLS, {'table', 'tr'}),
+        'th': (_CELLS, {'table', 'tr'}),
+        'tr': (_ROWS, {'table'}),
+        'option': ({'option'}, {'optgroup', 'select', 'datalist'}),
+        'optgroup': ({'option', 'optgroup'}, {'select'}),
+        'rt': ({'rt', 'rp'}, {'ruby'}),
+        'rp': ({'rt', 'rp'}, {'ruby'}),
+    }
+    _P_END = HTML_BLOCKS | HTML_CONTAINERS | {'hr', 'details', 'summary', 'form'}
+
+    def __init__(self, *, html_rcdata):
+        super().__init__()
+        self._xhtml = not html_rcdata
+        if html_rcdata:
+            self.CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + tuple(HTML_RCDATA_TAGS)
+        self.parts = []
+        self._open = []
+        self._positions = {}
+        self._aria_depth = None
+
+    def _close_from(self, depth):
+        while len(self._open) > depth:
+            tag = self._open.pop()
+            self._positions[tag].pop()
+            if self._aria_depth is None:
+                self.on_end(tag)
+            elif self._aria_depth == len(self._open):
+                self._aria_depth = None
+
+    def _close_implied(self, targets, scopes):
+        boundary = max((self._positions[t][-1] for t in scopes if self._positions.get(t)),
+                       default=-1)
+        # A new row closes both the cell and the row. Close the outermost
+        # applicable tag, without crossing a nested table.
+        depth = min((self._positions[t][-1] for t in targets if self._positions.get(t)
+                     and self._positions[t][-1] > boundary), default=len(self._open))
+        self._close_from(depth)
+
+    def handle_starttag(self, tag, attrs):
+        if self._xhtml:
+            self.on_start(tag, attrs)
+            return
+        if self._positions.get('p') and tag in self._P_END:
+            self._close_implied({'p'}, {'button', 'table', 'td', 'th', 'template'})
+        if tag in HTML_HEADINGS and self._open and self._open[-1] in HTML_HEADINGS:
+            self._close_from(len(self._open) - 1)
+        if tag in self._RULES:
+            self._close_implied(*self._RULES[tag])
+        elif tag in self._TABLE:
+            self._close_implied(self._TABLE, {'table'})
+        hidden = is_aria_hidden(attrs)
+        if tag not in HTML_VOID_TAGS:
+            if hidden and self._aria_depth is None:
+                self._aria_depth = len(self._open)
+            self._positions.setdefault(tag, []).append(len(self._open))
+            self._open.append(tag)
+        if self._aria_depth is None and not hidden:
+            self.on_start(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if self._xhtml:
+            self.on_end(tag)
+        elif self._positions.get(tag):
+            self._close_from(self._positions[tag][-1])
+
+    def handle_data(self, data):
+        if self._aria_depth is None:
+            self.on_text(data)
+
+    # Alignment feeds the surviving markup to its usual BeautifulSoup reader.
+    # The importer consumes the same events directly, retaining anchor offsets.
+    def on_start(self, tag, attrs):
+        self.parts.append(self.get_starttag_text())
+
+    def on_end(self, tag):
+        self.parts.append(f'</{tag}>')
+
+    def on_text(self, data):
+        self.parts.append(data if self.cdata_elem else escape(data, quote=False))
+
+    @staticmethod
+    def needs_aria_projection(text):
+        """HTMLParser folds attribute names, even on the malformed XHTML fallback."""
+        return 'aria-hidden' in text.lower()
+
+    @classmethod
+    def get_visible_markup(cls, markup):
+        parser = cls(html_rcdata=True)
+        parser.feed(markup)
+        return ''.join(parser.parts)
 
 
 def _count_decode_marks(text):
@@ -1410,7 +1609,7 @@ def _is_marked_damage_narrated(marked, *, partial=False,
         return True  # the walk below cannot read it either
     # Check the same XML projection that load_epub hands to ebooklib.
     hidden = (strip_hidden_xml(marked) if EPUB_AVAILABLE and (
-        'hidden' in marked or _needs_xhtml_text_projection(marked)) else None)
+        'hidden' in marked or needs_xhtml_projection(marked) or HTML_SKIP_OPEN_RE.search(marked)) else None)
     if hidden is not None and not hidden.omitted:
         hidden = None
     if EPUB_AVAILABLE and _is_decode_damage_narrated_by_load_epub(
@@ -2606,7 +2805,7 @@ _NONSPOKEN_TAGS = frozenset({'script', 'style'})
 
 def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                      omit_processing_instructions=False, empty_cdata=False,
-                     literal_entities=False,
+                     literal_entities=False, project_foreign=False,
                      doctype_hazard=None, on_element=None, omit_xhtml_head=False,
                      keep_subtree_at=None, relocate_element=None):
     """Cut ignored and hidden subtrees out of a well-formed XML document.
@@ -2617,6 +2816,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     self-closing start-tag detection and the subtree cut; each caller keeps
     only its own extra work::
 
+    * ``project_foreign`` - alignment needs neutral foreign names even
+      on its ordinary hidden-only walk. Keep its original prolog and head.
     * ``skip_tags`` - extraction applies :func:`is_xhtml_skipped_tag`.
       It reads CDATA as literal text.
     * ``literal_entities`` - keep internal entity references literal in
@@ -2700,7 +2901,6 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     ignored_depth = 0
     ignored_self_closing = False
     in_hidden = False
-    non_spoken_depth = 0
     head_depth = 0
     head_title_depth = 0
     omitted = False
@@ -2709,7 +2909,12 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     visible_text_remains = False
     saw_visible_element = False
     ns_stack = [{}]
-    prefixed_ends = set()
+    renamed_ends = {}
+    labels = ForeignLabelSpacing()
+    ruby = None
+    ruby_depth = ruby_offset = fallback_depth = 0
+    body_depth = 0
+    non_spoken = set()
     seen_root = False
     xhtml_root = False
     doctype_hazard_found = False
@@ -2770,10 +2975,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal cursor, omitted
         if not parameter and not ignored_depth and seen_root and name in internal_entities:
             start = parser.CurrentByteIndex
-            candidate.extend(view[cursor:start])
-            candidate.extend(b'&amp;')
             # The literal reference itself survives as visible text.
             character_data(name)
+            candidate.extend(view[cursor:start])
+            candidate.extend(b'&amp;')
             cursor = start + 1
             omitted = True
 
@@ -2802,11 +3007,11 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
 
     def start_element(name, attrs):
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
-        nonlocal non_spoken_depth, head_depth, head_title_depth
+        nonlocal head_depth, head_title_depth, body_depth
         nonlocal omitted, saw_hidden, seen_root, xhtml_root, pending_ignored
         nonlocal saw_visible_element, ignored_head, head_invisible_depth
         nonlocal saw_body, head_body_start, keep_depth, head_hidden
-        nonlocal keep_self_closing
+        nonlocal keep_self_closing, ruby, ruby_depth, ruby_offset, fallback_depth
         start = parser.CurrentByteIndex
         if start < 0:
             raise ValueError('invalid XML: element position unavailable')
@@ -2838,9 +3043,13 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             head_depth += 1
         elif local == 'title' and head_depth:
             head_title_depth += 1
-        if local in _NONSPOKEN_TAGS:
-            non_spoken_depth += 1
-        is_skip = is_xhtml_skipped_tag(name, namespace, xhtml_root=xhtml_root, skip_set=skip_set)
+        if exact_local == 'body':
+            body_depth += 1
+        skipped_name = is_xhtml_skipped_tag(
+            name, namespace, xhtml_root=xhtml_root, in_body=bool(body_depth))
+        if local in _NONSPOKEN_TAGS and skipped_name:
+            non_spoken.add(len(ns_stack))
+        is_skip = local in skip_set and (skipped_name or local not in HTML_SKIPPED_TAGS)
         if keep_depth:
             keep_depth += 1
         elif keep_subtree_at is not None and start == keep_subtree_at:
@@ -2890,13 +3099,44 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         if on_element is not None and is_hidden:
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
         if not (is_skip or is_hidden or is_head):
+            if skip_set and xhtml_root and body_depth:
+                if ruby is not None:
+                    if local == _RUBY_FALLBACK_TAG:
+                        fallback_depth += 1
+                    elif local == _RUBY_READING_TAG and not fallback_depth:
+                        ruby.start_reading()
+                elif local == _RUBY_TAG:
+                    # The standalone alignment CLI has the repo root on
+                    # sys.path. The app imports its modules by bare name.
+                    try:
+                        from ruby_text import RubyCollector
+                    except ModuleNotFoundError:
+                        from app.ruby_text import RubyCollector
+                    ruby = RubyCollector()
+                    ruby_depth = len(ns_stack)
+                    # Remember the projected offset before any prefix
+                    # rewrite or hidden cut changes the length of the tag.
+                    candidate.extend(view[cursor:start])
+                    cursor = start
+                    ruby_offset = len(candidate)
+                else:
+                    labels.start_element(len(ns_stack), namespace)
             # HTMLParser has no namespace stack. Give XHTML blocks their
             # local names so adjacent prefixed paragraphs stay separate.
+            replacement = None
             if skip_set and prefix and namespace == _XHTML_NS:
+                replacement = exact_local.encode('utf-8')
+            elif ((skip_set or project_foreign) and xhtml_root
+                  and local in HTML_SKIPPED_TAGS and not skipped_name):
+                # A bare foreign script/style would switch HTMLParser to raw
+                # text. Keep the attributes and give both tokenizers a neutral name.
+                replacement = b'aa2-foreign'
+            if replacement is not None:
                 if not _xml_start_tag_end(data, start)[1]:
-                    prefixed_ends.add(len(ns_stack))
+                    renamed_ends[len(ns_stack)] = replacement
                 candidate.extend(view[cursor:start + 1])
-                cursor = start + 1 + len(prefix.encode('utf-8')) + 1
+                candidate.extend(replacement)
+                cursor = start + 1 + len(name.encode('utf-8'))
                 omitted = True
             saw_visible_element = True
             if exact_local == 'body':
@@ -2919,19 +3159,34 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
 
     def end_element(name):
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
-        nonlocal non_spoken_depth, head_depth, head_title_depth
+        nonlocal head_depth, head_title_depth, body_depth
         nonlocal pending_ignored, ignored_head, head_invisible_depth, keep_depth
-        nonlocal kept_output
-        if len(ns_stack) in prefixed_ends:
-            prefixed_ends.remove(len(ns_stack))
+        nonlocal kept_output, ruby, fallback_depth, omitted
+        local = name.rpartition(':')[2].lower()
+        if ruby is not None and not ignored_depth:
+            if len(ns_stack) == ruby_depth:
+                space, _ = labels.consume_ruby(ruby)
+                if space:
+                    candidate[ruby_offset:ruby_offset] = b' '
+                    omitted = True
+                ruby = None
+            elif local == _RUBY_FALLBACK_TAG:
+                fallback_depth -= 1
+            elif local == _RUBY_READING_TAG and not fallback_depth:
+                ruby.end_reading()
+        else:
+            labels.end_element(len(ns_stack))
+        if len(ns_stack) in renamed_ends:
             end = parser.CurrentByteIndex
             candidate.extend(view[cursor:end + 2])
-            cursor = end + 2 + len(name.partition(':')[0].encode('utf-8')) + 1
+            candidate.extend(renamed_ends.pop(len(ns_stack)))
+            cursor = end + 2 + len(name.encode('utf-8'))
+        if len(ns_stack) in non_spoken:
+            non_spoken.remove(len(ns_stack))
+        if name.rpartition(':')[2] == 'body':
+            body_depth -= 1
         if len(ns_stack) > 1:
             ns_stack.pop()
-        local = name.rpartition(':')[2].lower()
-        if local in _NONSPOKEN_TAGS and non_spoken_depth:
-            non_spoken_depth -= 1
         if local == 'title' and head_title_depth:
             head_title_depth -= 1
         elif local == 'head' and head_depth:
@@ -2986,19 +3241,29 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
 
     def character_data(text):
         nonlocal hidden_text_removed, visible_text_remains, dropped_text_line
+        nonlocal cursor, omitted
+        if not ignored_depth and ruby is not None:
+            if not fallback_depth:
+                ruby.add(text)
+        elif not ignored_depth and labels.consume_text(text):
+            start = parser.CurrentByteIndex
+            candidate.extend(view[cursor:start])
+            candidate.extend(b' ')
+            cursor = start
+            omitted = True
         if not text.strip():
             return
         dropped = False
         if ignored_depth:
-            if in_hidden and not non_spoken_depth and not head_title_depth:
+            if in_hidden and not non_spoken and not head_title_depth:
                 hidden_text_removed = True
-            elif (ignored_head and not head_invisible_depth and not non_spoken_depth
+            elif (ignored_head and not head_invisible_depth and not non_spoken
                   and not head_title_depth):
                 dropped = True
         else:
-            if not non_spoken_depth and not head_depth:
+            if not non_spoken and not head_depth:
                 visible_text_remains = True
-            dropped = is_dropping_outside_keep() and not non_spoken_depth
+            dropped = is_dropping_outside_keep() and not non_spoken
         if dropped and dropped_text_line is None:
             dropped_text_line = parser.CurrentLineNumber
 
@@ -3119,7 +3384,7 @@ def strip_hidden_xml(content):
                 if _ensure_head_body_decision(content, cut.visible):
                     return get_xhtml_text_cut(content, keep_subtree_at=cut.head_body_start)
             return cut
-        return cut_xml_subtrees(content)
+        return cut_xml_subtrees(content, project_foreign=True)
     except (UnicodeEncodeError, UnicodeDecodeError, ValueError, TypeError,
             LookupError):
         return None
@@ -3563,13 +3828,12 @@ def load_epub(path: str | BinaryIO) -> str:
         # replacements, including text that escaped the hidden-element scan.
         decoded_text, declared_usable, _bomless_utf16 = _decode_epub_markup_checked(
             content, item.get_name())
-        item.content = _utf8_markup(decoded_text)
         considered_documents += 1
         # One predicate (Rule 15) decides hidden handling for every path:
         # application/xhtml+xml AND well-formed XML. The well-formedness answer
         # comes from the same XML walk that finds hidden regions, using the
-        # extraction pass's own Expat configuration. Malformed XHTML and every
-        # other media type keep origin/main's narrated output exactly.
+        # extraction pass's own Expat configuration. Tolerant input still
+        # honors aria-hidden, independently of the XML-only hidden rule.
         hidden_scan = None
         if _normalized_media_type(media_type) == _XHTML_MEDIA_TYPE:
             # Decide hidden regions from the raw XML, never from ebooklib's
@@ -3584,6 +3848,9 @@ def load_epub(path: str | BinaryIO) -> str:
             hidden_scan = strip_hidden_xml(decoded_text)
         hidden_applies = html_hidden_handling_applies(
             media_type, xml_well_formed=hidden_scan is not None)
+        if not hidden_applies and HtmlFlowParser.needs_aria_projection(decoded_text):
+            decoded_text = HtmlFlowParser.get_visible_markup(decoded_text)
+        item.content = _utf8_markup(decoded_text)
         item_hidden = False
         hidden_text_removed = False
         visible_text_remains = False
