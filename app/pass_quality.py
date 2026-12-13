@@ -5656,8 +5656,11 @@ _DOTTED_TITLE_START = re.compile(rf"^(?:{_TAG_DOTTED_TITLE}|{_TAG_ALIAS_TITLE})[
 # ("says Kit. Vale left.") still ends the sentence. A later word may still
 # end at a title's period: "Mr. and Mrs" names two people, does not resolve,
 # and so keeps the quotation's own-tag abstention.
-_TAG_NAME = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?(?!{_TAG_DOTTED_TITLE}[ \t])"
-            rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?")
+# After a title, St. belongs to the name. Do not stop at "Mr. St".
+_TAG_ST_NAME = (rf"(?:{_TAG_DOTTED_TITLE}|{'|'.join(sorted(_ALIAS_TITLES))})[ \t]+"
+                rf"{_TAG_ALIAS_TITLE}[ \t]+{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,2}}?")
+_TAG_NAME = (rf"(?:{_TAG_ST_NAME}|(?:{_TAG_DOTTED_TITLE}[ \t]+)?(?!{_TAG_DOTTED_TITLE}[ \t])"
+             rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?)")
 _TAG_ADVERB = r"(?-i:[a-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)"
 _TAG_OBJECT_PRONOUNS = frozenset({
     "him", "her", "them", "me", "us", "you", "himself", "herself",
@@ -8007,6 +8010,8 @@ def _get_speaker_title_and_words(label, *, compare_aliases=False):
         title = _get_title_key(words[0])
         if compare_aliases:
             title = _ALIAS_TITLES.get(title, title)
+        if titles and title == "st":
+            break
         if title not in NAME_TITLE_PREFIXES and not (compare_aliases and title == "st"):
             break
         titles.append(title)
@@ -14920,6 +14925,12 @@ def _get_attribution_name_resolution(established_names, aliases, alias_index):
         forms = [label]
         if words:
             forms.append(words[-1])
+            # "John" in "Mrs. John Vale" can name her husband. Block
+            # other short forms and source attestation unless an explicit
+            # alias already resolves the name to this same person.
+            if (len(words) > 1 and _MARRIED_WOMAN_TITLES.intersection(titles)
+                    and claimed_keys.get(get_speaker_identity_key(words[0])) != canonical_key):
+                form_canonicals.append((words[0], None))
             # Neither "John" nor "John Vale" establishes Mrs. John Vale
             # or St. John Vale. Keep the titled first name below.
             if (len(words) > 1 and "st" not in titles
@@ -14933,7 +14944,8 @@ def _get_attribution_name_resolution(established_names, aliases, alias_index):
             # but never treat a title alone as a character identity.
             title_count = len(label.split()) - len(words)
             if title_count:
-                forms.append(" ".join(label.split()[:title_count + 1]))
+                first = 2 if _get_title_key(words[0]) == "st" else 1
+                forms.append(" ".join(label.split()[:title_count + first]))
         form_canonicals.extend((form, canonical) for form in forms)
         if label in established_names and label not in alias_sources:
             established_form_canonicals.extend((form, canonical) for form in forms)
@@ -15025,6 +15037,14 @@ def _get_tag_source_index(source_text):
     return spans, quote_bounds, span_index, folded, offsets, undotted
 
 
+class _AttributionTags(dict):
+    """Keep unresolved titles out of speaker proofs and exact-shift repairs."""
+
+    def __init__(self, *args, unresolved_titles=None):
+        super().__init__(*args)
+        self.unresolved_titles = unresolved_titles or {}
+
+
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
                                speaker_aliases=None):
     """Map batch indexes to uniquely resolved tags on the quotations they follow.
@@ -15075,6 +15095,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         matched_form = form_index.resolve(name)
         candidates = identities.get(matched_form, ())
         titled = _uses_title_lookup(name)
+        if None in candidates:
+            return None
         exact_form = (
             matched_form is not None
             and get_main_speaker_identity_key(matched_form)
@@ -15163,7 +15185,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return None
         return resolve_tag_speaker(direct)
 
-    evidence = {}
+    evidence = _AttributionTags()
     continuation_evidence = {}
     for index, entry in enumerate(entries):
         if entry.get("type") != "SPOKEN":
@@ -15215,6 +15237,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                     continue
             speaker = resolve_tag_speaker(tag)
             if speaker is None:
+                subject = remove_silent_word_characters(tag["before"] or tag["after"])
+                if _is_valid_tag_name(subject) and _uses_title_lookup(subject):
+                    evidence.unresolved_titles[index] = subject
                 continue
             # Identity uses only fields the original evidence decision reads.
             # Opaque unrelated row metadata must not break the legacy projection.
@@ -15335,7 +15360,9 @@ def get_attribution_tag_evidence_projection(proofs, continuation_evidence=None):
     rebuilding it, and keeps a continuation out of the proof map the
     exact-shift repair consumes (Rule 15).
     """
-    evidence = {index: proof["speaker"] for index, proof in proofs.items()}
+    evidence = _AttributionTags(
+        {index: proof["speaker"] for index, proof in proofs.items()},
+        unresolved_titles=getattr(proofs, "unresolved_titles", None))
     evidence.update(continuation_evidence or {})
     return evidence
 
@@ -15442,6 +15469,23 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
         "repairs": changes, "answer_sha256": get_attribution_snapshot_digest(proposed)}}
 
 
+def _has_conflicting_tag_title(subject, speaker):
+    """An unresolved title can rule out an answer without naming a speaker."""
+    from speaker_identity import get_main_speaker_identity_key
+    titles, words = _get_speaker_title_and_words(subject, compare_aliases=True)
+    answer_titles, _ = _get_speaker_title_and_words(speaker, compare_aliases=True)
+    if not titles or not words:
+        return False
+    # St. can start the surname itself in "Mr. St. Clare".
+    if answer_titles and not (answer_titles == ["st"] and _get_title_key(words[0]) == "st"):
+        return answer_titles != titles
+    # "Mrs. John Vale" rules out John Vale. "Mrs. Vale" alone does
+    # not tell us which untitled Vale is meant.
+    return (bool(_MARRIED_WOMAN_TITLES.intersection(titles)) and len(words) > 1
+            and get_main_speaker_identity_key(" ".join(words))
+            == get_main_speaker_identity_key(speaker))
+
+
 def validate_attribution(frozen_entries, response_entries, source_text=None,
                          known_names=None, tag_evidence=None, speaker_aliases=None,
                          established_names=None):
@@ -15515,7 +15559,15 @@ def validate_attribution(frozen_entries, response_entries, source_text=None,
                                             "instead of naming a character."})
                 continue
             expected_speaker = tag_evidence.get(i - 1)
-            if expected_speaker and speaker.upper() not in ("UNKNOWN", "NARRATOR", ""):
+            subject = getattr(tag_evidence, "unresolved_titles", {}).get(i - 1)
+            named = speaker.upper() not in ("UNKNOWN", "NARRATOR", "")
+            if (subject and named
+                    and _has_conflicting_tag_title(subject, speaker)):
+                findings.append({"code": "speaker_contradicts_source_tag",
+                                 "entry_number": i, "value": speaker,
+                                 "source_line": source_line,
+                                 "message": f"The title in {subject} conflicts with {speaker}."})
+            if expected_speaker and named:
                 from speaker_identity import (get_alias_resolution_index,
                                               resolve_speaker_label)
                 if alias_index is None:
