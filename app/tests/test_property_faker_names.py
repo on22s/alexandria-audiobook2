@@ -370,6 +370,7 @@ class GeneratorTests(unittest.TestCase):
             target = Path(tmp) / "faker_names.json"
             with mock.patch.object(self.generator, "build_fixture", return_value=FIXTURE), \
                     mock.patch.object(self.generator, "FIXTURE", target), \
+                    mock.patch.object(Path, "open", windows_open), \
                     mock.patch("builtins.open", windows_open), \
                     mock.patch.object(io, "open", windows_open):
                 self.assertEqual(0, self.run_main())
