@@ -16,13 +16,13 @@ from tests.test_support import app_python_files
 APP = Path(__file__).resolve().parent.parent
 FIELDS = ("retry_initial_delay_seconds", "retry_multiplier",
           "retry_max_delay_seconds", "retry_jitter")
-# (file, function) for every site that builds retry settings from an llm dict.
-SITES = (("three_pass_generate.py", "get_three_pass_run_params"),
-         ("generate_script.py", "main"),
-         ("review_script.py", "main"),
-         ("find_nicknames.py", "main"),
-         ("generate_personas.py", "_persona_params"),
-         ("routers/script.py", "build_recovery_detail"))
+# (file, function, config argument) for every site that builds retry settings from an llm dict.
+SITES = (("three_pass_generate.py", "get_three_pass_run_params", "llm"),
+         ("generate_script.py", "main", "llm_config"),
+         ("review_script.py", "main", "llm_config"),
+         ("find_nicknames.py", "main", "llm"),
+         ("generate_personas.py", "_persona_params", "llm_config"),
+         ("routers/script.py", "build_recovery_detail", "llm"))
 
 
 def _patched_defaults(values):
@@ -75,14 +75,43 @@ class RetryDelaySitesTest(unittest.TestCase):
                 self.assertEqual(new, {name: getattr(params, name) for name in FIELDS})
 
     def test_every_site_calls_the_helper_and_repeats_no_default(self):
-        for path, function in SITES:
+        sites = {}
+        stray = []
+        helper = "get_llm_retry_delay_settings"
+        for path in app_python_files(APP):
+            relative = path.relative_to(APP).as_posix()
+            if relative.startswith("tests/") or relative == "config_settings.py":
+                continue
+            source = path.read_text(encoding="utf-8")
+            if helper not in source:
+                continue
+            tree = ast.parse(source)
+            aliases = {helper}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    aliases.update(item.asname for item in node.names if item.name == helper and item.asname)
+            for function, call in _get_calls(tree):
+                if (getattr(call.func, "id", None) in aliases
+                        or getattr(call.func, "attr", None) == helper):
+                    name = function.name if function else None
+                    sites.setdefault((relative, name), []).append((function, call))
+            # Any other use (helper = get_llm_retry_delay_settings) would hide a call site.
+            called = {id(call.func) for _, call in _get_calls(tree)}
+            stray.extend(f"{relative}:{node.lineno}" for node in ast.walk(tree)
+                         if id(node) not in called
+                         and ((isinstance(node, ast.Name) and node.id in aliases)
+                              or (isinstance(node, ast.Attribute) and node.attr == helper)))
+
+        self.assertEqual([], stray)
+
+        self.assertEqual({(path, function) for path, function, _ in SITES}, set(sites))
+        for path, function, config in SITES:
             with self.subTest(site=f"{path}:{function}"):
-                tree = ast.parse((APP / path).read_text(encoding="utf-8"))
-                body = next(node for node in ast.walk(tree)
-                            if isinstance(node, ast.FunctionDef) and node.name == function)
-                calls = [node for node in ast.walk(body) if isinstance(node, ast.Call)]
-                self.assertTrue(any(getattr(call.func, "id", None) == "get_llm_retry_delay_settings"
-                                    for call in calls))
+                helpers = sites[path, function]
+                self.assertEqual(1, len(helpers))
+                body, call = helpers[0]
+                self.assertEqual([config], [ast.unparse(arg) for arg in call.args])
+                self.assertFalse(call.keywords)
                 self.assertEqual([], _get_retry_fallbacks(body))
 
     def test_no_app_module_repeats_a_retry_default(self):
@@ -95,6 +124,16 @@ class RetryDelaySitesTest(unittest.TestCase):
             if fallbacks:
                 found[str(relative)] = fallbacks
         self.assertEqual({}, found)
+
+
+def _get_calls(node, function=None):
+    """Pair each call with its innermost function, or None at module level."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        function = node
+    if isinstance(node, ast.Call):
+        yield function, node
+    for child in ast.iter_child_nodes(node):
+        yield from _get_calls(child, function)
 
 
 def _get_retry_fallbacks(tree):
