@@ -184,6 +184,51 @@ class XhtmlVisibilityTests(unittest.TestCase):
             with self.subTest(graphic=graphic):
                 check_graphic(f'<p>{graphic}</p>', spoken, reference)
 
+        # A ruby consumes the gap once, before its opening tag. Sentence
+        # offsets and cloned XHTML still include the original annotations.
+        start = f'<svg xmlns="{ns}">'
+        label = f'<foreignObject><span xmlns="{XHTML_NS}">'
+        end = '</span></foreignObject>'
+        latin = '<ruby>Tokyo<rp>(</rp><rt>Tōkyō</rt><rp>)</rp></ruby>'
+        for body, spoken, reference, source, target in (
+                (f'See{start}{label}X<ruby>R<rt> </rt></ruby>{end}<text>T</text></svg>end.',
+                 'SeeXR Tend.', 'See X R T end.', 'SeeXR  Tend.', 'See X R T end.'),
+                (f'See{start}{label}X<ruby>R<rt>r</rt><rp> </rp></ruby>{end}<text>T</text></svg>end.',
+                 'SeeXR Tend.', 'See X R T end.', 'SeeXRr  Tend.', 'See X R r T end.'),
+                (f'See{start}<text>T</text>{label}<ruby><rp>(</rp>R<rt>r</rt></ruby>X{end}</svg>end.',
+                 'SeeT RXend.', 'See T R X end.', 'SeeT (RrXend.', 'See T ( R r X end.'),
+                (f'See{start}<text>T</text>{label}<ruby><rt>r</rt>R</ruby>X{end}</svg>end.',
+                 'SeeT RXend.', 'See T R X end.', 'SeeT rRXend.', 'See T r R X end.'),
+                (f'{start}<text>Map</text>{label}<ruby>東京<rt>とうきょう</rt></ruby>駅{end}</svg>',
+                 'Map とうきょう駅', 'Map 東京 駅', 'Map 東京とうきょう駅', 'Map 東京 とうきょう 駅'),
+                (f'See{start}<text>Map</text>{label}{latin} station{end}</svg>here.',
+                 'SeeMap Tokyo stationhere.', 'See Map Tokyo station here.',
+                 'SeeMap Tokyo(Tōkyō) stationhere.', 'See Map Tokyo ( Tōkyō ) station here.'),
+                (f'See{start}{label}The {latin}{end}<text>Map</text></svg>here.',
+                 'SeeThe Tokyo Maphere.', 'See The Tokyo Map here.',
+                 'SeeThe Tokyo(Tōkyō) Maphere.', 'See The Tokyo ( Tōkyō ) Map here.'),
+                (f'See{latin}here.', 'SeeTokyohere.', 'See Tokyo here.',
+                 'SeeTokyo(Tōkyō)here.', 'See Tokyo ( Tōkyō ) here.')):
+            with self.subTest(ruby=body):
+                raw = make_epub(f'<p>Alpha.</p><p>{body}</p><p>Beta.</p>', toc_links=[('ch1.xhtml', 'Alpha')])
+                parts = ['Alpha.', spoken, 'Beta.']
+                text = extract_epub_text('s.epub', archive_bytes=raw)
+                self.assertEqual(parts, text.split('\n\n'))
+                self.assertEqual(['Alpha.', *reference.split(), 'Beta.'], _load_bytes(raw).split())
+                _, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(parts, full.splitlines())
+                events = _inline_events(segments[1]['element'], _XHTML_BODY_EXCLUDE)
+                self.assertEqual(source, ''.join(v if k == 'text' else ' ' for k, v in events
+                                                  if k in ('text', 'space')))
+                index = next(i for i, (k, v) in enumerate(events) if k == 'open' and v.tag == f'{{{XHTML_NS}}}ruby')
+                self.assertEqual(events[index - 1][0] == 'space', '<text>' in body.split('<ruby>')[0])
+                for chunks in (parts, text.split()):
+                    for aligned in (False, True):
+                        output, _ = _build(raw, chunks, qwen=aligned)
+                        rows, _ = _clips(output)
+                        self.assertEqual(['Alpha.', target, 'Beta.'], [row[1] for row in rows])
+                        self.assertEqual(parts, get_xhtml_segments(output, 'OEBPS/ch1.xhtml')[2].splitlines())
+
         # A paragraph in foreignObject or mtext can be its own segment.
         # Import also sees the outer graphic. Its labels must not pad the inner one.
         svg = f'<svg xmlns="{ns}"><foreignObject>'

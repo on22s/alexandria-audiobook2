@@ -1231,6 +1231,15 @@ class ForeignLabelSpacing:
                 else:
                     self._pending = False
 
+    @property
+    def in_graphic(self):
+        return bool(self._foreign)
+
+    def consume_ruby(self, collector):
+        """Consume one spoken run, even when a reading replaces the base."""
+        spoken = collector.get_spoken_text()
+        return self.consume_text(spoken), spoken
+
     def consume_text(self, text):
         """Return whether this visible run needs a leading soft space."""
         if not self._foreign or not text:
@@ -2799,6 +2808,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     ns_stack = [{}]
     renamed_ends = {}
     labels = ForeignLabelSpacing()
+    ruby = None
+    ruby_depth = ruby_offset = fallback_depth = 0
     body_depth = 0
     non_spoken = set()
     seen_root = False
@@ -2897,7 +2908,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal omitted, saw_hidden, seen_root, xhtml_root, pending_ignored
         nonlocal saw_visible_element, ignored_head, head_invisible_depth
         nonlocal saw_body, head_body_start, keep_depth, head_hidden
-        nonlocal keep_self_closing
+        nonlocal keep_self_closing, ruby, ruby_depth, ruby_offset, fallback_depth
         start = parser.CurrentByteIndex
         if start < 0:
             raise ValueError('invalid XML: element position unavailable')
@@ -2986,7 +2997,27 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
         if not (is_skip or is_hidden or is_head):
             if skip_set and xhtml_root and body_depth:
-                labels.start_element(len(ns_stack), namespace)
+                if ruby is not None:
+                    if local == _RUBY_FALLBACK_TAG:
+                        fallback_depth += 1
+                    elif local == _RUBY_READING_TAG and not fallback_depth:
+                        ruby.start_reading()
+                elif local == _RUBY_TAG and labels.in_graphic:
+                    # The standalone alignment CLI has the repo root on
+                    # sys.path. The app imports its modules by bare name.
+                    try:
+                        from ruby_text import RubyCollector
+                    except ModuleNotFoundError:
+                        from app.ruby_text import RubyCollector
+                    ruby = RubyCollector()
+                    ruby_depth = len(ns_stack)
+                    # Remember the projected offset before any prefix
+                    # rewrite or hidden cut changes the length of the tag.
+                    candidate.extend(view[cursor:start])
+                    cursor = start
+                    ruby_offset = len(candidate)
+                else:
+                    labels.start_element(len(ns_stack), namespace)
             # HTMLParser has no namespace stack. Give XHTML blocks their
             # local names so adjacent prefixed paragraphs stay separate.
             replacement = None
@@ -3027,8 +3058,21 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
         nonlocal head_depth, head_title_depth, body_depth
         nonlocal pending_ignored, ignored_head, head_invisible_depth, keep_depth
-        nonlocal kept_output
-        labels.end_element(len(ns_stack))
+        nonlocal kept_output, ruby, fallback_depth, omitted
+        local = name.rpartition(':')[2].lower()
+        if ruby is not None and not ignored_depth:
+            if len(ns_stack) == ruby_depth:
+                space, _ = labels.consume_ruby(ruby)
+                if space:
+                    candidate[ruby_offset:ruby_offset] = b' '
+                    omitted = True
+                ruby = None
+            elif local == _RUBY_FALLBACK_TAG:
+                fallback_depth -= 1
+            elif local == _RUBY_READING_TAG and not fallback_depth:
+                ruby.end_reading()
+        else:
+            labels.end_element(len(ns_stack))
         if len(ns_stack) in renamed_ends:
             end = parser.CurrentByteIndex
             candidate.extend(view[cursor:end + 2])
@@ -3040,7 +3084,6 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             body_depth -= 1
         if len(ns_stack) > 1:
             ns_stack.pop()
-        local = name.rpartition(':')[2].lower()
         if local == 'title' and head_title_depth:
             head_title_depth -= 1
         elif local == 'head' and head_depth:
@@ -3096,7 +3139,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     def character_data(text):
         nonlocal hidden_text_removed, visible_text_remains, dropped_text_line
         nonlocal cursor, omitted
-        if not ignored_depth and labels.consume_text(text):
+        if not ignored_depth and ruby is not None:
+            if not fallback_depth:
+                ruby.add(text)
+        elif not ignored_depth and labels.consume_text(text):
             start = parser.CurrentByteIndex
             candidate.extend(view[cursor:start])
             candidate.extend(b' ')

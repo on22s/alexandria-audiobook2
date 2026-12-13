@@ -458,8 +458,11 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE):
                 if block or _is_xhtml_break(child.tag, excluded):
                     yield " "
                 if tag == RUBY_TAG:
-                    # Spoken form, by the same rule as script extraction (ruby_text).
-                    yield from pieces(_get_ruby_element_spoken_text(child, excluded))
+                    space, spoken = labels.consume_ruby(_collect_ruby_element(child, excluded))
+                    if space:
+                        yield " "
+                    if spoken:
+                        yield spoken
                 else:
                     yield from walk(child, excluded, depth + 1)
                 if block:
@@ -617,7 +620,7 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
     return titles
 
 
-def _get_ruby_element_spoken_text(ruby, excluded_tags):
+def _collect_ruby_element(ruby, excluded_tags):
     collector = RubyCollector()
 
     def _walk(node):
@@ -637,7 +640,7 @@ def _get_ruby_element_spoken_text(ruby, excluded_tags):
             collector.end_reading()
 
     _walk(ruby)
-    return collector.get_spoken_text()
+    return collector
 
 
 def _visible_text(node, excluded_tags=_EXCLUDE):
@@ -2094,9 +2097,9 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
     events = []
     labels = ForeignLabelSpacing()
 
-    def add_text(value):
+    def add_text(value, in_ruby):
         # Soft spaces count in sentence offsets but have no source to clone.
-        if labels.consume_text(value):
+        if not in_ruby and labels.consume_text(value):
             events.append(("space", None))
         if events and events[-1][0] == "text":
             events[-1] = ("text", events[-1][1] + value)
@@ -2112,11 +2115,11 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
                 mark_empty_boundaries(child, depth + 1)
         labels.end_element(depth)
 
-    def walk(node, depth):
-        if excluded is _XHTML_BODY_EXCLUDE:
+    def walk(node, depth, in_ruby=False):
+        if not in_ruby and excluded is _XHTML_BODY_EXCLUDE:
             labels.start_element(depth, _namespace(node.tag))
         if node.text:
-            add_text(node.text)
+            add_text(node.text, in_ruby)
         for child in node:
             tag = _local(child.tag)
             if _is_excluded_tag(child.tag, excluded) or not isinstance(child.tag, str):
@@ -2132,17 +2135,25 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
                     "Sentence spans are unsupported inside a coarsened "
                     "container with nested blocks; refusing to guess.")
             elif _is_textless_element(child):
-                if excluded is _XHTML_BODY_EXCLUDE:
+                if not in_ruby and excluded is _XHTML_BODY_EXCLUDE:
                     mark_empty_boundaries(child, depth + 1)
                 kind = "break" if _is_xhtml_break(child.tag, excluded) else "atom"
                 events.append((kind, child))
             else:
+                # Keep every source character for cloning, but let only
+                # the spoken form affect the surrounding label gaps.
+                ruby = not in_ruby and tag == RUBY_TAG and labels.in_graphic
+                if ruby:
+                    space, _ = labels.consume_ruby(_collect_ruby_element(child, excluded))
+                    if space:
+                        events.append(("space", None))
                 events.append(("open", child))
-                walk(child, depth + 1)
+                walk(child, depth + 1, in_ruby or ruby)
                 events.append(("close", child))
             if child.tail:
-                add_text(child.tail)
-        labels.end_element(depth)
+                add_text(child.tail, in_ruby)
+        if not in_ruby:
+            labels.end_element(depth)
 
     walk(element, 0)
     return events
