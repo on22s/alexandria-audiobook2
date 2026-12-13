@@ -159,6 +159,85 @@ class ModelSystemTests(unittest.TestCase):
                         rows, _ = support.run_book(mode, source, reply, model_system=True)
                         self.assertEqual(("SYSTEM", text), (rows[1]["speaker"], rows[1]["text"]))
 
+    def test_outer_system_marks_end_before_the_following_punctuation(self):
+        first = "Mara waited."
+        sign = "The sign read “Closed” in red."
+        for mode in ("llm", "auto", "lexical"):
+            for lead, source, message, tail, valid in (
+                    (first, "“Level up”, the window said.", "Level up", ", the window said.", True),
+                    (first, "“Level up”, the window said.", "Level up,", "the window said.", True),
+                    (first, "“Level up”, the window said.", "“Level up”,", "the window said.", False),
+                    (first, "“Level up”.\n\nShe ran.", "Level up", ". She ran.", True),
+                    (first, "« Ready! » the window said.", "Ready!", "the window said.", True),
+                    (sign, "“Level up”. Mara ran.", "Level up", ". Mara ran.", True),
+                    (sign, "“Level up”. Mara ran.", "Level up.", "Mara ran.", True),
+                    (sign, "“Level up”. Mara ran.", "“Level up”.", "Mara ran.", False),
+                    (sign, "“Dash” acquired.", "“Dash” acquired.", "", True),
+                    (sign, "“Dash” acquired.", "Dash acquired.", "", False),
+                    (sign, "« Ready! » the window said.", "Ready!", "the window said.", True),
+                    (sign, "“Ready?” Mara asked.", "ready?", "Mara asked.", False),
+                    (sign, "Skill “Dash” acquired.", "Skill“Dash”acquired.", "", False),
+                    (sign, "Loading… 50%", "Loading…50%", "", False)):
+                with self.subTest(mode=mode, source=source, message=message, lead=lead):
+                    params = support.get_params(mode, model_system=True)
+                    chunk = lead + (" " if lead == sign else "\n\n") + source
+                    prefix = get_rows(("NARRATOR", lead)) if lead == first or mode == "auto" else support.get_marks_rows(lead)
+                    if lead == sign and mode == "auto":
+                        self.assertTrue(tp.get_segment_analysis(chunk, params)["auto_quote_spans"])
+                    reply = [*prefix, {"type": "SYSTEM", "text": message}]
+                    if tail:
+                        reply.append({"type": "NARRATOR", "text": tail})
+                    report = tp.validate_segment_for_params(chunk, reply, params)
+                    self.assertEqual(valid, report["passed"], report["findings"])
+                    if valid and (lead == first or mode == "auto"):
+                        rows, _ = support.run_book(mode, chunk, reply, model_system=True)
+                        self.assertEqual([message], [r["text"] for r in rows if r["speaker"] == "SYSTEM"])
+            spoken = get_rows(("SPOKEN", "Level up"), ("NARRATOR", ", the window said."))
+            self.assertTrue(tp.validate_segment_for_params(
+                "“Level up”, the window said.", spoken, support.get_params(mode))["passed"])
+
+    def test_unmatched_mark_in_system_does_not_open_speech_in_the_next_paragraph(self):
+        source = "Mara waited.\n\nSkill “Dash acquired.\n\nShe ran."
+        for mode in ("llm", "auto", "lexical"):
+            for roles in (None, ROLES):
+                params = support.get_params(mode, model_system=True, bracket_roles=roles)
+                for message, kind, valid in (("Skill “Dash acquired.", "NARRATOR", True),
+                                             ("Skill Dash acquired.", "NARRATOR", False),
+                                             ("Skill “Dash acquired.", "SPOKEN", False)):
+                    with self.subTest(mode=mode, roles=roles, message=message, kind=kind):
+                        reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", message), (kind, "She ran."))
+                        report = tp.validate_segment_for_params(source, reply, params)
+                        self.assertEqual(valid, report["passed"], report["findings"])
+
+    def test_system_alignment_refuses_inconsistent_label_evidence(self):
+        source = "Mara left. Ready!"
+        reply = get_rows(("NARRATOR", "Mara left."), ("SYSTEM", "Ready!"))
+        analysis = {"regions": [dict(reply[0], source_label="Mara", text="Tom left."), reply[1]]}
+        report = tp.validate_segment_for_params(source, reply, support.get_params("llm", model_system=True), analysis)
+        self.assertIn("segment_text_mismatch", [f["code"] for f in report["findings"]])
+
+    def test_order_and_trailing_symbols_bind_even_when_recall_passes(self):
+        params = support.get_params("llm", model_system=True)
+        first = " ".join(str(i) for i in range(100))
+        reply = get_rows(("NARRATOR", first), ("SYSTEM", "Ready!"))
+        for source in (first.replace("50 51", "51 50") + "\n\nReady!", first + "\n\nReady!\n\n+"):
+            report = tp.validate_segment_for_params(source, reply, params)
+            self.assertEqual(["segment_text_mismatch"], [f["code"] for f in report["findings"]])
+        self.assertFalse(is_completed_prefix_matching(
+            get_rows(("NARRATOR", "Warning — low mana.")), ["Warning—low mana."], 1, model_system=True))
+
+    def test_disabled_auto_keeps_ordinary_boundaries_and_bracket_system_narration(self):
+        sign = "The sign read “Closed” in red."
+        params = support.get_params("auto")
+        source = "[Rank up!]\n\n" + sign + " Wait... “Go!” “Now!”"
+        self.assertTrue(tp.get_segment_analysis(source, params)["auto_quote_spans"])
+        rows = get_rows(("NARRATOR", "[Rank up!]"), ("NARRATOR", sign + " Wait."),
+                        ("NARRATOR", ".."), ("SPOKEN", "Go!"), ("SPOKEN", "Now!"))
+        rows[0]["bracket_role"] = "system"
+        self.assertTrue(is_completed_prefix_matching(rows, [source], 1, auto_quote_roles=True))
+        merged = [*rows[:-2], {"type": "SPOKEN", "text": "Go! Now!"}]
+        self.assertFalse(is_completed_prefix_matching(merged, [source], 1, auto_quote_roles=True))
+
     def test_mixed_rows_keep_ordinary_word_normalization(self):
         first = "Mara waited by the gate—then she sighed."
         notice = "Level up! Strength increased."
@@ -243,6 +322,34 @@ class ModelSystemTests(unittest.TestCase):
                     self.assertEqual(1, calls.count("segment"))
                     self.assertEqual([text], [row["text"] for row in harness.rows() if row["speaker"] == "SYSTEM"])
 
+    def test_resume_preserves_a_spaced_symbol_at_the_end_of_an_earlier_chunk(self):
+        opening = ("MIRA walked along the long road for most of the morning and thought about the village. " * 3).strip()
+        second = ("DANA counted the coins on the table and said nothing more about the long trip. " * 5).strip()
+        last = ("TOM sat by the fire and listened to the rain on the roof of the small house. " * 5).strip()
+        for notice, text in (("Warning—low mana.", "Warning — low mana."), ("Loading…", "Loading ...")):
+            first = opening + f"\n\n{notice}\n\nHP +"
+            reply = get_rows(("NARRATOR", opening), ("SYSTEM", text), ("SYSTEM", "HP +"))
+            middle = get_rows(("NARRATOR", second))
+            for mode in ("auto", "llm"):
+                for route in ("", "/retry"):
+                    with self.subTest(notice=notice, mode=mode, route=route), contextlib.ExitStack() as stack:
+                        cfg = _config(custom_chunk=500, force_segment_llm=mode == "llm")
+                        harness = _Harness({}, config=cfg, source_text="\n\n".join((first, second, last)))
+                        stack.callback(harness.close)
+                        atomic_json_write(dict(harness.state, model_system=True), harness.root / "state.json")
+                        command, _, _, receipt = harness.admit()
+                        self.assertEqual(3, receipt["chunk_count"])
+                        broken = dict(_payloads(), segment_by_source={first: reply, second: middle, last: []})
+                        self.assertEqual(1, harness.worker(command, _factory(broken), policy="fail"))
+                        checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(str(harness.script_path))).read_bytes())
+                        self.assertEqual((2, last), (checkpoint["chunks_done"], checkpoint["failed"]["source"]))
+                        response = harness.api("post", "/api/generate_script" + route, {})
+                        self.assertEqual(200, response.status_code, response.text)
+                        calls = []
+                        self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(_payloads(), calls=calls)))
+                        self.assertEqual(1, calls.count("segment"))
+                        self.assertEqual([text, "HP +"], [r["text"] for r in harness.rows() if r["speaker"] == "SYSTEM"])
+
     def test_auto_prefix_accepts_folded_apostrophe_before_quote_spans(self):
         first = "Mara’s cat waited by the door all morning."
         second = "The sign read “Closed” in red. “Nice,” Tom said."
@@ -260,6 +367,9 @@ class ModelSystemTests(unittest.TestCase):
         message = bracket_roles.get_model_system_rows(get_rows(("SYSTEM", "Warning — low mana.")))
         self.assertTrue(is_completed_prefix_matching([*message, *saved[1:]], [notice, second], 2,
                                                      auto_quote_roles=policy, model_system=True))
+        self.assertTrue(is_completed_prefix_matching(
+            [*message, *bracket_roles.get_model_system_rows(get_rows(("SYSTEM", "HP +"))), *saved],
+            [notice + "\n\nHP +", first, second], 3, auto_quote_roles=policy, model_system=True))
         message[0]["text"] = "Warning — low stamina."
         self.assertFalse(is_completed_prefix_matching([*message, *saved[1:]], [notice, second], 2,
                                                       auto_quote_roles=policy, model_system=True))
@@ -366,6 +476,7 @@ class ModelSystemTests(unittest.TestCase):
         self.assertIn("SYSTEM (was on, now off)", script.format_setup_change(script.get_setup_changes(current, {})[0]))
         self.assertEqual(200, harness.api("post", url, dict(body, model_system=False)).status_code)
         self.assertNotIn("model_system", harness.api("get", url).json())
+        self.assertNotIn("model_system", json.loads((harness.root / "state.json").read_bytes()))
 
     def test_malformed_saved_choice_refuses_setup(self):
         harness = _Harness({}, config=_config(), source_text=SOURCE)
@@ -401,8 +512,9 @@ class ModelSystemTests(unittest.TestCase):
         self.assertIn("SYSTEM (was on, now off)", changed.text)
         checkpoint = Path(tp.three_pass_checkpoint_path(str(harness.script_path)))
         saved = json.loads(checkpoint.read_bytes())
-        atomic_json_write(dict(saved, failed=dict(saved["failed"], model_system=False)), checkpoint)
-        self.assertEqual(409, harness.api("get", api + "/recovery/detail").status_code)
+        for value in (False, "yes"):
+            atomic_json_write(dict(saved, failed=dict(saved["failed"], model_system=value)), checkpoint)
+            self.assertEqual(409, harness.api("get", api + "/recovery/detail").status_code)
         atomic_json_write(saved, checkpoint)
         detail = harness.api("get", api + "/recovery/detail").json()
         self.assertIn("SYSTEM", detail["prompt"]["system"])
