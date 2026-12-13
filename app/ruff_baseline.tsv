@@ -383,7 +383,7 @@ app/generate_personas.py	BLE001	4368118ab38e94dd	main - Boundary reports failure
 app/generate_personas.py	BLE001	40706423a7f5669c	run_advanced_persona_generation - Boundary reports failure or records an unavailable result.
 app/generate_script.py	B023	26861de8cde4880e	Keep loop closure binding pending a lifetime review.
 app/generate_script.py	B905	9f213ed78592fa3c	Preserve zip truncation until input lengths are checked.
-app/generate_script.py	BLE001	5aac352ed270842a	call_llm_for_entries - Boundary reports failure or records an unavailable result.
+app/generate_script.py	BLE001	95c72a5d4e29a9a5	call_llm_for_entries - Boundary reports failure or records an unavailable result.
 app/generate_script.py	BLE001	f290e101b0b08ab5 4dd4dd674aa66c21	main - Boundary reports failure or records an unavailable result.
 app/gpu_progress.py	B905	3b02f4405de37831 5abf886d653afbd6	Preserve zip truncation until input lengths are checked.
 app/integration_corpus.py	BLE001	6a0eb31289f1282d	build_manifest - Boundary reports failure or records an unavailable result.
@@ -500,7 +500,7 @@ app/routers/sound_design.py	B008	74e45a17890707b2	Preserve definition-time initi
 app/routers/speaker_review.py	BLE001	7befa14203c31386 475301b8f83dd222	_run_review - Boundary reports failure or records an unavailable result.
 app/routers/system.py	B008	8fff378c48c48ab4	Preserve definition-time initialization.
 app/routers/system.py	B904	89024b437ab8dde3	Preserve exception chains and existing error reporting.
-app/routers/system.py	BLE001	b93a7f55f90c8012 0ac3a44b01b690c7	_run_llm_test - Boundary reports failure or records an unavailable result.
+app/routers/system.py	BLE001	b93a7f55f90c8012 5f06b8d3cb100bfd	_run_llm_test - Boundary reports failure or records an unavailable result.
 app/routers/system.py	BLE001	ee00e38f50b79b9b f79b3e70be3120ff 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
 app/routers/system.py	BLE001	bbbfe468337f1464	get_tts_diagnostics - Boundary reports failure or records an unavailable result.
 app/routers/system.py	BLE001	7429733ba1eeb731	get_tts_external_capabilities - Boundary reports failure or records an unavailable result.

@@ -45,20 +45,83 @@ class ResolvedCredential(str):
 _DETERMINISTIC_ERROR_STATUSES = frozenset({400, 401, 403, 404, 405, 410, 413, 422})
 
 
+# The serving experiment also accepts levels outside the Setup dropdown.
+SERVING_EFFORT_LEVELS = ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max")
+_REASONING_EFFORT_MESSAGES = {
+    "error.llm.effort_levels": "The server rejected the reasoning effort. The server supports: {levels}.",
+    "error.llm.effort_unsupported": "The server rejected the reasoning effort. Choose Server default in Setup or check the supported levels.",
+    "error.llm.thinking_disabled": "The server has thinking disabled (enable_thinking=false). Choose Server default in Setup or enable thinking on the server.",
+}
+
+
+def get_reasoning_effort_error(error):
+    """Recognize template refusals before SDK retry and after SDK unwrapping.
+
+    Only known level names may cross into Setup. Never echo a provider body
+    or infer supported levels from a model name.
+    """
+    status = getattr(error, "status_code", None)
+    if status not in (400, 422, 500):
+        return None
+    if isinstance(error, httpx2.Response):
+        try:
+            body = error.json()
+        except ValueError:
+            body = error.text
+    else:
+        body = getattr(error, "body", None)
+        if body is None:
+            body = str(error)
+    if isinstance(body, dict):
+        body = body.get("error", body)
+    message = body.get("message") if isinstance(body, dict) else body
+    if not isinstance(message, str):
+        return None
+
+    values = {}
+    if re.match(r"Conflicting thinking settings:\s*enable_thinking=false\s+with\s+reasoning_effort=",
+                message.strip(), re.I):
+        key = "error.llm.thinking_disabled"
+    elif re.match(r"""reasoning_effort\s+["']?\w+["']?\s+is not supported\b""",
+                  message.strip(), re.I):
+        key = "error.llm.effort_unsupported"
+        match = re.search(r"supported levels:\s*(.+)", message, re.I)
+        if match:
+            levels = [part.strip() for part in match[1].rstrip(". ").split(",")]
+            if len(levels) <= len(SERVING_EFFORT_LEVELS) and all(
+                    level in SERVING_EFFORT_LEVELS for level in levels):
+                key = "error.llm.effort_levels"
+                values = {"levels": ", ".join(levels)}
+    else:
+        return None
+    return {"message_key": key, "message_values": values,
+            "error": _REASONING_EFFORT_MESSAGES[key].format(**values)}
+
+
 class _DeterministicErrorOpenAI(_SDKOpenAI):
     """SDK transport retries are for transient failures only.
 
     The SDK honours a provider's ``x-should-retry: true`` even on deterministic
     4xx responses, which would repeat a bad request before the app ever
     classifies it. Invalid requests, auth/model mistakes and missing methods or
-    resources are terminal here; 408/409/429, 5xx, timeouts and every other
-    transient condition keep their normal recovery. ``classify_llm_error`` uses
-    the same status set for the app-level retry decision (Rule 15).
+    resources are terminal here. Template conflicts can also be HTTP 500.
+    Other server errors, 408/409/429 and timeouts keep their normal recovery.
+    The application uses the same decision in ``classify_llm_error``.
     """
 
     def _should_retry(self, response):
         if getattr(response, "status_code", None) in _DETERMINISTIC_ERROR_STATUSES:
             return False
+        if response.status_code == 500:
+            # The SDK normally reads streamed errors only after deciding to retry.
+            if not response.is_closed:
+                try:
+                    response.read()
+                except httpx2.HTTPError:
+                    # An unreadable body is a transient failure, so keep the normal retry.
+                    return super()._should_retry(response)
+            if get_reasoning_effort_error(response):
+                return False
         return super()._should_retry(response)
 
     def _prepare_url(self, url):
@@ -332,7 +395,7 @@ def adapt_request_for_reasoning_model(kwargs):
         model = str(out.get("model") or "").strip().lower()
         effort = "none" if re.fullmatch(
             r"gpt-5\.(?:1|2|4)(?:-\d{4}-\d{2}-\d{2})?", model) else "medium"
-    if effort != "none":
+    if effort not in ("none", "off"):
         if "extra_body" in out and out["extra_body"] is not None:
             out["extra_body"] = dict(out["extra_body"])
         for key in _SAMPLING_KEYS:
@@ -415,6 +478,10 @@ def get_completion_extra_body(provider_defaults, request):
 def classify_llm_error(error):
     """Classify a failed provider request for retry policy and recovery logs."""
     status_code = getattr(error, "status_code", None)
+    effort_error = get_reasoning_effort_error(error)
+    if effort_error:
+        return {"category": "reasoning_effort", "status_code": status_code,
+                "retryable": False, **effort_error}
     message = str(error)
     lowered = message.lower()
     body = getattr(error, "body", None)
@@ -455,7 +522,7 @@ def classify_llm_error(error):
 
 
 _LOCAL_REQUEST_FAILURE_CATEGORIES = frozenset({
-    "context_budget", "profile_changed", "request_admission",
+    "context_budget", "profile_changed", "request_admission", "reasoning_effort",
 })
 
 
