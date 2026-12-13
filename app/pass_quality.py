@@ -2177,9 +2177,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     unverified_split |= unverified_continuation
                 else:
                     crossed_paragraph = _DEFER_UNMARKED_QUOTE_PARAGRAPHS
-                    # A different opener can bring its own closer. That
-                    # closer cannot settle the preceding speech.
-                    if crossed_paragraph and text[following] in QUOTE_MARKS:
+                    # A different opener can bring its own closer. Without
+                    # a local outer pair it cannot settle the carried speech.
+                    if (crossed_paragraph and initial_outer_opener and not outer_opener
+                            and text[following] in QUOTE_MARKS):
                         unverified_split = True
             skip_until = following
             continue
