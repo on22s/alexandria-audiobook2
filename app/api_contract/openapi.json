@@ -3502,6 +3502,7 @@
               {
                 "enum": [
                   "none",
+                  "off",
                   "low",
                   "medium",
                   "high",
@@ -3825,6 +3826,7 @@
               {
                 "enum": [
                   "none",
+                  "off",
                   "low",
                   "medium",
                   "high",
