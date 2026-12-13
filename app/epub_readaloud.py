@@ -2812,7 +2812,10 @@ def validate_readaloud_link(nav_path, href, names, *, resolver=None):
     target = (nav_path if not parsed.path and parsed.fragment
               else _resolve_uri_path(parsed.path, posixpath.dirname(nav_path), "nav href"))
     if resolver is not None:
-        target, _ = resolver.resolve_navigation_target(target)
+        resolved, _ = resolver.resolve_navigation_target(target)
+        if resolved is None and resolver.is_declared(target):
+            raise ValueError(f"Built EPUB manifest references a missing file: {target}")
+        target = resolved
     if target not in names:
         raise MissingNavTarget(f"Built EPUB nav link is unresolved: {href}")
 
@@ -3293,7 +3296,146 @@ def _needs_toc_list_repair(toc):
     direct = [el for el in toc if _local(el.tag) == 'ol']
     if len(direct) != 1 or any(_local(el.tag) == 'ul' for el in lists):
         return True
-    return any(not len(group) or any(_local(li.tag) != 'li' for li in group) for group in lists)
+    for parent in toc.iter():
+        if parent is not toc and any(_local(child.tag) == 'ol' for child in parent):
+            if _local(parent.tag) not in ('ol', 'li') or len(parent.findall('{*}ol')) > 1:
+                return True
+    return any(not len(group) or (group.text or '').strip() or any(
+        _local(li.tag) != 'li' or (li.tail or '').strip() for li in group) for group in lists)
+
+
+def _repair_toc_list(toc):
+    """Fold wrappers and lists from the leaves up, keeping labels in source order."""
+    if not _needs_toc_list_repair(toc):
+        return False
+    ns = f'{{{XHTML_NS}}}'
+    # Keep inline markup inside labels intact. Only unfold wrappers on
+    # the paths to links, items and lists.
+    headings = ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')
+    nodes = list(toc.iter())
+    structural = set()
+    for node in reversed(nodes):
+        if (_local(node.tag) in ('li', 'ol', 'ul')
+                or any(child in structural for child in node)
+                or (_local(node.tag) in ('div', 'section', 'p') and any(_local(c.tag) == 'a' for c in node))):
+            structural.add(node)
+
+    def is_single_link(el):
+        return (len(el) == 1 and _local(el[0].tag) == 'a'
+                and not (el.text or '').strip() and not (el[0].tail or '').strip())
+
+    def get_text_label(text):
+        label = ET.Element(ns + 'span')
+        label.text = text
+        return label
+
+    def get_list_items(parts, *, top=False):
+        items = []
+        group = None
+        for child in parts:
+            tag = _local(child.tag)
+            if tag == 'ol':
+                if not len(child):
+                    continue
+                if top and group is None:
+                    items.extend(child)
+                    continue
+                if not items:
+                    # A leading sublist has no preceding item to label it.
+                    # Prefer its own accessible name, then its position.
+                    li = ET.Element(ns + 'li')
+                    li.append(get_text_label(child.get('aria-label') or child.get('title') or '1'))
+                    items.append(li)
+                previous = items[-1].find(ns + 'ol')
+                if previous is None:
+                    items[-1].append(child)
+                else:
+                    previous.extend(child)
+                group = None
+            elif group is not None and (tag == 'li' or (tag == 'a' and group[0].tag == ns + 'span')):
+                if tag == 'a':
+                    link = child
+                    child = ET.Element(ns + 'li')
+                    child.append(link)
+                nested = group.find(ns + 'ol')
+                if nested is None:
+                    nested = ET.SubElement(group, ns + 'ol')
+                nested.append(child)
+            elif tag == 'li':
+                items.append(child)
+            else:
+                li = ET.Element(ns + 'li')
+                li.append(child)
+                items.append(li)
+                group = li if tag == 'span' or top else None
+        return items
+
+    # Each node contributes once to its parent. Store the tail separately
+    # before moving the node, since it follows the entire original subtree.
+    contents = {}
+    for node in reversed(nodes):
+        tag = _local(node.tag)
+        if node not in structural:
+            continue
+        parts = []
+        if (node.text or '').strip():
+            parts.append(get_text_label(node.text))
+        for child in node:
+            if child in contents:
+                parts.extend(contents.pop(child))
+            elif _local(child.tag) == 'a' or (node is toc and _local(child.tag) in headings):
+                parts.append(child)
+            elif is_single_link(child):
+                parts.append(child[0])
+            elif _local(child.tag) in ('img', 'svg'):
+                label = ET.Element(ns + 'span')
+                label.append(child)
+                parts.append(label)
+            elif len(child) or (child.text or '').strip():
+                child.tag = ns + 'span'
+                parts.append(child)
+            if (child.tail or '').strip():
+                parts.append(get_text_label(child.tail))
+            child.tail = None
+        if node is toc:
+            lists = {el for el in parts if _local(el.tag) == 'ol'}
+            ordered = next((el for el in parts if el in lists and len(el)), None)
+            toc.text = None
+            if lists and ordered is None:
+                # With only empty lists, keep the original list-free links.
+                toc[:] = [el for el in parts if el not in lists]
+                return True
+            toc[:] = []
+            if (parts and _local(parts[0].tag) in headings
+                    and all(el in lists for el in parts[1:]) and sum(1 for el in lists if len(el)) == 1):
+                toc.append(parts.pop(0))
+            for index, el in enumerate(parts):
+                if _local(el.tag) in headings:
+                    if is_single_link(el):
+                        parts[index] = el[0]
+                    else:
+                        el.tag = ns + 'span'
+            items = get_list_items(parts, top=True)
+            if items:
+                outer = ET.SubElement(toc, ns + 'ol')
+                if ordered is not None and not any(ordered in li for li in items):
+                    outer.attrib.update(ordered.attrib)
+                outer[:] = items
+        elif tag in ('ol', 'ul'):
+            node.tag = ns + 'ol'
+            node.text = None
+            node[:] = get_list_items(parts)
+            contents[node] = [node]
+        elif tag == 'li':
+            items = get_list_items(parts)
+            if items:
+                items[0].attrib.update(node.attrib)
+            contents[node] = items
+        elif parts and _local(parts[0].tag) in ('span', 'a') and len(parts) > 1:
+            contents[node] = get_list_items(parts, top=True)
+        else:
+            contents[node] = parts
+    return True
 
 
 def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names=None,
@@ -3307,69 +3449,22 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
     changed = False
     toc = get_toc_navigation(root)
 
-    def repair_toc_list():
-        """Keep the selected links and nested groups when lifting a wrapped list."""
-        if not _needs_toc_list_repair(toc):
-            return False
-        parents = {child: parent for parent in toc.iter() for child in parent}
-        # Mark descendants in document order, even through a wrapper.
-        inside = set()
-        lists = []
-        for el in toc.iter():
-            if parents.get(el) in inside:
-                inside.add(el)
-            if _local(el.tag) in ('ol', 'ul'):
-                if el not in inside:
-                    lists.append(el)
-                inside.add(el)
-                el.tag = f'{{{XHTML_NS}}}ol'
-        ordered = next((el for el in lists if len(el)), lists[0])
-        # Work from the leaves up. Unwrap only stray children, stopping
-        # at an existing item or list so its descendants stay together.
-        for group in reversed([el for el in toc.iter() if _local(el.tag) == 'ol']):
-            items = []
-            pending = list(reversed(group))
-            while pending:
-                child = pending.pop()
-                tag = _local(child.tag)
-                if tag == 'li':
-                    items.append(child)
-                elif tag == 'ol' and len(child):
-                    if not items:
-                        items.append(ET.Element(f'{{{XHTML_NS}}}li'))
-                    items[-1].append(child)
-                elif tag == 'a':
-                    li = ET.Element(f'{{{XHTML_NS}}}li')
-                    li.append(child)
-                    items.append(li)
-                else:
-                    pending.extend(reversed(child))
-            group[:] = items
-            if not items and group not in lists:
-                _remove_keeping_tail(parents[group], group)
-        items = [li for el in lists for li in el]
-        for el in lists:
-            parent = parents[el]
-            _remove_keeping_tail(parent, el)
-            el.tail = None
-            while parent is not toc and not len(parent) and not (parent.text or '').strip():
-                _remove_keeping_tail(parents[parent], parent)
-                parent = parents[parent]
-        if items:
-            ordered[:] = items
-            toc.append(ordered)
-        return True
-
     if retained_names is not None:
         emptied = set()
         if toc is not None:
-            # Only the first typed TOC supplies titles. Publish that one.
+            # A nested TOC contributed links to the selected TOC at import.
+            # Keep those children in place. Separate TOCs supplied no titles.
+            selected = set(toc.iter())
             for parent in list(root.iter()):
                 for child in list(parent):
                     if child is not toc and is_toc_navigation(child):
-                        _remove_keeping_tail(parent, child)
+                        if child in selected:
+                            child.tag = f'{{{XHTML_NS}}}div'
+                            child.attrib.pop(f'{{{OPS_NS}}}type', None)
+                        else:
+                            _remove_keeping_tail(parent, child)
                         changed = True
-            changed = repair_toc_list() or changed
+            changed = _repair_toc_list(toc) or changed
         sections = list(_iter_auxiliary_navigation(root))
         if toc is not None:
             sections.append((None, toc))
