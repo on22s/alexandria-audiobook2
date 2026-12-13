@@ -56,6 +56,9 @@ const SoundAssets = (() => {
             } else {
                 const facts = row.canonical;
                 card.append(make('p', t('sound.assets.duration', '{seconds} seconds · {channels}', {seconds: (facts.frames / facts.frame_rate).toFixed(2), channels: facts.channels === 1 ? t('sound.assets.mono', 'Mono') : t('sound.assets.stereo', 'Stereo')}), 'small mb-1'));
+                if (facts.conversion === 'ffmpeg-f64le-normalized-s32le-v1' && facts.frame_rate !== 24000) {
+                    card.append(make('p', t('sound.assets.aliasing', 'This older import can cause aliasing in the mix. Re-import the original file and select the new asset for each cue that uses it.'), 'small text-warning'));
+                }
                 const label = make('label', t('sound.assets.start-at', 'Start at seconds:'), 'small me-2');
                 const start = document.createElement('input');
                 start.type = 'number'; start.min = '0'; start.step = '0.01'; start.value = '0';

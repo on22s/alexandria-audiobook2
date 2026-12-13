@@ -45,6 +45,7 @@ def encode_m4b(command, duration_seconds, cancel_check=None, progress_callback=N
             raise ValueError('M4B encoder timeout must be finite and positive')
     from core import ensure_failed_subprocess_stopped
     ensure_audio_export_active(cancel_check)
+    primary_error = None
     process = None
     with create_export_staging(Path(command[-1]).parent, 'progress') as staging:
         directory = staging.path
@@ -90,11 +91,14 @@ def encode_m4b(command, duration_seconds, cancel_check=None, progress_callback=N
                 errors.seek(0, os.SEEK_END)
                 errors.seek(max(0, errors.tell() - 4096))
                 return result, errors.read().decode('utf-8', errors='replace')
+            except BaseException as exc:
+                primary_error = exc
+                raise
             finally:
                 if process is not None:
                     try:
                         if process.poll() is None:
-                            with keep_export_cancellation_primary():
+                            with keep_export_cancellation_primary(primary_error):
                                 ensure_failed_subprocess_stopped(process, {})
                     finally:
                         control = getattr(process, '_alexandria_control', None)

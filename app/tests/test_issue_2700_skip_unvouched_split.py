@@ -315,29 +315,37 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
                     self._assert_refused(*self._failed_segment(UNVOUCHED_SOURCES[label], off=off))
 
     def test_a_chunk_entered_inside_a_quotation_keeps_the_carried_depth(self):
-        # Chunk 2 of 3 ends inside the speech and chunk 3 opens inside it. With
-        # a quote control off, generation has no deterministic fallback, so
-        # chunk 3 fails and Skip must read it with the depth the run carried.
-        # Read alone, its marks drop the closer and narrate the speech's tail.
+        # Chunk 2 of 3 ends inside speech. A cut can consume a paragraph
+        # break, so only a repeated opener vouches for Skip on chunk 3.
         left = ("He looked up from the table. “I went to the market and the docks and the bakery "
-                + "and the mill by the river " * 22 + "and the church,")
-        source = left + " and that was all,” she said. He left the room."
-        for off in ((QUOTE_CONTROLS[0],), (QUOTE_CONTROLS[1],)):
-            with self.subTest(off=off):
-                harness, path, checkpoint = self._failed_segment(
-                    source, off=off, chunk_size=520, fail_unless="He looked up")
-                self.assertEqual(2, checkpoint["failed"]["chunk"])
-                self.assertEqual(200, self._skip(harness, checkpoint).status_code)
-                self.assertEqual(200, harness.api("post", "/api/generate_script/retry", {}).status_code)
-                with contextlib.redirect_stdout(io.StringIO()):
-                    harness.worker(harness.scheduled[-1][4], _factory({}, fail=("attribute", "instruct")),
-                                   policy="fail")
-                checkpoint = json.loads(path.read_text())
-                self.assertEqual(3, checkpoint["failed"]["chunk"])
-                speech = "and the mill by the river " * 4 + "and the church, and that was all,"
-                self.assertEqual(speech + "” she said. He left the room.", checkpoint["failed"]["source"])
-                self._assert_saved(harness, path, checkpoint, [
-                    ("SPOKEN", speech), ("NARRATOR", "she said. He left the room.")])
+                + "and the mill by the river " * 18)
+        tail = "” she said. He left the room."
+        for mark, speech in (("", "and the mill by the river " * 4 + "and the church, and that was all,"),
+                             ("“", "And the church, and that was all,")):
+            for off in ((QUOTE_CONTROLS[0],), (QUOTE_CONTROLS[1],)):
+                with self.subTest(mark=mark, off=off):
+                    source = (left.rstrip() + "\n\n" if mark else left) + mark + speech + tail
+                    harness, path, checkpoint = self._failed_segment(
+                        source, off=off, chunk_size=520, fail_unless="He looked up")
+                    self.assertEqual(2, checkpoint["failed"]["chunk"])
+                    self.assertEqual(200, self._skip(harness, checkpoint).status_code)
+                    self.assertEqual(200, harness.api("post", "/api/generate_script/retry", {}).status_code)
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        harness.worker(harness.scheduled[-1][4], _factory({}, fail=("attribute", "instruct")),
+                                       policy="fail")
+                    checkpoint = json.loads(path.read_text())
+                    self.assertEqual(3, checkpoint["failed"]["chunk"])
+                    self.assertEqual(mark + speech + tail, checkpoint["failed"]["source"])
+                    rows = [("SPOKEN", speech), ("NARRATOR", "she said. He left the room.")]
+                    if mark:
+                        self._assert_saved(harness, path, checkpoint, rows)
+                    else:
+                        self._assert_refused(harness, path, checkpoint)
+                        entries = [{"type": kind, "text": text} for kind, text in rows]
+                        response = harness.api("post", "/api/generate_script/inject",
+                                               {"chunk": 3, "entries": entries})
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertEqual(entries, json.loads(path.read_text())["segmented"][-2:])
 
     def test_after_the_refusal_a_truthful_paste_is_still_accepted(self):
         # The refusal is Skip's alone: the chunk stays open for the user's own
