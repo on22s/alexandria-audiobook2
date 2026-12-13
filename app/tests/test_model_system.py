@@ -1540,7 +1540,10 @@ class ModelSystemTests(unittest.TestCase):
         for message, masked, modes in (
                 ('Quest "Find the “key””', "Quest  Find the “key” ", ("llm", "lexical", "auto")),
                 ("Quest 「Find the “key”»", "Quest  Find the “key” ", ("llm", "lexical", "auto")),
-                ("Skill ‘Dash ‘Hero’ acquired.", "Skill  Dash ‘Hero’ acquired.", ("auto",))):
+                ("Skill ‘Dash ‘Hero’ acquired.", "Skill  Dash ‘Hero’ acquired.", ("auto",)),
+                # A stray mark inside the pair: only the stray mark is literal.
+                ("Skill ‘Hero 'Dash acquired.’", "Skill ‘Hero  Dash acquired.’", ("auto",)),
+                ("Skill ‘Hero 'o'clock acquired.’", "Skill ‘Hero  o'clock acquired.’", ("auto",))):
             for narration in ("Bob nodded.", "Bob's cart rolled on."):
                 source = f"{narration}\n\n{message}"
                 reply = get_rows(("NARRATOR", narration), ("SYSTEM", message))
