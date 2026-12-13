@@ -283,6 +283,11 @@ class ModelSystemTests(unittest.TestCase):
         rows, _ = support.run_book("auto", source, reply, model_system=True)
         self.assertEqual("SYSTEM", rows[1]["speaker"])
 
+        # Only brackets surround the term, so counting the words cannot locate the outer pair.
+        bracketed = "The sign read “Closed” in red. [“Dash”]"
+        for text, valid in (("[“Dash”]", True), ("[Dash]", False)):
+            rows = [reply[0], {"type": "SYSTEM", "text": text}]
+            self.assertEqual(valid, tp.validate_segment_for_params(bracketed, rows, params)["passed"])
         spaced = get_rows(("NARRATOR", "The sign read “Closed” in red."), ("SYSTEM", "Warning — low mana."))
         self.assertTrue(tp.validate_segment_for_params(
             "The sign read “Closed” in red. Warning—low mana.", spaced, params)["passed"])
