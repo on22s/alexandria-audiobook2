@@ -93,8 +93,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
                     self.assertEqual(parts, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].splitlines())
                     for aligned in (False, True):
                         rows, root = _clips(_build(raw, parts, qwen=aligned)[0])
-                        expected = [parts[0], 'Map of the isle Shows the harbour.', 'North.'] if aligned else parts
-                        self.assertEqual(expected, [row[1] for row in rows])
+                        self.assertEqual(parts, [row[1] for row in rows])
                         self.assertEqual(['Map of the isle'], [e.text for e in root.iter(f'{{{ns}}}title')])
 
         for graphic, words in (
@@ -107,7 +106,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
                 (f'<svg xmlns="{ns}"><foreignObject><span xmlns="{XHTML_NS}">'
                  f'<svg xmlns="{ns}"><text>Al</text></svg></span></foreignObject>'
                  '<text>pha</text></svg>', 'Al pha'),
-                (f'<svg xmlns="{ns}"><text>A<tspan>B</tspan>C</text></svg>', 'A B C')):
+                (f'<svg xmlns="{ns}"><text>A<tspan>B</tspan>C</text></svg>', 'ABC')):
             with self.subTest(graphic=graphic):
                 body = f'<p>Alpha.</p><p>See {graphic} here.</p><p>Beta.</p>'
                 raw = make_epub(body, toc_links=[('ch1.xhtml', 'Alpha')])
@@ -118,16 +117,17 @@ class XhtmlVisibilityTests(unittest.TestCase):
                 self.assertEqual(parts, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].splitlines())
                 for aligned in (False, True):
                     rows, _ = _clips(_build(raw, text.split('\n\n'), qwen=aligned)[0])
-                    self.assertEqual(parts, [row[1] for row in rows])
+                    printed = 'See A B C here.' if '<tspan>' in graphic else parts[1]
+                    self.assertEqual(['Alpha.', printed, 'Beta.'], [row[1] for row in rows])
 
-        # Alignment and _clips join separate XML text nodes with a space.
+        # _clips joins printed text nodes with a space.
         # Speech and sentence offsets must preserve the joins outside a graphic.
         def check_graphic(body, spoken, reference, prior=()):
             raw = make_epub(f'<p>Alpha.</p>{body}<p>Beta.</p>', toc_links=[('ch1.xhtml', 'Alpha')])
             text = extract_epub_text('s.epub', archive_bytes=raw)
             parts = ['Alpha.', *prior, spoken, 'Beta.']
             self.assertEqual(parts, text.split('\n\n'))
-            self.assertEqual(['Alpha.', *prior, *reference.split(), 'Beta.'], _load_bytes(raw).split())
+            self.assertEqual(['Alpha.', *prior, *spoken.split(), 'Beta.'], _load_bytes(raw).split())
             _, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
             self.assertEqual(parts, full.splitlines())
             element = segments[-2]['element']
@@ -160,7 +160,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
                 ('x<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow/><mi>y</mi></math> z.',
                  'xy z.', 'x y z.'),
                 (f'See<svg xmlns="{ns}"><text>A<tspan/>B</text></svg>here.',
-                 'SeeA Bhere.', 'See A B here.'),
+                 'SeeABhere.', 'See A B here.'),
                 (f'See<svg xmlns="{ns}"><foreignObject><span xmlns="{XHTML_NS}">'
                  f'R<svg xmlns="{ns}"><rect/></svg>S</span></foreignObject></svg>here.',
                  'SeeRShere.', 'See R S here.'),
@@ -180,7 +180,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
                  f'<span xmlns="{XHTML_NS}">p<em>ha</em></span></foreignObject></svg>here.',
                  'SeeAl phahere.', 'See Al p ha here.'),
                 (f'See<svg xmlns="{ns}"><text>A</text></svg><svg xmlns="{ns}"><text>B</text></svg>.',
-                 'SeeAB.', 'See A B .')):
+                 'SeeA B.', 'See A B .')):
             with self.subTest(graphic=graphic):
                 check_graphic(f'<p>{graphic}</p>', spoken, reference)
 
@@ -193,50 +193,50 @@ class XhtmlVisibilityTests(unittest.TestCase):
         pair = f'{start}<text>X</text><text>Y</text></svg>'
         math = '<math xmlns="http://www.w3.org/1998/Math/MathML">'
         variables = f'{math}<mi>x</mi><mi>y</mi></math>'
-        for body, spoken, reference, source, target in (
+        for body, spoken, source, target in (
                 # Inside a ruby base, graphic labels stay in the same spoken run.
                 (f'See <ruby>A{pair}<rt>r</rt></ruby> end.',
-                 'See AXY end.', 'See A X Y end.', 'See AXYr end.', 'See A X Y r end.'),
+                 'See AXY end.', 'See AXYr end.', 'See A X Y r end.'),
                 (f'See <ruby>A{math}<mi>x</mi><mo>+</mo><mi>y</mi></math><rt>r</rt></ruby> end.',
-                 'See Ax+y end.', 'See A x + y end.', 'See Ax+yr end.', 'See A x + y r end.'),
+                 'See Ax+y end.', 'See Ax+yr end.', 'See A x + y r end.'),
                 (f'See <ruby>{variables}<rt>ex why</rt></ruby> end.',
-                 'See xy end.', 'See x y end.', 'See xyex why end.', 'See x y ex why end.'),
+                 'See xy end.', 'See xyex why end.', 'See x y ex why end.'),
                 (f'See <ruby>{start}<title>X</title><text>Y</text></svg><rp>(</rp><rt>r</rt><rp>)</rp></ruby> end.',
-                 'See XY end.', 'See X Y end.', 'See XY(r) end.', 'See X Y ( r ) end.'),
+                 'See XY end.', 'See XY(r) end.', 'See X Y ( r ) end.'),
                 (f'See <ruby>漢{pair}<rt>kan</rt></ruby> end.',
-                 'See 漢XY end.', 'See 漢 X Y end.', 'See 漢XYkan end.', 'See 漢 X Y kan end.'),
+                 'See 漢XY end.', 'See 漢XYkan end.', 'See 漢 X Y kan end.'),
                 (f'See <ruby>A{variables}<rt>r</rt></ruby> end.',
-                 'See Axy end.', 'See A x y end.', 'See Axyr end.', 'See A x y r end.'),
+                 'See Axy end.', 'See Axyr end.', 'See A x y r end.'),
                 (f'See <em><ruby>A{variables}<rt>r</rt></ruby></em> end.',
-                 'See Axy end.', 'See A x y end.', 'See Axyr end.', 'See A x y r end.'),
+                 'See Axy end.', 'See Axyr end.', 'See A x y r end.'),
                 (f'See <ruby>A{start}<text>X</text></svg><rt>r</rt></ruby> end.',
-                 'See AX end.', 'See A X end.', 'See AXr end.', 'See A X r end.'),
+                 'See AX end.', 'See AXr end.', 'See A X r end.'),
                 (f'See <ruby><rb>A{pair}</rb><rt>r</rt></ruby> end.',
-                 'See AXY end.', 'See A X Y end.', 'See AXYr end.', 'See A X Y r end.'),
+                 'See AXY end.', 'See AXYr end.', 'See A X Y r end.'),
                 (f'See{start}{label}X<ruby>R<rt> </rt></ruby>{end}<text>T</text></svg>end.',
-                 'SeeXR Tend.', 'See X R T end.', 'SeeXR  Tend.', 'See X R T end.'),
+                 'SeeXR Tend.', 'SeeXR  Tend.', 'See X R T end.'),
                 (f'See{start}{label}X<ruby>R<rt>r</rt><rp> </rp></ruby>{end}<text>T</text></svg>end.',
-                 'SeeXR Tend.', 'See X R T end.', 'SeeXRr  Tend.', 'See X R r T end.'),
+                 'SeeXR Tend.', 'SeeXRr  Tend.', 'See X R r T end.'),
                 (f'See{start}<text>T</text>{label}<ruby><rp>(</rp>R<rt>r</rt></ruby>X{end}</svg>end.',
-                 'SeeT RXend.', 'See T R X end.', 'SeeT (RrXend.', 'See T ( R r X end.'),
+                 'SeeT RXend.', 'SeeT (RrXend.', 'See T ( R r X end.'),
                 (f'See{start}<text>T</text>{label}<ruby><rt>r</rt>R</ruby>X{end}</svg>end.',
-                 'SeeT RXend.', 'See T R X end.', 'SeeT rRXend.', 'See T r R X end.'),
+                 'SeeT RXend.', 'SeeT rRXend.', 'See T r R X end.'),
                 (f'{start}<text>Map</text>{label}<ruby>東京<rt>とうきょう</rt></ruby>駅{end}</svg>',
-                 'Map とうきょう駅', 'Map 東京 駅', 'Map 東京とうきょう駅', 'Map 東京 とうきょう 駅'),
+                 'Map とうきょう駅', 'Map 東京とうきょう駅', 'Map 東京 とうきょう 駅'),
                 (f'See{start}<text>Map</text>{label}{latin} station{end}</svg>here.',
-                 'SeeMap Tokyo stationhere.', 'See Map Tokyo station here.',
+                 'SeeMap Tokyo stationhere.',
                  'SeeMap Tokyo(Tōkyō) stationhere.', 'See Map Tokyo ( Tōkyō ) station here.'),
                 (f'See{start}{label}The {latin}{end}<text>Map</text></svg>here.',
-                 'SeeThe Tokyo Maphere.', 'See The Tokyo Map here.',
+                 'SeeThe Tokyo Maphere.',
                  'SeeThe Tokyo(Tōkyō) Maphere.', 'See The Tokyo ( Tōkyō ) Map here.'),
-                (f'See{latin}here.', 'SeeTokyohere.', 'See Tokyo here.',
+                (f'See{latin}here.', 'SeeTokyohere.',
                  'SeeTokyo(Tōkyō)here.', 'See Tokyo ( Tōkyō ) here.')):
             with self.subTest(ruby=body):
                 raw = make_epub(f'<p>Alpha.</p><p>{body}</p><p>Beta.</p>', toc_links=[('ch1.xhtml', 'Alpha')])
                 parts = ['Alpha.', spoken, 'Beta.']
                 text = extract_epub_text('s.epub', archive_bytes=raw)
                 self.assertEqual(parts, text.split('\n\n'))
-                self.assertEqual(['Alpha.', *reference.split(), 'Beta.'], _load_bytes(raw).split())
+                self.assertEqual(['Alpha.', *spoken.split(), 'Beta.'], _load_bytes(raw).split())
                 _, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
                 self.assertEqual(parts, full.splitlines())
                 events = _inline_events(segments[1]['element'], _XHTML_BODY_EXCLUDE)
@@ -318,8 +318,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
                     raw = make_epub(body, toc_links=[('ch1.xhtml', 'Alpha')])
                     parts = ['Alpha.', 'Word & more.', 'Now inside. Last.', 'かんじ Book.']
                     self.assertEqual('\n\n'.join(parts), extract_epub_text('s.epub', archive_bytes=raw))
-                    # Alignment compares the printed base. Speech uses the kana reading.
-                    self.assertEqual('Alpha. Word & more. Now inside. Last. 漢字 Book .',
+                    self.assertEqual(' '.join(parts),
                                      ' '.join(_load_bytes(raw).split()))
                     self.assertEqual(parts, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].splitlines())
                     for aligned in (False, True):
@@ -479,7 +478,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
                     raw = make_epub('', raw_document=doc, toc_links=[])
                     self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=raw))
                     html = make_epub('', raw_document=doc, media_type='text/html', toc_links=[])
-                    self.assertEqual('Alpha.Gamma.', extract_epub_text('test.epub', archive_bytes=html))
+                    self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=html))
 
     def test_prefixed_prose_after_block_ends_and_inside_words(self):
         for block in ('<h1>Alpha.</h1>', '<h6>Alpha.</h6>', '<div>Alpha.</div>',
