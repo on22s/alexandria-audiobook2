@@ -476,6 +476,10 @@ class InflectedNameTests(unittest.TestCase):
             with self.subTest(name=name, forms=forms):
                 self.check_name(name, forms, False)
 
+    def test_russian_shared_count_ignores_lowercase_and_keeps_independent_ya_forms(self):
+        self.check_name("АЛЕКСАНДР", "Александре. александру.", False)
+        self.check_name("СОНЯ", "Соню.", True)
+
     def test_russian_shared_endings_count_only_with_an_independent_form(self):
         for name, shared, independent in (
                 ("АЛЕКСАНДР", ("Александру", "Александре"), "Александром"),

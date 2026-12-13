@@ -554,6 +554,11 @@ class SourceProofTests(unittest.TestCase):
         self.check_tag("“Wait,” said Mr. St. J. Rivers.", {"MRS. ST. RIVERS", "BEA"},
                        None, {"MRS. ST. RIVERS"})
 
+    def test_only_a_single_letter_st_surname_word_is_an_initial(self):
+        self.check_tag("“Wait,” said St. Jo. Rivers.", {"ST. CLARE", "BEA"}, None, {"ST. CLARE"})
+        self.check_tag("“Wait,” said St. Clare.", {"ST. JOHN A. RIVERS", "BEA"},
+                       None, {"ST. JOHN A. RIVERS"})
+
     def test_unresolved_st_surnames_distinguish_clare_from_john(self):
         self.check_tag("“Wait,” said St. John.", {"MR. ST. JOHN RIVERS", "BEA"}, None, set())
         for spelling in ("St.", "Saint"):
