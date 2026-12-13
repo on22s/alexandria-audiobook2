@@ -4960,6 +4960,48 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
     return None if consumed == len(source_tokens) and cursor == len(pieces) else len(entries)
 
 
+def _get_system_speech_regions(source, regions, literal, unmatched):
+    """Split speech swallowed by a literal opener, keeping other chunk regions."""
+    # A later pair can sit inside the stretch (single quotes) or start
+    # exactly where it ends. In either case the analyzer can have joined
+    # the speech, its tag and the preceding narration in one region.
+    singles = get_single_quoted_speech_spans(source)
+    spoken = {span[0] for span in singles if is_speech_shaped_single_span(source, span)
+              or _AUTO_SPEECH_TAIL.match(source[span[3] + 1:span[3] + 1 + _AUTO_CONTEXT])}
+    paired = _paired_quote_intervals(source, 0, len(source), unpaired=[],
+                                    content_marks={start for start, _ in literal})
+    outer = _get_outer_quote_intervals(paired, singles) or []
+    speech = [(left, right) for left, right in outer
+              if source[left] not in _SINGLE_QUOTE_OPEN_CLOSE or left in spoken]
+    if not speech:
+        return regions
+    for start, end in reversed(literal):
+        if not any(start < left <= end for left, _ in speech):
+            continue
+        # Stop before another unmatched mark, including a speech that
+        # continues into the next chunk. Its original depth still applies.
+        stop = next((low for low, _ in unmatched if low >= end), len(source))
+        affected = _get_unverified_entry_numbers(source, regions, [(start, stop)])
+        # The placement helper exempts wordless entries everywhere. They
+        # cannot locate the edges of a replacement.
+        affected = [i for i in affected if _ROW_PLACEMENT_WORDS.search(regions[i - 1]["text"])]
+        if not affected:
+            continue
+        replacement = []
+        cursor = start + 1
+        for left, right in speech:
+            if not start < left < right < stop:
+                continue
+            if source[cursor:left].strip():
+                replacement.append({"type": "NARRATOR", "text": source[cursor:left].strip()})
+            replacement.append({"type": "SPOKEN", "text": source[left + 1:right].strip()})
+            cursor = right + 1
+        if source[cursor:stop].strip():
+            replacement.append({"type": "NARRATOR", "text": source[cursor:stop].strip()})
+        regions = regions[:min(affected) - 1] + replacement + regions[max(affected):]
+    return regions
+
+
 def get_system_quote_analysis(source, entries, analysis):
     """Keep the chunk's analysis except where a literal SYSTEM mark opened speech."""
     if not any(is_model_system_row(row, True) and isinstance(row.get("text"), str)
@@ -4984,6 +5026,17 @@ def get_system_quote_analysis(source, entries, analysis):
                     marks.add((consumed, char))
                     previous = index
         consumed += len(tokens(text[previous:]))
+    # A straight opener can falsely pair with the start of the next
+    # speech, leaving that speech's closer unmatched.
+    if any(char in _SELF_PAIRED for _, char in marks):
+        for left, right in _paired_quote_intervals(source, 0, len(source), unpaired=[]):
+            if (source[left] in _SELF_PAIRED and _is_straight_opener_shaped(source, right)
+                    and (len(tokens(source[:left])), source[left]) in marks):
+                # Several consecutive speeches can shift every pair by
+                # one mark. Require the orphan to close a recovered pair.
+                recovered = _paired_quote_intervals(source, right, len(source), unpaired=[])
+                closers = {close for _, close in recovered if source[close] == source[left]}
+                unmatched = [(left, high) if low in closers else (low, high) for low, high in unmatched]
     literal = []
     previous = consumed = 0
     for start, end in unmatched:
@@ -4997,8 +5050,11 @@ def get_system_quote_analysis(source, entries, analysis):
     # attributes and open end. Auto must check these paragraphs too.
     regions = analysis.get("regions") or []
     affected = _get_unverified_entry_numbers(source, regions, literal)
-    result = {**analysis, "regions": [dict(region, type="NARRATOR") if number in affected else region
-                                      for number, region in enumerate(regions, 1)]}
+    # A corner mark can also turn the first word of the SYSTEM message
+    # into a speaker label. The alignment check needs the original word.
+    corrected = [{"type": "NARRATOR", "text": region["text"]} if number in affected else region
+                 for number, region in enumerate(regions, 1)]
+    result = {**analysis, "regions": _get_system_speech_regions(source, corrected, literal, unmatched)}
     # An uncertainty caused by the literal opener no longer exempts
     # subsequent rows. Preserve ranges from an earlier chunk or speech.
     for key in ("auto_quote_unpaired_ranges", "unverified_carried_ranges"):
@@ -5106,12 +5162,11 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     else:
         if model_system and any(is_model_system_row(row, model_system) for row in entries):
             analysis = analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
-            mismatch = _get_model_system_mismatch(source_text, source_tokens, entries, analysis)
+            quote_analysis = get_system_quote_analysis(source_text, entries, analysis)
+            mismatch = _get_model_system_mismatch(source_text, source_tokens, entries, quote_analysis)
             if mismatch is not None:
                 findings.append({"code": "segment_text_mismatch", "entry_number": mismatch,
                                  "message": "Keep the exact source text in order."})
-            else:
-                quote_analysis = get_system_quote_analysis(source_text, entries, analysis)
         quote_findings, quote_gate = _quote_region_findings(
             source_text, entries, quote_analysis, model_system=model_system,
             quoted_must_be_spoken=quoted_must_be_spoken,
