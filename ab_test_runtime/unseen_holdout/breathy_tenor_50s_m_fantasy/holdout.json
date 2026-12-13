@@ -1,67 +1,67 @@
 {
-  "trained_zip": "narrator_ralph_lister_gardens_of_the_moon_char1_vol01.zip",
-  "source_dir": "Ralph Lister Gardens of the Moon-converted",
+  "trained_zip": "local_dataset_001.zip",
+  "source_dir": "local_source_001",
   "source_volumes": 52,
   "volumes_excluded_as_training_data": [
     [
-      "Ralph Lister Gardens of the Moon-converted_vol15.zip",
+      "local_source_001_vol15.zip",
       200
     ]
   ],
   "voices_in_book_recorded_not_gated": 1,
   "min_voice_similarity": 0.85,
   "volume_similarity_to_trained": {
-    "Ralph Lister Gardens of the Moon-converted_vol01.zip": 0.9574043695559764,
-    "Ralph Lister Gardens of the Moon-converted_vol02.zip": 0.9617108616633193,
-    "Ralph Lister Gardens of the Moon-converted_vol03.zip": 0.9678572402398825,
-    "Ralph Lister Gardens of the Moon-converted_vol04.zip": 0.9725701838986436,
-    "Ralph Lister Gardens of the Moon-converted_vol05.zip": 0.9691506230969944,
-    "Ralph Lister Gardens of the Moon-converted_vol06.zip": 0.969896246894867,
-    "Ralph Lister Gardens of the Moon-converted_vol07.zip": 0.9684734782164935,
-    "Ralph Lister Gardens of the Moon-converted_vol08.zip": 0.9725465441579038,
-    "Ralph Lister Gardens of the Moon-converted_vol09.zip": 0.972143306279932,
-    "Ralph Lister Gardens of the Moon-converted_vol10.zip": 0.9545549049913902,
-    "Ralph Lister Gardens of the Moon-converted_vol11.zip": 0.9659125573050484,
-    "Ralph Lister Gardens of the Moon-converted_vol12.zip": 0.9674198546906516,
-    "Ralph Lister Gardens of the Moon-converted_vol13.zip": 0.982905736274237,
-    "Ralph Lister Gardens of the Moon-converted_vol14.zip": 0.9771009388370993,
-    "Ralph Lister Gardens of the Moon-converted_vol16.zip": 0.9773276371836779,
-    "Ralph Lister Gardens of the Moon-converted_vol17.zip": 0.9815789366521418,
-    "Ralph Lister Gardens of the Moon-converted_vol18.zip": 0.9790717223354106,
-    "Ralph Lister Gardens of the Moon-converted_vol19.zip": 0.9658272428676391,
-    "Ralph Lister Gardens of the Moon-converted_vol20.zip": 0.9755906691529663,
-    "Ralph Lister Gardens of the Moon-converted_vol21.zip": 0.9736721443280966,
-    "Ralph Lister Gardens of the Moon-converted_vol22.zip": 0.9709561816089421,
-    "Ralph Lister Gardens of the Moon-converted_vol23.zip": 0.9655705694720647,
-    "Ralph Lister Gardens of the Moon-converted_vol24.zip": 0.9698413217265939,
-    "Ralph Lister Gardens of the Moon-converted_vol25.zip": 0.9810836089652681,
-    "Ralph Lister Gardens of the Moon-converted_vol26.zip": 0.9644931975853577,
-    "Ralph Lister Gardens of the Moon-converted_vol27.zip": 0.9629438833906974,
-    "Ralph Lister Gardens of the Moon-converted_vol28.zip": 0.9652841843170918,
-    "Ralph Lister Gardens of the Moon-converted_vol29.zip": 0.9740947743222724,
-    "Ralph Lister Gardens of the Moon-converted_vol30.zip": 0.9623751626784616,
-    "Ralph Lister Gardens of the Moon-converted_vol31.zip": 0.9652723430179003,
-    "Ralph Lister Gardens of the Moon-converted_vol32.zip": 0.9671380702426235,
-    "Ralph Lister Gardens of the Moon-converted_vol33.zip": 0.9733122328617715,
-    "Ralph Lister Gardens of the Moon-converted_vol34.zip": 0.9821025580494602,
-    "Ralph Lister Gardens of the Moon-converted_vol35.zip": 0.9623464733327658,
-    "Ralph Lister Gardens of the Moon-converted_vol36.zip": 0.9793531340593684,
-    "Ralph Lister Gardens of the Moon-converted_vol37.zip": 0.9693672601845414,
-    "Ralph Lister Gardens of the Moon-converted_vol38.zip": 0.9743234945609429,
-    "Ralph Lister Gardens of the Moon-converted_vol39.zip": 0.9558287945294835,
-    "Ralph Lister Gardens of the Moon-converted_vol40.zip": 0.9664069744610936,
-    "Ralph Lister Gardens of the Moon-converted_vol41.zip": 0.9615073592860413,
-    "Ralph Lister Gardens of the Moon-converted_vol42.zip": 0.9603677263760286,
-    "Ralph Lister Gardens of the Moon-converted_vol43.zip": 0.9619145905219669,
-    "Ralph Lister Gardens of the Moon-converted_vol44.zip": 0.9541802715724176,
-    "Ralph Lister Gardens of the Moon-converted_vol45.zip": 0.9486548187479789,
-    "Ralph Lister Gardens of the Moon-converted_vol46.zip": 0.9783702876239526,
-    "Ralph Lister Gardens of the Moon-converted_vol47.zip": 0.978197691154307,
-    "Ralph Lister Gardens of the Moon-converted_vol48.zip": 0.9190330850159183,
-    "Ralph Lister Gardens of the Moon-converted_vol49.zip": 0.9517614271122754,
-    "Ralph Lister Gardens of the Moon-converted_vol50.zip": 0.9487776732567139,
-    "Ralph Lister Gardens of the Moon-converted_vol51.zip": 0.9644000616972027,
-    "Ralph Lister Gardens of the Moon-converted_vol52.zip": 0.9678636942390995
+    "local_source_001_vol01.zip": 0.9574043695559764,
+    "local_source_001_vol02.zip": 0.9617108616633193,
+    "local_source_001_vol03.zip": 0.9678572402398825,
+    "local_source_001_vol04.zip": 0.9725701838986436,
+    "local_source_001_vol05.zip": 0.9691506230969944,
+    "local_source_001_vol06.zip": 0.969896246894867,
+    "local_source_001_vol07.zip": 0.9684734782164935,
+    "local_source_001_vol08.zip": 0.9725465441579038,
+    "local_source_001_vol09.zip": 0.972143306279932,
+    "local_source_001_vol10.zip": 0.9545549049913902,
+    "local_source_001_vol11.zip": 0.9659125573050484,
+    "local_source_001_vol12.zip": 0.9674198546906516,
+    "local_source_001_vol13.zip": 0.982905736274237,
+    "local_source_001_vol14.zip": 0.9771009388370993,
+    "local_source_001_vol16.zip": 0.9773276371836779,
+    "local_source_001_vol17.zip": 0.9815789366521418,
+    "local_source_001_vol18.zip": 0.9790717223354106,
+    "local_source_001_vol19.zip": 0.9658272428676391,
+    "local_source_001_vol20.zip": 0.9755906691529663,
+    "local_source_001_vol21.zip": 0.9736721443280966,
+    "local_source_001_vol22.zip": 0.9709561816089421,
+    "local_source_001_vol23.zip": 0.9655705694720647,
+    "local_source_001_vol24.zip": 0.9698413217265939,
+    "local_source_001_vol25.zip": 0.9810836089652681,
+    "local_source_001_vol26.zip": 0.9644931975853577,
+    "local_source_001_vol27.zip": 0.9629438833906974,
+    "local_source_001_vol28.zip": 0.9652841843170918,
+    "local_source_001_vol29.zip": 0.9740947743222724,
+    "local_source_001_vol30.zip": 0.9623751626784616,
+    "local_source_001_vol31.zip": 0.9652723430179003,
+    "local_source_001_vol32.zip": 0.9671380702426235,
+    "local_source_001_vol33.zip": 0.9733122328617715,
+    "local_source_001_vol34.zip": 0.9821025580494602,
+    "local_source_001_vol35.zip": 0.9623464733327658,
+    "local_source_001_vol36.zip": 0.9793531340593684,
+    "local_source_001_vol37.zip": 0.9693672601845414,
+    "local_source_001_vol38.zip": 0.9743234945609429,
+    "local_source_001_vol39.zip": 0.9558287945294835,
+    "local_source_001_vol40.zip": 0.9664069744610936,
+    "local_source_001_vol41.zip": 0.9615073592860413,
+    "local_source_001_vol42.zip": 0.9603677263760286,
+    "local_source_001_vol43.zip": 0.9619145905219669,
+    "local_source_001_vol44.zip": 0.9541802715724176,
+    "local_source_001_vol45.zip": 0.9486548187479789,
+    "local_source_001_vol46.zip": 0.9783702876239526,
+    "local_source_001_vol47.zip": 0.978197691154307,
+    "local_source_001_vol48.zip": 0.9190330850159183,
+    "local_source_001_vol49.zip": 0.9517614271122754,
+    "local_source_001_vol50.zip": 0.9487776732567139,
+    "local_source_001_vol51.zip": 0.9644000616972027,
+    "local_source_001_vol52.zip": 0.9678636942390995
   },
   "volumes_dropped_wrong_voice": [],
   "volumes_dropped_unjudged": [],
@@ -77,7 +77,7 @@
       "duration": 8.22,
       "start": 1588.3,
       "end": 1596.52,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol01.zip"
+      "source_volume": "local_source_001_vol01.zip"
     },
     {
       "audio_filepath": "val/unseen_001.wav",
@@ -85,7 +85,7 @@
       "duration": 8.5,
       "start": 20034.86,
       "end": 20043.36,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol12.zip"
+      "source_volume": "local_source_001_vol12.zip"
     },
     {
       "audio_filepath": "val/unseen_002.wav",
@@ -93,7 +93,7 @@
       "duration": 7.4,
       "start": 79565.84,
       "end": 79573.24,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol46.zip"
+      "source_volume": "local_source_001_vol46.zip"
     },
     {
       "audio_filepath": "val/unseen_003.wav",
@@ -101,7 +101,7 @@
       "duration": 8.88,
       "start": 8352.58,
       "end": 8361.46,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol05.zip"
+      "source_volume": "local_source_001_vol05.zip"
     },
     {
       "audio_filepath": "val/unseen_004.wav",
@@ -109,7 +109,7 @@
       "duration": 7.34,
       "start": 68377.58,
       "end": 68384.92,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol40.zip"
+      "source_volume": "local_source_001_vol40.zip"
     },
     {
       "audio_filepath": "val/unseen_005.wav",
@@ -117,7 +117,7 @@
       "duration": 8.64,
       "start": 67823.02,
       "end": 67831.66,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol40.zip"
+      "source_volume": "local_source_001_vol40.zip"
     },
     {
       "audio_filepath": "val/unseen_006.wav",
@@ -125,7 +125,7 @@
       "duration": 10.12,
       "start": 19098.98,
       "end": 19109.1,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol11.zip"
+      "source_volume": "local_source_001_vol11.zip"
     },
     {
       "audio_filepath": "val/unseen_007.wav",
@@ -133,7 +133,7 @@
       "duration": 10.44,
       "start": 7594.2,
       "end": 7604.64,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol05.zip"
+      "source_volume": "local_source_001_vol05.zip"
     },
     {
       "audio_filepath": "val/unseen_008.wav",
@@ -141,7 +141,7 @@
       "duration": 7.08,
       "start": 61574.98,
       "end": 61582.06,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol36.zip"
+      "source_volume": "local_source_001_vol36.zip"
     },
     {
       "audio_filepath": "val/unseen_009.wav",
@@ -149,7 +149,7 @@
       "duration": 7.36,
       "start": 53398.96,
       "end": 53406.32,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol31.zip"
+      "source_volume": "local_source_001_vol31.zip"
     },
     {
       "audio_filepath": "val/unseen_010.wav",
@@ -157,7 +157,7 @@
       "duration": 7.62,
       "start": 38330.26,
       "end": 38337.88,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol22.zip"
+      "source_volume": "local_source_001_vol22.zip"
     },
     {
       "audio_filepath": "val/unseen_011.wav",
@@ -165,7 +165,7 @@
       "duration": 9.58,
       "start": 23132.42,
       "end": 23142.0,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol14.zip"
+      "source_volume": "local_source_001_vol14.zip"
     },
     {
       "audio_filepath": "val/unseen_012.wav",
@@ -173,7 +173,7 @@
       "duration": 7.8,
       "start": 60913.4,
       "end": 60921.2,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol36.zip"
+      "source_volume": "local_source_001_vol36.zip"
     },
     {
       "audio_filepath": "val/unseen_013.wav",
@@ -181,7 +181,7 @@
       "duration": 7.82,
       "start": 77798.04,
       "end": 77805.86,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol45.zip"
+      "source_volume": "local_source_001_vol45.zip"
     },
     {
       "audio_filepath": "val/unseen_014.wav",
@@ -189,7 +189,7 @@
       "duration": 7.7,
       "start": 55001.26,
       "end": 55008.96,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol32.zip"
+      "source_volume": "local_source_001_vol32.zip"
     },
     {
       "audio_filepath": "val/unseen_015.wav",
@@ -197,7 +197,7 @@
       "duration": 7.84,
       "start": 39620.16,
       "end": 39628.0,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol23.zip"
+      "source_volume": "local_source_001_vol23.zip"
     },
     {
       "audio_filepath": "val/unseen_016.wav",
@@ -205,7 +205,7 @@
       "duration": 7.98,
       "start": 52159.2,
       "end": 52167.18,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol31.zip"
+      "source_volume": "local_source_001_vol31.zip"
     },
     {
       "audio_filepath": "val/unseen_017.wav",
@@ -213,7 +213,7 @@
       "duration": 8.66,
       "start": 7442.58,
       "end": 7451.24,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol05.zip"
+      "source_volume": "local_source_001_vol05.zip"
     },
     {
       "audio_filepath": "val/unseen_018.wav",
@@ -221,7 +221,7 @@
       "duration": 8.42,
       "start": 65276.98,
       "end": 65285.4,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol38.zip"
+      "source_volume": "local_source_001_vol38.zip"
     },
     {
       "audio_filepath": "val/unseen_019.wav",
@@ -229,7 +229,7 @@
       "duration": 9.6,
       "start": 86476.22,
       "end": 86485.82,
-      "source_volume": "Ralph Lister Gardens of the Moon-converted_vol50.zip"
+      "source_volume": "local_source_001_vol50.zip"
     }
   ],
   "provenance": {

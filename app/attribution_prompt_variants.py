@@ -40,7 +40,7 @@ three-step instruction, and the previous chunk's predictions as context.
                the model is not being shown) that keeps the minor-speaker
                rule (+6.5/+9.6, GOALS 1.2), the listener rule and UNKNOWN;
                and the previous window carried as its last lines WITH their
-               speakers (the continuity tail, +8.1/+3.2 on Re:Zero) instead
+               speakers (the continuity tail, +8.1/+3.2 on local_title_001) instead
                of bare index pairs whose indices restart every window.
 - michel2_full: michel2 shown the whole window - every narration entry in
                order, not just each line's +-1 neighbours - with the

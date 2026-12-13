@@ -4,7 +4,7 @@
  "spoken_line_threshold": 0.85,
  "results": [
   {
-   "book": "Arc 1 - Volume 1_2",
+   "book": "local_volume001_2",
    "entries": 2386,
    "measurable": true,
    "spoken_lines": 859,
@@ -32,7 +32,7 @@
    ]
   },
   {
-   "book": "Arc 1 - Volume 1_3",
+   "book": "local_volume001_3",
    "entries": 3388,
    "measurable": true,
    "spoken_lines": 1266,
@@ -60,7 +60,7 @@
    ]
   },
   {
-   "book": "Arc 1 - Volume 1_4",
+   "book": "local_volume001_4",
    "entries": 3356,
    "measurable": true,
    "spoken_lines": 1258,
@@ -88,7 +88,7 @@
    ]
   },
   {
-   "book": "Arc 1 - Volume 1",
+   "book": "local_volume001",
    "entries": 3385,
    "measurable": true,
    "spoken_lines": 1259,
@@ -116,7 +116,7 @@
    ]
   },
   {
-   "book": "Arc 2 - Volume 2_2",
+   "book": "local_volume002_2",
    "entries": 2563,
    "measurable": true,
    "spoken_lines": 1149,
@@ -138,7 +138,7 @@
    ]
   },
   {
-   "book": "Arc 2 - Volume 2_3",
+   "book": "local_volume002_3",
    "entries": 3912,
    "measurable": true,
    "spoken_lines": 1628,
@@ -166,7 +166,7 @@
    ]
   },
   {
-   "book": "Arc 2 - Volume 2",
+   "book": "local_volume002",
    "entries": 3910,
    "measurable": true,
    "spoken_lines": 1617,
@@ -194,7 +194,7 @@
    ]
   },
   {
-   "book": "Arc 2 - Volume 3_2",
+   "book": "local_volume003_2",
    "entries": 2726,
    "measurable": true,
    "spoken_lines": 869,
@@ -222,7 +222,7 @@
    ]
   },
   {
-   "book": "Arc 2 - Volume 3_3",
+   "book": "local_volume003_3",
    "entries": 4111,
    "measurable": true,
    "spoken_lines": 1385,
@@ -250,7 +250,7 @@
    ]
   },
   {
-   "book": "Arc 2 - Volume 3_4",
+   "book": "local_volume003_4",
    "entries": 4121,
    "measurable": true,
    "spoken_lines": 1356,
@@ -278,7 +278,7 @@
    ]
   },
   {
-   "book": "Arc 2 - Volume 3",
+   "book": "local_volume003",
    "entries": 4066,
    "measurable": true,
    "spoken_lines": 1381,
@@ -306,7 +306,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 4_2",
+   "book": "local_volume004_2",
    "entries": 2470,
    "measurable": true,
    "spoken_lines": 1149,
@@ -334,7 +334,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 4_3",
+   "book": "local_volume004_3",
    "entries": 3824,
    "measurable": true,
    "spoken_lines": 1742,
@@ -362,7 +362,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 4",
+   "book": "local_volume004",
    "entries": 3813,
    "measurable": true,
    "spoken_lines": 1746,
@@ -390,7 +390,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 5_2",
+   "book": "local_volume005_2",
    "entries": 2232,
    "measurable": true,
    "spoken_lines": 691,
@@ -413,7 +413,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 5_3",
+   "book": "local_volume005_3",
    "entries": 3873,
    "measurable": true,
    "spoken_lines": 1100,
@@ -441,7 +441,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 5",
+   "book": "local_volume005",
    "entries": 3840,
    "measurable": true,
    "spoken_lines": 1083,
@@ -469,7 +469,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 6_2",
+   "book": "local_volume006_2",
    "entries": 2343,
    "measurable": true,
    "spoken_lines": 760,
@@ -497,7 +497,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 6_3",
+   "book": "local_volume006_3",
    "entries": 3752,
    "measurable": true,
    "spoken_lines": 1310,
@@ -525,7 +525,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 6",
+   "book": "local_volume006",
    "entries": 3883,
    "measurable": true,
    "spoken_lines": 1328,
@@ -553,7 +553,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 7_2",
+   "book": "local_volume007_2",
    "entries": 2260,
    "measurable": true,
    "spoken_lines": 835,
@@ -581,7 +581,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 7",
+   "book": "local_volume007",
    "entries": 3566,
    "measurable": true,
    "spoken_lines": 1253,
@@ -609,7 +609,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 8_2",
+   "book": "local_volume008_2",
    "entries": 2791,
    "measurable": true,
    "spoken_lines": 1066,
@@ -637,7 +637,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 8_3",
+   "book": "local_volume008_3",
    "entries": 3926,
    "measurable": true,
    "spoken_lines": 1459,
@@ -665,7 +665,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 8",
+   "book": "local_volume008",
    "entries": 3923,
    "measurable": true,
    "spoken_lines": 1474,
@@ -693,7 +693,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 9_2",
+   "book": "local_volume009_2",
    "entries": 2493,
    "measurable": true,
    "spoken_lines": 862,
@@ -721,7 +721,7 @@
    ]
   },
   {
-   "book": "Arc 3 - Volume 9",
+   "book": "local_volume009",
    "entries": 4243,
    "measurable": true,
    "spoken_lines": 1567,
@@ -749,7 +749,7 @@
    ]
   },
   {
-   "book": "Arc 4 - Volume 10_2",
+   "book": "local_volume010_2",
    "entries": 2839,
    "measurable": true,
    "spoken_lines": 1337,
@@ -777,7 +777,7 @@
    ]
   },
   {
-   "book": "Arc 4 - Volume 10",
+   "book": "local_volume010",
    "entries": 4164,
    "measurable": true,
    "spoken_lines": 1916,
@@ -821,35 +821,35 @@
   },
   "args": {
    "scripts": [
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 1 - Volume 1_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 1 - Volume 1_3.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 1 - Volume 1_4.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 1 - Volume 1.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 2 - Volume 2_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 2 - Volume 2_3.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 2 - Volume 2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 2 - Volume 3_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 2 - Volume 3_3.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 2 - Volume 3_4.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 2 - Volume 3.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 4_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 4_3.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 4.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 5_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 5_3.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 5.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 6_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 6_3.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 6.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 7_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 7.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 8_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 8_3.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 8.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 9_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 3 - Volume 9.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 4 - Volume 10_2.json",
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/Arc 4 - Volume 10.json"
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume001_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume001_3.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume001_4.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume001.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume002_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume002_3.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume002.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume003_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume003_3.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume003_4.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume003.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume004_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume004_3.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume004.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume005_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume005_3.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume005.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume006_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume006_3.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume006.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume007_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume007.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume008_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume008_3.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume008.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume009_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume009.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume010_2.json",
+    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/retrofit_library/local_volume010.json"
    ],
    "out": "dlg_lib.json"
   }

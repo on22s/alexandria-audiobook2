@@ -4,7 +4,7 @@ Two things have survived a production-path test in this whole investigation:
 
     thinking   +9.7 on qwen3-14b (p=1e-5), +5.0 on qwen3-32b (p=0.035),
                -1.0 on magistral-small (p=0.42) - real, but model-dependent
-    w4 context +10.5 on grimgar03 (p=0.0002), -5.0 on mushoku16 (p=0.39) -
+    w4 context +10.5 on seriesb03 (p=0.0002), -5.0 on seriesa16 (p=0.39) -
                real on one book, a regression on the other
 
 Everything else - `because`, `scaffold`, closed-6 candidates, committed
@@ -60,8 +60,8 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-32b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "grimgar03")
-# GOLD follows BOOK by default. It used to hardcode grimgar03's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.

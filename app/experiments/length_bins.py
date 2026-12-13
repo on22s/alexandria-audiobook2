@@ -37,8 +37,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
 E = REPO + "/ab_test_runtime/experiments/"
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
-BOOKS = (("grimgar03", "attribution_gold_grimgar03_provisional.json"),
-         ("mushoku16", "attribution_gold_random.json"))
+BOOKS = (("seriesb03", "attribution_gold_seriesb03_provisional.json"),
+         ("seriesa16", "attribution_gold_random.json"))
 # Fixed before looking at any accuracy number, so the bin edges cannot be
 # chosen to produce a preferred answer.
 EDGES = (40, 80, 160)
@@ -91,7 +91,7 @@ def artifacts_for(book, goldfile):
     """Every artifact scoring this book, as {label: {id: correct}} per arm.
 
     Matched on the gold file recorded in the artifact's own metadata, never on
-    the filename - mushoku16's fixture is named `attribution_gold_random.json`
+    the filename - seriesa16's fixture is named `attribution_gold_random.json`
     and a filename match silently found zero artifacts for it.
     """
     out = {}

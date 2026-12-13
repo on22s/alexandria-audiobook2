@@ -20,7 +20,7 @@
   },
   "args": {
    "adapter": "lora_models/husky_tenor_30s_m",
-   "dataset": "narrator_various_waking_gods_[b01ngublbw]_char1_vol01_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+   "dataset": "local_dataset_062_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
    "lines": 6,
    "min_ecapa": 0.45,
    "seed": 20260902,

@@ -9,7 +9,7 @@ Replies go in as `reply_*.json` and may be a bare array, a fenced array, or an
 object with a `rows` list; `speaker` and `ANSWER` are both accepted as the
 label key. Ids must belong to the book's bundle - a reply covering a different
 sample belongs in its own folder, not here, or it blocks the whole book (see
-mushoku16_other_sample).
+seriesa16_other_sample).
 
 Compare two passes with:
 

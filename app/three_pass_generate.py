@@ -352,7 +352,7 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
         segment_temperature=model_profile.get(
             # Segmentation and attribution are classification, not writing:
             # each has one right answer, so sampling only adds noise. Measured
-            # on mushoku16, sending an identical attribution batch twice at
+            # on seriesa16, sending an identical attribution batch twice at
             # temperature 0.1 changed 23.6% of speakers; at 0.0 it changed 0%.
             # That noise was most of the 37.4% run-to-run disagreement that
             # made model comparison impossible, and it also meant regenerating
@@ -595,7 +595,7 @@ def build_roster(entries, source_text=None):
     When source_text is given, a name must also be attested in the prose. The
     roster is the propagation vector for a hallucinated speaker: once a bad name
     is in it, every later batch is told that name is an established character.
-    On mushoku16 a single invention at entry 11 spread to entry 1,106. Gating
+    On seriesa16 a single invention at entry 11 spread to entry 1,106. Gating
     admission contains the damage to the one entry that produced it.
     """
     return attested_new_speakers(entries, set(), source_text)
@@ -4508,7 +4508,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # Narration needs no LLM to resolve, but it is where the dialogue tags
         # live ("Lilia spoke up quietly"), and pass 2 used to drop it from the
         # batch entirely - the model saw a wall of bare quotes. Measured on the
-        # mushoku16 gold set, keeping it in the batch moved attribution from
+        # seriesa16 gold set, keeping it in the batch moved attribution from
         # 29.9% to 37.0%. It is sent for company, not for an answer: whatever
         # the model says about these lines is discarded below.
         #
@@ -4957,7 +4957,7 @@ def majority_vote(votes):
     """Return (winner, confidence) for one entry's ballots.
 
     Confidence is the winning share, which is the signal greedy decoding cannot
-    produce: measured on mushoku16, greedy agreed with a unanimous vote 81% of
+    produce: measured on seriesa16, greedy agreed with a unanimous vote 81% of
     the time but with a split vote only 42%, so a split reliably marks a
     contested line. With no majority the first sample wins, keeping the result
     deterministic rather than dependent on tie ordering.
@@ -4982,7 +4982,7 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
 
     Above 1, the batch is attributed once per fixed seed at vote_temperature
     and the majority wins per entry. Greedy commits to a single path with no
-    way to correct itself: measured on mushoku16, in 30 of 49 disagreements it
+    way to correct itself: measured on seriesa16, in 30 of 49 disagreements it
     chose a speaker that not one of three samples picked, and in one scene it
     scattered four lines addressed to Rudi across two characters while every
     sample said ROXY.
@@ -5534,7 +5534,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                         help="Attribute each batch this many times with fixed "
                              "seeds and take the majority (default 1 = greedy). "
                              "Greedy commits to one path and cannot recover; "
-                             "measured on mushoku16 it chose a speaker no "
+                             "measured on seriesa16 it chose a speaker no "
                              "sample agreed with in 61%% of disagreements.")
     parser.add_argument("--vote-temperature", type=float, default=0.3,
                         help="Sampling temperature for voted attribution "

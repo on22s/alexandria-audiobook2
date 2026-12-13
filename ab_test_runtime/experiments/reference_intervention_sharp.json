@@ -1,6 +1,6 @@
 {
  "adapter": "husky_baritone_20s_m_anime",
- "dataset": "narrator_cristina_vee_nekomonogatari_char2_vol01",
+ "dataset": "local_dataset_057",
  "seed": 1234,
  "epochs": 6,
  "verdict": "CAUSAL: +0.061 adapter change from a 0.058 reference change - transfer ratio 1.06. The reference moves the adapter roughly proportionally, so the builder fix is real. Note the absolute gap is small only because the contrast was. | foreign-reference arm: +0.541, the condition the library actually exhibited",

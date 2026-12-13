@@ -72,7 +72,17 @@ train_and_gate() {
     return 0
 }
 
-while IFS='|' read -r tag zip book; do
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" /dev/stdin "$PY" <<'EOF'
+local_pilot_01	local_dataset_001.zip	local_source_001
+local_pilot_02	local_dataset_013.zip	local_source_012
+local_pilot_03	local_dataset_019.zip	local_source_018
+local_pilot_04	local_dataset_029.zip	local_source_025
+local_pilot_05	local_dataset_032.zip	local_source_028
+EOF
+) || exit 1
+
+while IFS=$'\t' read -r tag zip book; do
     [ -z "$tag" ] && continue
     for seed in 20260905 20260906; do
         st="${tag}_s${seed}"
@@ -90,11 +100,5 @@ while IFS='|' read -r tag zip book; do
         train_and_gate "$st" control
         train_and_gate "$st" tight
     done
-done <<'EOF'
-gardens|narrator_ralph_lister_gardens_of_the_moon_char1_vol01.zip|Ralph Lister Gardens of the Moon-converted
-nightfall|narrator_jon_lindstrom_nightfall_and_other_stories_[059341635x]_char1_vol01.zip|Jon Lindstrom Nightfall and Other Stories [059341635X]
-altered_carbon|narrator_todd_mclaren_altered_carbon_[b002v1o6x8]_char1_vol01.zip|Todd McLaren Altered Carbon [B002V1O6X8]
-water_moon|narrator_cindy_kay_water_moon:_a_novel_[b0d26l1r1d]_char1_vol01.zip|Cindy Kay Water Moon: A Novel [B0D26L1R1D]
-wolverine|narrator_qarie_marshall_wolverine:_road_of_bones_[1662042051]_char1_vol01.zip|Qarie Marshall Wolverine: Road of Bones [1662042051]
-EOF
+done <<< "$rows"
 echo "ALL DONE"

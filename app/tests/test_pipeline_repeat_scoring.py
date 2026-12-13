@@ -56,7 +56,7 @@ class PipelineRepeatScoringTests(unittest.TestCase):
             stage_index_scripts(directory)
             fixtures = root / "app/fixtures"
             fixtures.mkdir()
-            (fixtures / "attribution_gold_grimgar03_provisional.json").write_text(json.dumps(gold))
+            (fixtures / "attribution_gold_seriesb03_provisional.json").write_text(json.dumps(gold))
             repeats = root / "ab_test_runtime/pipeline_repeats"
             repeats.mkdir(parents=True)
             audit = root / "ab_test_runtime/audit"
@@ -98,13 +98,13 @@ class PipelineRepeatScoringTests(unittest.TestCase):
             stage_index_scripts(directory)
             fixtures = root / "app/fixtures"
             fixtures.mkdir()
-            (fixtures / "attribution_gold_grimgar03.json").write_text(
+            (fixtures / "attribution_gold_seriesb03.json").write_text(
                 json.dumps(gold))
-            subprocess.run(["git", "add", "app/fixtures/attribution_gold_grimgar03.json"],
+            subprocess.run(["git", "add", "app/fixtures/attribution_gold_seriesb03.json"],
                            cwd=root, check=True, capture_output=True,
                            timeout=SUBPROCESS_TIMEOUT_SECONDS, env=get_isolated_git_environment())
-            pointer = fixtures / "attribution_gold_grimgar03_provisional.json"
-            index_pointer(root, pointer.name, "attribution_gold_grimgar03.json")
+            pointer = fixtures / "attribution_gold_seriesb03_provisional.json"
+            index_pointer(root, pointer.name, "attribution_gold_seriesb03.json")
             repeats = root / "ab_test_runtime/pipeline_repeats"
             repeats.mkdir(parents=True)
             (repeats / "run1.json.threepass_checkpoint.json").write_text(
@@ -151,8 +151,8 @@ class PipelineRepeatScoringTests(unittest.TestCase):
             scores = repeats / "repeat_scores.json"
             prior = json.dumps({"rows": [{"artifact": name}]}).encode()
             cases = (
-                ("edited", "attribution_gold_grimgar03.json",
-                 "attribution_gold_grimgar03.json\n",
+                ("edited", "attribution_gold_seriesb03.json",
+                 "attribution_gold_seriesb03.json\n",
                  "is not the tracked link it claims to be"),
                 ("unsafe", "../../outside.json", "../../outside.json",
                  "unsafe to follow"),
@@ -160,7 +160,7 @@ class PipelineRepeatScoringTests(unittest.TestCase):
             for case, indexed, observed, expected in cases:
                 with self.subTest(case=case):
                     scores.write_bytes(prior)
-                    pointer = fixtures / "attribution_gold_grimgar03_provisional.json"
+                    pointer = fixtures / "attribution_gold_seriesb03_provisional.json"
                     index_pointer(root, pointer.name, indexed)
                     pointer.write_text(observed)
                     result = subprocess.run(
@@ -198,7 +198,7 @@ class PipelineRepeatScoringTests(unittest.TestCase):
             stage_index_scripts(directory)
             fixtures = root / "app/fixtures"
             fixtures.mkdir()
-            (fixtures / "attribution_gold_grimgar03_provisional.json").write_text(json.dumps(gold))
+            (fixtures / "attribution_gold_seriesb03_provisional.json").write_text(json.dumps(gold))
             repeats = root / "ab_test_runtime/pipeline_repeats"
             repeats.mkdir(parents=True)
             (repeats / "run1.json.threepass_checkpoint.json").write_text(json.dumps(checkpoint))

@@ -273,9 +273,9 @@ Four* (640). These are clean author-held-out books for these adapters:
 The artifacts are `pdnc_new_adapter_*_full_b5.json`. Structured-output
 windows that exhausted all passes were counted as failures rather than
 silently omitted, so these are end-to-end harness results. On the separate
-385-line Grimgar03 hard subset, the same arms scored **63.6% base, 78.4%
+385-line seriesb03 hard subset, the same arms scored **63.6% base, 78.4%
 balanced, 77.9% long-context and 72.5% hard-cases**. This is measured evidence
-of cross-author transfer and, on Grimgar03, cross-corpus transfer.
+of cross-author transfer and, on seriesb03, cross-corpus transfer.
 
 This result materially advances 1.3 but does **not** close it. The twenty PDNC
 training novels are no longer held out for these adapters and cannot be used
@@ -394,14 +394,14 @@ shown to cause one.
 
 **The 14B result is unanimous, and rank confirmation is COMPLETE — 2026-09-04.**
 15 of 15 arms helped. The shipped r16 holds its sign on both new books
-(mushoku16 **+8.3**, owarimonogatari3 **+2.5**, against index18's +9.1), and
+(seriesa16 **+8.3**, seriesd3 **+2.5**, against setcx18's +9.1), and
 all four confirmation arms are now in:
 
 | book | r16 | r32 | r32 − r16 |
 |---|---|---|---|
-| index18 (ladder) | +9.1 | +14.8 | **+5.7** |
-| mushoku16 | +8.3 | +6.0 | **−2.3** |
-| owarimonogatari3 | +3.7 | **+13.0** | **+9.3** |
+| setcx18 (ladder) | +9.1 | +14.8 | **+5.7** |
+| seriesa16 | +8.3 | +6.0 | **−2.3** |
+| seriesd3 | +3.7 | **+13.0** | **+9.3** |
 
 **r32 wins on two books of three, mean +4.2 — but the spread is −2.3 to +9.3,
 wider than the effect.** So r32 is probably the better default and is NOT the
@@ -411,19 +411,21 @@ reached by a different route.
 
 Two things this run corrects. The ladder's **+14.8 was a single-book number**
 and reads as +6.0 and +12.3 elsewhere. And on 2026-09-04, after seeing only
-the mushoku16 arm (−2.3), this file was nearly amended to say the rank finding
+the seriesa16 arm (−2.3), this file was nearly amended to say the rank finding
 was noise and r16 should stand; the very next arm was the largest r32 win in
 the set. **Do not conclude from a partial confirmation run.**
 
 Empty rows fell in three of the four arms (10→7, 23→6, 23→3) and rose in one
 (10→13) — further evidence against reading emptiness as a cost of adapting.
 
-**Gold correction, 2026-09-07.** `TSUKIHI` and `TSUKIHI ARARAGI` name the
-same character, but the fixture omitted that alias pair while the roster showed
-only the full name. `tsukihi_alias_rescore.json` non-destructively re-scores
-every tracked artifact against the corrected fixture: 100 artifacts and 899
-row-evaluations change. Historical JSON remains immutable, so figures involving
-Owarimonogatari must use that ledger rather than their stored `correct` field.
+**Gold correction, 2026-09-07.** The fixture lacked a character's short name
+while the roster used the full name. `alias_correction_rescore.json` is a
+dated snapshot of the corrected scores. It records changes to 100 artifacts
+and 899 row-evaluations. One input trace is now local only.
+The snapshot still records its original output filename, which contains
+the label C592.
+For historical seriesd results covered by the snapshot, use its corrected
+scores. The original JSON still holds the earlier `correct` values.
 The rank numbers above include the correction; it narrows r32's advantage over
 r16 by 0.6 points and does not change the ordering.
 
@@ -481,15 +483,15 @@ apply. The deltas above can be read as comparisons.
 Two limits are recorded here because neither is visible from the artifacts:
 
 - **The stamped gold covers a third of the rows.** Every run records
-  `gold_path: app/fixtures/attribution_gold_index18.json` and that hash is
-  correct, but the rows span three books — owarimonogatari3 (162), mushoku16
-  (133), index18 (88). The recorded hash therefore verifies **88 of 383 rows**.
+  `gold_path: app/fixtures/attribution_gold_setcx18.json` and that hash is
+  correct, but the rows span three books — seriesd3 (162), seriesa16
+  (133), setcx18 (88). The recorded hash therefore verifies **88 of 383 rows**.
   A change to the other two books' gold would leave no trace. This is the same
   class of defect as the hardcoded evaluator note and is NOT covered by the
   fix for it.
 - **Fourteen of 397 gold entries were not scored, and only ten are
   explained.** All ten `UNNAMED` entries are excluded, which is principled -
-  they are unanswerable. The other four (`index18-00380`, `-00513`, `-00863`,
+  they are unanswerable. The other four (`setcx18-00380`, `-00513`, `-00863`,
   `-01150`) are ordinary named speakers with ordinary lines, dropped for no
   reason recorded anywhere; `judged_by` does not distinguish them, since all
   397 entries carry the same value. At 1% this cannot move the result, but an
@@ -505,8 +507,8 @@ The adapter costs 6.6 points and triples the unanswered rate on a run that was
 not part of the batch the mechanism was found in.
 
 **GBNF-constrained decoding was tested and is not the repair.** A 2x2 on
-mushoku16 — {open, oracle} x {free, grammar}, n=139
-(`grammar_constraint__mushoku16__qwen__qwen3.8-27b__qwen38-fp8-author-balanced-grammar-a100-20260830.json`):
+seriesa16 — {open, oracle} x {free, grammar}, n=139
+(`grammar_constraint__seriesa16__qwen__qwen3.8-27b__qwen38-fp8-author-balanced-grammar-a100-20260830.json`):
 
 | | free | grammar |
 |---|---:|---:|
@@ -717,7 +719,7 @@ seed 20260905 and r32 seed 20260904 — no light-novel row in either) were score
 on the four-book light-novel gold under the 1.1 schema-checked harness
 (`lora_serving_eval__qwen3-14b-pdnc-r16-…` / `…-r32-…-20260911.json`):
 
-| arm | pooled | grimgar03 | index18 | mushoku16 | owari3 | paired |
+| arm | pooled | seriesb03 | setcx18 | seriesa16 | owari3 | paired |
 |---|---:|---:|---:|---:|---:|---|
 | base | 44.3 | 53.8 | 53.4 | 37.6 | 22.2 | — |
 | PDNC-only r16 | **53.8** | 68.3 | 54.5 | 48.9 | 22.8 | +95/−22, p = 5e-12 |
@@ -727,8 +729,8 @@ Measured: +9.5 and +9.1 points on books, a language and a translation register
 the adapters never saw, against +14–15 for the adapter that did see light
 novels (Qwen mixed, 1.1). Inferred: roughly two-thirds of the light-novel gain
 is task learning that transfers across corpora, and the rest is corpus-specific.
-The gain is not uniform — grimgar03 takes +14.5 and owarimonogatari3 +0.6 —
-so the transfer claim is a pooled one, and owarimonogatari3 gets nothing from
+The gain is not uniform — seriesb03 takes +14.5 and seriesd3 +0.6 —
+so the transfer claim is a pooled one, and seriesd3 gets nothing from
 it. This is evidence that the skill moves between corpora; it is not the
 clean ≥3-book held-out number this goal's target asks for, which still has
 not been produced.
@@ -1380,7 +1382,7 @@ different things, and only one of them is more training:
   audiobook `(start, end)` offsets — which survive the renumbering a merge
   applies to sample names — shows **the entire 75-adapter library was built
   from one volume per narrator**: 75 of the 82 deduped datasets are `_vol01`,
-  and `gardens_of_the_moon_char1` is all 200 clips of source volume 15, with
+  and `local_series_104_char1` is all 200 clips of source volume 15, with
   **zero** overlap against any other volume. Fifty-one further volumes of that
   narrator, **10,147 unique clips**, had never been used by anything.
 
@@ -1402,15 +1404,15 @@ different things, and only one of them is more training:
   the chunking happened to produce, not how many people are in the recording:
 
       book                       within-vol  between-vol   truth
-      Gardens of the Moon           0.824       0.965      1 narrator
+      local_pilot_01           0.824       0.965      1 narrator
       Dracula [Audible Edition]     0.700       0.558      9-voice cast, caught
-      Waking Gods ("Various")       0.528       0.619      cast, PASSED as 1 voice
-      86-- (two named narrators)    0.728       0.745      ambiguous, PASSED
+      local_series_301       0.528       0.619      cast, PASSED as 1 voice
+      local_title_002               0.728       0.745      ambiguous, PASSED
 
   Dracula was caught only because it is epistolary — long contiguous stretches
   are one actor, so its volumes cluster. **A cast whose actors alternate puts
   all of them in every volume, the volumes then resemble one another, and
-  cluster-counting waves it through.** Waking Gods did exactly that.
+  cluster-counting waves it through.** local_series_301 did exactly that.
 
   The guard now asks the question directly, per pair — how similar is this
   candidate volume to the volume the adapter trained on — and records the
@@ -1419,12 +1421,12 @@ different things, and only one of them is more training:
 
   | adapter | book | volumes dropped as a different voice | pool |
   |---|---|---:|---:|
-  | breathy_tenor_50s_m_fantasy | Gardens of the Moon | 0 of 51 | 10,147 |
-  | husky_baritone_40s_m_scifi | Nightfall and Other Stories | 0 of 31 | 6,175 |
-  | husky_tenor_30s_m_literary | Water Moon | 0 of 19 | 3,770 |
-  | breathy_baritone_40s_m_military_2 | Wolverine: Road of Bones | 0 of 18 | 3,529 |
-  | silky_baritone_40s_m_scifi | Altered Carbon | **6 of 33** | 5,348 |
-  | husky_tenor_30s_m | Waking Gods | **16 of 17** | **200** |
+  | breathy_tenor_50s_m_fantasy | local_pilot_01 | 0 of 51 | 10,147 |
+  | husky_baritone_40s_m_scifi | local_pilot_02 | 0 of 31 | 6,175 |
+  | husky_tenor_30s_m_literary | local_pilot_04 | 0 of 19 | 3,770 |
+  | breathy_baritone_40s_m_military_2 | local_pilot_05 | 0 of 18 | 3,529 |
+  | silky_baritone_40s_m_scifi | local_pilot_03 | **6 of 33** | 5,348 |
+  | husky_tenor_30s_m | local_series_301 | **16 of 17** | **200** |
 
   **`husky_tenor_30s_m`'s holdout was drawing other narrators**, at 0.326–0.859
   similarity to its own trained volume, and the old guard had passed that book
@@ -1524,7 +1526,7 @@ here. `warm_baritone_50s_m_gothic` moves 0.432 -> **0.508**, also a pass.
 **Twenty-one draws agreeing is one measurement repeated, not twenty-one
 measurements.** Every seed drew from the SAME dataset's val split, and those
 splits predate the same-voice guard added the same week - the one that found
-Waking Gods has twelve narrators and 16 of its 17 volumes are a different voice
+local_series_301 has twelve narrators and 16 of its 17 volumes are a different voice
 from the trained one. A val split carrying wrong-speaker clips scores a correct
 adapter against somebody else, identically on every draw. Replication tests the
 sampling, never the frame.
@@ -1739,7 +1741,7 @@ the second half of the tightening does MORE work than the first:
     control 0.5226      middle 0.5467      tight 0.5776
 
 The arms' realised tightness on one definition - cosine to each arm's own
-centroid - is 0.815 / 0.868 / 0.918 on Gardens of the Moon, evenly spaced by
+centroid - is 0.815 / 0.868 / 0.918 on local_pilot_01, evenly spaced by
 construction. `build_middle_arm.py` first recorded 0.862 for the middle,
 measuring against the POOL centroid instead: a different statistic under the
 same key. The gap is small (0.006 here) and changes nothing about the result,
@@ -2217,11 +2219,11 @@ The decoy earns its place: without it, "100% of clips match the book" is
 equally consistent with a matcher that matches any English prose, and 0.5% on
 an unrelated novel is what makes the specificity a measurement rather than an
 assertion. It holds across English fantasy and Japanese light novels in
-translation (Gardens of the Moon, House of Chains, The Blade Itself, A Natural
-History of Dragons, local_book_c, local_book_b, local_book_a).
+translation (local_pilot_01, local_reading_003, local_reading_004, local_book_g_pair
+, local_book_c, local_book_b, local_book_a).
 
 **Twenty titles have both an EPUB and audiobook clips**, so this is not a
-one-book curiosity. The 29 annotated scripts are all Re:Zero and overlap none
+one-book curiosity. The 29 annotated scripts are all local_title_001 and overlap none
 of the 51 audiobooks, which is why the roster cannot be used directly today —
 the books would need annotating first, and attribution runs at 71–89% (1.1,
 1.3), so the labels would be imperfect rather than gold.
@@ -2870,8 +2872,8 @@ and OPEN on two books:** DeepSeek v4-pro with the `michel2_full` prompt is
 now the best cloud arm (96.9 / 90.9 / 97.0 / 95.7 per book, best of its
 thinking-off and thinking-low cells), and the best local arm per book
 (Qwen3.8-27B michel2 94.3 / 88.6, Qwen3.8 michel2_full 91.7, A3B michel2_full
-88.9) gives **97.3% / 97.5% / 94.5% / 92.9%** — mushoku16 and
-owarimonogatari3 fall outside the 5% band. Both sides moved up by ten points
+88.9) gives **97.3% / 97.5% / 94.5% / 92.9%** — seriesa16 and
+seriesd3 fall outside the 5% band. Both sides moved up by ten points
 or more; the gap opened because the cloud model gained more on the two
 hardest books than a 16–22 GB local file did. The local figures are bases
 with no adapter; the michel2-shape adapters for Qwen3.8 and A3B (RECIPES,
@@ -4073,9 +4075,9 @@ ratings artifact.
 
 **MET 2026-09-28, on the record already here.** The target is 75% locally on each of the four
 books. The `michel2_full` result recorded below — Qwen3.8-27B UD-Q4_K_M, reasoning low, one
-harness, 768 rows — clears it on every book: grimgar03 94.3, index18 88.6, mushoku16 88.7,
-owarimonogatari3 85.8 (89.8 overall; `michel2` 90.9). The 2026-09-15 Muse result that first
-closed the four-book mean missed index18 (71.6). The section's remaining question — ranking
+harness, 768 rows — clears it on every book: seriesb03 94.3, setcx18 88.6, seriesa16 88.7,
+seriesd3 85.8 (89.8 overall; `michel2` 90.9). The 2026-09-15 Muse result that first
+closed the four-book mean missed setcx18 (71.6). The section's remaining question — ranking
 the campaign adapters at the product window rather than batch 1 — is answered in RECIPES'
 product-window rows (Qwen3-14B mixed +7.8, Muse tplfix +4.4, the Gemma pair) and is a
 ranking question, not this target. Moved to Part II.
@@ -4086,16 +4088,16 @@ ranking question, not this target. Moved to Part II.
 
 | book | best local (qwen3-14b) | best cloud (llama-3.3-70b) | gap |
 |---|---|---|---|
-| grimgar03 | 84.4% | 86.8% | 2.4 |
-| index18 | 81.5% | 82.6% | 1.1 |
-| mushoku16 | 72.9% | 74.8% | 1.9 |
-| owarimonogatari3 | 69.1% | 69.8% | 0.7 |
+| seriesb03 | 84.4% | 86.8% | 2.4 |
+| setcx18 | 81.5% | 82.6% | 1.1 |
+| seriesa16 | 72.9% | 74.8% | 1.9 |
+| seriesd3 | 69.1% | 69.8% | 0.7 |
 
 **Target met by the shipped Muse arm, 2026-09-15.** A four-book Muse-Glimmer-30B
 base run with reasoning-low, the product window, and JSON-schema output scored
-**623/768 (81.1%)**, with no unanswered rows. Per-book results were Grimgar03
-332/385 (86.2%), Index18 63/88 (71.6%), Mushoku16 106/133 (79.7%), and
-Owarimonogatari3 122/162 (75.3%). This is a measured four-book result under a
+**623/768 (81.1%)**, with no unanswered rows. Per-book results were seriesb03
+332/385 (86.2%), setcx18 63/88 (71.6%), seriesa16 106/133 (79.7%), and
+seriesd3 122/162 (75.3%). This is a measured four-book result under a
 single harness and closes the 75% accuracy target for 1.1; the older Qwen table
 above remains for historical comparison.
 
@@ -4105,14 +4107,14 @@ with a minor-speaker rule, the window as a marked passage with the previous
 window's speakers, and 2,000 characters of surrounding text before and after)
 and reasoning low, the same 768 rows under one harness read: Qwen3.8-27B
 UD-Q4_K_M **89.8** (`michel2` **90.9**, the best local number on record;
-grimgar03 94.3, index18 88.6, mushoku16 88.7, owarimonogatari3 85.8),
+seriesb03 94.3, setcx18 88.6, seriesa16 88.7, seriesd3 85.8),
 Qwen3.6-35B-A3B UD-Q4_K_XL **89.6**, its 13.2 GB IQ3_XXS quant **88.0** and
 its 10.0 GB IQ1_M **85.0**, Qwen3-14B **82.0** (from 66 under the shipped
 prompt), Muse-Glimmer-30B unchanged at 81.5 (its michel2 cells are queued);
 DeepSeek v4-pro, the cloud ceiling, **94.9** thinking off and **95.4**
 thinking low. Every one of these clears 75% on every book except the two
 5 GB models (Qwen3.5-9B 71.9, Qwen3-8B 71.7, both under 50% on
-owarimonogatari3). Artifacts
+seriesd3). Artifacts
 `lora_serving_eval__{qwen38-27b-q4km,qwen36-35b-a3b-*,qwen3-14b-*,deepseek-v4-pro-api-cleangold-*}-*-20260917.json`;
 the full grid is RECIPES "Prompt variants × bases". These are base models
 with no adapter; the shipped default is still Muse + the shipped prompt
@@ -4121,12 +4123,12 @@ because Muse is the one base on which the family has not yet been measured
 
 **New held-out LoRA evidence, 2026-08-24.** The
 `adapter_author_heldout_balanced` adapter scores **302/385 (78.4%)** on the
-scoreable Grimgar03 hard-subset lines, against **245/385 (63.6%)** for the
-base model in the same run (`lora_serving_eval__new-author_heldout_balanced-grimgar03.json`).
-Grimgar03 was not part of its twenty-novel PDNC training set. This clears the
+scoreable seriesb03 hard-subset lines, against **245/385 (63.6%)** for the
+base model in the same run (`lora_serving_eval__new-author_heldout_balanced-seriesb03.json`).
+seriesb03 was not part of its twenty-novel PDNC training set. This clears the
 75% target for this one book under this new arm, but it does not close 1.1:
-the adapter has not yet been measured on index18, mushoku16 or
-owarimonogatari3 under the same harness. The hard-subset score is not directly
+the adapter has not yet been measured on setcx18, seriesa16 or
+seriesd3 under the same harness. The hard-subset score is not directly
 comparable to a whole-book PDNC score.
 
 #### The wide context arrived, and it is worth 12.7 points — 2026-08-21
@@ -4197,7 +4199,7 @@ independent samples.
 
 This closes the "widen it further" branch of [[Rule 1.3]]'s context audit and
 agrees with the earlier per-book finding that widening w1->w4 was
-book-dependent rather than a fix (**-5.0 on mushoku16**). Supply is not the
+book-dependent rather than a fix (**-5.0 on seriesa16**). Supply is not the
 binding constraint; [[attribution_selection_not_recall]] says the roster
 already holds the right name 85% of the time and the model picks it 29.9%.
 
@@ -4389,22 +4391,22 @@ have been a statement about the rule's rarity dressed as a result.
 
 #### HALF THE LIGHT-NOVEL GOLD WAS MISSING FROM ALMOST EVERY RUN — 2026-09-06
 
-The four annotated Japanese light novels hold 793 gold rows and **`grimgar03`
+The four annotated Japanese light novels hold 793 gold rows and **`seriesb03`
 is 396 of them**. It appears in **4 of 85** artifacts:
 
 | book | gold rows | artifacts it appears in |
 |---|---:|---:|
-| `grimgar03` | **396** | **4** |
-| `owarimonogatari3` | 162 | 63 |
-| `mushoku16` | 136 | 62 |
-| `index18` | 99 | 74 |
+| `seriesb03` | **396** | **4** |
+| `seriesd3` | 162 | 63 |
+| `seriesa16` | 136 | 62 |
+| `setcx18` | 99 | 74 |
 
 Every one of the 54 three-book artifacts omits the same book. Only three cover
 all four, and all three are from 2026-08-23.
 
 **So the per-book tables, the adapter rankings and the "Qwen3.8 adapters are a
 null" verdict were computed on half the corpus** — and on the harder half.
-`grimgar03`'s base arm reads **89.1%** against 68-75% for the other three, so
+`seriesb03`'s base arm reads **89.1%** against 68-75% for the other three, so
 adding it raises any pooled figure for reasons that have nothing to do with
 method, and a table mixing three-book and four-book artifacts is comparing two
 corpora rather than two methods.
@@ -4414,7 +4416,7 @@ is reading it as a light-novel result, which is a claim about the corpus rather
 than about the file.
 
 **The equal-coverage fix has taken.** All three in-flight cloud runs pass
-`--books grimgar03 index18 mushoku16 owarimonogatari3`, so results from here
+`--books seriesb03 setcx18 seriesa16 seriesd3`, so results from here
 are on the full set. They will not be comparable to the 54 historical ones.
 
 **What this makes a backlog item, and what it does not.** Re-running all ~50
@@ -4429,11 +4431,11 @@ deliberately no accuracy: a table pairing the two corpora is the error the
 audit exists to surface.
 
 **Target — every book ≥ 75% on the local model.** Two of four already clear it;
-owarimonogatari3 needs +5.9 and mushoku16 +2.1.
+seriesd3 needs +5.9 and seriesa16 +2.1.
 
-#### index18's row is measured on a CORRUPT source and is not comparable
+#### setcx18's row is measured on a CORRUPT source and is not comparable
 
-Found 2026-08-19. The `index18` text every arm in that row read holds **6,662
+Found 2026-08-19. The `setcx18` text every arm in that row read holds **6,662
 U+FFFD replacement characters** (1.4% of the file, against a 0.5% gate) and
 **zero quote marks of any kind** — the encoding damage removed them. The book
 was being attributed with the single strongest dialogue cue absent from the
@@ -4444,7 +4446,7 @@ characters and 1,375 spoken spans**, and on that clean text it attributes
 *better than any other book in the corpus*: 11.1% of dialogue left with the
 narrator, 97.1% token recall.
 
-So 81.5% is not index18's accuracy. It is the accuracy of a method reading a
+So 81.5% is not setcx18's accuracy. It is the accuracy of a method reading a
 damaged copy, and the direction of the error is known (the clean text is
 easier) but its size is not. **32 artifacts** rest on the corrupt file. Until
 they are replayed, treat this row as withdrawn rather than as evidence either
@@ -4507,8 +4509,8 @@ subset is scored against a full set.
 
 #### The four-book adapter campaign, one harness, three models — 2026-09-11/12
 
-The 2026-08-24 entry above ends with the adapter "not yet measured on index18,
-mushoku16 or owarimonogatari3 under the same harness". It now has been, along
+The 2026-08-24 entry above ends with the adapter "not yet measured on setcx18,
+seriesa16 or seriesd3 under the same harness". It now has been, along
 with every other adapter a current conclusion rests on. Between 2026-09-09
 and 2026-09-12 four rented GPUs ran **29 paired evaluations** on the full
 four-book gold (768 rows, equal coverage, the 2026-09-06 fix), all under one
@@ -4525,7 +4527,7 @@ same books) and are listed separately for that reason.
 **Per-book accuracy, LoRA arm, hard subset** (base arm in the first row of each
 model; every adapter below it shares that base run):
 
-| model / adapter | pooled | grimgar03 | index18 | mushoku16 | owari3 |
+| model / adapter | pooled | seriesb03 | setcx18 | seriesa16 | owari3 |
 |---|---:|---:|---:|---:|---:|
 | **Qwen3-14B** base | 44.3 | 53.8 | 53.4 | 37.6 | 22.2 |
 | mixed (Aug-3 LN+PDNC, 2 ep) seed 1 / seed 2 | 58.3 / **59.2** | 74.0 / 73.5 | 59.1 / 62.5 | 48.9 / 54.1 | 28.4 / 27.8 |
@@ -4560,13 +4562,13 @@ answers well when it answers, and fails to answer a third of the time.
 **What the numbers say, kept apart from what they measure:**
 
 - **No book reaches 75% on this harness.** The best per-book figures are
-  grimgar03 74.0 (Qwen mixed), index18 67.0 (Muse), mushoku16 56.4 (Muse
-  longcontext, Gemma real-multin), owarimonogatari3 44.4 (Muse longcontext).
+  seriesb03 74.0 (Qwen mixed), setcx18 67.0 (Muse), seriesa16 56.4 (Muse
+  longcontext, Gemma real-multin), seriesd3 44.4 (Muse longcontext).
   The "two of four already clear it" line in this goal's target rests on the
   three-book roster-batched arms from before 2026-09-06. On this instrument
-  the base models read **53.8–58.7** on grimgar03; in `results_index.csv` the
-  earlier grimgar03 base arms read 64.4–68.8 (n=385, the 2026-08-23 gold) and
-  one local run 79.7. (The 2026-09-06 coverage note above says grimgar03's
+  the base models read **53.8–58.7** on seriesb03; in `results_index.csv` the
+  earlier seriesb03 base arms read 64.4–68.8 (n=385, the 2026-08-23 gold) and
+  one local run 79.7. (The 2026-09-06 coverage note above says seriesb03's
   base arm "reads 89.1%"; no artifact in the index carries that number for a
   base arm — the only 89.1 in this document is the PDNC adapter in 1.3, and
   the note appears to have picked it up by mistake. Treat that sentence as
@@ -4614,8 +4616,8 @@ peg-native format" from llama-server on every LoRA request — llama.cpp's Muse
 parser, not the adapter's answers. All three keep a valid base arm.
 
 **One instrument defect, fixed for the next campaign, not this one.** The two
-base-arm rows unanswered in every Gemma and Qwen run (`grimgar03-00194`,
-`owarimonogatari3-02689`) were a window where one spoken line came back
+base-arm rows unanswered in every Gemma and Qwen run (`seriesb03-00194`,
+`seriesd3-02689`) were a window where one spoken line came back
 `NARRATOR`, the validator rejected the whole response, and the harness
 recorded every gold row in the window as failed — including the lines the
 model got right. PR #535 scores such a window row by row and leaves only the
@@ -4649,12 +4651,12 @@ and `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json
 | in-repo | 1 entry | none | 45.7 | 59.5 | +13.8 (+132/−26, p = 2.8e-18) |
 | cloud, schema-checked (table above) | 1 entry | JSON schema | 44.3 | 58.3 | +14.0 |
 
-Per book, shipped path (base / adapter): grimgar03 72.7 / **82.6**, index18
-65.9 / 65.9, mushoku16 54.9 / 69.2, owarimonogatari3 35.2 / 37.0. At batch 1
-the same server reads grimgar03 53.8 / 74.5, index18 53.4 / 58.0, mushoku16
-42.1 / 51.9, owarimonogatari3 25.3 / 30.9. Against the cloud run that is
-identical on grimgar03's base arm (53.8 both) and within 1.1 points on
-index18, while mushoku16 and owarimonogatari3 read 2.5–4.5 points higher
+Per book, shipped path (base / adapter): seriesb03 72.7 / **82.6**, setcx18
+65.9 / 65.9, seriesa16 54.9 / 69.2, seriesd3 35.2 / 37.0. At batch 1
+the same server reads seriesb03 53.8 / 74.5, setcx18 53.4 / 58.0, seriesa16
+42.1 / 51.9, seriesd3 25.3 / 30.9. Against the cloud run that is
+identical on seriesb03's base arm (53.8 both) and within 1.1 points on
+setcx18, while seriesa16 and seriesd3 read 2.5–4.5 points higher
 locally on both arms — the two books where the grammar, the llama.cpp build
 or the harness differ enough to show.
 
@@ -4673,14 +4675,14 @@ or the harness differ enough to show.
   +7.8 at batch 25. An inference, offered as one: part of what the adapter
   learned is to compensate for a missing window, so the single-line harness
   makes every adapter look larger than it is in the product. It is still a
-  real lift on the shipped path, and on the shipped path grimgar03 with the
+  real lift on the shipped path, and on the shipped path seriesb03 with the
   adapter is the first book to clear 75 on the current gold. That is one of
   four; the target line's "two of four" still rests on the old gold.
 - **The shipped window has its own failure mode.** At batch 25 the harness
-  hit `max_tokens=2000` truncations on mushoku16 and owarimonogatari3 and
+  hit `max_tokens=2000` truncations on seriesa16 and seriesd3 and
   left 24 base / 27 LoRA rows unanswered across the four books, against
   9 / 6 at batch 1; the strict shared-row view (727 rows) reads 63.3 / 71.5,
-  the same +8.2. Owarimonogatari3 took 1,593 s for its base arm at batch 25
+  the same +8.2. seriesd3 took 1,593 s for its base arm at batch 25
   — the whole batch-1 run of all four books took 13 minutes, the batch-25 run
   99. Long windows on a hard book cost retries as well as accuracy.
 - **This does not change which model to ship.** One model, one adapter,
@@ -4724,10 +4726,10 @@ roster, the percent where the model picks it.
 
 | book | recall | selection | n |
 |---|---|---|---|
-| grimgar03 | 95.2% | 65.3% | 396 |
-| index18 | 89.9% | 73.0% | 99 |
-| mushoku16 | 84.6% | 60.9% | 136 |
-| owarimonogatari3 | 89.5% | 52.4% | 162 |
+| seriesb03 | 95.2% | 65.3% | 396 |
+| setcx18 | 89.9% | 73.0% | 99 |
+| seriesa16 | 84.6% | 60.9% | 136 |
+| seriesd3 | 89.5% | 52.4% | 162 |
 
 **Target — selection ≥ 50% with roster recall held at ≥ 85%. MET: 62.9% at
 91.6% recall, and every individual book clears 50% as well.**
@@ -4767,7 +4769,7 @@ other artifacts in this directory pass plain candidate lists and are unaffected.
 **The gap was the model, not the method.** 29.9% was measured on qwen3.5-9b,
 which a later six-model comparison put ~17 points behind the shipped model on
 this task; the true difference here is 33 points. Selection is stable across
-backends — the same book varies by 3.1 points (grimgar03) and 5.0 (mushoku16)
+backends — the same book varies by 3.1 points (seriesb03) and 5.0 (seriesa16)
 across four and five runs — so this is not one lucky artifact.
 
 Nothing was built to close this. The goal was written around a number from a
@@ -4778,7 +4780,7 @@ points of weaker model.
 The four rejected approaches in the table below were therefore tested against
 a deficit that mostly was not there on the shipped model. That does not
 resurrect them — they were measured and they failed — but it does mean the
-premise they were attacking has changed, and owarimonogatari3 at 52.4% is now
+premise they were attacking has changed, and seriesd3 at 52.4% is now
 the only book near the line.
 
 > **CAUTION: these figures were measured on a model that is not the one that
@@ -4820,10 +4822,10 @@ proposed as if new. **Read this before proposing a fix for the selection gap.**
 
 | approach | result | verdict |
 |---|---|---|
-| widen attribution context (w1→w4) | +10.0 grimgar03 (4 repeats), +3.0 index18, **−5.0 mushoku16**, 0.0 owari | book-dependent, not a fix |
+| widen attribution context (w1→w4) | +10.0 seriesb03 (4 repeats), +3.0 setcx18, **−5.0 seriesa16**, 0.0 owari | book-dependent, not a fix |
 | route per book | leave-one-out router **56.5%** vs fixed **57.2%** | **worse than picking one setting** |
 | constrain decoding to the roster (GBNF) | open arm: 0.0, −1.0, −1.4, −1.2 | no gain where it matters |
-| shrink candidate set to 6 | +1.8 grimgar03, **−6.1 index18, −12.5 mushoku16, −4.9 owari** | loses the right name |
+| shrink candidate set to 6 | +1.8 seriesb03, **−6.1 setcx18, −12.5 seriesa16, −4.9 owari** | loses the right name |
 | oracle candidate set | +10 to +18 everywhere | not achievable; it needs the answer |
 
 The shape of it: **`closed-oracle` wins big and `closed-6` loses**, and the only
@@ -4839,7 +4841,7 @@ An oracle-routed number is not an achievable number.
 #### The one lever positive on all four tested books — and only four
 
 **Scope first, because the result is easy to overstate and was.** This ran on
-grimgar03, index18, mushoku16 and owarimonogatari3. All four are Japanese light
+seriesb03, setcx18, seriesa16 and seriesd3. All four are Japanese light
 novels **in English translation** — one genre, one language, one translation
 pipeline. It has never run on the three PDNC public-domain English novels, on
 the Chinese WP/JY sets, or on any Japanese-language text. Read every number
@@ -4851,10 +4853,10 @@ below as "four books of one kind", not "every book".
 
 | book | generated | augmented | gold |
 |---|---|---|---|
-| grimgar03 | 59.7 | **63.6** | 61.6 |
-| index18 | 67.4 | **71.7** | 69.6 |
-| mushoku16 | 48.9 | **51.9** | 48.9 |
-| owarimonogatari3 | 40.7 | **45.1** | 42.6 |
+| seriesb03 | 59.7 | **63.6** | 61.6 |
+| setcx18 | 67.4 | **71.7** | 69.6 |
+| seriesa16 | 48.9 | **51.9** | 48.9 |
+| seriesd3 | 40.7 | **45.1** | 42.6 |
 
 **+3.0 to +4.4, same direction every time** — the only intervention measured so
 far with no book that it hurts. The experiment pre-registered this reading:
@@ -4862,11 +4864,11 @@ far with no book that it hurts. The experiment pre-registered this reading:
 the effect is the prize."*
 
 The misses are not walk-on parts: ten characters across four books that
-`build_roster` never found, including HITOGAMI with 9 lines in mushoku16 and
-OUGI with 10 in owarimonogatari3.
+`build_roster` never found, including HITOGAMI with 9 lines in seriesa16 and
+OUGI with 10 in seriesd3.
 
 The `inflated` arm — a gold roster plus twenty decoys — is the guard rail:
-30.9% on owarimonogatari3 against 40.7% generated. **Adding names is only safe
+30.9% on seriesd3 against 40.7% generated. **Adding names is only safe
 when they are real.** A recall fix that pads the list will lose more than it
 gains.
 
@@ -4896,7 +4898,7 @@ here without checking:
    `roster_quality` reads `segmented` and `named` from a prior pipeline run
    (`matrix_20260725-115148/<model>/<book>/result.json.threepass_checkpoint.json`).
    Only six light novels have one. The PDNC books have never been through the
-   pipeline, so each needs a **GPU segmentation run first** — mushoku16's single
+   pipeline, so each needs a **GPU segmentation run first** — seriesa16's single
    pass took 80 minutes at 45 chunks, and Pride and Prejudice is a longer book.
    Budget hours per novel, not minutes.
 2. **Source text** must be placed where the script expects it; the matrix
@@ -5056,7 +5058,7 @@ once the paired artifact exists.
 
 **Result (2026-09-14, tnr-2 A6000, one seed each, same base rows):**
 
-| arm | base | LoRA | paired | grimgar03 | index18 | mushoku16 | owarimonogatari3 |
+| arm | base | LoRA | paired | seriesb03 | setcx18 | seriesa16 | seriesd3 |
 |---|---:|---:|---|---:|---:|---:|---:|
 | English | 61.7 | 57.8 | **−3.9** (+79/−109, p=0.034) | 285→265 | 58→50 | 72→79 | 59→50 |
 | mixed | 61.7 | 62.2 | +0.5 (+91/−87, p=0.82) | 285→287 | 58→51 | 72→84 | 59→56 |
@@ -5067,9 +5069,9 @@ mixed-vs-English half came out the way the "diversity helps or ties" branch
 said (mixed ≥ English, by 4.4 points on the same rows), but the first half
 did not — no lift on the pick-among-roster metric at all, so the
 "content-selection transfers from plays" mechanism is not supported at this
-budget. The one consistent gain is mushoku16 (+7 and +12 of 133), the book
-with the most bare, frame-less dialogue; both arms lose on grimgar03,
-index18 and owarimonogatari3. The third bullet applies: this is a 4k-row,
+budget. The one consistent gain is seriesa16 (+7 and +12 of 133), the book
+with the most bare, frame-less dialogue; both arms lose on seriesb03,
+setcx18 and seriesd3. The third bullet applies: this is a 4k-row,
 one-seed null on plays, not a verdict on the corpus — but the next step is
 not a bigger DraCor set on its own; it is DraCor rows mixed into the novel
 set, since plays cannot teach the frame parsing the losing books need.
@@ -5081,8 +5083,8 @@ into +2.9 — the frame was the missing piece, as the paragraph above
 predicted. RiQuA (Papay & Padó 2020: 2,180 quotes on public-domain novels
 whose annotated speaker is a named span in the text; the authors publish it
 for "use, modification, and experimentation"): 61.7 → 67.7, **+6.0**
-(+110/−64, p=0.0006), up on all four books (grimgar +5.0, index18 +8.0,
-mushoku16 +4.5, owari +8.6). That is the best per-row source found: a tenth
+(+110/−64, p=0.0006), up on all four books (seriesb +5.0, setcx18 +8.0,
+seriesa16 +4.5, owari +8.6). That is the best per-row source found: a tenth
 of the mixed set's rows for three quarters of its lift. Two things were
 tried to get more of it and closed the same day: RiQuA has no coreference
 layer, so its 1,857 pronoun-speaker quotes can only be recovered by a rule;
@@ -5101,11 +5103,11 @@ tnr-2 to see whether a publishable-source adapter reaches the mixed set's
 (2026-09-14).** Muse-Glimmer-30B (UD-Q3_K_XL) with reasoning on at the
 "low" strength, the request-level JSON schema and the shipped minor-speaker
 rule, **no adapter**, on the four clean-gold books at the product window:
-**81.5%** (626/768), zero blank rows — grimgar03 86.0, index18 73.9,
-mushoku16 82.0, owarimonogatari3 74.7. Qwen3-14B base on the same rows with
+**81.5%** (626/768), zero blank rows — seriesb03 86.0, setcx18 73.9,
+seriesa16 82.0, seriesd3 74.7. Qwen3-14B base on the same rows with
 the same prompt: 71.9 / 67.0 / 56.4 / 45.1 (63.0 pooled); its best adapter
 is 68.8. The base arm alone clears the 75% line on the pooled number and on
-two books; owarimonogatari3, which no Qwen adapter has moved past 59, goes to
+two books; seriesd3, which no Qwen adapter has moved past 59, goes to
 74.7. What the number does not say: it is one seed at temperature 0 (which
 is deterministic here), on the same four light novels every attribution
 number in this file rests on, and it costs reasoning tokens on every window
@@ -5158,8 +5160,8 @@ on the new shape (RECIPES, "Attribution adapters"). Evidence —
 `lora_serving_eval__muse-michel-{low,none}-tnr1-cleangold-replication-20260917.json`.
 
 **The family wins on the shipped base too (2026-09-18).** Muse-Glimmer-30B,
-reasoning low, `michel2`: **665/768 = 86.6%**, 0 blank (grimgar03 90.4,
-index18 81.8, mushoku16 84.2, owarimonogatari3 82.1) - paired on the same
+reasoning low, `michel2`: **665/768 = 86.6%**, 0 blank (seriesb03 90.4,
+setcx18 81.8, seriesa16 84.2, seriesd3 82.1) - paired on the same
 rows +68/−29 against the shipped prompt's 81.5 and +76/−15 against
 `michel`'s 78.6. The worked example never helps: `michel2_shot` reads 75.7
 on Qwen3-14B (27 blank), 86.6 on A3B, 90.1 on Qwen3.8 against fulls of
@@ -5181,9 +5183,9 @@ its own target line said MET. Do not restore the code name here.
 **Promoted to Part II on 2026-08-20**, after checking the claim rather than
 taking the wording: pooled selection 62.9% at 91.6% recall clears the target,
 every individual book clears 50% selection, and the result survives dropping
-`index18` - whose source file was later found corrupt (6,662 replacement
+`setcx18` - whose source file was later found corrupt (6,662 replacement
 characters, no quote marks) - at 61.5% selection and 91.8% recall over the
-remaining 694 rows. `mushoku16`'s own recall is 84.6%, just under the 85%
+remaining 694 rows. `seriesa16`'s own recall is 84.6%, just under the 85%
 figure, which the target states pooled rather than per book.
 
 ## 7. The finished audiobook
@@ -5202,7 +5204,7 @@ measured on real books rather than fixtures.
 **Probe** — `app/experiments/epub_extraction_fidelity.py`, which instruments
 the shipped extractor rather than reimplementing its judgement, and exits
 non-zero when anything is duplicated or dropped so a chain can gate on it.
-**Current** — across the six shipped ReZero EPUBs, 2026-08-16:
+**Current** — across the six shipped local_title_001 EPUBs, 2026-08-16:
 
 | | |
 |---|---|
@@ -5575,41 +5577,41 @@ All four development books completed every chunk on qwen3-14b on 2026-08-10:
 
 | book | chunks | completion |
 |---|---|---|
-| grimgar03 (run A) | 49/49 | 100% |
-| grimgar03 (run B) | 49/49 | 100% |
-| index18 | 81/81 | 100% |
-| mushoku16 | 45/45 | 100% |
-| owarimonogatari3 | 110/110 | 100% |
+| seriesb03 (run A) | 49/49 | 100% |
+| seriesb03 (run B) | 49/49 | 100% |
+| setcx18 | 81/81 | 100% |
+| seriesa16 | 45/45 | 100% |
+| seriesd3 | 110/110 | 100% |
 
-Two of these were ungeneratable 24 hours earlier. grimgar03 failed at chunk 1
+Two of these were ungeneratable 24 hours earlier. seriesb03 failed at chunk 1
 of 49 because the repair logic refused a book for faithfully reproducing its
-own repeated title; index18 was refused at the source gate over 6,662
-replacement characters. Both are fixed, and grimgar03 was run twice because one
+own repeated title; setcx18 was refused at the source gate over 6,662
+replacement characters. Both are fixed, and seriesb03 was run twice because one
 success does not distinguish a reliable book from a lucky one.
 
 The unseen-book run on 2026-08-12 then found two new deterministic blockers:
 
 | book | accepted chunks | result |
 |---|---:|---|
-| mushoku18 | 58/58 | written |
-| mushoku23 | 120/120 | written, 11,387 entries |
-| arc4_volume10wn | 132/154 | failed at chunk 133 |
-| grimgar06 | 24/70 | failed at chunk 25 |
+| seriesa18 | 58/58 | written |
+| seriesa23 | 120/120 | written, 11,387 entries |
+| set7_part01 | 132/154 | failed at chunk 133 |
+| seriesb06 | 24/70 | failed at chunk 25 |
 
 That is **334/402 = 83.1%** completion across the four unseen books, below the
 99% target. Both failures exhausted the fixed retry policy and preserve valid
-checkpoints. `arc4` repeatedly expanded a short repetitive passage until the
-16,384-token ceiling; `grimgar06` repeatedly omitted parts of one passage even
+checkpoints. `set7` repeatedly expanded a short repetitive passage until the
+16,384-token ceiling; `seriesb06` repeatedly omitted parts of one passage even
 after adaptive splitting. Retrying either unchanged is not a new measurement.
 At that point the overall status was therefore **open**: the development books
 were 100%, but the shipped model had not generalised that reliability to these
 unseen formats.
 
-**Both blockers are now diagnosed without retrying them unchanged.** Arc4's
+**Both blockers are now diagnosed without retrying them unchanged.** set7's
 source contained extreme repeated phrases (up to 41 repeats) and confusable
 Cyrillic characters. Source normalization collapsed the pathological repeats;
 the completed artifact now records **154/154**, with chunk 133 accepted on its
-first attempt at 99.1% source-token recall. Grimgar's single-pass outputs ended
+first attempt at 99.1% source-token recall. seriesb's single-pass outputs ended
 normally but repeatedly omitted the same prose: full-chunk recall stayed
 82.7–85.8%, and recursive halves/quarters were no more reliable, ruling out a
 context ceiling. The production three-pass path deterministically presegments
@@ -5618,8 +5620,8 @@ chunks.
 
 **MET on an unseen four-book current-path rerun, 2026-08-16.** The clean
 qwen3-14b campaign in `unseen_three_pass_20260815` completed **807/807 chunks
-(100%)**, 411,746 words and 15,728 entries with no failure codes: mushoku18
-110/110, grimgar06 142/142, mushoku23 241/241, and arc4_volume10wn 314/314.
+(100%)**, 411,746 words and 15,728 entries with no failure codes: seriesa18
+110/110, seriesb06 142/142, seriesa23 241/241, and set7_part01 314/314.
 This clears the 99% target on every book and confirms that the three-pass escape
 path generalises across the four previously unseen formats.
 
@@ -6214,7 +6216,7 @@ Evidence: `ab_test_runtime/lineformat_ab_20260902/` (single-book comparison),
 > **What the first count found.** Counting the eight source books on 2026-08-06
 > gave a partial answer. Chinese or Japanese characters appear inside otherwise
 > English text in **five of eight books**, between 23 and 779 times each. And
-> one book, index18, turned out to be **1.4% corrupt** — 6,662 "unknown
+> one book, setcx18, turned out to be **1.4% corrupt** — 6,662 "unknown
 > character" marks left behind by a bad text conversion. The app already refuses
 > that book at the door, which is correct, and is why it does not appear in the
 > three-pass comparison.
@@ -6243,7 +6245,7 @@ verbalization pass. MET, with one exclusion stated below.**
 passed through `normalize_for_speech` unchanged: `♪` `∞` `★` `→` `♥` and
 `U+FFFD`. Only `■` was handled, and only because it sits in `SPEECH_BREAKS`.
 The audit read 0 because the 48 saved books do not happen to contain the
-others — index18's 6,662 U+FFFD are refused by the *source gate* before the
+others — setcx18's 6,662 U+FFFD are refused by the *source gate* before the
 book is ever saved. **The protection was the gate, not the normaliser**, and
 anything reaching `scripts/` by another route had none.
 
@@ -6322,10 +6324,10 @@ classics. Not one book where three-pass wins, and the spread runs to −28.9:
 | book | single | three-pass | delta | corpus |
 |---|---|---|---|---|
 | pdnc_ahandfulofdust | 57.7% | 28.8% | **−28.9** | PDNC |
-| index18 | 70.9% | 50.6% | −20.3 | light novel |
-| owarimonogatari3 | 58.7% | 46.0% | −12.7 | light novel |
+| setcx18 | 70.9% | 50.6% | −20.3 | light novel |
+| seriesd3 | 58.7% | 46.0% | −12.7 | light novel |
 | pdnc_themysteriousaffairatstyles | 31.6% | 25.8% | −5.7 | PDNC |
-| mushoku16 | 46.3% | 41.8% | −4.5 | light novel |
+| seriesa16 | 46.3% | 41.8% | −4.5 | light novel |
 
 `three_pass_vs_single_pdnc.json` and `three_pass_vs_single_mapped.json`. Two
 further PDNC books, `thegambler` and `thesignofthefour`, are absent rather
@@ -6359,21 +6361,21 @@ done quietly.
 
 | book | single | three-pass | delta | comparable lines |
 |---|---|---|---|---|
-| mushoku16 | 45.5% | 40.3% | **−5.2** | 134 |
-| owarimonogatari3 | 58.0% | 40.6% | **−17.5** | 143 |
+| seriesa16 | 45.5% | 40.3% | **−5.2** | 134 |
+| seriesd3 | 58.0% | 40.6% | **−17.5** | 143 |
 
 **Three-pass loses on both.** Note the shape: three-pass sits at ~40% on both
 books while single-pass ranges 45.5 to 58.0, which looks less like a method
 that trails and more like one with a ceiling near 40% regardless of the book.
 
-Three-pass is roughly **twice as fast** (40m against 76m on mushoku16, the one
+Three-pass is roughly **twice as fast** (40m against 76m on seriesa16, the one
 book where both arms were timed in the same run). For an audiobook, where a
 misattributed line is delivered in the wrong character's voice, 5 to 17 points
 of accuracy is not worth halving the wall time. **Do not ship three-pass for
 accuracy.**
 
 **Getting the second book required a settings change, not a code fix.**
-owarimonogatari3's three-pass arm aborted at 38m on one unattributable
+seriesd3's three-pass arm aborted at 38m on one unattributable
 one-entry batch, because `three_pass_generate` defaults to
 `on_exhaustion='fail'` — correct for surfacing a failure rate, wrong for an
 accuracy comparison. Re-run with `fallback` (production behaviour, unresolved
@@ -6403,9 +6405,9 @@ Measured over the very artifacts this verdict was computed from
 
 | book | source quoted spans | single-pass kept | three-pass kept |
 |---|---|---|---|
-| index18 | 1245 | 460 — **37.0%** | 0 — **0%** |
-| mushoku16 | 1074 | 657 — **61.2%** | 0 — **0%** |
-| owarimonogatari3 | 2224 | 1033 — **46.5%** | 0 — **0%** |
+| setcx18 | 1245 | 460 — **37.0%** | 0 — **0%** |
+| seriesa16 | 1074 | 657 — **61.2%** | 0 — **0%** |
+| seriesd3 | 2224 | 1033 — **46.5%** | 0 — **0%** |
 
 **2,150 entries differ between the arms in a way the comparison could not
 report.**
@@ -6440,7 +6442,7 @@ until today: single-pass carried the map, **three-pass never did**.
 Measured against the SOURCE rather than against the other arm, single-pass is
 not a clean baseline that three-pass departs from. It discards 39–63% of the
 book's quoted spans by itself. And on a production title outside this
-comparison — `arc4_volume10wn`, generated by the shipped single-pass path —
+comparison — `set7_part01`, generated by the shipped single-pass path —
 retention collapses:
 
 | | |
@@ -6460,7 +6462,7 @@ whose script could no longer answer "which lines are dialogue" until
 convention among several — dialogue can be marked with dashes, with nothing at
 all, or by layout, and a book using another convention would score 0% here
 while losing nothing. That is why retention is measured against **each book's
-own source**: `arc4_volume10wn` uses quote marks 3,434 times, so for that book
+own source**: `set7_part01` uses quote marks 3,434 times, so for that book
 the measure is sound. It should not be applied to a book without first checking
 that the book quotes at all.
 
@@ -6492,7 +6494,7 @@ statement of what it does not measure.
 **No GPU was needed after all.** The map is derived from the SOURCE, so it can
 be applied to scripts generated before it existed: `retrofit_dialogue_map.py`
 locates each entry's text in its own source and marks it. On the worst case in
-the library — `arc4_volume10wn`, the 2%-retention book — it still locates 89.4%
+the library — `set7_part01`, the 2%-retention book — it still locates 89.4%
 of entries. The 5.3 pair retrofits at 84.1–95.7% (single) and 70.3–88.2%
 (three-pass).
 
@@ -6501,9 +6503,9 @@ how many did each arm attribute to a character at all?**
 
 | book | paired lines | single | three-pass | McNemar |
 |---|---|---|---|---|
-| index18 | 760 | **84.5%** | 75.7% | 1.8e-06 |
-| mushoku16 | 917 | 58.9% | **84.5%** | 5.5e-50 |
-| owarimonogatari3 | 1663 | **86.5%** | 77.1% | 7.2e-13 |
+| setcx18 | 760 | **84.5%** | 75.7% | 1.8e-06 |
+| seriesa16 | 917 | 58.9% | **84.5%** | 5.5e-50 |
+| seriesd3 | 1663 | **86.5%** | 77.1% | 7.2e-13 |
 
 **Single-pass wins two, three-pass wins one — and it wins it on the book where
 single-pass is worst** (58.9%, its only sub-80 figure). Every result is
@@ -6516,7 +6518,7 @@ scored agreement about `spoken` and got 100% on every book — a tautology, sinc
 both arms read that fact from the same source. The second counted `UNKNOWN` as
 an attribution because it is not `NARRATOR`, which put three-pass ahead by
 10–37 points on all three books; three-pass alone carries 118 UNKNOWN lines on
-mushoku16. Counting an explicit "I cannot tell" as a success reversed two of
+seriesa16. Counting an explicit "I cannot tell" as a success reversed two of
 three results. Both traps are now pinned by tests.
 
 **What it does NOT say.** This metric asks whether the arm named *anyone*, not
@@ -6539,7 +6541,7 @@ not map, and no manifest records the pairing) and located **89.4–96.5%** of
 entries in each. Nothing was regenerated and `scripts/` was not modified.
 
 Asked which source to trust, the two candidates were measured rather than
-argued. Extracting `Arc 1 - Volume 1.epub` through the app's own
+argued. Extracting `local_epub_009.epub` through the app's own
 `extract_epub_text` against the plain-text copy: 0.414 M chars against 0.418 M,
 **89.3% of script lines located against 89.7%**, same convention detected. The
 text extractions are faithful; either source serves.
@@ -6597,7 +6599,7 @@ quotations name the speaker beside the line and are the easy case:
 dialogue names nobody, across a cast of 104. `AlicesAdventuresInWonderland`, at
 82% Explicit, is deliberately excluded: it would flatter both arms.
 
-Cost, scaled from mushoku16's measured 75.5 min single / 39.7 min three-pass at
+Cost, scaled from seriesa16's measured 75.5 min single / 39.7 min three-pass at
 0.29 MB: roughly **12–14 hours**. The public books run first, so a chain that
 dies overnight has still produced the evidence that is not already here.
 
@@ -6617,7 +6619,7 @@ whole section is about.
 Nothing can be scored yet: every script on disk predates the map, and the
 comparator **refuses** such a pair rather than reporting 0% located as an arm
 failure. `run_chains/dialogue_map_5_3_20260826.sh` re-runs both arms on
-mushoku16 and owarimonogatari3 through the existing harness — one definition of
+seriesa16 and seriesd3 through the existing harness — one definition of
 how to run an arm, not a second — and then scores accuracy, dialogue map and
 text fidelity **on that one run**, so the axes cannot be attributed to
 different generations. Roughly four hours.
@@ -6643,16 +6645,16 @@ fortnight of changes to both generators. A fresh run is in flight
 
 | book | single | three-pass | delta | comparable |
 |---|---|---|---|---|
-| index18 | **70.9%** | 50.6% | −20.3 | 79 |
-| mushoku16 | **46.3%** | 41.8% | −4.5 | 134 |
+| setcx18 | **70.9%** | 50.6% | −20.3 | 79 |
+| seriesa16 | **46.3%** | 41.8% | −4.5 | 134 |
 
-Single-pass leads on both, and **mushoku16 reverses** the recorded result,
+Single-pass leads on both, and **seriesa16 reverses** the recorded result,
 which had three-pass much better there. Neither three-pass run failed: both
 report `status: complete` with zero diagnostic failures and no exhaustion
 fallbacks, so this is not a degraded arm. Three-pass was also the FASTER arm —
-54 min against 113 on index18, 38 against 68 on mushoku16.
+54 min against 113 on setcx18, 38 against 68 on seriesa16.
 
-owarimonogatari3 is missing: the stage was killed by its own 6h cap at chunk 86
+seriesd3 is missing: the stage was killed by its own 6h cap at chunk 86
 of 110 and produced neither arm, so the scoring step never ran and the run
 wrote no combined artifact at all — which is why the table above is assembled
 from the per-book files rather than cited. Re-queued after #381 made the
@@ -6830,7 +6832,7 @@ Several read as names the roster filter did not catch, which is worth checking
 before any of them is measured — a name has its own discovery path.
 
 **THE EIGHTEEN TRIAGED — 2026-09-04, and only FIVE are this goal's kind of
-word.** All eighteen occur only in the Re:Zero scripts. Classified from the
+word.** All eighteen occur only in the local_title_001 scripts. Classified from the
 context sentence, the SudachiDict reading, and a web lookup for the cases the
 offline tools got wrong:
 
@@ -7024,7 +7026,7 @@ report the absence of one ([[Rule 21]]).
 
 **THE DECIDING RUN, Qwen3-14B, matched to the shipped `lr2e5_r16` arm.** Two
 adapters, mixtures differing in 1,796 characters and nothing else - same rows,
-same order, same seed, same hyperparameters - scored on index18:
+same order, same seed, same hyperparameters - scored on setcx18:
 
 | arm | tuned | vs base |
 |---|---|---|

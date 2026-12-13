@@ -3,7 +3,7 @@
 Rule 21. The point of this instrument is to say whether a caveat MATTERS, so it
 has to be able to answer both ways: it must find a real break, and it must come
 back empty on a sound comparison. A checker that always finds something would
-have "confirmed" the mushoku16 caveat instead of retiring it.
+have "confirmed" the seriesa16 caveat instead of retiring it.
 """
 
 import unittest

@@ -9,9 +9,9 @@
     "repetitions": 3,
     "fixtures": [
       {
-        "id": "Arc 2 - Volume 3-entries-500-524",
+        "id": "local_volume003-entries-500-524",
         "sha256": "314fbf99572132c9eb6a5289707e903c9323a4139ab515ab841911a0666e19e7",
-        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/scripts/Arc 2 - Volume 3.json",
+        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/scripts/local_volume003.json",
         "source_sha256": "7ddaecf30c9e59eefb2bbab39fbbe011a45dc69efd964a8b6577303da05d4546",
         "entry_start": 500,
         "entry_count": 25,
@@ -29,9 +29,9 @@
         ]
       },
       {
-        "id": "Arc 3 - Volume 9-entries-500-524",
+        "id": "local_volume009-entries-500-524",
         "sha256": "f3f105c7b54fbda3dbce24479773853f325d7c5ec351723faf99c53bc6b70b4f",
-        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/scripts/Arc 3 - Volume 9.json",
+        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/scripts/local_volume009.json",
         "source_sha256": "127af05e3aa644ee00cf4641c8d58f2a005bf2eb44fc4ea0700c1dfe2b2f37b1",
         "entry_start": 500,
         "entry_count": 25,
@@ -49,9 +49,9 @@
         ]
       },
       {
-        "id": "Arc 4 - Volume 10-entries-500-524",
+        "id": "local_volume010-entries-500-524",
         "sha256": "05cce348727a9b2ee1fcc8ead236485801515d4b2d7b89d9d26420e05fca0d5d",
-        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/scripts/Arc 4 - Volume 10.json",
+        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/scripts/local_volume010.json",
         "source_sha256": "d252624a174187194c9a3f62decb0a96f007404de4f3919aea316813cd78674c",
         "entry_start": 500,
         "entry_count": 25,
@@ -118,7 +118,7 @@
   },
   "cases": [
     {
-      "fixture_id": "Arc 2 - Volume 3-entries-500-524",
+      "fixture_id": "local_volume003-entries-500-524",
       "repetition": 1,
       "status": "passed",
       "elapsed_seconds": 49.229,
@@ -154,7 +154,7 @@
       }
     },
     {
-      "fixture_id": "Arc 2 - Volume 3-entries-500-524",
+      "fixture_id": "local_volume003-entries-500-524",
       "repetition": 2,
       "status": "passed",
       "elapsed_seconds": 44.528,
@@ -190,7 +190,7 @@
       }
     },
     {
-      "fixture_id": "Arc 2 - Volume 3-entries-500-524",
+      "fixture_id": "local_volume003-entries-500-524",
       "repetition": 3,
       "status": "passed",
       "elapsed_seconds": 43.042,
@@ -226,7 +226,7 @@
       }
     },
     {
-      "fixture_id": "Arc 3 - Volume 9-entries-500-524",
+      "fixture_id": "local_volume009-entries-500-524",
       "repetition": 1,
       "status": "passed",
       "elapsed_seconds": 53.833,
@@ -262,7 +262,7 @@
       }
     },
     {
-      "fixture_id": "Arc 3 - Volume 9-entries-500-524",
+      "fixture_id": "local_volume009-entries-500-524",
       "repetition": 2,
       "status": "passed",
       "elapsed_seconds": 59.09,
@@ -298,7 +298,7 @@
       }
     },
     {
-      "fixture_id": "Arc 3 - Volume 9-entries-500-524",
+      "fixture_id": "local_volume009-entries-500-524",
       "repetition": 3,
       "status": "passed",
       "elapsed_seconds": 57.11,
@@ -334,7 +334,7 @@
       }
     },
     {
-      "fixture_id": "Arc 4 - Volume 10-entries-500-524",
+      "fixture_id": "local_volume010-entries-500-524",
       "repetition": 1,
       "status": "passed",
       "elapsed_seconds": 54.173,
@@ -370,7 +370,7 @@
       }
     },
     {
-      "fixture_id": "Arc 4 - Volume 10-entries-500-524",
+      "fixture_id": "local_volume010-entries-500-524",
       "repetition": 2,
       "status": "passed",
       "elapsed_seconds": 55.884,
@@ -406,7 +406,7 @@
       }
     },
     {
-      "fixture_id": "Arc 4 - Volume 10-entries-500-524",
+      "fixture_id": "local_volume010-entries-500-524",
       "repetition": 3,
       "status": "passed",
       "elapsed_seconds": 57.441,

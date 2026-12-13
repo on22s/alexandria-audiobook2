@@ -1,100 +1,100 @@
 {
  "reviewed_at": "2026-07-28T22:11:05.457Z",
  "decisions": {
-  "grimgar03-00341": {
+  "seriesb03-00341": {
    "choice": "openai"
   },
-  "grimgar03-00495": {
+  "seriesb03-00495": {
    "choice": "fixture"
   },
-  "grimgar03-00540": {
+  "seriesb03-00540": {
    "choice": "fixture"
   },
-  "grimgar03-00717": {
+  "seriesb03-00717": {
    "choice": "fixture"
   },
-  "grimgar03-01126": {
+  "seriesb03-01126": {
    "choice": "fixture"
   },
-  "grimgar03-01471": {
+  "seriesb03-01471": {
    "choice": "fixture"
   },
-  "grimgar03-01559": {
+  "seriesb03-01559": {
    "choice": "fixture"
   },
-  "grimgar03-01736": {
+  "seriesb03-01736": {
    "choice": "fixture"
   },
-  "grimgar03-01888": {
+  "seriesb03-01888": {
    "choice": "fixture"
   },
-  "grimgar03-01892": {
+  "seriesb03-01892": {
    "choice": "fixture"
   },
-  "grimgar03-01914": {
+  "seriesb03-01914": {
    "choice": "fixture"
   },
-  "grimgar03-02154": {
+  "seriesb03-02154": {
    "choice": "fixture"
   },
-  "grimgar03-02573": {
+  "seriesb03-02573": {
    "choice": "fixture"
   },
-  "index18-00807": {
+  "setcx18-00807": {
    "choice": "fixture"
   },
-  "index18-01805": {
+  "setcx18-01805": {
    "choice": "fixture"
   },
-  "mushoku16-01011": {
+  "seriesa16-01011": {
    "choice": "fixture"
   },
-  "mushoku16-01346": {
+  "seriesa16-01346": {
    "choice": "fixture"
   },
-  "mushoku16-01470": {
+  "seriesa16-01470": {
    "choice": "fixture"
   },
-  "owarimonogatari3-00099": {
+  "seriesd3-00099": {
    "choice": "fixture"
   },
-  "owarimonogatari3-00788": {
+  "seriesd3-00788": {
    "choice": "fixture"
   },
-  "owarimonogatari3-00789": {
+  "seriesd3-00789": {
    "choice": "fixture"
   },
-  "owarimonogatari3-02558": {
+  "seriesd3-02558": {
    "choice": "fixture"
   },
-  "owarimonogatari3-03440": {
+  "seriesd3-03440": {
    "choice": "fixture"
   },
-  "grimgar03-00171": {
+  "seriesb03-00171": {
    "choice": "fixture"
   },
-  "grimgar03-00391": {
+  "seriesb03-00391": {
    "choice": "fixture"
   },
-  "grimgar03-01846": {
+  "seriesb03-01846": {
    "choice": "fixture"
   },
-  "index18-00380": {
+  "setcx18-00380": {
    "choice": "fixture"
   },
-  "index18-00920": {
+  "setcx18-00920": {
    "choice": "fixture"
   },
-  "index18-02186": {
+  "setcx18-02186": {
    "choice": "openai"
   },
-  "owarimonogatari3-03647": {
+  "seriesd3-03647": {
    "choice": "openai"
   },
-  "owarimonogatari3-03714": {
+  "seriesd3-03714": {
    "choice": "fixture"
   },
-  "owarimonogatari3-03930": {
+  "seriesd3-03930": {
    "choice": "openai"
   },
   "conv::letter": {

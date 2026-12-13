@@ -649,13 +649,13 @@ class CombiningMarkIdentityTests(unittest.TestCase):
 class SplitNameSpellingTest(unittest.TestCase):
     """The best-formed spelling wins, not the first-arrived one.
 
-    THE BUG. Generating mushoku18, the model emitted `R UDEUS` 86 times and
+    THE BUG. Generating seriesa18, the model emitted `R UDEUS` 86 times and
     `RUDEUS` 16 - the name split after its first letter, which happened to
     exactly one character in three books (every other capitalised name came
     through whole). Both spellings normalise to the same identity, so they were
     already being merged; the canonical was simply whichever arrived first, and
     the split one arrived first. All 102 lines in that book and 137 in
-    mushoku23 ended up attributed to a person no cast list contains, so they
+    seriesa23 ended up attributed to a person no cast list contains, so they
     match no voice.
     """
 
@@ -696,7 +696,7 @@ class SplitNameSpellingTest(unittest.TestCase):
 class FinishedScriptRepairTest(unittest.TestCase):
     """A script already saved with the broken name must still be repairable.
 
-    Preferring the better spelling only helps while both exist. In mushoku18's
+    Preferring the better spelling only helps while both exist. In seriesa18's
     saved script they do not: generation had already collapsed `RUDEUS` onto
     `R UDEUS` line by line, leaving 67 of the broken form and none of the good
     one. The book's own prose is the evidence - it says "Rudeus" 123 times and

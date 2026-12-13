@@ -25,7 +25,7 @@ It does not. Measured on the 2,494 stored rows:
 
 Too few to move a 67.2% effect, so #383 stands as a positional finding.
 
-WHAT THIS DOES NOT SETTLE. PDNC is 1.4% descriptors; our own Re:Zero cast is
+WHAT THIS DOES NOT SETTLE. PDNC is 1.4% descriptors; our own local_title_001 cast is
 about a third. The phenomenon that prompted the question is real in OUR books
 and cannot be tested on the annotated corpus, because the annotated corpus
 barely has it.

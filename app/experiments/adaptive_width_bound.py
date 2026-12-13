@@ -49,8 +49,8 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 ARTIFACT = os.environ.get(
     "EXPERIMENT_ARTIFACT",
-    "context_width__grimgar03__qwen__qwen3-14b__local-llamacpp.json")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "grimgar03")
+    "context_width__seriesb03__qwen__qwen3-14b__local-llamacpp.json")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
 SPEECH_VERB = (r"\b(SAID|ASKED|REPLIED|ANSWERED|SHOUTED|WHISPERED|MUTTERED|"
                r"CALLED|CRIED|YELLED|GROANED|SIGHED|LAUGHED|NODDED|EXCLAIMED|"
                r"BELLOWED|AGREED|TOLD|ADDED|CONTINUED|BEGAN|OFFERED)\b")

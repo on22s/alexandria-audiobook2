@@ -10,7 +10,7 @@ share as a confidence. Two separate questions, and this measures both:
 
 The second question matters as much as the first because of what was measured
 offline today: routing the 40% of rows where w1 and w4 disagree to a 70B took
-grimgar03 from 67.5% to 74.2% (p=0.0006) at 40% of the big model's calls. That
+seriesb03 from 67.5% to 74.2% (p=0.0006) at 40% of the big model's calls. That
 router needs TWO cheap runs at different widths. A split vote would be a
 cheaper trigger from a single configuration - if it separates right from wrong
 as well. The comparison is stated in those terms rather than as "is voting
@@ -18,7 +18,7 @@ confident", because a confidence that is high everywhere is useless for
 routing no matter how well calibrated it looks.
 
 Earlier notes in `majority_vote` cite 81% greedy/unanimous agreement against
-42% on split votes, measured on mushoku16 before this fixture and harness
+42% on split votes, measured on seriesa16 before this fixture and harness
 existed. Those numbers are not comparable to anything in the current ledger,
 which is the reason to re-measure rather than cite them.
 
@@ -48,8 +48,8 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "grimgar03")
-# GOLD follows BOOK by default. It used to hardcode grimgar03's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.
@@ -108,7 +108,7 @@ record = ExperimentRecord(
     notes="Majority voting on the production path, plus whether a split vote "
           "marks a wrong line well enough to route on. Compared against the "
           "w1/w4 disagreement trigger, which separated 78.2% from 51.6% at 40% "
-          "coverage on grimgar03.")
+          "coverage on seriesb03.")
 record.enable_checkpoint(os.path.join(
     REPO, "ab_test_runtime", "experiments",
     f"voting__{BOOK}__{MODEL.replace('/', '__')}__{TAG}.json.ckpt"))
@@ -204,7 +204,7 @@ for arm in summary:
     print(f"    {arm}: unanimous {ku}/{nu} = {au:.1f}%   "
           f"split {ks}/{ns} = {as_:.1f}%   "
           f"coverage {ns/max(len(rows),1)*100:.0f}%   separation {au-as_:+.1f}")
-print("    Compare the w1/w4 disagreement trigger on grimgar03: 78.2% vs 51.6%")
+print("    Compare the w1/w4 disagreement trigger on seriesb03: 78.2% vs 51.6%")
 print("    at 40% coverage, 26.6 points of separation. A trigger is only better")
 print("    if it separates MORE at the SAME or lower coverage - a signal that")
 print("    fires on everything routes everything and saves nothing.")

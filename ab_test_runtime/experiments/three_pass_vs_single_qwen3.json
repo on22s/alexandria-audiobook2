@@ -1,13 +1,13 @@
 {
  "books": [
-  "grimgar03",
-  "index18",
-  "mushoku16",
-  "owarimonogatari3"
+  "seriesb03",
+  "setcx18",
+  "seriesa16",
+  "seriesd3"
  ],
  "results": [
   {
-   "book": "mushoku16",
+   "book": "seriesa16",
    "gold_lines": 136,
    "comparable": 134,
    "single_entries": 3839,
@@ -26,17 +26,17 @@
  ],
  "failures": [
   {
-   "book": "grimgar03",
+   "book": "seriesb03",
    "arm": "single",
    "rc": 1
   },
   {
-   "book": "index18",
+   "book": "setcx18",
    "arm": "single",
    "rc": 1
   },
   {
-   "book": "owarimonogatari3",
+   "book": "seriesd3",
    "arm": "three_pass",
    "rc": 1
   }
@@ -55,10 +55,10 @@
   },
   "args": {
    "books": [
-    "grimgar03",
-    "index18",
-    "mushoku16",
-    "owarimonogatari3"
+    "seriesb03",
+    "setcx18",
+    "seriesa16",
+    "seriesd3"
    ],
    "inputs": "ab_test_runtime/results/collect_all_20260722-155801/inputs",
    "work": "ab_test_runtime/three_pass_vs_single",

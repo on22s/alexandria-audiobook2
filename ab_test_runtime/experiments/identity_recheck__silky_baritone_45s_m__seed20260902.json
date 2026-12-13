@@ -20,7 +20,7 @@
   },
   "args": {
    "adapter": "lora_models/silky_baritone_45s_m",
-   "dataset": "narrator_dracula_[audible_edition]_[b0078pa1oa]_char4_vol01_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
+   "dataset": "local_dataset_065_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
    "lines": 6,
    "min_ecapa": 0.45,
    "seed": 20260902,

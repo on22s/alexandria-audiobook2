@@ -65,28 +65,28 @@
 2026-08-09T15:22:20Z IDENT    vtl_n100 commit=860fecd tree=dirty:af1680205e3b gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/env/bin/python -u experiments/pitch_quality_probe.py --lines 100 --out /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/experiments/pitch_quality_probe.json
 2026-08-09T15:22:20Z START    vtl_n100
 2026-08-09T15:28:23Z OK       vtl_n100
-2026-08-09T16:00:07Z QUEUED   grimgar_fix
-2026-08-09T16:00:08Z IDENT    grimgar_fix commit=860fecd tree=dirty:8e4ecb206e24 gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/env/bin/python -u generate_script.py /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/results/collect_all_20260722-155801/inputs/grimgar03.txt --output /home/fakemitch/pinokio/cache/TMPDIR/claude-1000/-home-fakemitch-pinokio-api-alexandria-audiobook2-git/e5db5129-c65a-459a-82cf-736dd0a173e7/scratchpad/grimgar_fix_test.json
-2026-08-09T16:00:08Z START    grimgar_fix
-2026-08-09T18:34:55Z FAILED   grimgar_fix rc=1
-2026-08-09T19:30:24Z QUEUED   grimgar_final
-2026-08-09T19:30:24Z IDENT    grimgar_final commit=78d74ac tree=clean gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/env/bin/python -u generate_script.py /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/results/collect_all_20260722-155801/inputs/grimgar03.txt --output /home/fakemitch/pinokio/cache/TMPDIR/claude-1000/-home-fakemitch-pinokio-api-alexandria-audiobook2-git/e5db5129-c65a-459a-82cf-736dd0a173e7/scratchpad/grimgar_fix_test.json
-2026-08-09T19:30:24Z START    grimgar_final
-2026-08-09T20:24:21Z FAILED   grimgar_final rc=1
-2026-08-10T06:39:53Z QUEUED   index18_v2
-2026-08-10T06:39:53Z IDENT    index18_v2 commit=78d74ac tree=dirty:186942ec6587 gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/env/bin/python -u generate_script.py /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/repaired_inputs/index18.repaired.txt --output /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/goal31/index18.json
-2026-08-10T06:39:53Z START    index18_v2
-2026-08-10T07:54:18Z QUEUED   index18_v3
-2026-08-10T07:54:18Z IDENT    index18_v3 commit=2242a7c tree=dirty:52d66a5feb1e gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/env/bin/python -u generate_script.py /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/repaired_inputs/index18.repaired.txt --output /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/goal31/index18.json
-2026-08-10T07:54:18Z START    index18_v3
-2026-08-10T08:07:54Z QUEUED   index18_v4
+2026-08-09T16:00:07Z QUEUED   seriesb_fix
+2026-08-09T16:00:08Z IDENT    seriesb_fix commit=860fecd tree=dirty:8e4ecb206e24 gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/env/bin/python -u generate_script.py /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb03.txt --output /home/fakemitch/pinokio/cache/TMPDIR/claude-1000/-home-fakemitch-pinokio-api-alexandria-audiobook2-git/e5db5129-c65a-459a-82cf-736dd0a173e7/scratchpad/seriesb_fix_test.json
+2026-08-09T16:00:08Z START    seriesb_fix
+2026-08-09T18:34:55Z FAILED   seriesb_fix rc=1
+2026-08-09T19:30:24Z QUEUED   seriesb_final
+2026-08-09T19:30:24Z IDENT    seriesb_final commit=78d74ac tree=clean gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/env/bin/python -u generate_script.py /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb03.txt --output /home/fakemitch/pinokio/cache/TMPDIR/claude-1000/-home-fakemitch-pinokio-api-alexandria-audiobook2-git/e5db5129-c65a-459a-82cf-736dd0a173e7/scratchpad/seriesb_fix_test.json
+2026-08-09T19:30:24Z START    seriesb_final
+2026-08-09T20:24:21Z FAILED   seriesb_final rc=1
+2026-08-10T06:39:53Z QUEUED   setcx18_v2
+2026-08-10T06:39:53Z IDENT    setcx18_v2 commit=78d74ac tree=dirty:186942ec6587 gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/env/bin/python -u generate_script.py /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/repaired_inputs/setcx18.repaired.txt --output /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/goal31/setcx18.json
+2026-08-10T06:39:53Z START    setcx18_v2
+2026-08-10T07:54:18Z QUEUED   setcx18_v3
+2026-08-10T07:54:18Z IDENT    setcx18_v3 commit=2242a7c tree=dirty:52d66a5feb1e gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/env/bin/python -u generate_script.py /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/repaired_inputs/setcx18.repaired.txt --output /home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/goal31/setcx18.json
+2026-08-10T07:54:18Z START    setcx18_v3
+2026-08-10T08:07:54Z QUEUED   setcx18_v4
 2026-08-15T23:08:39Z QUEUED   unseen_three_pass_9h
 2026-08-15T23:09:31Z QUEUED   unseen_three_pass_9h
 2026-08-15T23:09:31Z IDENT    unseen_three_pass_9h commit=5bcc2a8 tree=clean gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=timeout --signal=TERM --kill-after=45 33300 ./ab_test_runtime/experiments/unseen_three_pass_20260815/run.sh
 2026-08-15T23:09:31Z START    unseen_three_pass_9h
 2026-08-16T03:29:50Z OK       unseen_three_pass_9h
 2026-08-16T18:58:42Z QUEUED   pr308_narration_context_remeasure
-2026-08-16T18:58:42Z IDENT    pr308_narration_context_remeasure commit=566dc8f tree=clean gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=timeout --signal=INT --kill-after=30s 14400 app/env/bin/python -u app/experiments/three_pass_vs_single.py --books mushoku16 index18 --work ab_test_runtime/pr308_narration_context_20260816 --reuse-complete --model qwen3-14b --pass2-on-exhaustion fallback --out ab_test_runtime/experiments/pr308_narration_context__mushoku16_index18__current.json
+2026-08-16T18:58:42Z IDENT    pr308_narration_context_remeasure commit=566dc8f tree=clean gpu_job_sha=dd2d055c1923 host=mitch-linux gpu=AMD Radeon RX 9070 XT cmd=timeout --signal=INT --kill-after=30s 14400 app/env/bin/python -u app/experiments/three_pass_vs_single.py --books seriesa16 setcx18 --work ab_test_runtime/pr308_narration_context_20260816 --reuse-complete --model qwen3-14b --pass2-on-exhaustion fallback --out ab_test_runtime/experiments/pr308_narration_context__seriesa16_setcx18__current.json
 2026-08-16T18:58:42Z START    pr308_narration_context_remeasure
 2026-08-16T18:58:46Z FAILED   pr308_narration_context_remeasure rc=3
 2026-08-18T23:55:09Z QUEUED   two_stage_diagnostic

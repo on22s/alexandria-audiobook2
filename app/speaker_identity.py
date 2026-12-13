@@ -370,9 +370,9 @@ def stabilize_speaker_identities(entries, established_speakers=None):
                             "before": original, "after": canonical})
 
     # FIRST SEEN IS NOT BEST FORMED. Two spellings of one name collapse to
-    # whichever arrived first, and on mushoku18 that was `R UDEUS` - the model
+    # whichever arrived first, and on seriesa18 that was `R UDEUS` - the model
     # emitted the split form 86 times and `RUDEUS` 16, the split one came
-    # first, and all 102 lines took its spelling. 137 more in mushoku23. Those
+    # first, and all 102 lines took its spelling. 137 more in seriesa23. Those
     # lines match no voice assignment, because nothing in the cast is called
     # "R UDEUS".
     #
@@ -411,7 +411,7 @@ def stabilize_speaker_identities(entries, established_speakers=None):
     #
     # For that case the book itself is the evidence. If a speaker looks like a
     # name broken after its first letter, and the joined form actually occurs
-    # in the prose of these entries, the joined form is the name - mushoku18's
+    # in the prose of these entries, the joined form is the name - seriesa18's
     # text says "Rudeus" 123 times and "R udeus" never. Without that corroboration
     # nothing is joined: "J SMITH" is a person, not a typo, and guessing would
     # invent a character.

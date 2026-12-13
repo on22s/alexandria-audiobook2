@@ -33,7 +33,7 @@ a heading into a `SPOKEN` entry. One gold line turned out to be a poster on a
 wall. That is a segmentation failure, and counting it against attribution
 measures the wrong pass and hides a real defect behind an accuracy number.
 
-Judge 1 found 3 in 400 sampled grimgar03 rows. That is a **sampled** pass-1
+Judge 1 found 3 in 400 sampled seriesb03 rows. That is a **sampled** pass-1
 defect rate of ~0.75% on lines eligible for judging, not the book's overall
 segmentation error rate - the sample excludes narration and repeated lines by
 construction, so it cannot speak for entries it never drew from. Worth tracking

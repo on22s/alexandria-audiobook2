@@ -1,6 +1,6 @@
 """Turn a labelling bundle into paste-ready prompts for a frontier judge.
 
-The existing fixtures were labelled this way - grimgar03's rows carry
+The existing fixtures were labelled this way - seriesb03's rows carry
 `judged_by: "openai-2026-07-26 (single judge, provisional)"` - so this matches
 the established workflow rather than inventing one. `make_fixture` samples the
 lines; this formats them for the judge; `ingest_judgements` reads the reply
@@ -11,7 +11,7 @@ every number computed against these fixtures: accuracy is agreement with the
 judge, not agreement with the truth. Three consequences that have already shown
 up in this investigation rather than being hypothetical:
 
-  - The ceiling is the judge's own accuracy. Blind adjudication of grimgar03's
+  - The ceiling is the judge's own accuracy. Blind adjudication of seriesb03's
     26 unanimous failures found 4 contested labels and 2 undeclared-alias rows
     - roughly a quarter of that set was fixture error, not model error.
   - A judged row can be wrong in a way that correlates with the models being
@@ -27,17 +27,17 @@ So: a second judge on a disagreeing subset buys more than more rows from one
 judge, and the fixtures stay marked `provisional` until that happens.
 
 NOT_DIALOGUE is asked for because segmentation is broken upstream. Third-person
-narration is filed as SPOKEN in index18 and mid-sentence fragments in
-owarimonogatari3; the signature is third-person pronoun density inside SPOKEN
-segments, 6-8 per 1000 words in the grimgar books against 16-20 elsewhere,
-mushoku16 included. Quote marks cannot detect it because segmentation strips
+narration is filed as SPOKEN in setcx18 and mid-sentence fragments in
+seriesd3; the signature is third-person pronoun density inside SPOKEN
+segments, 6-8 per 1000 words in the seriesb books against 16-20 elsewhere,
+seriesa16 included. Quote marks cannot detect it because segmentation strips
 them. Asking the judge converts that unknown into a rate.
 """
 import json, math, os, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
-BOOK = os.environ.get("EXPERIMENT_BOOK", "index18")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "setcx18")
 PER_PROMPT = int(os.environ.get("EXPERIMENT_PER_PROMPT", "30"))
 BUNDLE = os.environ.get("EXPERIMENT_BUNDLE", os.path.join(
     REPO, "ab_test_runtime", "fixtures_draft", f"labelling_bundle__{BOOK}.json"))

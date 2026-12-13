@@ -109,6 +109,8 @@ def correlate(xs, ys):
 
 
 def main():
+    from experiments.local_dataset import get_local_dataset_stem
+
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--cache", default=os.path.join(
         REPO, "dedup_analysis", "embeddings_cache.pkl"))
@@ -141,13 +143,13 @@ def main():
     for adapter, rec in sorted(fid.items()):
         ds = rec.get("dataset") or ""
         # NAMES DIFFER IN PUNCTUATION ONLY. The manifest records
-        # `..._water_moon_a_novel_b0d26l1r1d_char1_vol01` while the file is
-        # `..._water_moon:_a_novel_[b0d26l1r1d]_char1_vol01.zip`. A first
+        # `..._sample_orbit_a_tale_xyz_char1_vol01` while the file is
+        # `..._sample_orbit:_a_tale_[xyz]_char1_vol01.zip`. A first
         # version compared them after stripping ":" and "." and matched 36 of
         # 75, which looked like missing data rather than a matching bug.
         # Fold every run of non-alphanumerics to one underscore on both sides.
         zip_path = None
-        target = _norm(ds)
+        target = _norm(get_local_dataset_stem(REPO, ds))
         for name in os.listdir(deduped):
             if name.endswith(".zip") and _norm(name[:-4]) == target:
                 zip_path = os.path.join(deduped, name)

@@ -3,7 +3,7 @@
 46% of the active book's lines contain a Latinized Japanese proper noun -
 `Subaru` alone in 811 of 2,609 - and an English-trained model has no way to
 know that it is SU-ba-ru rather than soo-BAR-oo. Observed errors already
-include `rom and` heard as `roman` and `rezero` as `risero`.
+include `rom and` heard as `roman` and `OxFern` as `ox fern`.
 
 WHY A LEXICON RATHER THAN BETTER PROMPTING. The pronunciation of a name is a
 fact about the book, not about the model or the sentence. It belongs in data

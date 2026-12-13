@@ -19,7 +19,7 @@ questions rather than drawn at random:
                           answer comes free with this run.
 
 WHAT THIS SAMPLE CANNOT SETTLE. The live book tops out at 622 characters. The
-extreme tail seen elsewhere in the corpus - grimgar03 reaches 2742 - is absent,
+extreme tail seen elsewhere in the corpus - seriesb03 reaches 2742 - is absent,
 so a clean result here is evidence about 200-600 and says nothing about 2700.
 
 Voices are resolved exactly as production does, through `tts.voice_category`,

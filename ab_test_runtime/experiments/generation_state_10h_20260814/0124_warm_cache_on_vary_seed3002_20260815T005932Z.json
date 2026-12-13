@@ -2,7 +2,7 @@
   "experiment": "generation_state_probe",
   "condition": "warm_cache_on_vary",
   "seed": 3002,
-  "source": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/results/collect_all_20260722-155801/inputs/grimgar06.txt",
+  "source": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb06.txt",
   "chunk": 25,
   "total_chunks": 70,
   "passed": false,

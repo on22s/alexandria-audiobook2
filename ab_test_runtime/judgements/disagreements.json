@@ -3,8 +3,8 @@
  "pass_b": "openai",
  "rows": [
   {
-   "id": "grimgar03-00171",
-   "book": "grimgar03",
+   "id": "seriesb03-00171",
+   "book": "seriesb03",
    "a": "SASSA",
    "a_why": "the short-haired girl who stepped between Choco and Haruhiro addresses Choco[cite: 1]",
    "b": "UNNAMED",
@@ -12,8 +12,8 @@
    "kind": "category"
   },
   {
-   "id": "grimgar03-00341",
-   "book": "grimgar03",
+   "id": "seriesb03-00341",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "Haruhiro repeating the reward amount in awe/thought before reflecting on Renji",
    "b": "MOGUZO",
@@ -21,8 +21,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-00391",
-   "book": "grimgar03",
+   "id": "seriesb03-00391",
+   "book": "seriesb03",
    "a": "RANTA",
    "a_why": "preceding narration is 'Ranta talks about it with a condescending tone, like' - the target is the quoted example",
    "b": "NOT_DIALOGUE",
@@ -30,8 +30,8 @@
    "kind": "category"
   },
   {
-   "id": "grimgar03-00495",
-   "book": "grimgar03",
+   "id": "seriesb03-00495",
+   "book": "seriesb03",
    "a": "YUME",
    "a_why": "Yume taking Ranta's idiom literally and retorting that everyone has ear holes",
    "b": "RANTA",
@@ -39,8 +39,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-00540",
-   "book": "grimgar03",
+   "id": "seriesb03-00540",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "dialogue tag 'Haruhiro muttered' follows target line",
    "b": "MOGUZO",
@@ -48,8 +48,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-00717",
-   "book": "grimgar03",
+   "id": "seriesb03-00717",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco prompting Haruhiro to finish his thought",
    "b": "HARUHIRO",
@@ -57,8 +57,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01126",
-   "book": "grimgar03",
+   "id": "seriesb03-01126",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "narration confirms Haruhiro is the speaker",
    "b": "RANTA",
@@ -66,8 +66,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01471",
-   "book": "grimgar03",
+   "id": "seriesb03-01471",
+   "book": "seriesb03",
    "a": "MERRY",
    "a_why": "dialogue tag 'The look Merry gave him' follows target line",
    "b": "SHIHORU",
@@ -75,8 +75,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01559",
-   "book": "grimgar03",
+   "id": "seriesb03-01559",
+   "book": "seriesb03",
    "a": "SHIHORU",
    "a_why": "dialogue tag 'Shihoru picked up the shield' follows target line",
    "b": "YUME",
@@ -84,8 +84,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01681",
-   "book": "grimgar03",
+   "id": "seriesb03-01681",
+   "book": "seriesb03",
    "a": "NOT_DIALOGUE",
    "a_why": "third-person narration describing Anthony's thoughts, not spoken dialogue",
    "b": "ANTHONY",
@@ -93,8 +93,8 @@
    "kind": "category"
   },
   {
-   "id": "grimgar03-01736",
-   "book": "grimgar03",
+   "id": "seriesb03-01736",
+   "book": "seriesb03",
    "a": "UNNAMED",
    "a_why": "roar from the orcs leaping down from the wall",
    "b": "UNKNOWN",
@@ -102,8 +102,8 @@
    "kind": "both-special"
   },
   {
-   "id": "grimgar03-01794",
-   "book": "grimgar03",
+   "id": "seriesb03-01794",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "dialogue tag indicates Haruhiro yelled back in response to Ranta",
    "b": "RANTA",
@@ -111,8 +111,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01809",
-   "book": "grimgar03",
+   "id": "seriesb03-01809",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco's initial surprised utterance before recognizing Haruhiro",
    "b": "HARUHIRO",
@@ -120,8 +120,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01818",
-   "book": "grimgar03",
+   "id": "seriesb03-01818",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "dialogue tag indicates Choco said",
    "b": "BRI-CHAN",
@@ -129,8 +129,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01825",
-   "book": "grimgar03",
+   "id": "seriesb03-01825",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco confirming recognition",
    "b": "BRI-CHAN",
@@ -138,8 +138,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01827",
-   "book": "grimgar03",
+   "id": "seriesb03-01827",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco greeting Haruhiro",
    "b": "MR. PLEASANT",
@@ -147,8 +147,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01846",
-   "book": "grimgar03",
+   "id": "seriesb03-01846",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "Haruhiro addressing Choco",
    "b": "UNNAMED",
@@ -156,8 +156,8 @@
    "kind": "category"
   },
   {
-   "id": "grimgar03-01859",
-   "book": "grimgar03",
+   "id": "seriesb03-01859",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco asking Haruhiro's party about their plans",
    "b": "RANTA",
@@ -165,8 +165,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01863",
-   "book": "grimgar03",
+   "id": "seriesb03-01863",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco stating her party's undecided status",
    "b": "RANTA",
@@ -174,8 +174,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01866",
-   "book": "grimgar03",
+   "id": "seriesb03-01866",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "Haruhiro advising Choco's group",
    "b": "RANTA",
@@ -183,8 +183,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01869",
-   "book": "grimgar03",
+   "id": "seriesb03-01869",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco asking Haruhiro for clarification",
    "b": "RANTA",
@@ -192,8 +192,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01884",
-   "book": "grimgar03",
+   "id": "seriesb03-01884",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "Haruhiro explaining their relative strength",
    "b": "BRI-CHAN",
@@ -201,8 +201,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01888",
-   "book": "grimgar03",
+   "id": "seriesb03-01888",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "Haruhiro warning Choco about the danger",
    "b": "UNKNOWN",
@@ -210,8 +210,8 @@
    "kind": "category"
   },
   {
-   "id": "grimgar03-01892",
-   "book": "grimgar03",
+   "id": "seriesb03-01892",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco hesitating in response to Haruhiro's warning",
    "b": "UNKNOWN",
@@ -219,8 +219,8 @@
    "kind": "category"
   },
   {
-   "id": "grimgar03-01901",
-   "book": "grimgar03",
+   "id": "seriesb03-01901",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "Haruhiro stating his party's decision to proceed",
    "b": "BRI-CHAN",
@@ -228,8 +228,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01904",
-   "book": "grimgar03",
+   "id": "seriesb03-01904",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco reacting with surprise",
    "b": "KAJIKO",
@@ -237,8 +237,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01906",
-   "book": "grimgar03",
+   "id": "seriesb03-01906",
+   "book": "seriesb03",
    "a": "CHOCO",
    "a_why": "Choco asking why they are going",
    "b": "KAJIKO",
@@ -246,8 +246,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01907",
-   "book": "grimgar03",
+   "id": "seriesb03-01907",
+   "book": "seriesb03",
    "a": "RANTA",
    "a_why": "Ranta interjecting with his motivation",
    "b": "BRI-CHAN",
@@ -255,8 +255,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01914",
-   "book": "grimgar03",
+   "id": "seriesb03-01914",
+   "book": "seriesb03",
    "a": "RANTA",
    "a_why": "Ranta boasting about plundering",
    "b": "YUME",
@@ -264,8 +264,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01920",
-   "book": "grimgar03",
+   "id": "seriesb03-01920",
+   "book": "seriesb03",
    "a": "MERRY",
    "a_why": "Merry insulting Ranta's attitude",
    "b": "YUME",
@@ -273,8 +273,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-01926",
-   "book": "grimgar03",
+   "id": "seriesb03-01926",
+   "book": "seriesb03",
    "a": "MERRY",
    "a_why": "Merry responding dryly to Ranta",
    "b": "MOGUZO",
@@ -282,8 +282,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-02154",
-   "book": "grimgar03",
+   "id": "seriesb03-02154",
+   "book": "seriesb03",
    "a": "HARUHIRO",
    "a_why": "Haruhiro responding to Choco",
    "b": "CHOCO",
@@ -291,8 +291,8 @@
    "kind": "name"
   },
   {
-   "id": "grimgar03-02573",
-   "book": "grimgar03",
+   "id": "seriesb03-02573",
+   "book": "seriesb03",
    "a": "UNNAMED",
    "a_why": "cheered by an unnamed volunteer soldier after Zoran's death",
    "b": "UNKNOWN",
@@ -300,8 +300,8 @@
    "kind": "both-special"
   },
   {
-   "id": "index18-00380",
-   "book": "index18",
+   "id": "setcx18-00380",
+   "book": "setcx18",
    "a": "WILLIAM ORWELL",
    "a_why": "Dialogue tag in text: 'thought William as he ran'.",
    "b": "NOT_DIALOGUE",
@@ -309,8 +309,8 @@
    "kind": "category"
   },
   {
-   "id": "index18-00807",
-   "book": "index18",
+   "id": "setcx18-00807",
+   "book": "setcx18",
    "a": "UNNAMED",
    "a_why": "unnamed Amakusa members teasing Itsuwa",
    "b": "UNKNOWN",
@@ -318,8 +318,8 @@
    "kind": "both-special"
   },
   {
-   "id": "index18-00920",
-   "book": "index18",
+   "id": "setcx18-00920",
+   "book": "setcx18",
    "a": "UNNAMED",
    "a_why": "a remembered warning from 'people from Born Again' before the mission; speakers are a group, individually unnamed",
    "b": "KANZAKI",
@@ -327,8 +327,8 @@
    "kind": "category"
   },
   {
-   "id": "index18-01805",
-   "book": "index18",
+   "id": "setcx18-01805",
+   "book": "setcx18",
    "a": "CARISSA",
    "a_why": "Carissa shouting at Vilian as she advances to strike her",
    "b": "VILIAN",
@@ -336,8 +336,8 @@
    "kind": "name"
   },
   {
-   "id": "index18-02186",
-   "book": "index18",
+   "id": "setcx18-02186",
+   "book": "setcx18",
    "a": "UNNAMED",
    "a_why": "spoken by the unnamed boss of the UK sorcerer society",
    "b": "SMARTVERI",
@@ -345,8 +345,8 @@
    "kind": "category"
   },
   {
-   "id": "mushoku16-01011",
-   "book": "mushoku16",
+   "id": "seriesa16-01011",
+   "book": "seriesa16",
    "a": "NANAHOSHI",
    "a_why": "Nanahoshi apologizes and cuts in after realizing Rudeus's firm stance.",
    "b": "RUDEUS",
@@ -354,8 +354,8 @@
    "kind": "name"
   },
   {
-   "id": "mushoku16-01346",
-   "book": "mushoku16",
+   "id": "seriesa16-01346",
+   "book": "seriesa16",
    "a": "SYLPHY",
    "a_why": "Sylphy continues talking about Luci's growth.",
    "b": "RUDEUS",
@@ -363,8 +363,8 @@
    "kind": "name"
   },
   {
-   "id": "mushoku16-01470",
-   "book": "mushoku16",
+   "id": "seriesa16-01470",
+   "book": "seriesa16",
    "a": "RUDEUS",
    "a_why": "Rudeus grunts in desperation as he bites Orsted's leg.",
    "b": "ORSTED",
@@ -372,8 +372,8 @@
    "kind": "name"
   },
   {
-   "id": "owarimonogatari3-00046",
-   "book": "owarimonogatari3",
+   "id": "seriesd3-00046",
+   "book": "seriesd3",
    "a": "NOT_DIALOGUE",
    "a_why": "internal monologue in narration",
    "b": "HACHIKUJI",
@@ -381,8 +381,8 @@
    "kind": "category"
   },
   {
-   "id": "owarimonogatari3-00099",
-   "book": "owarimonogatari3",
+   "id": "seriesd3-00099",
+   "book": "seriesd3",
    "a": "HACHIKUJI",
    "a_why": "spoken/shouted by Hachikuji while struggling",
    "b": "ARARAGI",
@@ -390,8 +390,8 @@
    "kind": "name"
   },
   {
-   "id": "owarimonogatari3-00788",
-   "book": "owarimonogatari3",
+   "id": "seriesd3-00788",
+   "book": "seriesd3",
    "a": "ARARAGI",
    "a_why": "spoken by Koyomi Araragi replying to Hachikuji",
    "b": "HACHIKUJI",
@@ -399,8 +399,8 @@
    "kind": "name"
   },
   {
-   "id": "owarimonogatari3-00789",
-   "book": "owarimonogatari3",
+   "id": "seriesd3-00789",
+   "book": "seriesd3",
    "a": "HACHIKUJI",
    "a_why": "spoken by Hachikuji replying to Araragi",
    "b": "ARARAGI",
@@ -408,8 +408,8 @@
    "kind": "name"
   },
   {
-   "id": "owarimonogatari3-02558",
-   "book": "owarimonogatari3",
+   "id": "seriesd3-02558",
+   "book": "seriesd3",
    "a": "ARARAGI",
    "a_why": "speaker's turn",
    "b": "HACHIKUJI",
@@ -417,8 +417,8 @@
    "kind": "name"
   },
   {
-   "id": "owarimonogatari3-03440",
-   "book": "owarimonogatari3",
+   "id": "seriesd3-03440",
+   "book": "seriesd3",
    "a": "ARARAGI",
    "a_why": "speaker's turn",
    "b": "IZUKO GAEN",
@@ -426,8 +426,8 @@
    "kind": "name"
   },
   {
-   "id": "owarimonogatari3-03647",
-   "book": "owarimonogatari3",
+   "id": "seriesd3-03647",
+   "book": "seriesd3",
    "a": "UNKNOWN",
    "a_why": "The dialogue turn follows Koyomi's question, but the speaker (Ougi Oshino) is missing from the provided roster.",
    "b": "OUGI OSHINO",
@@ -435,8 +435,8 @@
    "kind": "category"
   },
   {
-   "id": "owarimonogatari3-03714",
-   "book": "owarimonogatari3",
+   "id": "seriesd3-03714",
+   "book": "seriesd3",
    "a": "KOYOMI ARARAGI",
    "a_why": "Koyomi Araragi is reflecting internally in dialogue format on what Tsubasa Hanekawa said.",
    "b": "NOT_DIALOGUE",
@@ -444,8 +444,8 @@
    "kind": "category"
   },
   {
-   "id": "owarimonogatari3-03930",
-   "book": "owarimonogatari3",
+   "id": "seriesd3-03930",
+   "book": "seriesd3",
    "a": "UNKNOWN",
    "a_why": "The speaker is Ougi Oshino (described as the girl with pitch black eyes passing in the hallway), who is missing from the provided roster.",
    "b": "OUGI OSHINO",

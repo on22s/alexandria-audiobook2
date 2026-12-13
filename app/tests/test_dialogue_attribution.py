@@ -1,6 +1,6 @@
 """The spoken-line detector, checked against lines whose answer is known.
 
-Every fixture below is a REAL entry from the generated mushoku18 script. The
+Every fixture below is a REAL entry from the generated seriesa18 script. The
 first attempt at this measurement counted any entry containing a quotation mark
 and reported 74% of dialogue left with the narrator; three of the four cases it
 was shown were narration that legitimately contains a quote. A metric that
@@ -84,7 +84,7 @@ class ClassifyTest(unittest.TestCase):
 class MeasurabilityTest(unittest.TestCase):
     """A book that does not quote its dialogue must be refused, not scored.
 
-    arc4_volume10wn writes dialogue with no quotation marks at all, so the
+    set7_part01 writes dialogue with no quotation marks at all, so the
     detector found 22 spoken lines in 6,173 entries and reported 59.1% - a
     number about the instrument, not the book.
     """
@@ -111,7 +111,7 @@ class ApostropheTest(unittest.TestCase):
 
     The first pattern accepted `'[^']{4,}'`, so a line like "Feel like a dad.
     My supposedly-absent paternal instincts, now, are bubbling up" - two
-    apostrophes, four characters apart - counted as quoted. arc4_volume10wn
+    apostrophes, four characters apart - counted as quoted. set7_part01
     has no quotation marks anywhere, and that alone lifted it over the
     measurability floor and produced a confident 59.1% about nothing.
     """
@@ -137,7 +137,7 @@ class ApostropheTest(unittest.TestCase):
 class JapaneseQuoteFormTest(unittest.TestCase):
     """『』 is dialogue too, and this corpus uses it heavily.
 
-    205 entries of mushoku18 and 155 of mushoku23 quote with 『』 - telepathy
+    205 entries of seriesa18 and 155 of seriesa23 quote with 『』 - telepathy
     and quoted concepts. All 67 lines under the split speaker name were 『』
     speech, and a detector blind to the mark saw one of them.
     """
@@ -166,7 +166,7 @@ class RecordedSpokenFieldTest(unittest.TestCase):
     """
 
     def test_the_recorded_field_wins_over_the_punctuation_guess(self):
-        # No quotes at all, yet marked spoken - exactly arc4's situation.
+        # No quotes at all, yet marked spoken - exactly set7's situation.
         entries = [{"speaker": "NARRATOR", "text": "Say, Petra, isn't this close?",
                     "spoken": True}]
         self.assertEqual(1, classify(entries)["spoken_lines"])

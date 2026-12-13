@@ -120,8 +120,8 @@ class DuplicateRepairTest(unittest.TestCase):
                          "adjudicate which copy is real")
 
     def test_a_block_the_source_repeats_is_kept(self):
-        """Faithful transcription of a real repeat - grimgar03's title."""
-        title = "Grimgar of Fantasy and Ash"
+        """Faithful transcription of a real repeat - seriesb03's title."""
+        title = "seriesb of Fantasy and Ash"
         entries = [{"speaker": "NARRATOR", "text": title} for _ in range(4)]
         source = "\n".join([title] * 8)
         result = build_deterministic_repair(entries, source)

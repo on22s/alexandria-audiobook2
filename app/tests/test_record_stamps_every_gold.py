@@ -1,8 +1,8 @@
 """A multi-book run must record every gold it read, not just the first.
 
 The nine cloud evaluations of 2026-08-28/29 scored 383 rows across three books
-- owarimonogatari3 (162), mushoku16 (133), index18 (88) - and stamped
-`gold_path: attribution_gold_index18.json` with a correct hash. The hash was
+- seriesd3 (162), seriesa16 (133), setcx18 (88) - and stamped
+`gold_path: attribution_gold_setcx18.json` with a correct hash. The hash was
 right and verified 88 of 383 rows; a change to the other two books' gold would
 have left no trace. ExperimentRecord could not have done better, because it
 took a single path.
@@ -41,20 +41,20 @@ class RecordStampsEveryGoldTest(unittest.TestCase):
 
     def test_a_single_path_still_produces_the_singular_fields(self):
         with tempfile.TemporaryDirectory() as d:
-            g = write_gold(d, "attribution_gold_index18.json", 99)
+            g = write_gold(d, "attribution_gold_setcx18.json", 99)
             meta = record(g, d).meta
-        self.assertEqual("attribution_gold_index18.json",
+        self.assertEqual("attribution_gold_setcx18.json",
                          os.path.basename(meta["gold_path"]))
         self.assertEqual(99, meta["gold_lines"])
-        self.assertEqual({"index18"}, set(meta["gold_files"]))
+        self.assertEqual({"setcx18"}, set(meta["gold_files"]))
 
     def test_every_gold_of_a_multi_book_run_is_hashed(self):
         with tempfile.TemporaryDirectory() as d:
-            paths = [write_gold(d, "attribution_gold_index18.json", 99),
-                     write_gold(d, "attribution_gold_mushoku16.json", 136),
-                     write_gold(d, "attribution_gold_owarimonogatari3.json", 162)]
+            paths = [write_gold(d, "attribution_gold_setcx18.json", 99),
+                     write_gold(d, "attribution_gold_seriesa16.json", 136),
+                     write_gold(d, "attribution_gold_seriesd3.json", 162)]
             meta = record(paths, d).meta
-        self.assertEqual({"index18", "mushoku16", "owarimonogatari3"},
+        self.assertEqual({"setcx18", "seriesa16", "seriesd3"},
                          set(meta["gold_files"]),
                          "keyed by book, matching the 34 artifacts that already "
                          "carry this field")
@@ -64,23 +64,23 @@ class RecordStampsEveryGoldTest(unittest.TestCase):
     def test_the_consumers_selector_still_matches(self):
         """narration_signal and length_bins both key off this exact expression."""
         with tempfile.TemporaryDirectory() as d:
-            paths = [write_gold(d, "attribution_gold_index18.json", 99),
-                     write_gold(d, "attribution_gold_mushoku16.json", 136)]
+            paths = [write_gold(d, "attribution_gold_setcx18.json", 99),
+                     write_gold(d, "attribution_gold_seriesa16.json", 136)]
             meta = record(paths, d).meta
-        self.assertEqual("attribution_gold_index18.json",
+        self.assertEqual("attribution_gold_setcx18.json",
                          os.path.basename(str(meta.get("gold_path", ""))))
 
     def test_a_changed_second_gold_changes_the_record(self):
         """The property the old shape lacked: the failure it could not see."""
         with tempfile.TemporaryDirectory() as d:
-            first = write_gold(d, "attribution_gold_index18.json", 99)
-            second = write_gold(d, "attribution_gold_mushoku16.json", 136)
+            first = write_gold(d, "attribution_gold_setcx18.json", 99)
+            second = write_gold(d, "attribution_gold_seriesa16.json", 136)
             before = record([first, second], d).meta["gold_files"]
-            write_gold(d, "attribution_gold_mushoku16.json", 135)   # gold edited
+            write_gold(d, "attribution_gold_seriesa16.json", 135)   # gold edited
             after = record([first, second], d).meta["gold_files"]
-        self.assertEqual(before["index18"], after["index18"],
+        self.assertEqual(before["setcx18"], after["setcx18"],
                          "the untouched gold must not move")
-        self.assertNotEqual(before["mushoku16"], after["mushoku16"],
+        self.assertNotEqual(before["seriesa16"], after["seriesa16"],
                             "editing the second gold must change the record")
 
     def test_only_the_record_defines_gold_files(self):

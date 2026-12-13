@@ -85,7 +85,7 @@ def quote_aware_chunks(text, max_size=3000, slack=1.5):
     When a chunk would close mid-quote it absorbs further paragraphs until the
     depth returns to zero - but only up to `slack` x max_size. Without that cap
     the first version removed 86% of repairs by making chunks enormous
-    (owarimonogatari3 went from 222 chunks to 14, ~47k characters each), which
+    (seriesd3 went from 222 chunks to 14, ~47k characters each), which
     is not a fix: it removes boundary problems by removing boundaries, and it
     would blow the context window. Past the cap it cuts anyway and accepts the
     repair, because a guess is better than an unusable chunk.
@@ -163,7 +163,7 @@ def main():
     jobs = []
     for p in sorted(glob.glob(AOZORA + "/*.txt")):
         jobs.append((os.path.basename(p)[:-4] + " (ja)", open(p, encoding="utf-8").read()))
-    for book in ("index18", "grimgar03", "owarimonogatari3", "mushoku16"):
+    for book in ("setcx18", "seriesb03", "seriesd3", "seriesa16"):
         p = M + f"inputs/{book}.txt"
         if os.path.exists(p):
             jobs.append((book + " (en)", open(p, encoding="utf-8").read()))

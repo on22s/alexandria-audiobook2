@@ -45,7 +45,7 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("grimgar03", "index18", "mushoku16", "owarimonogatari3")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 FIRST = re.compile(r"\b(i|me|my|mine|myself|we|us|our)\b", re.I)
 TAG = re.compile(r"\b(said|asked|replied|shouted|whispered|muttered|called|"
                  r"answered|cried|added|continued|murmured|yelled)\b", re.I)

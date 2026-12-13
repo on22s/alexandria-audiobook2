@@ -104,10 +104,10 @@ class OutcomeTest(unittest.TestCase):
 
 class VolumeTest(unittest.TestCase):
     def test_repeat_generations_group_into_one_volume(self):
-        self.assertEqual(bs.get_volume("x/Arc 3 - Volume 4_3.json"),
-                         "Arc 3 - Volume 4")
-        self.assertEqual(bs.get_volume("Arc 3 - Volume 4.json"),
-                         "Arc 3 - Volume 4")
+        self.assertEqual(bs.get_volume("x/local_volume004_3.json"),
+                         "local_volume004")
+        self.assertEqual(bs.get_volume("local_volume004.json"),
+                         "local_volume004")
 
 
 

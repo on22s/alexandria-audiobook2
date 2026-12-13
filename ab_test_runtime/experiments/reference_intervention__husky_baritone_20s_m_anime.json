@@ -1,6 +1,6 @@
 {
  "adapter": "husky_baritone_20s_m_anime",
- "dataset": "narrator_cristina_vee_nekomonogatari_char2_vol01",
+ "dataset": "local_dataset_057",
  "seed": 1234,
  "epochs": 6,
  "verdict": "NOT CAUSAL: +0.046 between best and worst reference on identical data. The +0.76 correlation is a symptom of dataset quality, not a lever. Revert the builder change.",

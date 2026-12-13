@@ -8,7 +8,7 @@
  "clips_per_arm_sampled": 20,
  "per_book": [
   {
-   "tag": "gardens_s20260905",
+   "tag": "local_pilot_01_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -39,7 +39,7 @@
    }
   },
   {
-   "tag": "gardens_s20260906",
+   "tag": "local_pilot_01_s20260906",
    "clips": {
     "control": 20,
     "tight": 20
@@ -70,7 +70,7 @@
    }
   },
   {
-   "tag": "narrator_alyssa_poon_robert_bradvica_rise_of_the_weakest_sum_s20260905",
+   "tag": "local_dataset_036_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -101,7 +101,7 @@
    }
   },
   {
-   "tag": "narrator_amy_landon_a_memory_called_empire__teixcalaan_book__s20260905",
+   "tag": "local_dataset_012_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -132,7 +132,7 @@
    }
   },
   {
-   "tag": "narrator_brian_nishii_alita__battle_angel__the_official_movi_s20260905",
+   "tag": "local_dataset_030_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -163,7 +163,7 @@
    }
   },
   {
-   "tag": "narrator_brittney_karbowski_reincarnated_slime_char1_vol01_s20260905",
+   "tag": "local_dataset_031_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -194,7 +194,7 @@
    }
   },
   {
-   "tag": "narrator_c_j__mission_monster_core_2__1774241641__char1_vol0_s20260905",
+   "tag": "local_dataset_038_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -225,7 +225,7 @@
    }
   },
   {
-   "tag": "narrator_cherami_leigh_local_book_c_char1_vol01_s20260905",
+   "tag": "local_dataset_017_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -256,7 +256,7 @@
    }
   },
   {
-   "tag": "narrator_christian_j__gilliland_hazel_cohen_elemental_summon_s20260905",
+   "tag": "local_dataset_033_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -287,7 +287,7 @@
    }
   },
   {
-   "tag": "narrator_cindy_kay_water_moon__a_novel__b0d26l1r1d__char1_vo_s20260905",
+   "tag": "local_dataset_029_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -318,7 +318,7 @@
    }
   },
   {
-   "tag": "narrator_cliff_kurt_local_book_b_char1_vol01_s20260905",
+   "tag": "local_dataset_039_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -349,7 +349,7 @@
    }
   },
   {
-   "tag": "narrator_cristina_vee_nekomonogatari_char1_vol01_s20260905",
+   "tag": "local_dataset_040_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -380,7 +380,7 @@
    }
   },
   {
-   "tag": "narrator_cristina_vee_nekomonogatari_char2_vol01_s20260905",
+   "tag": "local_dataset_057_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -411,7 +411,7 @@
    }
   },
   {
-   "tag": "narrator_dracula__audible_edition___b0078pa1oa__char1_vol01_s20260905",
+   "tag": "local_dataset_058_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -442,7 +442,7 @@
    }
   },
   {
-   "tag": "narrator_dracula__audible_edition___b0078pa1oa__char7_vol01_s20260905",
+   "tag": "local_dataset_047_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -473,7 +473,7 @@
    }
   },
   {
-   "tag": "narrator_dracula__audible_edition___b0078pa1oa__char8_vol01_s20260905",
+   "tag": "local_dataset_053_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -504,7 +504,7 @@
    }
   },
   {
-   "tag": "narrator_dracula__audible_edition___b0078pa1oa__char9_vol01_s20260905",
+   "tag": "local_dataset_048_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -535,7 +535,7 @@
    }
   },
   {
-   "tag": "narrator_emily_woo_zeller_red_winter__the_complete_trilogy___s20260905",
+   "tag": "local_dataset_002_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -566,7 +566,7 @@
    }
   },
   {
-   "tag": "narrator_hollie_jackson_seize_the_day__a_world_conquest_isek_s20260905",
+   "tag": "local_dataset_010_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -597,7 +597,7 @@
    }
   },
   {
-   "tag": "narrator_j_michael_tatum_local_book_a_vol__10_char1_vol01_s20260905",
+   "tag": "local_dataset_045_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -628,7 +628,7 @@
    }
   },
   {
-   "tag": "narrator_j_michael_tatum_local_book_a_vol__10_char2_vol01_s20260905",
+   "tag": "local_dataset_042_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -659,7 +659,7 @@
    }
   },
   {
-   "tag": "narrator_jay_snyder_ex_heroes_char1_vol01_s20260905",
+   "tag": "local_dataset_043_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -690,7 +690,7 @@
    }
   },
   {
-   "tag": "narrator_jay_snyder_ex_heroes_char2_vol01_s20260905",
+   "tag": "local_dataset_049_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -721,7 +721,7 @@
    }
   },
   {
-   "tag": "narrator_john_lee_spellmonger__spellmonger_book_1__b01n264ee_s20260905",
+   "tag": "local_dataset_015_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -752,7 +752,7 @@
    }
   },
   {
-   "tag": "narrator_jon_lindstrom_nightfall_and_other_stories__05934163_s20260905",
+   "tag": "local_dataset_013_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -783,7 +783,7 @@
    }
   },
   {
-   "tag": "narrator_jot_davies_the_vagrant__b00vus19w4__char1_vol01_s20260905",
+   "tag": "local_dataset_021_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -814,7 +814,7 @@
    }
   },
   {
-   "tag": "narrator_kate_reading_a_natural_history_of_dragons_char1_vol_s20260905",
+   "tag": "local_dataset_027_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -845,7 +845,7 @@
    }
   },
   {
-   "tag": "narrator_keith_silverstein_kizumonogatari_char1_vol01_s20260905",
+   "tag": "local_dataset_046_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -876,7 +876,7 @@
    }
   },
   {
-   "tag": "narrator_keith_silverstein_kizumonogatari_char2_vol01_s20260905",
+   "tag": "local_dataset_041_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -907,7 +907,7 @@
    }
   },
   {
-   "tag": "narrator_kirby_heyborne_out_of_house_and_home__fred_the_vamp_s20260905",
+   "tag": "local_dataset_025_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -938,7 +938,7 @@
    }
   },
   {
-   "tag": "narrator_liam_price_the_archer_of_beast_woods_char1_vol01_s20260905",
+   "tag": "local_dataset_037_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -969,7 +969,7 @@
    }
   },
   {
-   "tag": "narrator_luci_christian_full_metal_panic_char2_vol01_s20260905",
+   "tag": "local_dataset_050_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1000,7 +1000,7 @@
    }
   },
   {
-   "tag": "narrator_mallorie_rodak_frieren__beyond_journey_s_end__prelu_s20260905",
+   "tag": "local_dataset_051_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1031,7 +1031,7 @@
    }
   },
   {
-   "tag": "narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_s20260905",
+   "tag": "local_dataset_014_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1062,7 +1062,7 @@
    }
   },
   {
-   "tag": "narrator_michael_kramer_the_local_book_d_char1_vol01_s20260905",
+   "tag": "local_dataset_004_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1093,7 +1093,7 @@
    }
   },
   {
-   "tag": "narrator_michael_page_house_of_chains_char1_vol01_s20260905",
+   "tag": "local_dataset_006_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1124,7 +1124,7 @@
    }
   },
   {
-   "tag": "narrator_miranda_parkin_my_happy_marriage_vol__1_char2_vol01_s20260905",
+   "tag": "local_dataset_052_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1155,7 +1155,7 @@
    }
   },
   {
-   "tag": "narrator_nick_podehl_super_sales_on_super_heroes_book_2__sup_s20260905",
+   "tag": "local_dataset_023_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1186,7 +1186,7 @@
    }
   },
   {
-   "tag": "narrator_peter_kenny_sword_of_destiny_char1_vol01_s20260905",
+   "tag": "local_dataset_024_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1217,7 +1217,7 @@
    }
   },
   {
-   "tag": "narrator_qarie_marshall_wolverine__road_of_bones__1662042051_s20260905",
+   "tag": "local_dataset_032_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1248,7 +1248,7 @@
    }
   },
   {
-   "tag": "narrator_ralph_lister_gardens_of_the_moon_char1_vol01_s20260905",
+   "tag": "local_dataset_001_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1279,7 +1279,7 @@
    }
   },
   {
-   "tag": "narrator_rc_bray_lost_gods_char1_vol01_s20260905",
+   "tag": "local_dataset_016_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1310,7 +1310,7 @@
    }
   },
   {
-   "tag": "narrator_reba_buhr_ascendance_of_a_bookworm___1_char1_vol01_s20260905",
+   "tag": "local_dataset_035_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1341,7 +1341,7 @@
    }
   },
   {
-   "tag": "narrator_robert_west_damsels_of_jormia_char1_vol01_s20260905",
+   "tag": "local_dataset_034_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1372,7 +1372,7 @@
    }
   },
   {
-   "tag": "narrator_scott_brick_foundation_s_edge__b005wl4r7e__char1_vo_s20260905",
+   "tag": "local_dataset_028_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1403,7 +1403,7 @@
    }
   },
   {
-   "tag": "narrator_scott_brick_foundation_s_edge__b005wl4r7e__char2_vo_s20260905",
+   "tag": "local_dataset_022_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1434,7 +1434,7 @@
    }
   },
   {
-   "tag": "narrator_shiromi_arserio_the_jasmine_throne__154910487x__cha_s20260905",
+   "tag": "local_dataset_008_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1465,7 +1465,7 @@
    }
   },
   {
-   "tag": "narrator_simon_vance_the_blinding_knife__b0096gj7g2__char1_v_s20260905",
+   "tag": "local_dataset_003_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1496,7 +1496,7 @@
    }
   },
   {
-   "tag": "narrator_steven_pacey_the_blade_itself_char1_vol01_s20260905",
+   "tag": "local_dataset_005_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1527,7 +1527,7 @@
    }
   },
   {
-   "tag": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_c_s20260905",
+   "tag": "local_dataset_056_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1558,7 +1558,7 @@
    }
   },
   {
-   "tag": "narrator_suzie_yeung_stephen_fu_86__char1_vol01_s20260905",
+   "tag": "local_dataset_054_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1589,7 +1589,7 @@
    }
   },
   {
-   "tag": "narrator_suzie_yeung_stephen_fu_86__char2_vol01_s20260905",
+   "tag": "local_dataset_055_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1620,7 +1620,7 @@
    }
   },
   {
-   "tag": "narrator_suzy_jackson_skyward_char1_vol01_s20260905",
+   "tag": "local_dataset_026_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1651,7 +1651,7 @@
    }
   },
   {
-   "tag": "narrator_suzy_jackson_skyward_char2_vol01_s20260905",
+   "tag": "local_dataset_018_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1682,7 +1682,7 @@
    }
   },
   {
-   "tag": "narrator_tara_sands_shorefall__a_novel__0593148053__char1_vo_s20260905",
+   "tag": "local_dataset_009_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1713,7 +1713,7 @@
    }
   },
   {
-   "tag": "narrator_tim_gerard_reynolds_age_of_war_char1_vol01_s20260905",
+   "tag": "local_dataset_011_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1744,7 +1744,7 @@
    }
   },
   {
-   "tag": "narrator_todd_mclaren_altered_carbon__b002v1o6x8__char1_vol0_s20260905",
+   "tag": "local_dataset_019_s20260905",
    "clips": {
     "control": 20,
     "tight": 20
@@ -1775,7 +1775,7 @@
    }
   },
   {
-   "tag": "narrator_traci_kato_kiriyama_the_phone_booth_at_the_edge_of__s20260905",
+   "tag": "local_dataset_044_s20260905",
    "clips": {
     "control": 20,
     "tight": 20

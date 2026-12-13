@@ -19,7 +19,7 @@ APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class RosterMembershipNamesTest(unittest.TestCase):
 
     def test_the_gaen_case(self):
-        # owarimonogatari3's gold declares ['GAEN', 'IZUKO GAEN']. The roster
+        # seriesd3's gold declares ['GAEN', 'IZUKO GAEN']. The roster
         # showed the full name; the gold asks for the short one; 31 rows were
         # recorded as unavailable. This is that exact shape.
         groups = alias_groups({"aliases": [["GAEN", "IZUKO GAEN"]]})
@@ -29,7 +29,7 @@ class RosterMembershipNamesTest(unittest.TestCase):
 
     def test_tsukihi_full_name_is_same_character_but_sisters_are_not(self):
         path = os.path.join(APP, "fixtures",
-                            "attribution_gold_owarimonogatari3.json")
+                            "attribution_gold_seriesd3.json")
         with open(path, encoding="utf-8") as handle:
             gold = json.load(handle)
         groups = alias_groups(gold)
@@ -39,7 +39,7 @@ class RosterMembershipNamesTest(unittest.TestCase):
 
     def test_tsukihi_roster_membership_expands_only_a_shown_alias(self):
         path = os.path.join(APP, "fixtures",
-                            "attribution_gold_owarimonogatari3.json")
+                            "attribution_gold_seriesd3.json")
         with open(path, encoding="utf-8") as handle:
             groups = alias_groups(json.load(handle))
         names = roster_membership_names(["TSUKIHI ARARAGI"], groups)
@@ -69,9 +69,9 @@ class RosterMembershipNamesTest(unittest.TestCase):
         # The invariant that was violated: if the scorer would call a
         # prediction right, availability must not say the answer was absent.
         path = os.path.join(APP, "fixtures",
-                            "attribution_gold_owarimonogatari3.json")
+                            "attribution_gold_seriesd3.json")
         if not os.path.exists(path):
-            self.skipTest("owarimonogatari3 gold not present")
+            self.skipTest("seriesd3 gold not present")
         with open(path, encoding="utf-8") as handle:
             gold = json.load(handle)
         groups = alias_groups(gold)

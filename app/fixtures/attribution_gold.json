@@ -1,11 +1,11 @@
 {
  "description": "Hand-judged attribution answers. These are the HARD lines - every one is a case where two decoders disagreed - so absolute accuracy is expected to be low. Track changes, not the absolute number.",
- "book": "mushoku16",
+ "book": "seriesa16",
  "source_run": "ab_test_runtime/probe_thinking/off",
  "entries": [
   {
-   "id": "mushoku16-00452",
-   "book": "mushoku16",
+   "id": "seriesa16-00452",
+   "book": "seriesa16",
    "entry_index": 452,
    "line": "Are you okay, Rudi?",
    "expected_speaker": "ROXY",
@@ -17,8 +17,8 @@
    "dispute_note": "user read this as SYLPHY (Sylphy is mid-action rubbing his forehead); judge read the following narration as attributing it to Roxy"
   },
   {
-   "id": "mushoku16-00456",
-   "book": "mushoku16",
+   "id": "seriesa16-00456",
+   "book": "seriesa16",
    "entry_index": 456,
    "line": "Cough... What's wrong, Rudi, are you okay?",
    "expected_speaker": "SYLPHY",
@@ -29,8 +29,8 @@
    "context_after": "\"\n\nSylphy sits up as well, wiping my sweat with her sleeves. Still Roxy has me in her embrace, and now rubbing my chest.\n\n\"It's nothing... Just, it was a, strange dream.\"\n\nKill Orsted. That's what Hitogami said. But what does he mean? What was his plan? I need to think this through.\n\nOrsted and Hitogami are enemies. But Orsted is one person, and one person can't beat God.\n\nI don't understand why even someone as strong as him cannot beat Hitogami. Perhaps reaching him requires several companions.\n\nThus my descendants become Orsted's companions, and as a result Orsted finds Hitogami and beats him.\n\nThat's why"
   },
   {
-   "id": "mushoku16-00461",
-   "book": "mushoku16",
+   "id": "seriesa16-00461",
+   "book": "seriesa16",
    "entry_index": 461,
    "line": "Hey, Rudi, if it hurts, please tell us. Please say something?",
    "expected_speaker": "SYLPHY",
@@ -41,8 +41,8 @@
    "context_after": "\" [4]\n\nSylphy looks like she's about to cry. With my right hand I embrace her head, and with my left hand I grab Roxy's hand.\n\nWhy else? To protect these two.\n\n\"There's, there's a person, I must kill him.\"\n\n\"... Eh?\"\n\n\"Rudi... What are you even talking about?\"\n\nI did not answer Roxy. Separated from them two, I left the bed. Instantly warmth disappears, only chill remains.\n\n\"Sorry.\"\n\nWith that, I head out the room. My lights lit, my head heavy, I head to my study.\n\nRight now all I can think of is rereading the diary and trying to find inspiration from that old man's battles.\n\nKill Ors"
   },
   {
-   "id": "mushoku16-00465",
-   "book": "mushoku16",
+   "id": "seriesa16-00465",
+   "book": "seriesa16",
    "entry_index": 465,
    "line": "Rudi... What are you even talking about?",
    "expected_speaker": "ROXY",
@@ -53,8 +53,8 @@
    "context_after": "\"\n\nI did not answer Roxy. Separated from them two, I left the bed. Instantly warmth disappears, only chill remains.\n\n\"Sorry.\"\n\nWith that, I head out the room. My lights lit, my head heavy, I head to my study.\n\nRight now all I can think of is rereading the diary and trying to find inspiration from that old man's battles.\n\nKill Orsted. Kill him to save my family's life.\n\nEven if we're to perish together, even if my family would grieve, I'll do it.\n\n\"...\"\n\nSuddenly, I saw the letter I planned to mail together.\n\n\"...\"\n\nOn that letter I added another line.\n\n... Maybe I won't"
   },
   {
-   "id": "mushoku16-00713",
-   "book": "mushoku16",
+   "id": "seriesa16-00713",
+   "book": "seriesa16",
    "entry_index": 713,
    "line": "I beg you. Please help me.",
    "expected_speaker": "RUDI",
@@ -65,8 +65,8 @@
    "context_after": "”\n\nThe floor of the Sky Fortress was cold and hard.\n\n“There’s a possibility that the Human God would abruptly change his mind. I don’t want to see a day where I discover that my entire family has been massacred because we hesitated….”\n\n“Wait, what are you doing!? Stop that!”\n\n“I don’t want to lose anyone. Please help me.”\n\nNanahoshi got off the bed.\n\nSeizing my shoulder, she forced me to raise my face.\n\n“I understand…. I’ll help, so please don't stay in that pose anymore.”\n\nSeeing Nanahoshi’s tired face, I apologized to her in my head.\n\nAt the same time, “It went well”, I thought.\n\nInside my hea"
   },
   {
-   "id": "mushoku16-00716",
-   "book": "mushoku16",
+   "id": "seriesa16-00716",
+   "book": "seriesa16",
    "entry_index": 716,
    "line": "Wait, what are you doing!? Stop that!",
    "expected_speaker": "NANAHOSHI",
@@ -77,8 +77,8 @@
    "context_after": "”\n\n“I don’t want to lose anyone. Please help me.”\n\nNanahoshi got off the bed.\n\nSeizing my shoulder, she forced me to raise my face.\n\n“I understand…. I’ll help, so please don’t stay in that pose anymore.”\n\nSeeing Nanahoshi’s tired face, I apologized to her in my head.\n\nAt the same time, “It went well”, I thought.\n\nInside my heart, I was assuming a triumphant pose.\n\n“I’m in your debt.”\n\nI was probably in the wrong.\n\nHowever, I no longer had any other option…..\n\nlocal_book_b:Web Chapter 159 - Baka-Tsuki\n\nIn the far northwestern edge of the continent.\n\nThe Holy Land of the Sword.\n\nIt's"
   },
   {
-   "id": "mushoku16-00733",
-   "book": "mushoku16",
+   "id": "seriesa16-00733",
+   "book": "seriesa16",
    "entry_index": 733,
    "line": "I guess that is the case?",
    "expected_speaker": "ERIS",
@@ -89,8 +89,8 @@
    "context_after": "\"\n\n\"Why are you looking at me with such pitiful eyes. Even I have already with Jino... No, never mind that.\"\n\nNina shook her and pointed out a finger.\n\n\"In the first place, there's no way they would be selling clothes as fancy as that in this area. Where do you think this is? If you want to wear that kind of frilly clothing, go buy some in the city.\"\n\n\"That is true.\"\n\nEris was satisfied with Nina's suggestion and nodded.\n\nHowever, this was already the fifth time they had this back and forth exchange today.\n\n\"Even more so, there's no point in worrying about these clothes here. It will take you at least a month"
   },
   {
-   "id": "mushoku16-01650",
-   "book": "mushoku16",
+   "id": "seriesa16-01650",
+   "book": "seriesa16",
    "entry_index": 1650,
    "line": "Are you listening?! I'm telling you to protect the most important person to me!",
    "expected_speaker": "ERIS",
@@ -101,8 +101,8 @@
    "context_after": "\"\n\n\"... I won't! If you die, I won't be able to face Master Sauros and Master Philip!\"\n\nShe couldn't permit her dying an untimely death.\n\nShe will not let her die needlessly.\n\n.... Ghyslaine hasn't thought that far yet. In any case, she replied reflexively.\n\n\"... right now, we should run!\"\n\nRoxy understood that fighting with a pregnant body is too much for her.\n\nEven though she followed this far, she knew she would just be a hindrance when it came to a fight.\n\nAnd so, she sought to drag Rudeus outside the forest where horses waited and then run away at full speed.\n\nEven if she had a miscarriage, as long as"
   },
   {
-   "id": "mushoku16-01839",
-   "book": "mushoku16",
+   "id": "seriesa16-01839",
+   "book": "seriesa16",
    "entry_index": 1839,
    "line": "Eris is a cool beauty.",
    "expected_speaker": "RUDI",
@@ -113,8 +113,8 @@
    "context_after": "\"\n\n\"... With my body like this, it's far from Rudeus' tastes.\"\n\n\"No, not true at all, your body is enchanting.\"\n\nEris sheathes her sword. Gently her hand wraps around my waist, her full blossom pressed tightly against mine.\n\nWith strength far greater than mine she hugged me tightly. The little sweat fails to conceal her aroma, that smell is Eris.\n\nMy arms around hers. Her muscles have toughened, but not bulky, just right, feels great.\n\n\"Then it's fine to consider it my victory, right ?\"\n\n\"Yeah.\"\n\n\"If Rudeus was serious, in rejecting me... I would have given up, you know?\"\n\nHer voice was trembling. Don"
   },
   {
-   "id": "mushoku16-01840",
-   "book": "mushoku16",
+   "id": "seriesa16-01840",
+   "book": "seriesa16",
    "entry_index": 1840,
    "line": "... With my body like this, it's far from Rudeus' tastes.",
    "expected_speaker": "ERIS",
@@ -125,8 +125,8 @@
    "context_after": "\"\n\n\"No, not true at all, your body is enchanting.\"\n\nEris sheathes her sword. Gently her hand wraps around my waist, her full blossom pressed tightly against mine.\n\nWith strength far greater than mine she hugged me tightly. The little sweat fails to conceal her aroma, that smell is Eris.\n\nMy arms around hers. Her muscles have toughened, but not bulky, just right, feels great.\n\n\"Then it's fine to consider it my victory, right ?\"\n\n\"Yeah.\"\n\n\"If Rudeus was serious, in rejecting me... I would have given up, you know?\"\n\nHer voice was trembling. Don't tell me, if I seriously fought, her plan was to intentionally"
   },
   {
-   "id": "mushoku16-00454",
-   "book": "mushoku16",
+   "id": "seriesa16-00454",
+   "book": "seriesa16",
    "entry_index": 454,
    "line": "Sorry.",
    "expected_speaker": "RUDI",
@@ -137,8 +137,8 @@
    "context_after": ""
   },
   {
-   "id": "mushoku16-00467",
-   "book": "mushoku16",
+   "id": "seriesa16-00467",
+   "book": "seriesa16",
    "entry_index": 467,
    "line": "Sorry.",
    "expected_speaker": "RUDI",
@@ -149,8 +149,8 @@
    "context_after": ""
   },
   {
-   "id": "mushoku16-00707",
-   "book": "mushoku16",
+   "id": "seriesa16-00707",
+   "book": "seriesa16",
    "entry_index": 707,
    "line": "Did you know that, before I came to this world, I was nothing more than garbage? I don’t know what you think of me right now but… If you saw my previous self, y",
    "expected_speaker": "RUDI",
@@ -161,8 +161,8 @@
    "context_after": "”\n\n“…..”\n\n“But you know what? When I came to this world, I decided to start from scratch. I’ve had my share of failure and loss but, I’ve learned various things, and now I have something important to me.\"\n\n“….”\n\n“That is something I want to protect.”\n\nI got off my seat.\n\nWhen you’re asking from someone a favor, you shouldn’t be sitting on something.\n\nThere is a proper way to ask for help.\n\nGo down on both hands and knees.\n\nAnd beg for help.\n\nBow down as low as possible.\n\n“I beg you. Please help me.”\n\nThe floor of the Sky Fortress was cold and hard.\n\n“There’s a possibility that the Human God w"
   },
   {
-   "id": "mushoku16-00709",
-   "book": "mushoku16",
+   "id": "seriesa16-00709",
+   "book": "seriesa16",
    "entry_index": 709,
    "line": "But you know what? When I came to this world, I decided to start from scratch. I’ve had my share of failure and loss but, I’ve learned various things, and now I",
    "expected_speaker": "RUDI",
@@ -173,8 +173,8 @@
    "context_after": "\"\n\n“….”\n\n“That is something I want to protect.”\n\nI got off my seat.\n\nWhen you’re asking from someone a favor, you shouldn’t be sitting on something.\n\nThere is a proper way to ask for help.\n\nGo down on both hands and knees.\n\nAnd beg for help.\n\nBow down as low as possible.\n\n“I beg you. Please help me.”\n\nThe floor of the Sky Fortress was cold and hard.\n\n“There’s a possibility that the Human God would abruptly change his mind. I don’t want to see a day where I discover that my entire family has been massacred because we hesitated….”\n\n“Wait, what are you doing!? Stop that!”\n\n“I don’t want to lose"
   },
   {
-   "id": "mushoku16-00711",
-   "book": "mushoku16",
+   "id": "seriesa16-00711",
+   "book": "seriesa16",
    "entry_index": 711,
    "line": "That is something I want to protect.",
    "expected_speaker": "RUDI",
@@ -185,8 +185,8 @@
    "context_after": "”\n\nI got off my seat.\n\nWhen you’re asking from someone a favor, you shouldn’t be sitting on something.\n\nThere is a proper way to ask for help.\n\nGo down on both hands and knees.\n\nAnd beg for help.\n\nBow down as low as possible.\n\n“I beg you. Please help me.”\n\nThe floor of the Sky Fortress was cold and hard.\n\n“There’s a possibility that the Human God would abruptly change his mind. I don’t want to see a day where I discover that my entire family has been massacred because we hesitated….”\n\n“Wait, what are you doing!? Stop that!”\n\n“I don’t want to lose anyone. Please help me.”\n\nNanahoshi got off th"
   },
   {
-   "id": "mushoku16-00715",
-   "book": "mushoku16",
+   "id": "seriesa16-00715",
+   "book": "seriesa16",
    "entry_index": 715,
    "line": "There’s a possibility that the Human God would abruptly change his mind. I don’t want to see a day where I discover that my entire family has been massacred bec",
    "expected_speaker": "RUDI",
@@ -197,8 +197,8 @@
    "context_after": "”\n\n“Wait, what are you doing!? Stop that!”\n\n“I don’t want to lose anyone. Please help me.”\n\nNanahoshi got off the bed.\n\nSeizing my shoulder, she forced me to raise my face.\n\n“I understand…. I’ll help, so please don’t stay in that pose anymore.”\n\nSeeing Nanahoshi’s tired face, I apologized to her in my head.\n\nAt the same time, “It went well”, I thought.\n\nInside my heart, I was assuming a triumphant pose.\n\n“I’m in your debt.”\n\nI was probably in the wrong.\n\nHowever, I no longer had any other option…..\n\nlocal_book_b:Web Chapter 159 - Baka-Tsuki\n\nIn the far northwestern edge of the continent."
   },
   {
-   "id": "mushoku16-00717",
-   "book": "mushoku16",
+   "id": "seriesa16-00717",
+   "book": "seriesa16",
    "entry_index": 717,
    "line": "I don’t want to lose anyone. Please help me.",
    "expected_speaker": "RUDI",
@@ -209,8 +209,8 @@
    "context_after": "”\n\nNanahoshi got off the bed.\n\nSeizing my shoulder, she forced me to raise my face.\n\n“I understand…. I’ll help, so please don’t stay in that pose anymore.”\n\nSeeing Nanahoshi’s tired face, I apologized to her in my head.\n\nAt the same time, “It went well”, I thought.\n\nInside my heart, I was assuming a triumphant pose.\n\n“I’m in your debt.”\n\nI was probably in the wrong.\n\nHowever, I no longer had any other option…..\n\nlocal_book_b:Web Chapter 159 - Baka-Tsuki\n\nIn the far northwestern edge of the continent.\n\nThe Holy Land of the Sword.\n\nIt's a place where you can always hear the sound of woo"
   },
   {
-   "id": "mushoku16-00723",
-   "book": "mushoku16",
+   "id": "seriesa16-00723",
+   "book": "seriesa16",
    "entry_index": 723,
    "line": "I’m in your debt.",
    "expected_speaker": "RUDI",
@@ -221,8 +221,8 @@
    "context_after": "”\n\nI was probably in the wrong.\n\nHowever, I no longer had any other option…..\n\nlocal_book_b:Web Chapter 159 - Baka-Tsuki\n\nIn the far northwestern edge of the continent.\n\nThe Holy Land of the Sword.\n\nIt's a place where you can always hear the sound of wooden swords striking and yells filled with fighting spirit.\n\nMore than half of the people you'll find walking around in this place can be seen wearing martial arts outfits or similar styles comfortable for fighting in as well as holding a wooden sword and towel in their hands.\n\nSometimes, people who appear to be swordsmen stay in the city, and almost all of them end"
   },
   {
-   "id": "mushoku16-00725",
-   "book": "mushoku16",
+   "id": "seriesa16-00725",
+   "book": "seriesa16",
    "entry_index": 725,
    "line": "Hey Nina, is there really nothing strange about this?",
    "expected_speaker": "ERIS",
@@ -233,8 +233,8 @@
    "context_after": "\"\n\n\"Yes yes, it's not strange at all. It looks very elegant.\"\n\nStanding in front of the red haired lion was another woman with dark blue hair wrapped in a martial arts outfit.\n\nIt was Nina.\n\nShe was starting to get sick of responding to the lion's worries.\n\n\"Anyone who looks at you right now will see a great and imposing Sword King.\"\n\n\"But, Rudeus always said he liked more frilly clothes.\"\n\n\"Listen here.\"\n\nNina sighed and let out a voice with a fed up tone.\n\n\"How should I know if your outfit is strange or what kind of preferences a man would be interested in?\"\n\n\"I guess that is the case?\"\n\n\"Why are"
   },
   {
-   "id": "mushoku16-00726",
-   "book": "mushoku16",
+   "id": "seriesa16-00726",
+   "book": "seriesa16",
    "entry_index": 726,
    "line": "Yes yes, it's not strange at all. It looks very elegant.",
    "expected_speaker": "NINA",
@@ -245,8 +245,8 @@
    "context_after": "\"\n\nStanding in front of the red haired lion was another woman with dark blue hair wrapped in a martial arts outfit.\n\nIt was Nina.\n\nShe was starting to get sick of responding to the lion's worries.\n\n\"Anyone who looks at you right now will see a great and imposing Sword King.\"\n\n\"But, Rudeus always said he liked more frilly clothes.\"\n\n\"Listen here.\"\n\nNina sighed and let out a voice with a fed up tone.\n\n\"How should I know if your outfit is strange or what kind of preferences a man would be interested in?\"\n\n\"I guess that is the case?\"\n\n\"Why are you looking at me with such pitiful eyes. Even I have already"
   },
   {
-   "id": "mushoku16-00728",
-   "book": "mushoku16",
+   "id": "seriesa16-00728",
+   "book": "seriesa16",
    "entry_index": 728,
    "line": "Anyone who looks at you right now will see a great and imposing Sword King.",
    "expected_speaker": "NINA",
@@ -257,8 +257,8 @@
    "context_after": "\"\n\n\"But, Rudeus always said he liked more frilly clothes.\"\n\n\"Listen here.\"\n\nNina sighed and let out a voice with a fed up tone.\n\n\"How should I know if your outfit is strange or what kind of preferences a man would be interested in?\"\n\n\"I guess that is the case?\"\n\n\"Why are you looking at me with such pitiful eyes. Even I have already with Jino... No, never mind that.\"\n\nNina shook her and pointed out a finger.\n\n\"In the first place, there's no way they would be selling clothes as fancy as that in this area. Where do you think this is? If you want to wear that kind of frilly clothing, go buy some in the city.\""
   },
   {
-   "id": "mushoku16-00730",
-   "book": "mushoku16",
+   "id": "seriesa16-00730",
+   "book": "seriesa16",
    "entry_index": 730,
    "line": "Listen here.",
    "expected_speaker": "NINA",
@@ -269,8 +269,8 @@
    "context_after": "\"\n\nNina sighed and let out a voice with a fed up tone.\n\n\"How should I know if your outfit is strange or what kind of preferences a man would be interested in?\"\n\n\"I guess that is the case?\"\n\n\"Why are you looking at me with such pitiful eyes. Even I have already with Jino... No, never mind that.\"\n\nNina shook her and pointed out a finger.\n\n\"In the first place, there's no way they would be selling clothes as fancy as that in this area. Where do you think this is? If you want to wear that kind of frilly clothing, go buy some in the city.\"\n\n\"That is true.\"\n\nEris was satisfied with Nina's suggestion and nodded."
   },
   {
-   "id": "mushoku16-00732",
-   "book": "mushoku16",
+   "id": "seriesa16-00732",
+   "book": "seriesa16",
    "entry_index": 732,
    "line": "How should I know if your outfit is strange or what kind of preferences a man would be interested in?",
    "expected_speaker": "NINA",
@@ -281,8 +281,8 @@
    "context_after": "\"\n\n\"I guess that is the case?\"\n\n\"Why are you looking at me with such pitiful eyes. Even I have already with Jino... No, never mind that.\"\n\nNina shook her and pointed out a finger.\n\n\"In the first place, there's no way they would be selling clothes as fancy as that in this area. Where do you think this is? If you want to wear that kind of frilly clothing, go buy some in the city.\"\n\n\"That is true.\"\n\nEris was satisfied with Nina's suggestion and nodded.\n\nHowever, this was already the fifth time they had this back and forth exchange today.\n\n\"Even more so, there's no point in worrying about these clothes here. It"
   },
   {
-   "id": "mushoku16-01635",
-   "book": "mushoku16",
+   "id": "seriesa16-01635",
+   "book": "seriesa16",
    "entry_index": 1635,
    "line": "I meant exactly what I said.",
    "expected_speaker": "RUDI",
@@ -293,8 +293,8 @@
    "context_after": "\"\n\nSeeing that, Eris made her resolve.\n\n\"Run away with Rudeus!\"\n\nEris called out.\n\n\"I'll stop Orsted even if it costs me my life!\"\n\nThat resolve was comprehended by Sylphy.\n\nShe already witnessed something similar.\n\nOnce before, Ariel's travelling companion had the same resolve. (?)\n\nA resolve with no regard for one's own life.\n\n\"I.. I'll help!\"\n\nSylphy shouted.\n\nHer legs were trembling.\n\nEver since the first time she laid her eyes on Orsted.\n\nIn front of an existence that can be called a symbol of terror.\n\nShe was prepared to die.\n\nFor the sake of protecting Rudeus, deciding wasn"
   },
   {
-   "id": "mushoku16-01643",
-   "book": "mushoku16",
+   "id": "seriesa16-01643",
+   "book": "seriesa16",
    "entry_index": 1643,
    "line": "Do you want to kill Rudeus?",
    "expected_speaker": "ERIS",
@@ -305,8 +305,8 @@
    "context_after": "\" Eris words from the time in Sharia still lingered in her ears.\n\nShe didn't have that intent.\n\nEven though Rudeus was worrying, it was the same as always. She thought it was fine.\n\nRudeus will return as always. He had power that was beyond imagining.\n\nEven his magic armor held an amazing power.\n\nShe didn't think an opponent that could win against that would exist.\n\nThat she was mistaken was something Sylphy never even thought about.\n\n\".......!\"\n\nEris looked at Sylphy, gazed at her eyes, and then nodded.\n\n\".... then, I'll be relying on you to guard my back! Ghyslaine! Escort Rudeus and Roxy away from he"
   },
   {
-   "id": "mushoku16-01647",
-   "book": "mushoku16",
+   "id": "seriesa16-01647",
+   "book": "seriesa16",
    "entry_index": 1647,
    "line": ".... then, I'll be relying on you to guard my back! Ghyslaine! Escort Rudeus and Roxy away from here!",
    "expected_speaker": "ERIS",
@@ -317,8 +317,8 @@
    "context_after": "\"\n\n\"Eris! Protecting you is my duty!\"\n\nThe one who refused those words, was the Sword King of the beast race.\n\nShe had seen Eris' struggle.\n\nShe had seen Eris' effort.\n\nThat's why she didn't say or do anything and just watched.\n\nTowards Eris' grandfather who had died.\n\nShe believed it was her duty, and payment for the debt of honor she owed Sauros.\n\n\"Are you listening?! I'm telling you to protect the most important person to me!\"\n\n\"... I won't! If you die, I won't be able to face Master Sauros and Master Philip!\"\n\nShe couldn't permit her dying an untimely death.\n\nShe will not let her die needlessly.\n\n.... Ghyslaine hasn't thought th"
   },
   {
-   "id": "mushoku16-01648",
-   "book": "mushoku16",
+   "id": "seriesa16-01648",
+   "book": "seriesa16",
    "entry_index": 1648,
    "line": "Eris! Protecting you is my duty!",
    "expected_speaker": "GHYSLAINE",
@@ -329,8 +329,8 @@
    "context_after": "\"\n\nThe one who refused those words, was the Sword King of the beast race.\n\nShe had seen Eris' struggle.\n\nShe had seen Eris' effort.\n\nThat's why she didn't say or do anything and just watched.\n\nTowards Eris' grandfather who had died.\n\nShe believed it was her duty, and payment for the debt of honor she owed Sauros.\n\n\"Are you listening?! I'm telling you to protect the most important person to me!\"\n\n\"... I won't! If you die, I won't be able to face Master Sauros and Master Philip!\"\n\nShe couldn't permit her dying an untimely death.\n\nShe will not let her die needlessly.\n\n.... Ghyslaine hasn't thought th"
   },
   {
-   "id": "mushoku16-01651",
-   "book": "mushoku16",
+   "id": "seriesa16-01651",
+   "book": "seriesa16",
    "entry_index": 1651,
    "line": "... I won't! If you die, I won't be able to face Master Sauros and Master Philip!",
    "expected_speaker": "GHYSLAINE",
@@ -341,8 +341,8 @@
    "context_after": "\"\n\nShe couldn't permit her dying an untimely death.\n\nShe will not let her die needlessly.\n\n.... Ghyslaine hasn't thought that far yet. In any case, she replied reflexively.\n\n\"... right now, we should run!\"\n\nRoxy understood that fighting with a pregnant body is too much for her.\n\nEven though she followed this far, she knew she would just be a hindrance when it came to a fight.\n\nAnd so, she sought to drag Rudeus outside the forest where horses waited and then run away at full speed.\n\nEven if she had a miscarriage, as long as Rudeus escaped.\n\nShe didn't think of what would happen after. Right now, she believe"
   },
   {
-   "id": "mushoku16-01679",
-   "book": "mushoku16",
+   "id": "seriesa16-01679",
+   "book": "seriesa16",
    "entry_index": 1679,
    "line": "..........",
    "expected_speaker": "ORSTED",
@@ -353,8 +353,8 @@
    "context_after": "...... fuu\"\n\nOrsted breathed out a protracted sigh.\n\nTowards that sigh, everyone except Rudeus reacted.\n\nOrsted didn't ignore what he saw.\n\nIn a loud voice, he spoke.\n\n\"Rudeus Greyrat!\"\n\nRudeus' body trembled with a start.\n\n\"As long as you're allied to the Human God, I will not let you escape! Even if I have to kill everyone here! Even if I have to murder each and every person inside the city! I will hunt you down and kill you!\n\nRudeus trembling became even more severe.\n\nWith his legs trembling, he pointed his gaze at his feet.\n\n\"I don't believe in anything the Human God would say but... if"
   },
   {
-   "id": "mushoku16-01680",
-   "book": "mushoku16",
+   "id": "seriesa16-01680",
+   "book": "seriesa16",
    "entry_index": 1680,
    "line": "If you unwillingly followed the Human God, this shouldn't be a bad deal for you!",
    "expected_speaker": "ORSTED",
@@ -365,8 +365,8 @@
    "context_after": "\"\n\n\"..........\"\n\n\"Choose! Rudeus Greyrat! Side with the Human God, and lose everything to me! or follow me, and fight the Human God together! If it's you, since it's you who is immune to my curse, then you should be able to choose with your own will!\" (?) [6]\n\nRudeus and Orsted stared at each other.\n\nRudeus slowly exhaled.\n\nAs if trying to confirm something, he stared at the other's face.\n\nTrying to find the truth under his facial expression.\n\nOf course, there's no reason Rudeus could see such a thing, and several seconds passed.\n\n\"Rudi?\"\n\nWhile stumbling, Rudeus let go of Roxy's hand.\n\nLooking like he co"
   },
   {
-   "id": "mushoku16-01681",
-   "book": "mushoku16",
+   "id": "seriesa16-01681",
+   "book": "seriesa16",
    "entry_index": 1681,
    "line": "..........",
    "expected_speaker": "ORSTED",
@@ -377,8 +377,8 @@
    "context_after": "...... fuu\"\n\nOrsted breathed out a protracted sigh.\n\nTowards that sigh, everyone except Rudeus reacted.\n\nOrsted didn't ignore what he saw.\n\nIn a loud voice, he spoke.\n\n\"Rudeus Greyrat!\"\n\nRudeus' body trembled with a start.\n\n\"As long as you're allied to the Human God, I will not let you escape! Even if I have to kill everyone here! Even if I have to murder each and every person inside the city! I will hunt you down and kill you!\n\nRudeus trembling became even more severe.\n\nWith his legs trembling, he pointed his gaze at his feet.\n\n\"I don't believe in anything the Human God would say but... if"
   },
   {
-   "id": "mushoku16-01684",
-   "book": "mushoku16",
+   "id": "seriesa16-01684",
+   "book": "seriesa16",
    "entry_index": 1684,
    "line": "Rudi?",
    "expected_speaker": "ROXY",
@@ -389,8 +389,8 @@
    "context_after": ""
   },
   {
-   "id": "mushoku16-01691",
-   "book": "mushoku16",
+   "id": "seriesa16-01691",
+   "book": "seriesa16",
    "entry_index": 1691,
    "line": "......I, put myself in your hands. Please help me.",
    "expected_speaker": "RUDI",
@@ -401,8 +401,8 @@
    "context_after": "\"\n\nOn that day.\n\nRudeus Greyrat became the Dragon God's subordinate.\n\nlocal_book_b:Web Chapter 164 - Baka-Tsuki\n\nAfter waking up in the morning, I run and train with Norn.\n\nWhen I return home, I give Sylphy, who is busy taking care of Lucy, a tight hug.\n\nI drop by the living room to greet Aisha and Lilia good morning.\n\nI help the still sleepy Roxy braid her hair.\n\nI call Zenith, in the midst of a staring contest with Beet, in to eat.\n\nAll of the family eats breakfast together.\n\nAs if nothing actually happened, life returns to normal.\n\nBut the truth is, something did happen.\n\nI did indeed have"
   },
   {
-   "id": "mushoku16-01693",
-   "book": "mushoku16",
+   "id": "seriesa16-01693",
+   "book": "seriesa16",
    "entry_index": 1693,
    "line": "After your magic has replenished, contact me again,",
    "expected_speaker": "ORSTED",
@@ -413,8 +413,8 @@
    "context_after": "\" and left.\n\nI'm wearing that bracelet right now on my left hand.\n\nI don't know what effect this bracelet has.\n\nMaybe it helps to replenish magic power?\n\nOr perhaps it helps to prevent Hitogami from spying on me?\n\nIt's been 10 days since then, but Hitogami has yet to reappear in my dreams.\n\nOrsted said that under the protection of the Dragon God, Hitogami's interference could be prevented, so maybe the latter.\n\nThen again, it could be meaningless, just a symbol of being a subordinate of the Dragon God or something like that.\n\nRegardless, I lost to Orsted and joined his camp.\n\nI betrayed Hitogami and joined the"
   },
   {
-   "id": "mushoku16-01748",
-   "book": "mushoku16",
+   "id": "seriesa16-01748",
+   "book": "seriesa16",
    "entry_index": 1748,
    "line": "...Eh?",
    "expected_speaker": "SYLPHY",
@@ -425,8 +425,8 @@
    "context_after": ""
   },
   {
-   "id": "mushoku16-01847",
-   "book": "mushoku16",
+   "id": "seriesa16-01847",
+   "book": "seriesa16",
    "entry_index": 1847,
    "line": "You don't have to give up.",
    "expected_speaker": "RUDI",
@@ -437,8 +437,8 @@
    "context_after": "\"\n\n\"Then, can I be part of Rudeus' family ?\"\n\n\"Yes, along with Roxy and Sylphy, if that's okay with Eris...\"\n\nSay it. Say everything. With that in mind I take a deep breath. If too quiet, she might not hear me.\n\n\"Please marry me.\"\n\nEris opens her eyes wide when she heard me.\n\n\"F-Fine! I'll marry you!\"\n\nAs if disgusted she turned her head, thus Eris and I got married.\n\nThat night during dinner, I announced Eris as my wife. Unlike that time with Roxy, since I did the prep work, no one had any complaints.\n\nAlthough I didn't think Norn would object, I expected at least some harsh words from her,"
   },
   {
-   "id": "mushoku16-01848",
-   "book": "mushoku16",
+   "id": "seriesa16-01848",
+   "book": "seriesa16",
    "entry_index": 1848,
    "line": "Then, can I be part of Rudeus' family ?",
    "expected_speaker": "ERIS",
@@ -449,8 +449,8 @@
    "context_after": "?\"\n\n\"Yes, along with Roxy and Sylphy, if that's okay with Eris...\"\n\nSay it. Say everything. With that in mind I take a deep breath. If too quiet, she might not hear me.\n\n\"Please marry me.\"\n\nEris opens her eyes wide when she heard me.\n\n\"F-Fine! I'll marry you!\"\n\nAs if disgusted she turned her head, thus Eris and I got married.\n\nThat night during dinner, I announced Eris as my wife. Unlike that time with Roxy, since I did the prep work, no one had any complaints.\n\nAlthough I didn't think Norn would object, I expected at least some harsh words from her, but none came. She probably had given up on"
   },
   {
-   "id": "mushoku16-01855",
-   "book": "mushoku16",
+   "id": "seriesa16-01855",
+   "book": "seriesa16",
    "entry_index": 1855,
    "line": "Eris, the three of us, let's do our best together.",
    "expected_speaker": "SYLPHY",
@@ -461,8 +461,8 @@
    "context_after": "\"\n\n\"Let's set the rules in order.\"\n\nEris trembles nervously in front of those two.\n\n\"T-then, I'll be in your care...\"\n\nThose words are strange too, although it's strange to see Eris so nervous, but she probably understands that's their own way of showing acceptance.\n\nIf possible, I hope they can live together in harmony, but I don't have a right to say that, right?\n\nTo cement their relationship, the three of them went in the bath together, as a way of smoothing things over as well as explaining how to use the bath. Although I want to join in as well, but I'll hold back for today.\n\nLeft behind are me, Lilia,"
   },
   {
-   "id": "mushoku16-01856",
-   "book": "mushoku16",
+   "id": "seriesa16-01856",
+   "book": "seriesa16",
    "entry_index": 1856,
    "line": "Let's set the rules in order.",
    "expected_speaker": "ROXY",
@@ -473,8 +473,8 @@
    "context_after": "\"\n\nEris trembles nervously in front of those two.\n\n\"T-then, I'll be in your care...\"\n\nThose words are strange too, although it's strange to see Eris so nervous, but she probably understands that's their own way of showing acceptance.\n\nIf possible, I hope they can live together in harmony, but I don't have a right to say that, right?\n\nTo cement their relationship, the three of them went in the bath together, as a way of smoothing things over as well as explaining how to use the bath. Although I want to join in as well, but I'll hold back for today.\n\nLeft behind are me, Lilia, my two sisters, Zenith... and Ghysl"
   },
   {
-   "id": "mushoku16-01637",
-   "book": "mushoku16",
+   "id": "seriesa16-01637",
+   "book": "seriesa16",
    "entry_index": 1637,
    "line": "Run away with Rudeus!",
    "expected_speaker": "ERIS",
@@ -485,8 +485,8 @@
    "context_after": "\"\n\nEris called out.\n\n\"I'll stop Orsted even if it costs me my life!\"\n\nThat resolve was comprehended by Sylphy.\n\nShe already witnessed something similar.\n\nOnce before, Ariel's travelling companion had the same resolve. (?)\n\nA resolve with no regard for one's own life.\n\n\"I.. I'll help!\"\n\nSylphy shouted.\n\nHer legs were trembling.\n\nEver since the first time she laid her eyes on Orsted.\n\nIn front of an existence that can be called a symbol of terror.\n\nShe was prepared to die.\n\nFor the sake of protecting Rudeus, deciding wasn't hard at all.\n\nEven more scary than Orsted, was the regret of n"
   },
   {
-   "id": "mushoku16-01687",
-   "book": "mushoku16",
+   "id": "seriesa16-01687",
+   "book": "seriesa16",
    "entry_index": 1687,
    "line": "There is! His ability to see the future is powerful but, there is no reason that he should be able to see everything. His ability shouldn't be omniscient or omn",
    "expected_speaker": "ORSTED",
@@ -497,8 +497,8 @@
    "context_after": "\"\n\n\"And that method... is absolutely, absolutely, effective?\"\n\n\".......... it's not absolute. Even I, don't have a complete understanding of his power.\"\n\nOrsted couldn't give a guarantee.\n\nHe didn't say it would be safe or it would be alright.\n\nRudeus, with eyes similar to someone wanting to be saved, looked at Orsted.\n\nOn the verge of tears, what was he thinking about?\n\nRudeus made his decision.\n\n\"......I, put myself in your hands. Please help me.\"\n\nOn that day.\n\nRudeus Greyrat became the Dragon God's subordinate.\n\nlocal_book_b:Web Chapter 164 - Baka-Tsuki\n\nAfter waking up in the morning, I"
   },
   {
-   "id": "mushoku16-01689",
-   "book": "mushoku16",
+   "id": "seriesa16-01689",
+   "book": "seriesa16",
    "entry_index": 1689,
    "line": ".......... it's not absolute. Even I, don't have a complete understanding of his power.",
    "expected_speaker": "ORSTED",
@@ -509,8 +509,8 @@
    "context_after": "\"\n\nOrsted couldn't give a guarantee.\n\nHe didn't say it would be safe or it would be alright.\n\nRudeus, with eyes similar to someone wanting to be saved, looked at Orsted.\n\nOn the verge of tears, what was he thinking about?\n\nRudeus made his decision.\n\n\"......I, put myself in your hands. Please help me.\"\n\nOn that day.\n\nRudeus Greyrat became the Dragon God's subordinate.\n\nlocal_book_b:Web Chapter 164 - Baka-Tsuki\n\nAfter waking up in the morning, I run and train with Norn.\n\nWhen I return home, I give Sylphy, who is busy taking care of Lucy, a tight hug.\n\nI drop by the living room to greet Aisha an"
   },
   {
-   "id": "mushoku16-01734",
-   "book": "mushoku16",
+   "id": "seriesa16-01734",
+   "book": "seriesa16",
    "entry_index": 1734,
    "line": "Rudi, you can't keep running away. Eris has been waiting for you.",
    "expected_speaker": "ROXY",
@@ -521,8 +521,8 @@
    "context_after": "Eris has been waiting for you.\"\n\nRoxy points with a finger, putting up the air of an older sister.\n\n\"Waiting?\"\n\n\"That's right.  She has been waiting for Rudi to say, 'leap into my open arms!' the whole time!\"\n\nRoxy spreads her arms as she said, how cute!\n\n\"Eris would never say something like that... Rather, isn't that what Roxy wants?\"\n\n\"Hey!  I'm being serious here.  Quit joking around!\"\n\nRoxy puts up a serious face while keeping her arms spread.\n\n... What a joke, is that really the case?  Eris has been waiting to hear those words from me.  Is she really someone like that?\n\nNo, Roxy would"
   },
   {
-   "id": "mushoku16-01737",
-   "book": "mushoku16",
+   "id": "seriesa16-01737",
+   "book": "seriesa16",
    "entry_index": 1737,
    "line": "That's right. She has been waiting for Rudi to say, 'leap into my open arms!' the whole time!",
    "expected_speaker": "ROXY",
@@ -533,8 +533,8 @@
    "context_after": "\"\n\nRoxy spreads her arms as she said, how cute!\n\n\"Eris would never say something like that... Rather, isn't that what Roxy wants?\"\n\n\"Hey!  I'm being serious here.  Quit joking around!\"\n\nRoxy puts up a serious face while keeping her arms spread.\n\n... What a joke, is that really the case?  Eris has been waiting to hear those words from me.  Is she really someone like that?\n\nNo, Roxy would never lie.  This is a truth revelation, a sign from God!\n\nIf even Roxy is giving me a push, then I really can't hesitate anymore.\n\nCourage, come to me, I must go.  I'll properly say it, we'll talk, and if she rejects me,"
   },
   {
-   "id": "mushoku16-01742",
-   "book": "mushoku16",
+   "id": "seriesa16-01742",
+   "book": "seriesa16",
    "entry_index": 1742,
    "line": "Roxy, leap into my open arms!",
    "expected_speaker": "RUDI",

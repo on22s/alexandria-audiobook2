@@ -2126,7 +2126,7 @@ def _paired_spans(text):
             # unmatched straight mark shifts every pair after it and the
             # "span" swallows the narration between two unrelated quotes. That
             # is not hypothetical: it marked `I was taken aback.` as spoken in
-            # mushoku18 and inflated the misattribution rate.
+            # seriesa18 and inflated the misattribution rate.
             #
             # So a straight pair answers the SAME question a distinct-mark pair
             # does: does a narration break sit between these two marks? A break
@@ -3509,7 +3509,7 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
                     row["spoken"] = bool(overlap)
                 row["source_span"] = [entry_start, entry_end]
                 # THE AUTHOR'S OWN ANSWER, where the book prints one. Checked
-                # against the model on arc4_volume10wn: they agree on 2,909 of
+                # against the model on set7_part01: they agree on 2,909 of
                 # 2,967 lines, and every disagreement is the model misspelling
                 # the printed name - "LONG HAILED GIRL" for "Long Haired
                 # Girl". So this is not a second opinion, it is the source.
@@ -3584,8 +3584,8 @@ def apply_source_narration(entries):
 #     Subaru “Say… Petra, isn't this kinda close?”
 #     Petra  “No? Is there some problem, Subaru?”
 #
-# arc4_volume10wn is written this way throughout, which is why its dialogue is
-# attributed almost perfectly (2 errors in 3,044 lines) while mushoku18 - blank
+# set7_part01 is written this way throughout, which is why its dialogue is
+# attributed almost perfectly (2 errors in 3,044 lines) while seriesa18 - blank
 # lines and no tag at all, five speech verbs in the whole book - sits near 50%.
 # The model is not doing worse on one book; the book is handing it the answer.
 #

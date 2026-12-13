@@ -25,9 +25,11 @@ if __name__ == '__main__':
 import argparse
 import gc
 import hashlib
+import importlib.metadata
 import json
 import math
 import os
+from pathlib import Path
 import random
 import re
 import shutil
@@ -128,8 +130,44 @@ def deduplicate_evaluation_candidates(output_dir, records):
     return retained, skipped, production_hash
 
 
+# Qwen loads the processor and the speech tokenizer separately. Give all three
+# loaders one local snapshot so none can resolve a moving branch a second time.
+_BASE_SUFFIXES = (".safetensors", ".bin", ".json", ".txt", ".model", ".tiktoken", ".jinja")
+
+
+def resolve_training_base(model_name):
+    from huggingface_hub import snapshot_download
+
+    folder = Path(model_name)
+    if not folder.is_dir():
+        # user-chosen base; the resolved snapshot commit is recorded in training_meta.
+        folder = Path(snapshot_download(  # nosec B615
+            repo_id=model_name, allow_patterns=[f"*{ext}" for ext in _BASE_SUFFIXES]))
+    return folder
+
+
+def get_training_base_metadata(folder):
+    import torch
+
+    revision = None
+    if folder.parent.name == "snapshots" and re.fullmatch("[0-9a-f]{40}", folder.name):
+        revision = folder.name
+    hashes = {}
+    for path in sorted(folder.rglob("*")):
+        if path.suffix in _BASE_SUFFIXES and not path.is_dir():
+            hashes[path.relative_to(folder).as_posix()] = get_file_sha256(str(path))
+    versions = {"torch": str(torch.__version__), "torch_hip": torch.version.hip, "torch_cuda": torch.version.cuda}
+    for package in ("transformers", "peft", "qwen_tts", "accelerate", "soundfile"):
+        try:
+            versions[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            versions[package] = None
+    return {"base_revision": revision, "base_files_sha256": hashes, "package_versions": versions}
+
+
 def get_training_checkpoint_metadata(args, samples, ref_audio_path, ref_sample_text,
-                                     epochs_completed, avg_loss, best_loss, training_time, total_oom_skips):
+                                     epochs_completed, avg_loss, best_loss, training_time, total_oom_skips,
+                                     *, base_metadata=None):
     def _json_safe(x):
         # /api/lora/models serializes with allow_nan=False, so a NaN final_loss
         # (an all-OOM-skipped run leaves avg_loss=NaN) or the initial inf best_loss
@@ -154,6 +192,7 @@ def get_training_checkpoint_metadata(args, samples, ref_audio_path, ref_sample_t
         "ref_sample_audio": ref_audio_path,
         "ref_sample_text": ref_sample_text,
         **get_code_lineage(),
+        **(base_metadata or {}),
     }
     return meta
 
@@ -782,8 +821,10 @@ def train(args):
     print("[TRAIN] Loading Base model...", flush=True)
     from qwen_tts import Qwen3TTSModel
 
+    base_dir = resolve_training_base(args.model_name)
+    base_metadata = get_training_base_metadata(base_dir)
     model = Qwen3TTSModel.from_pretrained(
-        args.model_name,
+        str(base_dir),
         device_map=device if device != "cpu" else None,
         dtype=dtype,
         attn_implementation="eager",
@@ -890,7 +931,8 @@ def train(args):
                                      for parameter in trainable_parameters):
             raise RuntimeError("Training produced non-finite adapter weights; refusing publication")
         metadata = get_training_checkpoint_metadata(args, samples, ref_audio_path, ref_sample_text,
-            epochs_completed, avg_loss, best_loss, time.time() - training_start, total_oom_skips)
+            epochs_completed, avg_loss, best_loss, time.time() - training_start, total_oom_skips,
+            base_metadata=base_metadata)
         return save_training_checkpoint(model, args.output_dir, ref_audio_path, ref_sample_text,
             metadata, candidate_records, args.candidate_checkpoints, epoch, avg_loss,
             keep_candidate=keep_candidate, finalize=finalize)

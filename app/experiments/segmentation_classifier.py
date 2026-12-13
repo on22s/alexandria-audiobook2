@@ -10,9 +10,9 @@ FIRST, A CORRECTION THAT CHANGES WHAT IS POSSIBLE HERE. The brief and
 That is wrong. 839 is the number of JUDGED ROWS; only **46** of them are
 NOT_DIALOGUE, against 793 real speech. The positives are also concentrated:
 
-    index18            21        owarimonogatari3   18
-    mushoku16           3        grimgar03           4
-    grimgar06           0        mushoku18           0
+    setcx18            21        seriesd3   18
+    seriesa16           3        seriesb03           4
+    seriesb06           0        seriesa18           0
 
 So two of six books contain 39 of the 46 positives and two contain none at all.
 
@@ -40,8 +40,8 @@ from experiments.stats import clopper_pearson
 
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
-BOOKS = ("grimgar03", "grimgar06", "index18", "mushoku16", "mushoku18",
-         "owarimonogatari3")
+BOOKS = ("seriesb03", "seriesb06", "setcx18", "seriesa16", "seriesa18",
+         "seriesd3")
 TARGET_FPR = 0.01
 PAST = (r"\b(was|were|had|did|could|would|should|said|saw|looked|turned|walked|"
         r"ran|stood|sat|felt|thought|knew|seemed|began|opened|closed|reached|"

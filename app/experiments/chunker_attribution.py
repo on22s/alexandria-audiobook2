@@ -10,9 +10,9 @@ was repaired or carried across a boundary misfile narration as speech at 16.0%
 and 14.3% against 2.3% elsewhere. If that mechanism is real, removing repairs
 should move attribution. If it is not, this comes out flat.
 
-WHY owarimonogatari3 AND NOT grimgar03. The chunker changes grimgar03 not at
+WHY seriesd3 AND NOT seriesb03. The chunker changes seriesb03 not at
 all - 4 repairs before, 4 after - so running it there would produce a
-guaranteed null that says nothing about the chunker. owarimonogatari3 drops 15
+guaranteed null that says nothing about the chunker. seriesd3 drops 15
 to 10, the largest English change available. Choosing the book where the
 independent variable actually varies is the difference between a test and a
 ritual.
@@ -63,8 +63,8 @@ def quote_aware_records(text, max_size=3000, slack=1.5):
 def trim_front_matter(text, threshold=0.45, min_chars=200):
     """Drop the leading non-prose block before chunking.
 
-    NOT a convenience. The first chunk of owarimonogatari3 is "Cover /
-    [Owarimonogatari 3] Mayoi Hell 001 / Mayoi Hell / 001" and the segmenter
+    NOT a convenience. The first chunk of seriesd3 is "Cover /
+    [seriesd 3] Mayoi Hell 001 / Mayoi Hell / 001" and the segmenter
     cannot process it - four attempts on two different models both died on
     chunk 1/222, which blocks the whole comparison before it starts. That is
     the same non-prose pathology `nonprose_gate` measured today at 2.6% of the
@@ -77,7 +77,7 @@ def trim_front_matter(text, threshold=0.45, min_chars=200):
     compared.
     """
     # Splitting on a blank line is not enough: this book's front matter is
-    # separated by whitespace-only lines, so "Cover / [Owarimonogatari 3] /
+    # separated by whitespace-only lines, so "Cover / [seriesd 3] /
     # Mayoi Hell / 001" arrives as one paragraph and only "Cover" gets dropped.
     # The first KEPT block therefore has to look like real narration - prose by
     # score AND long enough to be a paragraph rather than a heading.
@@ -118,7 +118,7 @@ def score(segmented, gold):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--book", default="owarimonogatari3")
+    ap.add_argument("--book", default="seriesd3")
     ap.add_argument("--text")
     ap.add_argument("--model", default="qwen/qwen3-14b")
     ap.add_argument("--base_url", default="http://127.0.0.1:1234/v1")

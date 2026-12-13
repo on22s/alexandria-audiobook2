@@ -11,7 +11,7 @@
   },
   {
    "adapter": "breathy_baritone_30s_m_fantasy",
-   "dataset": "narrator_robert_west_damsels_of_jormia_char2_vol01",
+   "dataset": "local_dataset_060",
    "num_samples_trained": 24,
    "final_loss": 5.0948708057403564,
    "rows": [
@@ -83,7 +83,7 @@
   },
   {
    "adapter": "bright_tenor_30s_m",
-   "dataset": "narrator_mallorie_rodak_frieren_beyond_journey_s_end_prelude_vol_1_b0gx9t26cv_char1_vol01",
+   "dataset": "local_dataset_051",
    "num_samples_trained": 170,
    "final_loss": 4.10018582203809,
    "rows": [
@@ -246,7 +246,7 @@
   },
   {
    "adapter": "husky_baritone_20s_m_supernatural",
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char1_vol01",
+   "dataset": "local_dataset_046",
    "num_samples_trained": 200,
    "final_loss": 4.130967171192169,
    "rows": [
@@ -389,7 +389,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_2",
-   "dataset": "narrator_scott_brick_foundation_s_edge_b005wl4r7e_char2_vol01",
+   "dataset": "local_dataset_022",
    "num_samples_trained": 200,
    "final_loss": 4.035558041334152,
    "rows": [
@@ -527,7 +527,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_scifi",
-   "dataset": "narrator_jon_lindstrom_nightfall_and_other_stories_059341635x_char1_vol01",
+   "dataset": "local_dataset_013",
    "num_samples_trained": 200,
    "final_loss": 3.979197564125061,
    "rows": [
@@ -685,7 +685,7 @@
   },
   {
    "adapter": "husky_tenor_30s_m_literary",
-   "dataset": "narrator_cindy_kay_water_moon_a_novel_b0d26l1r1d_char1_vol01",
+   "dataset": "local_dataset_029",
    "num_samples_trained": 200,
    "final_loss": 4.070996505022049,
    "rows": [
@@ -828,7 +828,7 @@
   },
   {
    "adapter": "silky_alto_40s_f_literary_1",
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char2_vol01",
+   "dataset": "local_dataset_064",
    "num_samples_trained": 200,
    "final_loss": 4.130442651510239,
    "rows": [
@@ -961,7 +961,7 @@
   },
   {
    "adapter": "silky_alto_40s_f_literary_2",
-   "dataset": "narrator_traci_kato_kiriyama_the_phone_booth_at_the_edge_of_the_world_a_novel_059345894x_char1_vol01",
+   "dataset": "local_dataset_044",
    "num_samples_trained": 188,
    "final_loss": 4.1417060380286355,
    "rows": [
@@ -1099,7 +1099,7 @@
   },
   {
    "adapter": "silky_baritone_30s_m_fantasy",
-   "dataset": "narrator_alyssa_poon_robert_bradvica_rise_of_the_weakest_summoner_volume_i_b09nzklscb_char1_vol01",
+   "dataset": "local_dataset_036",
    "num_samples_trained": 200,
    "final_loss": 4.095074442625045,
    "rows": [
@@ -1237,7 +1237,7 @@
   },
   {
    "adapter": "silky_baritone_45s_m",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char4_vol01",
+   "dataset": "local_dataset_065",
    "num_samples_trained": 200,
    "final_loss": 4.0592869126796725,
    "rows": [
@@ -1375,7 +1375,7 @@
   },
   {
    "adapter": "silky_mezzo_30s_f",
-   "dataset": "narrator_suzy_jackson_skyward_char1_vol01",
+   "dataset": "local_dataset_026",
    "num_samples_trained": 88,
    "final_loss": 4.169328247958964,
    "rows": [
@@ -1494,7 +1494,7 @@
   },
   {
    "adapter": "velvety_mezzo_30s_f_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char9_vol01",
+   "dataset": "local_dataset_048",
    "num_samples_trained": 200,
    "final_loss": 4.11488025188446,
    "rows": [
@@ -1637,7 +1637,7 @@
   },
   {
    "adapter": "warm_alto_40s_f_3",
-   "dataset": "narrator_tara_sands_shorefall_a_novel_0593148053_char1_vol01",
+   "dataset": "local_dataset_009",
    "num_samples_trained": 116,
    "final_loss": 4.099373831831175,
    "rows": [
@@ -1775,7 +1775,7 @@
   },
   {
    "adapter": "warm_alto_50s_f_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char3_vol01",
+   "dataset": "local_dataset_068",
    "num_samples_trained": 200,
    "final_loss": 4.1041210484504695,
    "rows": [
@@ -1908,7 +1908,7 @@
   },
   {
    "adapter": "warm_baritone_20s_m_postapoc",
-   "dataset": "narrator_jay_snyder_ex_heroes_char2_vol01",
+   "dataset": "local_dataset_049",
    "num_samples_trained": 81,
    "final_loss": 4.137502446586703,
    "rows": [
@@ -2022,7 +2022,7 @@
   },
   {
    "adapter": "warm_baritone_30s_m_2",
-   "dataset": "narrator_christian_j_gilliland_hazel_cohen_elemental_summoner_1_b09bxyjxyt_char1_vol01",
+   "dataset": "local_dataset_033",
    "num_samples_trained": 200,
    "final_loss": 4.025485928058624,
    "rows": [
@@ -2170,7 +2170,7 @@
   },
   {
    "adapter": "warm_baritone_30s_m_scifi",
-   "dataset": "narrator_jay_snyder_ex_heroes_char1_vol01",
+   "dataset": "local_dataset_043",
    "num_samples_trained": 200,
    "final_loss": 4.126800531148911,
    "rows": [
@@ -2313,7 +2313,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_3",
-   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char1_vol01",
+   "dataset": "local_dataset_045",
    "num_samples_trained": 130,
    "final_loss": 4.00676232117873,
    "rows": [
@@ -2461,7 +2461,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char2_vol01",
+   "dataset": "local_dataset_073",
    "error": "no val clips"
   },
   {

@@ -9,9 +9,9 @@
     "repetitions": 3,
     "fixtures": [
       {
-        "id": "Arc 3 - Volume 9-chunk-7",
+        "id": "local_volume009-chunk-7",
         "sha256": "fd4a3e298b298694740f9fcb4f31abfa2dad62fdd24bc1f9dfb72989f94ee158",
-        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/uploads/Arc 3 - Volume 9.txt",
+        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/uploads/local_volume009.txt",
         "source_sha256": "2f62ed285bcbe2d685085579c9cfc2f5448d19e606346a1bcd188755519ee6e2",
         "chunk_number": 7,
         "total_chunks": 78,
@@ -30,9 +30,9 @@
         ]
       },
       {
-        "id": "Arc 4 - Volume 10-chunk-15",
+        "id": "local_volume010-chunk-15",
         "sha256": "57dba06d17474ab235ca656b44fd4b92b7b407f6d7eb40cb092cd80cee3446e9",
-        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/uploads/Arc 4 - Volume 10.txt",
+        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/uploads/local_volume010.txt",
         "source_sha256": "401e01eba1af0820ae6380fa626bc0051952259772be48699b56d4f31fc7b6cd",
         "chunk_number": 15,
         "total_chunks": 80,
@@ -56,9 +56,9 @@
         ]
       },
       {
-        "id": "Arc 4 - Volume 10-chunk-34",
+        "id": "local_volume010-chunk-34",
         "sha256": "1fbdb168b4e45c22f88581250f9287ae4d0c92a8cb3fec3ff73a9486a473f5c9",
-        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/uploads/Arc 4 - Volume 10.txt",
+        "path": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/app/uploads/local_volume010.txt",
         "source_sha256": "401e01eba1af0820ae6380fa626bc0051952259772be48699b56d4f31fc7b6cd",
         "chunk_number": 34,
         "total_chunks": 80,
@@ -131,7 +131,7 @@
   },
   "cases": [
     {
-      "fixture_id": "Arc 3 - Volume 9-chunk-7",
+      "fixture_id": "local_volume009-chunk-7",
       "repetition": 1,
       "status": "passed",
       "elapsed_seconds": 81.509,
@@ -163,7 +163,7 @@
       }
     },
     {
-      "fixture_id": "Arc 3 - Volume 9-chunk-7",
+      "fixture_id": "local_volume009-chunk-7",
       "repetition": 2,
       "status": "failed",
       "elapsed_seconds": 5.548,
@@ -212,7 +212,7 @@
       }
     },
     {
-      "fixture_id": "Arc 3 - Volume 9-chunk-7",
+      "fixture_id": "local_volume009-chunk-7",
       "repetition": 3,
       "status": "passed",
       "elapsed_seconds": 93.442,
@@ -244,7 +244,7 @@
       }
     },
     {
-      "fixture_id": "Arc 4 - Volume 10-chunk-15",
+      "fixture_id": "local_volume010-chunk-15",
       "repetition": 1,
       "status": "failed",
       "elapsed_seconds": 14.108,
@@ -293,7 +293,7 @@
       }
     },
     {
-      "fixture_id": "Arc 4 - Volume 10-chunk-15",
+      "fixture_id": "local_volume010-chunk-15",
       "repetition": 2,
       "status": "passed",
       "elapsed_seconds": 103.61,
@@ -325,7 +325,7 @@
       }
     },
     {
-      "fixture_id": "Arc 4 - Volume 10-chunk-15",
+      "fixture_id": "local_volume010-chunk-15",
       "repetition": 3,
       "status": "passed",
       "elapsed_seconds": 113.864,
@@ -357,7 +357,7 @@
       }
     },
     {
-      "fixture_id": "Arc 4 - Volume 10-chunk-34",
+      "fixture_id": "local_volume010-chunk-34",
       "repetition": 1,
       "status": "passed",
       "elapsed_seconds": 88.949,
@@ -389,7 +389,7 @@
       }
     },
     {
-      "fixture_id": "Arc 4 - Volume 10-chunk-34",
+      "fixture_id": "local_volume010-chunk-34",
       "repetition": 2,
       "status": "passed",
       "elapsed_seconds": 95.117,
@@ -421,7 +421,7 @@
       }
     },
     {
-      "fixture_id": "Arc 4 - Volume 10-chunk-34",
+      "fixture_id": "local_volume010-chunk-34",
       "repetition": 3,
       "status": "passed",
       "elapsed_seconds": 81.649,

@@ -1,5 +1,5 @@
 {
- "grimgar03": {
+ "seriesb03": {
   "untuned": {
    "n": 340,
    "disagree_share": 0.3352941176470588,
@@ -15,7 +15,7 @@
    "headroom": 0.09018567639257294
   }
  },
- "index18": {
+ "setcx18": {
   "untuned": {
    "n": 82,
    "disagree_share": 0.2804878048780488,
@@ -31,7 +31,7 @@
    "headroom": 0.20224719101123592
   }
  },
- "mushoku16": {
+ "seriesa16": {
   "untuned": {
    "n": 9,
    "disagree_share": 0.3333333333333333,
@@ -47,7 +47,7 @@
    "headroom": 0.2
   }
  },
- "owarimonogatari3": {
+ "seriesd3": {
   "untuned": {
    "n": 153,
    "disagree_share": 0.4444444444444444,

@@ -13,7 +13,7 @@
       "worst_book_pct": 0.0,
       "incomplete": [
         {
-          "book": "grimgar03__single",
+          "book": "seriesb03__single",
           "status": "failed",
           "accepted": 0,
           "total": 49
@@ -31,7 +31,7 @@
   },
   "per_book": [
     {
-      "book": "grimgar03__single",
+      "book": "seriesb03__single",
       "model": "<unrecorded>",
       "status": "failed",
       "total_chunks": 49,
@@ -39,7 +39,7 @@
       "completion_pct": 0.0
     },
     {
-      "book": "mushoku16__single",
+      "book": "seriesa16__single",
       "model": "qwen3-14b",
       "status": "complete",
       "total_chunks": 45,
@@ -47,7 +47,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "owarimonogatari3__single",
+      "book": "seriesd3__single",
       "model": "qwen3-14b",
       "status": "complete",
       "total_chunks": 110,

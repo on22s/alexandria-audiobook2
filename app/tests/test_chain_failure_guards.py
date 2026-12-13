@@ -742,7 +742,7 @@ class CloudEvaluationProvenanceTests(unittest.TestCase):
                     self.assertEqual({'host': platform.node(), 'gpu': 'Fixture GPU, 24576 MiB', 'backend': 'CUDA'},
                                      json.loads(record['environment']))
                     args = record['argv']
-                    self.assertEqual(['index18', 'mushoku16', 'owarimonogatari3'],
+                    self.assertEqual(['setcx18', 'seriesa16', 'seriesd3'],
                                      args[args.index('--books') + 1:args.index('--base_url')])
                 else:
                     self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
@@ -957,7 +957,7 @@ class RegressionChainExitTests(unittest.TestCase):
                 self.assertIn("chunks completed", result.stdout)
                 self.assertEqual(prior, config.read_bytes())
                 self.assertEqual(prior, (logs / "config.json.regression_backup").read_bytes())
-                output = root / "ab_test_runtime/regression/grimgar03_regression.json"
+                output = root / "ab_test_runtime/regression/seriesb03_regression.json"
                 if returncode == 0:
                     self.assertEqual([], json.loads(output.read_text()))
                 else:
@@ -1026,7 +1026,7 @@ class IndependentChainSummaryTests(unittest.TestCase):
                     if count == 3:
                         self.assertEqual(prior, (logs / "config.json.tpv_backup").read_bytes())
                         self.assertEqual(failures, result.stdout.count("rc=7"))
-                        for book in ("grimgar03", "mushoku16", "owarimonogatari3"):
+                        for book in ("seriesb03", "seriesa16", "seriesd3"):
                             self.assertIn("Split into 1 chunk", (logs / f"tpv_{book}.log").read_text())
                         self.assertIn("THREE-PASS VALIDATION DONE", result.stdout)
                     else:

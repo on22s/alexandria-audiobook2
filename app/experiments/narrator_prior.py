@@ -2,14 +2,14 @@
 
 `narration_signal` found the cause of the 16-point book gap: the pipeline reads
 neighbouring narration to find the speaker, and first-person narration rarely
-names anyone. mushoku16's adjacent narration names the true speaker 35.3% of
-the time against grimgar03's 77.6%, and both books score the same (43.1% vs
+names anyone. seriesa16's adjacent narration names the true speaker 35.3% of
+the time against seriesb03's 77.6%, and both books score the same (43.1% vs
 45.0%) on the rows where that signal is absent. The gap is composition over one
 feature.
 
 That diagnosis implies first-person books need a signal the pipeline does not
 currently use, and it names the obvious one: the narrator is a KNOWN CONSTANT
-who speaks a large share of all lines. In mushoku16, Rudeus narrates and 38% of
+who speaks a large share of all lines. In seriesa16, Rudeus narrates and 38% of
 gold lines are his - the single most predictive fact available about the book,
 and nothing in the prompt mentions it.
 
@@ -27,9 +27,9 @@ its diagnostic gain reversed in production.
 THE CONTROL IS THE SECOND BOOK, and the prediction is asymmetric. If the
 diagnosis is right:
 
-    mushoku16 (first-person)   should GAIN - the prior supplies what the
+    seriesa16 (first-person)   should GAIN - the prior supplies what the
                                narration does not
-    grimgar03 (third-person)   should be flat or slightly worse - the narration
+    seriesb03 (third-person)   should be flat or slightly worse - the narration
                                already names people, and Haruhiro speaks only
                                28% of lines
 
@@ -64,7 +64,7 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "mushoku16")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesa16")
 GOLD = os.environ.get("EXPERIMENT_GOLD", "fixtures/attribution_gold_random.json")
 GOLD_PATH = APP + GOLD
 BASE_URL = os.environ.get("EXPERIMENT_BASE_URL", "http://127.0.0.1:8090/v1")
@@ -74,7 +74,7 @@ TAG = os.environ.get("EXPERIMENT_TAG", "local-llamacpp")
 # the accuracy of that guess. Production would take it from book metadata or a
 # one-off LLM call, neither of which is what is being measured here.
 NARRATOR = os.environ.get("EXPERIMENT_NARRATOR",
-                          "RUDEUS" if BOOK == "mushoku16" else "HARUHIRO")
+                          "RUDEUS" if BOOK == "seriesa16" else "HARUHIRO")
 BATCH = 25
 MAX_UNATTRIBUTED = float(os.environ.get("EXPERIMENT_MAX_UNATTRIBUTED", "0.25"))
 
@@ -124,8 +124,8 @@ record = ExperimentRecord(
     environment=json.loads(_env) if _env else None,
     notes=f"Naming the narrator ({NARRATOR}) in the system prompt. Designed "
           f"from the narration-signal diagnosis: first-person narration names "
-          f"the speaker 35.3% of the time in mushoku16 against 77.6% in "
-          f"grimgar03. Predicts a gain on the first-person book and none on "
+          f"the speaker 35.3% of the time in seriesa16 against 77.6% in "
+          f"seriesb03. Predicts a gain on the first-person book and none on "
           f"the third-person control.")
 record.enable_checkpoint(os.path.join(
     REPO, "ab_test_runtime", "experiments",

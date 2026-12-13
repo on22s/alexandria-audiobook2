@@ -127,6 +127,8 @@ def consistency(zip_path, clips, rng, workdir):
 
 
 def main():
+    from experiments.local_dataset import get_local_dataset_stem
+
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--fidelity", default=os.path.join(
         REPO, "ab_test_runtime", "experiments", "library_voice_fidelity.json"))
@@ -151,7 +153,7 @@ def main():
                             key=lambda kv: kv[1].get("ecapa") if
                             kv[1].get("ecapa") is not None else 9):
         ds = rec.get("dataset") or ""
-        zp = find_zip(ds, idx)
+        zp = find_zip(get_local_dataset_stem(REPO, ds), idx)
         if not zp:
             rows.append({"adapter": name, "dataset": ds, "error": "no zip"})
             continue

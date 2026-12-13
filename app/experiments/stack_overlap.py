@@ -1,6 +1,6 @@
 """Why does the SAME model score 11 points higher through llama.cpp?
 
-The base Qwen3-14B scores 68.8% on grimgar03 in bf16 through transformers
+The base Qwen3-14B scores 68.8% on seriesb03 in bf16 through transformers
 (`distill_eval`) and 79.7% at Q4_K_M through llama.cpp (`lora_serving_eval`),
 on identical gold rows. Quantisation is supposed to COST accuracy, not add
 eleven points, so one of those numbers is describing the harness rather than

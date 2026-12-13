@@ -41,8 +41,8 @@ class ResultsIndexImportTests(unittest.TestCase):
                 ('fifth', {'gold_path': 'app/fixtures/attribution_gold_newbook.json'}, 'newbook'),
                 ('provisional', {'gold_path': 'app/fixtures/attribution_gold_fifth-volume_provisional.json'}, 'fifth-volume'),
                 ('explicit', {'book': 'recorded-book', 'gold_path': 'attribution_gold_other.json'}, 'recorded-book'),
-                ('historical', {'gold_path': 'app/fixtures/attribution_gold_random.json'}, 'mushoku16'),
-                ('directory', {'gold_path': '/grimgar03/attribution_gold_newbook.json'}, 'newbook'),
+                ('historical', {'gold_path': 'app/fixtures/attribution_gold_random.json'}, 'seriesa16'),
+                ('directory', {'gold_path': '/seriesb03/attribution_gold_newbook.json'}, 'newbook'),
                 ('windows', {'gold_path': r'C:\fixtures\attribution_gold_newbook.json'}, 'newbook'),
                 ('row', {'gold_path': 'attribution_gold_first.json'}, 'row-book'),
             ]
