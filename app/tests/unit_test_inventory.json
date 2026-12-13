@@ -6716,6 +6716,7 @@
     , "tests.test_epub_extraction_report.EpubExtractionReportTests.test_unresolved_duplicate_and_outside_targets_are_explicit"
     , "tests.test_epub_extraction_report.EpubReportUploadTests.test_export_warning_is_visible_without_report_opt_in"
     , "tests.test_epub_extraction_report.EpubReportUploadTests.test_opt_in_response_matches_published_text_and_default_upload"
+    , "tests.test_epub_extraction_report.EpubReportUploadTests.test_upload_keeps_both_warning_translations_without_report"
     , "tests.test_epub_extraction_report.EpubReportUploadTests.test_upload_surfaces_missing_and_ambiguous_spine_refusals"
     , "tests.test_epub_extraction_report.EpubSpineResolutionAndMissingResourceTests.test_a_text_item_cannot_read_an_image_items_exact_file"
     , "tests.test_epub_extraction_report.EpubSpineResolutionAndMissingResourceTests.test_a_text_item_cannot_read_another_items_exact_file"
@@ -6749,6 +6750,7 @@
   ]
   , "test_epub_extraction_report_js": [
     "tests.test_epub_extraction_report_js.EpubExtractionReportJsTests.test_api_report_flag_is_explicit_and_does_not_change_batch_default"
+    , "tests.test_epub_extraction_report_js.EpubExtractionReportJsTests.test_localized_encoding_warning_alone_and_with_rebuilt_navigation"
     , "tests.test_epub_extraction_report_js.EpubExtractionReportJsTests.test_real_upload_handler_fences_reports_and_uses_text_only"
   ]
   , "test_epub_head_metadata": [
@@ -7160,8 +7162,12 @@
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_short_declared_encoding_can_be_rewritten_at_the_byte_limit"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_undecodable_auxiliary_bytes_are_not_replaced"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_unreadable_auxiliary_xhtml_keeps_the_output_refusal"
+    , "tests.test_epub_readaloud.ShortChineseNavigationTests.test_book_title_does_not_vote_for_a_chapter_label"
+    , "tests.test_epub_readaloud.ShortChineseNavigationTests.test_chinese_typography_is_neutral_in_both_readings"
+    , "tests.test_epub_readaloud.ShortChineseNavigationTests.test_exact_heading_beats_a_shared_fuzzy_prefix"
     , "tests.test_epub_readaloud.ShortChineseNavigationTests.test_gbk_labels_survive_utf8_chapters"
     , "tests.test_epub_readaloud.ShortChineseNavigationTests.test_only_an_all_chinese_tie_uses_package_evidence"
+    , "tests.test_epub_readaloud.ShortChineseNavigationTests.test_only_toc_links_vote_for_the_navigation_encoding"
     , "tests.test_epub_readaloud.ShortChineseNavigationTests.test_script_and_level_one_decide_without_headings"
     , "tests.test_epub_readaloud.ShortChineseNavigationTests.test_target_heading_overrules_character_tier"
     , "tests.test_epub_readaloud.ShortChineseNavigationTests.test_unresolved_titles_warn_even_without_the_optional_report"

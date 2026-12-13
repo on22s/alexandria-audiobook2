@@ -2182,7 +2182,7 @@ def get_chinese_navigation_encoding(utf8, declared):
         common = total = 0
         for char in text:
             if char.isascii() or re.fullmatch(
-                    r'[\u3000-\u303f\u2010-\u2027\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]', char):
+                    r'[·°¨™□\u2010-\u2027\u2160-\u217f\u3000-\u303f\uff01-\uff65]', char):
                 continue
             if not ('\u3400' <= char <= '\u4dbf' or '\u4e00' <= char <= '\u9fff'):
                 return None
@@ -2215,18 +2215,11 @@ def _get_navigation_labels(text):
     visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
     # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
     root = ET.fromstring(visible)  # nosec B314
-    labels = []
-    for node in root.iter():
-        tag = node.tag.rpartition('}')[2]
-        if tag in ('navPoint', 'pageTarget', 'navTarget'):
-            label, href = get_ncx_point_target(node)
-            labels.append((label, href, False))
-        elif tag == 'a':
-            labels.append((''.join(node.itertext()), node.get('href'), True))
-        elif tag == 'li':
-            for child in node.findall('{*}span'):
-                labels.append((''.join(child.itertext()), None, True))
-    return labels
+    nav = get_toc_navigation(root)
+    if nav is not None:
+        return [(''.join(link.itertext()), link.get('href'), True)
+                for link in nav.findall('.//{*}a') if link.get('href')]
+    return [(*get_ncx_point_target(point), False) for point in root.findall('.//{*}navPoint')]
 
 
 def _get_short_navigation_reading(raw, resource, evidence, *, exporting):

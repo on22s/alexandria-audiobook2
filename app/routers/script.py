@@ -1764,10 +1764,13 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         if include_navigation_only or include_report:
             if extracted is None:
                 extracted = {}
-            previous = extracted.get('readaloud_warning', '')
-            extracted.update(readaloud_warning=(previous + ' ' + warning).strip(),
-                             readaloud_warning_key='script.upload.ambiguous-navigation',
-                             readaloud_warning_values={})
+            if extracted.get('readaloud_warning'):
+                extracted['readaloud_warning'] += ' ' + warning
+                extracted['ambiguous_navigation_encoding'] = True
+            else:
+                extracted.update(readaloud_warning=warning,
+                                 readaloud_warning_key='script.upload.ambiguous-navigation',
+                                 readaloud_warning_values={})
     if include_navigation_only:
         return text, extracted, navigation_only
     if extracted is not None:
@@ -2892,7 +2895,8 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 "publication_status": publication['metadata_status'] if publication is not None else 'not_captured',
                 "publication_warnings": publication['warnings'] if publication is not None else [],
                 **{key: extraction_report[key] for key in (
-                    'readaloud_warning', 'readaloud_warning_key', 'readaloud_warning_values')
+                    'readaloud_warning', 'readaloud_warning_key', 'readaloud_warning_values',
+                    'ambiguous_navigation_encoding')
                     if extraction_report and key in extraction_report},
                 **({'extraction_report': extraction_report} if include_extraction_report else {})}
     except BaseException as error:

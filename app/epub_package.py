@@ -933,7 +933,8 @@ class EpubNavigationEvidence:
                     if fragment is None:
                         continue
                 targets.setdefault(path, []).append((choice, _normalize_toc_label(label), fragment))
-        matches = set()
+        exact = set()
+        fuzzy = set()
         for path, candidates in targets.items():
             try:
                 text = decode_epub_markup(self.read_member(path), resource=path, errors='strict')
@@ -946,7 +947,10 @@ class EpubNavigationEvidence:
             fragments = {fragment for _, _, fragment in candidates if fragment}
             anchors = {}
             for node in root.iter():
-                if node.tag.rpartition('}')[2] in ('title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
+                tag = node.tag.rpartition('}')[2]
+                if tag == 'title':
+                    continue  # Chapters often repeat the book title in their metadata.
+                if tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
                     headings.add(_normalize_toc_label(''.join(node.itertext())))
                 if node.get('id') in fragments:
                     anchors[node.get('id')] = _normalize_toc_label(''.join(node.itertext()))
@@ -963,12 +967,17 @@ class EpubNavigationEvidence:
                 if first.strip():
                     headings.add(_normalize_toc_label(first.strip().splitlines()[0]))
             for choice, label, fragment in candidates:
-                for heading in headings | {anchors.get(fragment, '')}:
-                    if label and (label == heading or (
-                            max(len(label), len(heading)) <= 500
-                            and difflib.SequenceMatcher(None, label, heading).ratio() >= _TITLE_PRESENT_RATIO)):
-                        matches.add(choice)
-                        break
+                if not label:
+                    continue
+                if label in headings or label == anchors.get(fragment):
+                    exact.add(choice)
+                elif not exact and len(label) <= 500:
+                    for heading in headings | {anchors.get(fragment, '')}:
+                        if (len(heading) <= 500
+                                and difflib.SequenceMatcher(None, label, heading).ratio() >= _TITLE_PRESENT_RATIO):
+                            fuzzy.add(choice)
+                            break
+        matches = exact or fuzzy
         return next(iter(matches)) if len(matches) == 1 else None
 
     @cached_property

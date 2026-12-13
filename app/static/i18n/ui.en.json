@@ -4400,6 +4400,7 @@
   "script.translated-edition.pair.label": "Installed language pair",
   "script.translated-edition.refresh": "Refresh installed pairs",
   "script.translated-edition.title": "Preview a translated edition (proposal only)",
+  "script.upload.ambiguous-navigation": "The EPUB table of contents can be read in two encodings. Check the chapter titles before recording. The declared encoding was kept.",
   "script.upload.label": "Select Book/Novel (Text, Markdown, EPUB, or DOCX)",
   "script.upload.loading": "Loading file...",
   "script.upload.no-file": "No file loaded. Please select a text file first.",

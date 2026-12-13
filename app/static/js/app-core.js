@@ -3122,6 +3122,16 @@
             panel.open = false;
         }
         function getReadaloudWarning(upload) {
+            if (upload.readaloud_warning_key === 'script.upload.ambiguous-navigation' || upload.ambiguous_navigation_encoding) {
+                const notice = t('script.upload.ambiguous-navigation', 'The EPUB table of contents can be read in two encodings. Check the chapter titles before recording. The declared encoding was kept.');
+                if (upload.ambiguous_navigation_encoding) {
+                    return joinUiSentences([getReadaloudExportWarning(upload), notice]);
+                }
+                return notice;
+            }
+            return getReadaloudExportWarning(upload);
+        }
+        function getReadaloudExportWarning(upload) {
             const values = upload.readaloud_warning_values;
             switch (upload.readaloud_warning_key) {
                 case 'script.upload.unsafe-member':

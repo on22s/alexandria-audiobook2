@@ -1892,15 +1892,17 @@ class ShortChineseNavigationTests(unittest.TestCase):
     """#2957. Both readings are strict. Only one belongs in the audiobook."""
 
     def _check(self, label, *, codec='utf-8', declaration='GBK', heading='', body='Body text.',
-               chapter_codec='utf-8', expected=None, warning=False, fragment=''):
+               chapter_codec='utf-8', expected=None, warning=False, fragment='', book_title='Book'):
         from routers.script import extract_epub_text
         expected = expected or label
         chapter = (f'<?xml version="1.0" encoding="{chapter_codec}"?>'
-                   f'<html xmlns="{er.XHTML_NS}"><head><title>Book</title></head>'
+                   f'<html xmlns="{er.XHTML_NS}"><head><title>{book_title}</title></head>'
                    f'<body>{heading}<p>{body}</p></body></html>').encode(chapter_codec)
         source = _make_single_chapter_epub(er.XHTML_MEDIA_TYPE, chapter)
         with zipfile.ZipFile(io.BytesIO(source)) as archive:
             nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
+            opf = archive.read('OEBPS/content.opf').replace(b'Single Chapter', book_title.encode())
+        source = _put_member(source, 'OEBPS/content.opf', opf)
         for name, template in (('nav.xhtml', nav), ('toc.ncx', _NCX)):
             with self.subTest(member=name, label=label, declaration=declaration):
                 header = f'<?xml version="1.0" encoding="{declaration}"?>'.encode()
@@ -1939,6 +1941,42 @@ class ShortChineseNavigationTests(unittest.TestCase):
                         bundle = get_spine_documents(raw)
                         self.assertEqual(expected, get_ncx_points(raw, bundle[3], bundle[0])[0]['label'])
 
+    def test_chinese_typography_is_neutral_in_both_readings(self):
+        for label in ('序·一', '卷Ⅱ', '卷ⅳ', '卷１', '卷Ａ'):
+            self._check(label)
+        for mark in '·•Ⅰⅿ１Ａｚ°¨™□':
+            with self.subTest(mark=mark):
+                self.assertEqual('tie', alignment.get_chinese_navigation_encoding('卷' + mark, '卷'))
+                self.assertEqual('tie', alignment.get_chinese_navigation_encoding('卷', '卷' + mark))
+
+    def test_exact_heading_beats_a_shared_fuzzy_prefix(self):
+        for label in ('Chapter 12 尴尬', '1. 尴尬', 'Part 1 尾聲'):
+            self._check(label, heading=f'<h2>{label}</h2>')
+        self._check('1. 尴尬', heading='<h2>1. 尴尬!</h2>')
+        self._check('Chapter 12 缁堢珷', codec='gbk', heading='<h2>Chapter 12 缁堢珷</h2>')
+
+    def test_book_title_does_not_vote_for_a_chapter_label(self):
+        # The declared reading matches the book title repeated in the XHTML head.
+        self._check('终章', book_title='缁堢珷')
+
+    def test_only_toc_links_vote_for_the_navigation_encoding(self):
+        # The TOC alone ties. Counting 前言 elsewhere would force UTF-8.
+        header = '<?xml version="1.0" encoding="GBK"?>'
+        for kind in ('landmarks', 'page-list', 'toc'):
+            page = ('<html xmlns:epub="http://www.idpf.org/2007/ops">'
+                    '<nav epub:type="toc"><a href="one">尾聲</a></nav>'
+                    f'<nav epub:type="{kind}"><a href="two">前言</a></nav></html>')
+            with self.subTest(kind=kind):
+                raw, warnings = alignment.get_epub_navigation_import_bytes((header + page).encode(), 'nav.xhtml')
+                self.assertIn('灏捐伈', raw.decode())
+                self.assertEqual(['ambiguous_navigation_encoding'], [w['reason'] for w in warnings])
+        ncx = (_NCX.replace(b'Chapter One', '尾聲'.encode()).replace(
+            b'</ncx>', ('<pageList><pageTarget><navLabel><text>前言</text></navLabel>'
+                        '<content src="two"/></pageTarget></pageList></ncx>').encode()))
+        raw, warnings = alignment.get_epub_navigation_import_bytes(header.encode() + ncx, 'toc.ncx')
+        self.assertIn('灏捐伈', raw.decode())
+        self.assertEqual(['ambiguous_navigation_encoding'], [w['reason'] for w in warnings])
+
     def test_target_heading_overrules_character_tier(self):
         self._check('尴尬', heading='<h2>尴尬</h2>')
         self._check('尴尬', heading='<p>Opening.</p><p id="part">尴尬</p>', fragment='#part')
@@ -1952,7 +1990,8 @@ class ShortChineseNavigationTests(unittest.TestCase):
         self._check('二月', declaration='GB18030')
         # A tie on the first label must not mask evidence in a later link.
         pooled = ('<?xml version="1.0" encoding="GBK"?>'
-                  '<nav><a href="a">尾聲</a><a href="b">前言</a></nav>').encode()
+                  '<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+                  '<a href="a">尾聲</a><a href="b">前言</a></nav>').encode()
         prepared = alignment.get_epub_navigation_export_bytes(pooled)
         self.assertIn(b'utf-8', prepared.lower())
         self.assertEqual(['尾聲', '前言'], [a.text for a in ET.fromstring(prepared)])
