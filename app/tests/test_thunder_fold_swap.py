@@ -167,7 +167,7 @@ class FoldSwapArchiveParityTests(unittest.TestCase):
         archived = load_archived_builder_with_forward_context(root)
         self.assertEqual(set(split['train_books']), archived.EVAL_BOOKS)
         # One book passes the 200-quote sample cap; the rest stay small.
-        sizes = dict(zip(sorted(split['train_books']), [5, 30, 201, 40, 12, 60, 25, 8, 3]))
+        sizes = dict(zip(sorted(split['train_books']), [5, 30, 201, 40, 12, 60, 25, 8, 3], strict=True))
         with tempfile.TemporaryDirectory() as tmp:
             pdnc = Path(tmp)
             for name in split['train_books'] + split['evaluation_books']:
@@ -203,5 +203,5 @@ class FoldSwapArchiveParityTests(unittest.TestCase):
                 expected.extend(row for start in starts if (row := archived.make_example(book, entries, start, roster)))
         self.assertGreater(len(expected), 20)
         self.assertEqual(len(expected), len(built))
-        for index, (want, got) in enumerate(zip(expected, built)):
+        for index, (want, got) in enumerate(zip(expected, built, strict=True)):
             self.assertEqual(want, got, index)
