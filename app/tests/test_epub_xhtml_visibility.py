@@ -190,7 +190,29 @@ class XhtmlVisibilityTests(unittest.TestCase):
         label = f'<foreignObject><span xmlns="{XHTML_NS}">'
         end = '</span></foreignObject>'
         latin = '<ruby>Tokyo<rp>(</rp><rt>Tōkyō</rt><rp>)</rp></ruby>'
+        pair = f'{start}<text>X</text><text>Y</text></svg>'
+        math = '<math xmlns="http://www.w3.org/1998/Math/MathML">'
+        variables = f'{math}<mi>x</mi><mi>y</mi></math>'
         for body, spoken, reference, source, target in (
+                # Inside a ruby base, graphic labels stay in the same spoken run.
+                (f'See <ruby>A{pair}<rt>r</rt></ruby> end.',
+                 'See AXY end.', 'See A X Y end.', 'See AXYr end.', 'See A X Y r end.'),
+                (f'See <ruby>A{math}<mi>x</mi><mo>+</mo><mi>y</mi></math><rt>r</rt></ruby> end.',
+                 'See Ax+y end.', 'See A x + y end.', 'See Ax+yr end.', 'See A x + y r end.'),
+                (f'See <ruby>{variables}<rt>ex why</rt></ruby> end.',
+                 'See xy end.', 'See x y end.', 'See xyex why end.', 'See x y ex why end.'),
+                (f'See <ruby>{start}<title>X</title><text>Y</text></svg><rp>(</rp><rt>r</rt><rp>)</rp></ruby> end.',
+                 'See XY end.', 'See X Y end.', 'See XY(r) end.', 'See X Y ( r ) end.'),
+                (f'See <ruby>漢{pair}<rt>kan</rt></ruby> end.',
+                 'See 漢XY end.', 'See 漢 X Y end.', 'See 漢XYkan end.', 'See 漢 X Y kan end.'),
+                (f'See <ruby>A{variables}<rt>r</rt></ruby> end.',
+                 'See Axy end.', 'See A x y end.', 'See Axyr end.', 'See A x y r end.'),
+                (f'See <em><ruby>A{variables}<rt>r</rt></ruby></em> end.',
+                 'See Axy end.', 'See A x y end.', 'See Axyr end.', 'See A x y r end.'),
+                (f'See <ruby>A{start}<text>X</text></svg><rt>r</rt></ruby> end.',
+                 'See AX end.', 'See A X end.', 'See AXr end.', 'See A X r end.'),
+                (f'See <ruby><rb>A{pair}</rb><rt>r</rt></ruby> end.',
+                 'See AXY end.', 'See A X Y end.', 'See AXYr end.', 'See A X Y r end.'),
                 (f'See{start}{label}X<ruby>R<rt> </rt></ruby>{end}<text>T</text></svg>end.',
                  'SeeXR Tend.', 'See X R T end.', 'SeeXR  Tend.', 'See X R T end.'),
                 (f'See{start}{label}X<ruby>R<rt>r</rt><rp> </rp></ruby>{end}<text>T</text></svg>end.',
@@ -233,7 +255,6 @@ class XhtmlVisibilityTests(unittest.TestCase):
         # Import also sees the outer graphic. Its labels must not pad the inner one.
         svg = f'<svg xmlns="{ns}"><foreignObject>'
         svg_end = '</foreignObject></svg>'
-        math = '<math xmlns="http://www.w3.org/1998/Math/MathML">'
         icon = f'<svg xmlns="{ns}"><rect/><text>B</text></svg>'
         para = f'<p xmlns="{XHTML_NS}">'
         block = f'<div xmlns="{XHTML_NS}"><p>One.</p><p>A{icon}c.</p></div>'

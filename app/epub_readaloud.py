@@ -2142,7 +2142,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
             else:
                 # Keep every source character for cloning, but let only
                 # the spoken form affect the surrounding label gaps.
-                ruby = not in_ruby and tag == RUBY_TAG and labels.in_graphic
+                ruby = not in_ruby and tag == RUBY_TAG
                 if ruby:
                     space, _ = labels.consume_ruby(_collect_ruby_element(child, excluded))
                     if space:

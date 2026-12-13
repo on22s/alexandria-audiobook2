@@ -3002,7 +3002,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                         fallback_depth += 1
                     elif local == _RUBY_READING_TAG and not fallback_depth:
                         ruby.start_reading()
-                elif local == _RUBY_TAG and labels.in_graphic:
+                elif local == _RUBY_TAG:
                     # The standalone alignment CLI has the repo root on
                     # sys.path. The app imports its modules by bare name.
                     try:
