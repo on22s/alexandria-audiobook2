@@ -11842,11 +11842,13 @@
   ]
   , "test_model_system": [
     "tests.test_model_system.ModelSystemTests.test_adjacent_system_rows_share_only_the_outside_punctuation"
+    , "tests.test_model_system.ModelSystemTests.test_analysis_without_recorded_pairs_is_read_at_its_admitted_depth"
     , "tests.test_model_system.ModelSystemTests.test_auto_prefix_accepts_folded_apostrophe_before_quote_spans"
     , "tests.test_model_system.ModelSystemTests.test_auto_prefix_checks_terms_hidden_by_a_literal_opener"
     , "tests.test_model_system.ModelSystemTests.test_auto_reply_spans_read_masked_source_for_hint_context"
     , "tests.test_model_system.ModelSystemTests.test_batch_jobs_send_the_flag_only_for_the_selected_book"
     , "tests.test_model_system.ModelSystemTests.test_compact_labels_reach_the_script_without_a_full_text_retry"
+    , "tests.test_model_system.ModelSystemTests.test_continued_system_message_drops_each_paragraph_opener"
     , "tests.test_model_system.ModelSystemTests.test_dash_line_keeps_interior_dashes_and_strips_two_char_separators"
     , "tests.test_model_system.ModelSystemTests.test_dash_line_keeps_trailing_system_marks"
     , "tests.test_model_system.ModelSystemTests.test_disabled_auto_keeps_ordinary_boundaries_and_bracket_system_narration"
@@ -11906,6 +11908,7 @@
     , "tests.test_model_system.ModelSystemTests.test_silent_characters_before_a_literal_mark_keep_word_positions"
     , "tests.test_model_system.ModelSystemTests.test_sizing_and_identity_follow_the_setting_and_quotes_only_stays_local"
     , "tests.test_model_system.ModelSystemTests.test_snapshot_uses_the_admitted_choice"
+    , "tests.test_model_system.ModelSystemTests.test_spaced_carried_closer_stays_with_the_speech_before_a_system_message"
     , "tests.test_model_system.ModelSystemTests.test_speech_before_system_mark_keeps_its_speaker"
     , "tests.test_model_system.ModelSystemTests.test_stray_marks_cannot_unpair_a_different_message"
     , "tests.test_model_system.ModelSystemTests.test_system_alignment_refuses_inconsistent_label_evidence"
