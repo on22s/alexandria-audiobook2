@@ -66,7 +66,8 @@ from llm_provider import get_run_fingerprint_identity
 from narrator_prompt import get_valid_narrator_name, is_narrator_attested
 from bracket_roles import (BRACKET_ROLES, BRACKET_ROLES_KEY, BRACKET_SHAPES,
                            get_book_bracket_roles, get_bracket_gate_rows,
-                           get_bracket_paragraphs, get_bracket_role_rows, get_bracket_roles)
+                           get_bracket_paragraphs, get_bracket_role_rows, get_bracket_roles,
+                           get_html_hint_prompt)
 from script_preflight import audit_unicode_text
 from source_normalization import normalize_known_source_corruptions
 from three_pass_generate import (_load_three_pass_checkpoint,
@@ -132,8 +133,12 @@ from alexandria_alignment import (
     get_tolerant_xhtml_markup,
     Html5CommentMixin,
     get_xhtml_text_cut,
-    EPUB_CORRUPT_ARCHIVE_ERRORS,
+    EPUB_CORRUPT_ARCHIVE_ERRORS, EPUB_XML_DECL_MAX_BYTES,
     decode_epub_markup,
+    EpubMarkupRefusal,
+    get_epub_mixed_encoding_count,
+    get_epub_navigation_export_bytes,
+    get_epub_utf8_recovery,
     validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_safe_epub_member_name,
@@ -142,7 +147,7 @@ from alexandria_alignment import (
 )
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_navigation_omissions,
                           EpubMissingSpineResourceError, EpubResourceResolver,
-                          get_declared_manifest_paths,
+                          _prepare_navigation_import, get_declared_manifest_paths,
                           get_epub_manifest, get_epub_package, get_epub_toc_entries,
                           get_spine_index_by_key, get_spine_itemrefs,
                           is_html_document, is_linear_spine_item,
@@ -1354,6 +1359,16 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     return text, positions, anchor_counts, xml_stats
 
 
+def _apply_epub_encoding_warnings(report, data, visible, member, spine_index):
+    """Report only text kept in the script, under its own source encoding."""
+    for reason, count in (
+            ('literal_replacement_character', visible.count('\ufffd')),
+            ('ambiguous_mixed_encoding', get_epub_mixed_encoding_count(data, visible))):
+        if count:
+            report.apply_row('encoding_warning', resource=member, spine_index=spine_index,
+                             reason=reason, count=count)
+
+
 def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, include_report=False,
                       include_navigation_only=False):
     """Extract plain text from an EPUB file, ordered by spine (reading order).
@@ -1471,9 +1486,39 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 reason = 'unsafe_navigation_replaced_by_ncx' if used_ncx else 'unsafe_navigation_skipped'
             skipped.append((member, reason))
         navigation = skipped + navigation
+        navigation_head = None
+        if report is not None or (include_navigation_only and blocker is None):
+            # Export also keeps NCX files that supplied no titles. Check
+            # their retained bytes even when the upload omits the report.
+            reported = {resource for resource, _ in navigation}
+            checked = {resource for resource, reason in navigation if reason == 'selected_epub2_navigation'}
+            for item in toc_manifest.values():
+                if not is_ncx_document(item['media_type']):
+                    continue
+                try:
+                    member, _ = resolver.resolve(item['path'], context='navigation document')
+                except EpubAmbiguousResourceError:
+                    continue
+                if member and member not in checked and is_safe_epub_member_name(member):
+                    checked.add(member)
+                    if blocker is not None and member in reported:
+                        continue
+                    raw = zf.read(member)
+                    if report is not None and member not in reported:
+                        _prepare_navigation_import(raw, member, report)
+                    if blocker is None:
+                        try:
+                            get_epub_navigation_export_bytes(raw, member, retained_only=True)
+                        except EpubMarkupRefusal as error:
+                            blocker = error
         if report is not None:
             for resource, reason in navigation:
                 report.apply_row('navigation_source', resource=resource, reason=reason)
+                if reason in ('selected_epub2_navigation', 'selected_epub3_navigation'):
+                    # Inserted titles use the navigation codec, not the chapter's.
+                    # Keep only the bounded declaration for the report.
+                    with zf.open(resource) as stream:
+                        navigation_head = (resource, stream.read(EPUB_XML_DECL_MAX_BYTES + 3))
         toc_by_path = {}
         for path, fragment, label in toc_entries:
             toc_by_path.setdefault(path, []).append((fragment, label))
@@ -1632,6 +1677,12 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             hidden_count = xml_stats['hidden_elements']
             first_hidden_location = xml_stats['first_hidden_location']
             hidden_anchors = xml_stats['hidden_anchors']
+            if report is not None:
+                recovered_page = get_epub_utf8_recovery(html_bytes)
+                if recovered_page is not None:
+                    report.apply_row('encoding_warning', resource=href, spine_index=spine_index,
+                                     reason='recovered_utf8', count=1)
+                _apply_epub_encoding_warnings(report, recovered_page or html_bytes, text, href, spine_index)
             body_characters = len(text.strip())
             processed_paths.add(href)
             decisions = (_get_epub_toc_title_decisions(text, anchor_positions, targets,
@@ -1644,6 +1695,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     report.apply_resource_recovery(
                         context='spine', spine_index=spine_index, item_id=item_id,
                         href=declared_href, member=href)
+                if navigation_head is not None:
+                    member, head = navigation_head
+                    titles = '\n'.join(row['label'] for row in decisions
+                                       if row['reason'] == 'insert_navigation_label')
+                    _apply_epub_encoding_warnings(report, head, titles, member, spine_index)
                 for decision in decisions:
                     report.apply_row('navigation_target', resource=href, spine_index=spine_index,
                                      coordinate_scope='plain_resource_before_titles_and_normalization',
@@ -4416,6 +4472,7 @@ def build_recovery_detail(checkpoint):
             unquoted_must_be_narrator=failed.get("unquoted_must_be_narrator", True))
         sys_prompt = (get_auto_segment_prompt(sys_prompt) if failed.get("auto_quote_roles")
                       else apply_segment_gate_controls(sys_prompt, gate_params))
+        sys_prompt += get_html_hint_prompt(failed.get("html_hints"))
         user_prompt = usr_template.format(chunk=failed["source"])
         unit = {"failed_chunk": failed.get("chunk"), "chunks_total": failed.get("chunks_total"),
                 "source": failed["source"]}
@@ -4740,6 +4797,8 @@ def _refuse_recovery_receipt_mismatch(mismatch):
     run_spec_receipt.RECOMPUTED_FIELDS order.
     """
     field = 'receipt.' + mismatch['field'].removeprefix('receipt.')
+    if field == 'receipt.sha256':
+        field = 'receipt.seal'
     if field == 'receipt.spec':
         _refuse_recovery_setup_change(mismatch['expected'], mismatch['found'], field=field)
     _refuse_recovery_identity(field=field, expected=mismatch['expected'], found=mismatch['found'])
@@ -4815,7 +4874,8 @@ def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=F
             expected=len(admitted_records), found=chunks_done)
     if not _completed_prefix_matches(
             checkpoint.get('segmented'), [record['text'] for record in admitted_records],
-            chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec)):
+            chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec),
+            bracket_roles=spec["params"].get("bracket_roles")):
         _refuse_recovery_evidence(field='checkpoint.segmented')
     params = spec['params']
     # Older workers could save the failed unit's quote controls without a
@@ -5478,6 +5538,9 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             if expected_pass == 'instruct':
                 if not isinstance(annotated, list) or len(annotated) > len(named):
                     _refuse_recovery_evidence(field='checkpoint.annotated')
+                # This cannot fire today. Every index passed the segmented range
+                # check and named has the same length. Keep guarding named[index]
+                # in case either earlier check changes.
                 if any(type(index) is not int or not 0 <= index < len(named) for index in indices):
                     _refuse_recovery_evidence(field='checkpoint.failed.indices.named_range')
                 for position, index in enumerate(indices):
@@ -5729,7 +5792,7 @@ def _recovery_boundary_guard(snapshot):
             _refuse_recovery_identity(field='book_generation', expected=snapshot.get('book_generation'),
                                       found=state.get('book_generation'))
         if state.get('script_generation_selection') != snapshot.get('selection'):
-            _refuse_recovery_identity(field='selection', expected=snapshot.get('selection'),
+            _refuse_recovery_identity(field='state.selection', expected=snapshot.get('selection'),
                                       found=state.get('script_generation_selection'))
         source_path = state.get('input_file_path')
         if source_path != snapshot.get('source_path'):
@@ -5866,21 +5929,22 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             unquoted = failed.get("unquoted_must_be_narrator", True)
             chunk_analysis = marks = None
             policy = get_spec_auto_quote_policy(spec)
+            bracket_roles = get_bracket_roles(((spec or {}).get("params") or {}).get("bracket_roles"))
             if admitted_records:
                 analyses = iter_chunk_quote_analyses(
-                    [record["text"] for record in admitted_records], auto_quote_roles=policy or False)
+                    [record["text"] for record in admitted_records], auto_quote_roles=policy or False,
+                    bracket_roles=bracket_roles)
                 chunk_analysis = next(item for number, item in enumerate(analyses, 1) if number == failed["chunk"])
             if pass_fallback:
                 # Skip saves the marks' own split. A chunk the run entered
                 # inside a quotation is read with that depth, as generation
                 # reads it; any other chunk is read alone, as before (#2700).
-                marks = (chunk_analysis if chunk_analysis and chunk_analysis["initial_depth"]
+                marks = (chunk_analysis if chunk_analysis and (chunk_analysis["initial_depth"] or chunk_analysis.get("html_lines"))
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
                            for r in marks["regions"] if r.get("text", "").strip()]
             # The run's bracket choice (#2808), read and applied as generation
             # does: the gate reads its view, and the saved rows carry the role.
-            bracket_roles = get_bracket_roles(((spec or {}).get("params") or {}).get("bracket_roles"))
             bracket_paragraphs = (get_bracket_paragraphs(
                 failed["source"], chunk_analysis or analyze_outer_quote_regions(failed["source"]),
                 bracket_roles) if bracket_roles and isinstance(entries, list) else [])
@@ -5905,7 +5969,8 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     "message": "The quote marks do not settle which text is speech."}]}}
             rows = [{"type": e["type"], "text": e["text"]} for e in entries]
             if bracket_paragraphs:
-                rows, _ = get_bracket_role_rows(failed["source"], rows, bracket_paragraphs)
+                rows, _ = get_bracket_role_rows(
+                    failed["source"], rows, bracket_paragraphs, origin="marks" if pass_fallback else "paste")
             checkpoint["segmented"] = list(checkpoint.get("segmented") or []) + rows
             checkpoint["chunks_done"] = int(failed["chunk"])
             resolutions = list(checkpoint.get("resolutions") or [])

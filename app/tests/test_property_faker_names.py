@@ -295,8 +295,8 @@ class CompanyJunctionTests(unittest.TestCase):
     @given(st.sampled_from(COMPANY_BASES), st.sampled_from(COMPANY_SUFFIXES),
            st.sampled_from(("And", "and", "&")), st.sampled_from(("stop", "nostop")))
     def test_a_company_suffix_before_and_is_never_a_sentence_cut(self, base, suffix, joiner, mode):
-        # #2546 with names from many scripts in place of "Vale". The junction
-        # sits at offset 480 under the default 500-character cap.
+        # #2546 with names from many scripts in place of "Vale". The suffix
+        # ends at offset 479 under the default 500-character cap.
         left = f"They hired {base} {suffix}"
         prior, source = place_at_tts_cap(left, f"{joiner} Sons supplied copper wire by the crate.",
                                          mode)
@@ -358,17 +358,30 @@ class GeneratorTests(unittest.TestCase):
     def test_the_fixture_is_written_with_lf_line_ends_on_every_platform(self):
         # Write as Windows does: text mode with no newline argument turns "\n"
         # into "\r\n". .gitattributes keeps the committed fixture LF on checkout.
-        real_write_text = Path.write_text
+        real_open = io.open
 
-        def write_text_as_windows(path, data, encoding=None, errors=None, newline=None):
-            data = data.replace("\n", "\r\n" if newline is None else newline or "\n")
-            return real_write_text(path, data, encoding=encoding, errors=errors, newline="")
+        def windows_open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None,
+                         *args, **kwargs):
+            # The writer can open a temporary path or a file descriptor.
+            if "b" not in mode and newline is None:
+                newline = "\r\n"
+            return real_open(file, mode, buffering, encoding, errors, newline, *args, **kwargs)
+
+        class WindowsTextWrapper(io.TextIOWrapper):
+            # A wrapper over a binary handle defaults to the platform newline too.
+            def __init__(self, buffer, encoding=None, errors=None, newline=None, *args, **kwargs):
+                if newline is None:
+                    newline = "\r\n"
+                super().__init__(buffer, encoding, errors, newline, *args, **kwargs)
 
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "faker_names.json"
             with mock.patch.object(self.generator, "build_fixture", return_value=FIXTURE), \
                     mock.patch.object(self.generator, "FIXTURE", target), \
-                    mock.patch.object(Path, "write_text", write_text_as_windows):
+                    mock.patch.object(Path, "open", windows_open), \
+                    mock.patch("builtins.open", windows_open), \
+                    mock.patch.object(io, "open", windows_open), \
+                    mock.patch.object(io, "TextIOWrapper", WindowsTextWrapper):
                 self.assertEqual(0, self.run_main())
             written = target.read_bytes()
         self.assertNotIn(b"\r", written)

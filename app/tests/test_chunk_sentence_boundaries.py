@@ -29,7 +29,7 @@ def junction_rows(rights):
 
 
 def place_at_tts_cap(left, right, mode):
-    """Return (prior, source) where ``left`` ends at 480 under the 500 cap.
+    """Return (prior, source) where ``left`` ends at 479 under the 500 cap.
 
     ``stop`` puts an earlier sentence end at ``len(prior)``; ``nostop`` leaves
     no sentence end before ``left``.
@@ -366,6 +366,9 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
         self.assertEqual([text[:junction], text[junction:]], chunk_texts(text, 500))
 
     def test_neighbours_of_the_company_and_junction_still_cut(self):
+        text = "They hired Vale Co.! Tom and I left."
+        self.assertEqual([20, len(text)], [end for _, end in qwen_align.split_sentences(
+            text, accept_ambiguous_starts=True)])
         # Paired controls for the rule above, in the same two layouts: another
         # word before "And", another word after the suffix, or a name that
         # only starts with "And". The refusal reads only the word directly
@@ -384,6 +387,7 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 ("They hired Vale Co.!", "Andrea left before anyone noticed."),
                 ("They hired Vale Corp.?", "Anders left before anyone noticed."),
                 ("They hired Vale Co.", "Then the clerk and the crew left before dawn."),
+                ("They hired Vale Co.!", "Tom and I left before anyone noticed."),
                 ("They hired Vale Co.!", "Or else we left before anyone noticed."),
                 ("They hired Vale Co.!", "“And Sons left,” he said before anyone noticed."),
                 ("They hired Vale Ward!", "“And Sons left,” he said before anyone noticed.")):
