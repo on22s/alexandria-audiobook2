@@ -55,7 +55,7 @@ import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
     EPUB_XML_DECL_MAX_BYTES,
     EpubMarkupRefusal,
-    ForeignLabelSpacing, get_epub_word_text,
+    ForeignLabelSpacing, get_epub_word_text, get_foreign_tag_name,
     cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
@@ -2708,8 +2708,10 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
 
     # A standalone graphic is one target. Splitting its labels across
     # sentence spans would duplicate the graphic and its internal references.
-    if (len(ranges) == 1 or (len(element) == 1 and _local(element[0].tag) == 'svg'
-                            and not (element.text or '').strip() and not (element[0].tail or '').strip())):
+    if (len(ranges) == 1 or (
+            len(element) == 1
+            and get_foreign_tag_name(_local(element[0].tag), html=excluded is _EXCLUDE_METADATA) == 'svg'
+            and not (element.text or '').strip() and not (element[0].tail or '').strip())):
         frame_start, frame_end = spans_out[0][2], spans_out[-1][3]
         return [{"fragment": None, "text": segment["text"],
                  "segment_index": row["segment_index"],

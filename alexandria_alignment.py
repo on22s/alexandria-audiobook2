@@ -1220,6 +1220,11 @@ def _get_ruby_collector():
 _SVG_NS = 'http://www.w3.org/2000/svg'
 
 
+def get_foreign_tag_name(name, *, html):
+    """Match HTMLParser's lowercased names on the case-preserving export tree."""
+    return name.lower() if html else name
+
+
 class ForeignLabelSpacing:
     """Delay a label boundary until the next text run in this graphic.
 
@@ -1237,6 +1242,7 @@ class ForeignLabelSpacing:
         self._after_label = False
 
     def start_element(self, depth, namespace, name):
+        name = get_foreign_tag_name(name, html=self._html)
         if self._html:
             # HTML enters SVG at the element even without an xmlns attribute.
             if name == 'svg' or self._foreign.get(depth - 1) == _SVG_NS:
@@ -3441,7 +3447,14 @@ def strip_hidden_xml(content):
 
 
 def _extract_bs4_visible_text(soup) -> str:
-    """Join inline text literally. Separate blocks and projected graphic labels."""
+    """Join inline text literally. Separate blocks and projected graphic labels.
+
+    Skip subtrees without calling decompose() so large chapters stay linear.
+    A text/html item can include the whole head. Skip title like the importer
+    does (#2369). The projection has already marked visible SVG titles as
+    foreign text. XHTML CDATA reaches this walk as escaped text, so ignore
+    CDATA nodes left by the HTML tokenizer.
+    """
     string_types = soup.interesting_string_types or soup.MAIN_CONTENT_STRING_TYPES
     chunks = []
     ruby = None

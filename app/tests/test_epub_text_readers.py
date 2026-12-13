@@ -25,9 +25,10 @@ class TextReaderTests(unittest.TestCase):
         parts = ['Alpha.', *expected, 'Beta.']
         text = extract_epub_text('test.epub', archive_bytes=raw)
         self.assertEqual(parts, [t.strip() for t in text.split('\n\n')])
-        self.assertEqual(' '.join(parts), ' '.join(_load_bytes(raw).split()))
+        expected_text = ' '.join(parts).replace('\n', ' ')
+        self.assertEqual(expected_text, ' '.join(_load_bytes(raw).split()))
         full = reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2]
-        self.assertEqual(' '.join(parts), ' '.join(full.split()))
+        self.assertEqual(expected_text, ' '.join(full.split()))
         return raw, parts
 
     def check_builds(self, raw, parts):
@@ -67,6 +68,99 @@ class TextReaderTests(unittest.TestCase):
                 for rows, tree in self.check_builds(raw, parts):
                     self.assertEqual(['Alpha.', 'T D T x', 'Beta.'], [r[1] for r in rows])
                     self.assertEqual('T', tree.find(f'.//{{{SVG}}}title').text)
+
+    def test_html_foreign_tag_case(self):
+        for root, labels, expected in (
+                ('svg', '<title>T</title><text>B</text>', 'See T B.'),
+                ('svg', '<text>A<TSPAN>B</TSPAN>C</text><text>D</text>', 'See ABC D.'),
+                ('math', '<mi>T</mi><mi>B</mi>', 'See TB.')):
+            for tag in (root, root.title(), root.upper()):
+                with self.subTest(tag=tag, labels=labels):
+                    raw, parts = self.check_readers(
+                        f'<p>See <{tag}>{labels}</{tag}>.</p>', [expected], 'text/html')
+                    _, segments, _ = reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                    events = reader._inline_events(segments[1]['element'], reader._EXCLUDE_METADATA)
+                    self.assertEqual(expected, ''.join(v if k == 'text' else ' '
+                                                       for k, v in events if k in ('text', 'space')))
+                    for rows, tree in self.check_builds(raw, parts):
+                        self.assertEqual(3, len(rows))
+                        self.assertEqual(1, len(tree.findall(f'.//{{*}}{tag}')))
+
+    def test_xml_graphic_names_stay_case_sensitive(self):
+        self.check_readers(
+            f'<p>See <svg xmlns="{SVG}"><text>A<TSPAN>B</TSPAN>C</text></svg>.</p>',
+            ['See A B C.'])
+
+    def test_standalone_html_graphic_stays_one_target(self):
+        for tag in ('svg', 'Svg', 'SVG'):
+            with self.subTest(tag=tag):
+                raw, parts = self.check_readers(
+                    f'<p><{tag}><text>One.</text><text>Two.</text></{tag}></p>',
+                    ['One. Two.'], 'text/html')
+                rows, tree = _clips(_build(raw, parts, qwen=True)[0])
+                self.assertEqual(parts, [row[1] for row in rows])
+                self.assertEqual(1, len(tree.findall(f'.//{{*}}{tag}')))
+
+    def test_prose_beside_svg_keeps_its_sentence_target(self):
+        for body in (f'First. <svg xmlns="{SVG}"><text>Last.</text></svg>',
+                     f'<svg xmlns="{SVG}"><text>First.</text></svg> Last.'):
+            with self.subTest(body=body):
+                raw, parts = self.check_readers(f'<p>{body}</p>', ['First. Last.'])
+                rows, _ = _clips(_build(raw, parts, qwen=True)[0])
+                self.assertEqual(['First.', 'Last.'], [row[1] for row in rows[1:-1]])
+
+    def test_html_svg_entities_and_label_gaps(self):
+        self.check_readers('<p>See <svg><title>A &amp; B &amp;lt;</title></svg>.</p>',
+                           ['See A & B &lt;.'], 'text/html')
+        self.check_readers('<p><svg><text>A</text></svg>x<svg><text>B</text></svg>.</p>',
+                           ['AxB.'], 'text/html')
+        self.check_readers('<p><svg><text>A</text></svg><svg><text>B</text></svg>.</p>',
+                           ['A B.'], 'text/html')
+        self.check_readers('<p><svg><text>A<ruby>B<rt>b</rt></ruby>C</text></svg>.</p>',
+                           ['ABC.'], 'text/html')
+
+    def test_svg_title_in_html_head_stays_metadata(self):
+        from alexandria_alignment import HtmlFlowParser
+        head = '<head><svg><title>Metadata</title></svg></head>'
+        self.assertEqual(head, HtmlFlowParser.get_visible_markup(head))
+
+    def test_break_and_mixed_flow_targets(self):
+        for body, paragraphs, targets in (
+                ('<p>Line one<br/>Line two</p>', ['Line one\nLine two'], ['Line one Line two']),
+                ('<ul><li>Lead <p>Para.</p></li></ul>', ['Lead', 'Para.'], ['Lead Para.']),
+                ('<table><tr><td>Lead <p>Para.</p></td></tr></table>', ['Lead', 'Para.'], ['Lead Para.']),
+                ('<x:div xmlns:x="urn:x">Lead <p>Para.</p></x:div>', ['Lead', 'Para.'], ['Lead Para.']),
+                ('Lead <script>x</script>more.<p>Para.</p>', ['Lead more.', 'Para.'], ['Lead more.', 'Para.'])):
+            with self.subTest(body=body):
+                raw, _ = self.check_readers(body, paragraphs)
+                _, segments, _ = reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(targets, [s['text'] for s in segments[1:-1]])
+
+    def test_unclosed_ruby_fallback_keeps_the_base(self):
+        from ruby_text import RubyCollector
+        ruby = RubyCollector()
+        ruby.add('Base')
+        ruby.start_tag('rp')
+        ruby.add('(')
+        self.assertEqual('Base', ruby.finish())
+
+    def test_wordless_planning_refusals(self):
+        from readalong_export import collect_aligned_rows
+        from qwen_align import MAX_TEXT_CHARS
+        # Reuse the same punctuation string. Each row fits, but together they exceed 10 MiB.
+        oversized = ['.' * MAX_TEXT_CHARS] * (10 * 1024 * 1024 // MAX_TEXT_CHARS + 1)
+        for texts, n_bounds, reason in (
+                (['…', '?!'], 2, 'book has no alignable words'),
+                (['…', 'Beta.'], 1, 'missing row bounds'),
+                ([' '], 1, 'row 0 has no sentences'),
+                (oversized, len(oversized), 'book exceeds its size limit')):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                data = dict(layout=(1, 24000, 2), pcm_path=str(Path(tmp) / 'unused.pcm'),
+                            bounds=[(i * 24000, (i + 1) * 24000) for i in range(n_bounds)],
+                            timeline=[({'text': text}, None, 0) for text in texts])
+                with self.assertRaisesRegex(ValueError, reason):
+                    collect_aligned_rows(data, 'English', _capability(tmp), lambda: False,
+                                         Path(tmp), prepared_texts=texts)
 
     def test_loose_text_after_closed_blocks(self):
         for media in (XHTML, 'text/html'):
@@ -137,6 +231,7 @@ class TextReaderTests(unittest.TestCase):
             self.assertEqual(['r0', 'r2'], [j['id'] for j in jobs])
             self.assertEqual([['Alpha'], [], ['Beta']],
                              [[token['text'] for token in row['tokens']] for row in rows])
+            self.assertEqual(3, report['rows'])
             self.assertEqual(2, report['windows'])
             self.assertEqual(3, len(rows))
 

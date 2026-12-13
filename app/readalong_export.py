@@ -2037,7 +2037,7 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
                 if progress_callback is not None:
                     progress_callback(
                         "Qwen alignment verified (mode=qwen, device=%s, dtype=%s, "
-                        "language=%s, %s, qwen-asr %s): %d rows, %d windows."
+                        "language=%s, %s, qwen-asr %s): %d rows including wordless rows, %d windows."
                         % (timing.get("device"), timing.get("dtype"), language,
                            _QWEN_MODEL_NAME, _version,
                            alignment["rows"], alignment["windows"]))
