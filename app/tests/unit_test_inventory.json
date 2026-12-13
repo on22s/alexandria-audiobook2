@@ -20875,6 +20875,11 @@
     , "tests.test_thunder_benchmark_documentation.ThunderBenchmarkDocumentationTests.test_guide_links_canonical_summary_and_preserves_scope_limits"
     , "tests.test_thunder_benchmark_documentation.ThunderBenchmarkDocumentationTests.test_summary_covers_every_registered_stage"
   ]
+  , "test_thunder_fold_swap": [
+    "tests.test_thunder_fold_swap.FoldSwapTests.test_issue_example_precedes_the_question_in_reading_order"
+    , "tests.test_thunder_fold_swap.FoldSwapTests.test_keep_last_2000_characters_even_when_boundary_splits_an_entry"
+    , "tests.test_thunder_fold_swap.FoldSwapTests.test_mixed_context_matches_app_on_both_sides"
+  ]
   , "test_time_skip_traits": [
     "tests.test_time_skip_traits.TimeSkipScorerTest.test_a_correct_timeline_passes_and_an_adult_mind_fails"
     , "tests.test_time_skip_traits.TimeSkipScorerTest.test_a_heading_inside_narration_counts_and_the_contents_page_does_not"
