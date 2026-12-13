@@ -539,10 +539,11 @@ class OpenQuoteTests(unittest.TestCase):
             self.check_segment_replies(first, target, ending, wrong_ending, ambiguous=ambiguous,
                                        layouts=(True,) if ambiguous else (True, False))
 
-    def check_segment_replies(self, first, target, ending, wrong_ending, *, ambiguous=False, layouts=(True, False)):
+    def check_segment_replies(self, first, target, ending, wrong_ending, *, ambiguous=False, layouts=(True, False),
+                              opening=None):
         import tests.test_recovery_validation_matrix as matrix
 
-        opening = rows(("SPOKEN", first[1:]))
+        opening = opening or rows(("SPOKEN", first[1:]))
         source = first + "\n\n" + target
         for mode in ("auto", "lexical", "llm"):
             for cut in layouts:
@@ -605,6 +606,83 @@ class OpenQuoteTests(unittest.TestCase):
                 self.check_ambiguous_replies(first, target, ending, wrong)
             else:
                 self.check_segment_replies(first, target, ending, wrong)
+
+    def test_worker_and_paste_after_a_stale_guillemet(self):
+        for first, prose, turn, after in (
+                ("»Vengamos ahora a la casa del cura, que está cerca.",
+                 "Hechas estas prevenciones, salió al campo. Y dijo así:", "«Apenas había salido el sol»",
+                 ".\n\nY se fue al pueblo."),
+                ("»Addio, ottimo giovane, vi scriveremo dalla Svizzera.",
+                 "Il curato tornava a casa. Disse:", "«Signor curato, buona sera»", ".\n\nPoi si fermò."),
+                ("Sie sah ihn an. «Geh nach Hause.",
+                 "Er ging hinaus. Dann rief er:", "»Komm her!«", "\n\nUnd er lief.")):
+            first += " " + " ".join(f"Tor {i}." for i in range(90))
+            prefix, speech = first.split(turn[-1])
+            opening = rows(("NARRATOR", prefix.strip())) if prefix else []
+            opening += rows(("SPOKEN", speech))
+            target = f"{prose} {turn}{after}"
+            truth = rows(("NARRATOR", prose), ("SPOKEN", turn[1:-1]), ("NARRATOR", after.strip()))
+            wrong = rows(("SPOKEN", prose)) + truth[1:]
+            self.check_segment_replies(first, target, truth, wrong, opening=opening)
+
+    def test_guillemet_direction_and_shape_must_agree(self):
+        # A local opener can start with punctuation. Conversely the
+        # majority can point the other way for a single embedded phrase.
+        for text, direction, restart in (
+                ("Dijo: «…Viva!»", "«", True),
+                ("No vino, «paz», dijo. »Komm!« »Geh!«", "»", False),
+                ("Y dijo: «Hola", "«", False),
+                ("El título «Sol» figuraba allí.", "«", False)):
+            with self.subTest(text=text):
+                self.assertEqual(direction, ds.get_guillemet_direction(text)[0])
+                _, analysis = pq.iter_chunk_quote_analyses(["»Vamos.", text], auto_quote_roles=False)
+                self.assertIn((0, text.index("«")), analysis.get("unverified_carried_ranges", ()))
+                self.assertEqual(restart, bool(analysis.get("carried_speech_restart")))
+
+        # The period after a genuine close does not open another speech.
+        text = "Se fue». La puerta se cerró.\n\nLuego dijo: «Ven»."
+        self.assertFalse(pq.analyze_outer_quote_regions(text).get("unverified_carried_ranges"))
+
+        # A dash can introduce speech before a quoted term. The local
+        # pair alone cannot assign this paragraph to the narrator.
+        text = "— Le contesté: «Ven».\n\nLuego se fue."
+        _, analysis = pq.iter_chunk_quote_analyses(["»Vamos.", text], auto_quote_roles=False)
+        self.assertFalse(analysis.get("carried_speech_restart"))
+        self.assertIn((0, text.index("«")), analysis.get("unverified_carried_ranges", ()))
+
+        # A real German closer settles the speech even with no later pair.
+        _, analysis = pq.iter_chunk_quote_analyses(["»Geh.", "Ruh dich aus.« Er ging."], auto_quote_roles=False)
+        self.assertFalse(analysis.get("unverified_carried_ranges"))
+
+    def test_restart_after_repeated_interruptions_or_a_quoted_title(self):
+        from generate_script import LLMGenParams
+
+        # An unclosed title adds its own level. It cannot supply evidence
+        # for another interruption of the original speech.
+        text = "Die Tür fiel zu. „Lauf.\n\nEr las »Faust.\n\nSie wartete. „Komm“, rief sie."
+        _, analysis = pq.iter_chunk_quote_analyses(["„Geh.", text], auto_quote_roles=False)
+        self.assertFalse(analysis.get("carried_speech_restart"))
+
+        for opener, closer, title in (("„", "“", "»Faust«"), ("»", "«", "„Faust“")):
+            first = opener + "Geh nach Hause."
+            for middle, parts in (
+                    ("Er ging. " + opener + "Halt.", rows(("NARRATOR", "Er ging."), ("SPOKEN", "Halt."))),
+                    ("Er las " + title + ".", rows(("NARRATOR", "Er las"), ("SPOKEN", "Faust"), ("NARRATOR", ".")))):
+                text = (f"Die Tür fiel zu. {opener}Lauf, Junge.\n\n{middle}\n\n"
+                        f"Sie wartete. {opener}Komm{closer}, rief sie.")
+                ending = (rows(("NARRATOR", "Die Tür fiel zu."), ("SPOKEN", "Lauf, Junge.")) + parts
+                          + rows(("NARRATOR", "Sie wartete."), ("SPOKEN", "Komm"), ("NARRATOR", ", rief sie.")))
+                for mode in ("auto", "lexical", "llm"):
+                    params = LLMGenParams(segmentation=mode)
+                    for cut in (True, False):
+                        with self.subTest(text=text, mode=mode, cut=cut):
+                            chunks = [first, text] if cut else [first + "\n\n" + text]
+                            analysis = list(pq.iter_chunk_quote_analyses(
+                                chunks, auto_quote_roles=tp.get_segment_auto_quote_policy(params)))[-1]
+                            truth = ending if cut else rows(("SPOKEN", first[1:])) + ending
+                            wrong = truth[:-1] + rows(("SPOKEN", ", rief sie."))
+                            self.assertTrue(tp.validate_segment_for_params(chunks[-1], truth, params, analysis)["passed"])
+                            self.assertFalse(tp.validate_segment_for_params(chunks[-1], wrong, params, analysis)["passed"])
 
     def check_ambiguous_replies(self, first, target, ending, wrong):
         from generate_script import LLMGenParams

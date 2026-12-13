@@ -2012,6 +2012,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # a new turn, and a high German mark can open an English title.
         if uncertain_start:
             return mark not in QUOTE_MARKS
+        if mark in ("«", "»") and mark != initial_outer_opener:
+            # Two » marks can tie the direction vote. A paragraph-initial
+            # continuation and its matching end still belong to the same «.
+            if initial_outer_opener == "«" and text.startswith("»") and mark == "»":
+                return _is_straight_closer_shaped(text, index) or _is_paragraph_continuation_opener(text, index)
+            # A stale carry cannot turn the next local opener into a close.
+            # Even a contrary majority cannot close directly into a word.
+            if (mark == guillemet_open or text[index + 1:index + 2].isalpha()
+                    or text[index - 1] == ":"
+                    or (text[index - 1].isspace() and text[index + 1:].lstrip()[:1].isalnum())):
+                return False
         return (mark != initial_outer_opener and (initial_outer_opener, mark) in _PAIRED
                 and (mark != "“" or index in german_closes))
 
@@ -2040,10 +2051,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if index == len(text):
                 return False
             if text[index] != mark:
-                # The chain ended without a closer. Only this unmarked
-                # paragraph can prove a new turn at the extra nesting level.
+                # A later unmarked paragraph can still prove a new turn.
                 return None
         return len(ends) == 1 or (len(ends) >= 2 and text.find(mark, ends[0] + 1, ends[1]) >= 0)
+
+    def has_new_guillemet_turn(start, index):
+        # A complete opposite-direction pair after a sentence or reporting
+        # colon gives the lead-in a local reading. A bare mark cannot.
+        lead = text[start:index].rstrip()
+        return ((lead[-1:] in _SENTENCE_END or lead.endswith(":"))
+                and not any(_iter_dash_lines(lead, weak_dash=False))
+                and has_local_speech_pair(index, guillemet_open))
 
     def is_unverified_boundary(position):
         return crossed_paragraph or _is_reopen_after_attribution(text, position, at_boundary=True)
@@ -2179,22 +2197,25 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 and not (index == 0 and (initial_outer_opener, char) in _PAIRED)
                 and index not in german_inches
                 and not _is_inch_mark(text, index, char, bool(depth), opener=outer_opener)):
-            restart_depth = depth == 1 or (depth == 2 and interrupted_turn == char)
-            interrupted_turn = None
+            # Each interrupted turn adds a level. A title in another
+            # style between turns does not close the interrupted speech.
+            restart_depth = depth == 1 or interrupted_turn == (char, depth)
             if index > uncertain_start and not is_settling_closer(index, char):
                 carried_ranges.append((uncertain_start, index))
-                # The gate reads every later paragraph from the first new
-                # turn. Low quotes and reversed guillemets can follow a
-                # reporting clause directly. Keep the sentence boundary for
-                # « since a colon can introduce a nested quotation there.
+                if (uncertain_start == 0 and depth == 1 and char == guillemet_open
+                        and initial_outer_opener == guillemet_close
+                        and has_new_guillemet_turn(0, index)):
+                    local_restart = (0, 0)
+                # A same-style « after a colon may be nested. Low quotes
+                # and reversed guillemets can follow a reporting clause.
                 low_or_reversed = char in ("„", "»")
                 if (local_restart is None and restart_depth and char == (outer_opener or initial_outer_opener)
                         and (low_or_reversed or _follows_sentence_end(text, uncertain_start, index))):
                     paired = has_local_speech_pair(index, char, follow_reopenings=low_or_reversed or char == "«")
                     if paired:
                         local_restart = (index, len(regions))
-                    elif paired is None and depth == 1 and not _is_straight_closer_shaped(text, index):
-                        interrupted_turn = char
+                    elif paired is None and not _is_straight_closer_shaped(text, index):
+                        interrupted_turn = (char, depth + 1)
             elif uncertain_start == 0 and text[:1] == "»" and initial_outer_opener == "«":
                 # Retain the paragraph-initial continuation mark for the
                 # gate, without exempting the words before the second ».
@@ -2245,6 +2266,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             skip_until = line_end
             continue
         if not depth:
+            interrupted_turn = None
             unresolved_cut = False
             crossed_paragraph = False
             unverified_continuation = False
@@ -2469,6 +2491,16 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if depth == 0:
                 outer_opener = None
             continue
+        if (char == guillemet_close and not depth and _is_straight_opener_shaped(text, index)
+                and not _is_straight_closer_shaped(text, index)):
+            # In one chunk the first paragraph starts with an orphan mark.
+            # Its doubt stops before the next paragraph's lead-in.
+            following = next((i for i in range(index + 1, len(text)) if text[i] in _PAIRED_QUOTE_CHARS), None)
+            if (following is not None and text[following] == guillemet_open
+                    and (boundary := _BLANK_LINE.search(text, index, following))
+                    and has_new_guillemet_turn(boundary.end(), following)):
+                carried_ranges.append((index, boundary.start()))
+                unverified_split = True
         if char == '”' and _is_inch_mark(text, index, char):
             # Outside speech a `”` after a number is an inch mark (`6” wide`);
             # it neither closes nor needs the unmatched-closer repair (#2314).
@@ -4006,6 +4038,11 @@ def _get_carried_paragraph_reading(text, analysis):
     if analysis.get("carried_speech_restart"):
         mark, keep = analysis["carried_speech_restart"]
         local = analyze_outer_quote_regions(text[mark:], auto_quote_roles=False)
+        if mark == 0:
+            # The new pair settled the direction for the whole chunk.
+            return {**analysis, "regions": local["regions"],
+                    "unverified_carried_ranges": local.get("unverified_carried_ranges", ()),
+                    "auto_quote_unpaired_ranges": []}
         # Auto may have treated the new closer as an unmatched opener.
         # Only stretches before this turn belong to the earlier reading.
         earlier = [(start, min(end, mark)) for start, end in analysis.get("auto_quote_unpaired_ranges", ())
