@@ -967,16 +967,15 @@ class EpubNavigationEvidence:
                 if first.strip():
                     headings.add(_normalize_toc_label(first.strip().splitlines()[0]))
             for choice, label, fragment in candidates:
-                if not label:
+                # Normalization can leave only the shared chapter number.
+                # GBK 聽聽 reads as two nonbreaking spaces in UTF-8.
+                if label.isascii():
                     continue
                 if label in headings or label == anchors.get(fragment):
                     exact.add(choice)
                 elif not exact and len(label) <= 500:
-                    # A shared chapter number can favour the shorter decoding.
-                    # Only the non-ASCII text can support a fuzzy match.
+                    # Counting the shared ASCII favours the shorter decoding.
                     label_text = ''.join(c for c in label if not c.isascii())
-                    if not label_text:
-                        continue
                     for heading in headings | {anchors.get(fragment, '')}:
                         if len(heading) > 500:
                             continue

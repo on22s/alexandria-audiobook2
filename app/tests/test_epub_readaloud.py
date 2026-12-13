@@ -1971,6 +1971,7 @@ class ShortChineseNavigationTests(unittest.TestCase):
                 ('Chapter 12 皎潔', '<h2>Chapter 12</h2>', 'Chapter 12'),
                 ('Chapter 12 皎潔', '<h2>Chapter 12</h2><h3>皎潔</h3>', 'Chapter 12'),
                 ('Chapter 12 一聽', '<h2>Chapter 12</h2>', 'Chapter 12'),
+                ('Chapter 12 聽聽', '<h2>Chapter 12</h2><h3>聽聽</h3>', 'Chapter 12'),
                 ('Part 1. 皎潔', '<h2>Part 1.</h2>', 'Part 1.')):
             with self.subTest(heading=heading):
                 self._check(label, codec='gbk', heading=heading, chapter_codec='gbk', spoken=spoken)
