@@ -176,6 +176,8 @@ class ModelSystemTests(unittest.TestCase):
         reply = get_rows(("NARRATOR", "Bob said,"), ("SPOKEN", "Run!"), ("SYSTEM", message),
                          ("NARRATOR", "She ran."))
         self.assertEqual({source.index(message): 2}, pass_quality._get_system_literal_marks(source, reply))
+        reply[2] = dict(reply[2], text="“Level up.")
+        self.assertEqual({}, pass_quality._get_system_literal_marks(source, reply))
 
     def test_literal_mark_cannot_defer_narration_after_a_complete_turn(self):
         message = "Quest 『Find the key!"
@@ -401,6 +403,12 @@ class ModelSystemTests(unittest.TestCase):
                         self.assert_clean_roles(source, reply, params, mark)
 
     def test_system_mark_shares_a_word_position_with_real_speech(self):
+        import pass_quality
+        message = 'Skill "Dash"'
+        source = message + '\n\n"Go!" Mara said.'
+        reply = get_rows(("SYSTEM", message), ("SPOKEN", "Go!"), ("NARRATOR", "Mara said."))
+        self.assertEqual({message.index('"'): 0, len(message) - 1: 0},
+                         pass_quality._get_system_literal_marks(source, reply))
         for mode in ("llm", "lexical", "auto"):
             params = support.get_params(mode, model_system=True)
             for source, reply in (
@@ -867,12 +875,17 @@ class ModelSystemTests(unittest.TestCase):
                 self.assertIn("Keep quotation marks inside the line", tp.get_model_system_prompt(params))
 
     def test_system_rows_preserve_nested_quotes_and_dash_openings(self):
+        import pass_quality
         # A nested quotation belongs to the message. The repair must not split it into speech.
         source = """‘The bell says “wait”, so listen’ 'Bring it!' She opened the gate."""
         params = support.get_params("llm", model_system=True)
-        self.assertTrue(tp.get_segment_analysis(source, params)["exact_sibling_regions"])
+        analysis = tp.get_segment_analysis(source, params)
+        self.assertTrue(analysis["exact_sibling_regions"])
         reply = get_rows(("SYSTEM", "The bell says “wait”, so listen"), ("SPOKEN", "Bring it!"),
                          ("NARRATOR", "She opened the gate."))
+        regions = analysis["regions"]
+        self.assertTrue(pass_quality._matches_region_partition(regions, reply, model_system=True))
+        self.assertFalse(pass_quality._matches_region_partition(regions, reply, model_system=False))
         client, _ = support.make_client(reply)
         rows = tp.segment_chunk(client, "m", source, params, max_retries=0)
         self.assertEqual(reply, rows)
