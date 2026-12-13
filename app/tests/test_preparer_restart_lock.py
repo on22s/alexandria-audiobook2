@@ -90,9 +90,11 @@ raise SystemExit(statuses[min(len(rows)-1,len(statuses)-1)])
                     shim.chmod(0o755)
                 for ignored in (None, signal.SIGPIPE, signal.SIGXFSZ):
                     with self.subTest(ignored=ignored):
-                        command = ["nohup", "bash", str(root / "run_with_restart.sh"), "", "two words"]
+                        command = ["bash", str(root / "run_with_restart.sh"), "", "two words"]
                         if ignored:
+                            # Ignore after nohup: some nohup builds reset PIPE themselves.
                             command = ["bash", "-c", f"trap '' {ignored.name}; exec \"$@\"", "launcher", *command]
+                        command = ["nohup", *command]
                         result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=5)
                         self.assertEqual(0, result.returncode, result.stderr)
                         self.assertTrue(result.stdout.endswith("arg=\narg=two words\n"))
