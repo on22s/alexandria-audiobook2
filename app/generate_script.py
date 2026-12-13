@@ -1132,6 +1132,7 @@ class LLMGenParams:
     # None at the default. compare=False: review receipts compare params, and
     # review never sets it (#2808).
     bracket_roles: dict | None = field(default=None, compare=False)
+    model_system: bool = field(default=False, compare=False)
 
 
 

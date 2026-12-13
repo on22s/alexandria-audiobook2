@@ -110,7 +110,8 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
                     and not _is_secret_key(key) and key != "auto_quote_roles"
                     # The book's bracket choice only off its default (#2808), so
                     # every receipt admitted before it existed still matches.
-                    and not (key == "bracket_roles" and value is None)}
+                    and not (key == "bracket_roles" and value is None)
+                    and not (key == "model_system" and value is False)}
     safe_profile = get_safe_llm_profile(llm_profile)
     spec = redact_secrets({
         'model_name': model_name or '', 'chunk_size': chunk_size,

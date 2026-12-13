@@ -1,4 +1,6 @@
 {
+  "setup.strategy.tp-bracket-model-system.help": "无论有无括号，游戏窗口、状态画面和公告都可以使用 SYSTEM 声音。除非选择“仅引号”，否则本书的所有文本块都会发送给模型。",
+  "setup.strategy.tp-bracket-model-system.label": "允许第 1 步的模型将任意行标为 SYSTEM",
   "setup.strategy.tp-bracket-roles.label": "仅含括号的段落",
   "setup.strategy.tp-bracket-roles.help": "仅适用于整段只有一行且该行用括号括起来的情况。选择旁白会保留原有的朗读方式。选择对白会在步骤 2 确定说话人。选择系统语音会使用“语音”选项卡中的 SYSTEM 声音。句子或引文内的括号不受影响。更改此设置后，未完成的书将从头开始，而不会断点续作。",
   "setup.strategy.tp-bracket-role-square.label": "方括号 [ ]",
@@ -8,6 +10,9 @@
   "setup.strategy.tp-bracket-role.option.narration": "旁白（默认）",
   "setup.strategy.tp-bracket-role.option.speech": "对白",
   "setup.strategy.tp-bracket-role.option.system": "系统语音",
+  "help.field.tp-bracket-model-system.recommend": "仅当书中混有对话和系统消息时才开启。开启后可能会增加模型费用。如需更改设置，请重新开始生成。",
+  "help.field.tp-bracket-model-system.source": "#3130",
+  "help.field.tp-bracket-model-system.what": "标记为 SYSTEM 的行优先使用该标记，忽略括号设置。你可以在“声音”中选择声音。",
   "help.field.tp-bracket-roles.what": "对于只有一行括号文字（[…]、<…>、《…》、【…】）的段落，可选择旁白、由步骤 2 确定说话人的对白或 SYSTEM 语音。",
   "help.field.tp-bracket-roles.recommend": "旁白。仅当书中某种括号只有一种用途时才更改，例如爱好者译本中的对白或 LitRPG 小说中的游戏窗口。每本书单独保存选择，新书默认使用旁白。",
   "help.field.tp-bracket-roles.source": "#2808",

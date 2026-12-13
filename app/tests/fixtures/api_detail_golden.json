@@ -772,7 +772,7 @@
     "f'Editor chunk at position {position} has a missing, invalid or duplicate id. Repair chunks.json before continuing; saved progress and audio are retained.'",
     "f'Enter an API key for the changed {section} endpoint, or clear the key field.'",
     "f'Entry {i + 1}: needs an integer n and a non-empty {field}.'",
-    "f'Entry {i + 1}: type must be NARRATOR or SPOKEN and text non-empty.'",
+    "f'Entry {i + 1}: type must be {labels} and text non-empty.'",
     "f'Evaluation audio is missing: {probe_id}'",
     "f'Export readiness unavailable: voice config for {speaker} must be an object'",
     "f'Failed to process EPUB: {redact_text(str(error))}'",

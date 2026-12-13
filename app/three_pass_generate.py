@@ -45,7 +45,8 @@ from chunk_quality import is_segment_near_miss
 from dialogue_spans import PAIRED, apply_dialogue_map, is_inch_mark
 from bracket_roles import (SYSTEM_SPEAKER, get_bracket_gate_rows, get_bracket_paragraphs,
                            get_bracket_role_rows, get_bracket_roles, is_bracket_system_row,
-                           get_html_hint_prompt)
+                           get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
+                           is_model_system_allowed)
 from script_preflight import (audit_unicode_text,
                               replacement_load_is_acceptable,
                               replacement_repair_hint)
@@ -230,7 +231,7 @@ def resolve_three_pass_generation_settings(config, chunk_size_override=None,
                                            segmentation_override=None,
                                            pass1_format_override=None,
                                            delivery_direction_override=None,
-                                           bracket_roles=None):
+                                           bracket_roles=None, model_system=False):
     """Resolve model-profile-sensitive settings shared by runtime and preflight.
 
     `bracket_roles` is the book's own choice (#2808), not a config value. Its
@@ -273,6 +274,8 @@ def resolve_three_pass_generation_settings(config, chunk_size_override=None,
         "attribute_prompt_variant": gen.get("three_pass_attribute_prompt_variant") or "michel2_full",
         "delivery_direction": resolve_delivery_direction(config, delivery_direction_override),
     }
+    if is_model_system_allowed({"model_system": model_system}):
+        settings["model_system"] = True
     if roles := get_bracket_roles(bracket_roles):
         settings["bracket_roles"] = roles
     from experimental_prompts import resolve_experimental_prompt
@@ -372,7 +375,8 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
         **get_llm_retry_delay_settings(llm),
         on_api_exhaustion=llm.get("on_api_exhaustion", "fail"),
         delivery_direction=generation_settings.get("delivery_direction", "off"),
-        bracket_roles=generation_settings.get("bracket_roles"))
+        bracket_roles=generation_settings.get("bracket_roles"),
+        model_system=is_model_system_allowed(generation_settings))
     params.segment_system_prompt, params.segment_user_prompt_template = resolve_three_pass_prompt(
         config, "pass1")
     params.instruct_system_prompt, params.instruct_user_prompt_template = resolve_three_pass_prompt(
@@ -1643,7 +1647,7 @@ def apply_segment_gate_controls(system_prompt, params, *, chunk=None, quote_anal
     if chunk and getattr(params, "bracket_roles", None):
         quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
     prompt = get_quote_gate_prompt(system_prompt, params, chunk=chunk, quote_analysis=quote_analysis)
-    return prompt + get_html_hint_prompt((quote_analysis or {}).get("html_hints"))
+    return prompt + get_html_hint_prompt((quote_analysis or {}).get("html_hints")) + get_model_system_prompt(params)
 
 
 def get_quote_gate_prompt(system_prompt, params, *, chunk=None, quote_analysis=None):
@@ -1698,6 +1702,7 @@ def validate_segment_for_params(source_text, entries, params, quote_analysis=Non
             source_text, quote_analysis, params.bracket_roles))
     quality = validate_segment_quality(
         source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params),
+        model_system=is_model_system_allowed(params),
         quoted_must_be_spoken=params.quoted_must_be_spoken,
         unquoted_must_be_narrator=params.unquoted_must_be_narrator)
     if getattr(params, "literal_source_preserving", False):
@@ -1792,6 +1797,9 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                 if at >= 0:
                     cursor = at + len(text)
                     nested = any(start <= at and cursor <= end for _, start, end, _ in adopted)
+            if entry.get("type") == SYSTEM_SPEAKER and is_model_system_allowed(params):
+                quote_split.append(entry)
+                continue
             if entry.get("type") != "SPOKEN" and params.quoted_must_be_spoken and not keep_roles:
                 if any(char in text for char in (*QUOTE_MARKS, '”')):
                     # A source-attested displayed object belongs to this exact
@@ -1989,7 +1997,7 @@ def is_marks_split_unvouched(analysis):
 
 def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
                            unquoted_must_be_narrator=True, *, title_context=True, auto_quote_roles=True,
-                           with_reason=False):
+                           with_reason=False, model_system=False):
     """-> (entries, resolution) when the chunk's quote marks settle pass 1
     without the model, else (None, None). with_reason adds a third item: the
     code for why, which the Step 1 log reports per chunk (#2729).
@@ -2009,6 +2017,10 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
     chunk whose single-quote range could not be resolved while a paired quote
     sits inside it is uncertain for the same reason (#2331 review 3).
     "llm": never."""
+    # Only the model can recognize a system message by meaning (#3130).
+    # Quotes-only explicitly forbids Step 1 requests.
+    if model_system and mode != "quotes":
+        return (None, None, "model_system") if with_reason else (None, None)
     entries, resolution, reason = _decide_quote_regions(
         mode, chunk, analysis, quoted_must_be_spoken, unquoted_must_be_narrator,
         title_context=title_context, auto_quote_roles=auto_quote_roles)
@@ -2226,7 +2238,7 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
                 params.segmentation, chunk,
                 quote_analysis,
                 params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-                auto_quote_roles=params.auto_quote_roles))
+                auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params)))
         if regions is not None:
             _record_resolution(resolution_sink, resolution)
             return regions
@@ -2713,7 +2725,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
     def fits_pass_one(text, analysis):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
                                              params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-                                             title_context=mixed_siblings, auto_quote_roles=params.auto_quote_roles)
+                                             title_context=mixed_siblings, auto_quote_roles=params.auto_quote_roles,
+                                             model_system=is_model_system_allowed(params))
         return regions is not None or fits_context(
             text, analysis if grounded else None)
 
@@ -2793,7 +2806,8 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
     if cut and not is_completed_prefix_matching(
             segmented, [r['text'] for r in records], count,
-            auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles")):
+            auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles"),
+            model_system=is_model_system_allowed(controls)):
         raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut
 
@@ -2880,7 +2894,7 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
         regions, _ = quote_regions_decision(
             settings["segmentation"], chunk, analysis,
             params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-            auto_quote_roles=params.auto_quote_roles)
+            auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params))
         if regions is None:
             unresolved_analyses[index] = analysis
             # Model-only mode still sends Pass 1. Where both gates enforce
@@ -2968,7 +2982,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         delivery_direction=settings.get("delivery_direction", "off"),
         compact_system_prompt=settings.get("compact_system_prompt"),
         compact_user_prompt_template=settings.get("compact_user_prompt_template"),
-        bracket_roles=settings.get("bracket_roles"))
+        bracket_roles=settings.get("bracket_roles"), model_system=is_model_system_allowed(settings))
     if "relocate_source_cuts" in settings:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(settings["relocate_source_cuts"]))
     instruct_context_chars = settings.get("instruct_context_chars", 0)
@@ -3034,7 +3048,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
             units, _ = get_compact_units(chunk, analysis)
             compact_system, compact_user = build_compact_prompt(
                 units, params.compact_system_prompt, params.compact_user_prompt_template,
-                chunk=chunk, quote_analysis=analysis)
+                chunk=chunk, quote_analysis=analysis, params=params)
             add_request("segment_compact", compact_system, compact_user, min(completion, COMPACT_MAX_TOKENS))
         segment_system, segment_template = get_segment_request_prompts(params, chunk=chunk, quote_analysis=analysis)
         # The ordinary request remains a possible fallback after rejected labels.
@@ -3509,6 +3523,8 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
         if getattr(params, "bracket_roles", None):
             settings["bracket_roles"] = params.bracket_roles
             settings["bracket_roles_version"] = 1
+        if is_model_system_allowed(params):
+            settings["model_system"] = True
         if getattr(params, "max_input_tokens", None) is not None:
             settings["max_input_tokens"] = params.max_input_tokens
         from llm_request_budget import get_task_output_fingerprint
@@ -4040,7 +4056,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 regions, _ = quote_regions_decision(
                     params.segmentation, chunk, analysis,
                     params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-                    auto_quote_roles=params.auto_quote_roles)
+                    auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params))
                 if regions is None:
                     break
                 deterministic.extend(regions)
@@ -4264,7 +4280,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     quote_decisions = [quote_regions_decision(
         params.segmentation, chunk, analysis,
         params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-        auto_quote_roles=params.auto_quote_roles, with_reason=True)
+        auto_quote_roles=params.auto_quote_roles, with_reason=True, model_system=is_model_system_allowed(params))
                        for chunk, analysis in zip(chunks, quote_analyses)]
     # The reason each chunk was or was not sent goes to the log (#2729).
     quote_reasons = [reason for _, _, reason in quote_decisions]
@@ -4384,6 +4400,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             save("segment_failed", failed={
                 "pass": "segment", "chunk": i + 1, "chunks_total": len(chunks),
                 "source": chunks[i],
+                **({"model_system": True} if is_model_system_allowed(params) else {}),
                 **({"html_hints": lines} if (lines := quote_analyses[i].get("html_hints")) else {}),
                 **({"auto_quote_roles": True} if get_segment_auto_quote_policy(params)
                    and quote_analyses[i].get("auto_quote_spans") else {}),
@@ -4406,6 +4423,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 print(f"Step 1: chunk {i + 1}: bracketed paragraphs: {bracket_counts['applied']} given "
                       f"the book's choice, {bracket_counts['unapplied']} left as the rows read "
                       "(no row holds them whole)", flush=True)
+        if is_model_system_allowed(params):
+            seg = get_model_system_rows(seg)
         segmented.extend(seg)
         chunks_done = i + 1
         elapsed_s["segment"] = seg_base + time.time() - seg_start
@@ -5471,6 +5490,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                              "write only a .partial.json result, and exit nonzero.")
     parser.add_argument("--literal-source-preserving", action="store_true",
                         help="Preserve ordered source words; keep speech expansion in speech preparation.")
+    parser.add_argument("--model-system", action="store_true",
+                        help="Let the Step 1 model label any line SYSTEM.")
     parser.add_argument("--bracket-roles", type=json.loads, default=None,
                         help='The book\'s choice for whole-bracket paragraphs (#2808), as JSON: '
                              '{"square"|"angle"|"double_angle"|"lenticular": '
@@ -5618,7 +5639,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                    config, args.chunk_size, segmentation_override=args.segmentation,
                                    pass1_format_override=args.pass1_format,
                                    delivery_direction_override=args.delivery_direction,
-                                   bracket_roles=args.bracket_roles))
+                                   bracket_roles=args.bracket_roles, model_system=args.model_system))
     except ValueError as exc:
         print(f"Error: {get_path_free_text(exc)}")
         sys.exit(1)
@@ -5861,6 +5882,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             'first_person_narrator_set': bool(narrator), 'strip_front_matter': args.strip_front_matter,
             'literal_source_preserving': bool(params.literal_source_preserving),
             **({'bracket_roles': params.bracket_roles} if params.bracket_roles else {}),
+            **({'model_system': True} if is_model_system_allowed(params) else {}),
             **get_generation_setting_sources(model_profile, {
                 **({} if admitted_receipt is not None else {
                     'chunk_size': args.chunk_size, 'quote_mode': args.segmentation,
