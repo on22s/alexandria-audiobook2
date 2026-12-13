@@ -18,7 +18,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           NAME_ATTESTATION_UNATTESTED,
                           NAME_ATTESTATION_UNVERIFIABLE,
                           UNCASED_MIN_NAME_ATTESTATIONS,
-                          get_name_attestation_verdict)
+                          get_name_attestation_verdict, get_uncased_name_attestation_verdict)
 
 LONG_FILLER = "The road went on through the quiet valley. " * 150
 
@@ -109,6 +109,13 @@ class UncasedBoundaryTest(unittest.TestCase):
         self.assertEqual(NAME_ATTESTATION_ATTESTED,
                          get_name_attestation_verdict("민수", source))
         self.assertTrue(is_narrator_attested("민수", source))
+
+    def test_uncased_verdict_defers_cased_names_and_rejects_empty_text(self):
+        for flexible in (True, False):
+            self.assertIsNone(get_uncased_name_attestation_verdict(
+                "Mira", "Mira " * 3, 3, flexible_whitespace=flexible))
+            self.assertEqual(NAME_ATTESTATION_UNATTESTED, get_uncased_name_attestation_verdict(
+                "王明", "", 3, flexible_whitespace=flexible))
 
     def test_multiword_narrator_allows_whitespace_inside_the_name(self):
         name = "अहमद खान"
@@ -211,16 +218,20 @@ class BatchScriptNarratorAdmissionTest(unittest.TestCase):
     def test_wrapped_multiword_narrator_is_admitted_from_a_saved_source(self):
         from routers import script as script_router
 
-        name = "अहमद खान"
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "book.txt").write_text(
-                "अहमद\nखान आया। अहमद खान गया। अहमद खान हँसा।", encoding="utf-8")
-            request = script_router.BatchScriptRequest(tasks=[
-                script_router.BatchScriptTask(filename="book.txt", first_person_narrator=name)])
-            with patch.object(script_router, "UPLOADS_DIR", tmp), \
-                 patch.object(script_router, "load_app_config", return_value={}):
-                jobs = script_router.get_prepared_batch_script_jobs(request)
-            self.assertEqual(name, jobs[0]["first_person_narrator"])
+        for name in ("अहमद खान", "김 민수", "王 明", "نور علي", "דוד לוי"):
+            for gap in ("\n", "\t", "  ", "\u3000"):
+                with self.subTest(name=name, gap=gap), tempfile.TemporaryDirectory() as tmp:
+                    text = (name.replace(" ", gap) + ". ") * 3
+                    self.assertEqual(NAME_ATTESTATION_UNATTESTED,
+                                     get_name_attestation_verdict(name, text))
+                    (Path(tmp) / "book.txt").write_text(text, encoding="utf-8")
+                    request = script_router.BatchScriptRequest(tasks=[
+                        script_router.BatchScriptTask(filename="book.txt", first_person_narrator=name)])
+                    with patch.object(script_router, "UPLOADS_DIR", tmp), \
+                         patch.object(script_router, "load_app_config", return_value={}):
+                        jobs = script_router.get_prepared_batch_script_jobs(request)
+                        script_router.get_validated_batch_script_source(jobs[0])
+                    self.assertEqual(name, jobs[0]["first_person_narrator"])
 
 
 if __name__ == "__main__":
