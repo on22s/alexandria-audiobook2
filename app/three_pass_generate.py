@@ -1648,6 +1648,16 @@ def apply_segment_gate_controls(system_prompt, params, *, chunk=None, quote_anal
               "quote-classification rule above):\n- " + "\n- ".join(rules))
 
 
+def get_segment_user_prompt(prompt, analysis):
+    """Keep reference text outside the target, including for custom templates."""
+    tail = (analysis or {}).get("previous_quote_tail")
+    if not tail:
+        return prompt
+    return ("The previous passage ended inside a quotation. The text may continue it "
+            "or resume narration after a missing closing mark. Use this previous ending "
+            "only for context. Do not return it.\n" + tail + "\n\n" + prompt)
+
+
 def get_segment_request_prompts(params, *, chunk=None, quote_analysis=None):
     """Resolve the ordinary Pass 1 request for generation and budget estimates."""
     sys_prompt, usr_template = load_segment_prompts()
@@ -1858,7 +1868,7 @@ def segment_chunk(client, model_name, chunk, params, max_retries=4,
     exhaustion."""
     quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=get_segment_auto_quote_policy(params))
     sys_prompt, usr_template = get_segment_request_prompts(params, chunk=chunk, quote_analysis=quote_analysis)
-    user_prompt = usr_template.format(chunk=chunk)
+    user_prompt = get_segment_user_prompt(usr_template.format(chunk=chunk), quote_analysis)
     if params.segmentation == "lexical":
         quote_analysis = classify_lexical_quote_regions(chunk, quote_analysis)
     attempts = []
@@ -1878,8 +1888,8 @@ def segment_chunk(client, model_name, chunk, params, max_retries=4,
         client, model_name, chunk, sys_prompt, user_prompt, params, "SEGMENT",
         max_retries, near_miss_sink, attempt_observer=observe,
         retry_decider=decide, quote_analysis=quote_analysis,
-        validate=lambda candidate: validate_segment_for_params(
-            chunk, candidate, params, quote_analysis=quote_analysis))
+        validate=lambda candidate: _validate_segment_with_context(
+            chunk, candidate, params, quote_analysis, quote_analysis.get("previous_quote_tail"), ""))
     if not entries and failure_sink is not None and attempts:
         failure_sink[:] = [set(attempts[-1].get("failure_codes") or [])]
     return entries
@@ -2242,7 +2252,8 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         initial_depth=quote_analysis.get("initial_depth", 0),
         initial_outer_opener=quote_analysis.get("initial_outer_opener"),
         allow_open_end=bool(quote_analysis.get("final_depth")),
-        unverified_parent=is_marks_split_unvouched(quote_analysis))
+        unverified_parent=is_marks_split_unvouched(quote_analysis),
+        previous_tail=quote_analysis.get("previous_quote_tail", ""))
     for part, part_analysis in zip(parts, analyses, strict=True):
         part_entries = segment_chunk_adaptively(
             client, model_name, part, params, attempt_sink=attempt_sink,
@@ -3012,11 +3023,12 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
             from compact_pass1 import build_compact_prompt, split_units, COMPACT_MAX_TOKENS
             compact_system, compact_user = build_compact_prompt(
                 split_units(chunk), params.compact_system_prompt, params.compact_user_prompt_template)
-            add_request("segment_compact", compact_system, compact_user, min(completion, COMPACT_MAX_TOKENS))
+            add_request("segment_compact", compact_system, get_segment_user_prompt(compact_user, analysis),
+                        min(completion, COMPACT_MAX_TOKENS))
         segment_system, segment_template = get_segment_request_prompts(params, chunk=chunk, quote_analysis=analysis)
         # The ordinary request remains a possible fallback after rejected labels.
         add_request("segment", segment_system,
-                    segment_template.format(chunk=chunk), completion)
+                    get_segment_user_prompt(segment_template.format(chunk=chunk), analysis), completion)
         max_window = max(context_windows)
         before_all = _tail_join(chunks[:index], max_window)
         after_all = _head_join(chunks[index + 1:], max_window)
@@ -3157,6 +3169,26 @@ def get_context_bleed_entry_number(entries, chunk, before, after):
     return None
 
 
+def _validate_segment_with_context(chunk, entries, params, quote_analysis, before, after):
+    report = validate_segment_for_params(
+        chunk, entries, params, quote_analysis=quote_analysis)
+    if not before and not after:
+        return report
+    leaked = get_context_bleed_entry_number(entries, chunk, before, after)
+    if leaked is not None:
+        from pass_quality import get_segment_finding_evidence
+        finding = {"code": "context_bleed",
+                   "message": "An entry reproduced reference-context text absent from the target chunk."}
+        report = dict(report)
+        report["passed"] = False
+        report["findings"] = list(report["findings"]) + [finding]
+        # The row is named only in the log: the finding the model sees is unchanged.
+        report["rejection_evidence"] = [
+            *report.get("rejection_evidence", []),
+            get_segment_finding_evidence(chunk, entries, {**finding, "entry_number": leaked})]
+    return report
+
+
 def segment_chunk_with_context(client, model_name, chunk, before, after, params,
                                max_retries=2, near_miss_sink=None,
                                quote_analysis=None, attempt_observer=None):
@@ -3188,21 +3220,7 @@ def segment_chunk_with_context(client, model_name, chunk, before, after, params,
         lexical_analysis = (classify_lexical_quote_regions(
             chunk, quote_analysis)
             if params.segmentation == "lexical" else quote_analysis)
-        report = validate_segment_for_params(
-            chunk, entries, params, quote_analysis=lexical_analysis)
-        leaked = get_context_bleed_entry_number(entries, chunk, before, after)
-        if leaked is not None:
-            from pass_quality import get_segment_finding_evidence
-            finding = {"code": "context_bleed",
-                       "message": "An entry reproduced reference-context text absent from the target chunk."}
-            report = dict(report)
-            report["passed"] = False
-            report["findings"] = list(report["findings"]) + [finding]
-            # The row is named only in the log: the finding the model sees is unchanged.
-            report["rejection_evidence"] = [
-                *report.get("rejection_evidence", []),
-                get_segment_finding_evidence(chunk, entries, {**finding, "entry_number": leaked})]
-        return report
+        return _validate_segment_with_context(chunk, entries, params, lexical_analysis, before, after)
 
     return _call_segment(client, model_name, chunk, sys_prompt, user_prompt,
                          params, "SEGMENT+CTX", max_retries, near_miss_sink,

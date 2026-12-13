@@ -297,6 +297,137 @@ class OpenQuoteTests(unittest.TestCase):
         clean = pq.analyze_outer_quote_regions("“Wait.\n\n“Yes!”", initial_depth=1)
         self.assertFalse(tp.is_marks_split_unvouched(clean))
 
+        plain = pq.analyze_outer_quote_regions("Go home.\n\nRain fell.", initial_depth=1)
+        self.assertTrue(tp.is_marks_split_unvouched(plain))
+
+    def test_nested_straight_pair_keeps_the_carried_guillemet(self):
+        for end, deferred in (("«More of the letter.»", False), ('"Rain fell," he said.', True)):
+            for cut in (True, False):
+                with self.subTest(end=end, cut=cut):
+                    start = ["«Go home.", 'He said "run" there.']
+                    chunks = [*(start if cut else [" ".join(start)]), end]
+                    analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=False))[-1]
+                    self.assertEqual("«", analysis["initial_outer_opener"])
+                    result, _ = tp.quote_regions_decision("lexical", end, analysis, auto_quote_roles=False)
+                    self.assertEqual(deferred, result is None)
+
+    def test_split_after_failed_continuation_gate_keeps_both_edges(self):
+        from unittest.mock import patch
+        from generate_script import LLMGenParams
+
+        first = "“Keep going. " + " ".join(f"Pass gate {i}." for i in range(38))
+        last = "“Walk on. " + " ".join(f"Pass lamp {i}." for i in range(38))
+        for open_end, doubtful in ((True, False), (False, False), (True, True)):
+            with self.subTest(open_end=open_end, doubtful=doubtful):
+                left = first + ("”" if doubtful else "")
+                source = left + "\n\n" + last
+                parent = pq.analyze_outer_quote_regions(
+                    source, initial_depth=1, initial_outer_opener="“", allow_open_end=open_end,
+                    unverified_continuation=doubtful, auto_quote_roles=False)
+                self.assertEqual(doubtful, tp.is_marks_split_unvouched(parent))
+                with patch.object(tp, "segment_chunk", return_value=[]) as attempt, \
+                        patch.object(tp, "validate_segment_for_params", return_value={"passed": False}) as gate:
+                    self.assertEqual([], tp.segment_chunk_adaptively(
+                        None, "m", source, LLMGenParams(segmentation="llm"), quote_analysis=parent))
+                if not doubtful:
+                    self.assertEqual(source, gate.call_args_list[0].args[0])
+                self.assertEqual([source, left, last], [call.args[2] for call in attempt.call_args_list])
+                # A close in the first half clears its own depth and doubt.
+                # Only the parent's refusal can still bar the second fallback.
+                edges = [(1, "“", int(not doubtful)), (int(not doubtful), None if doubtful else "“", int(open_end))]
+                for call, expected in zip(attempt.call_args_list[1:], edges, strict=True):
+                    part = call.kwargs["quote_analysis"]
+                    self.assertEqual(expected, (part["initial_depth"], part.get("initial_outer_opener"),
+                                                part["final_depth"]))
+                    self.assertEqual(doubtful, tp.is_marks_split_unvouched(part))
+
+    def test_carried_doubt_stops_at_a_marked_speech(self):
+        from generate_script import LLMGenParams
+
+        for mode in ("auto", "lexical", "llm"):
+            params = LLMGenParams(segmentation=mode)
+            for start, prefix in ((["“Go home."], ""), ([], "“Go home.\n\n")):
+                with self.subTest(mode=mode, cut=bool(start)):
+                    text = prefix + "Rain fell.\n\n“Take shelter,” she said."
+                    analysis = list(pq.iter_chunk_quote_analyses(
+                        [*start, text], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))[-1]
+                    entries = rows(("SPOKEN", "Go home.")) if prefix else []
+                    entries += rows(("NARRATOR", "Rain fell."), ("SPOKEN", "Take shelter,"), ("NARRATOR", "she said."))
+                    for role in ("NARRATOR", "SPOKEN"):
+                        entries[-3]["type"] = role
+                        self.assertTrue(tp.validate_segment_for_params(text, entries, params, analysis)["passed"])
+                    for pos in (-2, -1):
+                        wrong = [dict(entry) for entry in entries]
+                        wrong[pos]["type"] = "NARRATOR" if pos == -2 else "SPOKEN"
+                        self.assertFalse(tp.validate_segment_for_params(text, wrong, params, analysis)["passed"])
+
+    def test_worker_and_paste_can_finish_uncertain_speech(self):
+        from unittest.mock import patch
+        import tests.test_recovery_validation_matrix as matrix
+
+        speech = "Go home. " + " ".join(f"Walk past gate {i}." for i in range(30))
+        first = "“" + speech
+        opening = rows(("SPOKEN", speech))
+        lamps = " ".join(f"Lamp {i} went dark." for i in range(16))
+        continuation = "Pass the lamps. Then rest,” she said."
+        for mode in ("auto", "lexical", "llm"):
+            for shape in ("cut", "whole", "continued", "protected"):
+                source = first + (" " + continuation if shape == "continued" else "\n\n" + lamps)
+                ending = (rows(("SPOKEN", "Pass the lamps. Then rest,"), ("NARRATOR", "she said."))
+                          if shape == "continued" else rows(("NARRATOR", lamps)))
+                protected = shape == "protected"
+                if protected:
+                    source += "\n\n“Take shelter,” she said."
+                    ending += rows(("NARRATOR", "Take shelter,"), ("NARRATOR", "she said."))
+                whole = shape == "whole"
+                target = source if whole else source[len(first):].lstrip()
+                expected = opening + ending
+                for paste in (False, True):
+                    with self.subTest(mode=mode, shape=shape, paste=paste):
+                        config = matrix._config(custom_chunk=3000 if whole else len(first))
+                        config["generation"]["three_pass_segmentation"] = mode
+                        harness = matrix._Harness({}, config=config, source_text=source)
+                        try:
+                            command, _, _, receipt = harness.admit()
+                            count = 1 if whole else 2
+                            self.assertEqual(count, len(receipt["spec"]["chunk_digests"]))
+                            reply = expected if whole else ending
+                            payloads = dict(matrix._payloads(), segment_by_source={first: opening, target: reply})
+                            pick = matrix._pick
+                            prompts = []
+
+                            def answer(tag, payloads, fail, calls, text):
+                                if tag == "segment" and text.endswith(target):
+                                    prompts.append(text)
+                                    if paste:
+                                        raise RuntimeError("No model reply")
+                                return pick(tag, payloads, fail, calls, text)
+
+                            with patch.object(matrix, "_pick", side_effect=answer):
+                                harness.worker(command, matrix._factory(payloads, fail=("attribute",)), policy="fail")
+                            checkpoint = harness.artifact_paths()["checkpoint"]
+                            saved = tp.load_generation_delta_checkpoint(checkpoint)
+                            if paste or protected:
+                                self.assertEqual(("segment_failed", count - 1), (saved["stage"], saved["chunks_done"]))
+                                if not paste:
+                                    continue
+                                response = harness.api("post", "/api/generate_script/inject",
+                                                       {"chunk": count, "entries": reply})
+                                if protected:
+                                    self.assertEqual(422, response.status_code, response.text)
+                                    self.assertEqual("quote_region_misclassified",
+                                                     response.json()["detail"]["findings"][0]["code"])
+                                    continue
+                                self.assertEqual(200, response.status_code, response.text)
+                                saved = tp.load_generation_delta_checkpoint(checkpoint)
+                            self.assertEqual(count, saved["chunks_done"])
+                            self.assertEqual(expected, saved["segmented"])
+                            if not whole:
+                                self.assertIn(first[-60:], prompts[0])
+                                self.assertNotIn(first, prompts[0])
+                        finally:
+                            harness.close()
+
     def test_closed_or_repaired_speech_clears_its_own_doubt(self):
         for left in ("“Go home.\n\nRain fell.\n\n“Yes,” he said. She began: “We",
                      "“Go home.\n\nRain fell.\n\n“Yes. “Then we"):
