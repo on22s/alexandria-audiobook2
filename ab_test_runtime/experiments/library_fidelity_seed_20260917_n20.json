@@ -4308,7 +4308,7 @@
   },
   {
    "adapter": "husky_baritone_40s_m_1",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char2_vol01",
+   "dataset": "local_dataset_042",
    "num_samples_trained": 180,
    "final_loss": 4.2343544549412195,
    "rows": [
@@ -7091,7 +7091,7 @@
   },
   {
    "adapter": "silky_alto_40s_f_cyberpunk",
-   "dataset": "local_dataset_017_leigh_local_book_c_char1_vol01",
+   "dataset": "local_dataset_017",
    "num_samples_trained": 180,
    "final_loss": 4.302345824241638,
    "rows": [
@@ -11984,7 +11984,7 @@
   },
   {
    "adapter": "warm_baritone_30s_m_fantasy_1",
-   "dataset": "local_dataset_039_kurt_local_book_b_char1_vol01",
+   "dataset": "local_dataset_039",
    "num_samples_trained": 180,
    "final_loss": 4.022227218416002,
    "rows": [
@@ -13249,7 +13249,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_3",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_char1_vol01",
+   "dataset": "local_dataset_045",
    "num_samples_trained": 130,
    "final_loss": 4.00676232117873,
    "rows": [
@@ -13924,7 +13924,7 @@
   },
   {
    "adapter": "warm_baritone_40s_m_fantasy",
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol_10_local_dataset_020",
+   "dataset": "local_dataset_072",
    "num_samples_trained": 180,
    "final_loss": 4.2558454341358605,
    "rows": [
@@ -15194,7 +15194,7 @@
   },
   {
    "adapter": "warm_bass_50s_m_fantasy",
-   "dataset": "local_dataset_004_kramer_the_local_book_d_char1_vol01",
+   "dataset": "local_dataset_004",
    "num_samples_trained": 180,
    "final_loss": 4.100507573286692,
    "rows": [

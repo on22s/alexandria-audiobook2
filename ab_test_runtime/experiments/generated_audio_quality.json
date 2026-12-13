@@ -9,7 +9,7 @@
  "books": 56,
  "per_book": [
   {
-   "tag": "local_dataset_036_poon_local_source_032_rise_of_the_weakest_sum_s20260905",
+   "tag": "local_dataset_036_s20260905",
    "arms": {
     "control": {
      "snr_db": 53.28139042007295,
@@ -66,7 +66,7 @@
    }
   },
   {
-   "tag": "narrator_amy_landon_a_local_source_011_local_source_011_book__s20260905",
+   "tag": "local_dataset_012_s20260905",
    "arms": {
     "control": {
      "snr_db": 64.20580626822334,
@@ -123,7 +123,7 @@
    }
   },
   {
-   "tag": "local_dataset_030_nishii_local_source_026_angel__the_official_movi_s20260905",
+   "tag": "local_dataset_030_s20260905",
    "arms": {
     "control": {
      "snr_db": 55.24183983562261,
@@ -237,7 +237,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_034__char1_vol0_s20260905",
+   "tag": "local_dataset_038_s20260905",
    "arms": {
     "control": {
      "snr_db": 73.87435734742637,
@@ -294,7 +294,7 @@
    }
   },
   {
-   "tag": "local_dataset_017_leigh_local_book_c_char1_vol01_s20260905",
+   "tag": "local_dataset_017_s20260905",
    "arms": {
     "control": {
      "snr_db": 62.77006154342726,
@@ -351,7 +351,7 @@
    }
   },
   {
-   "tag": "local_dataset_033_j__local_source_029_local_source_029_summon_s20260905",
+   "tag": "local_dataset_033_s20260905",
    "arms": {
     "control": {
      "snr_db": 46.90428652068891,
@@ -408,7 +408,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_025__char1_vo_s20260905",
+   "tag": "local_dataset_029_s20260905",
    "arms": {
     "control": {
      "snr_db": 60.0203769597162,
@@ -465,7 +465,7 @@
    }
   },
   {
-   "tag": "local_dataset_039_kurt_local_book_b_char1_vol01_s20260905",
+   "tag": "local_dataset_039_s20260905",
    "arms": {
     "control": {
      "snr_db": 64.97840845729505,
@@ -799,7 +799,7 @@
    }
   },
   {
-   "tag": "local_dataset_002_woo_zeller_red_winter__the_local_source_002___s20260905",
+   "tag": "local_dataset_002_s20260905",
    "arms": {
     "control": {
      "snr_db": 38.55637100745735,
@@ -856,7 +856,7 @@
    }
   },
   {
-   "tag": "local_dataset_010_local_source_009_the_day__a_local_source_009_isek_s20260905",
+   "tag": "local_dataset_010_s20260905",
    "arms": {
     "control": {
      "snr_db": 60.747598008313645,
@@ -913,7 +913,7 @@
    }
   },
   {
-   "tag": "narrator_j_local_book_a_pair_local_book_a_vol__10_char1_vol01_s20260905",
+   "tag": "local_dataset_045_s20260905",
    "arms": {
     "control": {
      "snr_db": 73.93669983254622,
@@ -970,7 +970,7 @@
    }
   },
   {
-   "tag": "narrator_j_local_book_a_pair_local_book_a_vol__10_char2_vol01_s20260905",
+   "tag": "local_dataset_042_s20260905",
    "arms": {
     "control": {
      "snr_db": 73.49153380056774,
@@ -1141,7 +1141,7 @@
    }
   },
   {
-   "tag": "narrator_john_lee_local_source_014_book_1__b01n264ee_s20260905",
+   "tag": "local_dataset_015_s20260905",
    "arms": {
     "control": {
      "snr_db": 62.134370577821734,
@@ -1198,7 +1198,7 @@
    }
   },
   {
-   "tag": "narrator_jon_local_source_012_and_other_stories__05934163_s20260905",
+   "tag": "local_dataset_013_s20260905",
    "arms": {
     "control": {
      "snr_db": 53.82541602776779,
@@ -1312,7 +1312,7 @@
    }
   },
   {
-   "tag": "local_dataset_027_reading_local_book_g_pair_char1_vol_s20260905",
+   "tag": "local_dataset_027_s20260905",
    "arms": {
     "control": {
      "snr_db": 39.16403157215609,
@@ -1483,7 +1483,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_023_out_of_house_and_local_source_023_the_vamp_s20260905",
+   "tag": "local_dataset_025_s20260905",
    "arms": {
     "control": {
      "snr_db": 47.96925099198103,
@@ -1654,7 +1654,7 @@
    }
   },
   {
-   "tag": "local_dataset_051_local_source_043__local_source_043_s_end__prelu_s20260905",
+   "tag": "local_dataset_051_s20260905",
    "arms": {
     "control": {
      "snr_db": 64.13220610242395,
@@ -1755,7 +1755,7 @@
    }
   },
   {
-   "tag": "local_dataset_004_kramer_the_local_book_d_char1_vol01_s20260905",
+   "tag": "local_dataset_004_s20260905",
    "arms": {
     "control": {
      "snr_db": 58.49688811978307,
@@ -1913,7 +1913,7 @@
    }
   },
   {
-   "tag": "local_dataset_023_local_source_021_sales_on_super_local_source_021_2__sup_s20260905",
+   "tag": "local_dataset_023_s20260905",
    "arms": {
     "control": {
      "snr_db": 67.35579965232915,
@@ -2027,7 +2027,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_028_s20260905",
+   "tag": "local_dataset_032_s20260905",
    "arms": {
     "control": {
      "snr_db": 60.11264149584917,
@@ -2312,7 +2312,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_020__char1_vo_s20260905",
+   "tag": "local_dataset_028_s20260905",
    "arms": {
     "control": {
      "snr_db": 37.46384506106301,
@@ -2369,7 +2369,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_020__char2_vo_s20260905",
+   "tag": "local_dataset_022_s20260905",
    "arms": {
     "control": {
      "snr_db": 37.28221815322688,
@@ -2426,7 +2426,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_007__cha_s20260905",
+   "tag": "local_dataset_008_s20260905",
    "arms": {
     "control": {
      "snr_db": 54.96795546247817,
@@ -2483,7 +2483,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_003__char1_v_s20260905",
+   "tag": "local_dataset_003_s20260905",
    "arms": {
     "control": {
      "snr_db": 58.8804155122641,
@@ -2597,7 +2597,7 @@
    }
   },
   {
-   "tag": "narrator_local_audio_018_c_s20260905",
+   "tag": "local_dataset_056_s20260905",
    "arms": {
     "control": {
      "snr_db": 66.97563400042291,
@@ -2856,7 +2856,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_008__char1_vo_s20260905",
+   "tag": "local_dataset_009_s20260905",
    "arms": {
     "control": {
      "snr_db": 51.52993066050767,
@@ -2970,7 +2970,7 @@
    }
   },
   {
-   "tag": "narrator_local_source_018__char1_vol0_s20260905",
+   "tag": "local_dataset_019_s20260905",
    "arms": {
     "control": {
      "snr_db": 40.36298712990916,
@@ -3027,7 +3027,7 @@
    }
   },
   {
-   "tag": "local_dataset_044_local_source_040_the_local_source_040_at_the_edge_of__s20260905",
+   "tag": "local_dataset_044_s20260905",
    "arms": {
     "control": {
      "snr_db": 54.54329244499606,

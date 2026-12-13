@@ -2,7 +2,7 @@
   "artifact": "distill_eval__qwen38_27b_fp8_author_heldout_balanced-fp8-corrected-gold-a100-loaderfix-20260829.json",
   "artifact_sha256": "e4a88cd39aad2872c3b85222b368903a670ad9b10e6e527cc04e2d573db1d664",
   "field": "meta.notes",
-  "incorrect_claim": "LoRA distilled from a 70B on 1,091 routed rows of local_series_0106 and local_series_0018",
+  "incorrect_claim": "LoRA distilled from a 70B on 1,091 routed rows of seriesb06 and seriesa18",
   "correction": "This adapter was trained for 3 epochs from data/train__pdnc_*.jsonl. The evaluator's hard-coded note described an older adapter and was not valid provenance for this run.",
   "evidence": {
     "training_script": "/home/ubuntu/qwen38_author_adapter_after_eval_a100_20260826.sh",

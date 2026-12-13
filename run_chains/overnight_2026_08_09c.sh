@@ -3,16 +3,16 @@
 #
 # THE GOAL. 3.1 wants "chunks completing without manual intervention, >= 99%,
 # on the shipped model". Two of the four books have that number on qwen3-14b -
-# local_series_0016 45/45 and local_series_053 110/110, both 100%. local_series_0103 has never
-# finished, and local_tag_04 has never been RUN, because the source gate refused it
+# seriesa16 45/45 and seriesd3 110/110, both 100%. seriesb03 has never
+# finished, and setcx18 has never been RUN, because the source gate refused it
 # over 6,662 replacement characters until today.
 #
-# Both blockers were removed today: the faithful-duplicate fix (local_series_0103's
+# Both blockers were removed today: the faithful-duplicate fix (seriesb03's
 # title repetition) and the graded source gate plus the encoding repair
-# (local_tag_04 at 0.259%, under the 0.50% limit). So this is the first time all
+# (setcx18 at 0.259%, under the 0.50% limit). So this is the first time all
 # four books CAN be attempted.
 #
-# STAGE 1 IS DIAGNOSTIC, AND RUNS FIRST BECAUSE IT IS CHEAP. local_series_0103 failed
+# STAGE 1 IS DIAGNOSTIC, AND RUNS FIRST BECAUSE IT IS CHEAP. seriesb03 failed
 # its rerun at chunk 11 on a COVERAGE validation - the response not reproducing
 # the full source span - after passing that same chunk in the previous run.
 # Script generation runs at temperature 0.6, so chunk outcomes vary. Running
@@ -21,11 +21,11 @@
 # second defect". A whole-book rerun cannot separate those and costs 2.5 hours
 # to learn one bit.
 #
-# STAGE 2 IS THE NEW CAPABILITY. local_tag_04 has been excluded from every goal that
-# measures on it. Generating it is worth more than a third local_series_0103 attempt
+# STAGE 2 IS THE NEW CAPABILITY. setcx18 has been excluded from every goal that
+# measures on it. Generating it is worth more than a third seriesb03 attempt
 # because it turns three books into four for 1.1, 1.3, 3.1 and 5.3.
 #
-# STAGE 3 AND 4 measure local_series_0103's completion rate rather than assuming it.
+# STAGE 3 AND 4 measure seriesb03's completion rate rather than assuming it.
 # Two attempts, because one success would not distinguish a reliable book from
 # a coin flip, and run 1 (49/49) versus run 2 (died at 11) already suggests it
 # is closer to a coin flip.
@@ -93,20 +93,20 @@ stage() {
 
 # 1. Chunk 11 in isolation, five times (~25m).
 stage g31_chunk11 timeout 3600 "$PY" -u experiments/chunk_retry_probe.py \
-    --source "$IN/local_series_0103.txt" --chunk 11 --repeats 5 \
+    --source "$IN/seriesb03.txt" --chunk 11 --repeats 5 \
     --out "$REPO/ab_test_runtime/experiments/chunk11_stability.json"
 
-# 2. local_tag_04, repaired - the first time this book has ever been generated.
-stage g31_local_tag_04 timeout 21600 "$PY" -u generate_script.py \
-    "$REPO/ab_test_runtime/repaired_inputs/local_tag_04.repaired.txt" \
-    --output "$OUT/local_tag_04.json"
+# 2. setcx18, repaired - the first time this book has ever been generated.
+stage g31_setcx18 timeout 21600 "$PY" -u generate_script.py \
+    "$REPO/ab_test_runtime/repaired_inputs/setcx18.repaired.txt" \
+    --output "$OUT/setcx18.json"
 
-# 3 and 4. local_series_0103 twice, to measure a completion rate rather than assume one.
-stage g31_local_series_01_a timeout 21600 "$PY" -u generate_script.py \
-    "$IN/local_series_0103.txt" --output "$OUT/local_series_0103_a.json"
+# 3 and 4. seriesb03 twice, to measure a completion rate rather than assume one.
+stage g31_seriesb_a timeout 21600 "$PY" -u generate_script.py \
+    "$IN/seriesb03.txt" --output "$OUT/seriesb03_a.json"
 
-stage g31_local_series_01_b timeout 21600 "$PY" -u generate_script.py \
-    "$IN/local_series_0103.txt" --output "$OUT/local_series_0103_b.json"
+stage g31_seriesb_b timeout 21600 "$PY" -u generate_script.py \
+    "$IN/seriesb03.txt" --output "$OUT/seriesb03_b.json"
 
 # 5. Read completion off whatever the night produced, attributable by model.
 stage g31_recount "$PY" -u experiments/chunk_completion.py \

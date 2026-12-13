@@ -9,7 +9,7 @@ do with a better one.
 
 Today put a number on the roster's failures for the first time: ten characters
 across four books that `build_roster` never found, including HITOGAMI with 9
-lines in local_series_0016 and OUGI with 10 in local_series_053. Those are not walk-on
+lines in seriesa16 and OUGI with 10 in seriesd3. Those are not walk-on
 parts, and every line they speak is unwinnable for a roster-constrained model.
 
 ARMS, same production path, differing only in the roster handed to pass 2:
@@ -60,7 +60,7 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0103")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
 GOLD = os.environ.get("EXPERIMENT_GOLD", f"fixtures/attribution_gold_{BOOK}.json")
 GOLD_PATH = APP + GOLD
 BASE_URL = os.environ.get("EXPERIMENT_BASE_URL", "http://127.0.0.1:8090/v1")
@@ -98,7 +98,7 @@ truth = sorted({g["expected_speaker"].upper() for g in want.values()})
 # token as the true entries. Invented names could be dismissed on style and
 # would make the inflated arm look better than it is.
 others = set()
-for other in ("local_series_0103", "local_series_0016", "local_tag_04", "local_series_053"):
+for other in ("seriesb03", "seriesa16", "setcx18", "seriesd3"):
     if other == BOOK:
         continue
     p = APP + f"fixtures/attribution_gold_{other}.json"

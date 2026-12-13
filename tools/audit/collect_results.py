@@ -115,7 +115,7 @@ def get_book_identity(metadata):
     if match:
         book = match.group(1)
         # The original fixture predates book-named files; retain this alias.
-        return "local_series_0016" if book == "random" else book
+        return "seriesa16" if book == "random" else book
     return filename or "?"
 
 
@@ -203,6 +203,11 @@ def main(argv=None):
             rows.append({"artifact": name, "evidence_status": get_evidence_status(name, legacy_status, structural_status),
                          "note": f"SKIPPED: not a result object ({type(d).__name__})"})
             continue
+        if name.startswith("local_only__") and d.get("local_only") is True:
+            rows.append({"artifact": name, "evidence_status": "not_audited",
+                         "note": "Local only. The evaluation trace contains private book text. "
+                                 "The repository omits the trace and its scores."})
+            continue
         if isinstance(d.get("provenance"), dict) and not isinstance(d.get("meta"), dict):
             rows.append({"artifact": name, "evidence_status": get_evidence_status(name, legacy_status, structural_status),
                          "note": "NOT INDEXED: TTS provenance artifact; read its "
@@ -257,12 +262,12 @@ def main(argv=None):
         # Aggregate by (BOOK, arm), not arm alone. gold_path names only the FIRST
         # fixture, so a multi-book artifact was reported as one book: on
         # 2026-08-06 distill_eval__pdnc_only covered four books and
-        # lora_serving_eval covered two, and both were labelled local_series_0103. The
+        # lora_serving_eval covered two, and both were labelled seriesb03. The
         # numbers were right and the scope was understated, which is the kind of
         # error that survives a review because nothing looks wrong.
         #
-        # Row ids carry the book where the harness wrote one ("local_series_0103:
-        # local_series_0103-00001"). Where they do not, everything falls into one bucket
+        # Row ids carry the book where the harness wrote one ("seriesb03:
+        # seriesb03-00001"). Where they do not, everything falls into one bucket
         # and the metadata book is used, exactly as before.
         def _row_book(r):
             rid = str(r.get("id") or "")
@@ -361,7 +366,7 @@ def main(argv=None):
                           - {os.path.basename(path) for path in _checkpoint_paths})
         if _missing:
             raise SystemExit(f"Missing checkpoints for saved repeats {_missing}; saved scores preserved.")
-        _gold_rel = "app/fixtures/attribution_gold_local_series_0103_provisional.json"
+        _gold_rel = "app/fixtures/attribution_gold_seriesb03_provisional.json"
         try:
             _gold = read_gold_fixture(os.path.join(REPO, _gold_rel), _gold_rel)[1]
         except (OSError, ValueError, GoldPathRefused) as exc:
@@ -381,7 +386,7 @@ def main(argv=None):
             _scored.append({
                 "artifact": os.path.basename(f), "experiment": "pipeline_repeat",
                 "evidence_status": "not_audited",
-                "book": "local_series_0103", "model": "qwen/qwen3-14b",
+                "book": "seriesb03", "model": "qwen/qwen3-14b",
                 "env_tag": "local-lmstudio", "host": "mitch-linux", "endpoint": "",
                 "backend": "lmstudio", "ctx": 16384, "parallel": 1, "kv": "f16",
                 "arm": os.path.basename(f).split(".")[0], "n": n, "correct": ok,
@@ -523,9 +528,8 @@ def main(argv=None):
     skipped = [r for r in rows if r.get("note")]
     if skipped:
         md.append("\n## Not indexed\n")
-        md.append("These artifacts exist and hold real results; this table only "
-                  "represents per-arm attribution accuracy, so they cannot be "
-                  "rendered as rows. Read them directly.\n")
+        md.append("These records have no published per-arm attribution scores. "
+                  "Local-only records explain why the original trace is unavailable.\n")
         md.append("| artifact | why |")
         md.append("|---|---|")
         for r in sorted(skipped, key=lambda x: x["artifact"]):

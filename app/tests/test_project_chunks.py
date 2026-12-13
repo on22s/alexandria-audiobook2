@@ -110,7 +110,7 @@ class SpeakableEntryTests(unittest.TestCase):
 class UnspeakablePassthroughTest(unittest.TestCase):
     """Scene-break glyphs embedded in prose reached TTS as text. is_nonverbal_text
     only fires on entries with no alphanumerics at all, so a break inside a
-    paragraph passed every gate: 57 of local_series_0016's 76 shipped into the script
+    paragraph passed every gate: 57 of seriesa16's 76 shipped into the script
     while the run reported one failure."""
 
     def test_embedded_scene_break_becomes_a_pause(self):

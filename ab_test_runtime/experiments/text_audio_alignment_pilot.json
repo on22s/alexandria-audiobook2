@@ -1,7 +1,7 @@
 {
  "note": "Can audiobook clips be located in the book's own text? If they can, a clip inherits the speaker its line was annotated with, and a per-character dataset stops depending on clustering audio.",
- "epub": "local_reading_001",
- "decoy_epub": "local_remaining_01_pair",
+ "epub": "local_reading_001.epub",
+ "decoy_epub": "local_remaining_01_pair_source.epub",
  "source_dir": "local_source_001",
  "real": {
   "book_words": 213125,
@@ -368,7 +368,7 @@
  "sweep": [
   {
    "title": "local_source_005",
-   "epub": "local_remaining_01_pair",
+   "epub": "local_remaining_01_pair_source.epub",
    "volume": "local_source_005_vol01",
    "clips": 200,
    "composition": {
@@ -389,7 +389,7 @@
   },
   {
    "title": "local_source_006",
-   "epub": "local_reading_002",
+   "epub": "local_reading_002.epub",
    "volume": "local_source_006_vol01.zip",
    "clips": 200,
    "composition": {

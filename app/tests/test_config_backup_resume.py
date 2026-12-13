@@ -32,7 +32,7 @@ class ConfigBackupResumeTests(unittest.TestCase):
         (root/'app/env/bin').mkdir(parents=True)
         copy_completion_dependencies(root/'app', ROOT)
         inputs=root/'ab_test_runtime/results/collect_all_20260722-155801/inputs';inputs.mkdir(parents=True)
-        for book in ('local_series_0018','local_series_0106','local_series_0023','collect_7'):
+        for book in ('seriesa18','seriesb06','seriesa23','set7_part01'):
             (inputs/(book+'.txt')).write_text('CPU complete source '+book)
         config=root/'app/config.json'
         original=json.dumps({'llm':{'model_name':'human original'},'llm_local':{'model_name':'human local'},'custom':'keep'},indent=2).encode()

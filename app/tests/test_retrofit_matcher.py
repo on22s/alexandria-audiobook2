@@ -1,7 +1,7 @@
 """Matching a script back to its source, when generation altered the text.
 
 The matcher pairs a generated script with the book it came from by content,
-because filenames do not map ("local_epub_009.json" against 57 candidate
+because filenames do not map ("local_volume001.json" against 57 candidate
 sources) and no manifest records the pairing.
 
 ITS FIRST VERSION TESTED EXACT SUBSTRINGS and refused all 29 scripts at 0.0

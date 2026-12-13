@@ -37,12 +37,12 @@ INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 BASE_URL = "http://localhost:1234/v1"
 BATCH = 25
 
-# The exploratory arms reversed between books - `because` won on local_series_0016 and
-# is null on local_series_0103, thinking the reverse - so a production-path check has
+# The exploratory arms reversed between books - `because` won on seriesa16 and
+# is null on seriesb03, thinking the reverse - so a production-path check has
 # to name its book rather than assume one. These must precede every use: an
 # identical ordering slip once let three runs exit in nine seconds while the
 # loop around them logged "done".
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0016")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesa16")
 GOLD = os.environ.get("EXPERIMENT_GOLD", "fixtures/attribution_gold_random.json")
 TAG = os.environ.get("EXPERIMENT_TAG",
                      "local" if "localhost" in BASE_URL or "127.0.0.1"

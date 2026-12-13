@@ -1,5 +1,5 @@
 {
- "local_series_0103": {
+ "seriesb03": {
   "n": 385,
   "majority": 0.3168831168831169,
   "majority_ci": [
@@ -12,7 +12,7 @@
   "speakers": 20,
   "top_speaker": "HARUHIRO"
  },
- "local_tag_04": {
+ "setcx18": {
   "n": 92,
   "majority": 0.15217391304347827,
   "majority_ci": [
@@ -25,7 +25,7 @@
   "speakers": 26,
   "top_speaker": "CARISSA"
  },
- "local_series_0016": {
+ "seriesa16": {
   "n": 133,
   "majority": 0.37593984962406013,
   "majority_ci": [
@@ -38,7 +38,7 @@
   "speakers": 18,
   "top_speaker": "RUDEUS"
  },
- "local_series_053": {
+ "seriesd3": {
   "n": 162,
   "majority": 0.32098765432098764,
   "majority_ci": [

@@ -6,14 +6,14 @@ implemented more than once, and the copies disagreeing.
   1. "is an adjacent duplicate block a defect?" lived in FOUR places.
      chunk_quality and pass_quality had it right - only flag when the source
      contains the block once. script_repair and the whole-book audit refused
-     any block the source did not contain exactly once. local_series_0103 opens with
+     any block the source did not contain exactly once. seriesb03 opens with
      its title eight times, so it failed at chunk 1, was fixed, generated all
      49 chunks, and was then rejected AGAIN at the final gate by the other
      wrong copy.
 
   2. "how much decode damage may a source carry?" had THREE answers.
      generate_script graded it at 0.5%, three_pass_generate refused any count,
-     and the per-entry audit blocked at any count. A repaired local_tag_04 would
+     and the per-entry audit blocked at any count. A repaired setcx18 would
      generate single-pass and be refused three-pass, for identical input.
 
   3. The per-chunk gate refused what the source gate had just accepted, so
@@ -62,9 +62,9 @@ class ReplacementPolicyAgreementTest(unittest.TestCase):
                               "not re-derive a threshold")
 
     def test_generators_agree_on_the_same_input(self):
-        """The concrete case that broke: repaired local_tag_04's damage level."""
-        repaired = int(0.0026 * 476376)     # local_tag_04 after repair, 0.26%
-        corrupt = int(0.0140 * 476376)      # local_tag_04 raw, 1.40%
+        """The concrete case that broke: repaired setcx18's damage level."""
+        repaired = int(0.0026 * 476376)     # setcx18 after repair, 0.26%
+        corrupt = int(0.0140 * 476376)      # setcx18 raw, 1.40%
         total = 476376
         self.assertTrue(
             script_preflight.replacement_load_is_acceptable(repaired, total),
@@ -81,7 +81,7 @@ class ReplacementPolicyAgreementTest(unittest.TestCase):
 class DuplicateBlockAgreementTest(unittest.TestCase):
     """Every caller must treat a source-repeated block as faithful."""
 
-    TITLE = "local_series_01 of Fantasy and Ash: Volume 3"
+    TITLE = "seriesb of Fantasy and Ash: Volume 3"
 
     def _texts_and_source(self):
         texts = [self.TITLE.casefold()] * 4
@@ -130,7 +130,7 @@ class GateOrderingTest(unittest.TestCase):
     """A later gate must not refuse what an earlier one accepted."""
 
     def test_entry_audit_does_not_re_refuse_accepted_damage(self):
-        """local_tag_04's exact failure: front door open, chunk 31 shut.
+        """setcx18's exact failure: front door open, chunk 31 shut.
 
         The per-entry audit used to mark any replacement character blocking,
         so a source admitted by the graded gate could never produce an
@@ -162,7 +162,7 @@ class SourcePreprocessingAgreementTest(unittest.TestCase):
     three_pass_generate. So a published book's chunk 1 on the single-pass path
     was its copyright page and library cataloguing block - text the model
     cannot turn into annotated dialogue, and which the coverage gate then
-    failed it for not reproducing. local_tag_04 retried chunk 1 eight times.
+    failed it for not reproducing. setcx18 retried chunk 1 eight times.
 
     This is the same defect shape as the replacement-character policy and the
     duplicate-block rule: a capability living on one path only.

@@ -3,7 +3,7 @@
  "speech_breaks": "•·▪◦‣∙■□◆●▲─━―*_~",
  "note_norm_text_is_blind": "three_pass_vs_single.norm_text deletes every non-alphanumeric character before pairing lines, so goal 5.3's accuracy figures cannot reflect anything measured here",
  "books": {
-  "local_tag_04": {
+  "setcx18": {
    "single": {
     "entries": 3832,
     "quote": 460,
@@ -36,7 +36,7 @@
    },
    "source_quoted_spans": 1245
   },
-  "local_series_0016": {
+  "seriesa16": {
    "single": {
     "entries": 4044,
     "quote": 657,
@@ -69,7 +69,7 @@
    },
    "source_quoted_spans": 1074
   },
-  "local_series_053": {
+  "seriesd3": {
    "single": {
     "entries": 4701,
     "quote": 1033,
@@ -124,9 +124,9 @@
     "/home/fakemitch/pinokio/api/alexandria-audiobook2.git"
    ],
    "source": [
-    "local_tag_04=ab_test_runtime/tpvs_inputs/local_tag_04.txt",
-    "local_series_0016=ab_test_runtime/results/collect_all_20260722-155801/inputs/local_series_0016.txt",
-    "local_series_053=ab_test_runtime/results/collect_all_20260722-155801/inputs/local_series_053.txt"
+    "setcx18=ab_test_runtime/tpvs_inputs/setcx18.txt",
+    "seriesa16=ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesa16.txt",
+    "seriesd3=ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesd3.txt"
    ],
    "out": "ab_test_runtime/experiments/script_text_fidelity.json"
   }

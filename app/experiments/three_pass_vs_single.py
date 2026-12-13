@@ -23,7 +23,7 @@ reasonable.
 
 REPORTED PER BOOK. Book identity dominates method in this project: across ~470
 scored arms the median book differs by 19 points before any method is chosen,
-and local_series_0016 and local_series_0103 differ by 24 on the same method. A pooled figure
+and seriesa16 and seriesb03 differ by 24 on the same method. A pooled figure
 would mostly measure which books were included.
 """
 import argparse
@@ -236,8 +236,8 @@ def _is_reusable(out_path, expected_model=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--books", nargs="+",
-                    default=["local_series_0103", "local_tag_04", "local_series_0016",
-                             "local_series_053"])
+                    default=["seriesb03", "setcx18", "seriesa16",
+                             "seriesd3"])
     ap.add_argument("--inputs", default=DEFAULT_INPUTS)
     ap.add_argument("--work", default=os.path.join(
         REPO, "ab_test_runtime", "three_pass_vs_single"))
@@ -272,7 +272,7 @@ def main():
     # subprocess launched with cwd=APP, so a relative --inputs given at the
     # repo root resolves against app/ inside the child and vanishes:
     #
-    #   FileNotFoundError: 'ab_test_runtime/results/.../inputs/local_tag_04.txt'
+    #   FileNotFoundError: 'ab_test_runtime/results/.../inputs/setcx18.txt'
     #
     # Both arms then "fail", and the summary's own hint says to check the LLM
     # server - which sent two sessions chasing a healthy engine for a day. The
@@ -316,7 +316,7 @@ def main():
             # three_pass_generate defaults to on_exhaustion='fail', which
             # aborts the whole book when a single batch cannot be attributed.
             # That is the right default for surfacing a failure rate, and the
-            # wrong one for an ACCURACY comparison - local_series_053 lost a
+            # wrong one for an ACCURACY comparison - seriesd3 lost a
             # 4454-entry book to one unattributable line, so 5.3 got one
             # scored book instead of two. 'fallback' is what production runs.
             if arm == "three_pass" and args.pass2_on_exhaustion:

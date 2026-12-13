@@ -72,6 +72,20 @@ gate () {
     return 0
 }
 
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" /dev/stdin "$PY" <<'EOF'
+husky_baritone_20s_m_supernatural	local_dataset_046.zip	local_source_037
+velvety_mezzo_30s_f_gothic	local_dataset_048.zip	local_source_041
+breathy_alto_50s_f_fantasy	local_dataset_014.zip	local_source_013
+crisp_mezzo_30s_f	local_dataset_052.zip	local_source_044
+warm_baritone_40s_m_1	local_dataset_053.zip	local_source_041
+breathy_tenor_18s_m_supernatural	local_dataset_041.zip	local_source_037
+breathy_mezzo_20s_f_scifi	local_dataset_050.zip	local_source_042
+warm_alto_40s_f_1	local_dataset_067.zip	local_source_044
+warm_tenor_20s_m	local_dataset_059.zip	local_source_046
+EOF
+) || exit 1
+
 while IFS=$'\t' read -r name zip book; do
     [ -z "$name" ] && continue
     dir="$WORK/$name"
@@ -89,15 +103,5 @@ while IFS=$'\t' read -r name zip book; do
     reb="$(find_rebuilt "$name")" || { echo "SKIP $name - no rebuilt adapter"; continue; }
     gate "$name" "$LORA/$name" shipped "$dir"
     gate "$name" "$reb"        rebuilt "$dir"
-done <<'EOF'
-husky_baritone_20s_m_supernatural	local_dataset_046	local_source_037
-velvety_mezzo_30s_f_gothic	local_dataset_048	local_source_041]
-breathy_alto_50s_f_fantasy	local_dataset_014	local_source_013
-crisp_mezzo_30s_f	local_dataset_052	local_source_044
-warm_baritone_40s_m_1	local_dataset_053	local_source_041]
-breathy_tenor_18s_m_supernatural	local_dataset_041	local_source_037
-breathy_mezzo_20s_f_scifi	local_dataset_050	local_book_e_pair
-warm_alto_40s_f_1	local_dataset_067	local_source_044
-warm_tenor_20s_m	local_dataset_059	local_source_046
-EOF
+done <<< "$rows"
 echo "ALL DONE $(date -Is)"

@@ -112,7 +112,7 @@ def parse_goals(path):
         # HYPHENS COUNT. The first pattern was [a-z0-9_]+, which cannot see
         # any artifact whose name carries a model or endpoint - and that is
         # most of them: pdnc_evidence__pilot__local-llamacpp.json,
-        # closed_set__local_series_0103__mistralai__magistral-small__local-llamacpp.json.
+        # closed_set__seriesb03__mistralai__magistral-small__local-llamacpp.json.
         # Citations were added to goal 1.3 on 2026-08-18 and the audit went on
         # reporting "cites none", which reads as missing evidence rather than
         # as a scanner that cannot spell.

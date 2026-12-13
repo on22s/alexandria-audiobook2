@@ -51,7 +51,18 @@ run_one() {
     return 0
 }
 
-while IFS='|' read -r name clean zip book; do
+source "$R/run_chains/lib/local_books.sh" || exit 1
+rows=$(get_local_dataset_rows "$R" /dev/stdin "$PY" <<'EOF'
+breathy_tenor_50s_m_fantasy	local_dataset_001.zip	local_source_001	ab_test_runtime/decontaminate/batch1/breathy_tenor_50s_m_fantasy/adapter
+husky_tenor_30s_m_literary	local_dataset_029.zip	local_source_025	ab_test_runtime/retrain_honest/husky_tenor_30s_m_literary/adapter
+husky_tenor_30s_m	local_dataset_062.zip	local_source_047	ab_test_runtime/retrain_honest/husky_tenor_30s_m/adapter
+silky_baritone_40s_m_scifi	local_dataset_019.zip	local_source_018	ab_test_runtime/decontaminate/batch3/silky_baritone_40s_m_scifi/adapter
+breathy_baritone_40s_m_military_2	local_dataset_032.zip	local_source_028	ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/adapter
+husky_baritone_40s_m_scifi	local_dataset_013.zip	local_source_012	ab_test_runtime/decontaminate/batch2/husky_baritone_40s_m_scifi/adapter
+EOF
+) || exit 1
+
+while IFS=$'\t' read -r name zip book clean; do
     [ -z "$name" ] && continue
     if ! build_holdout "$name" "$zip" "$book"; then
         echo "SKIP $name - holdout refused"
@@ -59,12 +70,5 @@ while IFS='|' read -r name clean zip book; do
     fi
     run_one "$name" "$R/lora_models/$name" shipped
     run_one "$name" "$R/$clean" clean
-done <<'EOF'
-breathy_tenor_50s_m_fantasy|ab_test_runtime/decontaminate/batch1/breathy_tenor_50s_m_fantasy/adapter|local_dataset_001|local_source_001
-husky_tenor_30s_m_literary|ab_test_runtime/retrain_honest/husky_tenor_30s_m_literary/adapter|local_dataset_029|local_source_025]
-husky_tenor_30s_m|ab_test_runtime/retrain_honest/husky_tenor_30s_m/adapter|local_dataset_062|local_source_047]
-silky_baritone_40s_m_scifi|ab_test_runtime/decontaminate/batch3/silky_baritone_40s_m_scifi/adapter|local_dataset_019|local_source_018]
-breathy_baritone_40s_m_military_2|ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/adapter|local_dataset_032|local_source_028]
-husky_baritone_40s_m_scifi|ab_test_runtime/decontaminate/batch2/husky_baritone_40s_m_scifi/adapter|local_dataset_013|local_source_012]
-EOF
+done <<< "$rows"
 echo "ALL DONE"

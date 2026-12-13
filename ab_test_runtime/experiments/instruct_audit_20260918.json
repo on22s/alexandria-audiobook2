@@ -3,7 +3,7 @@
  "rules": "experiments.instruct_lexicon (buddies fork, MIT)",
  "files": [
   {
-   "file": "local_epub_009.json",
+   "file": "local_volume001.json",
    "source": "library",
    "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
    "instructs": 3385,
@@ -23,7 +23,7 @@
    "share_over_3_clauses": 0.0889
   },
   {
-   "file": "local_epub_009_2.json",
+   "file": "local_volume001_2.json",
    "source": "library",
    "model": "unknown",
    "instructs": 2386,
@@ -43,7 +43,7 @@
    "share_over_3_clauses": 0.0759
   },
   {
-   "file": "local_epub_009_3.json",
+   "file": "local_volume001_3.json",
    "source": "library",
    "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
    "instructs": 3388,
@@ -63,7 +63,7 @@
    "share_over_3_clauses": 0.0643
   },
   {
-   "file": "local_epub_009_4.json",
+   "file": "local_volume001_4.json",
    "source": "library",
    "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
    "instructs": 3356,
@@ -766,7 +766,7 @@
    "share_over_3_clauses": 0.0016
   },
   {
-   "file": "local_tag_04__three_pass.json",
+   "file": "setcx18__three_pass.json",
    "source": "three_pass_artifacts",
    "model": "unknown",
    "instructs": 2479,
@@ -787,7 +787,7 @@
    "share_over_3_clauses": 0.0198
   },
   {
-   "file": "local_series_0016__three_pass.json",
+   "file": "seriesa16__three_pass.json",
    "source": "three_pass_artifacts",
    "model": "unknown",
    "instructs": 2056,
@@ -808,7 +808,7 @@
    "share_over_3_clauses": 0.0131
   },
   {
-   "file": "local_series_053__three_pass.json",
+   "file": "seriesd3__three_pass.json",
    "source": "three_pass_artifacts",
    "model": "unknown",
    "instructs": 3929,
@@ -912,25 +912,25 @@
    {
     "instruct": "Author name announcement; clear and resonant voice.",
     "detail": "resonant (acoustic identity - belongs in Character Style)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Simple declaration; slightly resonant quality.",
     "detail": "resonant (acoustic identity - belongs in Character Style)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Exhausted realization; breathy, low voice cracking slightly under stress.",
     "detail": "breathy (acoustic identity - belongs in Character Style)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Gravelly narration; descriptive language delivered with heavy effort.",
     "detail": "gravelly (acoustic identity - belongs in Character Style)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    }
   ],
@@ -938,25 +938,25 @@
    {
     "instruct": "Author name announcement; clear and resonant voice.",
     "detail": "no emotion/delivery/pacing word - nothing for the voice to act on",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Informative, smooth delivery; slightly softer than the author's name.",
     "detail": "no emotion/delivery/pacing word - nothing for the voice to act on",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Book title announcement; slightly dramatic and engaging tone.",
     "detail": "no emotion/delivery/pacing word - nothing for the voice to act on",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Quick, precise reading of the copyright line; professional quality.",
     "detail": "no emotion/delivery/pacing word - nothing for the voice to act on",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    }
   ],
@@ -964,25 +964,25 @@
    {
     "instruct": "Informative, smooth delivery; slightly softer than the author's name.",
     "detail": "quotes/brackets (stage-direction style)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Dramatic summation; slowing down on 'checkmate' for impact.",
     "detail": "quotes/brackets (stage-direction style)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Terminal announcement; slow, heavy finality to the word 'life.'",
     "detail": "quotes/brackets (stage-direction style)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Building tension narration; slowing down on 'strange' to create suspenseful emphasis.",
     "detail": "quotes/brackets (stage-direction style)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    }
   ],
@@ -990,25 +990,25 @@
    {
     "instruct": "Sharp, sudden gasp of relief or surprise; high pitch and immediate burst of sound.",
     "detail": "14 words / 82 chars",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Fading resolve; breathy whisper with a hint of fierce promise in the tone.",
     "detail": "13 words / 74 chars",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Internal monologue narration; slightly ruminative and stressed delivery, emphasizing the contradiction.",
     "detail": "11 words / 103 chars",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Analytical narration; slightly mocking or dry tone as he summarizes his mundane existence.",
     "detail": "13 words / 90 chars",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    }
   ],
@@ -1016,25 +1016,25 @@
    {
     "instruct": "Terminal announcement; slow, heavy finality to the word 'life.'",
     "detail": "4 clauses (max 3)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Descriptive, steady narration; adopting an objective, observational quality.",
     "detail": "4 clauses (max 3)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Informative, grounding narration; steady, factual delivery.",
     "detail": "4 clauses (max 3)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Concluding thought narration; slow, trailing off delivery, ending on a note of lingering confusion.",
     "detail": "4 clauses (max 3)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    }
   ],
@@ -1042,25 +1042,25 @@
    {
     "instruct": "Detailed visual description; slightly softer focus on the nuance of his expression.",
     "detail": "description (scene/meta wording the voice cannot act on)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Action description; brief, clipped pacing.",
     "detail": "description (scene/meta wording the voice cannot act on)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Dramatic action description; powerful, sweeping delivery emphasizing the sudden submission.",
     "detail": "description (scene/meta wording the voice cannot act on)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Rapid-fire description; increasing urgency to match the action.",
     "detail": "description (scene/meta wording the voice cannot act on)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    }
   ],
@@ -1068,25 +1068,25 @@
    {
     "instruct": "Sharp, quick action narration; energetic delivery matching the gesture.",
     "detail": "gesture (an action or gesture, not a voice direction)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Finalizing action narration; the difference between 'breath' and 'sigh' should be audible in the vocal texture.",
     "detail": "sigh (an action or gesture, not a voice direction)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Sarcastic acceptance; a brief, dry laugh punctuates his resignation.",
     "detail": "laugh (an action or gesture, not a voice direction)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    },
    {
     "instruct": "Disappointed sigh implied; monotone delivery that cracks slightly on 'letdown'.",
     "detail": "sigh (an action or gesture, not a voice direction)",
-    "file": "local_epub_009.json",
+    "file": "local_volume001.json",
     "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive"
    }
   ],
@@ -1112,7 +1112,7 @@
    {
     "instruct": "LIMEIA speaks with a sharp, sarcastic tone, emphasizing words with a clipped, almost mocking cadence.",
     "detail": "mentions 'LIMEIA'",
-    "file": "local_tag_04__three_pass.json",
+    "file": "setcx18__three_pass.json",
     "model": "unknown"
    }
   ]

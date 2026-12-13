@@ -2,7 +2,7 @@
 # Does telling the model who narrates fix the dialogue-to-NARRATOR failure?
 #
 # THE SYMPTOM, on books nothing here was developed against: 70.6% of spoken
-# lines in local_series_0018 and 78.0% in local_series_0023 were left attributed to NARRATOR,
+# lines in seriesa18 and 78.0% in seriesa23 were left attributed to NARRATOR,
 # and 85% of those had the speaker named in an adjacent line. The information
 # was present and unused.
 #
@@ -13,7 +13,7 @@
 # gold measurement against the current code so the claim is about what ships
 # rather than about an experiment branch.
 #
-# MEASURED ON PDNC, NOT ON THE LIGHT NOVELS. local_series_00 has no answer key: it can
+# MEASURED ON PDNC, NOT ON THE LIGHT NOVELS. seriesa has no answer key: it can
 # show the symptom and cannot score the remedy. Every figure here comes from
 # books with human labels.
 set -uo pipefail

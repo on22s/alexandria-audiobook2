@@ -31,13 +31,13 @@
    "max_tokens": 2000,
    "thinking_mode": "off"
   },
-  "gold_path": "app/fixtures/attribution_gold_local_tag_04.json",
+  "gold_path": "app/fixtures/attribution_gold_setcx18.json",
   "gold_sha256": "f8dd1d79d667e2e0ebad04ec7642a08bbc879588a086807fee3c930f333c6cb0",
   "gold_lines": 99,
   "gold_files": {
-   "local_tag_04": "f8dd1d79d667e2e0ebad04ec7642a08bbc879588a086807fee3c930f333c6cb0",
-   "local_series_0016": "091e05b1e63db2e5a00cd906a9deb4e8b3e41e01100352aa73ca354a5ca348d6",
-   "local_series_053": "6964c3a0ba9d6e6659cd8e3f50202350f3da041ae63b9d5d167b05d10b505c08"
+   "setcx18": "f8dd1d79d667e2e0ebad04ec7642a08bbc879588a086807fee3c930f333c6cb0",
+   "seriesa16": "091e05b1e63db2e5a00cd906a9deb4e8b3e41e01100352aa73ca354a5ca348d6",
+   "seriesd3": "6964c3a0ba9d6e6659cd8e3f50202350f3da041ae63b9d5d167b05d10b505c08"
   },
   "read_inputs": {},
   "checkpoint": {
@@ -47,105 +47,105 @@
    "temporary": true
   },
   "gold_population": {
-   "local_tag_04": {
+   "setcx18": {
     "fixture_entries": 99,
     "eligible_entries": 88,
     "excluded_entries": 11,
     "exclusions": [
      {
-      "id": "local_tag_04-00380",
+      "id": "setcx18-00380",
       "expected_speaker": "WILLIAM ORWELL",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "local_tag_04-00513",
+      "id": "setcx18-00513",
       "expected_speaker": "KNIGHT LEADER",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "local_tag_04-00687",
+      "id": "setcx18-00687",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-00716",
+      "id": "setcx18-00716",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-00807",
+      "id": "setcx18-00807",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-00863",
+      "id": "setcx18-00863",
       "expected_speaker": "TOUMA KAMIJOU",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "local_tag_04-00920",
+      "id": "setcx18-00920",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-01150",
+      "id": "setcx18-01150",
       "expected_speaker": "VILIAN",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "local_tag_04-01505",
+      "id": "setcx18-01505",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-02183",
+      "id": "setcx18-02183",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_tag_04-02185",
+      "id": "setcx18-02185",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      }
     ]
    },
-   "local_series_0016": {
+   "seriesa16": {
     "fixture_entries": 136,
     "eligible_entries": 133,
     "excluded_entries": 3,
     "exclusions": [
      {
-      "id": "local_series_0016-00823",
+      "id": "seriesa16-00823",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_series_0016-00831",
+      "id": "seriesa16-00831",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "local_series_0016-01039",
+      "id": "seriesa16-01039",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      }
     ]
    },
-   "local_series_053": {
+   "seriesd3": {
     "fixture_entries": 162,
     "eligible_entries": 162,
     "excluded_entries": 0,
@@ -155,7 +155,7 @@
   "generation_diagnostics": [
    {
     "arm": "base",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 1,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 16-entry batch",
@@ -163,7 +163,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_tag_04",
+    "book": "setcx18",
     "window": 1,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 16-entry batch",
@@ -171,7 +171,7 @@
    },
    {
     "arm": "base",
-    "book": "local_series_0016",
+    "book": "seriesa16",
     "window": 1,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 15-entry batch",
@@ -179,7 +179,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_series_0016",
+    "book": "seriesa16",
     "window": 1,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 15-entry batch",
@@ -187,7 +187,7 @@
    },
    {
     "arm": "base",
-    "book": "local_series_053",
+    "book": "seriesd3",
     "window": 1,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 15-entry batch",
@@ -195,7 +195,7 @@
    },
    {
     "arm": "tuned",
-    "book": "local_series_053",
+    "book": "seriesd3",
     "window": 1,
     "outcome": "batch_failed",
     "error": "PassExhausted: attribution failed for a 15-entry batch",
@@ -232,7 +232,7 @@
  "rows": [
   {
    "arm": "base",
-   "id": "local_tag_04:local_tag_04-00017",
+   "id": "setcx18:setcx18-00017",
    "line": "Ah-ha-ha!! Ah-ha-ha-ha-ha-ha-ha-ha-ha-ha-ha!!",
    "expected": "VILIAN",
    "predicted": null,
@@ -269,7 +269,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|local_tag_04|batch_failed",
+   "candidate_provenance": "base|setcx18|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -278,7 +278,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_tag_04:local_tag_04-00017",
+   "id": "setcx18:setcx18-00017",
    "line": "Ah-ha-ha!! Ah-ha-ha-ha-ha-ha-ha-ha-ha-ha-ha!!",
    "expected": "VILIAN",
    "predicted": null,
@@ -315,7 +315,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|local_tag_04|batch_failed",
+   "candidate_provenance": "tuned|setcx18|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -324,7 +324,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0016:local_series_0016-00035",
+   "id": "seriesa16:seriesa16-00035",
    "line": "In the future when things get tough, I might not depend on you, or do or say bad things.",
    "expected": "RUDEUS",
    "predicted": null,
@@ -349,7 +349,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|local_series_0016|batch_failed",
+   "candidate_provenance": "base|seriesa16|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -358,7 +358,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0016:local_series_0016-00038",
+   "id": "seriesa16:seriesa16-00038",
    "line": "Umm... If that happens, I might get a little irritated at you, treat you coldly, and fight with you... But we can make up, right?",
    "expected": "SYLPHY",
    "predicted": null,
@@ -383,7 +383,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|local_series_0016|batch_failed",
+   "candidate_provenance": "base|seriesa16|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -392,7 +392,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_0016:local_series_0016-00039",
+   "id": "seriesa16:seriesa16-00039",
    "line": "Yeah. Of course we can. Mn, we can make up...",
    "expected": "RUDEUS",
    "predicted": null,
@@ -417,7 +417,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|local_series_0016|batch_failed",
+   "candidate_provenance": "base|seriesa16|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -426,7 +426,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_series_0016:local_series_0016-00035",
+   "id": "seriesa16:seriesa16-00035",
    "line": "In the future when things get tough, I might not depend on you, or do or say bad things.",
    "expected": "RUDEUS",
    "predicted": null,
@@ -451,7 +451,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|local_series_0016|batch_failed",
+   "candidate_provenance": "tuned|seriesa16|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -460,7 +460,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_series_0016:local_series_0016-00038",
+   "id": "seriesa16:seriesa16-00038",
    "line": "Umm... If that happens, I might get a little irritated at you, treat you coldly, and fight with you... But we can make up, right?",
    "expected": "SYLPHY",
    "predicted": null,
@@ -485,7 +485,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|local_series_0016|batch_failed",
+   "candidate_provenance": "tuned|seriesa16|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -494,7 +494,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_series_0016:local_series_0016-00039",
+   "id": "seriesa16:seriesa16-00039",
    "line": "Yeah. Of course we can. Mn, we can make up...",
    "expected": "RUDEUS",
    "predicted": null,
@@ -519,7 +519,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|local_series_0016|batch_failed",
+   "candidate_provenance": "tuned|seriesa16|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -528,7 +528,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_053:local_series_053-00099",
+   "id": "seriesd3:seriesd3-00099",
    "line": "Agghhh! Agghhh!",
    "expected": "HACHIKUJI",
    "predicted": null,
@@ -551,7 +551,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|local_series_053|batch_failed",
+   "candidate_provenance": "base|seriesd3|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -560,7 +560,7 @@
   },
   {
    "arm": "base",
-   "id": "local_series_053:local_series_053-00104",
+   "id": "seriesd3:seriesd3-00104",
    "line": "Aaaggghh! Aaaggghh! Aaaggghh! Aaaggghh!",
    "expected": "HACHIKUJI",
    "predicted": null,
@@ -583,7 +583,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|local_series_053|batch_failed",
+   "candidate_provenance": "base|seriesd3|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -592,7 +592,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_series_053:local_series_053-00099",
+   "id": "seriesd3:seriesd3-00099",
    "line": "Agghhh! Agghhh!",
    "expected": "HACHIKUJI",
    "predicted": null,
@@ -615,7 +615,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|local_series_053|batch_failed",
+   "candidate_provenance": "tuned|seriesd3|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -624,7 +624,7 @@
   },
   {
    "arm": "tuned",
-   "id": "local_series_053:local_series_053-00104",
+   "id": "seriesd3:seriesd3-00104",
    "line": "Aaaggghh! Aaaggghh! Aaaggghh! Aaaggghh!",
    "expected": "HACHIKUJI",
    "predicted": null,
@@ -647,7 +647,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|local_series_053|batch_failed",
+   "candidate_provenance": "tuned|seriesd3|batch_failed",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,

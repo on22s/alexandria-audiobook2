@@ -1,6 +1,6 @@
 {
   "scope": "one chunk through the real pipeline, repeated; temperature 0.6 makes this a distribution rather than a single fact",
-  "source": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/results/collect_all_20260722-155801/inputs/local_series_0103.txt",
+  "source": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb03.txt",
   "chunk": 11,
   "total_chunks": 49,
   "repeats": 5,

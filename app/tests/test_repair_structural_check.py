@@ -5,7 +5,7 @@ every unresolvable run. Runs that were "em dash + closing quote" became two
 dashes, so 69 dialogue lines opened a quote and never closed it. Quote
 imbalance went to 25.1% where undamaged books run 0.5-3.4%.
 
-The consequence was not cosmetic. local_tag_04's chunk 10 fed the model a passage
+The consequence was not cosmetic. setcx18's chunk 10 fed the model a passage
 whose speech never closed; it generated until it hit the 16,384-token ceiling,
 failed coverage, and retried at 6.5 minutes an attempt, nine times. The repair
 had reported 100% success.
@@ -120,9 +120,9 @@ class RepairPreservesStructureTest(unittest.TestCase):
     def test_the_limit_stays_meaningful(self):
         """The limit must sit above books that demonstrably generate."""
         self.assertGreater(MAX_UNBALANCED_QUOTE_SHARE, 0.0)
-        # Calibrated on the whole corpus: local_series_053 is 11.7% and
+        # Calibrated on the whole corpus: seriesd3 is 11.7% and
         # generates 110/110 chunks, so a limit at or below that would flag a
-        # working book. local_series_0018 reaches 20.3%.
+        # working book. seriesa18 reaches 20.3%.
         self.assertGreater(MAX_UNBALANCED_QUOTE_SHARE, 0.117)
         self.assertLessEqual(MAX_UNBALANCED_QUOTE_SHARE, 0.40)
 
@@ -132,7 +132,7 @@ class RepairPreservesStructureTest(unittest.TestCase):
 class RepetitionTrapTest(unittest.TestCase):
     """A long repeating sequence makes the model generate to its token ceiling.
 
-    local_tag_04's chunk 10 carried 25 repetitions of a damaged pair. Every attempt
+    setcx18's chunk 10 carried 25 repetitions of a damaged pair. Every attempt
     ran to 16,384 tokens and failed coverage; three runs died on it. The file
     was damaged twice - an earlier lossy conversion left literal "?" between
     letters ("O?o?o?o?h?h?h", a roar), and the bad decode left U+FFFD - so
@@ -165,8 +165,8 @@ class RepetitionTrapTest(unittest.TestCase):
     def test_a_trap_is_a_reported_regression(self):
         # 25, not 12. This fixture was written when the detector fired at 5
         # repetitions, and 12 is now measured to be inside the range legitimate
-        # typography occupies - local_series_07's ideographic scene breaks run 10-12, and
-        # that book is not damaged. 25 is what local_tag_04's chunk 10 actually
+        # typography occupies - set7's ideographic scene breaks run 10-12, and
+        # that book is not damaged. 25 is what setcx18's chunk 10 actually
         # carried when it ran to the token ceiling.
         trapped = "“" + ("—?" * 25) + "!!”\n"
         self.assertGreater(
@@ -186,7 +186,7 @@ class InlineQuotePairingTest(unittest.TestCase):
 
         dodging one or two -cannon shots," he couldn't
 
-    which combines a quote delimiter with narration. local_tag_04's three-pass arm
+    which combines a quote delimiter with narration. setcx18's three-pass arm
     failed pass 1 on chunk 98 of 164 for exactly that, and 45 lines had the
     shape.
 
@@ -254,7 +254,7 @@ class SourceHealthCheckTest(unittest.TestCase):
                                 f"{label} must not be reported as damage")
 
     def test_a_real_repetition_trap_is_flagged(self):
-        """25 repetitions ran local_tag_04's chunk 10 to the token ceiling."""
+        """25 repetitions ran setcx18's chunk 10 to the token ceiling."""
         text = "“" + ("—?" * 25) + "!!”\n"
         issues = [f["issue"] for f in check_source_health(text)["findings"]]
         self.assertIn("repetition_traps", issues)

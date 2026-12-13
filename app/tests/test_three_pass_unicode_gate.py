@@ -39,7 +39,7 @@ class PrepareSourceTextTest(unittest.TestCase):
         self.assertEqual(report["repaired"] + report["residual"], 14)
 
     def test_ambiguous_fourteen_character_run_is_not_invented_into_punctuation(self):
-        # A repeated lost run cannot stand in for measured repairable local_tag_04 prose.
+        # A repeated lost run cannot stand in for measured repairable setcx18 prose.
         source = ("x" * 986) + ("�" * 14)
         with self.assertRaisesRegex(ValueError, "replacement characters"):
             prepare_source_text(source)
@@ -75,7 +75,7 @@ class ReadSourceTextTest(unittest.TestCase):
     def test_literal_replacement_bytes_still_reach_the_gate(self):
         import tempfile
         from three_pass_generate import read_source_text
-        # local_tag_04's shape: valid UTF-8 containing real U+FFFD. Must NOT be
+        # setcx18's shape: valid UTF-8 containing real U+FFFD. Must NOT be
         # silently reinterpreted as cp1252.
         with tempfile.NamedTemporaryFile("wb", suffix=".txt", delete=False) as fh:
             fh.write("don�t stop".encode("utf-8"))

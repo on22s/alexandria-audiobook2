@@ -1,7 +1,7 @@
 {
  "shared_rows": 547,
  "per_book": {
-  "local_series_0103": {
+  "seriesb03": {
    "both": 242,
    "bf16_only": 23,
    "q4_only": 65,
@@ -13,7 +13,7 @@
    "q4_only": 101,
    "neither": 116
   },
-  "local_series_053": {
+  "seriesd3": {
    "both": 51,
    "neither": 61,
    "bf16_only": 14,

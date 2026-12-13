@@ -91,7 +91,7 @@ elif name=='measure_pauses.py':
 
     def test_fidelity_artifact_has_source_retention_for_every_generated_book(self):
         public = ('TheGambler', 'TheSignOfTheFour', 'TheMysteriousAffairAtStyles', 'AHandfulOfDust')
-        expected = {'local_series_0016', 'local_tag_04', 'local_series_053'}
+        expected = {'seriesa16', 'setcx18', 'seriesd3'}
         source_text = '"Hello." Narration. "Goodbye."'
         for book in public:
             path = self.root / 'ab_test_runtime/pdnc/data' / book / 'novel_text.txt'
@@ -102,7 +102,7 @@ elif name=='measure_pauses.py':
             (self.root / 'app/fixtures' / ('attribution_gold_' + name + '.json')).write_text('{}')
         inputs = self.root / 'ab_test_runtime/tpvs_inputs'
         inputs.mkdir()
-        for book in ('local_series_0016', 'local_tag_04', 'local_series_053'):
+        for book in ('seriesa16', 'setcx18', 'seriesd3'):
             (inputs / (book + '.txt')).write_text(source_text)
         for script in ('dialogue_map_compare.py', 'script_text_fidelity.py', 'retrofit_dialogue_map.py'):
             (self.root / 'app/experiments' / script).write_text('# fixture dispatch')

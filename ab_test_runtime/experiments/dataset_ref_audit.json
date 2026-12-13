@@ -46,14 +46,14 @@
    "error": null
   },
   {
-   "dataset": "local_dataset_017_leigh_local_book_c_char1_vol01_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range",
+   "dataset": "local_dataset_017_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range",
    "current_ref_score": null,
    "medoid_score": 0.7774,
    "medoid_clip": "sample_0298.wav",
    "error": null
   },
   {
-   "dataset": "local_dataset_017_leigh_local_book_c_char1_vol01_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range",
+   "dataset": "local_dataset_017_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range",
    "current_ref_score": null,
    "medoid_score": 0.7564,
    "medoid_clip": "sample_0228.wav",
@@ -74,14 +74,14 @@
    "error": null
   },
   {
-   "dataset": "local_dataset_039_kurt_local_book_b_char1_vol01_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range",
+   "dataset": "local_dataset_039_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range",
    "current_ref_score": null,
    "medoid_score": 0.7831,
    "medoid_clip": "sample_2382.wav",
    "error": null
   },
   {
-   "dataset": "local_dataset_039_kurt_local_book_b_char1_vol01_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range",
+   "dataset": "local_dataset_039_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range",
    "current_ref_score": null,
    "medoid_score": 0.768,
    "medoid_clip": "sample_2230.wav",
@@ -214,42 +214,42 @@
    "error": null
   },
   {
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol._10_char1_vol01_bright_expressive_deep_voice_monotone_quiet_dynamic_range_",
+   "dataset": "local_dataset_045_bright_expressive_deep_voice_monotone_quiet_dynamic_range_",
    "current_ref_score": null,
    "medoid_score": 0.838,
    "medoid_clip": "sample_2684.wav",
    "error": null
   },
   {
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol._10_char1_vol01_intimate_dramatic_deep_voice_monotone_quiet_dynamic_range_",
+   "dataset": "local_dataset_045_intimate_dramatic_deep_voice_monotone_quiet_dynamic_range_",
    "current_ref_score": null,
    "medoid_score": 0.8123,
    "medoid_clip": "sample_2676.wav",
    "error": null
   },
   {
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol._10_char2_vol01_bright_expressive_deep_voice_expressive_low_quiet_dynamic_",
+   "dataset": "local_dataset_042_bright_expressive_deep_voice_expressive_low_quiet_dynamic_",
    "current_ref_score": null,
    "medoid_score": 0.7733,
    "medoid_clip": "sample_1417.wav",
    "error": null
   },
   {
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol._10_char2_vol01_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_",
+   "dataset": "local_dataset_042_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_",
    "current_ref_score": null,
    "medoid_score": 0.7285,
    "medoid_clip": "sample_1443.wav",
    "error": null
   },
   {
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol._10_local_dataset_020_bright_expressive_mid_voice_even_keeled_quiet_dynamic_rang",
+   "dataset": "local_dataset_072_bright_expressive_mid_voice_even_keeled_quiet_dynamic_rang",
    "current_ref_score": null,
    "medoid_score": 0.7048,
    "medoid_clip": "sample_1682.wav",
    "error": null
   },
   {
-   "dataset": "narrator_j_local_book_a_pair_local_book_a_vol._10_local_dataset_020_intimate_dramatic_mid_voice_even_keeled_quiet_dynamic_rang",
+   "dataset": "local_dataset_072_intimate_dramatic_mid_voice_even_keeled_quiet_dynamic_rang",
    "current_ref_score": null,
    "medoid_score": 0.7308,
    "medoid_clip": "sample_1625.wav",
@@ -424,14 +424,14 @@
    "error": null
   },
   {
-   "dataset": "local_dataset_004_kramer_the_local_book_d_char1_vol01_authoritative_deep_deep_voice_monotone_quiet_dynamic_range_",
+   "dataset": "local_dataset_004_authoritative_deep_deep_voice_monotone_quiet_dynamic_range_",
    "current_ref_score": null,
    "medoid_score": 0.8281,
    "medoid_clip": "sample_0375.wav",
    "error": null
   },
   {
-   "dataset": "local_dataset_004_kramer_the_local_book_d_char1_vol01_youthful_energetic_deep_voice_monotone_quiet_dynamic_range_",
+   "dataset": "local_dataset_004_youthful_energetic_deep_voice_monotone_quiet_dynamic_range_",
    "current_ref_score": null,
    "medoid_score": 0.8328,
    "medoid_clip": "sample_0365.wav",

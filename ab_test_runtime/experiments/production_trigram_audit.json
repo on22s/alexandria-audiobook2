@@ -49,7 +49,7 @@
    "agree": 66,
    "disagree": 3,
    "fired_on_unattributed": 0,
-   "book": "local_epub_009",
+   "book": "local_volume001",
    "roster": 24,
    "disagreements": [
     {
@@ -58,7 +58,7 @@
      "rule": "SUBARU",
      "category": "quote_said_person",
      "after": "” said Subaru, confused.  “Yes, the opposite,” Puck said with a nod.  But before",
-     "book": "local_epub_009"
+     "book": "local_volume001"
     },
     {
      "text": "I guess I do stand out, don’t I…? ",
@@ -66,7 +66,7 @@
      "rule": "SATELLA",
      "category": "quote_said_person",
      "after": "” replied Satella, looking at Subaru nervously, as she rolled down the sleeves o",
-     "book": "local_epub_009"
+     "book": "local_volume001"
     },
     {
      "text": "Be careful,",
@@ -74,7 +74,7 @@
      "rule": "REINHARD",
      "category": "quote_said_person",
      "after": "” said Reinhard, as cool and gallant as ever.  Pushed on by those words, Subaru ",
-     "book": "local_epub_009"
+     "book": "local_volume001"
     }
    ]
   },
@@ -86,7 +86,7 @@
    "agree": 48,
    "disagree": 4,
    "fired_on_unattributed": 0,
-   "book": "local_epub_009_2",
+   "book": "local_volume001_2",
    "roster": 28,
    "disagreements": [
     {
@@ -95,7 +95,7 @@
      "rule": "SUBARU",
      "category": "quote_said_person",
      "after": "” said Subaru, confused.  “Yes, the opposite,” Puck said with a nod.  But before",
-     "book": "local_epub_009_2"
+     "book": "local_volume001_2"
     },
     {
      "text": "…You’re right. Sorry about that, I went too far,”",
@@ -103,7 +103,7 @@
      "rule": "FELT",
      "category": "quote_said_person",
      "after": "” replied Felt.  “Here’s where I’d want to say that, to make it up to me, I’d li",
-     "book": "local_epub_009_2"
+     "book": "local_volume001_2"
     },
     {
      "text": "Felt…",
@@ -111,7 +111,7 @@
      "rule": "ROM",
      "category": "quote_said_person",
      "after": "” said Rom in a caring tone with a painful expression, probably knowing what was",
-     "book": "local_epub_009_2"
+     "book": "local_volume001_2"
     },
     {
      "text": "You’d better not forget about me!",
@@ -119,7 +119,7 @@
      "rule": "NOT-SATELLA",
      "category": "quote_said_person",
      "after": "” said Not-Satella, along with a chunk of ice lobbed from behind.  But without e",
-     "book": "local_epub_009_2"
+     "book": "local_volume001_2"
     }
    ]
   },
@@ -131,7 +131,7 @@
    "agree": 60,
    "disagree": 3,
    "fired_on_unattributed": 0,
-   "book": "local_epub_009_3",
+   "book": "local_volume001_3",
    "roster": 30,
    "disagreements": [
     {
@@ -140,7 +140,7 @@
      "rule": "SUBARU",
      "category": "quote_said_person",
      "after": "” said Subaru, confused.  “Yes, the opposite,” Puck said with a nod.  But before",
-     "book": "local_epub_009_3"
+     "book": "local_volume001_3"
     },
     {
      "text": "Be careful,",
@@ -148,7 +148,7 @@
      "rule": "REINHARD",
      "category": "quote_said_person",
      "after": "” said Reinhard, as cool and gallant as ever.  Pushed on by those words, Subaru ",
-     "book": "local_epub_009_3"
+     "book": "local_volume001_3"
     },
     {
      "text": "You’d better not forget about me!",
@@ -156,7 +156,7 @@
      "rule": "NOT-SATELLA",
      "category": "quote_said_person",
      "after": "” said Not-Satella, along with a chunk of ice lobbed from behind.  But without e",
-     "book": "local_epub_009_3"
+     "book": "local_volume001_3"
     }
    ]
   },
@@ -168,7 +168,7 @@
    "agree": 68,
    "disagree": 1,
    "fired_on_unattributed": 0,
-   "book": "local_epub_009_4",
+   "book": "local_volume001_4",
    "roster": 24,
    "disagreements": [
     {
@@ -177,7 +177,7 @@
      "rule": "SATELLA",
      "category": "quote_said_person",
      "after": "” replied Satella, looking at Subaru nervously, as she rolled down the sleeves o",
-     "book": "local_epub_009_4"
+     "book": "local_volume001_4"
     }
    ]
   },

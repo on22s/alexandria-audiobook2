@@ -2554,7 +2554,7 @@ def process_chunk_adaptively(client, model_name, chunk, chunk_num, total_chunks,
             continue
         combined.extend(part_entries)
     if any_part_failed:
-        # A PART THAT NEARLY SUCCEEDED USED TO BE THROWN AWAY. local_series_0106 failed
+        # A PART THAT NEARLY SUCCEEDED USED TO BE THROWN AWAY. seriesb06 failed
         # five times on chunk 27 this way: the full chunk never produced a
         # trigram-only near-miss (its recall was below 0.90 too, so two codes
         # fired), the split produced one part at 0.8868 - a clean trigram-only
@@ -2620,7 +2620,7 @@ def _report_near_miss(near_miss, near_miss_out):
     A split part that reaches a trigram-only near-miss still returns [] - it did
     not clear the 0.90 gate - but the parent may be able to rebuild the whole
     chunk from it. Without this the material is simply lost, which is how
-    local_series_0106 forfeited a book five times over a chunk one of whose halves was
+    seriesb06 forfeited a book five times over a chunk one of whose halves was
     at 0.8868.
     """
     if near_miss_out is None or not near_miss:
@@ -2711,7 +2711,7 @@ def main():
     # so a published book's chunk 1 was its legal notice. The model has no way
     # to turn "This book is a work of fiction. Names, characters..." into
     # annotated dialogue, and the coverage gate then failed the chunk for not
-    # reproducing it - local_tag_04 retried chunk 1 eight times before this.
+    # reproducing it - setcx18 retried chunk 1 eight times before this.
     publisher_matter = preprocessing["publisher_matter"]
     if publisher_matter["front_paragraphs"] or publisher_matter["back_paragraphs"]:
         print(f"Stripped publisher matter: "
@@ -2726,7 +2726,7 @@ def main():
     # twenty minutes in, and reads like a model problem. Daisy Miller died at
     # chunk 2 of 22 because its apostrophes had been stripped - "She s got to
     # give me some candy" - and 17 of the 28 public-domain novels carry the
-    # same damage. local_tag_04 needed five separate fixes before it would generate
+    # same damage. setcx18 needed five separate fixes before it would generate
     # at all. None of that was visible when the user picked the file.
     preflight = preflight_source(book_content)
     for line in preflight["messages"]:
@@ -2743,7 +2743,7 @@ def main():
               f"details={source_unicode}")
         sys.exit(1)
     # Replacement characters are graded rather than absolute. A file decoded
-    # with the wrong codec loses every non-ASCII character, and local_tag_04 - one
+    # with the wrong codec loses every non-ASCII character, and setcx18 - one
     # of the four gold-annotated books - was excluded from every measurement
     # because of 6,662 of them, 1.40% of the file. Deterministic repair brings
     # that to 0.26%, and the remainder is genuinely ambiguous: accented
@@ -2813,7 +2813,7 @@ def main():
     # WHO IS NARRATING. On two weak first-person PDNC books this took
     # attribution from 61.7% to 79.4% over 720 gold rows, and generation has
     # never passed it - the helper existed, nothing called it. It matters most
-    # for exactly the failure seen on local_series_0018: a first-person book where the
+    # for exactly the failure seen on seriesa18: a first-person book where the
     # narrator also speaks aloud, and 70% of dialogue stayed with NARRATOR.
     #
     # The name is checked against the book before it is used. A narrator who

@@ -32,7 +32,7 @@ o un encabezado en una entrada `SPOKEN`. Una línea de referencia resultó ser u
 pared. Eso es un fallo de segmentación, y contarlo contra la atribución
 mide la pasada equivocada y esconde un defecto real detrás de un número de precisión.
 
-El juez 1 encontró 3 en 400 filas muestreadas de local_series_0103. Eso es una tasa de defecto de la pasada 1
+El juez 1 encontró 3 en 400 filas muestreadas de seriesb03. Eso es una tasa de defecto de la pasada 1
 **muestreada** de ~0.75% en las líneas aptas para juzgar, no la tasa global de error de segmentación
 del libro: la muestra excluye narración y líneas repetidas por
 construcción, así que no puede dar cuenta de las entradas de las que nunca tomó muestras. Vale la pena seguirlo

@@ -1,7 +1,7 @@
 """Resolve the U+FFFD sites deterministic rules refuse to guess at.
 
 WHY A MODEL AND NOT ANOTHER RULE. `repair_source_encoding.py` restores 81.5% of
-local_tag_04 from context alone and stops, because what is left genuinely cannot be
+setcx18 from context alone and stops, because what is left genuinely cannot be
 settled by pattern:
 
     coup d??tat        an apostrophe and an e-acute
@@ -28,7 +28,7 @@ is invisible: nobody re-reads a book to check that an accent came back
 correctly.
 
 MEASURED OUTCOME, 2026-08-09: DO NOT APPLY THIS BLIND. Trialled on 40 runs of
-local_tag_04 against qwen3-14b, roughly half the accepted answers were wrong on
+setcx18 against qwen3-14b, roughly half the accepted answers were wrong on
 inspection:
 
     correct:  "English translation (c) 2019"        -> copyright sign
@@ -50,7 +50,7 @@ their context finds it, and that is a human's job here.
 So this script exists to PROPOSE, not to apply. Use --apply only after reading
 the report, and prefer it as a review aid over an automatic repair. The
 deterministic pass in repair_source_encoding.py remains the trustworthy one:
-it restores 81.5% of local_tag_04 and refuses the rest by design.
+it restores 81.5% of setcx18 and refuses the rest by design.
 
 The original file is never modified.
 """

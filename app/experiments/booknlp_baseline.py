@@ -36,7 +36,7 @@ baseline. No code taken; see THIRD_PARTY_NOTICES.md.
 USAGE
     pip install booknlp        # pulls its own models on first run
     python booknlp_baseline.py --book pdnc_prideandprejudice --text <path.txt>
-    python booknlp_baseline.py --book local_series_0103 --booknlp-dir <existing output>
+    python booknlp_baseline.py --book seriesb03 --booknlp-dir <existing output>
 """
 import argparse, collections, csv, json, os, re, sys
 

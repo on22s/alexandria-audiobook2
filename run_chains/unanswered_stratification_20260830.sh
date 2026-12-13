@@ -25,7 +25,7 @@
 # `candidates` to record.add. That is fixed; this run produces the first
 # artifact that can be stratified.
 #
-# ONE BOOK, BOTH ARMS. local_tag_04 is the smallest of the three at 99 gold entries,
+# ONE BOOK, BOTH ARMS. setcx18 is the smallest of the three at 99 gold entries,
 # so this is ~10 minutes at the 16.5 s/batch measured today - it is a question,
 # not a campaign. If the answer is "learned", a wider run is worth queueing;
 # if it is "roster defect", the finding needs restating rather than extending.
@@ -65,7 +65,7 @@ export EXPERIMENT_ENV
 
 env REQUIRE_LLM=1 REQUIRE_VRAM_GB=0 EXPERIMENT_ENV="$EXPERIMENT_ENV" bash "$REPO/run_chains/lib/llm_job.sh" "$TAG" \
     "$python" -u "$REPO/app/experiments/lora_serving_eval.py" \
-    --books local_tag_04 \
+    --books setcx18 \
     --input-dir "$runtime/dialogue_map_5_3_inputs" \
     --checkpoint-dir "$runtime/dialogue_map_5_3" \
     --base_url "http://127.0.0.1:$PORT/v1" \

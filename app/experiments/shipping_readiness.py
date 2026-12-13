@@ -30,7 +30,7 @@ sys.path.insert(0, APP)
 from experiments.stats import exact_mcnemar, clopper_pearson
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("local_series_0103", "local_tag_04", "local_series_0016", "local_series_053")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 SPECIAL = {"UNKNOWN", "UNNAMED", "NOT_DIALOGUE"}
 LEAD_SHARE = 0.05
 

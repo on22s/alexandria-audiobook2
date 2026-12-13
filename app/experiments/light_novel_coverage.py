@@ -2,13 +2,13 @@
 """Which light-novel results were measured on half the gold?
 
 WHY THIS EXISTS. The four annotated Japanese light novels hold 793 gold rows,
-and `local_series_0103` is 396 of them - half the corpus by itself. It is missing from
+and `seriesb03` is 396 of them - half the corpus by itself. It is missing from
 54 of the 58 multi-book evaluations ever run: every three-book artifact omits
 the same book, and only three artifacts (all 2026-08-23) cover all four.
 
 So the per-book tables, the adapter rankings, and the "Qwen3.8 adapters are a
 null" verdict were computed on the other three books. That is not a rounding
-difference. local_series_0103's base arm reads 89.1% against 68-75% for the others, so
+difference. seriesb03's base arm reads 89.1% against 68-75% for the others, so
 adding it moves any pooled figure upward for reasons unrelated to method, and
 a table mixing three-book and four-book artifacts is comparing two corpora.
 
@@ -29,7 +29,7 @@ import os
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-BOOKS = ("local_series_0103", "local_tag_04", "local_series_0016", "local_series_053")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 
 
 def coverage(experiment_dir):
@@ -77,8 +77,8 @@ def main():
         "note": "Coverage only. No accuracy is reported here on purpose: a "
                 "table mixing three-book and four-book artifacts compares two "
                 "corpora, and that is the error this audit exists to surface.",
-        "gold_rows": {"local_series_0103": 396, "local_series_053": 162,
-                      "local_series_0016": 136, "local_tag_04": 99},
+        "gold_rows": {"seriesb03": 396, "seriesd3": 162,
+                      "seriesa16": 136, "setcx18": 99},
         "artifacts_touching_a_light_novel": len(rows),
         "artifacts_covering_all_four": len(full),
         "appearances_per_book": dict(per_book.most_common()),
@@ -87,7 +87,7 @@ def main():
         "limitations": [
             "A three-book artifact is not invalid; it measured what it "
             "measured. The defect is reading it as a light-novel result.",
-            "local_series_0103 is 396 of 793 gold rows, and its base arm reads 89.1% "
+            "seriesb03 is 396 of 793 gold rows, and its base arm reads 89.1% "
             "against 68-75% for the others, so adding it raises any pooled "
             "figure for reasons unrelated to method.",
         ],

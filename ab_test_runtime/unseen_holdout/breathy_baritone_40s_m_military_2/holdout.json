@@ -1,10 +1,10 @@
 {
-  "trained_zip": "local_dataset_032",
-  "source_dir": "local_source_028]",
+  "trained_zip": "local_dataset_032.zip",
+  "source_dir": "local_source_028",
   "source_volumes": 19,
   "volumes_excluded_as_training_data": [
     [
-      "local_source_028]_vol01",
+      "local_source_028_vol01",
       200
     ]
   ],
@@ -21,7 +21,7 @@
       "duration": 7.4,
       "start": 28359.52,
       "end": 28366.92,
-      "source_volume": "local_source_028]_vol16"
+      "source_volume": "local_source_028_vol16"
     },
     {
       "audio_filepath": "val/unseen_001.wav",
@@ -29,7 +29,7 @@
       "duration": 9.62,
       "start": 18140.8,
       "end": 18150.42,
-      "source_volume": "local_source_028]_vol11"
+      "source_volume": "local_source_028_vol11"
     },
     {
       "audio_filepath": "val/unseen_002.wav",
@@ -37,7 +37,7 @@
       "duration": 8.84,
       "start": 4043.88,
       "end": 4052.72,
-      "source_volume": "local_source_028]_vol03"
+      "source_volume": "local_source_028_vol03"
     },
     {
       "audio_filepath": "val/unseen_003.wav",
@@ -45,7 +45,7 @@
       "duration": 7.06,
       "start": 22355.24,
       "end": 22362.3,
-      "source_volume": "local_source_028]_vol13"
+      "source_volume": "local_source_028_vol13"
     },
     {
       "audio_filepath": "val/unseen_004.wav",
@@ -53,7 +53,7 @@
       "duration": 7.04,
       "start": 8889.3,
       "end": 8896.34,
-      "source_volume": "local_source_028]_vol05"
+      "source_volume": "local_source_028_vol05"
     },
     {
       "audio_filepath": "val/unseen_005.wav",
@@ -61,7 +61,7 @@
       "duration": 9.8,
       "start": 27683.28,
       "end": 27693.08,
-      "source_volume": "local_source_028]_vol16"
+      "source_volume": "local_source_028_vol16"
     },
     {
       "audio_filepath": "val/unseen_006.wav",
@@ -69,7 +69,7 @@
       "duration": 7.54,
       "start": 15256.72,
       "end": 15264.26,
-      "source_volume": "local_source_028]_vol09"
+      "source_volume": "local_source_028_vol09"
     },
     {
       "audio_filepath": "val/unseen_007.wav",
@@ -77,7 +77,7 @@
       "duration": 8.94,
       "start": 2025.08,
       "end": 2034.02,
-      "source_volume": "local_source_028]_vol02"
+      "source_volume": "local_source_028_vol02"
     },
     {
       "audio_filepath": "val/unseen_008.wav",
@@ -85,7 +85,7 @@
       "duration": 8.5,
       "start": 2739.24,
       "end": 2747.74,
-      "source_volume": "local_source_028]_vol02"
+      "source_volume": "local_source_028_vol02"
     },
     {
       "audio_filepath": "val/unseen_009.wav",
@@ -93,7 +93,7 @@
       "duration": 7.12,
       "start": 3024.76,
       "end": 3031.88,
-      "source_volume": "local_source_028]_vol02"
+      "source_volume": "local_source_028_vol02"
     },
     {
       "audio_filepath": "val/unseen_010.wav",
@@ -101,7 +101,7 @@
       "duration": 9.92,
       "start": 32311.52,
       "end": 32321.44,
-      "source_volume": "local_source_028]_vol19"
+      "source_volume": "local_source_028_vol19"
     },
     {
       "audio_filepath": "val/unseen_011.wav",
@@ -109,7 +109,7 @@
       "duration": 7.86,
       "start": 15899.92,
       "end": 15907.78,
-      "source_volume": "local_source_028]_vol09"
+      "source_volume": "local_source_028_vol09"
     },
     {
       "audio_filepath": "val/unseen_012.wav",
@@ -117,7 +117,7 @@
       "duration": 8.42,
       "start": 26671.22,
       "end": 26679.64,
-      "source_volume": "local_source_028]_vol15"
+      "source_volume": "local_source_028_vol15"
     },
     {
       "audio_filepath": "val/unseen_013.wav",
@@ -125,7 +125,7 @@
       "duration": 10.14,
       "start": 10765.88,
       "end": 10776.02,
-      "source_volume": "local_source_028]_vol07"
+      "source_volume": "local_source_028_vol07"
     },
     {
       "audio_filepath": "val/unseen_014.wav",
@@ -133,7 +133,7 @@
       "duration": 9.64,
       "start": 21220.76,
       "end": 21230.4,
-      "source_volume": "local_source_028]_vol12"
+      "source_volume": "local_source_028_vol12"
     },
     {
       "audio_filepath": "val/unseen_015.wav",
@@ -141,7 +141,7 @@
       "duration": 9.18,
       "start": 13807.28,
       "end": 13816.46,
-      "source_volume": "local_source_028]_vol08"
+      "source_volume": "local_source_028_vol08"
     },
     {
       "audio_filepath": "val/unseen_016.wav",
@@ -149,7 +149,7 @@
       "duration": 8.18,
       "start": 14640.74,
       "end": 14648.92,
-      "source_volume": "local_source_028]_vol09"
+      "source_volume": "local_source_028_vol09"
     },
     {
       "audio_filepath": "val/unseen_017.wav",
@@ -157,7 +157,7 @@
       "duration": 8.6,
       "start": 23752.16,
       "end": 23760.76,
-      "source_volume": "local_source_028]_vol14"
+      "source_volume": "local_source_028_vol14"
     },
     {
       "audio_filepath": "val/unseen_018.wav",
@@ -165,7 +165,7 @@
       "duration": 7.34,
       "start": 5028.1,
       "end": 5035.44,
-      "source_volume": "local_source_028]_vol03"
+      "source_volume": "local_source_028_vol03"
     },
     {
       "audio_filepath": "val/unseen_019.wav",
@@ -173,7 +173,7 @@
       "duration": 11.3,
       "start": 9493.82,
       "end": 9505.12,
-      "source_volume": "local_source_028]_vol06"
+      "source_volume": "local_source_028_vol06"
     }
   ],
   "provenance": {

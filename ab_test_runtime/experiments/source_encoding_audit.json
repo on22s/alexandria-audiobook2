@@ -4,56 +4,56 @@
  "gate": 0.005,
  "results": [
   {
-   "book": "collect_7",
+   "book": "set7_part01",
    "replacements": 0,
    "chars": 912865,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "local_series_0103",
+   "book": "seriesb03",
    "replacements": 0,
    "chars": 305782,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "local_series_0106",
+   "book": "seriesb06",
    "replacements": 0,
    "chars": 432387,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "local_tag_04",
+   "book": "setcx18",
    "replacements": 0,
    "chars": 477276,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "local_series_0016",
+   "book": "seriesa16",
    "replacements": 0,
    "chars": 282575,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "local_series_0018",
+   "book": "seriesa18",
    "replacements": 0,
    "chars": 376431,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "local_series_0023",
+   "book": "seriesa23",
    "replacements": 0,
    "chars": 785927,
    "share": 0.0,
    "passes_gate": true
   },
   {
-   "book": "local_series_053",
+   "book": "seriesd3",
    "replacements": 0,
    "chars": 660312,
    "share": 0.0,

@@ -1,0 +1,19 @@
+{
+ "book": "seriesa16",
+ "judged_by": "claude-2026-07-28 (top-up for gemini's truncated prompt 03)",
+ "blind": [
+  "seriesa16-00818",
+  "seriesa16-00823",
+  "seriesa16-00831",
+  "seriesa16-00849",
+  "seriesa16-00895",
+  "seriesa16-00923"
+ ],
+ "not_blind": [
+  "seriesa16-00877",
+  "seriesa16-00882",
+  "seriesa16-00884",
+  "seriesa16-00887"
+ ],
+ "note": "Six judged blind from the passages alone. The four letter rows were decided AFTER reading the existing convention for that passage (author, not reader) - consistency with the rest of the fixture matters more there than independence, but they are not independent judgements and should not be counted as agreement."
+}

@@ -3,7 +3,7 @@
  "speech_breaks": "•·▪◦‣∙■□◆●▲─━―*_~",
  "note_norm_text_is_blind": "three_pass_vs_single.norm_text deletes every non-alphanumeric character before pairing lines, so goal 5.3's accuracy figures cannot reflect anything measured here",
  "books": {
-  "local_tag_04": {
+  "setcx18": {
    "single": {
     "entries": 3882,
     "quote": 307,
@@ -36,7 +36,7 @@
    },
    "source_quoted_spans": 1365
   },
-  "local_series_0016": {
+  "seriesa16": {
    "single": {
     "entries": 4023,
     "quote": 575,
@@ -87,9 +87,9 @@
    "work": "ab_test_runtime/dialogue_map_5_3",
    "audio_root": [],
    "source": [
-    "local_series_0016=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/dialogue_map_5_3_inputs/local_series_0016.txt",
-    "local_series_053=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/dialogue_map_5_3_inputs/local_series_053.txt",
-    "local_tag_04=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/dialogue_map_5_3_inputs/local_tag_04.txt",
+    "seriesa16=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/dialogue_map_5_3_inputs/seriesa16.txt",
+    "seriesd3=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/dialogue_map_5_3_inputs/seriesd3.txt",
+    "setcx18=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/dialogue_map_5_3_inputs/setcx18.txt",
     "TheGambler=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/dialogue_map_5_3_inputs/TheGambler.txt",
     "AHandfulOfDust=/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/dialogue_map_5_3_inputs/AHandfulOfDust.txt"
    ],

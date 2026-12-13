@@ -16,8 +16,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/3457b0b04fbb.wav",
-   "chars": 34,
-   "transcript": "I guess this means you've got me."
+   "chars": 34
   },
   {
    "errors": 0,
@@ -29,8 +28,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/f8b9659f8dd8.wav",
-   "chars": 343,
-   "transcript": "The ensuing silence was painful. A cold sweat drenched Subaru's back, not to mention his hands and armpits, which was followed by heart palpitations, shortness of breath, as well as dizziness, and in addition to feeling faint, his nose stuffed up in an allergic reaction accompanied by a migraine, such that there were problems on every front."
+   "chars": 343
   },
   {
    "errors": 1,
@@ -48,8 +46,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/4895fd561355.wav",
-   "chars": 601,
-   "transcript": "She was very tall for a woman, about the same height as Subaru, and she looked as though she were in her early twenties. The beautiful woman had eyes that angled down toward their edges, and she had a certain calmness about her. One thing that stood out about her in the darkness of the loot cellar was the almost sickly whiteness of her skin. She was wearing a black coat, but the front was open, and you could see that her clothes underneath were also black and would tightly fit against her skin. While she was fairly thin, she definitely had curves where they\n should be and a very nice body overall."
+   "chars": 601
   },
   {
    "errors": 1,
@@ -67,8 +64,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/f1d1749695aa.wav",
-   "chars": 14,
-   "transcript": "local_series_112 1."
+   "chars": 14
   },
   {
    "errors": 3,
@@ -81,7 +77,7 @@
    "detail": [
     {
      "kind": "replace",
-     "expected": "local_title_001",
+     "expected": "TA0001",
      "heard": "resero"
     },
     {
@@ -96,8 +92,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/2a39daf299ef.wav",
-   "chars": 44,
-   "transcript": "\"Resero Cara Hajimeiro, Isekai Seikatsu Vol. 1\""
+   "chars": 44
   },
   {
    "errors": 1,
@@ -115,8 +110,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/483c518aa54f.wav",
-   "chars": 45,
-   "transcript": "Tape Nagatsuki, Shinichiro Otsuka 2014."
+   "chars": 45
   },
   {
    "errors": 0,
@@ -128,8 +122,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/3c9906293b6a.wav",
-   "chars": 64,
-   "transcript": "First published in Japan in 2014 by Kadokawa Corporation, Tokyo"
+   "chars": 64
   },
   {
    "errors": 1,
@@ -147,8 +140,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/d9026616aadc.wav",
-   "chars": 146,
-   "transcript": "English translation rights reserved by Yen Press, LLC under the license from Kadokawa Corporation, Tokyo, through Tuttle Morey Agency, Inc., Tokyo."
+   "chars": 146
   },
   {
    "errors": 4,
@@ -166,8 +158,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/1dcd3da31439.wav",
-   "chars": 45,
-   "transcript": "English Translation Twith T16 by Yen Press, LLC."
+   "chars": 45
   },
   {
    "errors": 0,
@@ -179,8 +170,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/38c20db02568.wav",
-   "chars": 196,
-   "transcript": "Yen Press, LLC supports the right to free expression and the value of copyright. The purpose of copyright is to encourage writers and artists to produce the creative works that enrich our culture."
+   "chars": 196
   },
   {
    "errors": 4,
@@ -213,8 +203,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/4e0490c9186a.wav",
-   "chars": 98,
-   "transcript": "Yan On is an imprint of Yan Press, LLC. The Yan On name and logo are trademarks of Yan Press, LLC."
+   "chars": 98
   },
   {
    "errors": 9,
@@ -252,8 +241,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/b20d62371b67.wav",
-   "chars": 82,
-   "transcript": "ISBN 978-0316-315302 Paperback 978-0316-398398 E-book E3-2018-0216 JVPC"
+   "chars": 82
   },
   {
    "errors": 52,
@@ -271,8 +259,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/7a89609a0d24.wav",
-   "chars": 349,
-   "transcript": "* * * * * * * *"
+   "chars": 349
   },
   {
    "errors": 0,
@@ -284,8 +271,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/120187caee13.wav",
-   "chars": 2,
-   "transcript": "3."
+   "chars": 2
   },
   {
    "errors": 0,
@@ -297,8 +283,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/5cb4e69e780d.wav",
-   "chars": 2,
-   "transcript": "4."
+   "chars": 2
   },
   {
    "errors": 0,
@@ -310,8 +295,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/005399313433.wav",
-   "chars": 93,
-   "transcript": "It's Tammuz the 14th. At this point, according to the calendar, it's halfway through the year."
+   "chars": 93
   },
   {
    "errors": 0,
@@ -323,8 +307,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/cdf090de272e.wav",
-   "chars": 243,
-   "transcript": "Sure, Subaru had lived the previous 17 years of his life peacefully, but depending on how you looked at it, if you multiplied 17 years by 365 days and 3 resets, Subaru had lived through quite a few days on which he could have died."
+   "chars": 243
   },
   {
    "errors": 1,
@@ -342,8 +325,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/1cf2f85035aa.wav",
-   "chars": 197,
-   "transcript": "The bar set for the conditions necessary to clear the dumb dumber and dumbest event wasn't very high, but there wasn't a hundred percent chance that Subaru would be able to make it out of this alley."
+   "chars": 197
   },
   {
    "errors": 1,
@@ -361,8 +343,7 @@
     }
    ],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/87dbce0458ac.wav",
-   "chars": 2,
-   "transcript": "Fine."
+   "chars": 2
   },
   {
    "errors": 0,
@@ -374,8 +355,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/0b5b79f506f5.wav",
-   "chars": 31,
-   "transcript": "Starting life in another world."
+   "chars": 31
   },
   {
    "errors": 0,
@@ -387,8 +367,7 @@
    "possible_truncation": false,
    "detail": [],
    "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/cd3e0aaca0ff.wav",
-   "chars": 112,
-   "transcript": "The force of the collision swept Subaru off his feet and he felt the world spin 180 degrees as he vomited blood."
+   "chars": 112
   }
  ]
 }

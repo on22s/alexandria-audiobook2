@@ -1,13 +1,13 @@
 {
  "books": [
-  "local_series_0103",
-  "local_tag_04",
-  "local_series_0016",
-  "local_series_053"
+  "seriesb03",
+  "setcx18",
+  "seriesa16",
+  "seriesd3"
  ],
  "results": [
   {
-   "book": "local_series_0016",
+   "book": "seriesa16",
    "gold_lines": 136,
    "comparable": 136,
    "single_entries": 3167,
@@ -24,7 +24,7 @@
    }
   },
   {
-   "book": "local_series_053",
+   "book": "seriesd3",
    "gold_lines": 162,
    "comparable": 162,
    "single_entries": 3784,
@@ -43,12 +43,12 @@
  ],
  "failures": [
   {
-   "book": "local_series_0103",
+   "book": "seriesb03",
    "arm": "single",
    "rc": 1
   },
   {
-   "book": "local_tag_04",
+   "book": "setcx18",
    "arm": "single",
    "rc": 1
   }
@@ -67,10 +67,10 @@
   },
   "args": {
    "books": [
-    "local_series_0103",
-    "local_tag_04",
-    "local_series_0016",
-    "local_series_053"
+    "seriesb03",
+    "setcx18",
+    "seriesa16",
+    "seriesd3"
    ],
    "inputs": "ab_test_runtime/results/collect_all_20260722-155801/inputs",
    "work": "ab_test_runtime/three_pass_vs_single",

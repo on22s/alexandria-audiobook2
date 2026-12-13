@@ -14,26 +14,26 @@ The clean production artifacts support:
 
 | book | baseline | thinking | effect | p |
 |---|---:|---:|---:|---:|
-| local_series_01 03 | 55.5% | 63.7% | **+8.2** | **0.0022** |
-| local_series_00 16 | 49.6% | 52.5% | +2.9 | 0.627 |
+| seriesb 03 | 55.5% | 63.7% | **+8.2** | **0.0022** |
+| seriesa 16 | 49.6% | 52.5% | +2.9 | 0.627 |
 
-The brief correctly calls local_series_00 a failure to confirm rather than a
-contradiction: its interval includes both zero and the local_series_01 effect. The
+The brief correctly calls seriesa a failure to confirm rather than a
+contradiction: its interval includes both zero and the seriesb effect. The
 evidence is one significant production result plus one underpowered,
 directionally positive result.
 
 The “headroom behaves as predicted” paragraph is wrong. The prediction in §6a
 was that the effect would shrink as the baseline rises. Instead:
 
-- lower baseline, local_series_00 49.6%: +2.9;
-- higher baseline, local_series_01 55.5%: +8.2.
+- lower baseline, seriesa 49.6%: +2.9;
+- higher baseline, seriesb 55.5%: +8.2.
 
 That is the opposite pattern. Headroom does not explain the cross-book effect
 difference on these data and should be removed as a mechanism.
 
-More local_series_00 labels would improve precision on that book. A third large book
+More seriesa labels would improve precision on that book. A third large book
 would add both power and generalization evidence; it should not be dismissed as
-inferior to extending local_series_00 because the two investments answer different
+inferior to extending seriesa because the two investments answer different
 questions.
 
 ### 2. The crossover supports uncertainty, not a causal story
@@ -54,7 +54,7 @@ runs.
 
 ### 3. Qwen3-32B does not establish a general model-size plateau
 
-Qwen3-32B does not significantly improve on Qwen3-14B in the local_series_00
+Qwen3-32B does not significantly improve on Qwen3-14B in the seriesa
 closed-set harness. That is a valid within-family negative result.
 
 The broader statement that accuracy “plateaus above about 7B” and therefore
@@ -65,14 +65,14 @@ points to task representation is too wide. The experiment:
 - mixes architectures, training recipes, quantizations, and serving stacks;
 - does not show that all larger models or production paths share a plateau.
 
-The defensible conclusion is narrower: within this local_series_00 closed-set
+The defensible conclusion is narrower: within this seriesa closed-set
 measurement, increasing Qwen from 14B to 32B did not produce a detectable gain,
 and model size alone has not explained the remaining error.
 
 ### 4. Grammar-constrained decoding produced a new, scoped positive result
 
 A clean artifact landed after the brief update:
-`grammar_constraint__local_series_0016__mistralai__magistral-small__local-llamacpp.json`
+`grammar_constraint__seriesa16__mistralai__magistral-small__local-llamacpp.json`
 (`validation: ok`, `dirty: false`).
 
 | arm | free | grammar | paired transitions |
@@ -512,7 +512,7 @@ rate, human-review rate, and total time.
 
 ### N. Baseline-versus-thinking error anatomy
 
-Audit local_series_01's 72 thinking repairs and 39 regressions separately. For each,
+Audit seriesb's 72 thinking repairs and 39 regressions separately. For each,
 label:
 
 - evidence distance;
@@ -654,7 +654,7 @@ does not show that the needed evidence exists farther away.
 
 The new analysis establishes:
 
-- 27/400 local_series_01 rows and 16/139 local_series_00 rows were wrong in every included
+- 27/400 seriesb rows and 16/139 seriesa rows were wrong in every included
   oracle-arm run;
 - many other rows were answered correctly by at least one run.
 
@@ -699,7 +699,7 @@ analysis:
 Then reweight fixture accuracy to the full spoken-line length distribution,
 with uncertainty. Also stratify by dialogue density and explicit evidence,
 because length may be a proxy for those variables. Eight excluded repeated
-local_series_00 rows are too few to determine the bias direction alone.
+seriesa rows are too few to determine the bias direction alone.
 
 Until that analysis lands, say:
 
@@ -722,7 +722,7 @@ It does not reject:
 - a learned cross-book combination of weak features.
 
 Any learned router must split by scene/book and report benefit over random
-routing at identical coverage. Because there are only 72 local_series_01 rescues and
+routing at identical coverage. Because there are only 72 seriesb rescues and
 39 harms, keep the feature set small and use nested or leave-one-scene-out
 validation to avoid fitting noise.
 
@@ -744,8 +744,8 @@ An oracle candidate set is an upper-bound diagnostic, not an estimate of what a
 
 ### Thinking has two blockers
 
-Cost is not the only blocker. The production effect is significant on local_series_01
-and unresolved on local_series_00. Therefore the blockers are:
+Cost is not the only blocker. The production effect is significant on seriesb
+and unresolved on seriesa. Therefore the blockers are:
 
 1. 4.8–7.3× pass-2 cost;
 2. incomplete cross-book confirmation.

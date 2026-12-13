@@ -4,12 +4,12 @@
 pipeline uses it, and nobody has ever varied it. Three separate results now
 point at that number being wrong:
 
-  1. joint_scene    one line per call scored 60.5% on local_series_0103; the same lines
+  1. joint_scene    one line per call scored 60.5% on seriesb03; the same lines
                     attributed a scene at a time scored 57.0%. Putting more
                     lines in one call LOST points.
   2. cascade        batching 25 scattered gold rows instead of 25 consecutive
                     segments dropped the cheap baseline 17.9 points on
-                    local_series_0016 - far outside the +-2.3 local/cloud bound.
+                    seriesa16 - far outside the +-2.3 local/cloud bound.
   3. the w4 gate    an exhausted batch costs every row in it. w4 left 37 rows
                     unattributed at batch 25; at batch 1 the same failure rate
                     would cost 37 individual rows instead of whole windows.
@@ -57,8 +57,8 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "local_series_0103")
-# GOLD follows BOOK by default. It used to hardcode local_series_0103's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.

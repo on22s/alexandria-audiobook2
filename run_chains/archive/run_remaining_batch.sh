@@ -2,7 +2,6 @@
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 source "$SCRIPT_DIR/../lib/local_books.sh" || exit 1
-alternate=$(get_local_book "$SCRIPT_DIR/../.." local_book_b_alt_pair) || exit 1
 PREP=${PREP:-"$SCRIPT_DIR/alexandria_preparer_rocm_compatible.py"}
 PY=${PY:-"$SCRIPT_DIR/../alexandria-audiobook.git/app/env/bin/python"}
 export PYTHONPATH="$SCRIPT_DIR:${PYTHONPATH:-}"
@@ -42,29 +41,16 @@ run_narrator() {
   fi
 }
 
-run_narrator \
-  "local_source_005" \
-  "$AUDIO_DIR/local_remaining_01_pair" \
-  "$BOOKS_DIR/local_remaining_01_pair"
-
-run_narrator \
-  "local_source_046" \
-  "$AUDIO_DIR/local_remaining_02_pair" \
-  "$BOOKS_DIR/local_remaining_02_pair"
-
-run_narrator \
-  "local_source_045" \
-  "$AUDIO_DIR/local_remaining_03_pair" \
-  "$BOOKS_DIR/${alternate#*|}"
-
-run_narrator \
-  "local_source_017" \
-  "$AUDIO_DIR/local_remaining_04_pair" \
-  "$BOOKS_DIR/local_remaining_04_pair"
-
-run_narrator \
-  "local_source_010" \
-  "$AUDIO_DIR/local_remaining_05_pair" \
-  "$BOOKS_DIR/local_remaining_05_pair"
+SOURCE_DIR=$BOOKS_DIR
+pairs=()
+for id in local_remaining_{01..05}; do
+  pair=$(get_local_pair "$SCRIPT_DIR/../.." "$id") || exit 1
+  pairs+=("$pair")
+done
+for pair in "${pairs[@]}"; do
+  audio=${pair%%|*}
+  stem=${audio##*/}
+  run_narrator "${stem%.wav}" "$audio" "${pair#*|}"
+done
 
 echo "[$(date)] All 5 narrators complete."

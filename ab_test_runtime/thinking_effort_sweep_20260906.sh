@@ -49,7 +49,7 @@ CKPT="${SWEEP_CKPT:-/home/ubuntu/clean_gold_20260827/checkpoints}"
 HOST_TAG="${SWEEP_HOST_TAG:-a6000-tnr4-20260906}"
 PY="${SWEEP_PY:-python3}"
 # ROWS PER BOOK. A full four-book pass costs about 6.5 hours per mode on an
-# A6000 - measured from tnr-2, where local_series_0103's base arm alone took 5,772s for
+# A6000 - measured from tnr-2, where seriesb03's base arm alone took 5,772s for
 # 385 lines - so four modes would be 26 hours. This sweep asks for the BLANK
 # RATE and which rule causes it, and 100 rows a book answers that at a quarter
 # of the cost. Set SWEEP_LIMIT=0 for the full pass.
@@ -64,7 +64,7 @@ LIMIT="${SWEEP_LIMIT:-100}"
 # `xhigh` are already directionally known-bad there - 23.3% and 86.7% blank -
 # so paying 15 more hours to place them precisely buys little.
 #
-# Cutting BOOKS instead was rejected: local_series_0103 is 396 of 793 gold rows and is
+# Cutting BOOKS instead was rejected: seriesb03 is 396 of 793 gold rows and is
 # absent from 54 of 58 historical runs, so a three-book sweep would reproduce
 # exactly the coverage defect that audit documented.
 MODES="${SWEEP_MODES:-off low}"
@@ -72,10 +72,10 @@ MODES="${SWEEP_MODES:-off low}"
 test -s "$MODEL/config.json" || { echo "base model missing: $MODEL" >&2; exit 1; }
 [ -n "$ADAPTER" ] || { echo "set SWEEP_ADAPTER to an NF4-compatible adapter" >&2; exit 1; }
 test -s "$ADAPTER/adapter_model.safetensors" || { echo "adapter missing: $ADAPTER" >&2; exit 1; }
-for b in local_series_0103 local_tag_04 local_series_0016 local_series_053; do
+for b in seriesb03 setcx18 seriesa16 seriesd3; do
     test -s "$INPUT/$b.txt" || { echo "input missing: $b" >&2; exit 1; }
 done
-# THE CLEAN local_tag_04, not the one with 6,662 replacement characters and zero
+# THE CLEAN setcx18, not the one with 6,662 replacement characters and zero
 # quote marks. A sweep measured on that file would compare four settings on a
 # book with its strongest dialogue cue deleted.
 # `grep -c` PRINTS 0 AND EXITS 1 when it matches nothing, so `|| echo 0`
@@ -83,10 +83,10 @@ done
 # then refused a perfectly clean file. It failed safe, which is the right
 # direction to fail in, but it was still wrong, and it had never been run
 # against either a clean or a dirty file before it shipped.
-bad=$(grep -c $'\xef\xbf\xbd' "$INPUT/local_tag_04.txt" 2>/dev/null) || true
+bad=$(grep -c $'\xef\xbf\xbd' "$INPUT/setcx18.txt" 2>/dev/null) || true
 bad=${bad:-0}
 [ "$bad" -eq 0 ] || {
-    echo "local_tag_04 holds $bad replacement characters. The corrupt copy has" >&2
+    echo "setcx18 holds $bad replacement characters. The corrupt copy has" >&2
     echo "6,662 of them and zero quote marks; a sweep measured on it would" >&2
     echo "compare four settings on a book with its dialogue cue deleted." >&2
     exit 1
@@ -113,7 +113,7 @@ for mode in $MODES; do
     if [ -s "$art" ]; then echo "SKIP $mode"; continue; fi
     "$PY" -u app/experiments/distill_eval.py \
         --adapter "$ADAPTER" --model "$MODEL" \
-        --books local_series_0103 local_tag_04 local_series_0016 local_series_053 \
+        --books seriesb03 setcx18 seriesa16 seriesd3 \
         --input-dir "$INPUT" --checkpoint-dir "$CKPT" \
         --thinking-mode "$mode" --max_tokens 2000 --tag "$tag" \
         --load-in-4bit --limit "$LIMIT" \

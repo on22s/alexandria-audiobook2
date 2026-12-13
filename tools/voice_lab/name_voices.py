@@ -4,7 +4,7 @@ name_voices.py — Stage 5 of the voice→LoRA pipeline: turn each trained+profi
 adapter into a concise descriptive slug and rename it.
 
 After batch_train_lora.py trains an adapter (folder/id = the raw dataset stem,
-e.g. ``local_dataset_036_poon…char1_vol01``) and voice_profiler.py writes a prose
+e.g. ``local_dataset_001``) and voice_profiler.py writes a prose
 ``voice_profile`` + ``voice_features`` into lora_models/manifest.json, this script
 derives the canonical name
 

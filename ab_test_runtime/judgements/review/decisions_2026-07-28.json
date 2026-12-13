@@ -1,223 +1,223 @@
 {
  "reviewed_at": "2026-07-28T21:08:01.139Z",
  "decisions": {
-  "local_series_0103-01794": {
+  "seriesb03-01794": {
    "choice": "gold"
   },
-  "local_series_0103-01809": {
+  "seriesb03-01809": {
    "choice": "gold"
   },
-  "local_series_0103-01818": {
+  "seriesb03-01818": {
    "choice": "gold"
   },
-  "local_series_0103-01825": {
+  "seriesb03-01825": {
    "choice": "gold"
   },
-  "local_series_0103-01827": {
+  "seriesb03-01827": {
    "choice": "gold"
   },
-  "local_series_0103-01846": {
+  "seriesb03-01846": {
    "choice": "gold"
   },
-  "local_series_0103-01859": {
+  "seriesb03-01859": {
    "choice": "gold"
   },
-  "local_series_0103-01863": {
+  "seriesb03-01863": {
    "choice": "gold"
   },
-  "local_series_0103-01866": {
+  "seriesb03-01866": {
    "choice": "gold"
   },
-  "local_series_0103-01869": {
+  "seriesb03-01869": {
    "choice": "gold"
   },
-  "local_series_0103-01884": {
+  "seriesb03-01884": {
    "choice": "gold"
   },
-  "local_series_0103-01888": {
+  "seriesb03-01888": {
    "choice": "other"
   },
-  "local_series_0103-01892": {
+  "seriesb03-01892": {
    "choice": "other"
   },
-  "local_series_0103-01901": {
+  "seriesb03-01901": {
    "choice": "gold"
   },
-  "local_series_0103-01904": {
+  "seriesb03-01904": {
    "choice": "gold"
   },
-  "local_series_0103-01906": {
+  "seriesb03-01906": {
    "choice": "gold"
   },
-  "local_series_0103-01920": {
+  "seriesb03-01920": {
    "choice": "gold"
   },
-  "local_series_0103-01907": {
+  "seriesb03-01907": {
    "choice": "gold"
   },
-  "local_series_0103-01926": {
+  "seriesb03-01926": {
    "choice": "gold"
   },
-  "local_series_0103-02082": {
+  "seriesb03-02082": {
    "choice": "wide"
   },
-  "local_series_0103-02095": {
+  "seriesb03-02095": {
    "choice": "wide"
   },
-  "local_series_0103-02105": {
+  "seriesb03-02105": {
    "choice": "wide"
   },
-  "local_series_0103-02109": {
+  "seriesb03-02109": {
    "choice": "wide"
   },
-  "local_series_0103-02125": {
+  "seriesb03-02125": {
    "choice": "wide"
   },
-  "local_series_0103-02126": {
+  "seriesb03-02126": {
    "choice": "wide"
   },
-  "local_series_0103-02128": {
+  "seriesb03-02128": {
    "choice": "wide"
   },
-  "local_series_0103-02152": {
+  "seriesb03-02152": {
    "choice": "wide"
   },
-  "local_series_0103-02154": {
+  "seriesb03-02154": {
    "choice": "wide"
   },
-  "local_series_0103-02162": {
+  "seriesb03-02162": {
    "choice": "wide"
   },
-  "local_series_0103-00668": {
+  "seriesb03-00668": {
    "choice": "wide"
   },
-  "local_series_0103-00672": {
+  "seriesb03-00672": {
    "choice": "wide"
   },
-  "local_series_0103-00681": {
+  "seriesb03-00681": {
    "choice": "wide"
   },
-  "local_series_0103-00692": {
+  "seriesb03-00692": {
    "choice": "wide"
   },
-  "local_series_0103-00717": {
+  "seriesb03-00717": {
    "choice": "wide"
   },
-  "local_series_0103-00740": {
+  "seriesb03-00740": {
    "choice": "wide"
   },
-  "local_series_0103-00171": {
+  "seriesb03-00171": {
    "choice": "wide"
   },
-  "local_series_0103-00495": {
+  "seriesb03-00495": {
    "choice": "wide"
   },
-  "local_series_0103-00596": {
+  "seriesb03-00596": {
    "choice": "wide"
   },
-  "local_series_0103-00793": {
+  "seriesb03-00793": {
    "choice": "wide"
   },
-  "local_series_0103-01289": {
+  "seriesb03-01289": {
    "choice": "wide"
   },
-  "local_series_0103-01471": {
+  "seriesb03-01471": {
    "choice": "wide"
   },
-  "local_series_0103-01988": {
+  "seriesb03-01988": {
    "choice": "wide"
   },
-  "local_series_053-03930": {
+  "seriesd3-03930": {
    "choice": "confirm"
   },
-  "local_series_053-03647": {
+  "seriesd3-03647": {
    "choice": "confirm"
   },
-  "roster::local_series_0103::BARBARA": {
+  "roster::seriesb03::BARBARA": {
    "choice": "add"
   },
-  "roster::local_tag_04::SAIJI TATEMIYA": {
+  "roster::setcx18::SAIJI TATEMIYA": {
    "choice": "add"
   },
-  "roster::local_series_053::OUGI": {
+  "roster::seriesd3::OUGI": {
    "choice": "add"
   },
-  "roster::local_series_053::ONONOKI": {
+  "roster::seriesd3::ONONOKI": {
    "choice": "add"
   },
-  "roster::local_series_0016::HITOGAMI": {
+  "roster::seriesa16::HITOGAMI": {
    "choice": "add"
   },
-  "roster::local_series_0016::GARU FARION": {
+  "roster::seriesa16::GARU FARION": {
    "choice": "add"
   },
-  "roster::local_series_0016::ARUMANFI": {
+  "roster::seriesa16::ARUMANFI": {
    "choice": "add"
   },
-  "roster::local_series_0016::REIDA": {
+  "roster::seriesa16::REIDA": {
    "choice": "add"
   },
-  "roster::local_series_0103::ABAEL": {
+  "roster::seriesb03::ABAEL": {
    "choice": "add"
   },
-  "roster::local_tag_04::LESSER": {
+  "roster::setcx18::LESSER": {
    "choice": "defer"
   },
-  "local_series_0103-01244": {
+  "seriesb03-01244": {
    "choice": "defer"
   },
-  "local_series_0103-01674": {
+  "seriesb03-01674": {
    "choice": "defer"
   },
-  "local_series_0103-01681": {
+  "seriesb03-01681": {
    "choice": "confirm"
   },
-  "local_series_0103-02187": {
+  "seriesb03-02187": {
    "choice": "confirm"
   },
-  "local_tag_04-00151": {
+  "setcx18-00151": {
    "choice": "confirm"
   },
-  "local_tag_04-00152": {
+  "setcx18-00152": {
    "choice": "confirm"
   },
-  "local_tag_04-00161": {
+  "setcx18-00161": {
    "choice": "confirm"
   },
-  "local_tag_04-00172": {
+  "setcx18-00172": {
    "choice": "confirm"
   },
-  "local_tag_04-00303": {
+  "setcx18-00303": {
    "choice": "confirm"
   },
-  "local_tag_04-00310": {
+  "setcx18-00310": {
    "choice": "confirm"
   },
-  "local_series_0016-00721": {
+  "seriesa16-00721": {
    "choice": "confirm"
   },
-  "local_series_0016-01373": {
+  "seriesa16-01373": {
    "choice": "confirm"
   },
-  "local_series_0016-01722": {
+  "seriesa16-01722": {
    "choice": "confirm"
   },
-  "local_series_053-00035": {
+  "seriesd3-00035": {
    "choice": "confirm"
   },
-  "local_series_053-00046": {
+  "seriesd3-00046": {
    "choice": "confirm"
   },
-  "local_series_053-00195": {
+  "seriesd3-00195": {
    "choice": "confirm"
   },
-  "local_series_053-00312": {
+  "seriesd3-00312": {
    "choice": "confirm"
   },
-  "local_series_053-00408": {
+  "seriesd3-00408": {
    "choice": "confirm"
   },
-  "local_series_053-01207": {
+  "seriesd3-01207": {
    "choice": "confirm"
   },
   "conv::letter": {

@@ -5,7 +5,7 @@ context-reading experiment on those four books goes through this alignment.
 Two refusals matter more than the matching does: a line that appears twice
 must not silently take the first occurrence's neighbours, and a line too short
 to be unique must not be located at all. Light-novel dialogue is full of both -
-local_series_0103 alone has 92 gold lines under the length floor.
+seriesb03 alone has 92 gold lines under the length floor.
 """
 import tempfile
 import unittest

@@ -1,7 +1,7 @@
 """Goal 3.1: what fraction of chunks complete, per model, on real books.
 
-WHY THE CURRENT NUMBER CANNOT ANSWER IT. 3.1 records "local_series_0016 9/9 clean,
-local_series_0103 and local_series_053 failed chunk 1 outright" from a 2026-08-06 run,
+WHY THE CURRENT NUMBER CANNOT ANSWER IT. 3.1 records "seriesa16 9/9 clean,
+seriesb03 and seriesd3 failed chunk 1 outright" from a 2026-08-06 run,
 and carries its own caveat: that run used **qwen2.5-14b**, which is not the
 shipped model. The same mistake shaped goal 1.2, where a figure measured on a
 weaker model made a solved problem look like the largest opportunity in the app

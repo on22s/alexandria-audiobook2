@@ -15,7 +15,7 @@ same books, so the row-level agreement is already on disk.
 THE TWO SYSTEMS DO NOT SHARE A BASELINE. The cascade's cheap arm is `cheap-w1`
 at context width one through llama.cpp Q4; the adapter's base is the same model
 in bf16 with production contexts, and it scores about thirteen points higher on
-local_series_0103. So "rows each system FIXED" is measured against different starting
+seriesb03. So "rows each system FIXED" is measured against different starting
 points and those two sets are not directly comparable. What IS comparable is
 which rows each system finally gets RIGHT, so that is the headline, with the
 fix-sets reported underneath and labelled.
@@ -32,7 +32,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
 sys.path.insert(0, REPO + "/app")
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("local_series_0103", "local_tag_04", "local_series_0016", "local_series_053")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 
 
 def rows_by_arm(path):

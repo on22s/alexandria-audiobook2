@@ -6,7 +6,7 @@ it happens, because "segmentation is hard" is not a target and a code path is.
 
 Pass 1 does not usually ask the model at all. `segment_chunk_adaptively` first
 tries `analyze_outer_quote_regions`, and if the outer quote structure resolves
-cleanly it returns those regions directly - 162 of local_tag_04's 165 chunks. The
+cleanly it returns those regions directly - 162 of setcx18's 165 chunks. The
 resolution recorded per chunk says which route was taken:
 
     quote_presegmented               quotes balanced, structure trusted

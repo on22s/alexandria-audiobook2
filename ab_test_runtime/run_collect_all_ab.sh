@@ -20,7 +20,7 @@ MODELS=(
   qwen3.6-27b-uncensored-hauhaucs-aggressive
 )
 
-BOOK_TAGS=(local_series_0016 local_series_0103 local_series_0018 local_series_0106 local_tag_04 local_series_053 local_series_0023 collect_7)
+BOOK_TAGS=(seriesa16 seriesb03 seriesa18 seriesb06 setcx18 seriesd3 seriesa23 set7_part01)
 source "$ROOT/run_chains/lib/local_books.sh" || exit 1
 BOOK_PATHS=()
 for i in "${!BOOK_TAGS[@]}"; do

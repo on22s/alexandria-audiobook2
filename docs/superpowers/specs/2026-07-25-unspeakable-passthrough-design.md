@@ -8,7 +8,7 @@ session can implement without re-deriving the investigation._
 Symbols and code-switched text pass every gate in the pipeline and reach TTS as
 literal text. The segment fidelity gate verifies text is **preserved**, never
 that it is **speakable**, so a scene-break glyph or a pictographic kana sails
-through while the run reports success. On `local_series_0016`, **57 of 76 `■`
+through while the run reports success. On `seriesa16`, **57 of 76 `■`
 survived into the final script** alongside `'Eris pouts, her mouth へ.'`, and
 the run reported a single failure.
 
@@ -19,9 +19,9 @@ Measured against the 356 diagnostic failures in
 
 | claim | verdict |
 |---|---|
-| Symbols cause chunk failures | **No.** Excluding local_tag_04 (whose "symbols" are U+FFFD), 3 of 152 failures contain a symbol = 2%, *below* the 18% baseline rate for random chunks. |
-| Code-switching causes failures | **No.** 0 of 356 failures contain CJK, despite `collect_7` holding 340 CJK characters. |
-| These corrupt the output silently | **Yes.** 28 of 1,995 `local_series_0016` entries reached the script carrying unvoiceable characters. |
+| Symbols cause chunk failures | **No.** Excluding setcx18 (whose "symbols" are U+FFFD), 3 of 152 failures contain a symbol = 2%, *below* the 18% baseline rate for random chunks. |
+| Code-switching causes failures | **No.** 0 of 356 failures contain CJK, despite `set7_part01` holding 340 CJK characters. |
+| These corrupt the output silently | **Yes.** 28 of 1,995 `seriesa16` entries reached the script carrying unvoiceable characters. |
 
 Do not implement this expecting failure counts to improve. They will not move.
 The win is audio quality, and it is invisible to every metric currently
@@ -57,7 +57,7 @@ narrator speaks".
 return not any(char.isalnum() for char in str(text or ""))
 ```
 
-It only fires when an entry has **no** alphanumerics at all. `local_series_0016`'s
+It only fires when an entry has **no** alphanumerics at all. `seriesa16`'s
 glyphs are embedded inside otherwise-speakable prose:
 
 ```
@@ -75,16 +75,12 @@ depend on its current meaning for deterministic NARRATOR assignment.
 Scanned 2026-07-24 across all three library roots: 7,100 files, **5,850 unique
 books** after content-hash dedupe, **4,195 real novels** after dropping code,
 build logs, textbooks and RPG rulebooks. Exclusion is by **symbol density**
-(`(review_symbol + verbalize) / chars < 0.002`), not by title:
-`local_series_105`, `local_series_106` and both
-`local_series_107` rulebooks are excluded on content, while `local_series_102` is
-kept.
+(`(review_symbol + verbalize) / chars < 0.002`). The filter rejects low-density
+files regardless of their titles.
 
-Do not filter on title keywords. Light novels routinely mimic textbook
-phrasing — "local_series_108",
-"local_series_109", "local_series_110" —
-and a keyword filter drops 27 genuine novels while catching nothing the
-density filter misses.
+Do not filter on title keywords. Light novels often use textbook phrasing.
+A keyword filter drops 27 genuine novels and catches nothing the density
+filter misses.
 
 The top unfiltered "symbol" hits were a Unity build log and a C++ textbook,
 so never quote unfiltered counts.
@@ -104,16 +100,15 @@ so never quote unfiltered counts.
 Two consequences for sizing:
 
 - **This is broad but shallow.** Nearly every book has a few; almost none have
-  many. `local_series_0016`'s 1.40% sits at the **86th percentile** — it was already a
+  many. `seriesa16`'s 1.40% sits at the **86th percentile** — it was already a
   worse-than-typical case, not a representative one.
 - **Scene breaks are the whole game.** 105,897 occurrences against 17,115 for
   verbalization. Build the pause conversion first; the `VERBALIZE` table is a
   long tail that can be deferred without losing much.
 
-The severe tail is almost entirely **local_series_101**: local_series_102 vols 1-4
-(29-38% of paragraphs) and the whole local_series_lexicon_103 series (24-38%), which use `◇`
-and `─` as scene separators at enormous density. Note that
-**`local_series_053` is already in the A/B matrix** — model benchmarking has
+Most severe cases come from two local series by the same author.
+Both use `◇` and `─` as frequent scene separators. Note that
+**`seriesd3` is already in the A/B matrix** — model benchmarking has
 been running against one of the most symbol-dense books in the library.
 
 ### Character frequency (250 sampled affected novels)
@@ -361,7 +356,7 @@ zero for the scene-break and verbalize classes across all 11 books.
   text, that is a separate decision.
 - Sizing is now measured rather than guessed (see Library prevalence above):
   median book 0.26% of paragraphs, only 1.5% of novels above 10%. The extended
-  corpus will likely read milder than `local_series_0016`, which is at the 86th
+  corpus will likely read milder than `seriesa16`, which is at the 86th
   percentile.
 - Scene-break conversion alone captures ~86% of all occurrences. If time is
   limited, build that and defer verbalization, emoji policy and emoticons.
