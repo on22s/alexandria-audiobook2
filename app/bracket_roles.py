@@ -69,7 +69,7 @@ def get_model_system_prompt(controls):
     return ('\n\nOverride the two-label rule for system messages. '
             'Use the additional type "SYSTEM" for game windows, status screens and system announcements '
             'on any line, with or without brackets or quotes. '
-            'Drop the quotation marks around a SYSTEM line as for speech. '
+            'Drop the quotation marks around a SYSTEM line as for speech. Keep quotation marks inside the line. '
             'Keep brackets and every word in source order. '
             'Keep character speech and narration separate from system messages.')
 
@@ -77,7 +77,7 @@ def get_model_system_prompt(controls):
 def get_model_system_rows(rows):
     """Store an accepted SYSTEM label as the fixed voice Pass 2 already knows."""
     return [{**row, "type": "NARRATOR", BRACKET_ROLE_FIELD: "system"}
-            if row["type"] == SYSTEM_SPEAKER else row for row in rows]
+            if is_model_system_row(row, True) else row for row in rows]
 
 
 def get_bracket_roles(value):
@@ -261,7 +261,7 @@ def get_bracket_gate_rows(chunk, rows, paragraphs):
 
 
 def _get_bracket_row(row, text, role, origin):
-    if row["type"] == SYSTEM_SPEAKER:
+    if is_model_system_row(row, True):
         # Keep the Editor's HTML question when the model chose a system message.
         if role.startswith("hint_"):
             return {**row, "html_choice": {"model": "story", "role": "system", "origin": origin}}
@@ -320,7 +320,7 @@ def get_bracket_role_rows(chunk, rows, paragraphs, *, origin="marks"):
             splits.setdefault(holder, []).append(paragraph)
         elif inside:
             retypes.update((index, paragraph[3]) for index in inside)
-            if any(rows[index].get("type") == SYSTEM_SPEAKER for index in inside):
+            if any(is_model_system_row(rows[index], True) for index in inside):
                 # The model overrode the book choice. Count the paragraph as read.
                 counts["unapplied"] += 1
                 continue

@@ -59,6 +59,10 @@ class ModelSystemTests(unittest.TestCase):
             if not enabled:
                 digest = hashlib.sha256(json.dumps(requests, ensure_ascii=False, sort_keys=True).encode())
                 self.assertEqual("3ffbd0bc8a9f3ac8d6f8fa72a33063add3c625d87e537dc3baccc48f8c88fcaa", digest.hexdigest())
+                # Main also reports the mixed quote boundary on this invalid label.
+                rejected = tp.validate_segment_for_params(source, get_rows(("SYSTEM", source)), params)
+                digest = hashlib.sha256(json.dumps(rejected, ensure_ascii=False, sort_keys=True).encode())
+                self.assertEqual("0da88ffbc02bdaeef3753f2dcc8d2c0e3f1e2b7ff26b4bf4caf73c69b77437bc", digest.hexdigest())
             report = tp.validate_segment_for_params("Level up.", get_rows(("SYSTEM", "Level up.")), params)
             self.assertEqual(enabled, report["passed"])
             self.assertEqual([] if enabled else ["invalid_type"], [f["code"] for f in report["findings"]])
@@ -93,6 +97,8 @@ class ModelSystemTests(unittest.TestCase):
                     self.assertTrue(passed(text, get_rows(("SYSTEM", text))))
                     self.assertFalse(passed(text, get_rows(("SYSTEM", changed))))
             self.assertFalse(passed("Rank up", get_rows(("ADMIN", "Rank up"))))
+            self.assertFalse(passed("Rank up", get_rows(("SYSTEM", "\u2060"), ("NARRATOR", "Rank up"))))
+            self.assertFalse(passed("Rank up. Rank up!", get_rows(("NARRATOR", "Rank up."), ("SYSTEM", "Rank up."))))
 
     def test_typography_folds_with_and_without_system_rows(self):
         for mode in ("llm", "auto", "lexical"):
@@ -111,9 +117,60 @@ class ModelSystemTests(unittest.TestCase):
                 chunk = source.replace(" “", " [It’s ready…] “")
                 report = tp.validate_segment_for_params(chunk, mixed, params)
                 self.assertTrue(report["passed"], report["findings"])
-                for text in ("It's ready...", "[It's ready!]", "[It's  ready ...]", "[ready... It's]"):
+                for text in ("It's ready...", "[It's ready!]", "[ready... It's]"):
                     changed = [reply[0], dict(mixed[1], text=text), *reply[1:]]
                     self.assertFalse(tp.validate_segment_for_params(chunk, changed, params)["passed"])
+
+    def test_system_keeps_inner_marks_and_ignores_dash_spacing(self):
+        for mode in ("llm", "auto", "lexical"):
+            params = support.get_params(mode, model_system=True)
+            for line, text, valid in (
+                    ("Skill “Dash” acquired.", "Skill “Dash” acquired.", True),
+                    ("[Skill “Dash” acquired.]", "[Skill “Dash” acquired.]", True),
+                    ("Title ‘Hero’ earned.", "Title ‘Hero’ earned.", True),
+                    ("Skill “Dash” acquired.", "Skill Dash acquired.", False),
+                    ("“Dash” acquired.", "“Dash” acquired.", True),
+                    ("“Dash” acquired.", "Dash acquired.", False),
+                    ("“Skill ‘Dash’ acquired.”", "Skill ‘Dash’ acquired.", True),
+                    ("Warning—low mana.", "Warning — low mana.", True),
+                    ("[It’s ready…]", "[It's  ready ...]", True),
+                    ("« Ready! »", "Ready!", True),
+                    ("‘Level up!’", "Level up!", True),
+                    ("“Ready?” “Go!”", "“Ready?” “Go!”", True),
+                    ("“Ready?” “Go!”", "Ready?” “Go!", False),
+                    ("Warning—low mana.", "Warning — low stamina.", False),
+                    ("Warning—low mana.", "warning — low mana.", False),
+                    ("Warning—low mana.", "Warning — low mana!", False)):
+                with self.subTest(mode=mode, line=line, text=text):
+                    source = f"Mara waited.\n\n{line}\n\nShe ran."
+                    reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", text), ("NARRATOR", "She ran."))
+                    report = tp.validate_segment_for_params(source, reply, params)
+                    self.assertEqual(valid, report["passed"], report["findings"])
+                    if not valid and mode == "llm":
+                        mismatch, = [f for f in report["findings"] if f["code"] == "segment_text_mismatch"]
+                        self.assertEqual(2, mismatch.get("entry_number"))
+                    if valid:
+                        saved = bracket_roles.get_model_system_rows(reply)
+                        self.assertTrue(is_completed_prefix_matching(
+                            saved, [source], 1, auto_quote_roles=tp.get_segment_auto_quote_policy(params),
+                            model_system=True))
+                        rows, _ = support.run_book(mode, source, reply, model_system=True)
+                        self.assertEqual(("SYSTEM", text), (rows[1]["speaker"], rows[1]["text"]))
+
+    def test_mixed_rows_keep_ordinary_word_normalization(self):
+        first = "Mara waited by the gate—then she sighed."
+        notice = "Level up! Strength increased."
+        source = f"{first}\n\n{notice}\n\n“It’s late,” Tom said. “Come on.”"
+        for mode in ("llm", "auto", "lexical"):
+            for enabled, kind in ((False, "NARRATOR"), (True, "NARRATOR"), (True, "SYSTEM")):
+                params = support.get_params(mode, model_system=enabled)
+                for narration, spoken in ((first.replace("—", "--"), "It’s late,"),
+                                          ("m" + first[1:], "It’s late,"), (first, "It’s late")):
+                    with self.subTest(mode=mode, enabled=enabled, kind=kind, narration=narration, spoken=spoken):
+                        reply = get_rows(("NARRATOR", narration), (kind, notice), ("SPOKEN", spoken),
+                                         ("NARRATOR", "Tom said."), ("SPOKEN", "Come on."))
+                        report = tp.validate_segment_for_params(source, reply, params)
+                        self.assertTrue(report["passed"], report["findings"])
 
     def test_quoted_system_drops_outer_marks_and_keeps_brackets(self):
         for mode, first in (("llm", "Mara waited."), ("auto", "The sign read “Closed” in red.")):
@@ -132,6 +189,7 @@ class ModelSystemTests(unittest.TestCase):
                 self.assertEqual(("SYSTEM", "[Level up!]"), (rows[1]["speaker"], rows[1]["text"]))
                 self.assertEqual(1, sum("SOURCE TEXT:" in call for call in calls))
                 self.assertIn("Drop the quotation marks around a SYSTEM line", tp.get_model_system_prompt(params))
+                self.assertIn("Keep quotation marks inside the line", tp.get_model_system_prompt(params))
 
     def test_system_rows_preserve_nested_quotes_and_dash_openings(self):
         # A nested quotation belongs to the message. The repair must not split it into speech.
@@ -183,6 +241,30 @@ class ModelSystemTests(unittest.TestCase):
                     self.assertEqual(1, calls.count("segment"))
                     self.assertEqual([text], [row["text"] for row in harness.rows() if row["speaker"] == "SYSTEM"])
 
+    def test_auto_prefix_accepts_folded_apostrophe_before_quote_spans(self):
+        first = "Mara’s cat waited by the door all morning."
+        second = "The sign read “Closed” in red. “Nice,” Tom said."
+        params = support.get_params("auto", model_system=True)
+        self.assertFalse(tp.get_segment_analysis(first, params).get("auto_quote_spans"))
+        self.assertTrue(tp.get_segment_analysis(second, params)["auto_quote_spans"])
+        saved = get_rows(("NARRATOR", first.replace("’", "'")), ("NARRATOR", "The sign read “Closed” in red."),
+                         ("SPOKEN", "Nice,"), ("NARRATOR", "Tom said."))
+        policy = tp.get_segment_auto_quote_policy(params)
+        self.assertTrue(is_completed_prefix_matching(saved, [first, second], 2,
+                                                     auto_quote_roles=policy, model_system=True))
+        self.assertTrue(is_completed_prefix_matching([*saved[1:], saved[0]], [second, first], 2,
+                                                     auto_quote_roles=policy, model_system=True))
+        notice = "Warning—low mana."
+        message = bracket_roles.get_model_system_rows(get_rows(("SYSTEM", "Warning — low mana.")))
+        self.assertTrue(is_completed_prefix_matching([*message, *saved[1:]], [notice, second], 2,
+                                                     auto_quote_roles=policy, model_system=True))
+        message[0]["text"] = "Warning — low stamina."
+        self.assertFalse(is_completed_prefix_matching([*message, *saved[1:]], [notice, second], 2,
+                                                      auto_quote_roles=policy, model_system=True))
+        saved[0]["text"] = "Mara's dog waited by the door all morning."
+        self.assertFalse(is_completed_prefix_matching(saved, [first, second], 2,
+                                                      auto_quote_roles=policy, model_system=True))
+
     def test_quoted_system_survives_auto_prefix_validation(self):
         source = 'The sign read “Closed” in red. “Ready?” Mara asked.'
         reply = get_rows(("NARRATOR", "The sign read “Closed” in red."),
@@ -199,9 +281,14 @@ class ModelSystemTests(unittest.TestCase):
         rows, _ = support.run_book("auto", source, reply, model_system=True)
         self.assertEqual("SYSTEM", rows[1]["speaker"])
 
-        merged = get_rows(("NARRATOR", "The sign read “Closed”"), ("SYSTEM", "in red. Ready?"),
+        spaced = get_rows(("NARRATOR", "The sign read “Closed” in red."), ("SYSTEM", "Warning — low mana."))
+        self.assertTrue(tp.validate_segment_for_params(
+            "The sign read “Closed” in red. Warning—low mana.", spaced, params)["passed"])
+        merged = get_rows(("NARRATOR", "The sign read “Closed”"), ("SYSTEM", "in red. “Ready?”"),
                           ("NARRATOR", "Mara asked."))
         self.assertTrue(tp.validate_segment_for_params(source, merged, params)["passed"])
+        merged[1]["text"] = "in red. Ready?"
+        self.assertFalse(tp.validate_segment_for_params(source, merged, params)["passed"])
         wrong = [reply[0], reply[1], dict(reply[2], type="SPOKEN")]
         report = tp.validate_segment_for_params(source, wrong, params)
         self.assertEqual(3, report["findings"][0]["entry_number"])
@@ -272,6 +359,17 @@ class ModelSystemTests(unittest.TestCase):
         self.assertIn("SYSTEM (was on, now off)", script.format_setup_change(script.get_setup_changes(current, {})[0]))
         self.assertEqual(200, harness.api("post", url, dict(body, model_system=False)).status_code)
         self.assertNotIn("model_system", harness.api("get", url).json())
+
+    def test_malformed_saved_choice_refuses_setup(self):
+        harness = _Harness({}, config=_config(), source_text=SOURCE)
+        self.addCleanup(harness.close)
+        path = harness.root / "state.json"
+        self.assertFalse(bracket_roles.is_model_system_row({"type": "SYSTEM"}, "yes"))
+        atomic_json_write(dict(harness.state, model_system="yes"), path)
+        before = path.read_bytes()
+        response = harness.api("get", "/api/generate_script/bracket_roles")
+        self.assertEqual(409, response.status_code, response.text)
+        self.assertEqual(before, path.read_bytes())
 
     def test_paste_and_retry_use_the_admitted_choice(self):
         source = 'MIRA waited.\n\n[Rank up!]\n\n“Ready?” MIRA asked.'

@@ -3352,7 +3352,7 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                     return False
             elif current[0] != match.group() or current[1] != role:
                 return False
-            if current[2] == previous_row:
+            if current[2] == previous_row and not current_is_system():
                 has_space = any(c.isspace() for c in source[previous_end:match.start()])
                 if current[3] != has_space:
                     return False
@@ -3375,7 +3375,14 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         role = role or current[1]
         if role == "SPOKEN" and previous_row == current[2] and not current_is_system():
             return stopped(start)
-        keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
+        if current_is_system():
+            # A quoted term is content unless the pair surrounds this entire row.
+            after = source[end + 1:end + 2]
+            keep_marks = (previous_row == current[2]
+                          or tokens(entries[current[2]]["text"]) != tokens(source[start + 1:end])
+                          or bool(after and after in _SENTENCE_END))
+        else:
+            keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
                        () if keep_marks else continuations):
             return stopped(failed_at)
@@ -4698,8 +4705,27 @@ def _iter_checkpoint_word_variants(source):
     yield _get_spaced_checkpoint_words, _get_spaced_checkpoint_words(source)
 
 
+def _get_system_checkpoint_end(rows, cursor, source):
+    """Retry a mixed prefix with the same word and spacing rules as Step 1."""
+    target = tokens(source)
+    count = 0
+    for pos in range(cursor, len(rows)):
+        row = rows[pos]
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return None
+        count += len(tokens(row["text"]))
+        if count >= len(target):
+            prefix = rows[cursor:pos + 1]
+            if (count == len(target) and any(is_model_system_row(r, True) for r in prefix)
+                    and _get_model_system_mismatch(source, target, prefix, {}) is None):
+                return pos + 1
+            break
+    return None
+
+
 def _get_ordinary_checkpoint_end(rows, cursor, source, *, model_system=False):
     """Locate the existing exact-word boundary before a role-checked chunk."""
+    original = source
     if model_system:
         source = _fold_segment_text(source)
     for get_words, target in _iter_checkpoint_word_variants(source):
@@ -4714,7 +4740,7 @@ def _get_ordinary_checkpoint_end(rows, cursor, source, *, model_system=False):
             consumed += len(words)
             if consumed == len(target):
                 return pos + 1
-    return None
+    return _get_system_checkpoint_end(rows, cursor, original) if model_system else None
 
 
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None):
@@ -4796,9 +4822,12 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             chunks_done = len(admitted_chunks)
     saved = ' '.join(row.get('text', '') for row in segmented if isinstance(row, dict))
     source = ' '.join(admitted_chunks[:chunks_done])
+    original = source
     if model_system:
         saved, source = _fold_segment_text(saved), _fold_segment_text(source)
-    return any(get_words(saved) == target for get_words, target in _iter_checkpoint_word_variants(source))
+    if any(get_words(saved) == target for get_words, target in _iter_checkpoint_word_variants(source)):
+        return True
+    return model_system and _get_system_checkpoint_end(segmented, 0, original) == len(segmented)
 
 
 def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_controls=None, **quote_controls):
@@ -4828,34 +4857,54 @@ def _fold_segment_text(text):
     return text.translate(_APOSTROPHE_FOLD).replace("…", "...")
 
 
-def _matches_model_system_spans(source, source_tokens, entries, analysis):
-    """Locate SYSTEM rows in the ordered source, without the outer speech marks.
+def _get_model_system_mismatch(source, source_tokens, entries, analysis):
+    """Return the first mismatched row number, or None for an ordered match.
 
-    Words alone lose case, punctuation and brackets. Keep those as anchors on
-    both sides of each SYSTEM span, even when the same words appear twice.
-    Only SYSTEM rows need an exact match of spacing inside their span.
+    Align by the gate's normalized words. Only a SYSTEM row must also match
+    case and punctuation. Read those from the source, since the analysis
+    regions omit quotation marks even around terms inside a message.
     """
     regions = analysis.get("regions") or ()
-    text = " ".join(region["text"] for region in regions) if regions else source
-    if tokens(text) != source_tokens:
-        return False
-    text = _fold_segment_text(text)
-    pieces = _AUTO_WORDS.finditer(text)
-    for row in entries:
+    # Preserve the analyzer's removal of speaker labels and dialogue dashes.
+    if regions and (any(region.get("source_label") for region in regions)
+                    or not any(mark in source for mark in QUOTE_MARKS) and _has_strong_dash_line(source)):
+        source = " ".join(region["text"] for region in regions)
+    source = unicodedata.normalize("NFC", remove_silent_word_characters(source))
+    if tokens(source) != source_tokens:
+        return 1
+    paired = _paired_quote_intervals(source, 0, len(source), unpaired=[]) or []
+    pairs = set(_get_outer_quote_intervals(paired, get_single_quoted_speech_spans(source)) or ())
+    closers = {end for _, end in pairs}
+    pieces = list(_AUTO_WORDS.finditer(source))
+    cursor = consumed = 0
+    for number, row in enumerate(entries, 1):
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
-            return False
-        reply = _fold_segment_text(row["text"])
-        start = end = None
-        for word in _AUTO_WORDS.findall(reply):
-            piece = next(pieces, None)
-            if piece is None or piece.group() != word:
-                return False
-            if start is None:
-                start = piece.start()
-            end = piece.end()
-        if is_model_system_row(row, True) and (start is None or reply.split() != text[start:end].split()):
-            return False
-    return next(pieces, None) is None
+            return number
+        reply = row["text"]
+        words = tokens(reply)
+        target = consumed + len(words)
+        if words != source_tokens[consumed:target]:
+            return number
+        start = cursor
+        while cursor < len(pieces) and consumed < target:
+            consumed += len(tokens(pieces[cursor].group()))
+            cursor += 1
+        if consumed != target:
+            return number
+        # Keep attached punctuation and spaced closing marks with the row.
+        while cursor < len(pieces) and not tokens(pieces[cursor].group()):
+            gap = source[pieces[cursor - 1].end():pieces[cursor].start()] if cursor > start else ""
+            if gap and pieces[cursor].start() not in closers and pieces[cursor].group() not in "]})>":
+                break
+            cursor += 1
+        if is_model_system_row(row, True):
+            if cursor == start:
+                return number
+            left, right = pieces[start].start(), pieces[cursor - 1].end()
+            text = source[left + 1:right - 1] if (left, right - 1) in pairs else source[left:right]
+            if _AUTO_WORDS.findall(_fold_segment_text(reply)) != _AUTO_WORDS.findall(_fold_segment_text(text)):
+                return number
+    return None if consumed == len(source_tokens) and cursor == len(pieces) else len(entries)
 
 
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
@@ -4955,8 +5004,9 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     else:
         if model_system and any(is_model_system_row(row, model_system) for row in entries):
             analysis = quote_analysis or analyze_outer_quote_regions(source_text)
-            if not _matches_model_system_spans(source_text, source_tokens, entries, analysis):
-                findings.append({"code": "segment_text_mismatch",
+            mismatch = _get_model_system_mismatch(source_text, source_tokens, entries, analysis)
+            if mismatch is not None:
+                findings.append({"code": "segment_text_mismatch", "entry_number": mismatch,
                                  "message": "Keep the exact source text in order."})
         quote_findings, quote_gate = _quote_region_findings(
             source_text, entries, quote_analysis, model_system=model_system,
