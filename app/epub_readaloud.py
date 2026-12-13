@@ -3451,6 +3451,9 @@ def _prepare_fallback_toc_list(toc):
                     emptied.add(parent)
             elif before:
                 emptied.add(parent)
+        elif before and not len(parent) and _local(parent.tag) == 'li' and (parent.text or '').strip():
+            ET.SubElement(parent, ns + 'span').text = parent.text
+            parent.text = None
     ordered = toc.find(ns + 'ol')
     if ordered is None:
         ordered = ET.SubElement(toc, ns + 'ol')
