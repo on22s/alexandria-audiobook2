@@ -384,7 +384,6 @@ class EpubStructureTests(unittest.TestCase):
         for book, reason, expected in (
                 (repeated, 'duplicate itemrefs', normal + '\n\n' + normal),
                 (two, 'exactly one nav item', normal),
-                (make_epub3(nav_href='gone.xhtml'), 'nav link is unresolved', normal),
                 (make_epub2(ncx_src='gone.xhtml'), 'nav link is unresolved', normal),
                 (make_epub3(nav_href='https://example.org/'), 'nav link is external', normal)):
             with self.subTest(reason=reason):
@@ -662,6 +661,941 @@ class EpubStructureTests(unittest.TestCase):
         self.assertIn('./nav.xhtml', report['readaloud_warning'])
         with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
             _build(alias, text.split('\n\n'))
+
+    def test_export_preflight_checks_readable_navigation_before_copy(self):
+        from epub_readaloud import get_readaloud_navigation_points
+
+        raw = make_epub3()
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            nav = archive.read('OEBPS/nav.xhtml')
+        nav = nav[nav.index(b'<html'):]
+        for label in (b'One', b'One&nb;Two'):
+            with self.subTest(label=label):
+                page = (b'<?xml version="1.0"?><!DOCTYPE html [<!ENTITY nb "&#160;">]>'
+                        + nav.replace(b'Chapter One', label))
+                book = _put_member(raw, 'OEBPS/nav.xhtml', page)
+                path, package, ns, manifest, _, meta = get_spine_documents(book)
+                self.assertEqual('links', meta['toc_status'])
+                with zipfile.ZipFile(io.BytesIO(book)) as archive:
+                    with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                        get_readaloud_navigation_points(
+                            archive, manifest, path, package.find(ns + 'spine'),
+                            toc_status=meta['toc_status'], ncx_selected=False, omitted=set())
+
+    def test_alignment_skips_only_unavailable_navigation(self):
+        raw = navigation_epub(include_ncx=True, nav_body='<html/>')
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            package = archive.read('book.opf')
+            ncx = archive.read('toc.ncx')
+        absent = package.replace(b'toc.ncx', b'missing.ncx')
+        extra = b'<item id="other" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+        for case, book, titles in (
+                ('absent nav', navigation_epub(omit_nav_member=True), []),
+                ('absent ncx', _put_member(raw, 'book.opf', absent), []),
+                ('both missing', _put_member(navigation_epub(omit_nav_member=True), 'book.opf', absent), []),
+                ('second ncx', _put_member(raw, 'book.opf', absent.replace(b'</manifest>', extra + b'</manifest>')), []),
+                ('first ncx', _put_member(raw, 'book.opf', absent.replace(b'<manifest>', b'<manifest>' + extra)), []),
+                ('directory', _put_member(_put_member(raw, 'book.opf', absent), 'missing.ncx/', b''), []),
+                ('literal dot', _put_member(_put_member(raw, 'book.opf', absent), './missing.ncx', ncx), []),
+                ('dot href', _put_member(raw, 'book.opf', package.replace(b'toc.ncx', b'./toc.ncx')),
+                 ['A Cold Morning', 'The Bridge']),
+                ('empty', navigation_epub(nav_body=b''), []),
+                ('bom', navigation_epub(nav_body=b'\xef\xbb\xbf  '), []),
+                ('spaces', navigation_epub(nav_body=b' \n\t'), []),
+                ('empty with ncx', navigation_epub(nav_body=b'', include_ncx=True), ['A Cold Morning', 'The Bridge']),
+                ('missing with ncx', navigation_epub(omit_nav_member=True, include_ncx=True),
+                 ['A Cold Morning', 'The Bridge'])):
+            with self.subTest(case=case):
+                aligned = alignment.read_epub_book(io.BytesIO(book))
+                self.assertEqual(titles, [link.title for link in aligned.toc])
+                if case == 'literal dot':
+                    with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                        get_spine_documents(book)
+                else:
+                    self.assertEqual(titles, [item['label'] for item in get_spine_documents(book)[-1]['toc']])
+                self.assertIn('Story begins.', _load_aligned_text(book))
+                self.assertIn('Story ends.', extract_epub_text('test.epub', archive_bytes=book))
+        broken = _put_member(raw, 'book.opf', package.replace(b'one.xhtml', b'absent.xhtml'))
+        with self.assertRaises(KeyError):
+            alignment.read_epub_book(io.BytesIO(broken))
+
+    def test_page_list_repairs_and_validates_retained_links(self):
+        page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                '<nav epub:type="toc" id="start"><ol><li><a href="one.xhtml">One</a></li></ol></nav>'
+                '<nav epub:type="other page-list"><ol><li><a href="gone.xhtml">1</a></li>'
+                '<li><a href="TWO.xhtml#page2">2</a></li><li><a href="#start">3</a></li></ol></nav>'
+                '<section><nav epub:type="page-list"><ol><li><a href="gone.xhtml">4</a></li></ol></nav></section>'
+                '</body></html>')
+        book = navigation_epub(nav_body=page)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        for qwen in (False, True):
+            built, _ = _build(book, text.split('\n\n'), qwen=qwen)
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                output = archive.read('nav.xhtml')
+            root = ET.fromstring(output)
+            self.assertIsNone(root.find(f'.//{{{X}}}section'))
+            toc, pages = root.findall(f'.//{{{X}}}nav')
+            self.assertEqual('One', toc.findtext(f'.//{{{X}}}a'))
+            self.assertEqual(['two.xhtml#page2', '#start'], [a.get('href') for a in pages.iter(f'{{{X}}}a')])
+            broken = output.replace(b'two.xhtml#page2', b'gone.xhtml')
+            with self.assertRaisesRegex(ValueError, 'nav link is unresolved'):
+                validate_epub_readaloud(_put_member(built, 'nav.xhtml', broken))
+
+    def test_nested_toc_lists_attach_once_with_or_without_doctype(self):
+        first = '<li><a href="one.xhtml">One</a></li>'
+        second = '<li><a href="two.xhtml">Two</a></li>'
+        dtd = ('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" '
+               '"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">')
+        for outer, inner in (('ol', 'ol'), ('ol', 'ul'), ('ul', 'ol'), ('ul', 'ul')):
+            for prefix in ('', dtd):
+                with self.subTest(outer=outer, inner=inner, doctype=bool(prefix)):
+                    page = (f'{prefix}<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                            f'<nav epub:type="toc"><{outer}>{first}<{inner}>{second}</{inner}></{outer}>'
+                            '</nav></body></html>')
+                    book = navigation_epub(nav_body=page)
+                    text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                    self.assertNotIn('readaloud_warning', report)
+                    for qwen in (False, True):
+                        toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                        self.assertEqual(['one.xhtml', 'two.xhtml'], [a.get('href') for a in toc.iter(f'{{{X}}}a')])
+                        self.assertEqual('One', toc.findtext('{*}ol/{*}li/{*}a'))
+                        self.assertEqual('Two', toc.findtext('{*}ol/{*}li/{*}ol/{*}li/{*}a'))
+
+    def _export_nav(self, book, text, qwen, path='nav.xhtml'):
+        built, _ = _build(book, text.split('\n\n'), qwen=qwen)
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            return ET.fromstring(archive.read(path))
+
+    def _toc_book(self, body, extra='', **options):
+        page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                f'<nav epub:type="toc">{body}</nav>{extra}</body></html>')
+        return navigation_epub(nav_body=page, **options)
+
+    def test_toc_labels_stay_with_their_groups_in_reading_order(self):
+        one = '<li><a href="one.xhtml">One</a></li>'
+        two = '<li><a href="two.xhtml">Two</a></li>'
+        parts = [('Part I', 0), ('One', 1), ('Part II', 0), ('Two', 1)]
+        for content, expected in (
+                (f'<h2>Part I</h2><ol>{one}</ol><h2>Part II</h2><ol>{two}</ol>', parts),
+                (f'<ol><div><span>Part I</span>{one}</div><div><span>Part II</span>{two}</div></ol>', parts),
+                (f'<ol>{one}<h3>Appendix</h3>{two}</ol>', [('One', 0), ('Appendix', 0), ('Two', 1)]),
+                (f'<ol><li><span>Part</span><ol><span>Sub</span>{one}</ol></li>{two}</ol>',
+                 [('Part', 0), ('Sub', 1), ('One', 2), ('Two', 0)]),
+                (f'<ol><section>Part I<div>{one}</div></section><div>Part II<ul>{two}</ul></div></ol>', parts),
+                ('<ol><div>Part I<a href="one.xhtml">One</a></div>'
+                 '<div>Part II<a href="two.xhtml">Two</a></div></ol>', parts),
+                (f'<ol>{one} between <ol>{two}</ol> after <li><a href="#top">Three</a></li></ol>',
+                 [('One', 0), ('between', 0), ('Two', 1), ('after', 0), ('Three', 1)])):
+            with self.subTest(content=content):
+                book = self._toc_book(content)
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                self.assertNotIn('readaloud_warning', report)
+
+                def rows(group, depth=0):
+                    for li in group:
+                        self.assertEqual(f'{{{X}}}li', li.tag)
+                        self.assertIn(li[0].tag, (f'{{{X}}}a', f'{{{X}}}span'))
+                        yield ''.join(li[0].itertext()).strip(), depth
+                        if len(li) > 1:
+                            self.assertEqual(2, len(li))
+                            self.assertEqual(f'{{{X}}}ol', li[1].tag)
+                            yield from rows(li[1], depth + 1)
+
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual(expected, list(rows(toc.find('{*}ol'))))
+                    self.assertEqual([label for label, _ in expected], [s.strip() for s in toc.itertext() if s.strip()])
+                    self.assertEqual(['one.xhtml', 'two.xhtml'], [a.get('href') for a in toc.iter(f'{{{X}}}a')][:2])
+
+    def test_repaired_list_text_appears_once_in_source_order(self):
+        one = '<li><a href="one.xhtml">One</a></li>'
+        two = '<li><a href="two.xhtml">Two</a></li>'
+        for body, labels, nested in (
+                (f'<ol>{one}<ul>Part{two}</ul></ol>', ['One', 'Part', 'Two'], 'Part'),
+                (f'Contents<ol>{one}</ol><ol>{two}</ol>', ['Contents', 'One', 'Two'], 'Contents'),
+                (f'<ol>Part{one}{two}</ol>', ['Part', 'One', 'Two'], 'Part'),
+                (f'<ol>{one}Part{two}</ol>', ['One', 'Part', 'Two'], 'Part'),
+                (f'<ol><li><span>Part</span><div><ol>{one}{two}</ol></div></li></ol>',
+                 ['Part', 'One', 'Two'], 'Part')):
+            with self.subTest(body=body):
+                book = self._toc_book(body)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual(labels, [s.strip() for s in toc.itertext() if s.strip()])
+                    self.assertEqual(['One', 'Two'], [a.text for a in toc.iter(f'{{{X}}}a')])
+                    group = next(li for li in toc.iter(f'{{{X}}}li') if li.findtext('{*}span') == nested)
+                    self.assertEqual(labels[labels.index(nested) + 1], group.findtext('{*}ol/{*}li/{*}a'))
+
+    def test_repaired_toc_preserves_label_markup_and_visibility(self):
+        one = '<li><a href="one.xhtml">One</a></li>'
+        two = '<li hidden=""><a href="two.xhtml">Two</a></li>'
+        for label in ('<img src="x.png" alt="Icon"/>', '<em><br/></em>', '<span>&#160;</span>',
+                      '<span> </span>', '<span><a href="#top">Part</a> after</span>'):
+            with self.subTest(label=label):
+                book = self._toc_book(f'<ol><li>{label}<ol>{one}</ol></li></ol><div><ol>{two}</ol></div>')
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    first, second = toc.findall('{*}ol/{*}li')
+                    self.assertIn('hidden', second.attrib)
+                    self.assertEqual('Two', second.findtext('{*}a'))
+                    self.assertEqual('One', first.findtext('{*}ol/{*}li/{*}a'))
+                    span = first.find('{*}span')
+                    self.assertIsNotNone(span)
+                    if label.startswith('<img'):
+                        self.assertEqual({'src': 'x.png', 'alt': 'Icon'}, span.find('{*}img').attrib)
+                    elif '<br' in label:
+                        self.assertIsNotNone(span.find('{*}br'))
+                    else:
+                        self.assertEqual(''.join(ET.fromstring(label).itertext()), ''.join(span.itertext()))
+
+    def test_repaired_toc_heading_and_description_roles(self):
+        one = '<li><a href="one.xhtml">One</a></li>'
+        two = '<li><a href="two.xhtml">Two</a></li>'
+        title = '<h1>Contents</h1>'
+        wrapped = f'<div><ol>{one}{two}</ol></div>'
+        for body, heading, rows in (
+                (title + wrapped, 'Contents', [('One', []), ('Two', [])]),
+                (f'{title}<ol>{one}</ol><ol>{two}</ol>', None, [('Contents', ['One']), ('Two', [])]),
+                (title + wrapped + 'Trailer', None, [('Contents', ['One', 'Two']), ('Trailer', [])]),
+                (f'<ol><li><a href="one.xhtml">One</a><p>About one</p></li>{two}</ol>'
+                 '<ol><li><a href="one.xhtml#b">Three</a></li></ol>',
+                 None, [('One', []), ('About one', []), ('Two', []), ('Three', [])]),
+                (f'<ol><div><a href="#top">Part</a>{one}{two}</div></ol>', None, [('Part', ['One', 'Two'])])):
+            with self.subTest(body=body):
+                book = self._toc_book(body)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual(heading, toc.findtext('{*}h1'))
+                    self.assertEqual(rows, [(li[0].text, [a.text for a in li.findall('{*}ol/{*}li/{*}a')])
+                                            for li in toc.findall('{*}ol/{*}li')])
+
+    def test_dead_links_keep_independent_text_in_order(self):
+        dead = '<a href="gone.xhtml">Gone</a>'
+        one = '<a href="one.xhtml">One</a>'
+        two = '<a href="two.xhtml">Two</a>'
+        for body, labels in (
+                (f'{two}{dead}Part<p>{one}</p>', ['Two', 'Part', 'One']),
+                (f'<ol><li>{two}</li>Part<li>{dead}</li></ol><ol><li>{one}</li></ol>', ['Two', 'Part', 'One']),
+                (f'<ol><li><span>Part</span><ol><li>{dead}</li></ol></li><li>{one}</li></ol>', ['Part', 'One']),
+                (f'<ol><li>{dead}After</li><li>{one}</li></ol>', ['After', 'One'])):
+            with self.subTest(body=body):
+                book = self._toc_book(body)
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                self.assertEqual('script.upload.missing-nav-target', report.get('readaloud_warning_key'))
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual(labels, [s.strip() for s in toc.itertext() if s.strip()])
+                    self.assertEqual([s for s in labels if s in ('One', 'Two')],
+                                     [a.text for a in toc.iter(f'{{{X}}}a')])
+
+    def test_dead_group_keeps_its_label_before_fallback_links(self):
+        for body, expected_prefix in (
+                ('<ul><span>Part</span><li><a href="gone.xhtml">Gone</a>After</li></ul>', ['Part', 'After']),
+                ('<ol><li><a href="gone.xhtml">Gone</a>After</li></ol>', ['After'])):
+            for ncx in (False, True):
+                with self.subTest(body=body, ncx=ncx):
+                    book = self._toc_book(body, include_ncx=ncx)
+                    text = extract_epub_text('test.epub', archive_bytes=book)
+                    for qwen in (False, True):
+                        toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                        labels = [s.strip() for s in toc.itertext() if s.strip()]
+                        titles = ['A Cold Morning', 'The Bridge'] if ncx else ['Story begins.', 'Story ends.']
+                        self.assertEqual([*expected_prefix, *titles], labels)
+                        self.assertEqual(['one.xhtml', 'two.xhtml'], [a.get('href') for a in toc.iter(f'{{{X}}}a')])
+                        for li in toc.findall('{*}ol/{*}li'):
+                            self.assertIn(li[0].tag, (f'{{{X}}}a', f'{{{X}}}span'))
+                            self.assertFalse((li.text or '').strip())
+
+    def test_missing_declaration_blocks_a_third_spelling_in_nav_and_ncx(self):
+        for ncx in (False, True):
+            with self.subTest(ncx=ncx):
+                if ncx:
+                    book = navigation_epub(version='2.0', nav_properties=None, nav_in_spine=False, include_ncx=True)
+                    point = (b'<navPoint id="n0"><navLabel><text>Notes</text></navLabel>'
+                             b'<content src="TWO.xhtml"/></navPoint>')
+                    with zipfile.ZipFile(io.BytesIO(book)) as archive:
+                        ncx_bytes = archive.read('toc.ncx')
+                    book = _put_member(book, 'toc.ncx', ncx_bytes.replace(b'<navMap>', b'<navMap>' + point))
+                else:
+                    book = self._toc_book('<a href="TWO.xhtml">Notes</a><a href="one.xhtml">A Cold Morning</a>'
+                                          '<a href="two.xhtml">The Bridge</a>')
+                with zipfile.ZipFile(io.BytesIO(book)) as archive:
+                    opf = archive.read('book.opf')
+                item = b'<item id="notes" href="Two.xhtml" media-type="application/xhtml+xml"/>'
+                book = _put_member(book, 'book.opf', opf.replace(b'</manifest>', item + b'</manifest>'))
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                self.assertEqual('A Cold Morning\n\nStory begins.\n\nThe Bridge\n\nStory ends.', text)
+                self.assertEqual('script.upload.readaloud-warning', report.get('readaloud_warning_key'))
+                for qwen in (False, True):
+                    with self.assertRaisesRegex(ValueError, 'missing file'):
+                        self._export_nav(book, text, qwen)
+
+    def test_fallback_chapter_labels_use_visible_ruby_text(self):
+        dead = '<ol><li><a href="gone.xhtml">Gone</a></li></ol>'
+        cases = (
+            ('heading_no_rp', '<h1><ruby>第<rt>だい</rt></ruby>一章</h1><p>本文。</p>', '第一章'),
+            ('heading_with_rp', '<h1><ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby>字の章</h1><p>本文。</p>', '漢字の章'),
+            ('para_no_rp', '<p><ruby>漢<rt>かん</rt></ruby>字の本。</p>', '漢字の本。'),
+            ('para_with_rp', '<p><ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby>字。</p>', '漢字。'),
+            ('nested_and_tail', '<p><ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>と<ruby><ruby>東<rt>とう</rt></ruby>京<rt>きょう</rt></ruby>。</p>', '漢字と東京。'),
+            ('hidden_ruby', '<p><title>Meta</title><ruby hidden="hidden">秘<rt>ひ</rt></ruby><ruby>漢<rt>かん</rt></ruby>字。</p>', '漢字。'),
+            ('rt_only_first', '<p><ruby><rt>かん</rt></ruby></p><p>Visible start.</p>', 'Visible start.'),
+            # Readings inside rtc are readings too, in a heading and in a paragraph.
+            ('heading_rb_rtc', '<h1><ruby><rb>漢</rb><rb>字</rb><rtc><rt>かん</rt><rt>じ</rt></rtc></ruby>の章</h1>'
+                               '<p>本文。</p>', '漢字の章'),
+            ('para_rb_rtc', '<p><ruby><rb>漢</rb><rtc><rt>かん</rt></rtc></ruby>字の本。</p>', '漢字の本。'),
+            # A heading with no visible text does not hide a later h2.
+            ('reading_only_h1_then_h2', '<h1><ruby><rt>だい</rt></ruby></h1><p>Para.</p><h2>Title</h2>', 'Title'),
+        )
+        for name, body, expected in cases:
+            with self.subTest(case=name):
+                book = self._toc_book(dead)
+                chapter = f'<html xmlns="{X}"><head><title>A</title></head><body>{body}</body></html>'
+                book = _put_member(book, 'one.xhtml', chapter)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    built, _ = _build(book, text.split('\n\n'), qwen=qwen)
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        toc = ET.fromstring(archive.read('nav.xhtml')).find('.//{*}nav')
+                        exported_chapter = archive.read('one.xhtml')
+                    links = [(a.get('href'), a.text) for a in toc.iter(f'{{{X}}}a')]
+                    self.assertEqual([('one.xhtml', expected), ('two.xhtml', 'Story ends.')], links)
+                    self.assertIn(b'<rt>', exported_chapter)
+
+        # Unreadable mixed-encoding nav labels use the same visible ruby chapter title.
+        bad = 'Café Noël'.encode() + b'\x92'
+        nav_bytes = (
+            b'<?xml version="1.0" encoding="ISO-8859-1"?>'
+            + f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+              '<nav epub:type="toc"><ol><li><a href="one.xhtml">'.encode()
+            + bad
+            + b'</a></li><li><a href="two.xhtml">Two</a></li></ol></nav></body></html>'
+        )
+        book = navigation_epub(nav_body=nav_bytes)
+        chapter = (f'<html xmlns="{X}"><head><title>A</title></head><body>'
+                   '<h1><ruby>第<rp>(</rp><rt>だい</rt><rp>)</rp></ruby>一章</h1><p>本文。</p></body></html>')
+        book = _put_member(book, 'one.xhtml', chapter)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        for qwen in (False, True):
+            toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+            links = [(a.get('href'), ''.join(a.itertext())) for a in toc.iter(f'{{{X}}}a')]
+            self.assertEqual([('one.xhtml', '第一章'), ('two.xhtml', 'Two')], links)
+
+    def test_fallback_excerpt_skips_replacement_char_and_respects_boundaries(self):
+        from epub_readaloud import build_epub_readaloud
+        from tests.test_epub_readaloud_title_prefix import _script_entries
+
+        dead = '<ol><li><a href="gone.xhtml">Gone</a></li></ol>'
+        cases = (
+            ('fffd_heading', '<h1>Bad \ufffd title</h1><p>Story begins.</p>', 'Story begins.'),
+            ('fffd_first_para', '<p>Bad \ufffd start.</p><p>Clean second paragraph.</p>', 'Clean second paragraph.'),
+            ('fffd_only_para', '<p>Only \ufffd paragraph.</p>', 'Only \ufffd paragraph.'),
+            ('word_mid', '<p>' + 'Word ' * 15 + 'Supercalifragilistic</p>', ('Word ' * 15).strip()),
+            ('word_exact_80', '<p>' + 'Abcdefghi ' * 7 + 'Cafe\u0301 tail words continue here.</p>',
+             'Abcdefghi ' * 7 + 'Cafe\u0301 tail'),
+            ('trailing_space_79', '<p>' + 'Word ' * 20 + '</p>', ('Word ' * 16).strip()),
+            ('combining_straddle_one', '<p>' + 'A' * 79 + 'e\u0301tail</p>', 'A' * 79),
+            ('combining_straddle_two', '<p>' + 'A' * 78 + 'e\u0301\u0323tail</p>', 'A' * 78),
+            ('combining_complete_80', '<p>' + 'A' * 78 + 'e\u0301tail</p>', 'A' * 78 + 'e\u0301'),
+            # Spacing and zero-class vowel signs are marks too: the cut keeps them with their base.
+            ('thai_vowel_at_80', '<p>' + '\u0e01' * 80 + '\u0e31tail</p>', '\u0e01' * 79),
+            ('devanagari_vowel_at_80', '<p>' + '\u0915' * 80 + '\u093etail</p>', '\u0915' * 79),
+            ('space_at_1', '<p>A ' + 'b' * 100 + '</p>', 'A'),
+            # When every paragraph has U+FFFD, the first one is used, as visible text, cut at 80.
+            ('fffd_every_para', '<p>One \ufffd a.</p><p>Two \ufffd b.</p>', 'One \ufffd a.'),
+            ('fffd_every_para_ruby', '<p><ruby>漢<rt>かん</rt></ruby>字\ufffd。</p>', '漢字\ufffd。'),
+            ('fffd_every_para_long', '<p>Bad \ufffd ' + 'word ' * 30 + '</p>', 'Bad \ufffd ' + ('word ' * 15).strip()),
+            # A heading of up to 512 characters is the chapter title and is published whole,
+            # as round 4 and main's chapter_titles did. A longer one falls back to an excerpt.
+            ('heading_99', '<h1>' + 'Abcd ' * 19 + 'AbcdZ</h1><p>x.</p>', 'Abcd ' * 19 + 'AbcdZ'),
+            ('heading_512', '<h1>' + 'Abcd ' * 102 + 'Ab</h1><p>x.</p>', 'Abcd ' * 102 + 'Ab'),
+            ('heading_513', '<h1>' + 'Abcd ' * 102 + 'Abc</h1><p>x.</p>', ('Abcd ' * 16).strip()),
+        )
+        for name, body, expected in cases:
+            with self.subTest(case=name):
+                book = self._toc_book(dead)
+                chapter = f'<html xmlns="{X}"><head><title>A</title></head><body>{body}</body></html>'
+                book = _put_member(book, 'one.xhtml', chapter)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                chunks = text.split('\n\n')
+                for qwen in (False, True):
+                    aligned = ([{'tokens': [{'text': word, 'start_time': index * 0.25,
+                                             'end_time': (index + 1) * 0.25}
+                                            for index, word in enumerate(
+                                                w for w in chunk.split() if any(ch.isalnum() for ch in w))]}
+                                for chunk in chunks] if qwen else None)
+                    built, _ = build_epub_readaloud(
+                        retained_epub_bytes=book, audio_bytes=b'\xff\xfbmp3',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries(chunks),
+                        aligned_rows=aligned)
+                    validate_epub_readaloud(built)
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        toc = ET.fromstring(archive.read('nav.xhtml')).find('.//{*}nav')
+                    links = [(a.get('href'), a.text) for a in toc.iter(f'{{{X}}}a')]
+                    self.assertEqual([('one.xhtml', expected), ('two.xhtml', 'Story ends.')], links)
+
+    def test_fallback_toc_preserves_markup_labels_drops_blank_href_and_picks_first_paragraph(self):
+        dead = '<li><a href="gone.xhtml">Gone</a></li>'
+        for kind, label in (
+                ('img', '<span><img src="x.png" alt="Icon"/></span>'),
+                ('br', '<span>A<br/>B</span>')):
+            for ncx in (False, True):
+                with self.subTest(kind=kind, ncx=ncx):
+                    book = self._toc_book(f'<ol><li>{label}<ol>{dead}</ol></li></ol>', include_ncx=ncx)
+                    text = extract_epub_text('test.epub', archive_bytes=book)
+                    for qwen in (False, True):
+                        toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                        first_li = toc.find('{*}ol/{*}li')
+                        span = first_li.find('{*}span')
+                        self.assertIsNotNone(span)
+                        if kind == 'img':
+                            self.assertEqual({'src': 'x.png', 'alt': 'Icon'}, span.find('{*}img').attrib)
+                        else:
+                            self.assertIsNotNone(span.find('{*}br'))
+                            self.assertEqual('AB', ''.join(span.itertext()))
+                        self.assertEqual(['one.xhtml', 'two.xhtml'],
+                                         [a.get('href') for a in toc.iter(f'{{{X}}}a')])
+
+        for ncx in (False, True):
+            with self.subTest(blank_href_ncx=ncx):
+                book = self._toc_book(f'<ol><li><a href="">Blank</a></li>{dead}</ol>', include_ncx=ncx)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    span = toc.find('{*}ol/{*}li/{*}span')
+                    self.assertIsNotNone(span)
+                    self.assertEqual('Blank', span.text)
+                    self.assertNotIn('href', span.attrib)
+
+        book = self._toc_book(f'<ol>{dead}</ol>')
+        chapter = f'<html xmlns="{X}"><head><title>A</title></head><body><p>First words.</p><p>Second words.</p></body></html>'
+        book = _put_member(book, 'one.xhtml', chapter)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        for qwen in (False, True):
+            toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+            self.assertEqual([('one.xhtml', 'First words.'), ('two.xhtml', 'Story ends.')],
+                             [(a.get('href'), a.text) for a in toc.iter(f'{{{X}}}a')])
+
+    def test_navigation_cleanup_edge_cases_and_wrappers(self):
+        dead = '<li><a href="gone.xhtml">Gone</a></li>'
+        one_two = '<ol><li><a href="one.xhtml">One</a></li><li><a href="two.xhtml">Two</a></li></ol>'
+
+        # Declared missing file with no archive match reports readaloud-warning and refuses export.
+        book = self._toc_book(
+            '<ol><li><a href="one.xhtml">One</a></li><li><a href="gone.xhtml">G</a></li>'
+            '<li><a href="two.xhtml">Two</a></li></ol>')
+        with zipfile.ZipFile(io.BytesIO(book)) as archive:
+            opf = archive.read('book.opf')
+        item = b'<item id="miss" href="gone.xhtml" media-type="application/xhtml+xml"/>'
+        book = _put_member(book, 'book.opf', opf.replace(b'</manifest>', item + b'</manifest>'))
+        text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+        self.assertEqual('script.upload.readaloud-warning', report.get('readaloud_warning_key'))
+        for qwen in (False, True):
+            with self.assertRaisesRegex(ValueError, 'missing file'):
+                self._export_nav(book, text, qwen)
+
+        # Page-list tail text survives dead-item removal; landmarks raw li text stays dropped.
+        pagelist = ('<nav epub:type="page-list"><ol><li><a href="gone.xhtml#p1">1</a></li> mid '
+                    '<li><a href="one.xhtml">2</a></li></ol></nav>')
+        landmarks = ('<nav epub:type="landmarks"><ol><li>Start <a epub:type="bodymatter" href="gone.xhtml">Go</a></li>'
+                     '<li><a epub:type="toc" href="nav.xhtml">Contents</a></li></ol></nav>')
+        book = self._toc_book(one_two, pagelist + landmarks)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        for qwen in (False, True):
+            root = self._export_nav(book, text, qwen)
+            navs = root.findall(f'.//{{{X}}}nav')
+            self.assertEqual(3, len(navs))
+            self.assertIn('mid', ''.join(navs[1].itertext()))
+            self.assertEqual(['one.xhtml'], [a.get('href') for a in navs[1].iter(f'{{{X}}}a')])
+            self.assertNotIn('Start', ''.join(navs[2].itertext()))
+            self.assertIsNone(navs[2].find(f'.//{{{X}}}span'))
+            self.assertEqual(['nav.xhtml'], [a.get('href') for a in navs[2].iter(f'{{{X}}}a')])
+
+        # An empty inline tag adds no group label.
+        book = self._toc_book('<ol><li><a href="one.xhtml">One</a></li><b></b><li><a href="two.xhtml">Two</a></li></ol>')
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        for qwen in (False, True):
+            toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+            self.assertIsNone(toc.find(f'.//{{{X}}}span'))
+            self.assertEqual(['One', 'Two'], [li.findtext('{*}a') for li in toc.findall('{*}ol/{*}li')])
+
+        # First-nested-ol fallback (fuzz seed 196) keeps NCX links as siblings of the source label.
+        book = self._toc_book('<div><ol>L1</ol></div>', include_ncx=True)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        for qwen in (False, True):
+            toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+            self.assertEqual(1, len(list(toc.iter(f'{{{X}}}ol'))))
+            items = toc.findall('{*}ol/{*}li')
+            self.assertEqual(3, len(items))
+            self.assertEqual('L1', items[0].findtext('{*}span'))
+            self.assertEqual(['A Cold Morning', 'The Bridge'], [li.findtext('{*}a') for li in items[1:]])
+
+        # Wrapped dead list with trailing label drops the wrapper in both NCX and chapter fallback (N14).
+        for group, ncx in ((group, ncx) for group in ('ol', 'ul') for ncx in (False, True)):
+            with self.subTest(wrapped_tail_ncx=ncx, group=group):
+                book = self._toc_book(f'<div><{group}>{dead}</{group}><span>Tail</span></div>', include_ncx=ncx)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                titles = ['A Cold Morning', 'The Bridge'] if ncx else ['Story begins.', 'Story ends.']
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertIsNone(toc.find(f'.//{{{X}}}div'))
+                    self.assertEqual([f'{{{X}}}ol'], [child.tag for child in toc])
+                    items = toc.findall('{*}ol/{*}li')
+                    self.assertEqual('Tail', items[0].findtext('{*}span'))
+                    self.assertEqual(titles, [li.findtext('{*}a') for li in items[1:]])
+
+        # P3 (N11) pinned: a group label whose links are all dead stays a leaf span.
+        for case, body, ncx in (
+                ('live_sibling', f'<ol><li><span>Part</span><ol>{dead}</ol></li><li><a href="one.xhtml">One</a></li></ol>', False),
+                ('all_dead_ncx', f'<ol><li><span>Part</span><ol>{dead}</ol></li></ol>', True),
+                ('all_dead_chapters', f'<ol><li><span>Part</span><ol>{dead}</ol></li></ol>', False)):
+            with self.subTest(p3_leaf_span=case):
+                book = self._toc_book(body, include_ncx=ncx)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    first_li = toc.find('{*}ol/{*}li')
+                    self.assertEqual('Part', first_li.findtext('{*}span'))
+                    self.assertIsNone(first_li.find('{*}ol'))
+
+    def test_ncx_fallback_lifts_a_group_whose_label_link_was_dead(self):
+        # N15: a loose dead link ahead of a wrapped dead group must not leave an li that
+        # starts with its sublist. The output matches the same TOC without that link.
+        dead = '<li><a href="gone.xhtml">G</a></li>'
+        section = f'<section><h2>Part</h2><ol>{dead}</ol></section>'
+        second = f'<section><h2>Part 2</h2><ol>{dead}</ol></section>'
+        for case, body, labels in (
+                ('loose_link_first', f'<a href="gone.xhtml#x">G0</a>{section}', ['Part']),
+                ('section_only', section, ['Part']),
+                ('loose_link_two_groups', f'<a href="gone.xhtml#x">G0</a>{section}{second}', ['Part', 'Part 2']),
+                ('two_groups', f'{section}{second}', ['Part', 'Part 2'])):
+            with self.subTest(case=case):
+                book = self._toc_book(body, include_ncx=True)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual([f'{{{X}}}ol'], [child.tag for child in toc])
+                    items = toc.findall('{*}ol/{*}li')
+                    self.assertEqual([[f'{{{X}}}span']] * len(labels) + [[f'{{{X}}}a'], [f'{{{X}}}a']],
+                                     [[child.tag for child in li] for li in items])
+                    self.assertEqual([*labels, 'A Cold Morning', 'The Bridge'],
+                                     [''.join(li.itertext()) for li in items])
+
+        # An item that keeps text or a label beside its sublist is not lifted, so no label
+        # is lost. Its shape is unchanged from round 5 (leftover issue: raw li text).
+        sub = f'<ol><li><span>Sub</span><ol>{dead}</ol></li></ol>'
+        for case, body, words in (
+                ('tail_text', f'<ol><li><a href="gone.xhtml">G</a> Note{sub}</li></ol>', ['Note', 'Sub']),
+                ('label_after_sublist', f'<ol><li><a href="gone.xhtml">G</a>{sub}<span>After</span></li></ol>',
+                 ['Sub', 'After'])):
+            with self.subTest(case=case):
+                book = self._toc_book(body, include_ncx=True)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual([*words, 'A Cold Morning', 'The Bridge'],
+                                     [part.strip() for part in toc.itertext() if part.strip()])
+
+    def _fallback_links(self, chapter_body, chapter=None):
+        """Publish chapter one under a TOC whose only link is dead; return each export's links."""
+        book = self._toc_book('<ol><li><a href="gone.xhtml">Gone</a></li></ol>')
+        chapter = chapter or f'<html xmlns="{X}"><head><title>A</title></head><body>{chapter_body}</body></html>'
+        book = _put_member(book, 'one.xhtml', chapter)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        return [[(a.get('href'), ''.join(a.itertext()))
+                 for a in self._export_nav(book, text, qwen).find('.//{*}nav').iter(f'{{{X}}}a')]
+                for qwen in (False, True)]
+
+    def test_fallback_label_keeps_text_the_narration_speaks_but_the_page_hides(self):
+        # N16, pinned: the label follows the narration and main's replacement_title. An SVG
+        # title and CSS-hidden text are in the source, so they stay. Changing this is a
+        # separate decision (leftover issue), not a fix.
+        ruby = '<ruby>第<rt>だい</rt></ruby>'
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><title>Icon</title></svg>'
+        for heading, expected in ((f'<h1>{ruby}一章{svg}</h1>', '第一章Icon'),
+                                  (f'<h1><span style="display:none">Secret</span>{ruby}一章</h1>', 'Secret第一章')):
+            with self.subTest(expected=expected):
+                for links in self._fallback_links(f'{heading}<p>本文。</p>'):
+                    self.assertEqual([('one.xhtml', expected), ('two.xhtml', 'Story ends.')], links)
+
+    def test_fallback_excerpt_prefers_a_space_even_when_it_keeps_only_the_first_token(self):
+        # N17, pinned: N13 asked for a word-boundary cut, and the label is source text.
+        # A minimum length before preferring the space would keep more of an unspaced excerpt.
+        for links in self._fallback_links('<p>ＡＢ ' + '本' * 120 + '</p>'):
+            self.assertEqual([('one.xhtml', 'ＡＢ'), ('two.xhtml', 'Story ends.')], links)
+
+    def test_fallback_label_uses_the_narration_when_nothing_is_visible(self):
+        # N18, pinned: a chapter whose only text is a ruby reading has no visible text to
+        # publish. The narration is the only source text left; the alternative is a generic label.
+        for links in self._fallback_links('<p><ruby><rt>かん</rt></ruby></p>'):
+            self.assertEqual([('one.xhtml', 'かん'), ('two.xhtml', 'Story ends.')], links)
+
+    def test_bodyless_chapter_fallback_labels_follow_each_export_segmentation(self):
+        # N19, pinned: in a chapter with no body element the two exports segment the
+        # document differently, so their excerpts differ. Both are source text, and neither
+        # includes the head title or the inline title element.
+        chapter = (f'<html xmlns="{X}"><head><title>A</title></head>'
+                   '<h1><ruby>第<rt>だい</rt></ruby>一章<title>Meta</title></h1><p>本文。</p></html>')
+        chunk_links, qwen_links = self._fallback_links('', chapter=chapter)
+        self.assertEqual([('one.xhtml', '第一章 本文。'), ('two.xhtml', 'Story ends.')], chunk_links)
+        self.assertEqual([('one.xhtml', '第一章'), ('two.xhtml', 'Story ends.')], qwen_links)
+
+    def test_linked_headings_keep_inline_text_and_group_links(self):
+        title = '<h2><span><a href="one.xhtml">Contents</a> after</span></h2>'
+        part = '<h2><a href="one.xhtml">Part</a></h2>'
+        entries = '<ul><li><a href="two.xhtml">Two</a></li></ul>'
+        for content, labels in ((title + entries, ['Contents', 'after', 'Two']),
+                                ((part + entries) * 3, ['Part', 'Two'] * 3)):
+            with self.subTest(content=content):
+                book = self._toc_book(content)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual(labels, [s.strip() for s in toc.itertext() if s.strip()])
+                    if content.startswith(part):
+                        groups = toc.findall('{*}ol/{*}li')
+                        self.assertEqual(3, len(groups))
+                        for li in groups:
+                            self.assertEqual('Part', li.findtext('{*}a'))
+                            self.assertEqual('Two', li.findtext('{*}ol/{*}li/{*}a'))
+
+    def test_nested_lists_keep_one_label_and_at_most_one_sublist(self):
+        one = '<li><a href="one.xhtml">One</a></li>'
+        two = '<li><a href="two.xhtml">Two</a></li>'
+        for content, labels in (
+                (f'<ol>{one}<ol><span>x</span></ol></ol>', ['One', 'x']),
+                (f'<ol>{one}<ol/>{two}</ol>', ['One', 'Two']),
+                (f'<ol><li><a href="one.xhtml">One</a><ol/></li>{two}</ol>', ['One', 'Two']),
+                (f'<ol><ol aria-label="Part">{one}</ol>{two}</ol>', ['One', 'Two']),
+                (f'<ol><ol title="Part">{one}</ol>{two}</ol>', ['One', 'Two']),
+                (f'<ol><ol>{one}</ol>{two}</ol>', ['One', 'Two']),
+                (f'<ol>{one}<ol>{two}</ol><ol>{one}</ol></ol>', ['One', 'Two', 'One']),
+                (f'<ol><li><span>Part</span><ol>{one}</ol><ol>{two}</ol></li></ol>', ['Part', 'One', 'Two']),
+                ('<a href="one.xhtml">One</a><ol/><ul/>', ['One'])):
+            with self.subTest(content=content):
+                book = self._toc_book(content)
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                self.assertNotIn('readaloud_warning', report)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual(labels, [s.strip() for s in toc.itertext() if s.strip()])
+                    for group in toc.iter(f'{{{X}}}ol'):
+                        self.assertTrue(len(group))
+                        for li in group:
+                            self.assertEqual(f'{{{X}}}li', li.tag)
+                            self.assertIn(li[0].tag, (f'{{{X}}}a', f'{{{X}}}span'))
+                            self.assertLessEqual(len(li), 2)
+                            if len(li) == 2:
+                                self.assertEqual(f'{{{X}}}ol', li[1].tag)
+                    if '<ol/><ul/>' in content:
+                        self.assertIsNone(toc.find('{*}ol'))
+
+    def test_only_nested_toc_links_belong_to_the_selected_toc(self):
+        first = '<ol><li><a href="one.xhtml">One</a></li></ol>'
+        second = '<nav epub:type="toc"><ol><li><a href="two.xhtml">Two</a></li></ol></nav>'
+        list_free = '<a href="one.xhtml">One</a><nav epub:type="toc"><a href="two.xhtml">Two</a></nav>'
+        ops_type = '{http://www.idpf.org/2007/ops}type'
+        for body, extra, labels in ((first + second, '', ['One', 'Two']),
+                                    (list_free, '', ['One', 'Two']),
+                                    (first, f'<section>{second}</section>', ['One'])):
+            with self.subTest(body=body):
+                book = self._toc_book(body, extra)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                self.assertEqual('Two' in labels, 'Two' in text)
+                self.assertEqual(labels, [link.title for link in alignment.read_epub_book(io.BytesIO(book)).toc])
+                for qwen in (False, True):
+                    root = self._export_nav(book, text, qwen)
+                    self.assertEqual(1, len(root.findall('.//{*}nav')))
+                    self.assertEqual(1, sum(1 for el in root.iter() if el.get(ops_type) == 'toc'))
+                    self.assertEqual(labels, [a.text for a in root.iter(f'{{{X}}}a')])
+
+    def test_case_recovery_respects_the_declared_target(self):
+        for declared, href, missing in (('Two.xhtml', 'Two.xhtml', True), ('notes.xhtml', 'NOTES.xhtml', False)):
+            with self.subTest(href=href):
+                book = self._toc_book(f'<ol><li><a href="{href}">Notes</a></li>'
+                                      '<li><a href="one.xhtml">One</a></li><li><a href="two.xhtml">Two</a></li></ol>')
+                with zipfile.ZipFile(io.BytesIO(book)) as archive:
+                    opf = archive.read('book.opf')
+                    if not missing:
+                        book = _put_member(book, declared, archive.read('one.xhtml'))
+                item = f'<item id="notes" href="{declared}" media-type="application/xhtml+xml"/>'
+                book = _put_member(book, 'book.opf', opf.replace(b'</manifest>', item.encode() + b'</manifest>'))
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                self.assertEqual('One\n\nStory begins.\n\nTwo\n\nStory ends.', text)
+                if missing:
+                    self.assertEqual('script.upload.readaloud-warning', report.get('readaloud_warning_key'))
+                    for qwen in (False, True):
+                        with self.assertRaisesRegex(ValueError, 'missing file'):
+                            self._export_nav(book, text, qwen)
+                else:
+                    self.assertNotIn('readaloud_warning', report)
+                    expected = ['notes.xhtml', 'one.xhtml', 'two.xhtml']
+                    self.assertEqual(expected, [a.href for a in alignment.read_epub_book(io.BytesIO(book)).toc])
+                    for qwen in (False, True):
+                        root = self._export_nav(book, text, qwen)
+                        self.assertEqual(expected, [a.get('href') for a in root.iter(f'{{{X}}}a')])
+
+    def test_dead_child_in_fallback_ncx_uses_chapter_links(self):
+        book = self._toc_book('<ol><li><a href="gone.xhtml">Gone</a></li></ol>', include_ncx=True)
+        with zipfile.ZipFile(io.BytesIO(book)) as archive:
+            ncx = archive.read('toc.ncx').replace(b'</navPoint><navPoint', b'<navPoint')
+            ncx = ncx.replace(b'</navMap>', b'</navPoint></navMap>').replace(b'two.xhtml', b'missing.xhtml')
+        book = _put_member(book, 'toc.ncx', ncx)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        for qwen in (False, True):
+            root = self._export_nav(book, text, qwen)
+            self.assertEqual([('one.xhtml', 'Story begins.'), ('two.xhtml', 'Story ends.')],
+                             [(a.get('href'), a.text) for a in root.iter(f'{{{X}}}a')])
+
+    def test_stray_children_keep_toc_groups_and_order(self):
+        first = '<li><a href="one.xhtml">One</a></li>'
+        second = '<li><a href="two.xhtml">Two</a></li>'
+        for content, label in (
+                (f'<li><span>Part</span><ol>{first}</ol></li><span>x</span>{second}', 'Part'),
+                (f'<li><span>Part</span><ul>{first}</ul></li>{second}', 'Part'),
+                (f'<ul>{first}</ul><div>{second}</div>', None)):
+            with self.subTest(content=content):
+                page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                        f'<nav epub:type="toc"><ol>{content}</ol>After</nav></body></html>')
+                book = navigation_epub(nav_body=page)
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                self.assertNotIn('readaloud_warning', report)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual(1, ''.join(toc.itertext()).count('After'))
+                    first_item = toc.find('{*}ol/{*}li')
+                    self.assertEqual(label, first_item.findtext('{*}span'))
+                    if label:
+                        first_item = first_item.find('{*}ol/{*}li')
+                    self.assertEqual('One', first_item.findtext('{*}a'))
+                    second_item = toc.find('{*}ol/{*}li[2]')
+                    if '<span>x</span>' in content:
+                        self.assertEqual('x', second_item.findtext('{*}span'))
+                        second_item = second_item.find('{*}ol/{*}li')
+                    self.assertEqual('Two', second_item.findtext('{*}a'))
+                    self.assertEqual(['One', 'Two'], [a.text for a in toc.iter(f'{{{X}}}a')])
+
+    def test_dead_toc_falls_back_to_ncx_then_relative_chapter_links(self):
+        page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                '<nav epub:type="toc"><h2>Contents</h2><ol id="links"><li><a>Label</a></li>'
+                '<li><a href="">Blank</a></li><li><a href="gone.xhtml">Gone</a></li></ol></nav></body></html>')
+        for source in ('ncx', 'none', 'dead', 'external'):
+            with self.subTest(source=source):
+                book = navigation_epub(nav_body=page, omit_nav_member=True, include_ncx=source != 'none')
+                with zipfile.ZipFile(io.BytesIO(book)) as archive:
+                    opf = archive.read('book.opf').replace(b'nav.xhtml', b'nav/index.xhtml')
+                    chapter = archive.read('one.xhtml').replace(b'</body>', b'<h1>Heading</h1></body>')
+                    if source == 'none':
+                        chapter_two = archive.read('two.xhtml').replace(b'Story ends.', b'S' * 120)
+                    else:
+                        chapter_two = None
+                    if source in ('dead', 'external'):
+                        bad = b'gone.xhtml' if source == 'dead' else b'https://example.org/'
+                        book = _put_member(book, 'toc.ncx', archive.read('toc.ncx').replace(b'one.xhtml', bad))
+                nav = page
+                if source == 'ncx':
+                    nav = page.replace('<li><a>Label</a></li><li><a href="">Blank</a></li>', '')
+                elif source == 'dead':
+                    nav = page.replace('<li><a href="">Blank</a></li>', '')
+                book = _put_member(_put_member(book, 'book.opf', opf), 'nav/index.xhtml', nav)
+                book = _put_member(book, 'one.xhtml', chapter)
+                if chapter_two is not None:
+                    book = _put_member(book, 'two.xhtml', chapter_two)
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                self.assertEqual('script.upload.missing-nav-target', report.get('readaloud_warning_key'))
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen, 'nav/index.xhtml').find('.//{*}nav')
+                    self.assertEqual('Contents', toc.findtext('{*}h2'))
+                    self.assertEqual(1, len(toc.findall('{*}ol')))
+                    links = list(toc.iter(f'{{{X}}}a'))
+                    self.assertEqual(['../one.xhtml', '../two.xhtml'], [a.get('href') for a in links])
+                    if source == 'ncx':
+                        expected = ['A Cold Morning', 'The Bridge']
+                    elif source == 'none':
+                        expected = ['Heading', 'S' * 80]
+                    else:
+                        expected = ['Heading', 'Story ends.']
+                    self.assertEqual(expected, [a.text for a in links])
+                    if source != 'ncx':
+                        self.assertIn('Label', list(toc.itertext()))
+                        if source != 'dead':
+                            self.assertIn('Blank', list(toc.itertext()))
+
+    def test_empty_list_and_ncx_preflight(self):
+        from epub_readaloud import get_readaloud_navigation_points
+
+        book = navigation_epub(include_ncx=True)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        built, _ = _build(book, text.split('\n\n'))
+        with zipfile.ZipFile(io.BytesIO(book)) as archive:
+            page = archive.read('nav.xhtml')
+        empty = page.replace(b'</nav>', b'<ol/></nav>')
+        with self.assertRaisesRegex(ValueError, 'ordered list'):
+            validate_epub_readaloud(_put_member(built, 'nav.xhtml', empty))
+        path, package, ns, manifest, _, _ = get_spine_documents(book)
+
+        def preflight(raw, *, selected=False, omitted=()):
+            raw_book = _put_member(book, 'nav.xhtml', raw)
+            with zipfile.ZipFile(io.BytesIO(raw_book)) as archive:
+                return get_readaloud_navigation_points(
+                    archive, manifest, path, package.find(ns + 'spine'),
+                    toc_status='empty' if selected else 'links', ncx_selected=selected, omitted=set(omitted))
+
+        with self.assertRaisesRegex(ValueError, 'malformed'):
+            preflight(b'<html>', selected=True)
+        with self.assertRaisesRegex(ValueError, 'nav link is external'):
+            preflight(page.replace(b'one.xhtml', b'https://example.org/'))
+        # Removing the omitted target serializes the page before the DTD is replaced.
+        dtd = b'<?xml version="1.0"?><!DOCTYPE html [<!ENTITY nb "&#160;">]>'
+        linked = dtd + page.replace(b'one.xhtml', b'toc.ncx')
+        with self.assertRaisesRegex(ValueError, 'malformed'):
+            preflight(linked)
+        self.assertEqual(([], None), preflight(linked, omitted={'toc.ncx'}))
+        cased = page.replace(b'one.xhtml', b'TOC.NCX')
+        self.assertEqual(([], None), preflight(cased, omitted={'toc.ncx'}))
+        # The omitted spelling must not make a retained case match ambiguous.
+        book = _put_member(book, 'Toc.ncx', b'other')
+        self.assertEqual(([], None), preflight(cased, omitted={'toc.ncx'}))
+
+    def test_first_dead_link_warning_precedes_skipped_navigation(self):
+        raw = navigation_epub(include_ncx=True)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive, io.BytesIO() as buf:
+            with zipfile.ZipFile(buf, 'w') as target:
+                for name in archive.namelist():
+                    data = archive.read(name)
+                    if name == 'nav.xhtml':
+                        data = data.replace(b'one.xhtml', b'first.xhtml').replace(b'two.xhtml', b'last.xhtml')
+                    if name == 'book.opf':
+                        data = data.replace(b'toc.ncx', b'./toc.ncx')
+                    target.writestr('./toc.ncx' if name == 'toc.ncx' else name, data)
+            book = buf.getvalue()
+        for options in ({'include_report': True}, {'include_navigation_only': True}):
+            report = extract_epub_text('test.epub', archive_bytes=book, **options)[1]
+            self.assertEqual('script.upload.missing-nav-target', report.get('readaloud_warning_key'))
+            self.assertEqual({'href': 'first.xhtml'}, report['readaloud_warning_values'])
+
+    def test_case_and_invalid_auxiliary_links_use_retained_names(self):
+        bad = ''.join(f'<li><a href="{href}">Bad</a></li>' for href in ('https://example.org/', '#', 'gone.xhtml'))
+        extra = ''.join(f'<nav epub:type="{kind}"><ol>{bad}<li><a href="TWO.xhtml">Two</a></li></ol></nav>'
+                        for kind in ('page-list', 'landmarks'))
+        page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                '<nav epub:type="toc"><ol><li><a href="">Label</a></li>'
+                '<li><a href="ONE.xhtml">First</a></li></ol></nav>'
+                f'{extra}</body></html>')
+        book = navigation_epub(nav_body=page)
+        text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+        self.assertNotIn('readaloud_warning', report)
+        self.assertEqual('First', text.split('\n\n')[0])
+        self.assertEqual([('First', 'one.xhtml')],
+                         [(a.title, a.href) for a in alignment.read_epub_book(io.BytesIO(book)).toc])
+        for qwen in (False, True):
+            root = self._export_nav(book, text, qwen)
+            self.assertEqual([['', 'one.xhtml'], ['two.xhtml'], ['two.xhtml']],
+                             [[a.get('href') for a in n.iter(f'{{{X}}}a')] for n in root.findall('.//{*}nav')])
+
+    def test_extra_toc_cannot_publish_a_missing_target(self):
+        page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                '<nav epub:type="toc"><ol><li><a href="one.xhtml">One</a></li></ol></nav>'
+                '<nav epub:type="toc"><ol><li><a href="gone.xhtml">Gone</a></li></ol></nav>End</body></html>')
+        book = navigation_epub(nav_body=page)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        for qwen in (False, True):
+            built, _ = _build(book, text.split('\n\n'), qwen=qwen)
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                root = ET.fromstring(archive.read('nav.xhtml'))
+            self.assertEqual(1, len(root.findall('.//{*}nav')))
+            with self.assertRaisesRegex(ValueError, 'multiple toc'):
+                validate_epub_readaloud(_put_member(built, 'nav.xhtml', page))
+            self.assertEqual(['one.xhtml'], [a.get('href') for a in root.iter(f'{{{X}}}a')])
+            self.assertIn('End', ''.join(root.itertext()))
+
+    def test_retained_unordered_toc_keeps_nav_titles_and_hierarchy(self):
+        items = ('<ul id="list"><li><a href="one.xhtml">First</a>'
+                 '<ul><li><a href="two.xhtml">Second</a></li></ul></li></ul>')
+        ordered = items.replace('ul', 'ol')
+        loose = '<ul id="list"><a href="one.xhtml">First</a><a href="two.xhtml">Second</a></ul>'
+        for prefix, wrapped in (('', loose), ('', f'<div>{items}</div>'), ('<ol/>', items), ('', items),
+                                ('<ol/>', ordered), ('', f'<div>{ordered}</div>')):
+            with self.subTest(prefix=prefix, wrapped=wrapped):
+                page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                        '<nav epub:type="toc"><h2><a href="nav.xhtml#contents">Contents</a></h2>'
+                        f'{prefix}{wrapped}</nav><p id="contents">Keep</p></body></html>')
+                book = navigation_epub(nav_body=page, include_ncx=True)
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                self.assertNotIn('readaloud_warning', report)
+                self.assertEqual(['Contents', 'First', 'Second'],
+                                 [a.title for a in alignment.read_epub_book(io.BytesIO(book)).toc])
+                for qwen in (False, True):
+                    built, _ = _build(book, text.split('\n\n'), qwen=qwen)
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        output = archive.read('nav.xhtml')
+                    root = ET.fromstring(output)
+                    toc = root.find(f'.//{{{X}}}nav')
+                    self.assertEqual([f'{{{X}}}h2', f'{{{X}}}ol'], [el.tag for el in toc])
+                    self.assertEqual('list', toc[1].get('id'))
+                    if wrapped == loose:
+                        self.assertEqual(2, len(toc[1].findall('{*}li')))
+                    else:
+                        self.assertEqual('Second', toc[1].findtext('{*}li/{*}ol/{*}li/{*}a'))
+                    self.assertEqual('Contents', toc[0].findtext('{*}a'))
+                    self.assertEqual(['First', 'Second'], [a.text for a in toc[1].iter(f'{{{X}}}a')])
+                    self.assertEqual('Keep', root.findtext('.//{*}p'))
+                    with self.assertRaisesRegex(ValueError, 'ordered list'):
+                        validate_epub_readaloud(_put_member(built, 'nav.xhtml', page))
+
+    def test_dead_toc_targets_are_dropped_with_an_upload_warning(self):
+        gone = '<li><a href="gone.xhtml">Intro</a></li>'
+        keep = '<li><a href="two.xhtml#end">End</a></li>'
+        for case, entries, expected in (
+                ('last', gone, ['one.xhtml', 'two.xhtml']),
+                ('mixed', gone + keep, ['two.xhtml#end']),
+                ('local', gone + '<li><a href="#top">Start</a></li>', ['#top']),
+                ('group', '<li><a href="gone.xhtml">Part</a><ol>' + keep + '</ol></li>', ['two.xhtml#end'])):
+            with self.subTest(case=case):
+                page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                        f'<nav epub:type="toc" id="top"><ol>{entries}</ol></nav></body></html>')
+                book = navigation_epub(nav_body=page)
+                text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+                plain = extract_epub_text('test.epub', archive_bytes=book, include_navigation_only=True)
+                self.assertEqual('script.upload.missing-nav-target', report.get('readaloud_warning_key'))
+                self.assertEqual(report['readaloud_warning'], plain[1]['readaloud_warning'])
+                self.assertIn('gone.xhtml', report['readaloud_warning'])
+                self.assertNotIn('Intro', text)
+                for qwen in (False, True):
+                    built, _ = _build(book, text.split('\n\n'), qwen=qwen)
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        root = ET.fromstring(archive.read('nav.xhtml'))
+                    toc = root.find('.//{*}nav')
+                    self.assertEqual(expected, [a.get('href') for a in toc.iter(f'{{{X}}}a')])
+                    self.assertTrue(all(len(el) for el in toc.iter(f'{{{X}}}ol')))
+                    if case == 'group':
+                        self.assertEqual('Part', toc.findtext('.//{*}span'))
+
+    def test_missing_toc_link_never_hides_a_blocker_or_rewrites_the_ncx(self):
+        page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                '<nav epub:type="toc"><ol><li><a href="gone.xhtml">Intro</a></li>'
+                '<li><a href="https://example.org/">Site</a></li></ol></nav></body></html>')
+        external = navigation_epub(nav_body=page)
+        ncx = navigation_epub(nav_body=page.replace('Intro', '').replace('https://example.org/', 'one.xhtml')
+                              .replace('Site', ''), include_ncx=True)
+        with zipfile.ZipFile(io.BytesIO(ncx)) as archive:
+            dead = _put_member(ncx, 'toc.ncx', archive.read('toc.ncx').replace(b'one.xhtml', b'gone.xhtml'))
+        for book, reason in ((external, 'nav link is external'), (dead, 'nav link is unresolved')):
+            text, report = extract_epub_text('test.epub', archive_bytes=book, include_report=True)
+            self.assertEqual('script.upload.readaloud-warning', report['readaloud_warning_key'])
+            self.assertIn(reason, report['readaloud_warning'])
+            with self.assertRaisesRegex(ValueError, reason):
+                _build(book, text.split('\n\n'))
+        text, report = extract_epub_text('test.epub', archive_bytes=ncx, include_report=True)
+        self.assertEqual('script.upload.missing-nav-target', report['readaloud_warning_key'])
+        built, _ = _build(ncx, text.split('\n\n'))
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            self.assertNotIn(b'gone.xhtml', archive.read('nav.xhtml'))
+            self.assertIn(b'A Cold Morning', archive.read('nav.xhtml'))
 
     def test_landmark_cleanup_preserves_valid_groups_and_removes_empty_wrappers(self):
         page = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops"><body>'

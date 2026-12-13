@@ -49,7 +49,7 @@ try:
     from bs4.element import RubyTextString
     from bs4.builder import HTMLParserTreeBuilder
     from bs4.builder._htmlparser import BeautifulSoupHTMLParser
-    from lxml.etree import XMLSyntaxError
+    from lxml.etree import ParserError, XMLSyntaxError
     EPUB_AVAILABLE = True
 except ImportError:
     EPUB_AVAILABLE = False
@@ -3663,10 +3663,15 @@ if EPUB_AVAILABLE:
                 self.zf.namelist(), epub_package.get_declared_manifest_paths(self.manifest),
                 package_path=self.opf_file)
             # EbookLib opens every manifest item, even an advisory nav.
+            missing = set()
             omitted = epub_package.get_epub_navigation_omissions(
-                self.zf, self.container.getroot(), self.namespace, self.manifest, self.resolver)
-            if omitted:
-                root = epub_package.get_package_without_nav(self.container.getroot(), self.namespace, omitted)
+                self.zf, self.container.getroot(), self.namespace, self.manifest, self.resolver,
+                on_missing=missing.add)
+            if omitted or missing:
+                # Hide missing files only from EbookLib. Keep their declarations
+                # for title selection so a second NCX cannot take over.
+                root = epub_package.get_package_without_nav(
+                    self.container.getroot(), self.namespace, missing.union(omitted))
                 self.container = root.getroottree()
                 for nav_id in omitted:
                     del self.manifest[nav_id]
@@ -3679,14 +3684,18 @@ if EPUB_AVAILABLE:
         def _load_spine(self):
             package = self.container.getroot()
             spine = package.find(self.namespace + 'spine')
+            ncx_id = None
             if spine is not None and spine.get('toc'):
                 # EbookLib dereferences this ID before it calls _parse_ncx.
                 ncx_id = self.package_reader.get_ncx_id(self.manifest, spine)
-                if ncx_id is None:
+                if ncx_id is None or self.book.get_item_with_id(ncx_id) is None:
                     del spine.attrib['toc']
                 else:
                     spine.set('toc', ncx_id)
             super()._load_spine()
+            if ncx_id is not None:
+                # Restore the original selection for the shared title reader.
+                spine.set('toc', ncx_id)
             refs = self.package_reader.get_spine_itemrefs(package, self.namespace)
             self.book.spine = [(ref.get('idref'), ref.get('linear', 'yes')) for ref in refs]
             found_toc = False
@@ -3710,7 +3719,12 @@ if EPUB_AVAILABLE:
         def _parse_nav(self, data, base_path, navtype="toc"):
             if navtype == "toc":
                 return
-            nav_nodes = epub.parse_html_string(data).xpath("//nav[@*='page-list']")
+            try:
+                page = epub.parse_html_string(data)
+            except ParserError:
+                # Empty pages have no page list. Keep the shared TOC result.
+                return
+            nav_nodes = page.xpath("//nav[@*='page-list']")
             if nav_nodes and nav_nodes[0].find("ol") is None:
                 self.recovered_ordered_list = True
                 return None
