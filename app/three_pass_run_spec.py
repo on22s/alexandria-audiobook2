@@ -8,7 +8,8 @@ import json
 from urllib.parse import urlsplit
 
 from generate_script import LLMGenParams, get_failover_request_policy
-from three_pass_generate import (LEGACY_CUT_PLAN, NATIVE_QUOTE_PLANS, get_saved_plan_fields, get_segment_chunk_digests, get_segment_chunk_records,
+from three_pass_generate import (LEGACY_CUT_PLAN, NATIVE_QUOTE_PLANS, get_context_cut_plan, get_saved_plan_fields,
+                                 get_segment_chunk_digests, get_segment_chunk_records,
                                  three_pass_fingerprint)
 
 
@@ -99,6 +100,7 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
         from dataclasses import replace
         resolved_params = replace(resolved_params, literal_source_preserving=bool(
             (options or {}).get('literal_source_preserving')))
+    relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, resolved_params)
     records = get_segment_chunk_records(prepared_text, chunk_size, resolved_params,
                                         relocate_source_cuts=relocate_source_cuts)
     if fingerprint is None:
