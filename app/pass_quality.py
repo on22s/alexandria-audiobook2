@@ -2848,21 +2848,26 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
     # A quotative particle supplies the speech tag even without punctuation.
     if policy is True:
         tail = suffix.lstrip()
-        # A time clause reports speech unless it introduces an example.
-        if tail.startswith(("と言う時", "と言うとき", "と言う場合")):
-            if re.search(r"(?:たとえば|例えば)[\s、，,：:]*$", prefix):
+        # Keep example leads within the same sentence as the time or condition.
+        if tail.startswith(("と言う時", "と言うとき", "と言う場合", "と言ったら")):
+            if re.search(r"(?:たとえば|例えば|仮に)[^。！？.!?\r\n]*$", prefix):
                 return "AMBIGUOUS"
         # Preserve sentence punctuation and explicit voice reports even
         # where the particle could introduce a name or comparison.
         # In the older spellings, と云うと and と言うのです report
         # what someone said rather than introducing a name.
-        elif (tail.startswith(("という", "といった", "として", "とする", "とせ", "とでも", "と呼ばれる", "と名付けた"))
-              or re.match(r"と(?:言う|云う|いふ|云ふ)(?!と|の(?:だ|です))\w", tail)):
+        elif (tail.startswith(("という", "といった", "として", "とする", "とせ", "とでも",
+                               "と呼ばれ", "と名付け", "と名づけ", "と称する", "と名乗", "と言った名前"))
+              or re.match(r"と(?:言う|云う|いふ|云ふ)(?!と|の(?:だ|です))[\w、]", tail)
+              # After って, look for a noun followed by a particle or
+              # copula. A verb such as 言った or 叫んだ still reports speech.
+              or re.match(r"って(?:いう)?(?:[おご]?[一-鿿々ァ-ヶー]+(?=[をはがにへでのもとだ。、]|$)|"
+                          r"[ぁ-ん]+(?<![ただ])[をはが])", tail)
+              or re.match(r"라고\s*(?:불리는|하는)\s+[가-힣]", tail)):
             if (body.rstrip()[-1:] not in _SENTENCE_END
-                    and not re.match(r"と(?:いう|言う|云う|いふ|云ふ)声(?:です|だ|が|を|は|に|で|[。、]|$)", tail)):
+                    and not re.match(r"(?:と(?:いう|言う|云う|いふ|云ふ)|って(?:いう)?)声(?:です|だ|が|を|は|に|で|[。、]|$)", tail)):
                 return "AMBIGUOUS"
-        if tail.startswith(("と", "って", "라고")) or (
-                re.match(r"고(?=\s|$)", tail) and not _BLANK_LINE.search(suffix, 0, len(suffix) - len(tail))):
+        if tail.startswith(("と", "って", "라고")) or re.match(r"[^\S\r\n\u2028\u2029]*고(?=\s|$)", suffix):
             return "SPOKEN"
     attached = policy != GROUNDED_AUTO_QUOTE_ROLES
     clause_policy = policy in _AUTO_CLAUSE_POLICIES

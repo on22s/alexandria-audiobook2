@@ -154,10 +154,11 @@ _END = re.compile(r"</[A-Za-z][A-Za-z0-9]*\s*>")
 _VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
 # HTML optional end tags, including the older ruby elements in books.
 _OPTIONAL_END = frozenset("""
-    html head body li dt dd p rb rt rtc rp optgroup option colgroup thead tbody tfoot tr td th
+    li dt dd p rb rt rtc rp optgroup option colgroup thead tbody tfoot tr td th
 """.split())
-_PARENTS = {"input": {"form"}, "option": {"select", "optgroup"}, "td": {"tr"}, "th": {"tr"},
+_PARENTS = {"input": {"form"}, "option": {"select", "optgroup", "datalist"}, "td": {"tr"}, "th": {"tr"},
             "tr": {"table", "tbody", "thead", "tfoot"}, "li": {"ul", "ol", "menu"},
+            "dt": {"dl"}, "dd": {"dl"},
             "source": {"audio", "video", "picture"}, "track": {"audio", "video"}}
 
 
@@ -235,6 +236,9 @@ def get_html_lines(chunks):
                 while stack and stack[-1][1] >= opened:
                     child, position = stack.pop()
                     if position != opened and child in _OPTIONAL_END:
+                        parent = parents[position]
+                        if child in _PARENTS and (parent is None or parent < opened):
+                            continue
                         openings[child].pop()
                         pairs.add(position)
         elif name != "!":
@@ -244,6 +248,10 @@ def get_html_lines(chunks):
                 stack.append((name, i))
                 openings.setdefault(name, []).append(i)
 
+    # Resolve bare names after both neighbours have their own decisions.
+    # Only declarations and trusted tags with assigned values can vouch
+    # for a bare name. A borderline input cannot certify a nearby menu.
+    bare, evidence = [], set()
     for i, (index, start, _text, tag) in enumerate(lines):
         if not tag:
             continue
@@ -258,15 +266,20 @@ def get_html_lines(chunks):
             result = "story"
         elif parents.get(i) == i - 1 or parents.get(i + 1) == i:
             result = "markup"
-        elif not attrs and not name.startswith("/") and all(
-                n != "!" and all(v is None for v in values.values()) for n, values in adjacent):
-            result = "borderline"
         elif (name.startswith("/") or all(n.startswith("/") for n in neighbours)
               or name in _PARENTS or (attrs and all(v is None for v in attrs.values()))):
             result = "borderline"
+        elif not attrs:
+            bare.append((i, index, start))
+            result = "borderline"
         else:
             result = "markup"
+        if result == "markup" and (name == "!" or any(v is not None for v in attrs.values())):
+            evidence.add(i)
         results[index][start] = result
+    for i, index, start in bare:
+        if i - 1 in evidence or i + 1 in evidence:
+            results[index][start] = "markup"
     return results
 
 

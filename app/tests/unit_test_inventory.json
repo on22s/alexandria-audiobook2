@@ -1357,7 +1357,9 @@
   ]
   , "test_auto_quote_mentions": [
     "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_a_hint_survives_repair_of_a_different_spoken_row"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_example_lead_can_introduce_a_subject_or_a_condition"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_hypothetical_examples_need_both_the_lead_and_time_phrase"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_inflected_names_and_colloquial_labels_allow_narration"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_inner_closer_does_not_end_the_pass_one_split"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_japanese_names_and_examples_leave_the_reading_to_the_model"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_japanese_naming_variants_and_voice_compounds_are_hints"
@@ -2778,6 +2780,7 @@
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_keeps_picks_separate_on_repeated_lines"
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_limits_flags_to_valid_single_rows_and_keeps_the_named_speaker"
     , "tests.test_bracket_roles.HtmlContextTests.test_html_evidence_and_malformed_attribute_separators"
+    , "tests.test_bracket_roles.HtmlContextTests.test_implicit_ends_need_a_fitting_parent"
     , "tests.test_bracket_roles.HtmlContextTests.test_lone_tags_are_messages_and_invalid_attributes_never_gain_protection"
     , "tests.test_bracket_roles.HtmlContextTests.test_markup_relationships_survive_admitted_cuts"
     , "tests.test_bracket_roles.HtmlContextTests.test_mixed_evidence_reaches_the_model_and_saves_each_pick"

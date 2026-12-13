@@ -1135,6 +1135,22 @@ class HtmlContextTests(unittest.TestCase):
                     self.assertIn(f"<{tag}>", narration)
                     self.assertIn(f"</{tag}>", narration)
 
+    def test_implicit_ends_need_a_fitting_parent(self):
+        from bracket_html import get_html_lines
+        for child in ("<Li>", "<Option>", "<Td>", "<Th>", "<Tr>", "<Dt>", "<Dd>", "<Html>", "<Head>", "<Body>"):
+            with self.subTest(child=child):
+                lines = ["<div>", "Page one.", child, "Page two.", "</div>"]
+                self.assertEqual(["markup", "story", "markup"], [line[0] for line in get_html_lines(lines) if line])
+                lines = ["<b>", "Page one.", child, "Page two.", "</b>", "Later.", "</" + child[1:]]
+                self.assertEqual(["markup"] * 4, [line[0] for line in get_html_lines(lines) if line])
+        for lines in (["<dl>", "Text.", "<dt>", "Word.", "<dd>", "Meaning.", "</dl>"],
+                      ["<table>", "Text.", "<tr>", "Row.", "<th>", "Title.", "<td>", "Value.", "</table>"],
+                      ["<select>", "Text.", "<option>", "Red.", "</select>"],
+                      ["<datalist>", "Text.", "<option>", "Red.", "</datalist>"]):
+            with self.subTest(lines=lines):
+                self.assertEqual(["markup"] * sum(t.startswith("<") for t in lines),
+                                 [line[0] for line in get_html_lines(lines) if line])
+
     def test_a_misnested_list_still_has_its_own_explicit_closer(self):
         from bracket_html import get_html_lines
         lines = ["<div>", "<ul>", "<li>", "A", "</div>", "<li>", "B", "</ul>"]
@@ -1145,6 +1161,9 @@ class HtmlContextTests(unittest.TestCase):
         chunks = ["<form>", "Intro.", "<div>", "Name:", "<input>", "End.", "</form>", "Later.", "<input>"]
         self.assertEqual(["markup", "story", "markup", "markup", "story"],
                          [line[0] for line in get_html_lines(chunks) if line])
+
+        chunks = ["<form>", "A different chapter.", "<Input>", "<Map>"]
+        self.assertEqual(["story", "borderline", "borderline"], [line[0] for line in get_html_lines(chunks) if line])
 
         # Only the nearer list closes. An unpaired outer list cannot
         # override that fit or make the later item markup.
@@ -1158,6 +1177,7 @@ class HtmlContextTests(unittest.TestCase):
                 (["<form>", "<input>"], ["markup", "markup"]),
                 (['<audio src="tone.ogg">'], ["markup"]),
                 (['<video src="clip.mp4">'], ["markup"]),
+                (["</div>", "<main title=x>"], ["borderline", "borderline"]),
                 (["</div>", "</span>"], ["borderline", "borderline"]),
                 (["<br>", "Text.", "</br>"], ["story", None, "story"]),
                 (["<div/>", "Text.", "</div>"], ["story", None, "story"]),
@@ -1193,7 +1213,8 @@ class HtmlContextTests(unittest.TestCase):
         for left, right in (("<Menu>", "<Map>"), ("<Title>", "<Summary>"), ("<S>", "<B>"),
                             ("<Header>", "<Footer>"), ("<MENU>", "<MAP>"), ("<BR>", "<HR>"),
                             ("<Menu>", "<Dialog open>"), ("<Header>", "<Input disabled>"),
-                            ("<Title>", "<Option selected>"), ("<Input>", "<Form>")):
+                            ("<Title>", "<Option selected>"), ("<Input>", "<Form>"),
+                            ("<Menu>", "<Input type=text>"), ("<Input type=text>", "<Menu>")):
             with self.subTest(left=left, right=right):
                 source = f"{left}\n\n{right}\n\n“Stop,” Mara said."
                 reply = [dict(self.REPLY[0], text=left), dict(self.REPLY[1], text=right), *self.REPLY[2:]]
@@ -1214,6 +1235,9 @@ class HtmlContextTests(unittest.TestCase):
     def test_bare_names_across_cuts_need_independent_markup_evidence(self):
         from bracket_html import get_html_lines
         for lines, expected in (
+                (["<Menu>", "<Input type=text>"], "borderline"),
+                (["<Option value=x>", "<Title>"], "borderline"),
+                (["<Form>", "<Input type=text>", "<Menu>"], "markup"),
                 (["<Menu>", "<Map>", "<Search>"], "borderline"),
                 (["<Menu>", "<Map>", "<Dialog open>"], "borderline"),
                 (["<Dialog open>", "<Menu>"], "borderline"),

@@ -136,11 +136,13 @@ class AutoQuoteMentionTests(unittest.TestCase):
                 text = f"彼は「行こう」{space}と言った。"
                 self.assert_bound_speech(text, [narrator("彼は"), spoken("行こう"), narrator("と言った。")])
         self.assert_bound_speech("그는 “가자”고 했다.", [narrator("그는"), spoken("가자"), narrator("고 했다.")])
+        self.assert_bound_speech("그는 “가자”라고 했다.", [narrator("그는"), spoken("가자"), narrator("라고 했다.")])
+        self.assert_bound_speech("그는 “가자” 고 했다.", [narrator("그는"), spoken("가자"), narrator("고 했다.")])
         text = "그는 “가자” 고양이를 보았다."
         self.assert_hint(text, [narrator(text)])
 
         self.assert_bound_speech("그는 “가자”고", [narrator("그는"), spoken("가자"), narrator("고")])
-        for gap in ("\n\n", "\r\n　\r\n", "\u2029"):
+        for gap in ("\n", "\r\n", "　\n ", "\n\n", "\r\n　\r\n", "\u2029"):
             with self.subTest(gap=gap):
                 text = f"그는 “영웅”{gap}고 김철수 선생의 책을 읽었다."
                 self.assert_hint(text, [narrator(text)])
@@ -183,6 +185,29 @@ class AutoQuoteMentionTests(unittest.TestCase):
             with self.subTest(lead=lead, tail=tail):
                 self.assert_bound_speech(f"{lead}「行こう」{tail}", [narrator(lead), spoken("行こう"), narrator(tail)])
 
+    def test_inflected_names_and_colloquial_labels_allow_narration(self):
+        for text in ("それは「河童」と呼ばれた生き物だ。", "それは「河童」と呼ばれている生き物だ。",
+                     "彼は犬に「ポチ」と名づけた。", "犬は「ポチ」と名付けられた。",
+                     "彼は「河童」と称する生き物を見た。", "男は「太郎」と名乗った。",
+                     "彼は「河童橋」っていう橋を渡った。", "「河童橋」って橋を渡った。",
+                     "「星」っていうお店だ。", "「星」ってお店だ。", "彼は「空」ってことばを選んだ。",
+                     "「空」って名前だ。", "「空」っていう店だ。", "彼は「河童」と言った名前を選んだ。",
+                     "「河童橋」と言う、古い橋がある。", "彼は「河童橋」と云う、古い橋を渡った。",
+                     "그는 “바다”라고 불리는 곳에 갔다.", "“바다”라고 하는 곳에 갔다."):
+            with self.subTest(text):
+                self.assert_hint(text, [narrator(text)])
+
+    def test_example_lead_can_introduce_a_subject_or_a_condition(self):
+        for lead in ("例えば私が", "たとえば、朝に", "仮に", "仮に彼が"):
+            for tail in ("と言う時、", "と言うとき、", "と言う場合、", "と言ったら、"):
+                with self.subTest(lead=lead, tail=tail):
+                    text = f"{lead}「おはよう」{tail}"
+                    self.assert_hint(text, [narrator(text)])
+        for lead, tail in (("彼が", "と言ったら、"), ("例えば雨だ。彼が", "と言う時、"),
+                           ("仮にそうだ。彼が", "と言ったら、"), ("たとえば私が", "と言った。")):
+            with self.subTest(lead=lead, tail=tail):
+                self.assert_bound_speech(f"{lead}「行こう」{tail}", [narrator(lead), spoken("行こう"), narrator(tail)])
+
     def test_japanese_naming_variants_and_voice_compounds_are_hints(self):
         for tail in ("と言う橋だ。", "と云う橋だ。", "といふ橋だ。", "と云ふ橋だ。", "と呼ばれる。",
                      "と名付けた。", "という声優だ。", "という声の主だ。"):
@@ -195,6 +220,9 @@ class AutoQuoteMentionTests(unittest.TestCase):
             with self.subTest(tail=tail):
                 self.assert_bound_speech(f"彼は「おい、待て！」{tail}",
                                          [narrator("彼は"), spoken("おい、待て！"), narrator(tail)])
+        self.assert_bound_speech("「ポチ！」と名付けた。", [spoken("ポチ！"), narrator("と名付けた。")])
+        self.assert_bound_speech("「ポチ！　」と名づけた。", [spoken("ポチ！"), narrator("と名づけた。")])
+        self.assert_bound_speech("「待て！ 」といった。", [spoken("待て！"), narrator("といった。")])
         self.assert_bound_speech("「赤！」として残る。", [spoken("赤！"), narrator("として残る。")])
         self.assert_bound_speech("「おい、待て！」といった。", [spoken("おい、待て！"), narrator("といった。")])
 
@@ -209,7 +237,10 @@ class AutoQuoteMentionTests(unittest.TestCase):
                            ("演奏禁止", "と怒鳴りました"), ("警官横暴", "と叫んでいる"), ("群小詩人のひとり", "と言えり"),
                            ("その話はおよしなさい", "と注意をした"), ("はっ", "と答えながら"), ("お母さん", "と一声を叫びました"),
                            ("行こう", "と言った。"), ("待て", "と言う時もある。"),
-                           ("静かに", "という声が聞こえた。"), ("待って", "という声"),
+                           ("おーい", "と呼んだ。"), ("おーい", "と呼ぶ。"), ("行こう", "って言った。"),
+                           ("行こう", "っていうんだ。"), ("待て", "っていったが、"), ("待て", "っていう声が聞こえた。"),
+                           ("待て", "って声が聞こえた。"), ("静かに", "と言う声が聞こえた。"),
+                           ("静かに", "と云ふ声が聞こえた。"), ("静かに", "という声が聞こえた。"), ("待って", "という声"),
                            ("すぐ行こう", "と云うと皆が立った。"), ("早く戻れ", "と言うのです。")):
             with self.subTest(body=body, tail=tail):
                 self.assert_bound_speech(f"彼は「{body}」{tail}", [narrator("彼は"), spoken(body), narrator(tail)])
