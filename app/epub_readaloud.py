@@ -71,7 +71,7 @@ from alexandria_alignment import (
     is_xhtml_skipped_tag,
     split_xml_tokens,
 )
-from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember,
+from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, EpubNavigationEvidence,
                           get_epub_manifest, get_epub_navigation_omissions, get_package_without_nav,
                           preflight_retained_members as _preflight_retained_members,
                           validate_retained_member_name as _validate_retained_member_name,
@@ -3146,6 +3146,11 @@ def _read_ncx_points(archive, manifest, opf_path, ncx_id, resolver=None, *, prep
         return []
     raw = _read_archive_member_bounded(
         archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
+    if prepare_navigation is get_epub_navigation_export_bytes:
+        read = partial(_read_archive_member_bounded, archive, max_bytes=_get_retained_xml_limit(),
+                       member_index=member_index)
+        prepare_navigation = partial(prepare_navigation, evidence=EpubNavigationEvidence(
+            read, resolver, manifest, None))
     raw = prepare_navigation(raw, ncx_path)
     try:
         # The bounded NCX uses the same strict multi-byte retry as a nav.
@@ -3691,6 +3696,12 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
 
     repaired_navigation = {}
 
+    def navigation_evidence(archive, member_index):
+        read = partial(_read_archive_member_bounded, archive, max_bytes=_get_retained_xml_limit(),
+                       member_index=member_index)
+        resolver = EpubResourceResolver(archive.namelist(), declared_paths, package_path=opf_path)
+        return EpubNavigationEvidence(read, resolver, manifest, package.find(namespace + 'spine'))
+
     def prepare_navigation(raw, resource, *, retained_only=False):
         if resource in repaired_navigation:
             return repaired_navigation[resource]
@@ -3705,7 +3716,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
 
         before = len(encoding_warnings)
         prepared = get_epub_navigation_export_bytes(
-            raw, resource, replacement_title=replacement_title, retained_only=retained_only)
+            raw, resource, replacement_title=replacement_title, retained_only=retained_only,
+            evidence=evidence, on_warning=encoding_warnings.append)
         if len(encoding_warnings) > before:
             # Reuse the repair for publication without repeating its warnings.
             repaired_navigation[resource] = prepared
@@ -3713,6 +3725,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
 
     base_dir = _opf_dir(opf_path)
     with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _src:
+        evidence = navigation_evidence(_src, _get_archive_member_index(_src.infolist()))
         taken = {info.filename for info in _src.infolist()}
         nav_items = [item for item in package.findall(namespace + 'manifest/' + namespace + 'item')
                      if is_navigation_document(item.get('properties'))]
@@ -3934,6 +3947,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as source:
         infos = source.infolist()
         member_index = _get_archive_member_index(infos)
+        evidence = navigation_evidence(source, member_index)
         nav_item_info = manifest.get(nav_items[0].get('id')) if nav_items else None
         retained_ncx = {item["path"] for item in manifest.values()
                         if is_ncx_document(item.get('media_type'))}
