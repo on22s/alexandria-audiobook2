@@ -2197,6 +2197,10 @@ def get_chinese_navigation_encoding(utf8, declared):
         if u is None and g is None:
             return None
         return 'declared' if u is None else 'utf-8'
+    # Shared ASCII (such as a chapter number) is neutral. A GBK trail
+    # byte that turns into a new ASCII letter is not an all-Chinese tie.
+    if utf8.encode('ascii', 'ignore') != declared.encode('ascii', 'ignore'):
+        return None
     if u >= 0.5 and u - g >= 0.25:
         return 'utf-8'
     if g >= 0.5 and g - u >= 0.25:

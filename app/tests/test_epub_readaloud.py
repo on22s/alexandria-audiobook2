@@ -1963,6 +1963,8 @@ class ShortChineseNavigationTests(unittest.TestCase):
 
     def test_only_an_all_chinese_tie_uses_package_evidence(self):
         self._check('尾聲', body='这是正文。')
+        # Real GBK e5 bf b4 54 reads as 忴T in UTF-8.
+        self._check('蹇碩', codec='gbk', body='这是正文。', warning=True)
         self._check('灏捐伈', codec='gbk', chapter_codec='gbk', body='这是正文。')
 
     def test_unresolved_titles_warn_even_without_the_optional_report(self):
