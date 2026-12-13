@@ -178,7 +178,7 @@ def _locate_rows(chunk, rows):
     return spans
 
 
-def get_bracket_paragraphs(chunk, quote_analysis, roles, *, system_rows=()):
+def get_bracket_paragraphs(chunk, quote_analysis, roles, *, system_rows=(), auto_quote_roles=False):
     """-> [(start, end, shape, role)] for the paragraphs `roles` changes, in order.
 
     A paragraph counts when it is made of spans of one shape and punctuation,
@@ -191,7 +191,8 @@ def get_bracket_paragraphs(chunk, quote_analysis, roles, *, system_rows=()):
     quote_analysis = quote_analysis or {}
     if system_rows:
         from pass_quality import get_system_quote_analysis
-        quote_analysis = get_system_quote_analysis(chunk, system_rows, quote_analysis)
+        quote_analysis = get_system_quote_analysis(
+            chunk, system_rows, quote_analysis, auto_quote_roles=auto_quote_roles)
     regions = [region for region in quote_analysis.get("regions") or () if isinstance(region, dict)]
     narration = [span for region, span in zip(regions, _locate_rows(chunk, regions))
                  if span is not None and region.get("type") == "NARRATOR"]

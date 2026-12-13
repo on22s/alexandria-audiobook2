@@ -1710,9 +1710,11 @@ def validate_segment_for_params(source_text, entries, params, quote_analysis=Non
     gate_entries = entries
     if getattr(params, "bracket_roles", None) and isinstance(entries, list):
         quote_analysis = get_segment_analysis(source_text, params, quote_analysis)
+        if is_model_system_allowed(params):
+            quote_analysis = get_system_quote_analysis(
+                source_text, entries, quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params))
         gate_entries = get_bracket_gate_rows(source_text, entries, get_bracket_paragraphs(
-            source_text, quote_analysis, params.bracket_roles,
-            system_rows=entries if is_model_system_allowed(params) else ()))
+            source_text, quote_analysis, params.bracket_roles))
     quality = validate_segment_quality(
         source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params),
         model_system=is_model_system_allowed(params),
@@ -4474,7 +4476,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             # final, the same way for model and quote-mark chunks.
             seg, bracket_counts = get_bracket_role_rows(chunks[i], seg, get_bracket_paragraphs(
                 chunks[i], quote_analyses[i], params.bracket_roles,
-                system_rows=seg if is_model_system_allowed(params) else ()), origin="marks" if by_marks else "model")
+                system_rows=seg if is_model_system_allowed(params) else (),
+                auto_quote_roles=get_segment_auto_quote_policy(params)), origin="marks" if by_marks else "model")
             for key, count in bracket_counts.items():
                 bracket_totals[key] += count
             if any(bracket_counts.values()):

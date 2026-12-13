@@ -116,7 +116,8 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, index_head_check,
+from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, get_system_quote_analysis,
+                          index_head_check,
                           is_completed_prefix_matching as _completed_prefix_matches,
                           validate_attribution,
                           validate_instruct, validate_segment_quality)
@@ -6014,9 +6015,13 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                            for r in marks["regions"] if r.get("text", "").strip()]
             # The run's bracket choice (#2808), read and applied as generation
             # does: the gate reads its view, and the saved rows carry the role.
+            if model_system and isinstance(entries, list):
+                chunk_analysis = get_system_quote_analysis(
+                    failed["source"], entries, chunk_analysis or analyze_outer_quote_regions(
+                        failed["source"], auto_quote_roles=policy), auto_quote_roles=policy)
             bracket_paragraphs = (get_bracket_paragraphs(
                 failed["source"], chunk_analysis or analyze_outer_quote_regions(failed["source"]),
-                bracket_roles, system_rows=entries if model_system else ())
+                bracket_roles)
                 if bracket_roles and isinstance(entries, list) else [])
             # Step 1's analysis carries the opening depth and limits unpaired
             # stretches to Auto, with the same book-end handling (#2713, #2815).
