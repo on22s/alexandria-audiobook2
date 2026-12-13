@@ -776,6 +776,11 @@
               }
             ],
             "title": "First Person Narrator"
+          },
+          "model_system": {
+            "default": false,
+            "title": "Model System",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1199,6 +1204,11 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Expected Book Token",
             "type": "string"
+          },
+          "model_system": {
+            "default": false,
+            "title": "Model System",
+            "type": "boolean"
           }
         },
         "required": [

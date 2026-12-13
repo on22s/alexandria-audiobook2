@@ -33,7 +33,7 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
 
-_VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
+from bracket_roles import is_segment_type_allowed
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
@@ -3290,12 +3290,12 @@ def _is_auto_quoted_noun_modifier(text, start, end):
     return quote_role_parser.is_quoted_noun_modifier(text[first:stop], start - first, end - first)
 
 
-def _is_unreadable_auto_row(row):
+def _is_unreadable_auto_row(row, model_system=False):
     """True for a row the Auto gate cannot read, so its row walk stops there:
-    not a dict, no text, a source label, or a type other than SPOKEN or NARRATOR."""
+    not a dict, no text, a source label, or a type outside this run's choices."""
     return (not isinstance(row, dict) or not isinstance(row.get("text"), str)
             or not row["text"].strip() or bool(row.get("source_label"))
-            or row.get("type") not in ("SPOKEN", "NARRATOR"))
+            or not is_segment_type_allowed(row.get("type"), model_system=model_system))
 
 
 def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
@@ -3307,7 +3307,7 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
 
 
-def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
+def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, model_system=False):
     """-> (end, stop): `_get_auto_quote_rows_end`'s end index, and where the walk stopped (#2792).
 
     `stop` is None when the rows cover the source. Otherwise it is
@@ -3318,7 +3318,7 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
     def output_words():
         for i in range(first, len(entries)):
             row = entries[i]
-            if _is_unreadable_auto_row(row):
+            if _is_unreadable_auto_row(row, model_system):
                 yield "", None, i, False
                 return
             text = row["text"]
@@ -3338,7 +3338,9 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
             if match.start() in skip:
                 continue
             failed_at = match.start()
-            if current is None or current[:2] != (match.group(), role):
+            # SYSTEM may replace either role, never the source token or its position.
+            if (current is None or current[0] != match.group()
+                    or current[1] != role and not (model_system and current[1] == "SYSTEM")):
                 return False
             if current[2] == previous_row:
                 has_space = any(c.isspace() for c in source[previous_end:match.start()])
@@ -3361,9 +3363,10 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
         if current is None:
             return stopped(start)
         role = role or current[1]
-        if role == "SPOKEN" and previous_row == current[2]:
+        if role == "SPOKEN" and previous_row == current[2] and current[1] != "SYSTEM":
             return stopped(start)
-        keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
+        keep_marks = (current[1] in ("NARRATOR", "SYSTEM") and current[0] == source[start]
+                      and (role == "NARRATOR" or current[1] == "SYSTEM"))
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
                        () if keep_marks else continuations):
             return stopped(failed_at)
@@ -3657,7 +3660,7 @@ def _matches_unadopted_single_quote_span(text, spans, source_text):
                for _opener, start, end, _closer in spans)
 
 
-def _contiguous_spoken_groups(entries):
+def _contiguous_spoken_groups(entries, model_system=False):
     """-> runs of consecutive SPOKEN entries as one text per run.
 
     A NARRATOR entry between two SPOKEN ones breaks the run: the model put
@@ -3665,7 +3668,8 @@ def _contiguous_spoken_groups(entries):
     """
     groups, current = [], []
     for entry in entries:
-        if isinstance(entry, dict) and entry.get("type") == "SPOKEN":
+        if isinstance(entry, dict) and (entry.get("type") == "SPOKEN"
+                                       or model_system and entry.get("type") == "SYSTEM"):
             current.append(str(entry.get("text") or ""))
         elif current:
             groups.append(" ".join(current))
@@ -3776,7 +3780,7 @@ def _matches_nested_narration_reading(text, entries, adopted):
 
 def _quote_region_findings(source_text, entries, quote_analysis=None,
                            quoted_must_be_spoken=True,
-                           unquoted_must_be_narrator=True):
+                           unquoted_must_be_narrator=True, *, model_system=False):
     """Return (findings, quote_gate) with telemetry local to this validation.
 
     NOT A FINDING - TELEMETRY. A narration-only chunk legitimately contains no
@@ -3847,7 +3851,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # prefix passes when its words lie in order across them (#2390 review 2).
         for prefix in unverified_prefixes:
             if not prefix or any(_region_contains_entry([group], prefix)
-                                 for group in _contiguous_spoken_groups(entries)):
+                                 for group in _contiguous_spoken_groups(entries, model_system)):
                 continue
             entry_number = next(
                 (number for number, entry in enumerate(entries, 1)
@@ -3876,13 +3880,13 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         return [{"code": "mixed_quote_region", "entry_number": 1, "rule": "unresolved_single_boundary",
                  "message": "The source does not establish where the single-quoted speech ends."}], "ran"
     if source_analysis.get("exact_displayed_object"):
-        if _matches_displayed_object_entries(source_text, entries):
+        if _matches_displayed_object_entries(source_text, entries, model_system=model_system):
             return [], "ran"
         if enforce_both:
             return [{"code": "quote_region_misclassified", "entry_number": 1, "rule": "displayed_object",
                      "message": "Keep the displayed quotation in the attribution following the speech."}], "ran"
     if source_analysis.get("exact_sibling_regions") and enforce_both:
-        if _matches_region_partition(source_analysis["regions"], entries):
+        if _matches_region_partition(source_analysis["regions"], entries, model_system=model_system):
             return [], "ran"
         return [{"code": "quote_region_misclassified", "entry_number": 1, "rule": "sibling_regions",
                  "message": "Preserve the text and roles of the separate quoted speeches."}], "ran"
@@ -3915,7 +3919,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         content_ranges.append((start, len(source_text) if end < 0 else end))
     spoken_ranges = content_ranges
     inner_terms = source_analysis.get("inner_quote_terms")
-    if inner_terms and _matches_region_partition(source_analysis["regions"], entries):
+    if inner_terms and _matches_region_partition(source_analysis["regions"], entries, model_system=model_system):
         # An identical term elsewhere may carry real outer delimiters.
         # The partition vouches only for the marks, never for other roles.
         spoken_ranges = [*content_ranges, *inner_terms]
@@ -3923,6 +3927,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         if not isinstance(entry, dict):
             continue
         entry_type = entry.get("type")
+        if model_system and entry_type == "SYSTEM":
+            continue
         enforce_entry = (quoted_must_be_spoken if entry_type == "NARRATOR"
                          else unquoted_must_be_narrator)
         if not enforce_entry:
@@ -4733,14 +4739,17 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         depth = analysis["final_depth"]
 
 
-def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False, bracket_roles=None):
+def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
+                                 bracket_roles=None, model_system=False):
     """A valid saved prefix covers exactly the committed chunks, no more."""
     if not isinstance(segmented, list) or type(chunks_done) is not int:
         return False
     # A bracketed paragraph voiced by the book's choice (#2808) is narration
     # to the quote marks this walk compares against.
-    from bracket_roles import get_source_typed_rows
+    from bracket_roles import get_source_typed_rows, is_bracket_system_row
     segmented = get_source_typed_rows(segmented)
+    if model_system:
+        segmented = [{**row, "type": "SYSTEM"} if is_bracket_system_row(row) else row for row in segmented]
     if auto_quote_roles:
         cursor = 0
         ordinary_start = 0
@@ -4757,8 +4766,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
                     segmented, cursor, " ".join(admitted_chunks[ordinary_start:index]))
                 if start is None:
                     return False
-            end = _get_auto_quote_rows_end(
-                chunk, segmented, spans, start, analysis.get("auto_quote_continuations", ()))
+            end, _ = _walk_auto_quote_rows(
+                chunk, segmented, spans, start, analysis.get("auto_quote_continuations", ()), model_system=model_system)
             if end is None and analysis.get("auto_quote_strict_unbalanced"):
                 # Before #2735 this chunk had no spans and was compared as text.
                 # A checkpoint saved then holds the rows it certified (#2735).
@@ -4802,10 +4811,10 @@ def get_auto_quote_gate_policy(segmentation, quoted_must_be_spoken, unquoted_mus
 
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
-                             unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False):
+                             unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
+                             model_system=False):
     """Fidelity gate for pass 1 output [{type, text}]. Same recall/trigram math
-    as the single-pass gate, but validates the segment shape (type in
-    {NARRATOR, SPOKEN}) rather than speaker/instruct."""
+    as the single-pass gate. The book can opt in to SYSTEM as a third type."""
     findings = []
     if not isinstance(entries, list) or not entries:
         report = _report(0, 0, 0.0, 0.0, 0.0,
@@ -4822,10 +4831,11 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         if missing:
             findings.append({"code": "missing_fields", "entry_number": number,
                              "fields": missing, "message": "Entry is missing required fields."})
-        if not isinstance(entry.get("type"), str) or entry["type"] not in _VALID_SEGMENT_TYPES:
+        if not is_segment_type_allowed(entry.get("type"), model_system=model_system):
             findings.append({"code": "invalid_type", "entry_number": number,
                              "value": entry.get("type"),
-                             "message": "Each entry's type must be NARRATOR or SPOKEN."})
+                             "message": ("Each entry's type must be NARRATOR, SPOKEN or SYSTEM." if model_system
+                                         else "Each entry's type must be NARRATOR or SPOKEN.")})
         text = str(entry.get("text") or "")
         if not text.strip():
             findings.append({"code": "empty_text", "entry_number": number,
@@ -4876,14 +4886,16 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         quote_gate = "ran"
         continuations = analysis.get("auto_quote_continuations", ())
         quote_findings = []
-        if not matches_auto_quote_roles(source_text, entries, spans, continuations):
+        end, stop = _walk_auto_quote_rows(source_text, entries, spans, 0, continuations, model_system=model_system)
+        if end != len(entries):
             # #2759: number the row the rejection evidence (#2758) names, so the
             # warning, the retry and the log name one row. The record is kept
             # for the log. Entry 1 remains when the evidence names no row.
             message = "Preserve the source text and order, keeping spoken quotations separate from narration."
             auto_quote_evidence = get_segment_finding_evidence(
                 source_text, entries, {"code": "quote_region_misclassified", "message": message},
-                auto_quote_spans=spans, auto_quote_continuations=continuations)
+                auto_quote_spans=spans, auto_quote_continuations=continuations,
+                auto_stop=(stop or (end, None)) if model_system else None)
             quote_findings = [{"code": "quote_region_misclassified",
                                "entry_number": auto_quote_evidence["entry_number"] or 1, "message": message}]
             known_evidence = ((quote_findings[0], auto_quote_evidence),)
@@ -4892,8 +4904,20 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             # occurrences, including repeated terms and model-resolved spans.
             quote_analysis = {**(quote_analysis or {}), "regions": entries}
     else:
+        if model_system:
+            # Ordinary recall thresholds can miss a short edit or a two-word
+            # swap. Allow the exact source or its delimiter-free segment text.
+            analysis = quote_analysis or analyze_outer_quote_regions(source_text)
+            region_text = " ".join(region["text"] for region in analysis.get("regions", ()))
+            if (any(not isinstance(row, dict) or not isinstance(row.get("text"), str) for row in entries)
+                    or output_text.split() != source_text.split() and (
+                        output_text.split() != region_text.split()
+                        or not any(words(region_text) == target
+                                   for words, target in _iter_checkpoint_word_variants(source_text)))):
+                findings.append({"code": "segment_text_mismatch",
+                                 "message": "Keep the exact source text in order."})
         quote_findings, quote_gate = _quote_region_findings(
-            source_text, entries, quote_analysis,
+            source_text, entries, quote_analysis, model_system=model_system,
             quoted_must_be_spoken=quoted_must_be_spoken,
             unquoted_must_be_narrator=unquoted_must_be_narrator)
     findings.extend(quote_findings)
@@ -4966,7 +4990,7 @@ def get_segment_rejection_evidence(source_text, entries, findings, *, auto_quote
 
 def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_spans=None,
                                  auto_quote_continuations=(), quote_analysis=None,
-                                 missing_source_spans=None):
+                                 missing_source_spans=None, auto_stop=None):
     """-> {rule, check, entry_number, entry_type, span, offset} for one finding.
 
     `rule` is the quote control a row broke (quoted_must_be_spoken,
@@ -4987,8 +5011,12 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
         # comes from this walk (#2759).
         rule = "auto_quote_roles"
         walked = True
-        number, offset = _get_first_role_divergence(
-            entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations))
+        if auto_stop is not None:
+            # The ordinary diagnostic walk would blame the first SYSTEM row.
+            number, offset = auto_stop[0] + 1, auto_stop[1]
+        else:
+            number, offset = _get_first_role_divergence(
+                entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations))
         if number is None:
             # The word walk does not model row spacing, and it passes over rows
             # that hold no words. The gate's own row walk names the row where
@@ -14307,7 +14335,7 @@ def _match_displayed_object(text):
     return None
 
 
-def _matches_region_partition(regions, entries, *, protected_report=()):
+def _matches_region_partition(regions, entries, *, protected_report=(), model_system=False):
     """Match successive rows to exact source slices without splitting protected quotes."""
     index = 0
     for region_index, region in enumerate(regions):
@@ -14317,7 +14345,8 @@ def _matches_region_partition(regions, entries, *, protected_report=()):
             if index == len(entries):
                 return False
             row = entries[index]
-            if not isinstance(row, dict) or row.get("type") != region["type"]:
+            if not isinstance(row, dict) or (row.get("type") != region["type"]
+                                             and not (model_system and row.get("type") == "SYSTEM")):
                 return False
             text = row.get("text")
             if not isinstance(text, str) or not text or not source.startswith(text, cursor):
@@ -14334,12 +14363,13 @@ def _matches_region_partition(regions, entries, *, protected_report=()):
     return index == len(entries)
 
 
-def _matches_displayed_object_entries(source_text, entries):
+def _matches_displayed_object_entries(source_text, entries, *, model_system=False):
     """The display report may be split at whitespace outside its quoted material."""
     info = _match_displayed_object(source_text)
     if not info or not entries:
         return False
-    return _matches_region_partition(info["regions"], entries, protected_report=info["protected"])
+    return _matches_region_partition(info["regions"], entries, protected_report=info["protected"],
+                                     model_system=model_system)
 
 
 def is_displayed_object_narrator_row(source_text, entry_text):

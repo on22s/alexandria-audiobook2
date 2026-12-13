@@ -2151,6 +2151,11 @@
                                         <legend class="form-label small mb-1" data-i18n="setup.strategy.tp-bracket-roles.label">Bracketed paragraphs</legend>
                                         <div id="tp-bracket-fields"></div>
                                         <div id="tp-bracket-help" class="form-text" data-i18n="setup.strategy.tp-bracket-roles.help">A paragraph that is only a bracketed line. Narration keeps today's behaviour. Speech sends it to Step 2 to find the speaker. System voice gives it the SYSTEM voice in the Voices tab. Brackets inside a sentence or a quotation are not changed. Changing this restarts an unfinished book instead of resuming it.</div>
+                                        <div class="form-check form-switch mt-2">
+                                            <input class="form-check-input" type="checkbox" id="tp-bracket-model-system" aria-describedby="tp-bracket-model-system-help">
+                                            <label data-i18n="setup.strategy.tp-bracket-model-system.label" class="form-check-label" for="tp-bracket-model-system">Let the Step 1 model label any line SYSTEM</label>
+                                            <div id="tp-bracket-model-system-help" data-i18n="setup.strategy.tp-bracket-model-system.help" class="form-text">Use the SYSTEM voice for game windows, status screens and announcements, with or without brackets. This book will send every chunk to the model unless you select Quote marks only.</div>
+                                        </div>
                                     </fieldset>
                                     <div class="col-md-4">
                                         <label data-i18n="setup.strategy.label" class="form-label small mb-1">Fidelity gate controls</label>

@@ -17,6 +17,8 @@ import json
 import re
 from dataclasses import replace
 
+from bracket_roles import get_model_system_prompt, is_model_system_allowed, is_segment_type_allowed
+
 # The evaluated harness capped compact output at 4,096 tokens; a label per
 # unit needs far less, so the cap only stops a runaway reply.
 COMPACT_MAX_TOKENS = 4096
@@ -85,7 +87,7 @@ def norm(t):
 COMPACT_USER_TEMPLATE = "Label every line.\n\n{units}"
 
 
-def build_compact_prompt(units, system_prompt=None, user_prompt_template=None, *, chunk=None, quote_analysis=None):
+def build_compact_prompt(units, system_prompt=None, user_prompt_template=None, *, chunk=None, quote_analysis=None, params=None):
     body = "\n".join(f"N{i}: {u}" for i, u in enumerate(units, 1))
     system = system_prompt if system_prompt is not None else COMPACT_SYSTEM
     if hints := (quote_analysis or {}).get("html_hints"):
@@ -98,11 +100,11 @@ def build_compact_prompt(units, system_prompt=None, user_prompt_template=None, *
             if chunk.count("\n", 0, start) + 1 in hints:
                 numbers.append(number)
         system += get_html_hint_prompt(numbers)
-    return (system,
+    return (system + get_model_system_prompt(params),
             (user_prompt_template if user_prompt_template is not None else COMPACT_USER_TEMPLATE).format(units=body))
 
 
-def parse_compact(content, count):
+def parse_compact(content, count, *, params=None):
     """-> (types list of length count with None for missing, problems). Tolerant of think blocks and fences."""
     text = re.sub(r"<think>.*?</think>", "", content or "", flags=re.S).strip()
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
@@ -119,7 +121,7 @@ def parse_compact(content, count):
             n, t = int(row["n"]), str(row["type"]).upper()
         except (KeyError, TypeError, ValueError):
             problems.append("bad_row"); continue
-        if t not in ("SPOKEN", "NARRATOR") or not 1 <= n <= count:
+        if not is_segment_type_allowed(t, model_system=is_model_system_allowed(params)) or not 1 <= n <= count:
             problems.append("bad_label_or_n"); continue
         if types[n - 1] is not None:
             problems.append("duplicate_n"); continue
@@ -138,7 +140,8 @@ def entries_from_labels(units, types, analyze):
         if not regions:
             entries.append({"type": label, "text": unit.strip()})
         elif len({r["type"] for r in regions}) > 1:
-            entries.extend({"type": r["type"], "text": r["text"]} for r in regions)
+            entries.extend({"type": label if label == "SYSTEM" else r["type"], "text": r["text"]}
+                           for r in regions)
         else:
             entries.append({"type": label, "text": " ".join(r["text"] for r in regions)})
     merged = []
@@ -150,11 +153,11 @@ def entries_from_labels(units, types, analyze):
     return merged
 
 
-def get_compact_entries(rows, units, analyze):
+def get_compact_entries(rows, units, analyze, *, params=None):
     """Model rows -> {entries, unresolved}, for call_llm_for_entries' transform hook.
     Re-checks the rows with the evaluated parse_compact so the accept/reject
     rules are exactly the experiment's."""
-    types, problems = parse_compact(json.dumps(rows, ensure_ascii=False), len(units))
+    types, problems = parse_compact(json.dumps(rows, ensure_ascii=False), len(units), params=params)
     if problems:
         return {"entries": [], "unresolved": problems}
     return {"entries": entries_from_labels(units, types, analyze), "unresolved": []}
@@ -175,7 +178,7 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
         return []
     sys_prompt, user_prompt = build_compact_prompt(
         units, getattr(params, "compact_system_prompt", None),
-        getattr(params, "compact_user_prompt_template", None), chunk=chunk, quote_analysis=quote_analysis)
+        getattr(params, "compact_user_prompt_template", None), chunk=chunk, quote_analysis=quote_analysis, params=params)
     ceiling = TPG.resolve_completion_ceiling(
         max(1, len(chunk.split())), params, reasoning_allowance=params.reasoning_allowance)
     cap = min(params.max_tokens, ceiling, COMPACT_MAX_TOKENS)
@@ -199,7 +202,7 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
     return call_llm_for_entries(
         client, model_name, sys_prompt, user_prompt, bounded,
         log_name="llm_responses.log", label="SEGMENT_COMPACT", max_retries=0,
-        transform_entries=lambda rows: get_compact_entries(rows, units, analyze_unit),
+        transform_entries=lambda rows: get_compact_entries(rows, units, analyze_unit, params=params),
         validate_entries=lambda entries: TPG.validate_segment_for_params(
             chunk, entries, params, quote_analysis=quote_analysis if use_analysis else None),
         attempt_observer=observe) or []

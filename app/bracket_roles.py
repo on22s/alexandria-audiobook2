@@ -43,6 +43,35 @@ _RESIDUE = re.compile(r"[\s.,!?;:…—–\-~*]+")
 _TOKEN = re.compile(r"\S+")
 
 
+def is_model_system_allowed(controls):
+    """Read the book or run's opt-in. Never enable it from a truthy string."""
+    value = (controls.get("model_system", False) if isinstance(controls, dict)
+             else getattr(controls, "model_system", False))
+    if type(value) is not bool:
+        raise ValueError("model_system must be a boolean")
+    return value
+
+
+def is_segment_type_allowed(kind, *, model_system=False):
+    """The same label vocabulary for full text, compact labels, paste and Auto."""
+    return kind in ("NARRATOR", "SPOKEN") or (model_system is True and kind == SYSTEM_SPEAKER)
+
+
+def get_model_system_prompt(controls):
+    if not is_model_system_allowed(controls):
+        return ""
+    return ('\n\nOverride the two-label and quote rules for system messages. '
+            'Use the additional type "SYSTEM" for game windows, status screens and system announcements '
+            'on any line, with or without brackets or quotes. Keep brackets and every word in source order. '
+            'Keep character speech and narration separate from system messages.')
+
+
+def get_model_system_rows(rows):
+    """Store an accepted SYSTEM label as the fixed voice Pass 2 already knows."""
+    return [{**row, "type": "NARRATOR", BRACKET_ROLE_FIELD: "system"}
+            if row["type"] == SYSTEM_SPEAKER else row for row in rows]
+
+
 def get_bracket_roles(value):
     """-> {shape: role} for every shape, or None when every shape is narration.
 
@@ -224,6 +253,11 @@ def get_bracket_gate_rows(chunk, rows, paragraphs):
 
 
 def _get_bracket_row(row, text, role, origin):
+    if row["type"] == SYSTEM_SPEAKER:
+        # Keep the Editor's HTML question when the model chose a system message.
+        if role.startswith("hint_"):
+            return {**row, "html_choice": {"model": "story", "role": "system", "origin": origin}}
+        return row
     if role.startswith("hint_"):
         role = role.removeprefix("hint_")
         story = row["type"] == "SPOKEN"
@@ -278,6 +312,9 @@ def get_bracket_role_rows(chunk, rows, paragraphs, *, origin="marks"):
             splits.setdefault(holder, []).append(paragraph)
         elif inside:
             retypes.update((index, paragraph[3]) for index in inside)
+            if any(rows[index].get("type") == SYSTEM_SPEAKER for index in inside):
+                # The model overrode this paragraph's shape. Do not credit the shape.
+                continue
         else:
             counts["unapplied"] += 1
             continue

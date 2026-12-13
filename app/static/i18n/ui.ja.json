@@ -1,4 +1,6 @@
 {
+  "setup.strategy.tp-bracket-model-system.help": "括弧の有無にかかわらず、ゲームウィンドウ、ステータス画面、アナウンスに SYSTEM の声を使います。「引用符のみ」を選ばない限り、この本のすべてのチャンクがモデルに送られます。",
+  "setup.strategy.tp-bracket-model-system.label": "ステップ 1 のモデルがどの行にも SYSTEM を指定できるようにする",
   "setup.strategy.tp-bracket-roles.label": "括弧だけの段落",
   "setup.strategy.tp-bracket-roles.help": "括弧で囲まれた行だけの段落が対象です。ナレーションでは従来どおりに読みます。セリフではステップ 2 で話者を決めます。システムの声では「音声」タブの SYSTEM の声で読みます。文中や引用内の括弧は変わりません。変更すると、未完了の本は途中から再開せず、最初からやり直します。",
   "setup.strategy.tp-bracket-role-square.label": "角括弧 [ ]",
@@ -8,6 +10,9 @@
   "setup.strategy.tp-bracket-role.option.narration": "ナレーション（既定）",
   "setup.strategy.tp-bracket-role.option.speech": "セリフ",
   "setup.strategy.tp-bracket-role.option.system": "システムの声",
+  "help.field.tp-bracket-model-system.recommend": "会話とシステムメッセージが混在する本でのみオンにしてください。モデルの利用料金が増える場合があります。設定を変更するには新しく生成を開始してください。",
+  "help.field.tp-bracket-model-system.source": "#3130",
+  "help.field.tp-bracket-model-system.what": "SYSTEM と指定された行では、括弧の設定よりもその指定が優先されます。「音声」で声を選べます。",
   "help.field.tp-bracket-roles.what": "括弧で囲まれた行（[…]、<…>、《…》、【…】）だけの段落を、ナレーション、ステップ 2 で話者を決めるセリフ、または SYSTEM の声で読みます。",
   "help.field.tp-bracket-roles.recommend": "ナレーション。ファン翻訳のセリフや LitRPG のゲーム画面など、その本で特定の括弧を一つの用途にしか使わない場合にだけ変更してください。選択は本ごとに保存され、新しい本はナレーションで始まります。",
   "help.field.tp-bracket-roles.source": "#2808",
