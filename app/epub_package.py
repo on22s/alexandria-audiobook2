@@ -768,7 +768,8 @@ def get_epub_manifest(opf_path, items):
     return manifest, ids
 
 
-def get_epub_navigation_omissions(archive, package, namespace, manifest, resolver, *, read_member=None):
+def get_epub_navigation_omissions(archive, package, namespace, manifest, resolver, *,
+                                  read_member=None, on_missing=None):
     """Return navigation IDs and member names to exclude from all three readers."""
     omitted = {}
     unsafe_nav = []
@@ -785,6 +786,8 @@ def get_epub_navigation_omissions(archive, package, namespace, manifest, resolve
         if member is None:
             member = item['literal_path']
             if member not in names:
+                if on_missing is not None:
+                    on_missing(key)
                 continue
         if is_safe_epub_member_name(member):
             if not ncx:
@@ -1213,7 +1216,7 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
             continue
         label, href = get_ncx_point_target(nav_point)
         if on_link and href and label:
-            on_link(ncx_member, href)
+            on_link(ncx_member, href, ncx=True)
         path, fragment = _resolve_epub_href(ncx_member, href or '')
         if label and path:
             resolved_target, target_recovered, ambiguous = (

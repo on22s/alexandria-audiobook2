@@ -1441,7 +1441,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             for item_id in spine_ids)
 
         # 3. Read EPUB3 navigation, falling back to EPUB2 NCX.
-        from epub_readaloud import (get_readaloud_navigation_points, get_readaloud_toc_status,
+        from epub_readaloud import (MissingNavTarget, get_readaloud_navigation_points, get_readaloud_toc_status,
                                     validate_readaloud_link, validate_readaloud_spine,
                                     validate_retained_nav_count)
         omitted = get_epub_navigation_omissions(zf, opf, opf_ns, manifest, resolver)
@@ -1459,11 +1459,18 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         except ValueError as error:
             blocker = error
 
-        def check_link(path, href):
-            nonlocal blocker
+        missing_target = None
+
+        def check_link(path, href, *, ncx=False):
+            nonlocal blocker, missing_target
             if blocker is None:
                 try:
                     validate_readaloud_link(path, href, archive_paths, resolver=resolver)
+                except MissingNavTarget as error:
+                    if ncx:
+                        blocker = error
+                    elif missing_target is None:
+                        missing_target = href[:480]
                 except ValueError as error:
                     blocker = error
 
@@ -1756,7 +1763,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
     text = normalize_extracted_text('\n\n'.join(chapters))
     navigation_only = bool(navigation_documents) and not text_documents
     extracted = report.get_report(text) if report is not None else None
-    if (blocker or omitted or replacement) and (report is not None or include_navigation_only):
+    if (blocker or omitted or replacement or missing_target) and (report is not None or include_navigation_only):
         if extracted is None:
             extracted = {}
         if blocker:
@@ -1773,6 +1780,10 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             warning = f'Could not use EPUB navigation files {members}. Read-along export will rebuild navigation from the NCX.'
             key = 'script.upload.rebuilt-nav'
             values = {'members': members}
+        elif missing_target:
+            warning = f'Read-along export will skip table of contents links to missing files, including {missing_target}.'
+            key = 'script.upload.missing-nav-target'
+            values = {'href': missing_target}
         elif len(skipped) == 1 and skipped[0][1] == 'unsafe_navigation_replaced_by_ncx':
             member = skipped[0][0][:480]
             warning = f'Skipped unsafe EPUB navigation file {member}. Using the NCX table of contents.'
