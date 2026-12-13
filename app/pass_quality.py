@@ -2120,7 +2120,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             depth_trace.append(depth)
         if index < skip_until or index == skip_digit_close:
             continue
-        if uncertain_start is not None and char in _PAIRED_QUOTE_CHARS and not _is_inch_mark(text, index, char):
+        if (uncertain_start is not None and char in _PAIRED_QUOTE_CHARS
+                and not _is_inch_mark(text, index, char, bool(depth), opener=outer_opener)):
             # A local opener bounds the uncertain prose. A real closer
             # settles an otherwise intact speech that began in this chunk.
             if index > uncertain_start and (uncertain_start == 0 or char in QUOTE_MARKS):
@@ -2471,7 +2472,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 current.append(text[index:skip_until])
                 nested_straight = True
                 continue
-            speech_opener = outer_opener or initial_outer_opener
+            # The carried mark describes only the outer speech. At a
+            # deeper cut the inner opener is unknown.
+            speech_opener = outer_opener or (initial_outer_opener if initial_depth == 1 else None)
             if depth and speech_opener is not None and speech_opener not in _SELF_PAIRED and (
                     open_stack and open_stack[-1] == char
                     or _is_nested_straight_term(text, index, speech_opener)):

@@ -311,6 +311,12 @@ class OpenQuoteTests(unittest.TestCase):
                     result, _ = tp.quote_regions_decision("lexical", end, analysis, auto_quote_roles=False)
                     self.assertEqual(deferred, result is None)
 
+        # At depth three these can close two inner levels. The outer
+        # guillemet alone cannot establish a new nested pair.
+        deep = pq.analyze_outer_quote_regions('He said "run" there.', initial_depth=3,
+                                               initial_outer_opener="«", allow_open_end=True)
+        self.assertEqual(1, deep["final_depth"])
+
     def test_split_after_failed_continuation_gate_keeps_both_edges(self):
         from unittest.mock import patch
         from generate_script import LLMGenParams
@@ -360,6 +366,15 @@ class OpenQuoteTests(unittest.TestCase):
                         wrong = [dict(entry) for entry in entries]
                         wrong[pos]["type"] = "NARRATOR" if pos == -2 else "SPOKEN"
                         self.assertFalse(tp.validate_segment_for_params(text, wrong, params, analysis)["passed"])
+
+            # A number at the end of speech does not make the closing
+            # quote an inch mark. The reporting clause stays outside.
+            text = "Take gate 5” she said."
+            _, analysis = pq.iter_chunk_quote_analyses(["“Go home.", text], auto_quote_roles=False)
+            entries = rows(("SPOKEN", "Take gate 5"), ("SPOKEN", "she said."))
+            self.assertFalse(tp.validate_segment_for_params(text, entries, params, analysis)["passed"])
+            entries[0]["type"], entries[1]["type"] = "NARRATOR", "NARRATOR"
+            self.assertTrue(tp.validate_segment_for_params(text, entries, params, analysis)["passed"])
 
     def test_worker_and_paste_can_finish_uncertain_speech(self):
         from unittest.mock import patch
