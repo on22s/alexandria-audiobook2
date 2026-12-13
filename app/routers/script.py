@@ -5,7 +5,7 @@ from review_report import save_review_report
 from book_state_transaction import (ensure_book_state, apply_book_input_selection,
                                      apply_book_state_locked, get_book_operation_token,
                                      book_operator_locked, cancel_book_worker_handoff_locked,
-                                     finish_book_worker_handoff, get_book_fault_response,
+                                     finish_book_worker_handoff,
                                      get_script_startup_cancel_locked, recover_book_state_locked,
                                      save_script_restart_launch, SCRIPT_LAST_ADMITTED_RUN_ID)
 
@@ -222,7 +222,7 @@ from review_script import (get_review_batching, get_review_entry_windows,
                            get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
                            DEFAULT_CONTEXT_ENTRIES)
 from utils import atomic_json_write, safe_load_json, secure_filename
-from voice_storage import translate_voice_storage_errors
+from voice_storage import raise_book_fault as _raise_script_book_fault, translate_voice_storage_errors
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -3116,7 +3116,7 @@ def save_bracket_roles(request):
 async def get_bracket_roles_endpoint():
     try:
         return await asyncio.to_thread(get_bracket_roles_view)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         _raise_script_book_fault(error)
         raise
 
@@ -3125,7 +3125,7 @@ async def get_bracket_roles_endpoint():
 async def save_bracket_roles_endpoint(request: BracketRolesRequest):
     try:
         return await asyncio.to_thread(save_bracket_roles, request)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         _raise_script_book_fault(error)
         raise
 
@@ -4153,13 +4153,6 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
     return {"status": "resuming" if require_recovery else "started", "task_claim_id": claim_id}
 
 
-def _raise_script_book_fault(error):
-    fault = get_book_fault_response(error)
-    if fault is not None:
-        raise AppError(fault.status_code, f'{fault.detail}', key='safety.generation.book_recovery_detail',
-                       values={'detail': fault.detail}) from error
-
-
 async def _start_script_generation_for_route(background_tasks, input_file, request,
                                              require_recovery=False):
     """Report every book recovery class like the Editor, without local paths."""
@@ -4171,7 +4164,7 @@ async def _start_script_generation_for_route(background_tasks, input_file, reque
         return await asyncio.to_thread(
             start_script_generation, background_tasks, input_file, request,
             defer_start_over_cleanup=True)
-    except (TimeoutError, OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         _raise_script_book_fault(error)
         raise
 
@@ -4271,7 +4264,7 @@ async def generate_script_recovery(include_detail: bool = False):
     """Return metadata by default; opt in to the validated failed-unit detail."""
     try:
         return await asyncio.to_thread(ensure_script_recovery_response, include_detail)
-    except (TimeoutError, OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         _raise_script_book_fault(error)
         raise
 
@@ -6138,7 +6131,7 @@ async def retry_generate_script(background_tasks: BackgroundTasks,
     """Resume the current failed three-pass run from its durable checkpoint."""
     try:
         state = await asyncio.to_thread(_read_script_retry_state)
-    except (TimeoutError, OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         _raise_script_book_fault(error)
         raise
     input_file = state.get("input_file_path") if isinstance(state, dict) else None

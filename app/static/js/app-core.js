@@ -8677,7 +8677,9 @@
                 const rows = res.results.map(r => `
                     <li class="list-group-item d-flex justify-content-between align-items-center py-1 px-2 small">
                         <div>${escapeHtml(r.name)}${getCastApplyWarningsHtml(r.warnings)}</div>
-                        <span class="${r.error ? 'text-danger' : 'text-muted'}">${r.error ? escapeHtml(r.error) : escapeHtml(t('voice.cast.bulk-row-applied', '{count} applied', {count: r.count}))}</span>
+                        <span class="${r.error ? 'text-danger' : 'text-muted'}">${r.error ? escapeHtml(r.message_key
+                            ? describeApiError({message: r.error, messageKey: r.message_key, messageValues: r.message_values})
+                            : r.error) : escapeHtml(t('voice.cast.bulk-row-applied', '{count} applied', {count: r.count}))}</span>
                     </li>`).join('');
                 panel.innerHTML = `
                     <div class="border rounded p-2">

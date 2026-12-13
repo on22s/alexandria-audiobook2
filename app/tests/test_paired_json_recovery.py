@@ -90,10 +90,12 @@ class PairedJsonRecoveryTests(unittest.TestCase):
                 env={**os.environ,'PYTHONPATH':str(Path(__file__).resolve().parents[1])},
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
             entered=threading.Event(); results=[]; errors=[]
+            file_lock = utils.file_lock
             @contextlib.contextmanager
-            def lock(path):
-                entered.set()
-                with utils.file_lock(path):yield
+            def lock(path, *args, **kwargs):
+                if Path(path) == second:
+                    entered.set()
+                with file_lock(path, *args, **kwargs):yield
             def apply():
                 try:results.append(voices._apply_voice_suggestions({},'series'))
                 except BaseException as error:errors.append(error)
@@ -102,7 +104,7 @@ class PairedJsonRecoveryTests(unittest.TestCase):
                 self.assertEqual('READY',child.stdout.readline().strip())
                 with patch.object(voices,'VOICE_CONFIG_PATH',str(first)), \
                      patch.object(voices,'VOICE_LIBRARY_PATH',str(second)), \
-                     patch.object(voices,'file_lock',lock), \
+                     patch.object(utils,'file_lock',lock), \
                      patch.object(voices,'_load_voice_library',side_effect=lambda *,for_update:json.loads(second.read_text())), \
                      patch.object(voices,'_build_lora_candidates',return_value=[]), \
                      patch.object(voices,'_script_line_counts',return_value={}), \
