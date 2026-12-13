@@ -2180,6 +2180,13 @@ class RunProgress:
                 f"[eta_seconds={int(round(remaining))} fraction={fraction:.3f}]")
 
 
+def _get_nonretryable_segment_error(attempts):
+    if not attempts or not all(attempt.get("outcome") == "api_error"
+                               and attempt.get("retryable") is False for attempt in attempts):
+        return None
+    return attempts[-1].get("error") or "segmentation API request rejected"
+
+
 def segment_chunk_adaptively(client, model_name, chunk, params,
                              resolution_sink=None, failure_sink=None,
                              attempt_sink=None, quote_analysis=None,
@@ -2205,13 +2212,23 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
     quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=get_segment_auto_quote_policy(params))
     near_miss = []
     local_failures = []
+    local_attempts = []
+    def observe(attempt):
+        local_attempts.append(attempt)
+        if attempt_observer:
+            attempt_observer(attempt)
     entries = segment_chunk(client, model_name, chunk, params,
                             near_miss_sink=near_miss, failure_sink=local_failures,
                             attempt_sink=attempt_sink, quote_analysis=quote_analysis,
-                            attempt_observer=attempt_observer)
+                            attempt_observer=observe)
     if entries:
         _record_resolution(resolution_sink, "clean")
         return entries
+    if _get_nonretryable_segment_error(local_attempts):
+        if failure_sink is not None:
+            failure_sink[:] = local_failures
+        _record_resolution(resolution_sink, "fail")
+        return []
     if (quote_analysis.get("initial_depth") or quote_analysis.get("final_depth")):
         recovery_analysis = (classify_lexical_quote_regions(chunk, quote_analysis)
                              if params.segmentation == "lexical" else quote_analysis)
@@ -4362,7 +4379,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     id(attempt), attempt.get("pass", "segment"))}
                     for attempt in attempts[attempts_before:][-20:]]})
             emit_manifest("failed", failed_pass="segment", failed_chunk=i + 1)
-            raise RuntimeError(f"pass 1 (segment) failed on chunk {i + 1}/{len(chunks)}")
+            api_error = _get_nonretryable_segment_error(attempts[attempts_before:])
+            raise RuntimeError(f"pass 1 (segment) failed on chunk {i + 1}/{len(chunks)}"
+                               + (f": {api_error}" if api_error else ""))
         if params.bracket_roles:
             # The book's bracket choice (#2808), after the chunk's rows are
             # final, the same way for model and quote-mark chunks.

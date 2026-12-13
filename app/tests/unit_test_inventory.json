@@ -17929,6 +17929,9 @@
     , "tests.test_segment_output_budget.SegmentOutputBudgetTests.test_split_uses_sentence_ends_and_paired_speech_in_dash_books"
     , "tests.test_segment_output_budget.SegmentOutputBudgetTests.test_unicode_escaping_crlf_and_blank_line_arithmetic"
   ]
+  , "test_segment_permanent_api_error": [
+    "tests.test_segment_permanent_api_error.PermanentSegmentApiErrorTests.test_permanent_refusals_stop_the_run_with_the_specific_error"
+  ]
   , "test_segmentation_mode_names": [
     "tests.test_segmentation_mode_names.SegmentationModeNamesTest.test_auto_is_not_shown_as_plain_auto"
     , "tests.test_segmentation_mode_names.SegmentationModeNamesTest.test_code_that_uses_the_auto_value_names_its_user_facing_text"
