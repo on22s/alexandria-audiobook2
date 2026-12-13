@@ -206,12 +206,15 @@ class TagFormsTests(unittest.TestCase):
     def test_unresolved_title_keeps_nonconflicting_labels_open(self):
         for tag, names in (
                 ("said Dr. Vale.", {"THE DOCTOR", "PROFESSOR ADA VALE", "BEA"}),
+                ("said Dr. King Vale.", {"DR. KING A. VALE", "BEA"}),
                 ("said Mrs. Vale.", {"MOTHER", "THE WIDOW VALE", "BEA"}),
                 ("said Mr. Vale.", {"FATHER", "REVEREND VALE", "CAPTAIN VALE", "BEA"}),
                 ("said Ms. Vale.", {"MISS VALE", "BEA"}),
                 ("said Mr. and Mrs. Vale.", {"MR. VALE", "MRS. VALE"}),
                 ("said St. Clare.", {"MR. ST. CLARE", "MISS ST. CLARE"}),
                 ("said St. Clare.", {"MR. ST. CLARE", "DR. ST. CLARE"}),
+                ("said St. Clare.", {"MR. SAINT CLARE", "DR. SAINT CLARE", "BEA"}),
+                ("said Mr. Saint John.", {"ST. JOHN", "DIANA"}),
                 ("St. Clare said.", {"MR. ST. CLARE", "DR. ST. CLARE"}),
                 ("said Mrs. Vale.", {"VALE", "MRS. VALE", "MRS VALE"}),
                 ("said Mrs. Adà Vale.", {"ADÀ VALE", "ADA VALE", "MRS. ADA VALE", "MRS ADA VALE"})):
@@ -261,6 +264,9 @@ class TagFormsTests(unittest.TestCase):
                 ("Mr. Vale said.", "MISSUS ADA VALE", "MR. BEN VALE"),
                 ("said Dr. Vale.", "SAINT ADA VALE", "DR. BEN VALE"),
                 ("said Mr. Clare.", "ST. CLARE", "BEA"),
+                ("said St. Vale.", "DR. ADA VALE", "BEA"),
+                ("said St. John.", "ST. DR. ST. JOHN", "BEA"),
+                ("said Mr. St. John.", "ST. DOCTOR JOHN", "BEA"),
                 ("said Saint Clare.", "MR. ST. CLARE", "BEA"),
                 ("said Mr. St. Clare.", "MRS. ST. CLARE", "ST. CLARE")):
             with self.subTest(tag=tag):

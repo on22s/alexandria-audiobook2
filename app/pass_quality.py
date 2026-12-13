@@ -7949,9 +7949,10 @@ _TAG_NEXT_QUOTE_WRAP = re.compile(
     rf"[ \t]*(?:{_LINE_BREAK}[ \t]*){{1,2}}")
 
 
-def _get_title_key(word):
+def _get_title_key(word, *, compare_aliases=False):
     """One title-token normalizer, shared by tag-name rejection and stripping."""
-    return word.casefold().rstrip(".")
+    key = word.casefold().rstrip(".")
+    return _ALIAS_TITLES.get(key, key) if compare_aliases else key
 
 
 def _is_valid_tag_name(value):
@@ -8008,9 +8009,7 @@ def _get_speaker_title_and_words(label, *, compare_aliases=False):
     words = remove_silent_word_characters(str(label or "")).split()
     titles = []
     while words:
-        title = _get_title_key(words[0])
-        if compare_aliases:
-            title = _ALIAS_TITLES.get(title, title)
+        title = _get_title_key(words[0], compare_aliases=compare_aliases)
         if titles and title == "st":
             break
         if title not in NAME_TITLE_PREFIXES and not (compare_aliases and title == "st"):
@@ -8089,10 +8088,10 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def _is_st_surname(titles, other_titles, other_words):
+def _is_st_surname(titles, other_titles, other_words, *, compare_aliases=False):
     """In St. Clare next to Mr. St. Clare, St. starts the surname on both sides."""
     return (titles == ["st"] and bool(other_titles) and "st" not in other_titles
-            and bool(other_words) and _get_title_key(other_words[0]) == "st")
+            and bool(other_words) and _get_title_key(other_words[0], compare_aliases=compare_aliases) == "st")
 
 
 def _is_same_tag_identity(speaker, expected, established_pool):
@@ -15489,9 +15488,10 @@ def _has_conflicting_tag_title(subject, speaker, established_names):
     answer_titles = [title for title in answer_titles if title in _COMPARABLE_TAG_TITLES]
     if not titles or not words:
         return False
-    if _is_dotted_title_name(subject) and _is_st_surname(titles, answer_titles, answer_words):
+    # A titled Saint John can fit St. John without proving they are the same person.
+    if _is_dotted_title_name(subject) and _is_st_surname(titles, answer_titles, answer_words, compare_aliases=True):
         return False
-    if answer_titles and not _is_st_surname(answer_titles, titles, words):
+    if answer_titles and not _is_st_surname(answer_titles, titles, words, compare_aliases=True):
         return answer_titles != titles
     # Mrs. Ada Vale may be Ada Vale herself. Only separate roster labels
     # for the same full name distinguish the two people here.
