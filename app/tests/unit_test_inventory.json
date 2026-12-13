@@ -11739,14 +11739,18 @@
     , "tests.test_model_system.ModelSystemTests.test_native_cli_reads_the_flag_without_a_receipt"
     , "tests.test_model_system.ModelSystemTests.test_old_run_stays_off_after_setup_opts_in"
     , "tests.test_model_system.ModelSystemTests.test_paste_and_retry_use_the_admitted_choice"
+    , "tests.test_model_system.ModelSystemTests.test_quoted_system_drops_outer_marks_and_keeps_brackets"
     , "tests.test_model_system.ModelSystemTests.test_quoted_system_survives_auto_prefix_validation"
     , "tests.test_model_system.ModelSystemTests.test_requests_and_rejection_match_the_disabled_golden_only_when_off"
+    , "tests.test_model_system.ModelSystemTests.test_resume_after_quoted_system_sends_only_the_failed_chunk"
     , "tests.test_model_system.ModelSystemTests.test_saved_book_keeps_the_switch_and_new_input_resets_it"
     , "tests.test_model_system.ModelSystemTests.test_setup_javascript_round_trip"
     , "tests.test_model_system.ModelSystemTests.test_setup_saves_clears_and_reports_the_change"
     , "tests.test_model_system.ModelSystemTests.test_sizing_and_identity_follow_the_setting_and_quotes_only_stays_local"
     , "tests.test_model_system.ModelSystemTests.test_snapshot_uses_the_admitted_choice"
     , "tests.test_model_system.ModelSystemTests.test_system_on_a_borderline_angle_line_keeps_the_editor_choice"
+    , "tests.test_model_system.ModelSystemTests.test_system_rows_preserve_nested_quotes_and_dash_openings"
+    , "tests.test_model_system.ModelSystemTests.test_typography_folds_with_and_without_system_rows"
   ]
   , "test_modernbooknlp_adapter": [
     "tests.test_modernbooknlp_adapter.ModernBookNlpAdapterTests.test_adapt_accepts_pdnc_character_aliases"

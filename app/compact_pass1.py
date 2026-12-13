@@ -17,7 +17,8 @@ import json
 import re
 from dataclasses import replace
 
-from bracket_roles import get_model_system_prompt, is_model_system_allowed, is_segment_type_allowed
+from bracket_roles import (SYSTEM_SPEAKER, get_model_system_prompt, is_model_system_allowed,
+                           is_segment_type_allowed)
 
 # The evaluated harness capped compact output at 4,096 tokens; a label per
 # unit needs far less, so the cap only stops a runaway reply.
@@ -140,7 +141,7 @@ def entries_from_labels(units, types, analyze):
         if not regions:
             entries.append({"type": label, "text": unit.strip()})
         elif len({r["type"] for r in regions}) > 1:
-            entries.extend({"type": label if label == "SYSTEM" else r["type"], "text": r["text"]}
+            entries.extend({"type": label if label == SYSTEM_SPEAKER else r["type"], "text": r["text"]}
                            for r in regions)
         else:
             entries.append({"type": label, "text": " ".join(r["text"] for r in regions)})

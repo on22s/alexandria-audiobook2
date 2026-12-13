@@ -64,7 +64,7 @@ from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                 get_failover_llm_config, get_planned_request_context)
 from llm_provider import get_run_fingerprint_identity
 from narrator_prompt import get_valid_narrator_name, is_narrator_attested
-from bracket_roles import (BRACKET_ROLES, BRACKET_ROLES_KEY, BRACKET_SHAPES,
+from bracket_roles import (BRACKET_ROLES, BRACKET_ROLES_KEY, BRACKET_SHAPES, MODEL_SYSTEM_KEY,
                            get_book_bracket_roles, get_bracket_gate_rows,
                            get_bracket_paragraphs, get_bracket_role_rows, get_bracket_roles,
                            get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
@@ -3138,7 +3138,7 @@ def _get_bracket_roles_view_locked(data_dir):
     except ValueError as error:
         raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.", key='error.book.chunk_snapshot_unreadable') from error
     return {"bracket_roles": roles or dict.fromkeys(BRACKET_SHAPES, "narration"),
-            **({"model_system": True} if model_system else {}),
+            **({MODEL_SYSTEM_KEY: True} if model_system else {}),
             "shapes": list(BRACKET_SHAPES), "roles": list(BRACKET_ROLES), "book_token": token}
 
 
@@ -3166,10 +3166,10 @@ def save_bracket_roles(request):
         if not get_active_book_id(state=state):
             raise AppError(400, 'No input file selected', key='error.generation.no_input')
         updated = {key: value for key, value in state.items() if key != BRACKET_ROLES_KEY}
-        if "model_system" in request.model_fields_set:
-            updated.pop("model_system", None)
+        if MODEL_SYSTEM_KEY in request.model_fields_set:
+            updated.pop(MODEL_SYSTEM_KEY, None)
             if request.model_system:
-                updated["model_system"] = True
+                updated[MODEL_SYSTEM_KEY] = True
         if roles := get_bracket_roles(request.bracket_roles.model_dump()):
             updated[BRACKET_ROLES_KEY] = roles
         atomic_json_write(updated, state_path, allow_nonatomic_fallback=False)
@@ -3455,7 +3455,7 @@ def build_generate_script_command(input_file: str, output_path: Optional[str] = 
         raise ValueError("literal_source_preserving must be a boolean")
     if literal_source_preserving:
         command.append("--literal-source-preserving")
-    if is_model_system_allowed({"model_system": model_system}):
+    if is_model_system_allowed({MODEL_SYSTEM_KEY: model_system}):
         command.append("--model-system")
     if bracket_roles := get_bracket_roles(bracket_roles):
         # The book's own choice (#2808); absent at the default.
@@ -3636,7 +3636,7 @@ def _snapshot_script_sync(request):
         if bracket_roles:
             snapshot_meta[BRACKET_ROLES_KEY] = bracket_roles
         if model_system:
-            snapshot_meta["model_system"] = True
+            snapshot_meta[MODEL_SYSTEM_KEY] = True
         snapshot_meta.update(get_saved_script_normalization_metadata(
             recorded_normalizations, script_bytes))
         replacements[os.path.basename(metadata)] = json.dumps(
@@ -3698,7 +3698,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             # The book's own bracket choice (#2808); Retry reads the run's below.
             book_state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), {})
             if is_model_system_allowed(book_state):
-                options["model_system"] = True
+                options[MODEL_SYSTEM_KEY] = True
             if bracket_roles := get_book_bracket_roles(book_state):
                 options["bracket_roles"] = bracket_roles
             config = load_app_config(CONFIG_PATH)
@@ -3719,7 +3719,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         quotes_only = settings["segmentation"] == "quotes"
         job = {"filename": os.path.basename(input_file), "input_path": input_file,
                "first_person_narrator": options["first_person_narrator"],
-               **({"model_system": True} if options.get("model_system") else {}),
+               **({MODEL_SYSTEM_KEY: True} if options.get(MODEL_SYSTEM_KEY) else {}),
                **({"bracket_roles": options["bracket_roles"]} if "bracket_roles" in options else {})}
         if quotes_only:
             job.update(options)
@@ -3776,7 +3776,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     _refuse_recovery_identity(field='options.bracket_roles')
                 try:
                     if is_model_system_allowed(stored):
-                        options["model_system"] = True
+                        options[MODEL_SYSTEM_KEY] = True
                 except ValueError:
                     _refuse_recovery_identity(field='options.model_system')
                 options["cast_sha256"] = stored.get("cast_sha256")
@@ -4063,8 +4063,8 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         if not require_recovery and mismatch["field"] == "options":
                             before, after = mismatch["expected"], mismatch["found"]
                             if (isinstance(before, dict) and isinstance(after, dict)
-                                    and {**before, "model_system": False} == {**after, "model_system": False}
-                                    and before.get("model_system", False) is not after.get("model_system", False)):
+                                    and {**before, MODEL_SYSTEM_KEY: False} == {**after, MODEL_SYSTEM_KEY: False}
+                                    and before.get(MODEL_SYSTEM_KEY, False) is not after.get(MODEL_SYSTEM_KEY, False)):
                                 _refuse_recovery_setup_change(saved_receipt["spec"], receipt["spec"], field="receipt.options")
                         _refuse_recovery_receipt_mismatch(mismatch)
                     attempt_id = _get_recovery_attempt_id(current_state, saved_receipt)
@@ -4512,7 +4512,7 @@ def build_recovery_detail(checkpoint):
     return {
         "stage": checkpoint.get("stage"),
         "failed_pass": failed.get("pass"),
-        **({"model_system": True} if is_model_system_allowed(failed) else {}),
+        **({MODEL_SYSTEM_KEY: True} if is_model_system_allowed(failed) else {}),
         **unit,
         "chunks_done": checkpoint.get("chunks_done"),
         "failure_codes": failed.get("failure_codes") or [],
@@ -4695,7 +4695,7 @@ def _refuse_recovery_evidence(cause=None, *, field=None, expected=_NOT_COMPARED,
 # element whose label names them. Any other setting is named by its own key.
 _SETUP_SETTING_ELEMENTS = {
     'bracket_roles': 'tp-bracket-roles',
-    'model_system': 'tp-bracket-model-system',
+    MODEL_SYSTEM_KEY: 'tp-bracket-model-system',
     'segment_output_ratio': 'tp-segment-output-ratio',
     'quoted_must_be_spoken': 'tp-quoted-must-be-spoken',
     'unquoted_must_be_narrator': 'tp-unquoted-must-be-narrator',
@@ -4763,7 +4763,7 @@ def get_setup_changes(saved_spec, current_spec):
             if all(not spec.get('profile_output_ceiling') or spec['profile_output_ceiling'] == spec.get('max_tokens')
                    for spec in (saved, current)):
                 continue
-        if key in ('cast_aliases', 'model_system'):
+        if key in ('cast_aliases', MODEL_SYSTEM_KEY):
             before, after = before is True, after is True
         elif key == 'keep_scope':
             before, after = before == 'batch', after == 'batch'
@@ -5545,7 +5545,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             if failed.get('source') != admitted_chunks[chunk - 1]:
                 _refuse_recovery_evidence(field='checkpoint.failed.source',
                                           expected=admitted_chunks[chunk - 1], found=failed.get('source'))
-            if failed.get('model_system', False) is not spec['params'].get('model_system', False):
+            if failed.get(MODEL_SYSTEM_KEY, False) is not spec['params'].get(MODEL_SYSTEM_KEY, False):
                 _refuse_recovery_evidence(field='checkpoint.failed.model_system')
             if not legacy and any(
                     failed.get(key, True) is not spec['params'][key]
@@ -7232,7 +7232,7 @@ def get_batch_script_request_jobs(request, config):
             reserved.add(output["output_path"])
         jobs.append({**output, "filename": task.filename, "input_path": source,
                      "first_person_narrator": get_valid_narrator_name(task.first_person_narrator),
-                     **({"model_system": True} if task.model_system else {}),
+                     **({MODEL_SYSTEM_KEY: True} if task.model_system else {}),
                      **({"bracket_roles": roles} if (roles := get_bracket_roles(
                          task.bracket_roles.model_dump() if task.bracket_roles is not None else None))
                         else {}),
@@ -7434,7 +7434,7 @@ def get_batch_script_sizing(job, text, settings, context, context_windows, cast_
     if job.get("first_person_narrator"):
         settings = {**settings, "first_person_narrator": job["first_person_narrator"]}
     if is_model_system_allowed(job):
-        settings = {**settings, "model_system": True}
+        settings = {**settings, MODEL_SYSTEM_KEY: True}
     if job.get("bracket_roles"):
         settings = {**settings, "bracket_roles": job["bracket_roles"]}
     settings = get_cast_sizing_settings(settings, cast_path, job.get("cast_list_settings"))
@@ -7892,7 +7892,7 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                          "cast_list_settings": prepared_jobs[i]["cast_list_settings"],
                          **({"literal_source_preserving": True} if getattr(request, "literal_source_preserving", False) else {}),
                          "first_person_narrator": prepared_jobs[i]["first_person_narrator"],
-                         **({"model_system": True} if prepared_jobs[i].get("model_system") else {}),
+                         **({MODEL_SYSTEM_KEY: True} if prepared_jobs[i].get(MODEL_SYSTEM_KEY) else {}),
                          **({"bracket_roles": prepared_jobs[i]["bracket_roles"]}
                             if prepared_jobs[i].get("bracket_roles") else {}),
                          "prepared_source": prepared_jobs[i].get("prepared_source"),
