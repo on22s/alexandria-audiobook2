@@ -1297,15 +1297,17 @@ class SpanTest(unittest.TestCase):
         # Rev8 Low 1: pairing only excuses the nested opener. A sentence end
         # inside the paired quotation is still a sentence end in the gap, so
         # the inch reading abstains exactly as for any other mid-speech
-        # period (the r6 head's reading and main's).
+        # period. Keep the noun before the lowercase quotation in narration
+        # rather than dropping it as a printed cue (#2972).
         for source, expected in [
                 ('„Ein 6“ Brett “zitiert.”“',
-                 [('SPOKEN', 'Ein 6'), ('SPOKEN', 'zitiert.')]),
+                 [('SPOKEN', 'Ein 6'), ('NARRATOR', 'Brett'), ('SPOKEN', 'zitiert.')]),
                 ('„Ein 6“ Brett “zitiert.” Dann.“',
-                 [('SPOKEN', 'Ein 6'), ('SPOKEN', 'zitiert.'),
+                 [('SPOKEN', 'Ein 6'), ('NARRATOR', 'Brett'), ('SPOKEN', 'zitiert.'),
                   ('NARRATOR', 'Dann.')]),
         ]:
             with self.subTest(source=source):
+                self.assertEqual(set(), dialogue_spans.classify_german_high_marks(source)[2])
                 self.assertEqual(
                     expected,
                     [(row["type"], row["text"]) for row in
