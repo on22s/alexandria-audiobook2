@@ -54,6 +54,7 @@ import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
     EPUB_XML_DECL_MAX_BYTES,
     EpubMarkupRefusal,
+    ForeignLabelSpacing,
     cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
@@ -66,7 +67,6 @@ from alexandria_alignment import (
     is_safe_epub_member_name,
     html_hidden_handling_applies,
     is_aria_hidden,
-    is_foreign_label_boundary,
     is_html_hidden_attrs,
     is_xhtml_skipped_tag,
     split_xml_tokens,
@@ -436,37 +436,38 @@ def _is_xhtml_break(tag, excluded_tags):
             and _local(tag).lower() == 'br')
 
 
-def _get_foreign_spaces(node, child, index, excluded):
-    """Separate nested labels without padding the outside of an inline graphic."""
-    if excluded is _XHTML_BODY_EXCLUDE and is_foreign_label_boundary(
-            _namespace(node.tag), _namespace(child.tag)):
-        return bool(index or node.text), bool(child.tail)
-    return False, False
-
-
 def _visible_pieces(node, excluded_tags=_EXCLUDE):
     """Yield visible text-node strings of a subtree in order."""
-    excluded_tags = _get_flow_exclusions(node, excluded_tags)
-    if node.text:
-        yield node.text
-    for index, child in enumerate(node):
-        if _is_excluded_tag(child.tag, excluded_tags) or _is_hidden_element(child, excluded_tags):
-            if child.tail:
-                yield child.tail
-            continue
-        before, after = _get_foreign_spaces(node, child, index, excluded_tags)
-        block = _local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER
-        if before or block or _is_xhtml_break(child.tag, excluded_tags):
-            yield " "
-        if _local(child.tag) == RUBY_TAG:
-            # Spoken form, by the same rule as script extraction (ruby_text).
-            yield _get_ruby_element_spoken_text(child, excluded_tags)
-        else:
-            yield from _visible_pieces(child, excluded_tags)
-        if after or block:
-            yield " "
-        if child.tail:
-            yield child.tail
+    labels = ForeignLabelSpacing()
+
+    def pieces(text):
+        if text:
+            if labels.consume_text(text):
+                yield " "
+            yield text
+
+    def walk(element, excluded, depth):
+        excluded = _get_flow_exclusions(element, excluded)
+        if excluded is _XHTML_BODY_EXCLUDE:
+            labels.start_element(depth, _namespace(element.tag))
+        yield from pieces(element.text)
+        for child in element:
+            if not (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)):
+                tag = _local(child.tag)
+                block = tag in _BLOCK or tag in _CONTAINER
+                if block or _is_xhtml_break(child.tag, excluded):
+                    yield " "
+                if tag == RUBY_TAG:
+                    # Spoken form, by the same rule as script extraction (ruby_text).
+                    yield from pieces(_get_ruby_element_spoken_text(child, excluded))
+                else:
+                    yield from walk(child, excluded, depth + 1)
+                if block:
+                    yield " "
+            yield from pieces(child.tail)
+        labels.end_element(depth)
+
+    yield from walk(node, excluded_tags, 0)
 
 
 def get_open_group_carry(mapping):
@@ -2091,17 +2092,32 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
     event for event, without changing any emitted span.
     """
     events = []
+    labels = ForeignLabelSpacing()
 
     def add_text(value):
+        # Soft spaces count in sentence offsets but have no source to clone.
+        if labels.consume_text(value):
+            events.append(("space", None))
         if events and events[-1][0] == "text":
             events[-1] = ("text", events[-1][1] + value)
         else:
             events.append(("text", value))
 
-    def walk(node):
+    def mark_empty_boundaries(node, depth):
+        # Even a textless subtree can separate two runs inside a larger
+        # graphic. Keep it as one atom when reconstructing the document.
+        labels.start_element(depth, _namespace(node.tag))
+        for child in node:
+            if not (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)):
+                mark_empty_boundaries(child, depth + 1)
+        labels.end_element(depth)
+
+    def walk(node, depth):
+        if excluded is _XHTML_BODY_EXCLUDE:
+            labels.start_element(depth, _namespace(node.tag))
         if node.text:
             add_text(node.text)
-        for index, child in enumerate(node):
+        for child in node:
             tag = _local(child.tag)
             if _is_excluded_tag(child.tag, excluded) or not isinstance(child.tag, str):
                 events.append(("atom", child))
@@ -2116,25 +2132,19 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
                     "Sentence spans are unsupported inside a coarsened "
                     "container with nested blocks; refusing to guess.")
             elif _is_textless_element(child):
-                # A break occupies one space in sentence coordinates.
-                # Write only the original element in the reconstructed span.
+                if excluded is _XHTML_BODY_EXCLUDE:
+                    mark_empty_boundaries(child, depth + 1)
                 kind = "break" if _is_xhtml_break(child.tag, excluded) else "atom"
                 events.append((kind, child))
             else:
-                # Soft spaces count in sentence offsets but have no source
-                # element or text to clone into the retained document.
-                before, after = _get_foreign_spaces(node, child, index, excluded)
-                if before:
-                    events.append(("space", None))
                 events.append(("open", child))
-                walk(child)
+                walk(child, depth + 1)
                 events.append(("close", child))
-                if after:
-                    events.append(("space", None))
             if child.tail:
                 add_text(child.tail)
+        labels.end_element(depth)
 
-    walk(element)
+    walk(element, 0)
     return events
 
 

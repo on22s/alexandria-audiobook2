@@ -1193,6 +1193,42 @@ def is_foreign_label_boundary(parent_namespace, child_namespace):
     return is_foreign_namespace(parent_namespace) and is_foreign_namespace(child_namespace)
 
 
+class ForeignLabelSpacing:
+    """Delay a label boundary until the next text run in this graphic.
+
+    Track foreign elements by depth so embedded XHTML can supply label
+    text without its inline tags becoming label boundaries themselves.
+    """
+
+    def __init__(self):
+        self._foreign = {}
+        self._has_text = False
+        self._pending = False
+
+    def start_element(self, depth, namespace):
+        if is_foreign_namespace(namespace):
+            self._foreign[depth] = namespace
+            if is_foreign_label_boundary(self._foreign.get(depth - 1, ''), namespace):
+                self._pending = self._has_text
+
+    def end_element(self, depth):
+        if depth in self._foreign:
+            namespace = self._foreign.pop(depth)
+            if is_foreign_label_boundary(self._foreign.get(depth - 1, ''), namespace):
+                self._pending = self._has_text
+            elif not self._foreign:
+                self._has_text = self._pending = False
+
+    def consume_text(self, text):
+        """Return whether this visible run needs a leading soft space."""
+        if not self._foreign or not text:
+            return False
+        space = self._pending and not text[0].isspace()
+        self._has_text = not text[-1].isspace()
+        self._pending = False
+        return space
+
+
 def get_tolerant_xhtml_markup(text):
     """Keep malformed chapter text after a complete internal subset (#3036).
 
@@ -2750,8 +2786,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     saw_visible_element = False
     ns_stack = [{}]
     renamed_ends = {}
-    foreign_depths = {}
-    foreign_text = foreign_break = False
+    labels = ForeignLabelSpacing()
     body_depth = 0
     non_spoken = set()
     seen_root = False
@@ -2850,7 +2885,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal omitted, saw_hidden, seen_root, xhtml_root, pending_ignored
         nonlocal saw_visible_element, ignored_head, head_invisible_depth
         nonlocal saw_body, head_body_start, keep_depth, head_hidden
-        nonlocal keep_self_closing, foreign_break
+        nonlocal keep_self_closing
         start = parser.CurrentByteIndex
         if start < 0:
             raise ValueError('invalid XML: element position unavailable')
@@ -2938,10 +2973,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         if on_element is not None and is_hidden:
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
         if not (is_skip or is_hidden or is_head):
-            if skip_set and xhtml_root and body_depth and is_foreign_namespace(namespace):
-                foreign_depths[len(ns_stack)] = namespace
-                if is_foreign_label_boundary(foreign_depths.get(len(ns_stack) - 1, ''), namespace):
-                    foreign_break = foreign_text
+            if skip_set and xhtml_root and body_depth:
+                labels.start_element(len(ns_stack), namespace)
             # HTMLParser has no namespace stack. Give XHTML blocks their
             # local names so adjacent prefixed paragraphs stay separate.
             replacement = None
@@ -2982,13 +3015,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
         nonlocal head_depth, head_title_depth, body_depth
         nonlocal pending_ignored, ignored_head, head_invisible_depth, keep_depth
-        nonlocal kept_output, foreign_text, foreign_break
-        if len(ns_stack) in foreign_depths:
-            namespace = foreign_depths.pop(len(ns_stack))
-            if is_foreign_label_boundary(foreign_depths.get(len(ns_stack) - 1, ''), namespace):
-                foreign_break = foreign_text
-            elif not foreign_depths:
-                foreign_text = foreign_break = False
+        nonlocal kept_output
+        labels.end_element(len(ns_stack))
         if len(ns_stack) in renamed_ends:
             end = parser.CurrentByteIndex
             candidate.extend(view[cursor:end + 2])
@@ -3055,18 +3083,13 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
 
     def character_data(text):
         nonlocal hidden_text_removed, visible_text_remains, dropped_text_line
-        nonlocal foreign_text, foreign_break, cursor, omitted
-        # Insert a space only between text runs inside foreign content.
-        # A lone inline element must not add spaces to the surrounding word.
-        if not ignored_depth and foreign_depths and text:
-            if foreign_break and not text[0].isspace():
-                start = parser.CurrentByteIndex
-                candidate.extend(view[cursor:start])
-                candidate.extend(b' ')
-                cursor = start
-                omitted = True
-            foreign_text = not text[-1].isspace()
-            foreign_break = False
+        nonlocal cursor, omitted
+        if not ignored_depth and labels.consume_text(text):
+            start = parser.CurrentByteIndex
+            candidate.extend(view[cursor:start])
+            candidate.extend(b' ')
+            cursor = start
+            omitted = True
         if not text.strip():
             return
         dropped = False

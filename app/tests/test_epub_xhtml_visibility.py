@@ -7,7 +7,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from epub_readaloud import get_spine_documents, get_spoken_text, get_xhtml_segments
+from epub_readaloud import (
+    _XHTML_BODY_EXCLUDE, _inline_events, get_spine_documents, get_spoken_text, get_xhtml_segments,
+)
 from alexandria_alignment import HtmlFlowParser
 from routers.script import extract_epub_text
 from speech_policy import SCENE_BREAK_MARKER
@@ -117,6 +119,54 @@ class XhtmlVisibilityTests(unittest.TestCase):
                 for aligned in (False, True):
                     rows, _ = _clips(_build(raw, text.split('\n\n'), qwen=aligned)[0])
                     self.assertEqual(parts, [row[1] for row in rows])
+
+        # Alignment and _clips join separate XML text nodes with a space.
+        # Speech and sentence offsets must preserve the joins outside a graphic.
+        for graphic, spoken, reference in (
+                (f'See<svg xmlns="{ns}"><rect/><text>A</text></svg> here.',
+                 'SeeA here.', 'See A here.'),
+                (f'See<svg xmlns="{ns}"><title></title><text>A</text></svg> here.',
+                 'SeeA here.', 'See A here.'),
+                (f'See<svg xmlns="{ns}"><text aria-hidden="true">X</text><text>A</text></svg> here.',
+                 'SeeA here.', 'See A here.'),
+                (f'See<svg xmlns="{ns}"><g/><g><text>A</text></g></svg> here.',
+                 'SeeA here.', 'See A here.'),
+                (f'See<svg xmlns="{ns}"><rect/><foreignObject><span xmlns="{XHTML_NS}">A</span>'
+                 '</foreignObject></svg> here.', 'SeeA here.', 'See A here.'),
+                (f'See <svg xmlns="{ns}"><text>A</text><rect/></svg>here.',
+                 'See Ahere.', 'See A here.'),
+                ('x<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow/><mi>y</mi></math> z.',
+                 'xy z.', 'x y z.'),
+                (f'See<svg xmlns="{ns}"><text>A<tspan/>B</text></svg>here.',
+                 'SeeA Bhere.', 'See A B here.'),
+                (f'See<svg xmlns="{ns}"><foreignObject><span xmlns="{XHTML_NS}">'
+                 f'R<svg xmlns="{ns}"><rect/></svg>S</span></foreignObject></svg>here.',
+                 'SeeR Shere.', 'See R S here.'),
+                (f'See<svg xmlns="{ns}"><text>Al</text><foreignObject>'
+                 f'<span xmlns="{XHTML_NS}">p<em>ha</em></span></foreignObject></svg>here.',
+                 'SeeAl phahere.', 'See Al p ha here.'),
+                (f'See<svg xmlns="{ns}"><text>A</text></svg><svg xmlns="{ns}"><text>B</text></svg>.',
+                 'SeeAB.', 'See A B .')):
+            with self.subTest(graphic=graphic):
+                body = f'<p>Alpha.</p><p>{graphic}</p><p>Beta.</p>'
+                raw = make_epub(body, toc_links=[('ch1.xhtml', 'Alpha')])
+                text = extract_epub_text('s.epub', archive_bytes=raw)
+                parts = ['Alpha.', spoken, 'Beta.']
+                self.assertEqual(parts, text.split('\n\n'))
+                self.assertEqual(f'Alpha. {reference} Beta.'.split(), _load_bytes(raw).split())
+                _, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(parts, full.splitlines())
+                events = _inline_events(segments[1]['element'], _XHTML_BODY_EXCLUDE)
+                flat = ''.join(value if kind == 'text' else ' '
+                               for kind, value in events if kind in ('text', 'space'))
+                self.assertEqual(spoken, flat)
+                for aligned in (False, True):
+                    output, _ = _build(raw, parts, qwen=aligned)
+                    rows, _ = _clips(output)
+                    # The retained DOM still contains the aria-hidden label.
+                    target = 'See X A here.' if 'aria-hidden' in graphic else reference
+                    self.assertEqual(['Alpha.', target, 'Beta.'], [row[1] for row in rows])
+                    self.assertEqual(parts, get_xhtml_segments(output, 'OEBPS/ch1.xhtml')[2].splitlines())
 
         # Keep the literal reference once, after the space at the label boundary.
         doc = ('<!DOCTYPE html [<!ENTITY place "secret">]>'
