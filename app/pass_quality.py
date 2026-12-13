@@ -5374,7 +5374,7 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
     regions omit quotation marks even around terms inside a message.
     """
     regions = analysis.get("regions") or ()
-    gate_source = read_source = analysis.get("system_masked_source", source)
+    gate_source = analysis.get("system_masked_source", source)
     label_rewritten = any(region.get("source_label") for region in regions)
     if label_rewritten:
         source = gate_source = " ".join(region["text"] for region in regions)
@@ -5400,10 +5400,9 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
             context = analysis.get("chunk_quote_context") or dict(
                 initial_depth=analysis.get("initial_depth", 0),
                 initial_outer_opener=analysis.get("initial_outer_opener"))
-            reading = {**analysis, **analyze_outer_quote_regions(read_source, auto_quote_roles=False, **context)}
-        if reading.get("unverified_carried_ranges"):
-            # The same local reading the region gate takes after a restart.
-            reading = _get_carried_paragraph_reading(read_source, reading, model_system=True)
+            reading = {**analysis, **analyze_outer_quote_regions(raw_gate, auto_quote_roles=False, **context)}
+        # The same local reading the region gate takes after a restart.
+        reading = _get_carried_paragraph_reading(raw_gate, reading, model_system=True)
         def fold(pos):
             return pos if raw_gate == gate_source else _get_folded_offset(raw_gate, pos)
         outer_pairs = [(fold(left), fold(right), tuple(fold(c) for c in conts))
