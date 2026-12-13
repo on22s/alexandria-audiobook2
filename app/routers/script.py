@@ -6018,7 +6018,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             if model_system and isinstance(entries, list):
                 chunk_analysis = get_system_quote_analysis(
                     failed["source"], entries, chunk_analysis or analyze_outer_quote_regions(
-                        failed["source"], auto_quote_roles=policy), auto_quote_roles=policy)
+                        failed["source"], auto_quote_roles=policy or False), auto_quote_roles=policy or False)
             bracket_paragraphs = (get_bracket_paragraphs(
                 failed["source"], chunk_analysis or analyze_outer_quote_regions(failed["source"]),
                 bracket_roles)
@@ -6029,8 +6029,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 failed["source"], get_bracket_gate_rows(failed["source"], entries, bracket_paragraphs)
                 if bracket_paragraphs else entries, source_cut=source_cut, model_system=model_system,
                 quote_analysis=chunk_analysis,
-                auto_quote_roles=policy if chunk_analysis and (
-                    model_system or chunk_analysis.get("auto_quote_spans")) else False,
+                auto_quote_roles=policy if chunk_analysis and chunk_analysis.get("auto_quote_spans") else False,
                 quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
             # A dropped run of words (#1921) triggers retries during generation;
             # a pasted recovery reply with only that finding is accepted as before.
