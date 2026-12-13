@@ -171,16 +171,13 @@ class TagFormsTests(unittest.TestCase):
                     self.entry, [{"n": 0, "speaker": other}], source, known_names=names)
                 self.assertEqual(compatible, report["passed"], report)
 
-    def test_identity_join_keeps_the_literal_saint_spelling(self):
-        # A spelled Saint does not start a St. surname in the identity join, so the
-        # untitled SAINT CLARE stays a separate label from the proved MR. SAINT CLARE.
-        # The dotted form joins (see test_st_surname_with_and_without_a_title).
+    def test_identity_join_folds_saint_after_a_title(self):
         source = '“Bring the lantern.” said Mr. Saint Clare.'
         names = {"MR. SAINT CLARE", "DR. SAINT CLARE", "SAINT CLARE"}
         evidence = get_attribution_tag_evidence(self.entry, source, names)
         self.assertEqual({0: "MR. SAINT CLARE"}, evidence)
         for cached in (None, evidence):
-            for answer, passed in (("MR. SAINT CLARE", True), ("SAINT CLARE", False)):
+            for answer, passed in (("MR. SAINT CLARE", True), ("SAINT CLARE", True), ("DR. SAINT CLARE", False)):
                 with self.subTest(cached=cached is not None, answer=answer):
                     report = validate_attribution(
                         self.entry, [{"n": 0, "speaker": answer}], source,
@@ -429,3 +426,188 @@ class TagFormsTests(unittest.TestCase):
     def test_repeated_quote_remains_uncheckable(self):
         self.assertEqual({}, self.evidence('said Hallward.', ['BASIL HALLWARD'],
             '“Bring the lantern.” said Hallward.'))
+
+
+class SourceProofTests(unittest.TestCase):
+    def check_tag(self, source, names, expected, refused, *, text="Wait,", aliases=None):
+        entries = [{"type": "SPOKEN", "text": text}]
+        proofs, continuations = get_attribution_tag_proofs(entries, source, names, aliases)
+        self.assertEqual({}, continuations)
+        evidence = get_attribution_tag_evidence(entries, source, names, aliases)
+        self.assertEqual({0: expected} if expected else {}, evidence)
+        for answer in names:
+            for cached in (None, evidence):
+                with self.subTest(source=source, answer=answer, cached=cached is not None):
+                    report = validate_attribution(
+                        entries, [{"n": 0, "speaker": answer}], source, known_names=names,
+                        tag_evidence=cached, speaker_aliases=aliases)
+                    self.assertEqual(answer not in refused, report["passed"], report)
+                    if answer in refused:
+                        self.assertEqual(["speaker_contradicts_source_tag"],
+                                         [finding["code"] for finding in report["findings"]])
+        return proofs
+
+    def test_british_tags_keep_offsets_and_ignore_apostrophes(self):
+        names = {"MARA", "BEN"}
+        for opening, closing in (("‘", "’"), ("'", "'")):
+            for text in ("Wait,", "Can't O'Brien wait?"):
+                with self.subTest(opening=opening, text=text):
+                    source = f"{opening}{text}{closing} Mara said. Ben left."
+                    proof = self.check_tag(source, names, "MARA", {"BEN"}, text=text)[0]
+                    self.assertEqual("Mara", source[slice(*proof["name_bounds"])])
+                    self.assertEqual(text, source[slice(*proof["quote_bounds"])])
+        for source, text in (("Can't O'Brien wait? Mara said.", "t O"),
+                             ("'Wait!' Mara said, 'Go.'", "Wait!"),
+                             ("‘Wait,’ Mara said. ‘Wait,’ Ben said.", "Wait,"),
+                             ("“She cried, ‘Wait,’ Mara said.”", "Wait,"),
+                             ("“Wait,” Mara said. ‘Go.’", "Go."),
+                             ("‘Wait,’ Mara said. “Go.”", "Go."),
+                             ("‘Wait,’ Mara said, ‘Go.’", "Go.")):
+            with self.subTest(source=source):
+                self.check_tag(source, names, None, set(), text=text)
+        self.check_tag("'Wait,' said O'Brien.", {"O'BRIEN", "BEN"}, "O'BRIEN", {"BEN"})
+
+    def test_closing_tag_on_a_carried_quote_needs_a_known_opening(self):
+        names = {"MARA", "BEN"}
+        text = "under the stone,"
+        chunk = text + "” Mara whispered. Ben left."
+        self.check_tag(chunk, names, None, set(), text=text)
+        self.check_tag("“Look " + chunk, names, None, set(), text=text)
+        entries = [{"type": "SPOKEN", "text": part} for part in ("Look", text)]
+        self.assertEqual({1: "MARA"}, get_attribution_tag_evidence(entries, "“Look " + chunk, names))
+        self.check_tag("“Thunder the stone,” Mara said.", names, None, set(), text=text)
+        self.check_tag("“Look " + chunk + " " + text, names, None, set(), text=text)
+
+    def test_split_needs_the_matching_spoken_prefix_and_a_word_break(self):
+        for kind, prefix, opening in (("SPOKEN", "Hi,", "“Hi,” Ben said. “Look "),
+                                      ("NARRATOR", "Look", "“Look "),
+                                      ("SPOKEN", "Look-", "“Look-")):
+            with self.subTest(kind=kind, prefix=prefix):
+                entries = [{"type": kind, "text": prefix}, {"type": "SPOKEN", "text": "under the stone,"}]
+                source = opening + "under the stone,” Mara whispered."
+                self.assertNotIn(1, get_attribution_tag_evidence(entries, source, {"MARA", "BEN"}))
+
+    def test_crossing_quotes_leave_clean_siblings_on_both_sides(self):
+        source = "‘Wait,’ Mara said. ‘Stop “Stay,’ Ben said.” Bea said. ‘Go,’ Nita said."
+        names = {"MARA", "BEN", "BEA", "NITA"}
+        for text, expected in (("Wait,", "MARA"), ("Go,", "NITA"),
+                               ("Stop “Stay,", None), ("Stay,’ Ben said.", None)):
+            with self.subTest(text=text):
+                self.check_tag(source, names, expected, names - {expected} if expected else set(), text=text)
+
+    def test_crossing_chain_cannot_expose_nested_tags_or_change_auto(self):
+        from pass_quality import _get_outer_quote_intervals
+
+        paired = [(2, 10), (12, 16), (18, 30), (33, 36)]
+        singles = [(0, 1, 5, 5), (6, 7, 8, 8), (9, 10, 14, 14), (15, 16, 20, 20),
+                   (21, 22, 24, 24), (25, 26, 29, 29)]
+        self.assertIsNone(_get_outer_quote_intervals(paired, singles))
+        self.assertEqual([(33, 36)], _get_outer_quote_intervals(paired, singles, skip_crossings=True))
+
+    def test_saint_spellings_join_without_erasing_title_or_accent_conflicts(self):
+        for printed, listed in (("St.", "SAINT"), ("Saint", "ST.")):
+            source = f"“Wait,” said Mr. {printed} Clare."
+            titled = f"MR. {listed} CLARE"
+            for bare in ("ST. CLARE", "SAINT CLARE"):
+                with self.subTest(printed=printed, bare=bare):
+                    self.check_tag(source, {titled, bare, "BEA"}, titled, {"BEA"})
+        self.check_tag("“Wait,” said Mr. Saint Clare.", {"MR. ST. CLARE", "MR. SAINT CLÀRE"},
+                       "MR. ST. CLARE", {"MR. SAINT CLÀRE"})
+        self.check_tag("“Wait,” said St. Clare.", {"ST. DR. CLARE", "BEA"}, None, {"ST. DR. CLARE"})
+        self.check_tag("“Wait,” said St. Clàre.", {"MR. ST. CLARE", "DR. ST. JOHN"},
+                       None, {"DR. ST. JOHN"})
+        self.check_tag("“Wait,” said St. Clare.", {"MR. SAINT CLARE", "ST. CLARE", "BEA"},
+                       "ST. CLARE", {"BEA"})
+
+    def test_dotted_titles_keep_initials_and_the_surname(self):
+        for title in ("Mr.", "Ms.", "Dr.", "Mrs.", "Missus"):
+            for initials in ("J.", "J. R."):
+                name = f"{title} {initials} Vale"
+                expected = name.replace("Missus", "Mrs.").upper()
+                for tag in (f"said {name}.", f"{name} said."):
+                    with self.subTest(tag=tag):
+                        source = "“Wait,” " + tag
+                        proof = self.check_tag(source, {expected, "BEA"}, expected, {"BEA"})[0]
+                        self.assertEqual(name, source[slice(*proof["name_bounds"])])
+        self.check_tag("“Wait,” said Mrs. J. R. Vale.", {"MRS. J. R. VALE", "MRS. J. VALE"},
+                       "MRS. J. R. VALE", {"MRS. J. VALE"})
+        self.check_tag("“Wait,” said Mr. J. Vale.", {"MR. J. VALE", "MRS. J. VALE"},
+                       "MR. J. VALE", {"MRS. J. VALE"})
+        for title in ("Mr.", "Ms.", "Dr."):
+            with self.subTest(title=title):
+                self.check_tag(f"“Wait,” said {title} J. Vale.", {"J. VALE", "BEA"}, "J. VALE", {"BEA"})
+
+    def test_lowercase_letter_does_not_extend_the_tag_past_a_period(self):
+        from pass_quality import _get_direct_speech_tag
+
+        self.assertIsNone(_get_direct_speech_tag(" said Mrs. j. Vale.", set()))
+
+    def test_unresolved_st_surnames_with_an_initial_do_not_conflict(self):
+        for subject, answer in (("St. J. Rivers", "ST. JOHN RIVERS"),
+                                ("St. J. Rivers", "ST. RIVERS"),
+                                ("Mr. St. J. Rivers", "MR. ST. RIVERS"),
+                                ("St. A. Moss", "ST. MOSS"),
+                                ("St. Moss", "ST. A. MOSS"),
+                                ("St. Moss", "ST. A MOSS")):
+            with self.subTest(subject=subject, answer=answer):
+                self.check_tag(f"“Wait,” said {subject}.", {answer, "BEA"}, None, set())
+        self.check_tag("“Wait,” said Mr. St. J. Rivers.", {"MRS. ST. RIVERS", "BEA"},
+                       None, {"MRS. ST. RIVERS"})
+
+    def test_only_a_single_letter_st_surname_word_is_an_initial(self):
+        self.check_tag("“Wait,” said St. Jo. Rivers.", {"ST. CLARE", "BEA"}, None, {"ST. CLARE"})
+        self.check_tag("“Wait,” said St. Clare.", {"ST. JOHN A. RIVERS", "BEA"},
+                       None, {"ST. JOHN A. RIVERS"})
+
+    def test_unresolved_st_surnames_distinguish_clare_from_john(self):
+        self.check_tag("“Wait,” said St. John.", {"MR. ST. JOHN RIVERS", "BEA"}, None, set())
+        for spelling in ("St.", "Saint"):
+            for first, other in (("Clare", "John"), ("John", "Clare")):
+                with self.subTest(spelling=spelling, first=first):
+                    same = f"MR. {spelling} {first}".upper()
+                    wrong = f"DR. {spelling} {other}".upper()
+                    self.check_tag(f"“Wait,” said St. {first}.",
+                                   {same, f"DR. {spelling} {first}".upper(), wrong, "BEA"}, None, {wrong})
+                    bare = f"ST. {first}".upper()
+                    different = f"SAINT {other}".upper()
+                    self.check_tag(f"“Wait,” said Mr. {spelling} {first}.",
+                                   {bare, different, "BEA"}, None, {different})
+
+    def test_mrs_st_clare_does_not_identify_the_untitled_person(self):
+        source = "“Wait,” said Mrs. St. Clare."
+        names = {"ST. CLARE", "MR. ST. CLARE", "BEA"}
+        self.check_tag(source, names, None, {"MR. ST. CLARE"})
+        self.check_tag(source, names | {"MRS. ST. CLARE"}, "MRS. ST. CLARE", names)
+
+    def test_saint_after_a_title_needs_one_compatible_roster_name(self):
+        for printed, listed in (("Saint", "ST."), ("St.", "SAINT")):
+            for surname in ("John", "Clare"):
+                with self.subTest(printed=printed, surname=surname):
+                    source = f"“Wait,” said Mr. {printed} {surname}."
+                    names = {f"MR. {listed} JOHN", f"MR. {listed} CLARE"}
+                    expected = f"MR. {listed} {surname}".upper()
+                    self.check_tag(source, names, expected, names - {expected})
+                    self.check_tag(source, {"ST. " + surname.upper(), "BEA"}, None, set())
+        self.check_tag("“Wait,” said Mr. Saint John.", {"MR. ST. JOHN", "MR ST JOHN", "BEA"},
+                       None, set())
+        self.check_tag("“Wait,” said Mr. Saint John.", {"MR. SAINT JOHN RIVERS", "BEA"},
+                       "MR. SAINT JOHN RIVERS", {"BEA"})
+        self.check_tag("“Wait,” said Saint Clare.", {"MR. ST. CLARE", "BEA"}, None, {"MR. ST. CLARE"})
+
+    def test_mrs_initial_keeps_surname_in_proof_and_unresolved_subject(self):
+        for tag in ("said Mrs. J. Vale.", "Mrs. J. Vale said."):
+            with self.subTest(tag=tag):
+                source = "“Wait,” " + tag
+                names = {"MR. J. VALE", "MRS. J. VALE", "J. VALE", "BEA"}
+                proof = self.check_tag(source, names, "MRS. J. VALE", names - {"MRS. J. VALE"})[0]
+                self.assertEqual("Mrs. J. Vale", source[slice(*proof["name_bounds"])])
+                unresolved = self.check_tag(source, {"J. VALE", "BEA"}, None, set())
+                self.assertEqual({0: "Mrs. J. Vale"}, unresolved.unresolved_titles)
+                self.check_tag(source, names | {"MRS J VALE"}, None, {"MR. J. VALE", "J. VALE"})
+
+    def test_sr_alias_abstains_but_sister_does_not_mean_senior(self):
+        for target in ("SISTER ADA VALE", "SAINT ADA VALE"):
+            self.check_tag("“Wait,” said Sr. Vale.", {target, "BEA"}, None, set(),
+                           aliases={"VALE": target})
+        self.check_tag("“Wait,” said Sister Mary.", {"SR MARY", "MARY SR", "BEA LEE"},
+                       "SISTER MARY", {"MARY SR", "BEA LEE"})
