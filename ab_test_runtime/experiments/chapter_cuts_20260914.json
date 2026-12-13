@@ -1,6 +1,6 @@
 {
  "books": {
-  "index18": {
+  "setcx18": {
    "entries": 2577,
    "gold_rows": 92,
    "pattern": "^Chapter \\d+:",
@@ -14,10 +14,10 @@
    "control_gold_rows_within_25_after_cut": 0,
    "fixed_windows": 104
   },
-  "owarimonogatari3": {
+  "seriesd3": {
    "entries": 3949,
    "gold_rows": 162,
-   "pattern": "^\\[Owarimonogatari 3\\] Mayoi Hell \\d{3}",
+   "pattern": "^\\[seriesd 3\\] Mayoi Hell \\d{3}",
    "chapter": [
     128
    ],
@@ -32,7 +32,7 @@
    "control_gold_rows_within_25_after_cut": 4,
    "fixed_windows": 158
   },
-  "mushoku16": {
+  "seriesa16": {
    "entries": 1916,
    "gold_rows": 133,
    "pattern": "^(\u25a0|-{5,})[ \\t]*(\\n|$)",
@@ -60,10 +60,10 @@
    "control_gold_rows_within_25_after_cut": 10,
    "fixed_windows": 77
   },
-  "grimgar03": {
+  "seriesb03": {
    "entries": 2603,
    "gold_rows": 385,
-   "pattern": "^Grimgar of Fantasy and Ash: Volume 3\\n+\\d{1,2}\\. [A-Z]",
+   "pattern": "^seriesb of Fantasy and Ash: Volume 3\\n+\\d{1,2}\\. [A-Z]",
    "chapter": [
     177,
     874,
@@ -110,10 +110,10 @@
   },
   "args": {
    "books": [
-    "index18",
-    "owarimonogatari3",
-    "mushoku16",
-    "grimgar03"
+    "setcx18",
+    "seriesd3",
+    "seriesa16",
+    "seriesb03"
    ],
    "batch_size": 25,
    "seed": 0,

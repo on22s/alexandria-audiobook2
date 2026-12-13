@@ -1,7 +1,7 @@
 """Does the adapter generalise beyond four translated light novels?
 
-Every accuracy in this ledger comes from grimgar03, index18, mushoku16 and
-owarimonogatari3 - four contemporary Japanese web novels in English
+Every accuracy in this ledger comes from seriesb03, setcx18, seriesa16 and
+seriesd3 - four contemporary Japanese web novels in English
 translation, 772 rows. Whether +5.4 is a property of the adapter or of that
 corpus has never been tested, and I wrongly described testing it as blocked on
 hand-labelling.
@@ -19,7 +19,7 @@ the ledger's:
   richer labels     quote type (explicit / implicit / anaphoric) and character
                     category come from PDNC, so results stratify in ways our
                     own fixtures never could.
-  larger roster     Pride and Prejudice has 74 characters against grimgar03's
+  larger roster     Pride and Prejudice has 74 characters against seriesb03's
                     21, so the selection problem is harder per line.
 
 READINGS, fixed before running:

@@ -3,6 +3,7 @@ import contextlib
 import copy
 import gc
 import hashlib
+import importlib.metadata
 import io
 import json
 from pathlib import Path
@@ -58,7 +59,7 @@ class TrainingFixture:
                 save_file({name:parameter.detach().clone() for name,parameter in fixture.talker.named_parameters()},str(path/'adapter_model.safetensors'))
                 LoraConfig(r=2,lora_alpha=4,target_modules=['q_proj']).save_pretrained(path)
         self.adapter=Adapter();self.hf=SimpleNamespace(talker=self.talker)
-        self.args=SimpleNamespace(data_dir=str(self.data),output_dir=str(self.output),model_name='private CPU fixture',epochs=epochs,lr=0.01,
+        self.args=SimpleNamespace(data_dir=str(self.data),output_dir=str(self.output),model_name=str(self.data),epochs=epochs,lr=0.01,
             lora_r=2,lora_alpha=4,gradient_accumulation_steps=grad_accum,batch_size=1,device=device,language='english',max_audio_seconds=30,
             target_loss=target_loss,seed=None,candidate_checkpoints=2)
         self.logs=io.StringIO();self.original_adamw=torch.optim.AdamW
@@ -100,6 +101,71 @@ class TrainingFixture:
             yield
 
 class TrainingOOMLoopTests(unittest.TestCase):
+    def test_training_pins_and_records_the_same_base_for_every_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = TrainingFixture(tmp, ['success'], epochs=2)
+            fixture.args.model_name = 'owner/base'
+            revision = 'a' * 40
+            snapshot = Path(tmp, 'snapshots', revision)
+            (snapshot / 'speech_tokenizer').mkdir(parents=True)
+            files = {'config.json': b'{}', 'model.safetensors': b'weights',
+                     'speech_tokenizer/model.safetensors': b'codec', 'vocab.json': b'{"a":1}'}
+            for name, data in files.items():
+                (snapshot / name).write_bytes(data)
+            (snapshot / 'README.md').write_text('not a model input')
+            versions = {name: 'fake-' + name for name in
+                        ('transformers', 'peft', 'qwen_tts', 'accelerate', 'soundfile')}
+            with fixture.patches(), patch('huggingface_hub.snapshot_download', return_value=str(snapshot)) as fetch, \
+                    patch('importlib.metadata.version', side_effect=versions.__getitem__), \
+                    patch.object(torch, '__version__', '2.7+rocm6'), \
+                    patch.object(torch.version, 'hip', '6.0'), patch.object(torch.version, 'cuda', None):
+                loader = sys.modules['qwen_tts'].Qwen3TTSModel
+                def load(path, **kwargs):
+                    self.assertEqual(str(snapshot), path)
+                    # A later checkpoint must keep the hashes captured at startup.
+                    (snapshot / 'config.json').write_bytes(b'changed')
+                    return SimpleNamespace(processor=object(), model=fixture.hf)
+                loader.from_pretrained = load
+                train_lora.train(fixture.args)
+            fetch.assert_called_once_with(
+                repo_id='owner/base',
+                allow_patterns=['*.safetensors', '*.bin', '*.json', '*.txt', '*.model', '*.tiktoken', '*.jinja'])
+            metadata = list(fixture.output.rglob('training_meta.json'))
+            self.assertTrue((fixture.output / 'training_meta.json') in metadata)
+            self.assertGreater(len(metadata), 1)
+            for path in metadata:
+                saved = json.loads(path.read_text())
+                self.assertEqual(revision, saved['base_revision'])
+                self.assertEqual({name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
+                                 saved['base_files_sha256'])
+                self.assertEqual({**versions, 'torch': '2.7+rocm6', 'torch_hip': '6.0', 'torch_cuda': None},
+                                 saved['package_versions'])
+
+    def test_missing_distribution_is_saved_as_null(self):
+        def version(package):
+            if package == 'accelerate':
+                raise importlib.metadata.PackageNotFoundError(package)
+            return 'fake-' + package
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = TrainingFixture(tmp, ['success'])
+            with fixture.patches(), patch('importlib.metadata.version', side_effect=version):
+                train_lora.train(fixture.args)
+            saved = json.loads((fixture.output / 'training_meta.json').read_text())
+            self.assertIsNone(saved['package_versions']['accelerate'])
+            self.assertEqual('fake-soundfile', saved['package_versions']['soundfile'])
+
+    def test_local_base_has_no_invented_revision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = TrainingFixture(tmp, ['success'])
+            (fixture.data / 'config.json').write_bytes(b'{}')
+            with fixture.patches(), patch('huggingface_hub.snapshot_download') as fetch:
+                train_lora.train(fixture.args)
+            fetch.assert_not_called()
+            saved = json.loads((fixture.output / 'training_meta.json').read_text())
+            self.assertIsNone(saved['base_revision'])
+            self.assertEqual(hashlib.sha256(b'{}').hexdigest(), saved['base_files_sha256']['config.json'])
+
     def test_completed_training_logs_only_the_adapter_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = TrainingFixture(tmp, ['success'])

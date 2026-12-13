@@ -7,8 +7,8 @@ worked or failed in `RECIPES.md`; this is the one-page record of what the
 batch taught.
 
 Instrument, unless stated: the product harness `lora_serving_eval.py` at
-batch 25, four clean-gold books (grimgar03, index18, mushoku16,
-owarimonogatari3, 768 rows), paired base/LoRA on one server, temperature 0.
+batch 25, four clean-gold books (seriesb03, setcx18, seriesa16,
+seriesd3, 768 rows), paired base/LoRA on one server, temperature 0.
 Voice fidelity: `library_voice_fidelity.py`, ECAPA, 20 val lines.
 
 ## What changed a decision
@@ -22,8 +22,8 @@ Voice fidelity: `library_voice_fidelity.py`, ECAPA, 20 val lines.
 | 4 | **Prosodic pruning is a cleaner, not a repair** (Chalamandaris et al., LREC 2014) | +0.06–0.10 ECAPA on the two mid-range REBUILD datasets, nothing or harm on the three different-people mixtures; two control retrains agree within 0.04 | `prune_retrain__<adapter>__fidelity.json` ×5; GOALS 2.7 |
 | 5 | **Quotes-vs-narration training data is not a lever** (Piits et al. 2022; LibriQuote 2026) | reader 4992: narration wins both held-out columns; reader 2033: quotes wins both — the sign flips by reader | `run_chains/libriquote_{4992,2033}_20260913.sh` artifacts; GOALS 2.7 |
 | 6 | **ReadAlong forced alignment** finds boundaries whisper.cpp misses in Japanese (SIGUL 2022) | 10/10 boundaries in EN/JA/ZH (whisper.cpp base: 5/10 JA); consistent 0.28 s early bias, RTF 0.03 | `readalong_probe.py` output in the ASR bench dir; not yet in the preparer |
-| 7 | **novelshare hashes can publish the light-novel gold** (Amalvy et al., ACL 2026) | identical edition 100%; 3.5% edition drift → 76–86% of quote spans realign (index18 66%); index18's real 2026-08-19 damage → 30–40% | `novelshare_probe.py` output; memory `papers_20260913_review` |
-| 8 | **Play scripts (DraCor, CC0) teach nothing the product window uses** — first clean evidence the losing books need *frame* training | English plays 61.7 → 57.8, **−3.9** (p=0.034); mixed 6-language 61.7 → 62.2, +0.5 (p=0.82); only mushoku16 (bare dialogue) gains, +7/+12 of 133 | `lora_serving_eval__qwen3-14b-dracor-{en,mixed}-a6000-product-batch25-20260913.json`; GOALS 1.2 registered prediction + result; PR #558 |
+| 7 | **novelshare hashes can publish the light-novel gold** (Amalvy et al., ACL 2026) | identical edition 100%; 3.5% edition drift → 76–86% of quote spans realign (setcx18 66%); setcx18's real 2026-08-19 damage → 30–40% | `novelshare_probe.py` output; memory `papers_20260913_review` |
+| 8 | **Play scripts (DraCor, CC0) teach nothing the product window uses** — first clean evidence the losing books need *frame* training | English plays 61.7 → 57.8, **−3.9** (p=0.034); mixed 6-language 61.7 → 62.2, +0.5 (p=0.82); only seriesa16 (bare dialogue) gains, +7/+12 of 133 | `lora_serving_eval__qwen3-14b-dracor-{en,mixed}-a6000-product-batch25-20260913.json`; GOALS 1.2 registered prediction + result; PR #558 |
 | 9 | **Qwen3.8-27B author-balanced adapter hurts at batch 25** and it is mostly the output contract | −2.9, 54 windows blank; JSON-schema rerun in flight on tnr-0 | `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-*.json`; RECIPES row |
 
 ## Nulls worth not repeating
@@ -36,7 +36,7 @@ Voice fidelity: `library_voice_fidelity.py`, ECAPA, 20 val lines.
   The gap is still in the original runs' settings — undiagnosed.
 - **Chapter-aware chunking (issue #522 §10) can barely reach the product's
   attribution window.** In the clean-gold segmentation most chapter
-  headings sit inside a narration entry (owarimonogatari3: 1 of 11 starts
+  headings sit inside a narration entry (seriesd3: 1 of 11 starts
   an entry), so window cuts touch 28 of 768 gold rows. A/B (fixed vs
   chapter cuts vs matched random cuts) running on tnr-1; implementing #522
   §10 properly means splitting headings at segmentation, not at windowing.

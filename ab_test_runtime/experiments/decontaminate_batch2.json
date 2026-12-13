@@ -7,7 +7,7 @@
   {
    "adapter": "gravelly_baritone_50s_m_scifi",
    "role": "failure",
-   "dataset": "narrator_scott_brick_foundation_s_edge_b005wl4r7e_char1_vol01",
+   "dataset": "local_dataset_028",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_1211.wav",
@@ -22,7 +22,7 @@
   {
    "adapter": "husky_alto_40s_f",
    "role": "failure",
-   "dataset": "narrator_amy_landon_a_memory_called_empire_teixcalaan_book_1_1250318955_char1_vol01",
+   "dataset": "local_dataset_012",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_1603.wav",
@@ -37,7 +37,7 @@
   {
    "adapter": "husky_baritone_20s_m_supernatural",
    "role": "failure",
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char1_vol01",
+   "dataset": "local_dataset_046",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": null,
    "old_ecapa_contaminated": 0.0526,
@@ -49,7 +49,7 @@
   {
    "adapter": "husky_baritone_35s_m",
    "role": "failure",
-   "dataset": "narrator_peter_kenny_sword_of_destiny_char1_vol01",
+   "dataset": "local_dataset_024",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_2401.wav",
@@ -64,7 +64,7 @@
   {
    "adapter": "husky_baritone_40s_m_1",
    "role": "failure",
-   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char2_vol01",
+   "dataset": "local_dataset_042",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_1402.wav",
@@ -79,7 +79,7 @@
   {
    "adapter": "husky_baritone_40s_m_2",
    "role": "failure",
-   "dataset": "narrator_scott_brick_foundation_s_edge_b005wl4r7e_char2_vol01",
+   "dataset": "local_dataset_022",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_4809.wav",
@@ -94,7 +94,7 @@
   {
    "adapter": "husky_baritone_40s_m_scifi",
    "role": "failure",
-   "dataset": "narrator_jon_lindstrom_nightfall_and_other_stories_059341635x_char1_vol01",
+   "dataset": "local_dataset_013",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_3005.wav",
@@ -109,7 +109,7 @@
   {
    "adapter": "husky_baritone_50s_m_gothic",
    "role": "failure",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char1_vol01",
+   "dataset": "local_dataset_058",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_0201.wav",
@@ -124,7 +124,7 @@
   {
    "adapter": "husky_baritone_50s_m_military",
    "role": "failure",
-   "dataset": "narrator_tim_gerard_reynolds_age_of_war_char1_vol01",
+   "dataset": "local_dataset_011",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_4201.wav",
@@ -139,7 +139,7 @@
   {
    "adapter": "husky_soprano_20s_f",
    "role": "failure",
-   "dataset": "narrator_brittney_karbowski_reincarnated_slime_char1_vol01",
+   "dataset": "local_dataset_031",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_2604.wav",

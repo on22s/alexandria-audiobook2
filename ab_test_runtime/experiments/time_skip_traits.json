@@ -233,8 +233,8 @@
   },
   "args": {
    "run": [
-    "/home/fakemitch/pinokio/cache/TMPDIR/claude-1000/-home-fakemitch-pinokio-api-alexandria-audiobook2-git/473a68de-a26e-4243-8b6c-7bf350fa0bbe/scratchpad/mushoku/run1.json.threepass_checkpoint.json",
-    "/home/fakemitch/pinokio/cache/TMPDIR/claude-1000/-home-fakemitch-pinokio-api-alexandria-audiobook2-git/473a68de-a26e-4243-8b6c-7bf350fa0bbe/scratchpad/mushoku/run2.json.threepass_checkpoint.json"
+    "/home/fakemitch/pinokio/cache/TMPDIR/claude-1000/-home-fakemitch-pinokio-api-alexandria-audiobook2-git/473a68de-a26e-4243-8b6c-7bf350fa0bbe/scratchpad/seriesa/run1.json.threepass_checkpoint.json",
+    "/home/fakemitch/pinokio/cache/TMPDIR/claude-1000/-home-fakemitch-pinokio-api-alexandria-audiobook2-git/473a68de-a26e-4243-8b6c-7bf350fa0bbe/scratchpad/seriesa/run2.json.threepass_checkpoint.json"
    ],
    "output": "../ab_test_runtime/experiments/time_skip_traits.json"
   }

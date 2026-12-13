@@ -1,6 +1,6 @@
 {
  "experiment": "custom_voice_instruct_drift",
- "script": "Arc 1 - Volume 1.json",
+ "script": "local_volume001.json",
  "speaker": "NARRATOR",
  "voice": "Ryan",
  "seed": 42,
@@ -4373,7 +4373,7 @@
    "harness_sha256": "be988c6ace002bc964270995801fcdc5710d7ab59c73bcb2758da4449ac0903f"
   },
   "args": {
-   "script": "Arc 1 - Volume 1.json",
+   "script": "local_volume001.json",
    "voice": "Ryan",
    "lines": 120,
    "anchor_lines": 8,

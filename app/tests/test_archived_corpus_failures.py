@@ -142,6 +142,48 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
                                  result.stdout.splitlines()[0].split("\t")[:3])
                 self.assertEqual(["plain.zip", "plain"], result.stdout.splitlines()[2].split("\t")[1:3])
 
+    def test_unreadable_local_inputs_fail_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mapping = root / '.local_books.tsv'
+            mapping.write_text('local_book_a\tSample Orbit\n')
+            mapping.chmod(0)
+            for helper in ('get_local_book "$1" local_book_a', 'get_local_dataset_rows "$1" "$1/missing.tsv" "$2"'):
+                if helper.startswith('get_local_book ') and os.geteuid() == 0:
+                    continue  # Root can read mode 000.
+                with self.subTest(helper=helper):
+                    result = subprocess.run(['bash', '-c', 'source "$3" && ' + helper, 'test', str(root),
+                                             sys.executable, str(ROOT / 'run_chains/lib/local_books.sh')],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(1, result.returncode)
+                    self.assertEqual('', result.stdout)
+                    if helper.startswith('get_local_book '):
+                        self.assertIn('Provide the ignored .local_books.tsv', result.stderr)
+
+    def test_dataset_ids_restore_exact_inputs_without_changing_the_tag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            listing = root / 'rows.json'
+            listing.write_text(json.dumps({'books': [{'dataset': 'local_dataset_001.zip',
+                                                      'book': 'local_source_001'},
+                                                     {'dataset': 'local_dataset_001.zip',
+                                                      'book': 'local_source_001', 'tag': 'prior_gate'}]}))
+            mapping = root / '.local_books.tsv'
+            for missing in ('local_source_001', 'local_dataset_001', None):
+                with self.subTest(missing=missing):
+                    entries = {'local_source_001': 'Sample $USER & Orbit', 'local_dataset_001': "Pilot's [a].zip"}
+                    mapping.write_text(''.join(f'{k}\t{v}\n' for k, v in entries.items() if k != missing))
+                    result = subprocess.run(['bash', '-c', 'source "$3" && get_local_dataset_rows "$1" "$1/rows.json" "$2"',
+                                             'test', str(root), sys.executable, str(ROOT / 'run_chains/lib/local_books.sh')],
+                                            capture_output=True, text=True, timeout=10)
+                    if missing:
+                        self.assertEqual(1, result.returncode)
+                        self.assertIn(missing, result.stderr)
+                    else:
+                        self.assertEqual(0, result.returncode, result.stderr)
+                        self.assertEqual("local_dataset_001.zip\tPilot's [a].zip\tSample $USER & Orbit\t\n"
+                                         "prior_gate\tPilot's [a].zip\tSample $USER & Orbit\t\n", result.stdout)
+
     def test_restored_zip_name_keeps_ampersand_and_drops_crlf(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

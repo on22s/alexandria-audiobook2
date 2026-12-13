@@ -336,7 +336,7 @@
   "chars": 601
  },
  {
-  "text": "REZERO Vol. 1.",
+  "text": "TA0001 Vol. 1.",
   "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/f1d1749695aa.wav",
   "band": "verbalization",
   "speaker": "NARRATOR",
@@ -344,7 +344,7 @@
   "chars": 14
  },
  {
-  "text": "REZERO KARA HAJIMERU ISEKAI SEIKATSU Vol. 1.",
+  "text": "TA0001 synthetic subtitle entry 0001 Vol. 1.",
   "wav": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/validation_audio/2a39daf299ef.wav",
   "band": "verbalization",
   "speaker": "NARRATOR",

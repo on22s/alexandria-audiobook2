@@ -146,7 +146,7 @@ class CheckedInProfileDefaultsTest(unittest.TestCase):
 
 class RosterAttestationTest(unittest.TestCase):
     """A single hallucinated speaker enters the roster and is then fed back to
-    every later batch as a known character. Measured on mushoku16: WEARING was
+    every later batch as a known character. Measured on seriesa16: WEARING was
     invented at entry 11 and propagated to 1,106 - 89 entries in one arm, and
     it reproduced in all three arms.
 

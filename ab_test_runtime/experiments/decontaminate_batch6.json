@@ -7,7 +7,7 @@
   {
    "adapter": "warm_baritone_50s_m_gothic",
    "role": "failure",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char5_vol01",
+   "dataset": "local_dataset_074",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_5802.wav",
@@ -22,7 +22,7 @@
   {
    "adapter": "warm_bass_50s_m_fantasy",
    "role": "failure",
-   "dataset": "narrator_michael_kramer_the_local_book_d_char1_vol01",
+   "dataset": "local_dataset_004",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_0211.wav",
@@ -37,7 +37,7 @@
   {
    "adapter": "warm_mezzo_20s_f_anime",
    "role": "failure",
-   "dataset": "narrator_cristina_vee_nekomonogatari_char1_vol01",
+   "dataset": "local_dataset_040",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_2002.wav",
@@ -52,7 +52,7 @@
   {
    "adapter": "warm_mezzo_30s_f",
    "role": "failure",
-   "dataset": "narrator_kate_reading_a_natural_history_of_dragons_char1_vol01",
+   "dataset": "local_dataset_027",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_2608.wav",
@@ -67,7 +67,7 @@
   {
    "adapter": "warm_mezzo_30s_f_fantasy_1",
    "role": "failure",
-   "dataset": "narrator_emily_woo_zeller_red_winter_the_complete_trilogy_b0d1z63lzd_char1_vol01",
+   "dataset": "local_dataset_007",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_0810.wav",
@@ -82,7 +82,7 @@
   {
    "adapter": "warm_tenor_20s_m",
    "role": "failure",
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char4_vol01",
+   "dataset": "local_dataset_059",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_0200.wav",
@@ -97,7 +97,7 @@
   {
    "adapter": "warm_tenor_20s_m_scifi",
    "role": "failure",
-   "dataset": "narrator_luci_christian_full_metal_panic_char1_vol01",
+   "dataset": "local_dataset_075",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_0014.wav",
@@ -112,7 +112,7 @@
   {
    "adapter": "warm_tenor_30s_m_1",
    "role": "failure",
-   "dataset": "narrator_john_lee_spellmonger_spellmonger_book_1_b01n264eek_char1_vol01",
+   "dataset": "local_dataset_015",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_0612.wav",
@@ -127,7 +127,7 @@
   {
    "adapter": "warm_tenor_30s_m_2",
    "role": "failure",
-   "dataset": "narrator_kirby_heyborne_out_of_house_and_home_fred_the_vampire_accountant_series_book_7_b09d1hqbvy_char1_vol01",
+   "dataset": "local_dataset_025",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_1611.wav",
@@ -142,7 +142,7 @@
   {
    "adapter": "warm_tenor_30s_m_gothic",
    "role": "failure",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char7_vol01",
+   "dataset": "local_dataset_047",
    "trained_on": "[DATA] Found 180 entries in train/metadata.jsonl (20 held out in val/ and NOT trained on)",
    "medoid_reference": {
     "clip": "sample_3205.wav",

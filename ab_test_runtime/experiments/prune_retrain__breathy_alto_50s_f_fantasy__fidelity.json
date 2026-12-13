@@ -5,14 +5,14 @@
  "ecapa_error": null,
  "results": [
   {
-   "adapter": "narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515",
-   "dataset": "narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control",
+   "adapter": "local_dataset_014_control_1789348515",
+   "dataset": "local_dataset_014_control",
    "num_samples_trained": 180,
    "final_loss": 3.989025633864933,
    "rows": [
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3006.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_0.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3006.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_0.wav",
      "dur_ratio": 1.059,
      "vtl_ratio": 1.0389,
      "f0_median_ratio": 1.0468,
@@ -23,8 +23,8 @@
      "ecapa": 0.2461240589618683
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3009.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_1.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3009.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_1.wav",
      "dur_ratio": 1.142,
      "vtl_ratio": 1.0571,
      "f0_median_ratio": 0.8289,
@@ -35,8 +35,8 @@
      "ecapa": 0.2940860092639923
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3028.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_2.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3028.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_2.wav",
      "dur_ratio": 1.086,
      "vtl_ratio": 1.0527,
      "f0_median_ratio": 1.8444,
@@ -47,8 +47,8 @@
      "ecapa": 0.4713843762874603
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3058.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_3.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3058.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_3.wav",
      "dur_ratio": 1.039,
      "vtl_ratio": 0.9781,
      "f0_median_ratio": 0.9603,
@@ -59,8 +59,8 @@
      "ecapa": 0.48418986797332764
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3059.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_4.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3059.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_4.wav",
      "dur_ratio": 1.016,
      "vtl_ratio": 0.9834,
      "f0_median_ratio": 1.2489,
@@ -71,8 +71,8 @@
      "ecapa": 0.3996175229549408
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3063.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_5.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3063.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_5.wav",
      "dur_ratio": 0.967,
      "vtl_ratio": 0.9732,
      "f0_median_ratio": 1.139,
@@ -83,8 +83,8 @@
      "ecapa": 0.4635506570339203
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3075.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_6.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3075.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_6.wav",
      "dur_ratio": 0.942,
      "vtl_ratio": 0.9655,
      "f0_median_ratio": 1.4057,
@@ -95,8 +95,8 @@
      "ecapa": 0.3569706380367279
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3080.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_7.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3080.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_7.wav",
      "dur_ratio": 1.158,
      "vtl_ratio": 0.9495,
      "f0_median_ratio": 1.2674,
@@ -107,8 +107,8 @@
      "ecapa": 0.07764357328414917
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3084.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_8.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3084.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_8.wav",
      "dur_ratio": 1.026,
      "vtl_ratio": 1.0717,
      "f0_median_ratio": 1.1029,
@@ -119,8 +119,8 @@
      "ecapa": 0.28145718574523926
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3098.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_9.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3098.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_9.wav",
      "dur_ratio": 0.854,
      "vtl_ratio": 1.054,
      "f0_median_ratio": 1.0475,
@@ -131,8 +131,8 @@
      "ecapa": 0.2856743633747101
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3104.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_10.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3104.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_10.wav",
      "dur_ratio": 0.855,
      "vtl_ratio": 0.9334,
      "f0_median_ratio": 0.687,
@@ -143,8 +143,8 @@
      "ecapa": 0.18834158778190613
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3105.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_11.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3105.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_11.wav",
      "dur_ratio": 1.449,
      "vtl_ratio": 1.0392,
      "f0_median_ratio": 0.8315,
@@ -155,8 +155,8 @@
      "ecapa": 0.20537523925304413
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3128.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_12.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3128.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_12.wav",
      "dur_ratio": 1.047,
      "vtl_ratio": 1.0677,
      "f0_median_ratio": 1.6723,
@@ -167,8 +167,8 @@
      "ecapa": 0.385916531085968
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3129.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_13.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3129.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_13.wav",
      "dur_ratio": 1.042,
      "vtl_ratio": 1.0084,
      "f0_median_ratio": 0.863,
@@ -179,8 +179,8 @@
      "ecapa": 0.2876507639884949
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3136.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_14.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3136.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_14.wav",
      "dur_ratio": 0.474,
      "vtl_ratio": 1.7948,
      "f0_median_ratio": 1.1096,
@@ -191,8 +191,8 @@
      "ecapa": 0.34279853105545044
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3160.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_15.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3160.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_15.wav",
      "dur_ratio": 1.062,
      "vtl_ratio": 1.0158,
      "f0_median_ratio": 1.3623,
@@ -203,8 +203,8 @@
      "ecapa": 0.09207570552825928
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3164.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_16.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3164.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_16.wav",
      "dur_ratio": 0.986,
      "vtl_ratio": 1.0013,
      "f0_median_ratio": 1.2245,
@@ -215,8 +215,8 @@
      "ecapa": 0.29380494356155396
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3173.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_17.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3173.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_17.wav",
      "dur_ratio": 1.241,
      "vtl_ratio": 0.9826,
      "f0_median_ratio": 1.6061,
@@ -227,8 +227,8 @@
      "ecapa": 0.2839159369468689
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3185.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_18.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3185.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_18.wav",
      "dur_ratio": 1.105,
      "vtl_ratio": 0.9981,
      "f0_median_ratio": 1.1004,
@@ -239,8 +239,8 @@
      "ecapa": 0.3800530433654785
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/sample_3190.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_control_1789348515/gen_19.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/sample_3190.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_control_1789348515/gen_19.wav",
      "dur_ratio": 1.532,
      "vtl_ratio": 0.9974,
      "f0_median_ratio": 1.1162,
@@ -258,14 +258,14 @@
    "ecapa": 0.2939
   },
   {
-   "adapter": "narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690",
-   "dataset": "narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned",
+   "adapter": "local_dataset_014_pruned_1789348690",
+   "dataset": "local_dataset_014_pruned",
    "num_samples_trained": 160,
    "final_loss": 4.057511281967163,
    "rows": [
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3006.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_0.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3006.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_0.wav",
      "dur_ratio": 1.091,
      "vtl_ratio": 0.9775,
      "f0_median_ratio": 0.8406,
@@ -276,8 +276,8 @@
      "ecapa": 0.5603470802307129
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3028.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_1.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3028.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_1.wav",
      "dur_ratio": 1.171,
      "vtl_ratio": 1.0247,
      "f0_median_ratio": 1.8444,
@@ -288,8 +288,8 @@
      "ecapa": 0.4052451550960541
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3058.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_2.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3058.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_2.wav",
      "dur_ratio": 1.326,
      "vtl_ratio": 0.9768,
      "f0_median_ratio": 1.3659,
@@ -300,8 +300,8 @@
      "ecapa": 0.42651811242103577
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3063.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_3.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3063.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_3.wav",
      "dur_ratio": 0.758,
      "vtl_ratio": 0.949,
      "f0_median_ratio": 1.1098,
@@ -312,8 +312,8 @@
      "ecapa": 0.33321958780288696
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3075.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_4.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3075.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_4.wav",
      "dur_ratio": 1.108,
      "vtl_ratio": 0.963,
      "f0_median_ratio": 1.0968,
@@ -324,8 +324,8 @@
      "ecapa": 0.38222962617874146
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3080.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_5.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3080.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_5.wav",
      "dur_ratio": 1.126,
      "vtl_ratio": 0.9895,
      "f0_median_ratio": 1.1099,
@@ -336,8 +336,8 @@
      "ecapa": 0.4593420624732971
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3084.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_6.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3084.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_6.wav",
      "dur_ratio": 0.709,
      "vtl_ratio": 1.0078,
      "f0_median_ratio": 1.1685,
@@ -348,8 +348,8 @@
      "ecapa": 0.18473771214485168
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3098.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_7.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3098.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_7.wav",
      "dur_ratio": 0.912,
      "vtl_ratio": 0.9625,
      "f0_median_ratio": 0.8909,
@@ -360,8 +360,8 @@
      "ecapa": 0.3879351317882538
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3105.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_8.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3105.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_8.wav",
      "dur_ratio": 1.303,
      "vtl_ratio": 1.0059,
      "f0_median_ratio": 1.0119,
@@ -372,8 +372,8 @@
      "ecapa": 0.5562393069267273
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3128.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_9.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3128.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_9.wav",
      "dur_ratio": 0.684,
      "vtl_ratio": 0.9732,
      "f0_median_ratio": 1.782,
@@ -384,8 +384,8 @@
      "ecapa": 0.24492278695106506
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3160.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_10.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3160.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_10.wav",
      "dur_ratio": 0.879,
      "vtl_ratio": 1.0198,
      "f0_median_ratio": 1.0937,
@@ -396,8 +396,8 @@
      "ecapa": 0.14342696964740753
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3164.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_11.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3164.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_11.wav",
      "dur_ratio": 0.916,
      "vtl_ratio": 0.982,
      "f0_median_ratio": 1.1553,
@@ -408,8 +408,8 @@
      "ecapa": 0.3306259214878082
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3173.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_12.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3173.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_12.wav",
      "dur_ratio": 1.214,
      "vtl_ratio": 1.0168,
      "f0_median_ratio": 1.6248,
@@ -420,8 +420,8 @@
      "ecapa": 0.23960381746292114
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3185.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_13.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3185.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_13.wav",
      "dur_ratio": 0.994,
      "vtl_ratio": 0.9924,
      "f0_median_ratio": 1.3704,
@@ -432,8 +432,8 @@
      "ecapa": 0.40757304430007935
     },
     {
-     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/sample_3190.wav",
-     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/narrator_mare_trevathan_the_godking_s_legacy_char1_vol01_pruned_1789348690/gen_14.wav",
+     "human_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/sample_3190.wav",
+     "gen_wav": "ab_test_runtime/prune_retrain_20260913/breathy_alto_50s_f_fantasy/fidelity_work/local_dataset_014_pruned_1789348690/gen_14.wav",
      "dur_ratio": 1.493,
      "vtl_ratio": 1.0148,
      "f0_median_ratio": 1.5603,

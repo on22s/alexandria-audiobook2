@@ -133,16 +133,16 @@ class LoraServingEvalModeTests(unittest.TestCase):
 
     def test_corrected_data_directories_override_legacy_layout(self):
         self.assertEqual(
-            (os.path.join("/inputs", "index18.txt"),
-             os.path.join("/checkpoints", "index18__three_pass.json.threepass_checkpoint.json")),
-            get_book_paths("index18", "/inputs", "/checkpoints"),
+            (os.path.join("/inputs", "setcx18.txt"),
+             os.path.join("/checkpoints", "setcx18__three_pass.json.threepass_checkpoint.json")),
+            get_book_paths("setcx18", "/inputs", "/checkpoints"),
         )
 
     def test_distill_eval_uses_the_same_corrected_layout(self):
         self.assertEqual(
-            (os.path.join("/inputs", "index18.txt"),
-             os.path.join("/checkpoints", "index18__three_pass.json.threepass_checkpoint.json")),
-            get_distill_book_paths("index18", "/inputs", "/checkpoints"),
+            (os.path.join("/inputs", "setcx18.txt"),
+             os.path.join("/checkpoints", "setcx18__three_pass.json.threepass_checkpoint.json")),
+            get_distill_book_paths("setcx18", "/inputs", "/checkpoints"),
         )
 
     def test_nf4_loader_policy_preserves_bf16_compute(self):

@@ -1,6 +1,6 @@
 {
  "adapter": "husky_baritone_20s_m_anime",
- "dataset": "narrator_cristina_vee_nekomonogatari_char2_vol01",
+ "dataset": "local_dataset_057",
  "runs": 3,
  "seed": 1234,
  "identical_weights": false,

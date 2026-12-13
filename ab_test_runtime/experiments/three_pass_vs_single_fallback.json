@@ -1,11 +1,11 @@
 {
  "books": [
-  "owarimonogatari3"
+  "seriesd3"
  ],
  "results": [],
  "failures": [
   {
-   "book": "owarimonogatari3",
+   "book": "seriesd3",
    "arm": "three_pass",
    "rc": 1
   }
@@ -24,7 +24,7 @@
   },
   "args": {
    "books": [
-    "owarimonogatari3"
+    "seriesd3"
    ],
    "inputs": "ab_test_runtime/results/collect_all_20260722-155801/inputs",
    "work": "ab_test_runtime/three_pass_vs_single",

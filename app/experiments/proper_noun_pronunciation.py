@@ -14,7 +14,7 @@ hypothesis was wrong and the ablation would have measured the wrong thing.
 
 What the evidence DOES support is narrower and more useful: proper nouns
 appear in ordinary prose constantly, and the observed errors that involve them
-- `rom and` heard as `roman`, `rezero` as `risero`, `kadokawa` as `kadoc` -
+- `rom and` heard as `roman`, `OxFern` as `ox fern`, `kadokawa` as `kadoc` -
 are in that ordinary prose, not only in front matter.
 
 TWO ARMS, because a transcript alone cannot tell the difference between the

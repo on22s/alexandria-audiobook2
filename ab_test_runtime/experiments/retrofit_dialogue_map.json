@@ -6,8 +6,8 @@
  "out_dir": "ab_test_runtime/retrofit_library",
  "retrofitted": [
   {
-   "script": "Arc 1 - Volume 1.json",
-   "source": "Arc 1 - Volume 1.txt",
+   "script": "local_volume001.json",
+   "source": "local_volume001.txt",
    "containment": 0.9,
    "margin": null,
    "convention": "paired_quotes",
@@ -17,8 +17,8 @@
    "located_rate": 0.9019
   },
   {
-   "script": "Arc 1 - Volume 1_2.json",
-   "source": "Arc 1 - Volume 1.txt",
+   "script": "local_volume001_2.json",
+   "source": "local_volume001.txt",
    "containment": 0.925,
    "margin": null,
    "convention": "paired_quotes",
@@ -28,8 +28,8 @@
    "located_rate": 0.9116
   },
   {
-   "script": "Arc 1 - Volume 1_3.json",
-   "source": "Arc 1 - Volume 1.txt",
+   "script": "local_volume001_3.json",
+   "source": "local_volume001.txt",
    "containment": 0.95,
    "margin": null,
    "convention": "paired_quotes",
@@ -39,8 +39,8 @@
    "located_rate": 0.905
   },
   {
-   "script": "Arc 1 - Volume 1_4.json",
-   "source": "Arc 1 - Volume 1.txt",
+   "script": "local_volume001_4.json",
+   "source": "local_volume001.txt",
    "containment": 0.975,
    "margin": null,
    "convention": "paired_quotes",
@@ -50,8 +50,8 @@
    "located_rate": 0.8939
   },
   {
-   "script": "Arc 2 - Volume 2.json",
-   "source": "Arc 2 - Volume 2.txt",
+   "script": "local_volume002.json",
+   "source": "local_volume002.txt",
    "containment": 0.95,
    "margin": 38.0,
    "convention": "paired_quotes",
@@ -61,8 +61,8 @@
    "located_rate": 0.9297
   },
   {
-   "script": "Arc 2 - Volume 2_2.json",
-   "source": "Arc 2 - Volume 2.txt",
+   "script": "local_volume002_2.json",
+   "source": "local_volume002.txt",
    "containment": 1.0,
    "margin": 40.0,
    "convention": "paired_quotes",
@@ -72,8 +72,8 @@
    "located_rate": 0.9368
   },
   {
-   "script": "Arc 2 - Volume 2_3.json",
-   "source": "Arc 2 - Volume 2.txt",
+   "script": "local_volume002_3.json",
+   "source": "local_volume002.txt",
    "containment": 1.0,
    "margin": null,
    "convention": "paired_quotes",
@@ -83,8 +83,8 @@
    "located_rate": 0.9358
   },
   {
-   "script": "Arc 2 - Volume 3.json",
-   "source": "Arc 2 - Volume 3.txt",
+   "script": "local_volume003.json",
+   "source": "local_volume003.txt",
    "containment": 1.0,
    "margin": null,
    "convention": "paired_quotes",
@@ -94,8 +94,8 @@
    "located_rate": 0.9587
   },
   {
-   "script": "Arc 2 - Volume 3_2.json",
-   "source": "Arc 2 - Volume 3.txt",
+   "script": "local_volume003_2.json",
+   "source": "local_volume003.txt",
    "containment": 1.0,
    "margin": null,
    "convention": "paired_quotes",
@@ -105,8 +105,8 @@
    "located_rate": 0.9556
   },
   {
-   "script": "Arc 2 - Volume 3_3.json",
-   "source": "Arc 2 - Volume 3.txt",
+   "script": "local_volume003_3.json",
+   "source": "local_volume003.txt",
    "containment": 0.9231,
    "margin": null,
    "convention": "paired_quotes",
@@ -116,8 +116,8 @@
    "located_rate": 0.9506
   },
   {
-   "script": "Arc 2 - Volume 3_4.json",
-   "source": "Arc 2 - Volume 3.txt",
+   "script": "local_volume003_4.json",
+   "source": "local_volume003.txt",
    "containment": 0.925,
    "margin": null,
    "convention": "paired_quotes",
@@ -127,8 +127,8 @@
    "located_rate": 0.9532
   },
   {
-   "script": "Arc 3 - Volume 4.json",
-   "source": "Arc 3 - Volume 4.txt",
+   "script": "local_volume004.json",
+   "source": "local_volume004.txt",
    "containment": 0.975,
    "margin": 39.0,
    "convention": "paired_quotes",
@@ -138,8 +138,8 @@
    "located_rate": 0.9523
   },
   {
-   "script": "Arc 3 - Volume 4_2.json",
-   "source": "Arc 3 - Volume 4.txt",
+   "script": "local_volume004_2.json",
+   "source": "local_volume004.txt",
    "containment": 1.0,
    "margin": null,
    "convention": "paired_quotes",
@@ -149,8 +149,8 @@
    "located_rate": 0.9534
   },
   {
-   "script": "Arc 3 - Volume 4_3.json",
-   "source": "Arc 3 - Volume 4.txt",
+   "script": "local_volume004_3.json",
+   "source": "local_volume004.txt",
    "containment": 0.975,
    "margin": null,
    "convention": "paired_quotes",
@@ -160,8 +160,8 @@
    "located_rate": 0.9508
   },
   {
-   "script": "Arc 3 - Volume 5.json",
-   "source": "Arc 3 - Volume 5.txt",
+   "script": "local_volume005.json",
+   "source": "local_volume005.txt",
    "containment": 1.0,
    "margin": null,
    "convention": "paired_quotes",
@@ -171,8 +171,8 @@
    "located_rate": 0.9505
   },
   {
-   "script": "Arc 3 - Volume 5_2.json",
-   "source": "Arc 3 - Volume 5.txt",
+   "script": "local_volume005_2.json",
+   "source": "local_volume005.txt",
    "containment": 0.975,
    "margin": null,
    "convention": "paired_quotes",
@@ -182,8 +182,8 @@
    "located_rate": 0.9453
   },
   {
-   "script": "Arc 3 - Volume 5_3.json",
-   "source": "Arc 3 - Volume 5.txt",
+   "script": "local_volume005_3.json",
+   "source": "local_volume005.txt",
    "containment": 1.0,
    "margin": 40.0,
    "convention": "paired_quotes",
@@ -193,8 +193,8 @@
    "located_rate": 0.9587
   },
   {
-   "script": "Arc 3 - Volume 6.json",
-   "source": "Arc 3 - Volume 6.txt",
+   "script": "local_volume006.json",
+   "source": "local_volume006.txt",
    "containment": 1.0,
    "margin": null,
    "convention": "paired_quotes",
@@ -204,8 +204,8 @@
    "located_rate": 0.9642
   },
   {
-   "script": "Arc 3 - Volume 6_2.json",
-   "source": "Arc 3 - Volume 6.txt",
+   "script": "local_volume006_2.json",
+   "source": "local_volume006.txt",
    "containment": 1.0,
    "margin": null,
    "convention": "paired_quotes",
@@ -215,8 +215,8 @@
    "located_rate": 0.965
   },
   {
-   "script": "Arc 3 - Volume 6_3.json",
-   "source": "Arc 3 - Volume 6.txt",
+   "script": "local_volume006_3.json",
+   "source": "local_volume006.txt",
    "containment": 0.975,
    "margin": null,
    "convention": "paired_quotes",
@@ -226,8 +226,8 @@
    "located_rate": 0.9566
   },
   {
-   "script": "Arc 3 - Volume 7.json",
-   "source": "Arc 3 - Volume 7.txt",
+   "script": "local_volume007.json",
+   "source": "local_volume007.txt",
    "containment": 0.975,
    "margin": null,
    "convention": "paired_quotes",
@@ -237,8 +237,8 @@
    "located_rate": 0.9616
   },
   {
-   "script": "Arc 3 - Volume 7_2.json",
-   "source": "Arc 3 - Volume 7.txt",
+   "script": "local_volume007_2.json",
+   "source": "local_volume007.txt",
    "containment": 0.975,
    "margin": null,
    "convention": "paired_quotes",
@@ -248,8 +248,8 @@
    "located_rate": 0.942
   },
   {
-   "script": "Arc 3 - Volume 8.json",
-   "source": "Arc 3 - Volume 8.txt",
+   "script": "local_volume008.json",
+   "source": "local_volume008.txt",
    "containment": 0.975,
    "margin": null,
    "convention": "paired_quotes",
@@ -259,8 +259,8 @@
    "located_rate": 0.9643
   },
   {
-   "script": "Arc 3 - Volume 8_2.json",
-   "source": "Arc 3 - Volume 8.txt",
+   "script": "local_volume008_2.json",
+   "source": "local_volume008.txt",
    "containment": 1.0,
    "margin": null,
    "convention": "paired_quotes",
@@ -270,8 +270,8 @@
    "located_rate": 0.9563
   },
   {
-   "script": "Arc 3 - Volume 8_3.json",
-   "source": "Arc 3 - Volume 8.txt",
+   "script": "local_volume008_3.json",
+   "source": "local_volume008.txt",
    "containment": 0.925,
    "margin": 37.0,
    "convention": "paired_quotes",
@@ -281,8 +281,8 @@
    "located_rate": 0.9549
   },
   {
-   "script": "Arc 3 - Volume 9.json",
-   "source": "Arc 3 - Volume 9.txt",
+   "script": "local_volume009.json",
+   "source": "local_volume009.txt",
    "containment": 1.0,
    "margin": null,
    "convention": "paired_quotes",
@@ -292,8 +292,8 @@
    "located_rate": 0.9496
   },
   {
-   "script": "Arc 3 - Volume 9_2.json",
-   "source": "Arc 3 - Volume 9.txt",
+   "script": "local_volume009_2.json",
+   "source": "local_volume009.txt",
    "containment": 0.9744,
    "margin": null,
    "convention": "paired_quotes",
@@ -303,8 +303,8 @@
    "located_rate": 0.9458
   },
   {
-   "script": "Arc 4 - Volume 10.json",
-   "source": "Arc 4 - Volume 10.txt",
+   "script": "local_volume010.json",
+   "source": "local_volume010.txt",
    "containment": 0.975,
    "margin": null,
    "convention": "paired_quotes",
@@ -314,8 +314,8 @@
    "located_rate": 0.951
   },
   {
-   "script": "Arc 4 - Volume 10_2.json",
-   "source": "Arc 4 - Volume 10.txt",
+   "script": "local_volume010_2.json",
+   "source": "local_volume010.txt",
    "containment": 0.975,
    "margin": null,
    "convention": "paired_quotes",

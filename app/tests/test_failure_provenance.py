@@ -8,7 +8,7 @@ shipped model* and cannot be answered for them at all.
 
 IT WAS PROVEN, NOT INFERRED. On 2026-08-09 all four books ran against a server
 that was verified to be serving qwen3-14b. The two books that completed
-recorded `model_name: qwen3-14b`. grimgar03, which failed chunk 1, recorded
+recorded `model_name: qwen3-14b`. seriesb03, which failed chunk 1, recorded
 `model_name: None` - same run, same server, same minutes. So the omission is in
 the failure path, not in the environment.
 

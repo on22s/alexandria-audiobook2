@@ -16,7 +16,7 @@ WHAT STILL DOES NOT MATCH, and cannot be fixed by arithmetic:
   different baselines   the cascade's cheap arm is Qwen3-14B at Q4 through
                         llama.cpp; the adapter's base arm is the same model in
                         bf16 through transformers. Their levels differ by more
-                        than ten points on grimgar03, so only the DELTAS are
+                        than ten points on seriesb03, so only the DELTAS are
                         comparable, and even those sit on different starting
                         points.
   different cheap models  some cascade runs use gemma-3-27b or a 32B as the
@@ -36,7 +36,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
 sys.path.insert(0, REPO + "/app")
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("grimgar03", "index18", "mushoku16", "owarimonogatari3")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 
 
 def arm_scores(doc):
@@ -128,7 +128,7 @@ def main():
     print("\n  THE DELTAS ARE NOT COMPARABLE AND THE END POINTS ARE CLOSER TO IT.")
     print("  The cascade's cheap arm is `cheap-w1` - context width ONE, a")
     print("  deliberately narrowed configuration - at Q4 through llama.cpp,")
-    print("  scoring 55.8% on grimgar03. The adapter's base arm is the same")
+    print("  scoring 55.8% on seriesb03. The adapter's base arm is the same")
     print("  model in bf16 with production neighbour contexts, at 68.8%. A")
     print("  weaker starting point makes a larger delta, so the cascade's")
     print("  deltas are inflated relative to a production baseline and its")

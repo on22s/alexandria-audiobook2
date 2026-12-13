@@ -18,7 +18,7 @@ Two facts from building it that bound everything else:
   Attribution is essentially never ambiguous, so the gap between models
   (45-83%) and gold is real headroom, not label noise.
 - **Segmenter error runs 1.0% to 17.5% by book** and neither label-free proxy
-  predicts it. On index18 one in six "spoken" lines is not dialogue and is
+  predicts it. On setcx18 one in six "spoken" lines is not dialogue and is
   voiced as character speech. This is the largest correctness gap in the
   pipeline and it is upstream of all attribution work.
 
@@ -29,10 +29,10 @@ it disagrees with itself to a 70B.
 
 | book | cheap w1 | cascade | delta | p |
 |---|---|---|---|---|
-| grimgar03 | 55.8% | 77.8% | +22.0 | 1.4e-23 |
-| mushoku16 | 47.5% | 64.0% | +16.5 | 1.2e-4 |
-| index18 | 62.6% | 73.7% | +11.1 | 0.007 |
-| owarimonogatari3 | 42.0% | 56.2% | +14.2 | 6.1e-4 |
+| seriesb03 | 55.8% | 77.8% | +22.0 | 1.4e-23 |
+| seriesa16 | 47.5% | 64.0% | +16.5 | 1.2e-4 |
+| setcx18 | 62.6% | 73.7% | +11.1 | 0.007 |
+| seriesd3 | 42.0% | 56.2% | +14.2 | 6.1e-4 |
 
 Four books, two of which the design never saw. Cost is ~70% of the book's
 batches, not the 40-60% of rows routed - the window around each routed line
@@ -43,8 +43,8 @@ goes too.
 | expensive arm | result |
 |---|---|
 | llama-3.3-70b | +11.1 to +22.0 |
-| qwen3-32b (mushoku16) | **-2.2**, p=0.71 |
-| gemma-3-27b (index18, owari) | **+3.0 / +3.7**, both ns |
+| qwen3-32b (seriesa16) | **-2.2**, p=0.71 |
+| gemma-3-27b (setcx18, owari) | **+3.0 / +3.7**, both ns |
 
 There is no cheap-hardware version of this design. Escalating to "something
 bigger" does not work; escalating to a 70B does.
@@ -80,7 +80,7 @@ in third-person windows.
 The one section-level rule supported is negative: tag-priority does nothing in
 first-person passages either way.
 
-Open hypothesis, untested: mushoku16's -19.4 cell is third-person windows
+Open hypothesis, untested: seriesa16's -19.4 cell is third-person windows
 inside a heavily first-person book, most likely the letter and diary passages.
 If so the routing feature is **passage type**, not tag density or narrative
 person. Needs the epistolary sections marked.
@@ -101,7 +101,7 @@ answers asked which wrong name is chosen:
 **The taxonomy fails on the plurality** and should not be read as an
 explanation. Two things it does establish: previous-speaker confusion is only
 4.4%, which independently explains why committed-history was null; and
-owarimonogatari3 collapses to the frequency prior at **36.9%** against 1.2-17.3%
+seriesd3 collapses to the frequency prior at **36.9%** against 1.2-17.3%
 elsewhere.
 
 ## Instrument failures worth remembering
@@ -139,10 +139,10 @@ attempt to move that capability into the 14B rather than rent it per book now
 has all three pieces written and committed:
 
 - **`experiments/distill_collect.py`** — done, and it produced the data.
-  **1,091 rows** from two books with no gold, grimgar06 (498) and mushoku18
+  **1,091 rows** from two books with no gold, seriesb06 (498) and seriesa18
   (593), each a line where two cheap passes disagreed and the 70B answered.
   The teacher supplies an answer *neither* cheap pass produced on 26% of
-  grimgar06's rows and 45% of mushoku18's, so there is something to learn
+  seriesb06's rows and 45% of seriesa18's, so there is something to learn
   rather than a re-weighting of existing guesses.
 - **`experiments/distill_train.py`** — written, dry-run verified (1,091
   examples, 61 distinct teacher labels, prompts median 742 / max 3,493 chars).
@@ -184,8 +184,8 @@ four hours to reconstruct from scratch. Restore from it rather than rebuilding.
 Earlier text in this brief and in `segmentation_filter`'s docstring described
 "the 839 NOT_DIALOGUE labels". **839 is the number of judged rows.** Only **46**
 of them are NOT_DIALOGUE; 793 are real speech. The positives are also
-concentrated — index18 has 21 and owarimonogatari3 18, while grimgar06 and
-mushoku18 have none at all.
+concentrated — setcx18 has 21 and seriesd3 18, while seriesb06 and
+seriesa18 have none at all.
 
 That correction changes the segmentation plan. `experiments/segmentation_classifier.py`
 trains a logistic model leave-one-BOOK-out, with the operating threshold fixed
@@ -204,18 +204,18 @@ better classifier on 46 positives is not.
 
 ## Two corrections from the baseline work (2026-07-31)
 
-### Book scores were never comparable, and owarimonogatari3 is below free
+### Book scores were never comparable, and seriesd3 is below free
 
 `experiments/trivial_baselines.py` computes what each book scores with no model
 at all, on the same rows the harnesses score:
 
     book               floor  (which)             best arm   arms below floor
-    grimgar03          35.3%  previous-speaker      86.8%      0/148
-    index18            39.1%  previous-speaker      82.6%      0/63
-    mushoku16          37.6%  majority              70.7%      3/87
-    owarimonogatari3   50.0%  previous-speaker      69.8%     50/63
+    seriesb03          35.3%  previous-speaker      86.8%      0/148
+    setcx18            39.1%  previous-speaker      82.6%      0/63
+    seriesa16          37.6%  majority              70.7%      3/87
+    seriesd3   50.0%  previous-speaker      69.8%     50/63
 
-**Fifty of owarimonogatari3's 63 measured arms score below a baseline that just
+**Fifty of seriesd3's 63 measured arms score below a baseline that just
 repeats the previous line's speaker.** The book has been called hard; it is
 worse than that — most interventions measured on it are worse than free. The
 floors differ by more than 20 points, so two books with equal accuracy have
@@ -225,13 +225,13 @@ against 50.0%.
 ### `committed_history` was reported null. That was a pooling artifact.
 
                     none    oracle   predicted   floor
-    grimgar03       63.5%   63.5%     62.3%      35.3%
-    index18         63.6%   60.6%     63.6%      39.1%
-    mushoku16       50.7%   54.4%     47.8%      37.6%
-    owarimonogatari3 50.0%  59.3%     46.9%      50.0%
+    seriesb03       63.5%   63.5%     62.3%      35.3%
+    setcx18         63.6%   60.6%     63.6%      39.1%
+    seriesa16       50.7%   54.4%     47.8%      37.6%
+    seriesd3 50.0%  59.3%     46.9%      50.0%
 
-The TRUE previous speaker is worth **+9.3 points on owarimonogatari3** and +3.7
-on mushoku16, while the model's OWN previous answer costs 3.1 and 2.9. That is
+The TRUE previous speaker is worth **+9.3 points on seriesd3** and +3.7
+on seriesa16, while the model's OWN previous answer costs 3.1 and 2.9. That is
 exactly the "oracle helps, predicted does not — work on the state source"
 reading `committed_history` fixed in advance, and averaging four books hid it.
 
@@ -257,21 +257,21 @@ the 70B cascade's +11.1 to +22.0, so it is not the missing piece.
 ## Distillation works: +11.7 points, p=3.6e-11 (2026-07-31)
 
 A LoRA trained on 1,091 rows the 70B answered on two books with NO gold
-(grimgar06, mushoku18), evaluated on the four gold books it never saw. Both
+(seriesb06, seriesa18), evaluated on the four gold books it never saw. Both
 arms ran through one loaded model, separated only by peft's
 `disable_adapter()`, and through the production `attribute_batch`.
 
     book               base    tuned    delta
-    grimgar03          68.8%   78.4%    +9.6
-    index18            71.7%   75.0%    +3.3
-    mushoku16          50.4%   62.4%   +12.0
-    owarimonogatari3   40.1%   61.1%   +21.0
+    seriesb03          68.8%   78.4%    +9.6
+    setcx18            71.7%   75.0%    +3.3
+    seriesa16          50.4%   62.4%   +12.0
+    seriesd3   40.1%   61.1%   +21.0
 
     pooled   base 463/772 = 60.0%   tuned 553/772 = 71.6%
     paired   +11.7 points   +139/-49 of 772   p=3.588e-11
 
 Every book improves, and the effect is strongest exactly where the base model
-was worst. **owarimonogatari3 moves from 40.1% - BELOW its 50.0%
+was worst. **seriesd3 moves from 40.1% - BELOW its 50.0%
 previous-speaker floor - to 61.1%, above it.** Its unanswered rows fall from 15
 to 1.
 
@@ -305,14 +305,14 @@ whole time. `experiments/cascade_vs_distill.py` computes both.
 The real incomparability is different, and it runs the other way:
 
     book               cascade end   adapter end   diff
-    grimgar03             77.8%        78.4%       +0.7
-    index18               73.7%        75.0%       +1.3
-    mushoku16             64.0%        62.4%       -1.6
-    owarimonogatari3      54.9%        61.1%       +6.2
+    seriesb03             77.8%        78.4%       +0.7
+    setcx18               73.7%        75.0%       +1.3
+    seriesa16             64.0%        62.4%       -1.6
+    seriesd3      54.9%        61.1%       +6.2
 
 **The cascade's deltas are inflated by a weak baseline.** Its cheap arm is
 `cheap-w1` — context width ONE, a deliberately narrowed configuration — at Q4
-through llama.cpp, scoring 55.8% on grimgar03. The adapter's base is the same
+through llama.cpp, scoring 55.8% on seriesb03. The adapter's base is the same
 model in bf16 with production neighbour contexts at 68.8%. A lower starting
 point produces a bigger delta, so +22.0 and +11.7 were never measuring the same
 thing, and the END POINT is the fairer comparison.
@@ -328,7 +328,7 @@ Still not established: whether the 70B was needed to CREATE the adapter. The
 ## Why batch size works: conversation, not context (2026-08-01)
 
 Batch size was the largest lever measured here - 60.5% at b1 to 79.2% at b25
-for the 70B on grimgar03 - and the mechanism was untested.
+for the 70B on seriesb03 - and the mechanism was untested.
 `experiments/batch_contiguity.py` sends the same 25 entries with the same
 per-entry neighbour contexts in both arms, changing only the COMPANIONS: the
 line's own conversation, or 24 strangers drawn from >200 segments away.
@@ -345,10 +345,10 @@ output format eleven times more often.
 REPLICATED on a second book, on different hardware and a different inference
 stack (local ROCm llama.cpp vs the cloud CUDA run):
 
-    owarimonogatari3   contiguous 53.7%   scattered 35.2%
+    seriesd3   contiguous 53.7%   scattered 35.2%
                        -18.5 points  +21/-51 of 162  p=0.000535
 
-The effect is LARGER there than on grimgar03, and owarimonogatari3 is the book
+The effect is LARGER there than on seriesb03, and seriesd3 is the book
 with by far the most same-speaker structure (gold continuation 56.9% against
 31.7%). That is the direction the "model exploits conversational runs"
 explanation predicts, which is the first thing in this investigation to
@@ -374,8 +374,8 @@ identical adapter on the STUDENT's own b25 answers to the same routed rows -
 same prompts, same count, same hyperparameters, only whose answer is learned.
 
     book               base    own-labels    70B-labels
-    grimgar03         68.8%   68.3%  (-0.5)  78.4%  (+9.6)
-    owarimonogatari3  40.1%   45.7%  (+5.6)  61.1% (+21.0)
+    seriesb03         68.8%   68.3%  (-0.5)  78.4%  (+9.6)
+    seriesd3  40.1%   45.7%  (+5.6)  61.1% (+21.0)
     pooled            60.3%   61.6%  (+1.3)  71.6% (+11.7)
                               p=0.576        p=3.588e-11
 
@@ -383,12 +383,12 @@ same prompts, same count, same hyperparameters, only whose answer is learned.
 transferred.
 
 FORMAT LEARNING HAPPENED WITHOUT ACCURACY. The self-trained adapter cut
-grimgar03's unanswered rows from 25 to 12 - it plainly learned the output shape
+seriesb03's unanswered rows from 25 to 12 - it plainly learned the output shape
 - while accuracy moved -0.5. So the +11.7 is not an artifact of producing
 better-formed batches, which was the main alternative explanation.
 
 DETERMINISM CONTROL, obtained by re-running `base` rather than reusing the
-earlier numbers: grimgar03 base reproduced EXACTLY - 265/385, unanswered 25,
+earlier numbers: seriesb03 base reproduced EXACTLY - 265/385, unanswered 25,
 distinct names 19 - across two runs fourteen hours and two adapter loads apart.
 Every cross-run comparison in this brief rests on that.
 
@@ -399,7 +399,7 @@ or beats the live cascade on three of four books.
 ## The gated-history test was designed wrong and is UNTESTED (2026-08-01)
 
 The `gated` arm supplies the previous speaker only where a confirming pass
-agrees. On owarimonogatari3:
+agrees. On seriesd3:
 
     none       81/162 = 50.0%
     oracle     96/162 = 59.3%   (+9.3, reproduces the earlier run exactly)
@@ -422,7 +422,7 @@ independence that made the signal informative.
 Testing it properly needs the separate b25/b50 sweep, about one more GPU hour.
 
 The oracle arm reproducing +9.3 exactly is the third independent determinism
-check of the day, after grimgar03's base arm reproducing 265/385 across
+check of the day, after seriesb03's base arm reproducing 265/385 across
 fourteen hours and two adapter loads.
 
 ### Second attempt, same failure — and the cause is structural
@@ -465,7 +465,7 @@ spoken segments instead, never splitting one:
 A clean null, and the batch sizes match (24.8 vs 24.4) so it is not confounded
 by size.
 
-**Why both results are consistent.** grimgar03 has 940 spoken runs across 1,463
+**Why both results are consistent.** seriesb03 has 940 spoken runs across 1,463
 sendable segments — a mean run length of about 1.6. Runs that short are almost
 never split by a 25-segment cut, so a fixed window already contains many
 complete conversations. Contiguity is what the model exploits; there is simply
@@ -481,10 +481,10 @@ They reach the same place; they do not fix the same rows.
 `experiments/adapter_vs_cascade_overlap.py`, offline over shared gold ids:
 
     book               both  adapter-only  cascade-only  neither   union
-    grimgar03         69.6%      8.8%         10.9%       10.6%    89.4%
-    index18           66.3%      8.7%         13.0%       12.0%    88.0%
-    mushoku16         49.6%     12.8%         15.8%       21.8%    78.2%
-    owarimonogatari3  46.9%     14.2%          8.0%       30.9%    69.1%
+    seriesb03         69.6%      8.8%         10.9%       10.6%    89.4%
+    setcx18           66.3%      8.7%         13.0%       12.0%    88.0%
+    seriesa16         49.6%     12.8%         15.8%       21.8%    78.2%
+    seriesd3  46.9%     14.2%          8.0%       30.9%    69.1%
 
     pooled 772 rows: adapter alone 71.6%, cascade alone 72.4%,
     ORACLE union 83.0% (+10.6 over the better one)
@@ -540,7 +540,7 @@ Both the adapter (257MB) and this GGUF (128MB) are gitignored and rebuildable.
 
 ## More teacher data does not help: the curve saturates (2026-08-03)
 
-Controlled learning curve, one stack, one book (grimgar03), base arm identical
+Controlled learning curve, one stack, one book (seriesb03), base arm identical
 at 248/385 = 64.4% in every run:
 
     training rows              gain      p
@@ -551,7 +551,7 @@ at 248/385 = 64.4% in every run:
 
 **It saturates around 800 rows.** Doubling to 2,075 gained nothing. Collecting
 more teacher labels is not worth the money or the GPU time, and the two books
-collected on 2026-08-03 (arc4_volume10wn, mushoku23, ~1,000 rows, ~2 hours of
+collected on 2026-08-03 (set7_part01, seriesa23, ~1,000 rows, ~2 hours of
 A6000) bought no measurable accuracy.
 
 Caveat: the 2,075 set adds two new books, so composition changed alongside
@@ -562,14 +562,14 @@ the same way regardless.
 
 All four books:
 
-    mushoku16         -36.8   p=6.8e-10    gold continuation 38.8%
-    owarimonogatari3  -18.5   p=0.0005                       56.9%
-    grimgar03         -16.6   p=1.4e-07                      31.7%
-    index18            -7.6   p=0.21 (ns)                    51.7%
+    seriesa16         -36.8   p=6.8e-10    gold continuation 38.8%
+    seriesd3  -18.5   p=0.0005                       56.9%
+    seriesb03         -16.6   p=1.4e-07                      31.7%
+    setcx18            -7.6   p=0.21 (ns)                    51.7%
 
 The effect is real and large on three of four books. But the earlier claim -
 that it is bigger where a book has more same-speaker structure, "the first
 prediction in this investigation to survive" - does NOT hold at four points.
-mushoku16 has middling continuation and the largest effect; index18 has high
+seriesa16 has middling continuation and the largest effect; setcx18 has high
 continuation and the smallest, non-significant one. Contiguity matters; why it
 varies by book is unexplained.

@@ -31,13 +31,13 @@
    "max_tokens": 2000,
    "thinking_mode": "off"
   },
-  "gold_path": "app/fixtures/attribution_gold_index18.json",
+  "gold_path": "app/fixtures/attribution_gold_setcx18.json",
   "gold_sha256": "f8dd1d79d667e2e0ebad04ec7642a08bbc879588a086807fee3c930f333c6cb0",
   "gold_lines": 99,
   "gold_files": {
-   "index18": "f8dd1d79d667e2e0ebad04ec7642a08bbc879588a086807fee3c930f333c6cb0",
-   "mushoku16": "091e05b1e63db2e5a00cd906a9deb4e8b3e41e01100352aa73ca354a5ca348d6",
-   "owarimonogatari3": "6964c3a0ba9d6e6659cd8e3f50202350f3da041ae63b9d5d167b05d10b505c08"
+   "setcx18": "f8dd1d79d667e2e0ebad04ec7642a08bbc879588a086807fee3c930f333c6cb0",
+   "seriesa16": "091e05b1e63db2e5a00cd906a9deb4e8b3e41e01100352aa73ca354a5ca348d6",
+   "seriesd3": "6964c3a0ba9d6e6659cd8e3f50202350f3da041ae63b9d5d167b05d10b505c08"
   },
   "read_inputs": {},
   "checkpoint": {
@@ -47,105 +47,105 @@
    "temporary": true
   },
   "gold_population": {
-   "index18": {
+   "setcx18": {
     "fixture_entries": 99,
     "eligible_entries": 88,
     "excluded_entries": 11,
     "exclusions": [
      {
-      "id": "index18-00380",
+      "id": "setcx18-00380",
       "expected_speaker": "WILLIAM ORWELL",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "index18-00513",
+      "id": "setcx18-00513",
       "expected_speaker": "KNIGHT LEADER",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "index18-00687",
+      "id": "setcx18-00687",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "index18-00716",
+      "id": "setcx18-00716",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "index18-00807",
+      "id": "setcx18-00807",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "index18-00863",
+      "id": "setcx18-00863",
       "expected_speaker": "TOUMA KAMIJOU",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "index18-00920",
+      "id": "setcx18-00920",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "index18-01150",
+      "id": "setcx18-01150",
       "expected_speaker": "VILIAN",
       "reason": "missing_from_checkpoint",
       "checkpoint_occurrences": 0
      },
      {
-      "id": "index18-01505",
+      "id": "setcx18-01505",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "index18-02183",
+      "id": "setcx18-02183",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "index18-02185",
+      "id": "setcx18-02185",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      }
     ]
    },
-   "mushoku16": {
+   "seriesa16": {
     "fixture_entries": 136,
     "eligible_entries": 133,
     "excluded_entries": 3,
     "exclusions": [
      {
-      "id": "mushoku16-00823",
+      "id": "seriesa16-00823",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "mushoku16-00831",
+      "id": "seriesa16-00831",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      },
      {
-      "id": "mushoku16-01039",
+      "id": "seriesa16-01039",
       "expected_speaker": "UNNAMED",
       "reason": "special_speaker",
       "checkpoint_occurrences": 1
      }
     ]
    },
-   "owarimonogatari3": {
+   "seriesd3": {
     "fixture_entries": 162,
     "eligible_entries": 162,
     "excluded_entries": 0,
@@ -155,7 +155,7 @@
   "generation_diagnostics": [
    {
     "arm": "base",
-    "book": "index18",
+    "book": "setcx18",
     "window": 1,
     "outcome": "accepted",
     "error": null,
@@ -171,7 +171,7 @@
    },
    {
     "arm": "base",
-    "book": "index18",
+    "book": "setcx18",
     "window": 2,
     "outcome": "accepted",
     "error": null,
@@ -187,7 +187,7 @@
    },
    {
     "arm": "base",
-    "book": "index18",
+    "book": "setcx18",
     "window": 3,
     "outcome": "accepted",
     "error": null,
@@ -203,7 +203,7 @@
    },
    {
     "arm": "base",
-    "book": "index18",
+    "book": "setcx18",
     "window": 4,
     "outcome": "accepted",
     "error": null,
@@ -219,7 +219,7 @@
    },
    {
     "arm": "base",
-    "book": "index18",
+    "book": "setcx18",
     "window": 5,
     "outcome": "accepted",
     "error": null,
@@ -235,7 +235,7 @@
    },
    {
     "arm": "base",
-    "book": "index18",
+    "book": "setcx18",
     "window": 6,
     "outcome": "accepted",
     "error": null,
@@ -251,7 +251,7 @@
    },
    {
     "arm": "base",
-    "book": "index18",
+    "book": "setcx18",
     "window": 7,
     "outcome": "accepted",
     "error": null,
@@ -267,7 +267,7 @@
    },
    {
     "arm": "tuned",
-    "book": "index18",
+    "book": "setcx18",
     "window": 1,
     "outcome": "accepted",
     "error": null,
@@ -283,7 +283,7 @@
    },
    {
     "arm": "tuned",
-    "book": "index18",
+    "book": "setcx18",
     "window": 2,
     "outcome": "accepted",
     "error": null,
@@ -299,7 +299,7 @@
    },
    {
     "arm": "tuned",
-    "book": "index18",
+    "book": "setcx18",
     "window": 3,
     "outcome": "accepted",
     "error": null,
@@ -315,7 +315,7 @@
    },
    {
     "arm": "tuned",
-    "book": "index18",
+    "book": "setcx18",
     "window": 4,
     "outcome": "accepted",
     "error": null,
@@ -331,7 +331,7 @@
    },
    {
     "arm": "tuned",
-    "book": "index18",
+    "book": "setcx18",
     "window": 5,
     "outcome": "accepted",
     "error": null,
@@ -347,7 +347,7 @@
    },
    {
     "arm": "tuned",
-    "book": "index18",
+    "book": "setcx18",
     "window": 6,
     "outcome": "accepted",
     "error": null,
@@ -363,7 +363,7 @@
    },
    {
     "arm": "tuned",
-    "book": "index18",
+    "book": "setcx18",
     "window": 7,
     "outcome": "accepted",
     "error": null,
@@ -379,7 +379,7 @@
    },
    {
     "arm": "base",
-    "book": "mushoku16",
+    "book": "seriesa16",
     "window": 1,
     "outcome": "accepted",
     "error": null,
@@ -395,7 +395,7 @@
    },
    {
     "arm": "base",
-    "book": "mushoku16",
+    "book": "seriesa16",
     "window": 2,
     "outcome": "accepted",
     "error": null,
@@ -411,7 +411,7 @@
    },
    {
     "arm": "base",
-    "book": "mushoku16",
+    "book": "seriesa16",
     "window": 3,
     "outcome": "accepted",
     "error": null,
@@ -427,7 +427,7 @@
    },
    {
     "arm": "tuned",
-    "book": "mushoku16",
+    "book": "seriesa16",
     "window": 1,
     "outcome": "accepted",
     "error": null,
@@ -443,7 +443,7 @@
    },
    {
     "arm": "tuned",
-    "book": "mushoku16",
+    "book": "seriesa16",
     "window": 2,
     "outcome": "accepted",
     "error": null,
@@ -459,7 +459,7 @@
    },
    {
     "arm": "tuned",
-    "book": "mushoku16",
+    "book": "seriesa16",
     "window": 3,
     "outcome": "accepted",
     "error": null,
@@ -475,7 +475,7 @@
    },
    {
     "arm": "base",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 1,
     "outcome": "accepted",
     "error": null,
@@ -491,7 +491,7 @@
    },
    {
     "arm": "base",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 2,
     "outcome": "accepted",
     "error": null,
@@ -507,7 +507,7 @@
    },
    {
     "arm": "base",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 3,
     "outcome": "accepted",
     "error": null,
@@ -523,7 +523,7 @@
    },
    {
     "arm": "base",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 4,
     "outcome": "accepted",
     "error": null,
@@ -539,7 +539,7 @@
    },
    {
     "arm": "base",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 5,
     "outcome": "accepted",
     "error": null,
@@ -555,7 +555,7 @@
    },
    {
     "arm": "base",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 6,
     "outcome": "accepted",
     "error": null,
@@ -571,7 +571,7 @@
    },
    {
     "arm": "tuned",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 1,
     "outcome": "accepted",
     "error": null,
@@ -587,7 +587,7 @@
    },
    {
     "arm": "tuned",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 2,
     "outcome": "accepted",
     "error": null,
@@ -603,7 +603,7 @@
    },
    {
     "arm": "tuned",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 3,
     "outcome": "accepted",
     "error": null,
@@ -619,7 +619,7 @@
    },
    {
     "arm": "tuned",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 4,
     "outcome": "accepted",
     "error": null,
@@ -635,7 +635,7 @@
    },
    {
     "arm": "tuned",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 5,
     "outcome": "accepted",
     "error": null,
@@ -651,7 +651,7 @@
    },
    {
     "arm": "tuned",
-    "book": "owarimonogatari3",
+    "book": "seriesd3",
     "window": 6,
     "outcome": "accepted",
     "error": null,
@@ -696,7 +696,7 @@
  "rows": [
   {
    "arm": "base",
-   "id": "index18:index18-00017",
+   "id": "setcx18:setcx18-00017",
    "line": "Ah-ha-ha!! Ah-ha-ha-ha-ha-ha-ha-ha-ha-ha-ha!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -733,7 +733,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -742,7 +742,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00068",
+   "id": "setcx18:setcx18-00068",
    "line": "I will duel you.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -779,7 +779,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -788,7 +788,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00078",
+   "id": "setcx18:setcx18-00078",
    "line": "'The decade since you left’it’s right here. I am no longer the one who fell to you at Dover.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -825,7 +825,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -834,7 +834,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00141",
+   "id": "setcx18:setcx18-00141",
    "line": "The story has one thing to teach us. To divide your fate’to always have more than one trump card ready.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -871,7 +871,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -880,7 +880,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00147",
+   "id": "setcx18:setcx18-00147",
    "line": "Mgha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha…",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -917,7 +917,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -926,7 +926,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00214",
+   "id": "setcx18:setcx18-00214",
    "line": "Sword shards.",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -963,7 +963,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -972,7 +972,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00342",
+   "id": "setcx18:setcx18-00342",
    "line": "These are my two options: kill you or not kill you.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -1009,7 +1009,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1018,7 +1018,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00343",
+   "id": "setcx18:setcx18-00343",
    "line": "'I see. You’ve made your choice, then.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1055,7 +1055,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1064,7 +1064,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00359",
+   "id": "setcx18:setcx18-00359",
    "line": "And yet you still do not speak of your own intentions even now.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1101,7 +1101,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1110,7 +1110,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00377",
+   "id": "setcx18:setcx18-00377",
    "line": "If you will not withdraw, you will die here.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1147,7 +1147,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "base|index18",
+   "candidate_provenance": "base|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1156,7 +1156,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00017",
+   "id": "setcx18:setcx18-00017",
    "line": "Ah-ha-ha!! Ah-ha-ha-ha-ha-ha-ha-ha-ha-ha-ha!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -1193,7 +1193,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1202,7 +1202,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00068",
+   "id": "setcx18:setcx18-00068",
    "line": "I will duel you.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1239,7 +1239,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1248,7 +1248,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00078",
+   "id": "setcx18:setcx18-00078",
    "line": "'The decade since you left’it’s right here. I am no longer the one who fell to you at Dover.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1285,7 +1285,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1294,7 +1294,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00141",
+   "id": "setcx18:setcx18-00141",
    "line": "The story has one thing to teach us. To divide your fate’to always have more than one trump card ready.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1331,7 +1331,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1340,7 +1340,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00147",
+   "id": "setcx18:setcx18-00147",
    "line": "Mgha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha…",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -1377,7 +1377,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": false,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1386,7 +1386,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00214",
+   "id": "setcx18:setcx18-00214",
    "line": "Sword shards.",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -1423,7 +1423,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1432,7 +1432,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00342",
+   "id": "setcx18:setcx18-00342",
    "line": "These are my two options: kill you or not kill you.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -1469,7 +1469,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1478,7 +1478,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00343",
+   "id": "setcx18:setcx18-00343",
    "line": "'I see. You’ve made your choice, then.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1515,7 +1515,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1524,7 +1524,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00359",
+   "id": "setcx18:setcx18-00359",
    "line": "And yet you still do not speak of your own intentions even now.",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -1561,7 +1561,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1570,7 +1570,7 @@
   },
   {
    "arm": "tuned",
-   "id": "index18:index18-00377",
+   "id": "setcx18:setcx18-00377",
    "line": "If you will not withdraw, you will die here.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1607,7 +1607,7 @@
     "VILIAN",
     "WILLIAM ORWELL"
    ],
-   "candidate_provenance": "tuned|index18",
+   "candidate_provenance": "tuned|setcx18",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1616,7 +1616,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00035",
+   "id": "seriesa16:seriesa16-00035",
    "line": "In the future when things get tough, I might not depend on you, or do or say bad things.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -1641,7 +1641,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1650,7 +1650,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00038",
+   "id": "seriesa16:seriesa16-00038",
    "line": "Umm... If that happens, I might get a little irritated at you, treat you coldly, and fight with you... But we can make up, right?",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -1675,7 +1675,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1684,7 +1684,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00039",
+   "id": "seriesa16:seriesa16-00039",
    "line": "Yeah. Of course we can. Mn, we can make up...",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -1709,7 +1709,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1718,7 +1718,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00043",
+   "id": "seriesa16:seriesa16-00043",
    "line": "Well I don't lose anything, so it's fine but... Wah-",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -1743,7 +1743,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1752,7 +1752,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00047",
+   "id": "seriesa16:seriesa16-00047",
    "line": "Don't we always talk...? Or is there something in particular that you'd like to talk about?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -1777,7 +1777,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1786,7 +1786,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00049",
+   "id": "seriesa16:seriesa16-00049",
    "line": "Hahh... Well, it's fine with me, but doing 'that' today is no good, you know?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -1811,7 +1811,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1820,7 +1820,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00061",
+   "id": "seriesa16:seriesa16-00061",
    "line": "No, no. Nothing at all. I was just thinking 'I'm really so happy that Roxy is alive' again.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -1845,7 +1845,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1854,7 +1854,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00064",
+   "id": "seriesa16:seriesa16-00064",
    "line": "Roxy. Lately, have there been any weird changes to your body?",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -1879,7 +1879,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1888,7 +1888,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00066",
+   "id": "seriesa16:seriesa16-00066",
    "line": "Ehh? I'm fine, you know. Why did you ask something like that?",
    "expected": "ROXY",
    "predicted": "RUDI",
@@ -1913,7 +1913,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1922,7 +1922,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00068",
+   "id": "seriesa16:seriesa16-00068",
    "line": "If you think about the lifespans of races, I'll live longer than you after all. I should be the one asking you to live longer, Rudi.",
    "expected": "ROXY",
    "predicted": "RUDI",
@@ -1947,7 +1947,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "base|mushoku16",
+   "candidate_provenance": "base|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1956,7 +1956,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00035",
+   "id": "seriesa16:seriesa16-00035",
    "line": "In the future when things get tough, I might not depend on you, or do or say bad things.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -1981,7 +1981,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -1990,7 +1990,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00038",
+   "id": "seriesa16:seriesa16-00038",
    "line": "Umm... If that happens, I might get a little irritated at you, treat you coldly, and fight with you... But we can make up, right?",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -2015,7 +2015,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2024,7 +2024,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00039",
+   "id": "seriesa16:seriesa16-00039",
    "line": "Yeah. Of course we can. Mn, we can make up...",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -2049,7 +2049,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2058,7 +2058,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00043",
+   "id": "seriesa16:seriesa16-00043",
    "line": "Well I don't lose anything, so it's fine but... Wah-",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -2083,7 +2083,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2092,7 +2092,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00047",
+   "id": "seriesa16:seriesa16-00047",
    "line": "Don't we always talk...? Or is there something in particular that you'd like to talk about?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -2117,7 +2117,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2126,7 +2126,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00049",
+   "id": "seriesa16:seriesa16-00049",
    "line": "Hahh... Well, it's fine with me, but doing 'that' today is no good, you know?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -2151,7 +2151,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2160,7 +2160,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00061",
+   "id": "seriesa16:seriesa16-00061",
    "line": "No, no. Nothing at all. I was just thinking 'I'm really so happy that Roxy is alive' again.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -2185,7 +2185,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2194,7 +2194,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00064",
+   "id": "seriesa16:seriesa16-00064",
    "line": "Roxy. Lately, have there been any weird changes to your body?",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -2219,7 +2219,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2228,7 +2228,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00066",
+   "id": "seriesa16:seriesa16-00066",
    "line": "Ehh? I'm fine, you know. Why did you ask something like that?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -2253,7 +2253,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2262,7 +2262,7 @@
   },
   {
    "arm": "tuned",
-   "id": "mushoku16:mushoku16-00068",
+   "id": "seriesa16:seriesa16-00068",
    "line": "If you think about the lifespans of races, I'll live longer than you after all. I should be the one asking you to live longer, Rudi.",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -2287,7 +2287,7 @@
     "RUDI",
     "SYLPHY"
    ],
-   "candidate_provenance": "tuned|mushoku16",
+   "candidate_provenance": "tuned|seriesa16",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2296,7 +2296,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00099",
+   "id": "seriesd3:seriesd3-00099",
    "line": "Agghhh! Agghhh!",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2319,7 +2319,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2328,7 +2328,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00104",
+   "id": "seriesd3:seriesd3-00104",
    "line": "Aaaggghh! Aaaggghh! Aaaggghh! Aaaggghh!",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2351,7 +2351,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2360,7 +2360,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00172",
+   "id": "seriesd3:seriesd3-00172",
    "line": "You’re wrong.",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2383,7 +2383,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2392,7 +2392,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00324",
+   "id": "seriesd3:seriesd3-00324",
    "line": "Don’t bring up something that has nothing to do with anything. C’mon, ‘Dragon King’? He sounds like a powerhouse.",
    "expected": "ARARAGI",
    "predicted": "KOYOMI ARARAGI",
@@ -2415,7 +2415,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2424,7 +2424,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00340",
+   "id": "seriesd3:seriesd3-00340",
    "line": "Indeed, it makes for a pretty funny gag.",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2447,7 +2447,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2456,7 +2456,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00342",
+   "id": "seriesd3:seriesd3-00342",
    "line": "This was foreshadowed when I mentioned Z-ton’s one trillion degree fireballs back at the very beginning.",
    "expected": "HACHIKUJI",
    "predicted": "KOYOMI ARARAGI",
@@ -2479,7 +2479,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2488,7 +2488,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00370",
+   "id": "seriesd3:seriesd3-00370",
    "line": "When you stress it that strongly, you make it sound like it was a given that I’d go to Hell…",
    "expected": "ARARAGI",
    "predicted": "KOYOMI ARARAGI",
@@ -2511,7 +2511,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2520,7 +2520,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00485",
+   "id": "seriesd3:seriesd3-00485",
    "line": "It’s not that…",
    "expected": "ARARAGI",
    "predicted": "KOYOMI ARARAGI",
@@ -2543,7 +2543,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2552,7 +2552,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00493",
+   "id": "seriesd3:seriesd3-00493",
    "line": "I wonder… Oh my, do you see that, Araragi-san? There’s someone slouched on the ground over there.",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2575,7 +2575,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2584,7 +2584,7 @@
   },
   {
    "arm": "base",
-   "id": "owarimonogatari3:owarimonogatari3-00530",
+   "id": "seriesd3:seriesd3-00530",
    "line": "So this is your school, is it…? Well, to be precise, I suppose it’s just a recreation of it. Still, I may have wandered all over our town, but school hallways are a bit like a sacred ground to me. This is the first time I’ve ever set foot inside a high school. If one of the teachers spots me, I might get yelled at.",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2607,7 +2607,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "base|owarimonogatari3",
+   "candidate_provenance": "base|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2616,7 +2616,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00099",
+   "id": "seriesd3:seriesd3-00099",
    "line": "Agghhh! Agghhh!",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2639,7 +2639,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2648,7 +2648,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00104",
+   "id": "seriesd3:seriesd3-00104",
    "line": "Aaaggghh! Aaaggghh! Aaaggghh! Aaaggghh!",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2671,7 +2671,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2680,7 +2680,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00172",
+   "id": "seriesd3:seriesd3-00172",
    "line": "You’re wrong.",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2703,7 +2703,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2712,7 +2712,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00324",
+   "id": "seriesd3:seriesd3-00324",
    "line": "Don’t bring up something that has nothing to do with anything. C’mon, ‘Dragon King’? He sounds like a powerhouse.",
    "expected": "ARARAGI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2735,7 +2735,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2744,7 +2744,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00340",
+   "id": "seriesd3:seriesd3-00340",
    "line": "Indeed, it makes for a pretty funny gag.",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2767,7 +2767,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2776,7 +2776,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00342",
+   "id": "seriesd3:seriesd3-00342",
    "line": "This was foreshadowed when I mentioned Z-ton’s one trillion degree fireballs back at the very beginning.",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2799,7 +2799,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2808,7 +2808,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00370",
+   "id": "seriesd3:seriesd3-00370",
    "line": "When you stress it that strongly, you make it sound like it was a given that I’d go to Hell…",
    "expected": "ARARAGI",
    "predicted": "KOYOMI ARARAGI",
@@ -2831,7 +2831,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2840,7 +2840,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00485",
+   "id": "seriesd3:seriesd3-00485",
    "line": "It’s not that…",
    "expected": "ARARAGI",
    "predicted": "KOYOMI ARARAGI",
@@ -2863,7 +2863,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2872,7 +2872,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00493",
+   "id": "seriesd3:seriesd3-00493",
    "line": "I wonder… Oh my, do you see that, Araragi-san? There’s someone slouched on the ground over there.",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2895,7 +2895,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,
@@ -2904,7 +2904,7 @@
   },
   {
    "arm": "tuned",
-   "id": "owarimonogatari3:owarimonogatari3-00530",
+   "id": "seriesd3:seriesd3-00530",
    "line": "So this is your school, is it…? Well, to be precise, I suppose it’s just a recreation of it. Still, I may have wandered all over our town, but school hallways are a bit like a sacred ground to me. This is the first time I’ve ever set foot inside a high school. If one of the teachers spots me, I might get yelled at.",
    "expected": "HACHIKUJI",
    "predicted": "MAYOI HACHIKUJI",
@@ -2927,7 +2927,7 @@
     "TSUKIHI ARARAGI",
     "YUMEWATARI"
    ],
-   "candidate_provenance": "tuned|owarimonogatari3",
+   "candidate_provenance": "tuned|seriesd3",
    "in_candidates": true,
    "prompt_sha256": null,
    "prompt_chars": null,

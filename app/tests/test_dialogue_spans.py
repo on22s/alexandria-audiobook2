@@ -4,7 +4,7 @@ Generation is told to drop the outermost dialogue quotes, and follows that
 unevenly - 22%, 16% and 1% retention across three books - so the fact that a
 line was speech is destroyed rather than recorded. Rebuilding it afterwards
 from the model's own prose is what made today's attribution scorer wrong three
-times. The source still has the marks: arc4_volume10wn carries 6,925 of them
+times. The source still has the marks: set7_part01 carries 6,925 of them
 while its generated entries kept 16.
 """
 import json
@@ -2209,7 +2209,7 @@ class SpanTest(unittest.TestCase):
                                  [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
     def test_a_straight_pair_across_narration_is_still_refused(self):
-        # The mushoku18 failure the old blanket rule existed for: a shifted
+        # The seriesa18 failure the old blanket rule existed for: a shifted
         # pair must not swallow narration. The break it crosses is not
         # re-opened, so the check that keeps a continued speech refuses it, and
         # the real pair after it survives.
@@ -2506,7 +2506,7 @@ class MarkEntriesTest(unittest.TestCase):
 class MixedQuoteStyleTest(unittest.TestCase):
     """Straight quotes can only be paired by position, so they need a guard.
 
-    mushoku18 mixes “ ” with " ". One unmatched straight mark shifts every
+    seriesa18 mixes “ ” with " ". One unmatched straight mark shifts every
     pair after it, and the resulting "span" covered the narration between two
     unrelated quotes - marking `I was taken aback.` as spoken and inflating the
     book's misattribution rate.
@@ -2599,11 +2599,11 @@ class PrintedSpeakerLabelTest(unittest.TestCase):
         self.assertEqual([],changes);self.assertEqual(before,entries)
     """When the book prints the speaker, copying it beats inferring it.
 
-    arc4_volume10wn is a web-novel transcript: `Subaru “line”`, the name
+    set7_part01 is a web-novel transcript: `Subaru “line”`, the name
     immediately before every quote. 88.9% of its quotes carry one, and against
     the model's own answers the printed label agrees on 2,909 of 2,967 lines -
     with every disagreement being the model MISSPELLING the printed name
-    ("LONG HAILED GIRL" for "Long Haired Girl"). mushoku18 prints none, and
+    ("LONG HAILED GIRL" for "Long Haired Girl"). seriesa18 prints none, and
     gets none.
     """
 
@@ -2621,7 +2621,7 @@ class PrintedSpeakerLabelTest(unittest.TestCase):
         self.assertEqual([], speaker_labels(text))
 
     def test_sentence_openers_are_not_mistaken_for_names(self):
-        # "The" cleared the three-repeat bar in mushoku23 and would have
+        # "The" cleared the three-repeat bar in seriesa23 and would have
         # invented a character called The.
         text = "\n\n".join(['The “first thing” was ready.'] * 4)
         self.assertEqual([], speaker_labels(text))

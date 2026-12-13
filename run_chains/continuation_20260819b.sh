@@ -5,7 +5,7 @@
 # 4096 MiB floor and was refused - reported as "6 of 9 stages failed" for a
 # card that was merely still full. The TTS stages now declare --needs-vram.
 #
-# Also: two_stage_full and index18_dialogue_map already completed, and
+# Also: two_stage_full and setcx18_dialogue_map already completed, and
 # unseen_books runs from the corrected copy that skips books already generated.
 # Picks up when overnight_20260819.sh stops, and keeps working.
 #
@@ -47,7 +47,7 @@ start_server() {
 # If it is promising, the number that decides anything is the whole gold set:
 # 1,270 quotes in Pride and Prejudice alone, and the published comparison is
 # over all of it.
-# two_stage_full and index18_dialogue_map completed in the first run
+# two_stage_full and setcx18_dialogue_map completed in the first run
 # (two_stage_attribution_full.json, 2,494 quotes). Not repeated - and the
 # llama-server they needed is deliberately NOT started here, because every
 # remaining stage is TTS and wants that memory.

@@ -34,11 +34,11 @@ from experiments.provenance import provenance  # noqa: E402
 # NO STRAIGHT SINGLE QUOTES. `'[^']{4,}'` looked harmless and matched
 # APOSTROPHES: "Feel like a dad. My supposedly-absent paternal instincts" has
 # two, four characters apart, so the line counted as quoted. That is how
-# arc4_volume10wn - a book with no quotation marks at all - passed the
+# set7_part01 - a book with no quotation marks at all - passed the
 # measurability floor and got scored anyway. Curly ‘ ’ stay: they cannot be an
 # apostrophe in this corpus without a matching partner.
 # 『』 TOO. It is a real dialogue mark in Japanese - here it carries telepathy
-# and quoted concepts - and 205 entries of mushoku18 use it, 155 of mushoku23.
+# and quoted concepts - and 205 entries of seriesa18 use it, 155 of seriesa23.
 # Leaving it out did not produce a wrong number so much as an incomplete one:
 # the 67 lines under the split name were all 『』 speech, and the detector saw
 # exactly one of them, which is how "the repair changes nothing" nearly became
@@ -76,7 +76,7 @@ def spoken_field_count(entries):
 def measurable(entries):
     """Does this book quote its dialogue at all?
 
-    arc4_volume10wn does not: its dialogue entries carry no quotation marks
+    set7_part01 does not: its dialogue entries carry no quotation marks
     ("Say... Petra, isn't this kinda close?" is attributed to SUBARU with no
     quotes anywhere), so a quote-based detector found 22 spoken lines in a
     6,173-entry book and cheerfully reported 59.1%. That number described the

@@ -1,6 +1,6 @@
 {
  "note": "Triage of the 18 shipped-book terms goal 5.5 found in neither state. Only the loanword class is in scope for a pronunciation lexicon; the rest are named, foreign-but-not-Japanese, or unfixable by respelling.",
- "book_source": "all 18 occur only in the Re:Zero scripts (Arc N - Volume M)",
+ "book_source": "all 18 occur only in the local_title_001 scripts (Arc N - Volume M)",
  "counts": {
   "loanword": 5,
   "name_character": 4,

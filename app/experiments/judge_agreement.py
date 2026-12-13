@@ -2,10 +2,10 @@
 
 Three of the four books have only ever been read by one judge. That matters
 more than it sounds: the single largest labelling error found so far - 19
-consecutive wrong rows in grimgar03's keep-assault scene, nine of them assigned
+consecutive wrong rows in seriesb03's keep-assault scene, nine of them assigned
 to a character who speaks none of them - was caught ONLY because that book
-happened to have an earlier independent gold to contradict. index18 and
-owarimonogatari3 have no such check, so an error of the same size and shape
+happened to have an earlier independent gold to contradict. setcx18 and
+seriesd3 have no such check, so an error of the same size and shape
 could be sitting in either one undetected.
 
 An automated substitute was tried and does not work. Looking for rows whose
@@ -33,7 +33,7 @@ WHAT THIS REPORTS
                   reasons, ready for adjudication
 
 Agreement is computed with `scoring.same_speaker` and the fixture's alias
-groups, because the raw number is badly misleading otherwise: on index18's
+groups, because the raw number is badly misleading otherwise: on setcx18's
 top-up rows the raw figure was 4/14 and the alias-expanded figure 13/14, and
 ten of those "disagreements" were KAMIJOU versus TOUMA KAMIJOU.
 """
@@ -46,10 +46,10 @@ from experiments.stats import clopper_pearson
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 J = REPO + "/ab_test_runtime/judgements/"
-BOOKS = {"grimgar03": "attribution_gold_grimgar03_provisional.json",
-         "index18": "attribution_gold_index18_provisional.json",
-         "mushoku16": "attribution_gold_mushoku16_provisional.json",
-         "owarimonogatari3": "attribution_gold_owarimonogatari3_provisional.json"}
+BOOKS = {"seriesb03": "attribution_gold_seriesb03_provisional.json",
+         "setcx18": "attribution_gold_setcx18_provisional.json",
+         "seriesa16": "attribution_gold_seriesa16_provisional.json",
+         "seriesd3": "attribution_gold_seriesd3_provisional.json"}
 SPECIAL = {"NOT_DIALOGUE", "UNNAMED", "UNKNOWN"}
 # Which folder holds which pass. `_wide` is the gemini 12-segment pass;
 # `_openai` is the independent second read of the same prompts.

@@ -28,7 +28,7 @@
    "base_quant": "Q4_K_M",
    "lora": "f16"
   },
-  "gold_path": "app/fixtures/attribution_gold_index18.json",
+  "gold_path": "app/fixtures/attribution_gold_setcx18.json",
   "gold_sha256": "4090d3c3b57d3b78962ef32014d09ee6d2f4b0ee3244ad73e37e3a087d35af0b",
   "gold_lines": 99,
   "checkpoint": {
@@ -38,8 +38,8 @@
    "temporary": true
   },
   "gold_files": {
-   "index18": "4090d3c3b57d3b78962ef32014d09ee6d2f4b0ee3244ad73e37e3a087d35af0b",
-   "mushoku16": "d2af028ec9b151c5568bcc8c0e013a57f6b73b74d82087e99e816cf9554b330b"
+   "setcx18": "4090d3c3b57d3b78962ef32014d09ee6d2f4b0ee3244ad73e37e3a087d35af0b",
+   "seriesa16": "d2af028ec9b151c5568bcc8c0e013a57f6b73b74d82087e99e816cf9554b330b"
   },
   "validation": "ok",
   "finished": 1785725397.3710034,
@@ -66,7 +66,7 @@
  "rows": [
   {
    "arm": "base",
-   "id": "index18:index18-00017",
+   "id": "setcx18:setcx18-00017",
    "line": "Ah-ha-ha!! Ah-ha-ha-ha-ha-ha-ha-ha-ha-ha-ha!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -81,7 +81,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00068",
+   "id": "setcx18:setcx18-00068",
    "line": "I will duel you.",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -96,7 +96,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00078",
+   "id": "setcx18:setcx18-00078",
    "line": "'The decade since you left’it’s right here. I am no longer the one who fell to you at Dover.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -111,7 +111,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00141",
+   "id": "setcx18:setcx18-00141",
    "line": "The story has one thing to teach us. To divide your fate’to always have more than one trump card ready.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -126,7 +126,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00147",
+   "id": "setcx18:setcx18-00147",
    "line": "Mgha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha…",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -141,7 +141,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00214",
+   "id": "setcx18:setcx18-00214",
    "line": "Sword shards.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -156,7 +156,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00342",
+   "id": "setcx18:setcx18-00342",
    "line": "These are my two options: kill you or not kill you.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -171,7 +171,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00343",
+   "id": "setcx18:setcx18-00343",
    "line": "'I see. You’ve made your choice, then.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -186,7 +186,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00359",
+   "id": "setcx18:setcx18-00359",
    "line": "And yet you still do not speak of your own intentions even now.",
    "expected": "KNIGHT LEADER",
    "predicted": "UNKNOWN",
@@ -201,7 +201,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00377",
+   "id": "setcx18:setcx18-00377",
    "line": "If you will not withdraw, you will die here.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -216,7 +216,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00380",
+   "id": "setcx18:setcx18-00380",
    "line": "It’s not worth talking about, thought William as he ran. A certain-kill technique that is sharp, heavy, fast, hard, and long-range—If he could really attack in such a way, I would never have survived with a mere gash in my left shoulder!!",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -231,7 +231,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00389",
+   "id": "setcx18:setcx18-00389",
    "line": "O?o?o?o?o?o?o?o?o?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h!!",
    "expected": "WILLIAM ORWELL",
    "predicted": "KNIGHT LEADER",
@@ -246,7 +246,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00435",
+   "id": "setcx18:setcx18-00435",
    "line": "W-well, don’t ask me…'?! S-Sister Agnes, please help me out here' Eeek!!",
    "expected": "ANGELINE",
    "predicted": "ANGELINE",
@@ -261,7 +261,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00446",
+   "id": "setcx18:setcx18-00446",
    "line": "This is nothing more than a simple way to rip information out of him, no love or lust involved, but if we don’t cut it out now, this knight seems like he’ll be corrupted on his own.",
    "expected": "LUCIA",
    "predicted": "AGNES",
@@ -276,7 +276,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00488",
+   "id": "setcx18:setcx18-00488",
    "line": "'You still don’t get it,",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -291,7 +291,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00490",
+   "id": "setcx18:setcx18-00490",
    "line": "This really isn’t enough to go through the trouble of talking about.",
    "expected": "WILLIAM ORWELL",
    "predicted": "KNIGHT LEADER",
@@ -306,7 +306,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00501",
+   "id": "setcx18:setcx18-00501",
    "line": "I already told you. There is no point in speaking of it.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -321,7 +321,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00505",
+   "id": "setcx18:setcx18-00505",
    "line": "My reason is not one I need to explain or defend, nor one I need everyone else to understand. As you said many times over, these are merely the trivial personal emotions of a mercenary. I won’t use words to tell you to understand. All you need to do is silently carry out the acts you believe in.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -336,7 +336,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00513",
+   "id": "setcx18:setcx18-00513",
    "line": "But now that you’ve lost all your weapons, you’ve lost your chance at winning.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -351,7 +351,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00535",
+   "id": "setcx18:setcx18-00535",
    "line": "'Come to think of it—You’ve always been’that kind of man…",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -366,7 +366,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00557",
+   "id": "setcx18:setcx18-00557",
    "line": "Hmph. I would have preferred not to see that hateful face again.",
    "expected": "ACQUA",
    "predicted": "ACQUA",
@@ -381,7 +381,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00578",
+   "id": "setcx18:setcx18-00578",
    "line": "You’d better not underestimate me too much. Did you forget the Curtana Original is in my hands?",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -396,7 +396,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00586",
+   "id": "setcx18:setcx18-00586",
    "line": "In the same way, when an object with more than three dimensions, or space, is sliced, the cross section is output into the world as a three-dimensional object. The result is that thing’the exposure of the cross section’remains of the object.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -411,7 +411,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00648",
+   "id": "setcx18:setcx18-00648",
    "line": "'It should be obvious.",
    "expected": "QUEEN ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -426,7 +426,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00656",
+   "id": "setcx18:setcx18-00656",
    "line": "Hmm. That seemed to me a waste of an excellent car.",
    "expected": "LAURA STUART",
    "predicted": "LAURA",
@@ -441,7 +441,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00663",
+   "id": "setcx18:setcx18-00663",
    "line": "Hmph. Did I go too far? Well, this does mean I have a guarantee that my revolution will succeed as long as I have this sword, so.",
    "expected": "CARISSA",
    "predicted": "ELIZARD",
@@ -456,7 +456,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00728",
+   "id": "setcx18:setcx18-00728",
    "line": "'Helicopters are useful, but the problem is they mess up my hair, so.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -471,7 +471,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00763",
+   "id": "setcx18:setcx18-00763",
    "line": "Why’did you save me?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -486,7 +486,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00799",
+   "id": "setcx18:setcx18-00799",
    "line": "But I’m glad you’re the same as usual.",
    "expected": "TOUMA KAMIJOU",
    "predicted": "INDEX",
@@ -501,7 +501,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00808",
+   "id": "setcx18:setcx18-00808",
    "line": "I—I can’t; I still reek of alcohol!!",
    "expected": "ITSUWA",
    "predicted": "ITSUWA",
@@ -516,7 +516,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00817",
+   "id": "setcx18:setcx18-00817",
    "line": "But if your info that Acqua defeated the one big obstacle’the Knight Leader’is true, then it looks like whatever happened, things have taken a turn for the better.",
    "expected": "SAIJI TATEMIYA",
    "predicted": "SAIJI TATEMIYA",
@@ -531,7 +531,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00842",
+   "id": "setcx18:setcx18-00842",
    "line": "Besides, why do you think the second princess went back to the Palace?",
    "expected": "SAIJI TATEMIYA",
    "predicted": "TATEMIYA",
@@ -546,7 +546,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00863",
+   "id": "setcx18:setcx18-00863",
    "line": "What? But they were doing the coup d…'tat together, weren’t they?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -561,7 +561,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00879",
+   "id": "setcx18:setcx18-00879",
    "line": "That too, but…",
    "expected": "KANZAKI",
    "predicted": "TATEMIYA",
@@ -576,7 +576,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00887",
+   "id": "setcx18:setcx18-00887",
    "line": "What is it?",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -591,7 +591,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00976",
+   "id": "setcx18:setcx18-00976",
    "line": "'I have no idea what just happened, but this is where I’m supposed to thank you?",
    "expected": "KAMIJOU",
    "predicted": "INDEX",
@@ -606,7 +606,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00978",
+   "id": "setcx18:setcx18-00978",
    "line": "Huh?",
    "expected": "KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -621,7 +621,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00980",
+   "id": "setcx18:setcx18-00980",
    "line": "There’s this wall thingy with a blip-blop attached here.",
    "expected": "INDEX",
    "predicted": "INDEX",
@@ -636,7 +636,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00985",
+   "id": "setcx18:setcx18-00985",
    "line": "Mgh?! Cough-hack-wheeze-cough!!",
    "expected": "MIKOTO",
    "predicted": "MIKOTO",
@@ -651,7 +651,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-00997",
+   "id": "setcx18:setcx18-00997",
    "line": "No, no. There’s some kind of shutter down over the entrance and I can’t get in. I mean, it’s an emergency so I can’t blame them, and we’re past the last train at this hour anyway, so normally you’d have the shutters down.",
    "expected": "KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -666,7 +666,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01010",
+   "id": "setcx18:setcx18-01010",
    "line": "I have no idea what you’ve gotten yourself caught up in, but this isn’t the thing to ask a girl for help with,",
    "expected": "MIKOTO",
    "predicted": "MIKOTO",
@@ -681,7 +681,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01093",
+   "id": "setcx18:setcx18-01093",
    "line": "A wall turning into a person and attacking you? Who the hell even thinks of that?!",
    "expected": "KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -696,7 +696,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01111",
+   "id": "setcx18:setcx18-01111",
    "line": "You’ve’gotta be kidding me.",
    "expected": "KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -711,7 +711,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01140",
+   "id": "setcx18:setcx18-01140",
    "line": "However, that is not a good reason for you to die. If that Soul Arm exists to prioritize the elimination of dangerous factors that could defeat its role as a wall, then I am the most well suited to be the decoy.",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -726,7 +726,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01150",
+   "id": "setcx18:setcx18-01150",
    "line": "I may not have much, but even I have a little. If she insists on hurting those who stand up to support me—And if she would try and cause others to suffer using such overwhelming power that this much terror seems like a little…",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -741,7 +741,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01157",
+   "id": "setcx18:setcx18-01157",
    "line": "IAWTOOSWITRB, SOTG!! (In accordance with the order of she who inherits the royal blood, swiftly open the gate!!)'",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -756,7 +756,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01176",
+   "id": "setcx18:setcx18-01176",
    "line": "Oh. That means you can indirectly attack the Curtana Original now, right?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "UNKNOWN",
@@ -771,7 +771,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01213",
+   "id": "setcx18:setcx18-01213",
    "line": "Look, you people—If you know that, then do your jobs already.",
    "expected": "TSUSHIMA",
    "predicted": "TSUSHIMA",
@@ -786,7 +786,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01292",
+   "id": "setcx18:setcx18-01292",
    "line": "S-Sister Agnes! The Far Eastern religion seems to be having an interesting discussion about wasting their excessive breasts! Should we leave them alone?!",
    "expected": "ANGELINE",
    "predicted": "ANGELINE",
@@ -801,7 +801,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01310",
+   "id": "setcx18:setcx18-01310",
    "line": "Everyone was all in a fluster and left without me. They spoke of bringing only what they absolutely needed, but I ended up with more luggage than I expected.",
    "expected": "ORSOLA",
    "predicted": "SHERRY",
@@ -816,7 +816,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01315",
+   "id": "setcx18:setcx18-01315",
    "line": "Ah-ha-ha. Have I been found out?",
    "expected": "ORSOLA",
    "predicted": "SHERRY",
@@ -831,7 +831,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01327",
+   "id": "setcx18:setcx18-01327",
    "line": "No, this is just my style, so I don’t mind if my clothes are—Bgfftt?!",
    "expected": "SHERRY",
    "predicted": "SHERRY",
@@ -846,7 +846,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01333",
+   "id": "setcx18:setcx18-01333",
    "line": "Ugh. You’re an old-lady character, mentally! I can’t trust anything you say about trends and fads!!",
    "expected": "SHERRY",
    "predicted": "SHERRY",
@@ -861,7 +861,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01355",
+   "id": "setcx18:setcx18-01355",
    "line": "It would not change what I would do. I would only bring you to your knees a second time.",
    "expected": "WILLIAM",
    "predicted": "KNIGHT LEADER",
@@ -876,7 +876,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01361",
+   "id": "setcx18:setcx18-01361",
    "line": "'Unfitting, from a man who tried to behead the third princess with an executor’s ax.",
    "expected": "WILLIAM",
    "predicted": "KNIGHT LEADER",
@@ -891,7 +891,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01387",
+   "id": "setcx18:setcx18-01387",
    "line": "I do apologize. I’ve been doing nothing but pushing you hard. If I’m able to regain my political authority, I’d want to make you the first decorated horse in the world,",
    "expected": "ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -906,7 +906,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01421",
+   "id": "setcx18:setcx18-01421",
    "line": "D-don’t even go there. I only did what I had to as a parent.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -921,7 +921,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01450",
+   "id": "setcx18:setcx18-01450",
    "line": "A normal member of society? His life would be on the line if the knights detected his actions—I need to give more respect to the gentlemen in this country,",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -936,7 +936,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01478",
+   "id": "setcx18:setcx18-01478",
    "line": "Yes, we understand that. I’m not saying that a normal high school student should come with us for a battle with someone stronger than a saint.",
    "expected": "KAORI KANZAKI",
    "predicted": "TOUMA KAMIJOU",
@@ -951,7 +951,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01484",
+   "id": "setcx18:setcx18-01484",
    "line": "Survive until the end. That is the most important mission given to you.",
    "expected": "KAORI KANZAKI",
    "predicted": "KAORI KANZAKI",
@@ -966,7 +966,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01531",
+   "id": "setcx18:setcx18-01531",
    "line": "'Anyway, there’s not gonna be any collateral damage with all that shooting going on, is there?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KANZAKI",
@@ -981,7 +981,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01539",
+   "id": "setcx18:setcx18-01539",
    "line": "Everyone’all over the United Kingdom, not only London’is sharing the pain. We would be pushing our luck if we wanted the British royal family alone to emerge unharmed—And if it meant calming this nationwide disturbance, we would smash that sort of palace into little pieces.",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -996,7 +996,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01560",
+   "id": "setcx18:setcx18-01560",
    "line": "'A remnant of the omnidimensional slice from the Curtana Original'?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -1011,7 +1011,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01568",
+   "id": "setcx18:setcx18-01568",
    "line": "Shit!! Run away!!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -1026,7 +1026,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01570",
+   "id": "setcx18:setcx18-01570",
    "line": "In’dex'? Kanzaki, Itsuwa!! Damn it! Where is everyone?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -1041,7 +1041,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01635",
+   "id": "setcx18:setcx18-01635",
    "line": "The knights were on the verge of collapse, and you forced me to reignite their passion, so. Though I did use somewhat rough methods.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1056,7 +1056,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01673",
+   "id": "setcx18:setcx18-01673",
    "line": "W?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -1071,7 +1071,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01716",
+   "id": "setcx18:setcx18-01716",
    "line": "To either take away control, or to seal it. I’ll do it.",
    "expected": "INDEX",
    "predicted": "KAORI KANZAKI",
@@ -1086,7 +1086,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01794",
+   "id": "setcx18:setcx18-01794",
    "line": "Then I will stop hiding and stand up as well. As princess of a nation, I will be a roof to protect everyone from this kind of torment and fear!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -1101,7 +1101,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01797",
+   "id": "setcx18:setcx18-01797",
    "line": "Rest in peace, dreamer,",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1116,7 +1116,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01805",
+   "id": "setcx18:setcx18-01805",
    "line": "This is the limit of relying on others!!",
    "expected": "CARISSA",
    "predicted": "VILIAN",
@@ -1131,7 +1131,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01828",
+   "id": "setcx18:setcx18-01828",
    "line": "I suppose that’s as far as unmanned ones can go, so. Actually, they were designed for attack, and I used them for the opposite, for interception. Their specs might not have been the only issue here.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1146,7 +1146,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01836",
+   "id": "setcx18:setcx18-01836",
    "line": "Orders for the destroyer Wimbledon currently patrolling in the Strait of Dover. Prepare the cruise missiles loaded with bunker cluster warheads. Set the warheads' detonation depth to negative five meters, aim them at Buckingham Palace’and fire at once.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1161,7 +1161,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01921",
+   "id": "setcx18:setcx18-01921",
    "line": "This is the conclusion: Carissa has two goals. The first is to make herself an overwhelming tyrant to eliminate France and the Roman Orthodox Church, protecting the United Kingdom even if later generations would call Carissa a dark stain on the nation’s history. The second is to seal away the ultimate, most terrible weapon, the Curtana Original, and, by removing an incompetent monarchy, make it so the will of the people could halt the nation’s rampage—Even if, after it all, the stars aligned to create a new system of monarchy different from ours’if that monarch tried to make the wrong decision’she wanted to leave them a weakness' that would make the monarch bend their ear to the people. It is for those goals that Carissa, now a tyrant, tries to shoulder alone the sin of wielding the wicked weapon Curtana and massacring foreign enemies wholesale.",
    "expected": "LIMEIA",
    "predicted": "CARISSA",
@@ -1176,7 +1176,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01948",
+   "id": "setcx18:setcx18-01948",
    "line": "Ha-ha-ha!! Do you think if you break the Curtana Original, it’ll send the missile a self-destruct signal for lack of orders from me? It’s not a nuclear weapon! Unfortunately, that warhead doesn’t have that feature!!",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1191,7 +1191,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-01986",
+   "id": "setcx18:setcx18-01986",
    "line": "I see. I hadn’t expected the charismatic, virtuous Vilian to be followed by my sister the intellectual!!",
    "expected": "CARISSA",
    "predicted": "LIMEIA",
@@ -1206,7 +1206,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02064",
+   "id": "setcx18:setcx18-02064",
    "line": "Maybe,",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1221,7 +1221,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02082",
+   "id": "setcx18:setcx18-02082",
    "line": "In fact, the more you have, the more strands of the web there are to cut.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1236,7 +1236,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02156",
+   "id": "setcx18:setcx18-02156",
    "line": "I will gratefully accept all who wish to help me! You are even free to side with the usurpers! If you can show us a completely different alternative path, feel free to do so!! And you don’t need to force yourself to fight simply because you have the power!! If you don’t want it, you can will it to return. If you decide you trust someone else more than yourself, you can will it to transfer and it will!! In every sense, in this moment alone, this great power is yours. If you want to fight, or even if you want to flee, you can decide for yourselves!!",
    "expected": "ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -1251,7 +1251,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02158",
+   "id": "setcx18:setcx18-02158",
    "line": "Don’t let yourselves cater to the whims of others telling you what to do or that something is right! Reject even your own words!! Think about everything with all the information at your disposal, without any objective priorities, and after you’ve finished considering it all, stay true to the justice and courage and nerve you have left at the end!!",
    "expected": "ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -1266,7 +1266,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02186",
+   "id": "setcx18:setcx18-02186",
    "line": "If we do anything underhanded, that crowned hag is gonna blow her top. Let’s stay out of things this time and observe the places that aren’t being watched anymore, from the outside.",
    "expected": "SMARTVERI",
    "predicted": "UNKNOWN",
@@ -1281,7 +1281,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02194",
+   "id": "setcx18:setcx18-02194",
    "line": "You betcha, Bayloupe. Florice and Lancis are connected, too.",
    "expected": "LESSER",
    "predicted": "LESSER",
@@ -1296,7 +1296,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02282",
+   "id": "setcx18:setcx18-02282",
    "line": "If that happens, we’ll simply have to admit it. Admit that magic exists in this world, and that it works in the shadows to protect them every day. We can call it a rebirth of the magical nation of Britain.",
    "expected": "ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -1311,7 +1311,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02283",
+   "id": "setcx18:setcx18-02283",
    "line": "But that would be…",
    "expected": "KNIGHT LEADER",
    "predicted": "QUEEN ELIZARD",
@@ -1326,7 +1326,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02316",
+   "id": "setcx18:setcx18-02316",
    "line": "'I-if he fought for everyone this time, then I can interpret that as me having a debt to him, too, right?",
    "expected": "ITSUWA",
    "predicted": "KANZAKI",
@@ -1341,7 +1341,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02351",
+   "id": "setcx18:setcx18-02351",
    "line": "Well, yes. It is indeed a terrible loss. In fact, what you suggested might have actually been easier,",
    "expected": "FIAMMA",
    "predicted": "FIAMMA",
@@ -1356,7 +1356,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02363",
+   "id": "setcx18:setcx18-02363",
    "line": "Damn. Failed partway through again. I have to say, I’ve acquired quite a troublesome companion.",
    "expected": "FIAMMA",
    "predicted": "FIAMMA",
@@ -1371,7 +1371,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02371",
+   "id": "setcx18:setcx18-02371",
    "line": "Impossible—It actually’existed'?!",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1386,7 +1386,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02393",
+   "id": "setcx18:setcx18-02393",
    "line": "I see. I should have expected as much from that rare right hand I rightly desire. Now that I see it up close, I’m even more surprised at its singularity.",
    "expected": "FIAMMA",
    "predicted": "FIAMMA",
@@ -1401,7 +1401,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02401",
+   "id": "setcx18:setcx18-02401",
    "line": "It’s pretty great. You want to see?",
    "expected": "FIAMMA",
    "predicted": "FIAMMA",
@@ -1416,7 +1416,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02516",
+   "id": "setcx18:setcx18-02516",
    "line": "The 103,000 grimoires cannot be managed through our personal feelings alone. If we hadn’t made her fully controllable and the mechanism safe, should she be caught in a crisis, we wouldn’t be able to argue against the opinions that it would be safer just to kill her because the Index is a threat—An extreme argument, but to stop it, we had to prepare several safety mechanisms.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -1431,7 +1431,7 @@
   },
   {
    "arm": "base",
-   "id": "index18:index18-02525",
+   "id": "setcx18:setcx18-02525",
    "line": "We’ll take care of the Index for the time being. We were the ones who built the Index of Prohibited Books and her system, so we’ll have experts apply healing to her and work to block as much of Fiamma’s influence as we can. But that won’t be enough. Unless we defeat him and completely destroy the remote-control Soul Arm, we can never guarantee her safety.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -1446,7 +1446,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00017",
+   "id": "setcx18:setcx18-00017",
    "line": "Ah-ha-ha!! Ah-ha-ha-ha-ha-ha-ha-ha-ha-ha-ha!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -1461,7 +1461,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00068",
+   "id": "setcx18:setcx18-00068",
    "line": "I will duel you.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1476,7 +1476,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00078",
+   "id": "setcx18:setcx18-00078",
    "line": "'The decade since you left’it’s right here. I am no longer the one who fell to you at Dover.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1491,7 +1491,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00141",
+   "id": "setcx18:setcx18-00141",
    "line": "The story has one thing to teach us. To divide your fate’to always have more than one trump card ready.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1506,7 +1506,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00147",
+   "id": "setcx18:setcx18-00147",
    "line": "Mgha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha-gha…",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -1521,7 +1521,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00214",
+   "id": "setcx18:setcx18-00214",
    "line": "Sword shards.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1536,7 +1536,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00342",
+   "id": "setcx18:setcx18-00342",
    "line": "These are my two options: kill you or not kill you.",
    "expected": "WILLIAM ORWELL",
    "predicted": "KNIGHT LEADER",
@@ -1551,7 +1551,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00343",
+   "id": "setcx18:setcx18-00343",
    "line": "'I see. You’ve made your choice, then.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1566,7 +1566,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00359",
+   "id": "setcx18:setcx18-00359",
    "line": "And yet you still do not speak of your own intentions even now.",
    "expected": "KNIGHT LEADER",
    "predicted": "WILLIAM ORWELL",
@@ -1581,7 +1581,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00377",
+   "id": "setcx18:setcx18-00377",
    "line": "If you will not withdraw, you will die here.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1596,7 +1596,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00380",
+   "id": "setcx18:setcx18-00380",
    "line": "It’s not worth talking about, thought William as he ran. A certain-kill technique that is sharp, heavy, fast, hard, and long-range—If he could really attack in such a way, I would never have survived with a mere gash in my left shoulder!!",
    "expected": "WILLIAM ORWELL",
    "predicted": "UNKNOWN",
@@ -1611,7 +1611,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00389",
+   "id": "setcx18:setcx18-00389",
    "line": "O?o?o?o?o?o?o?o?o?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h!!",
    "expected": "WILLIAM ORWELL",
    "predicted": "KNIGHT LEADER",
@@ -1626,7 +1626,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00435",
+   "id": "setcx18:setcx18-00435",
    "line": "W-well, don’t ask me…'?! S-Sister Agnes, please help me out here' Eeek!!",
    "expected": "ANGELINE",
    "predicted": "ANGELINE",
@@ -1641,7 +1641,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00446",
+   "id": "setcx18:setcx18-00446",
    "line": "This is nothing more than a simple way to rip information out of him, no love or lust involved, but if we don’t cut it out now, this knight seems like he’ll be corrupted on his own.",
    "expected": "LUCIA",
    "predicted": "LUCIA",
@@ -1656,7 +1656,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00488",
+   "id": "setcx18:setcx18-00488",
    "line": "'You still don’t get it,",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -1671,7 +1671,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00490",
+   "id": "setcx18:setcx18-00490",
    "line": "This really isn’t enough to go through the trouble of talking about.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -1686,7 +1686,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00501",
+   "id": "setcx18:setcx18-00501",
    "line": "I already told you. There is no point in speaking of it.",
    "expected": "WILLIAM ORWELL",
    "predicted": "KNIGHT LEADER",
@@ -1701,7 +1701,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00505",
+   "id": "setcx18:setcx18-00505",
    "line": "My reason is not one I need to explain or defend, nor one I need everyone else to understand. As you said many times over, these are merely the trivial personal emotions of a mercenary. I won’t use words to tell you to understand. All you need to do is silently carry out the acts you believe in.",
    "expected": "WILLIAM ORWELL",
    "predicted": "WILLIAM ORWELL",
@@ -1716,7 +1716,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00513",
+   "id": "setcx18:setcx18-00513",
    "line": "But now that you’ve lost all your weapons, you’ve lost your chance at winning.",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1731,7 +1731,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00535",
+   "id": "setcx18:setcx18-00535",
    "line": "'Come to think of it—You’ve always been’that kind of man…",
    "expected": "KNIGHT LEADER",
    "predicted": "KNIGHT LEADER",
@@ -1746,7 +1746,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00557",
+   "id": "setcx18:setcx18-00557",
    "line": "Hmph. I would have preferred not to see that hateful face again.",
    "expected": "ACQUA",
    "predicted": "ACQUA",
@@ -1761,7 +1761,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00578",
+   "id": "setcx18:setcx18-00578",
    "line": "You’d better not underestimate me too much. Did you forget the Curtana Original is in my hands?",
    "expected": "CARISSA",
    "predicted": "KAMIJOU",
@@ -1776,7 +1776,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00586",
+   "id": "setcx18:setcx18-00586",
    "line": "In the same way, when an object with more than three dimensions, or space, is sliced, the cross section is output into the world as a three-dimensional object. The result is that thing’the exposure of the cross section’remains of the object.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1791,7 +1791,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00648",
+   "id": "setcx18:setcx18-00648",
    "line": "'It should be obvious.",
    "expected": "QUEEN ELIZARD",
    "predicted": "ELIZARD",
@@ -1806,7 +1806,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00656",
+   "id": "setcx18:setcx18-00656",
    "line": "Hmm. That seemed to me a waste of an excellent car.",
    "expected": "LAURA STUART",
    "predicted": "LAURA STUART",
@@ -1821,7 +1821,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00663",
+   "id": "setcx18:setcx18-00663",
    "line": "Hmph. Did I go too far? Well, this does mean I have a guarantee that my revolution will succeed as long as I have this sword, so.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1836,7 +1836,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00728",
+   "id": "setcx18:setcx18-00728",
    "line": "'Helicopters are useful, but the problem is they mess up my hair, so.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -1851,7 +1851,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00763",
+   "id": "setcx18:setcx18-00763",
    "line": "Why’did you save me?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -1866,7 +1866,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00799",
+   "id": "setcx18:setcx18-00799",
    "line": "But I’m glad you’re the same as usual.",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -1881,7 +1881,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00808",
+   "id": "setcx18:setcx18-00808",
    "line": "I—I can’t; I still reek of alcohol!!",
    "expected": "ITSUWA",
    "predicted": "ITSUWA",
@@ -1896,7 +1896,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00817",
+   "id": "setcx18:setcx18-00817",
    "line": "But if your info that Acqua defeated the one big obstacle’the Knight Leader’is true, then it looks like whatever happened, things have taken a turn for the better.",
    "expected": "SAIJI TATEMIYA",
    "predicted": "SAIJI TATEMIYA",
@@ -1911,7 +1911,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00842",
+   "id": "setcx18:setcx18-00842",
    "line": "Besides, why do you think the second princess went back to the Palace?",
    "expected": "SAIJI TATEMIYA",
    "predicted": "TATEMIYA",
@@ -1926,7 +1926,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00863",
+   "id": "setcx18:setcx18-00863",
    "line": "What? But they were doing the coup d…'tat together, weren’t they?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -1941,7 +1941,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00879",
+   "id": "setcx18:setcx18-00879",
    "line": "That too, but…",
    "expected": "KANZAKI",
    "predicted": "SAIJI TATEMIYA",
@@ -1956,7 +1956,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00887",
+   "id": "setcx18:setcx18-00887",
    "line": "What is it?",
    "expected": "KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -1971,7 +1971,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00976",
+   "id": "setcx18:setcx18-00976",
    "line": "'I have no idea what just happened, but this is where I’m supposed to thank you?",
    "expected": "KAMIJOU",
    "predicted": "INDEX",
@@ -1986,7 +1986,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00978",
+   "id": "setcx18:setcx18-00978",
    "line": "Huh?",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -2001,7 +2001,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00980",
+   "id": "setcx18:setcx18-00980",
    "line": "There’s this wall thingy with a blip-blop attached here.",
    "expected": "INDEX",
    "predicted": "INDEX",
@@ -2016,7 +2016,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00985",
+   "id": "setcx18:setcx18-00985",
    "line": "Mgh?! Cough-hack-wheeze-cough!!",
    "expected": "MIKOTO",
    "predicted": "MIKOTO",
@@ -2031,7 +2031,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-00997",
+   "id": "setcx18:setcx18-00997",
    "line": "No, no. There’s some kind of shutter down over the entrance and I can’t get in. I mean, it’s an emergency so I can’t blame them, and we’re past the last train at this hour anyway, so normally you’d have the shutters down.",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -2046,7 +2046,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01010",
+   "id": "setcx18:setcx18-01010",
    "line": "I have no idea what you’ve gotten yourself caught up in, but this isn’t the thing to ask a girl for help with,",
    "expected": "MIKOTO",
    "predicted": "MIKOTO",
@@ -2061,7 +2061,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01093",
+   "id": "setcx18:setcx18-01093",
    "line": "A wall turning into a person and attacking you? Who the hell even thinks of that?!",
    "expected": "KAMIJOU",
    "predicted": "KAMIJOU",
@@ -2076,7 +2076,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01111",
+   "id": "setcx18:setcx18-01111",
    "line": "You’ve’gotta be kidding me.",
    "expected": "KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -2091,7 +2091,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01140",
+   "id": "setcx18:setcx18-01140",
    "line": "However, that is not a good reason for you to die. If that Soul Arm exists to prioritize the elimination of dangerous factors that could defeat its role as a wall, then I am the most well suited to be the decoy.",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -2106,7 +2106,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01150",
+   "id": "setcx18:setcx18-01150",
    "line": "I may not have much, but even I have a little. If she insists on hurting those who stand up to support me—And if she would try and cause others to suffer using such overwhelming power that this much terror seems like a little…",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -2121,7 +2121,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01157",
+   "id": "setcx18:setcx18-01157",
    "line": "IAWTOOSWITRB, SOTG!! (In accordance with the order of she who inherits the royal blood, swiftly open the gate!!)'",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -2136,7 +2136,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01176",
+   "id": "setcx18:setcx18-01176",
    "line": "Oh. That means you can indirectly attack the Curtana Original now, right?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "UNKNOWN",
@@ -2151,7 +2151,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01213",
+   "id": "setcx18:setcx18-01213",
    "line": "Look, you people—If you know that, then do your jobs already.",
    "expected": "TSUSHIMA",
    "predicted": "TSUSHIMA",
@@ -2166,7 +2166,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01292",
+   "id": "setcx18:setcx18-01292",
    "line": "S-Sister Agnes! The Far Eastern religion seems to be having an interesting discussion about wasting their excessive breasts! Should we leave them alone?!",
    "expected": "ANGELINE",
    "predicted": "ANGELINE",
@@ -2181,7 +2181,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01310",
+   "id": "setcx18:setcx18-01310",
    "line": "Everyone was all in a fluster and left without me. They spoke of bringing only what they absolutely needed, but I ended up with more luggage than I expected.",
    "expected": "ORSOLA",
    "predicted": "SHERRY",
@@ -2196,7 +2196,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01315",
+   "id": "setcx18:setcx18-01315",
    "line": "Ah-ha-ha. Have I been found out?",
    "expected": "ORSOLA",
    "predicted": "ORSOLA",
@@ -2211,7 +2211,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01327",
+   "id": "setcx18:setcx18-01327",
    "line": "No, this is just my style, so I don’t mind if my clothes are—Bgfftt?!",
    "expected": "SHERRY",
    "predicted": "SHERRY",
@@ -2226,7 +2226,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01333",
+   "id": "setcx18:setcx18-01333",
    "line": "Ugh. You’re an old-lady character, mentally! I can’t trust anything you say about trends and fads!!",
    "expected": "SHERRY",
    "predicted": "SHERRY",
@@ -2241,7 +2241,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01355",
+   "id": "setcx18:setcx18-01355",
    "line": "It would not change what I would do. I would only bring you to your knees a second time.",
    "expected": "WILLIAM",
    "predicted": "KNIGHT LEADER",
@@ -2256,7 +2256,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01361",
+   "id": "setcx18:setcx18-01361",
    "line": "'Unfitting, from a man who tried to behead the third princess with an executor’s ax.",
    "expected": "WILLIAM",
    "predicted": "WILLIAM ORWELL",
@@ -2271,7 +2271,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01387",
+   "id": "setcx18:setcx18-01387",
    "line": "I do apologize. I’ve been doing nothing but pushing you hard. If I’m able to regain my political authority, I’d want to make you the first decorated horse in the world,",
    "expected": "ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -2286,7 +2286,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01421",
+   "id": "setcx18:setcx18-01421",
    "line": "D-don’t even go there. I only did what I had to as a parent.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -2301,7 +2301,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01450",
+   "id": "setcx18:setcx18-01450",
    "line": "A normal member of society? His life would be on the line if the knights detected his actions—I need to give more respect to the gentlemen in this country,",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -2316,7 +2316,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01478",
+   "id": "setcx18:setcx18-01478",
    "line": "Yes, we understand that. I’m not saying that a normal high school student should come with us for a battle with someone stronger than a saint.",
    "expected": "KAORI KANZAKI",
    "predicted": "KAMIJOU",
@@ -2331,7 +2331,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01484",
+   "id": "setcx18:setcx18-01484",
    "line": "Survive until the end. That is the most important mission given to you.",
    "expected": "KAORI KANZAKI",
    "predicted": "KANZAKI",
@@ -2346,7 +2346,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01531",
+   "id": "setcx18:setcx18-01531",
    "line": "'Anyway, there’s not gonna be any collateral damage with all that shooting going on, is there?",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -2361,7 +2361,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01539",
+   "id": "setcx18:setcx18-01539",
    "line": "Everyone’all over the United Kingdom, not only London’is sharing the pain. We would be pushing our luck if we wanted the British royal family alone to emerge unharmed—And if it meant calming this nationwide disturbance, we would smash that sort of palace into little pieces.",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -2376,7 +2376,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01560",
+   "id": "setcx18:setcx18-01560",
    "line": "'A remnant of the omnidimensional slice from the Curtana Original'?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -2391,7 +2391,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01568",
+   "id": "setcx18:setcx18-01568",
    "line": "Shit!! Run away!!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -2406,7 +2406,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01570",
+   "id": "setcx18:setcx18-01570",
    "line": "In’dex'? Kanzaki, Itsuwa!! Damn it! Where is everyone?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "TOUMA KAMIJOU",
@@ -2421,7 +2421,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01635",
+   "id": "setcx18:setcx18-01635",
    "line": "The knights were on the verge of collapse, and you forced me to reignite their passion, so. Though I did use somewhat rough methods.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2436,7 +2436,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01673",
+   "id": "setcx18:setcx18-01673",
    "line": "W?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?h?!",
    "expected": "TOUMA KAMIJOU",
    "predicted": "KAMIJOU",
@@ -2451,7 +2451,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01716",
+   "id": "setcx18:setcx18-01716",
    "line": "To either take away control, or to seal it. I’ll do it.",
    "expected": "INDEX",
    "predicted": "INDEX",
@@ -2466,7 +2466,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01794",
+   "id": "setcx18:setcx18-01794",
    "line": "Then I will stop hiding and stand up as well. As princess of a nation, I will be a roof to protect everyone from this kind of torment and fear!!",
    "expected": "VILIAN",
    "predicted": "VILIAN",
@@ -2481,7 +2481,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01797",
+   "id": "setcx18:setcx18-01797",
    "line": "Rest in peace, dreamer,",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2496,7 +2496,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01805",
+   "id": "setcx18:setcx18-01805",
    "line": "This is the limit of relying on others!!",
    "expected": "CARISSA",
    "predicted": "VILIAN",
@@ -2511,7 +2511,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01828",
+   "id": "setcx18:setcx18-01828",
    "line": "I suppose that’s as far as unmanned ones can go, so. Actually, they were designed for attack, and I used them for the opposite, for interception. Their specs might not have been the only issue here.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2526,7 +2526,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01836",
+   "id": "setcx18:setcx18-01836",
    "line": "Orders for the destroyer Wimbledon currently patrolling in the Strait of Dover. Prepare the cruise missiles loaded with bunker cluster warheads. Set the warheads' detonation depth to negative five meters, aim them at Buckingham Palace’and fire at once.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2541,7 +2541,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01921",
+   "id": "setcx18:setcx18-01921",
    "line": "This is the conclusion: Carissa has two goals. The first is to make herself an overwhelming tyrant to eliminate France and the Roman Orthodox Church, protecting the United Kingdom even if later generations would call Carissa a dark stain on the nation’s history. The second is to seal away the ultimate, most terrible weapon, the Curtana Original, and, by removing an incompetent monarchy, make it so the will of the people could halt the nation’s rampage—Even if, after it all, the stars aligned to create a new system of monarchy different from ours’if that monarch tried to make the wrong decision’she wanted to leave them a weakness' that would make the monarch bend their ear to the people. It is for those goals that Carissa, now a tyrant, tries to shoulder alone the sin of wielding the wicked weapon Curtana and massacring foreign enemies wholesale.",
    "expected": "LIMEIA",
    "predicted": "LIMEIA",
@@ -2556,7 +2556,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01948",
+   "id": "setcx18:setcx18-01948",
    "line": "Ha-ha-ha!! Do you think if you break the Curtana Original, it’ll send the missile a self-destruct signal for lack of orders from me? It’s not a nuclear weapon! Unfortunately, that warhead doesn’t have that feature!!",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2571,7 +2571,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-01986",
+   "id": "setcx18:setcx18-01986",
    "line": "I see. I hadn’t expected the charismatic, virtuous Vilian to be followed by my sister the intellectual!!",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2586,7 +2586,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02064",
+   "id": "setcx18:setcx18-02064",
    "line": "Maybe,",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2601,7 +2601,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02082",
+   "id": "setcx18:setcx18-02082",
    "line": "In fact, the more you have, the more strands of the web there are to cut.",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2616,7 +2616,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02156",
+   "id": "setcx18:setcx18-02156",
    "line": "I will gratefully accept all who wish to help me! You are even free to side with the usurpers! If you can show us a completely different alternative path, feel free to do so!! And you don’t need to force yourself to fight simply because you have the power!! If you don’t want it, you can will it to return. If you decide you trust someone else more than yourself, you can will it to transfer and it will!! In every sense, in this moment alone, this great power is yours. If you want to fight, or even if you want to flee, you can decide for yourselves!!",
    "expected": "ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -2631,7 +2631,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02158",
+   "id": "setcx18:setcx18-02158",
    "line": "Don’t let yourselves cater to the whims of others telling you what to do or that something is right! Reject even your own words!! Think about everything with all the information at your disposal, without any objective priorities, and after you’ve finished considering it all, stay true to the justice and courage and nerve you have left at the end!!",
    "expected": "ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -2646,7 +2646,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02186",
+   "id": "setcx18:setcx18-02186",
    "line": "If we do anything underhanded, that crowned hag is gonna blow her top. Let’s stay out of things this time and observe the places that aren’t being watched anymore, from the outside.",
    "expected": "SMARTVERI",
    "predicted": "KANZAKI",
@@ -2661,7 +2661,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02194",
+   "id": "setcx18:setcx18-02194",
    "line": "You betcha, Bayloupe. Florice and Lancis are connected, too.",
    "expected": "LESSER",
    "predicted": "LESSER",
@@ -2676,7 +2676,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02282",
+   "id": "setcx18:setcx18-02282",
    "line": "If that happens, we’ll simply have to admit it. Admit that magic exists in this world, and that it works in the shadows to protect them every day. We can call it a rebirth of the magical nation of Britain.",
    "expected": "ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -2691,7 +2691,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02283",
+   "id": "setcx18:setcx18-02283",
    "line": "But that would be…",
    "expected": "KNIGHT LEADER",
    "predicted": "VILIAN",
@@ -2706,7 +2706,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02316",
+   "id": "setcx18:setcx18-02316",
    "line": "'I-if he fought for everyone this time, then I can interpret that as me having a debt to him, too, right?",
    "expected": "ITSUWA",
    "predicted": "ITSUWA",
@@ -2721,7 +2721,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02351",
+   "id": "setcx18:setcx18-02351",
    "line": "Well, yes. It is indeed a terrible loss. In fact, what you suggested might have actually been easier,",
    "expected": "FIAMMA",
    "predicted": "CARISSA",
@@ -2736,7 +2736,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02363",
+   "id": "setcx18:setcx18-02363",
    "line": "Damn. Failed partway through again. I have to say, I’ve acquired quite a troublesome companion.",
    "expected": "FIAMMA",
    "predicted": "CARISSA",
@@ -2751,7 +2751,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02371",
+   "id": "setcx18:setcx18-02371",
    "line": "Impossible—It actually’existed'?!",
    "expected": "CARISSA",
    "predicted": "CARISSA",
@@ -2766,7 +2766,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02393",
+   "id": "setcx18:setcx18-02393",
    "line": "I see. I should have expected as much from that rare right hand I rightly desire. Now that I see it up close, I’m even more surprised at its singularity.",
    "expected": "FIAMMA",
    "predicted": "FIAMMA",
@@ -2781,7 +2781,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02401",
+   "id": "setcx18:setcx18-02401",
    "line": "It’s pretty great. You want to see?",
    "expected": "FIAMMA",
    "predicted": "FIAMMA",
@@ -2796,7 +2796,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02516",
+   "id": "setcx18:setcx18-02516",
    "line": "The 103,000 grimoires cannot be managed through our personal feelings alone. If we hadn’t made her fully controllable and the mechanism safe, should she be caught in a crisis, we wouldn’t be able to argue against the opinions that it would be safer just to kill her because the Index is a threat—An extreme argument, but to stop it, we had to prepare several safety mechanisms.",
    "expected": "ELIZARD",
    "predicted": "QUEEN ELIZARD",
@@ -2811,7 +2811,7 @@
   },
   {
    "arm": "lora",
-   "id": "index18:index18-02525",
+   "id": "setcx18:setcx18-02525",
    "line": "We’ll take care of the Index for the time being. We were the ones who built the Index of Prohibited Books and her system, so we’ll have experts apply healing to her and work to block as much of Fiamma’s influence as we can. But that won’t be enough. Unless we defeat him and completely destroy the remote-control Soul Arm, we can never guarantee her safety.",
    "expected": "ELIZARD",
    "predicted": "ELIZARD",
@@ -2826,7 +2826,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00035",
+   "id": "seriesa16:seriesa16-00035",
    "line": "In the future when things get tough, I might not depend on you, or do or say bad things.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -2841,7 +2841,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00038",
+   "id": "seriesa16:seriesa16-00038",
    "line": "Umm... If that happens, I might get a little irritated at you, treat you coldly, and fight with you... But we can make up, right?",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -2856,7 +2856,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00039",
+   "id": "seriesa16:seriesa16-00039",
    "line": "Yeah. Of course we can. Mn, we can make up...",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -2871,7 +2871,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00043",
+   "id": "seriesa16:seriesa16-00043",
    "line": "Well I don't lose anything, so it's fine but... Wah-",
    "expected": "SYLPHY",
    "predicted": "RUDI",
@@ -2886,7 +2886,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00047",
+   "id": "seriesa16:seriesa16-00047",
    "line": "Don't we always talk...? Or is there something in particular that you'd like to talk about?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -2901,7 +2901,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00049",
+   "id": "seriesa16:seriesa16-00049",
    "line": "Hahh... Well, it's fine with me, but doing 'that' today is no good, you know?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -2916,7 +2916,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00061",
+   "id": "seriesa16:seriesa16-00061",
    "line": "No, no. Nothing at all. I was just thinking 'I'm really so happy that Roxy is alive' again.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -2931,7 +2931,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00064",
+   "id": "seriesa16:seriesa16-00064",
    "line": "Roxy. Lately, have there been any weird changes to your body?",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -2946,7 +2946,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00066",
+   "id": "seriesa16:seriesa16-00066",
    "line": "Ehh? I'm fine, you know. Why did you ask something like that?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -2961,7 +2961,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00068",
+   "id": "seriesa16:seriesa16-00068",
    "line": "If you think about the lifespans of races, I'll live longer than you after all. I should be the one asking you to live longer, Rudi.",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -2976,7 +2976,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00236",
+   "id": "seriesa16:seriesa16-00236",
    "line": "Sylphy has noticed too... Rudi when troubled rarely likes to talk about it... Let's just try to help him when the time comes.",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -2991,7 +2991,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00238",
+   "id": "seriesa16:seriesa16-00238",
    "line": "Ah, Roxy-san, Sylphy-san, can you come to my room after dinner?",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -3006,7 +3006,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00271",
+   "id": "seriesa16:seriesa16-00271",
    "line": "Recently, em... Luci, how is she?",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -3021,7 +3021,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00282",
+   "id": "seriesa16:seriesa16-00282",
    "line": "That's actually what I asked you to come for today. That was it.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -3036,7 +3036,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00284",
+   "id": "seriesa16:seriesa16-00284",
    "line": "Em.. Next, I don't know how I say this but... a few days ago, I met someone.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -3051,7 +3051,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00286",
+   "id": "seriesa16:seriesa16-00286",
    "line": "Yes, a miko that can predict the future... someone like that.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -3066,7 +3066,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00299",
+   "id": "seriesa16:seriesa16-00299",
    "line": "Roxy won't mind?",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -3081,7 +3081,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00308",
+   "id": "seriesa16:seriesa16-00308",
    "line": "... You're right. Em, I understand.",
    "expected": "SYLPHY",
    "predicted": "RUDI",
@@ -3096,7 +3096,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00312",
+   "id": "seriesa16:seriesa16-00312",
    "line": "Then, when I have it bad, please come to my aid.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -3111,7 +3111,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00326",
+   "id": "seriesa16:seriesa16-00326",
    "line": "Who? Nanahoshi?",
    "expected": "SYLPHY",
    "predicted": "UNKNOWN",
@@ -3126,7 +3126,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00329",
+   "id": "seriesa16:seriesa16-00329",
    "line": "She's not Nanahoshi.",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -3141,7 +3141,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00334",
+   "id": "seriesa16:seriesa16-00334",
    "line": "I remember her. Rudi was her home tutor at Fortress City Roa back then, right?",
    "expected": "ROXY",
    "predicted": "UNKNOWN",
@@ -3156,7 +3156,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00343",
+   "id": "seriesa16:seriesa16-00343",
    "line": "No, leaving is my misunderstanding. Lingering feelings and such, I don't think her heart has changed.",
    "expected": "RUDEUS",
    "predicted": "SYLPHY",
@@ -3171,7 +3171,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00352",
+   "id": "seriesa16:seriesa16-00352",
    "line": "If Sylphy objects to marrying her, then let's just stop here. But ultimately I still want to clear the air with her.",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -3186,7 +3186,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00370",
+   "id": "seriesa16:seriesa16-00370",
    "line": "Forgetting Roxy is impossible.",
    "expected": "RUDEUS",
    "predicted": "SYLPHY",
@@ -3201,7 +3201,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00394",
+   "id": "seriesa16:seriesa16-00394",
    "line": "Yes, it's all your fault. Not thinking about what you're doing is your fault.",
    "expected": "HITOGAMI",
    "predicted": "RUDEUS",
@@ -3216,7 +3216,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00412",
+   "id": "seriesa16:seriesa16-00412",
    "line": "I thought so too... until you showed up!",
    "expected": "HITOGAMI",
    "predicted": "RUDEUS",
@@ -3231,7 +3231,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00438",
+   "id": "seriesa16:seriesa16-00438",
    "line": "Useless. That alone won't change fate.",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -3246,7 +3246,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00442",
+   "id": "seriesa16:seriesa16-00442",
    "line": "No, I'm not even sure if it's possible. But it might... You say you would do anything right?",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -3261,7 +3261,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00450",
+   "id": "seriesa16:seriesa16-00450",
    "line": "Cough... Cough...",
    "expected": "ROXY",
    "predicted": "RUDI",
@@ -3276,7 +3276,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00479",
+   "id": "seriesa16:seriesa16-00479",
    "line": "Nanahoshi, I've brought some get well presents.",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -3291,7 +3291,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00486",
+   "id": "seriesa16:seriesa16-00486",
    "line": "First I need you to listen, it might sound unbelievable at first though.",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -3306,7 +3306,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00494",
+   "id": "seriesa16:seriesa16-00494",
    "line": "The diary was written in Japanese, and my true name from my previous life.",
    "expected": "RUDEUS",
    "predicted": "NANAHOSHI",
@@ -3321,7 +3321,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00505",
+   "id": "seriesa16:seriesa16-00505",
    "line": "Then you are saying he fabricated the diary, and our entire conversation in my dream was nothing more than an act?",
    "expected": "RUDEUS",
    "predicted": "ORSTED",
@@ -3336,7 +3336,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00506",
+   "id": "seriesa16:seriesa16-00506",
    "line": "I won’t say that but… is the Human God trustworthy?",
    "expected": "NANAHOSHI",
    "predicted": "NANAHOSHI",
@@ -3351,7 +3351,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00509",
+   "id": "seriesa16:seriesa16-00509",
    "line": "But… there’s nothing I can do about it…",
    "expected": "RUDEUS",
    "predicted": "ORSTED",
@@ -3366,7 +3366,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00511",
+   "id": "seriesa16:seriesa16-00511",
    "line": "To be honest, about the Human God, I also heard about him from Orsted by chance.",
    "expected": "NANAHOSHI",
    "predicted": "NANAHOSHI",
@@ -3381,7 +3381,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00524",
+   "id": "seriesa16:seriesa16-00524",
    "line": "mmmm… about that… He didn’t tell me you died but, perhaps because you know about Orsted’s location, and then, you would be more knowledgeable about this type of thing than me, and would probably be able to think up a plan.",
    "expected": "RUDEUS",
    "predicted": "ORSTED",
@@ -3396,7 +3396,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00539",
+   "id": "seriesa16:seriesa16-00539",
    "line": "I’m relying on you.",
    "expected": "RUDEUS",
    "predicted": null,
@@ -3411,7 +3411,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00546",
+   "id": "seriesa16:seriesa16-00546",
    "line": "Where are you going this late at night?",
    "expected": "ARUMANFI",
    "predicted": null,
@@ -3426,7 +3426,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00551",
+   "id": "seriesa16:seriesa16-00551",
    "line": "To Nanahoshi’s room. Has she already gone to sleep?",
    "expected": "RUDEUS",
    "predicted": null,
@@ -3441,7 +3441,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00552",
+   "id": "seriesa16:seriesa16-00552",
    "line": "She just asked me for some pen and paper. She’s still awake.",
    "expected": "ARUMANFI",
    "predicted": null,
@@ -3456,7 +3456,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00558",
+   "id": "seriesa16:seriesa16-00558",
    "line": "It’s Rudeus.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -3471,7 +3471,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00575",
+   "id": "seriesa16:seriesa16-00575",
    "line": "What’s the possibility of them dying as soon as they were transferred here?",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -3486,7 +3486,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00605",
+   "id": "seriesa16:seriesa16-00605",
    "line": "If the time he traveled was a hundred years, would it just end with his internal organs?",
    "expected": "NANAHOSHI",
    "predicted": "UNKNOWN",
@@ -3501,7 +3501,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00614",
+   "id": "seriesa16:seriesa16-00614",
    "line": "You, after that incident, did you feel nothing wrong with your body? Like your magical power suddenly being drained very low for example?",
    "expected": "NANAHOSHI",
    "predicted": "UNKNOWN",
@@ -3516,7 +3516,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00620",
+   "id": "seriesa16:seriesa16-00620",
    "line": "…. Is that your guess?",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -3531,7 +3531,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00633",
+   "id": "seriesa16:seriesa16-00633",
    "line": "That’s a clue, right? Do you still remember when it first appeared?",
    "expected": "NANAHOSHI",
    "predicted": "RUDEUS",
@@ -3546,7 +3546,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00641",
+   "id": "seriesa16:seriesa16-00641",
    "line": "Originally, you’re not someone who should have existed in this world, right?",
    "expected": "NANAHOSHI",
    "predicted": "ERIS",
@@ -3561,7 +3561,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00643",
+   "id": "seriesa16:seriesa16-00643",
    "line": "What do you think is the reason you transferred to this world?",
    "expected": "NANAHOSHI",
    "predicted": "ERIS",
@@ -3576,7 +3576,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00651",
+   "id": "seriesa16:seriesa16-00651",
    "line": "I don’t understand. In the end, what are you trying to tell me?",
    "expected": "RUDEUS",
    "predicted": "ERIS",
@@ -3591,7 +3591,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00652",
+   "id": "seriesa16:seriesa16-00652",
    "line": "I’m saying that in order for the world where the Human God dies in the future to exist, the two of us are necessary.",
    "expected": "NANAHOSHI",
    "predicted": "RUDEUS",
@@ -3606,7 +3606,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00662",
+   "id": "seriesa16:seriesa16-00662",
    "line": "I understand your hypothesis.",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -3621,7 +3621,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00674",
+   "id": "seriesa16:seriesa16-00674",
    "line": "Please stop. The Human God is probably watching our movements at this very moment.",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -3636,7 +3636,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00678",
+   "id": "seriesa16:seriesa16-00678",
    "line": "…But, the Human God shouldn’t be able to just lay his hands on whoever he wants, right?",
    "expected": "NANAHOSHI",
    "predicted": "NANAHOSHI",
@@ -3651,7 +3651,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00685",
+   "id": "seriesa16:seriesa16-00685",
    "line": "Orsted is the Dragon God. If the diary can be believed, then he probably knows a technique to go to the void world. If I kill him, if the method to travel to the void world disappears, then in reality, the Human God should lose his reason to target my children.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -3666,7 +3666,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00701",
+   "id": "seriesa16:seriesa16-00701",
    "line": "….. Yes. That’s right.",
    "expected": "NANAHOSHI",
    "predicted": "RUDEUS",
@@ -3681,7 +3681,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00734",
+   "id": "seriesa16:seriesa16-00734",
    "line": "Why are you looking at me with such pitiful eyes. Even I have already with Jino... No, never mind that.",
    "expected": "NINA",
    "predicted": "ERIS",
@@ -3696,7 +3696,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00760",
+   "id": "seriesa16:seriesa16-00760",
    "line": "Come to think of it, I have heard a few rumors about your boyfriend.",
    "expected": "NINA",
    "predicted": "ERIS",
@@ -3711,7 +3711,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00778",
+   "id": "seriesa16:seriesa16-00778",
    "line": "Somehow, it kind of feels like he's so strong that he's allowed to do whatever he likes?",
    "expected": "NINA",
    "predicted": "ERIS",
@@ -3726,7 +3726,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00780",
+   "id": "seriesa16:seriesa16-00780",
    "line": "Hey, Eris, just saying this as example, but could it be that...",
    "expected": "NINA",
    "predicted": "NINA",
@@ -3741,7 +3741,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00792",
+   "id": "seriesa16:seriesa16-00792",
    "line": "I've made you wait.",
    "expected": "GHYSLAINE",
    "predicted": "GHYSLAINE",
@@ -3756,7 +3756,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00804",
+   "id": "seriesa16:seriesa16-00804",
    "line": "No, a swordsman should fight fair and square from the front.",
    "expected": "NINA",
    "predicted": "UNKNOWN",
@@ -3771,7 +3771,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00805",
+   "id": "seriesa16:seriesa16-00805",
    "line": "Such an honest and good child. Well, in the not so distant future, you should be able to win. Give it your best.",
    "expected": "REIDA",
    "predicted": "ISOLTE",
@@ -3786,7 +3786,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00818",
+   "id": "seriesa16:seriesa16-00818",
    "line": "Eris, it's about time we head off.",
    "expected": "ISOLTE",
    "predicted": "ISOLTE",
@@ -3801,7 +3801,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00849",
+   "id": "seriesa16:seriesa16-00849",
    "line": "What! If you can't read words when you need to, then you'll be in trouble!",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -3816,7 +3816,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00877",
+   "id": "seriesa16:seriesa16-00877",
    "line": "Currently, I have two wives.",
    "expected": "RUDEUS",
    "predicted": "ISOLTE",
@@ -3831,7 +3831,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00882",
+   "id": "seriesa16:seriesa16-00882",
    "line": "I have made arrangements to accept you.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -3846,7 +3846,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00884",
+   "id": "seriesa16:seriesa16-00884",
    "line": "In the case that you feel unhappy about this, I have already resolved to receive your fist.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -3861,7 +3861,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00887",
+   "id": "seriesa16:seriesa16-00887",
    "line": "I feel even if you do not wish to become a member of my family, we could form a fine friendship.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -3876,7 +3876,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00895",
+   "id": "seriesa16:seriesa16-00895",
    "line": "Is that right? I think he put a considerable amount of thought into writing it.",
    "expected": "NINA",
    "predicted": "NINA",
@@ -3891,7 +3891,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00923",
+   "id": "seriesa16:seriesa16-00923",
    "line": "Wow, it has progressed better than I expected.",
    "expected": "HITOGAMI",
    "predicted": "RUDEUS",
@@ -3906,7 +3906,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00927",
+   "id": "seriesa16:seriesa16-00927",
    "line": "Even I can't tell the outcome, how exciting!",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -3921,7 +3921,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00937",
+   "id": "seriesa16:seriesa16-00937",
    "line": "OF course, I'm Hitogami! Since I know about Fighting God's armor, I can give you some pointers.",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -3936,7 +3936,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00947",
+   "id": "seriesa16:seriesa16-00947",
    "line": "Since you have been a harder worker than I expect, I ought to offer a hand as well. My desire to see Orsted dead is true.",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -3951,7 +3951,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00963",
+   "id": "seriesa16:seriesa16-00963",
    "line": "Yep, just as you said. But if Roxy and you don't leave a child, I won't have to lie in the first place.",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -3966,7 +3966,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-00997",
+   "id": "seriesa16:seriesa16-00997",
    "line": "Don't worry.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -3981,7 +3981,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01009",
+   "id": "seriesa16:seriesa16-01009",
    "line": "Sorry... but would you please reconsider? About killing Orsted...",
    "expected": "NANAHOSHI",
    "predicted": "UNKNOWN",
@@ -3996,7 +3996,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01011",
+   "id": "seriesa16:seriesa16-01011",
    "line": "Ah, sorry, I understand.",
    "expected": "NANAHOSHI",
    "predicted": "UNKNOWN",
@@ -4011,7 +4011,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01018",
+   "id": "seriesa16:seriesa16-01018",
    "line": "Thought of anything?",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -4026,7 +4026,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01051",
+   "id": "seriesa16:seriesa16-01051",
    "line": "My wife is playful in bed.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -4041,7 +4041,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01116",
+   "id": "seriesa16:seriesa16-01116",
    "line": "Alright, I'll suit up. Sylphy, Zanoba, and Elinalise, you three come at once. Cliff, please activate your Identification Eye. If you notice something, I'm counting on you.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -4056,7 +4056,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01129",
+   "id": "seriesa16:seriesa16-01129",
    "line": "Whose... Unless, don't tell me, Rudeus?",
    "expected": "CLIFF",
    "predicted": "ELINALISE",
@@ -4071,7 +4071,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01137",
+   "id": "seriesa16:seriesa16-01137",
    "line": "Alright alright.",
    "expected": "ELINALISE",
    "predicted": "ELINALISE",
@@ -4086,7 +4086,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01143",
+   "id": "seriesa16:seriesa16-01143",
    "line": "W-What? What do we do?",
    "expected": "CLIFF",
    "predicted": "ELINALISE",
@@ -4101,7 +4101,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01144",
+   "id": "seriesa16:seriesa16-01144",
    "line": "Don't do anything.",
    "expected": "ELINALISE",
    "predicted": "CLIFF",
@@ -4116,7 +4116,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01175",
+   "id": "seriesa16:seriesa16-01175",
    "line": "Rudi is my husband now, and I also want Rudi's child, so I think saying",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -4131,7 +4131,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01180",
+   "id": "seriesa16:seriesa16-01180",
    "line": "Isn't that a bit bossy?",
    "expected": "RUDEUS",
    "predicted": "SYLPHY",
@@ -4146,7 +4146,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01185",
+   "id": "seriesa16:seriesa16-01185",
    "line": "Nii-san, please don't flirt so much during dinner.",
    "expected": "NORN",
    "predicted": "NORN",
@@ -4161,7 +4161,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01187",
+   "id": "seriesa16:seriesa16-01187",
    "line": "Once in a while is fine. For Roxy-ane it's service, today only.",
    "expected": "AISHA",
    "predicted": "AISHA",
@@ -4176,7 +4176,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01204",
+   "id": "seriesa16:seriesa16-01204",
    "line": "Also... Aisha, didn't you say you have a good harvest of your rice crop recently? And how nii-san is going to be?",
    "expected": "NORN",
    "predicted": null,
@@ -4191,7 +4191,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01212",
+   "id": "seriesa16:seriesa16-01212",
    "line": "No, that's fine. So next year, and next year too?",
    "expected": "RUDEUS",
    "predicted": null,
@@ -4206,7 +4206,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01213",
+   "id": "seriesa16:seriesa16-01213",
    "line": "O-Onii-chan made soil with magic for me... Onii-chan's soil is the best!",
    "expected": "AISHA",
    "predicted": null,
@@ -4221,7 +4221,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01216",
+   "id": "seriesa16:seriesa16-01216",
    "line": "O-oh... Hey, can I, jump?",
    "expected": "AISHA",
    "predicted": null,
@@ -4236,7 +4236,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01270",
+   "id": "seriesa16:seriesa16-01270",
    "line": "Hey, Sylphy.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -4251,7 +4251,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01272",
+   "id": "seriesa16:seriesa16-01272",
    "line": "I hope you won't get angry for what I'm about to say.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -4266,7 +4266,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01288",
+   "id": "seriesa16:seriesa16-01288",
    "line": "But, the baby in here... that's fine, okay.",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -4281,7 +4281,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01293",
+   "id": "seriesa16:seriesa16-01293",
    "line": "Anyways, please sit down.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -4296,7 +4296,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01317",
+   "id": "seriesa16:seriesa16-01317",
    "line": "No. I'm not leaving. I just thought it might be better if I open the door again.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -4311,7 +4311,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01341",
+   "id": "seriesa16:seriesa16-01341",
    "line": "... Stop. Really, we're talking about serious stuff right now.",
    "expected": "SYLPHY",
    "predicted": "RUDI",
@@ -4326,7 +4326,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01346",
+   "id": "seriesa16:seriesa16-01346",
    "line": "... Soon, she will start talking, and in a year, she'll start to walk.",
    "expected": "SYLPHY",
    "predicted": "LILIA",
@@ -4341,7 +4341,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01470",
+   "id": "seriesa16:seriesa16-01470",
    "line": "Fuguuuuaaa!",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -4356,7 +4356,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01480",
+   "id": "seriesa16:seriesa16-01480",
    "line": "Looks like I kept you waiting, Rudeus.",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -4371,7 +4371,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01535",
+   "id": "seriesa16:seriesa16-01535",
    "line": "We wanted to but he told us not to follow since we would just be a burden.",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -4386,7 +4386,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01550",
+   "id": "seriesa16:seriesa16-01550",
    "line": "Which do you want?",
    "expected": "GARU FARION",
    "predicted": "GARU FARION",
@@ -4401,7 +4401,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01563",
+   "id": "seriesa16:seriesa16-01563",
    "line": "It didn’t fit me, but you can probably master it.",
    "expected": "GARU FARION",
    "predicted": "ERIS",
@@ -4416,7 +4416,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01565",
+   "id": "seriesa16:seriesa16-01565",
    "line": "Now then, to the main problem. First, your tactic against Orsted...",
    "expected": "GARU FARION",
    "predicted": "ERIS",
@@ -4431,7 +4431,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01578",
+   "id": "seriesa16:seriesa16-01578",
    "line": "... That's surprising. Eris Boreas Greyrat will fight together with her companions. Is this also a part of your madness? Certainly, if Eris Boreas Greyrat held a little more judgement, if she were to study under a suitable master, I see... So this is what happens?",
    "expected": "ORSTED",
    "predicted": "UNKNOWN",
@@ -4446,7 +4446,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01585",
+   "id": "seriesa16:seriesa16-01585",
    "line": "He won't be faster than you using his wrists, aim at it and chop it off",
    "expected": "GARU FARION",
    "predicted": "ERIS",
@@ -4461,7 +4461,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01591",
+   "id": "seriesa16:seriesa16-01591",
    "line": "Sword God style hidden technique; 'Light Reversal'",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -4476,7 +4476,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01609",
+   "id": "seriesa16:seriesa16-01609",
    "line": "That person, for some reason won't fight seriously.",
    "expected": "GARU FARION",
    "predicted": "ERIS",
@@ -4491,7 +4491,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01614",
+   "id": "seriesa16:seriesa16-01614",
    "line": "Seeing a technique for the first time, he will try to study it. That is probably his weak point.",
    "expected": "GARU FARION",
    "predicted": "ERIS",
@@ -4506,7 +4506,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01658",
+   "id": "seriesa16:seriesa16-01658",
    "line": "Rudeus Greyrat!",
    "expected": "ORSTED",
    "predicted": "ORSTED",
@@ -4521,7 +4521,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01670",
+   "id": "seriesa16:seriesa16-01670",
    "line": "That's just dumb!",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -4536,7 +4536,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01673",
+   "id": "seriesa16:seriesa16-01673",
    "line": "If you do, I'll forget about this ambush of yours, and I'll heal your injured arm!",
    "expected": "ORSTED",
    "predicted": "ORSTED",
@@ -4551,7 +4551,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01678",
+   "id": "seriesa16:seriesa16-01678",
    "line": "Right now, even this conversation, will not reach him!",
    "expected": "ORSTED",
    "predicted": "RUDEUS",
@@ -4566,7 +4566,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01682",
+   "id": "seriesa16:seriesa16-01682",
    "line": "Choose! Rudeus Greyrat! Side with the Human God, and lose everything to me! or follow me, and fight the Human God together! If it's you, since it's you who is immune to my curse, then you should be able to choose with your own will!",
    "expected": "ORSTED",
    "predicted": "ORSTED",
@@ -4581,7 +4581,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01729",
+   "id": "seriesa16:seriesa16-01729",
    "line": "Yeah, I had one too, so shouldn't she get one too?  I need to ask for a day off that day, so if you can tell me when...",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -4596,7 +4596,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01740",
+   "id": "seriesa16:seriesa16-01740",
    "line": "Hey!  I'm being serious here.  Quit joking around!",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -4611,7 +4611,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01778",
+   "id": "seriesa16:seriesa16-01778",
    "line": "Excuse me, Eris.... sama?",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -4626,7 +4626,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01780",
+   "id": "seriesa16:seriesa16-01780",
    "line": "Eris... Em, I'm sorry.",
    "expected": "RUDEUS",
    "predicted": "ERIS",
@@ -4641,7 +4641,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01876",
+   "id": "seriesa16:seriesa16-01876",
    "line": "Rudeus-sama.",
    "expected": "LILIA",
    "predicted": "LILIA",
@@ -4656,7 +4656,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01878",
+   "id": "seriesa16:seriesa16-01878",
    "line": "Oh, what is it, Lilia?",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -4671,7 +4671,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01890",
+   "id": "seriesa16:seriesa16-01890",
    "line": "Eris-sama, can I leave her in your care?",
    "expected": "GHYSLAINE",
    "predicted": "RUDEUS",
@@ -4686,7 +4686,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01908",
+   "id": "seriesa16:seriesa16-01908",
    "line": "Yes, Eris-sama actually knows them better. What of it?",
    "expected": "GHYSLAINE",
    "predicted": "ERIS",
@@ -4701,7 +4701,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01913",
+   "id": "seriesa16:seriesa16-01913",
    "line": "Who is she?",
    "expected": "GHYSLAINE",
    "predicted": "GHYSLAINE",
@@ -4716,7 +4716,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01925",
+   "id": "seriesa16:seriesa16-01925",
    "line": "Well, I was thinking, brother really was the teacher of Sword King-sama before.",
    "expected": "NORN",
    "predicted": "NORN",
@@ -4731,7 +4731,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01941",
+   "id": "seriesa16:seriesa16-01941",
    "line": "... Oh, it's Eris.",
    "expected": "RUDEUS",
    "predicted": "ERIS",
@@ -4746,7 +4746,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01947",
+   "id": "seriesa16:seriesa16-01947",
    "line": "I don't care about that. I don't even remember how to dance anymore... More importantly, as husband and wife, so it's okay right?",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -4761,7 +4761,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01952",
+   "id": "seriesa16:seriesa16-01952",
    "line": "It's done. They will let me have today.",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -4776,7 +4776,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01953",
+   "id": "seriesa16:seriesa16-01953",
    "line": "Roxy didn't say anything? Like hold back while she's pregnant or something?",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -4791,7 +4791,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01958",
+   "id": "seriesa16:seriesa16-01958",
    "line": "Rudeus, I like you, so, it's okay right?",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -4806,7 +4806,7 @@
   },
   {
    "arm": "base",
-   "id": "mushoku16:mushoku16-01976",
+   "id": "seriesa16:seriesa16-01976",
    "line": "Wow, amazing...",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -4821,7 +4821,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00035",
+   "id": "seriesa16:seriesa16-00035",
    "line": "In the future when things get tough, I might not depend on you, or do or say bad things.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -4836,7 +4836,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00038",
+   "id": "seriesa16:seriesa16-00038",
    "line": "Umm... If that happens, I might get a little irritated at you, treat you coldly, and fight with you... But we can make up, right?",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -4851,7 +4851,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00039",
+   "id": "seriesa16:seriesa16-00039",
    "line": "Yeah. Of course we can. Mn, we can make up...",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -4866,7 +4866,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00043",
+   "id": "seriesa16:seriesa16-00043",
    "line": "Well I don't lose anything, so it's fine but... Wah-",
    "expected": "SYLPHY",
    "predicted": "RUDI",
@@ -4881,7 +4881,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00047",
+   "id": "seriesa16:seriesa16-00047",
    "line": "Don't we always talk...? Or is there something in particular that you'd like to talk about?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -4896,7 +4896,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00049",
+   "id": "seriesa16:seriesa16-00049",
    "line": "Hahh... Well, it's fine with me, but doing 'that' today is no good, you know?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -4911,7 +4911,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00061",
+   "id": "seriesa16:seriesa16-00061",
    "line": "No, no. Nothing at all. I was just thinking 'I'm really so happy that Roxy is alive' again.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -4926,7 +4926,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00064",
+   "id": "seriesa16:seriesa16-00064",
    "line": "Roxy. Lately, have there been any weird changes to your body?",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -4941,7 +4941,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00066",
+   "id": "seriesa16:seriesa16-00066",
    "line": "Ehh? I'm fine, you know. Why did you ask something like that?",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -4956,7 +4956,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00068",
+   "id": "seriesa16:seriesa16-00068",
    "line": "If you think about the lifespans of races, I'll live longer than you after all. I should be the one asking you to live longer, Rudi.",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -4971,7 +4971,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00236",
+   "id": "seriesa16:seriesa16-00236",
    "line": "Sylphy has noticed too... Rudi when troubled rarely likes to talk about it... Let's just try to help him when the time comes.",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -4986,7 +4986,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00238",
+   "id": "seriesa16:seriesa16-00238",
    "line": "Ah, Roxy-san, Sylphy-san, can you come to my room after dinner?",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5001,7 +5001,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00271",
+   "id": "seriesa16:seriesa16-00271",
    "line": "Recently, em... Luci, how is she?",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -5016,7 +5016,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00282",
+   "id": "seriesa16:seriesa16-00282",
    "line": "That's actually what I asked you to come for today. That was it.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -5031,7 +5031,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00284",
+   "id": "seriesa16:seriesa16-00284",
    "line": "Em.. Next, I don't know how I say this but... a few days ago, I met someone.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -5046,7 +5046,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00286",
+   "id": "seriesa16:seriesa16-00286",
    "line": "Yes, a miko that can predict the future... someone like that.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -5061,7 +5061,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00299",
+   "id": "seriesa16:seriesa16-00299",
    "line": "Roxy won't mind?",
    "expected": "SYLPHY",
    "predicted": "RUDI",
@@ -5076,7 +5076,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00308",
+   "id": "seriesa16:seriesa16-00308",
    "line": "... You're right. Em, I understand.",
    "expected": "SYLPHY",
    "predicted": null,
@@ -5091,7 +5091,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00312",
+   "id": "seriesa16:seriesa16-00312",
    "line": "Then, when I have it bad, please come to my aid.",
    "expected": "RUDEUS",
    "predicted": null,
@@ -5106,7 +5106,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00326",
+   "id": "seriesa16:seriesa16-00326",
    "line": "Who? Nanahoshi?",
    "expected": "SYLPHY",
    "predicted": null,
@@ -5121,7 +5121,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00329",
+   "id": "seriesa16:seriesa16-00329",
    "line": "She's not Nanahoshi.",
    "expected": "RUDEUS",
    "predicted": "SYLPHY",
@@ -5136,7 +5136,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00334",
+   "id": "seriesa16:seriesa16-00334",
    "line": "I remember her. Rudi was her home tutor at Fortress City Roa back then, right?",
    "expected": "ROXY",
    "predicted": "SYLPHY",
@@ -5151,7 +5151,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00343",
+   "id": "seriesa16:seriesa16-00343",
    "line": "No, leaving is my misunderstanding. Lingering feelings and such, I don't think her heart has changed.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -5166,7 +5166,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00352",
+   "id": "seriesa16:seriesa16-00352",
    "line": "If Sylphy objects to marrying her, then let's just stop here. But ultimately I still want to clear the air with her.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -5181,7 +5181,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00370",
+   "id": "seriesa16:seriesa16-00370",
    "line": "Forgetting Roxy is impossible.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -5196,7 +5196,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00394",
+   "id": "seriesa16:seriesa16-00394",
    "line": "Yes, it's all your fault. Not thinking about what you're doing is your fault.",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -5211,7 +5211,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00412",
+   "id": "seriesa16:seriesa16-00412",
    "line": "I thought so too... until you showed up!",
    "expected": "HITOGAMI",
    "predicted": "RUDEUS",
@@ -5226,7 +5226,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00438",
+   "id": "seriesa16:seriesa16-00438",
    "line": "Useless. That alone won't change fate.",
    "expected": "HITOGAMI",
    "predicted": "ORSTED",
@@ -5241,7 +5241,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00442",
+   "id": "seriesa16:seriesa16-00442",
    "line": "No, I'm not even sure if it's possible. But it might... You say you would do anything right?",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -5256,7 +5256,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00450",
+   "id": "seriesa16:seriesa16-00450",
    "line": "Cough... Cough...",
    "expected": "ROXY",
    "predicted": "SYLPHY",
@@ -5271,7 +5271,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00479",
+   "id": "seriesa16:seriesa16-00479",
    "line": "Nanahoshi, I've brought some get well presents.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5286,7 +5286,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00486",
+   "id": "seriesa16:seriesa16-00486",
    "line": "First I need you to listen, it might sound unbelievable at first though.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5301,7 +5301,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00494",
+   "id": "seriesa16:seriesa16-00494",
    "line": "The diary was written in Japanese, and my true name from my previous life.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5316,7 +5316,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00505",
+   "id": "seriesa16:seriesa16-00505",
    "line": "Then you are saying he fabricated the diary, and our entire conversation in my dream was nothing more than an act?",
    "expected": "RUDEUS",
    "predicted": "NANAHOSHI",
@@ -5331,7 +5331,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00506",
+   "id": "seriesa16:seriesa16-00506",
    "line": "I won’t say that but… is the Human God trustworthy?",
    "expected": "NANAHOSHI",
    "predicted": "ORSTED",
@@ -5346,7 +5346,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00509",
+   "id": "seriesa16:seriesa16-00509",
    "line": "But… there’s nothing I can do about it…",
    "expected": "RUDEUS",
    "predicted": "NANAHOSHI",
@@ -5361,7 +5361,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00511",
+   "id": "seriesa16:seriesa16-00511",
    "line": "To be honest, about the Human God, I also heard about him from Orsted by chance.",
    "expected": "NANAHOSHI",
    "predicted": "NANAHOSHI",
@@ -5376,7 +5376,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00524",
+   "id": "seriesa16:seriesa16-00524",
    "line": "mmmm… about that… He didn’t tell me you died but, perhaps because you know about Orsted’s location, and then, you would be more knowledgeable about this type of thing than me, and would probably be able to think up a plan.",
    "expected": "RUDEUS",
    "predicted": "ORSTED",
@@ -5391,7 +5391,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00539",
+   "id": "seriesa16:seriesa16-00539",
    "line": "I’m relying on you.",
    "expected": "RUDEUS",
    "predicted": null,
@@ -5406,7 +5406,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00546",
+   "id": "seriesa16:seriesa16-00546",
    "line": "Where are you going this late at night?",
    "expected": "ARUMANFI",
    "predicted": null,
@@ -5421,7 +5421,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00551",
+   "id": "seriesa16:seriesa16-00551",
    "line": "To Nanahoshi’s room. Has she already gone to sleep?",
    "expected": "RUDEUS",
    "predicted": null,
@@ -5436,7 +5436,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00552",
+   "id": "seriesa16:seriesa16-00552",
    "line": "She just asked me for some pen and paper. She’s still awake.",
    "expected": "ARUMANFI",
    "predicted": null,
@@ -5451,7 +5451,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00558",
+   "id": "seriesa16:seriesa16-00558",
    "line": "It’s Rudeus.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5466,7 +5466,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00575",
+   "id": "seriesa16:seriesa16-00575",
    "line": "What’s the possibility of them dying as soon as they were transferred here?",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5481,7 +5481,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00605",
+   "id": "seriesa16:seriesa16-00605",
    "line": "If the time he traveled was a hundred years, would it just end with his internal organs?",
    "expected": "NANAHOSHI",
    "predicted": null,
@@ -5496,7 +5496,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00614",
+   "id": "seriesa16:seriesa16-00614",
    "line": "You, after that incident, did you feel nothing wrong with your body? Like your magical power suddenly being drained very low for example?",
    "expected": "NANAHOSHI",
    "predicted": null,
@@ -5511,7 +5511,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00620",
+   "id": "seriesa16:seriesa16-00620",
    "line": "…. Is that your guess?",
    "expected": "RUDEUS",
    "predicted": null,
@@ -5526,7 +5526,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00633",
+   "id": "seriesa16:seriesa16-00633",
    "line": "That’s a clue, right? Do you still remember when it first appeared?",
    "expected": "NANAHOSHI",
    "predicted": "SYLPHY",
@@ -5541,7 +5541,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00641",
+   "id": "seriesa16:seriesa16-00641",
    "line": "Originally, you’re not someone who should have existed in this world, right?",
    "expected": "NANAHOSHI",
    "predicted": "SYLPHY",
@@ -5556,7 +5556,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00643",
+   "id": "seriesa16:seriesa16-00643",
    "line": "What do you think is the reason you transferred to this world?",
    "expected": "NANAHOSHI",
    "predicted": "SYLPHY",
@@ -5571,7 +5571,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00651",
+   "id": "seriesa16:seriesa16-00651",
    "line": "I don’t understand. In the end, what are you trying to tell me?",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5586,7 +5586,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00652",
+   "id": "seriesa16:seriesa16-00652",
    "line": "I’m saying that in order for the world where the Human God dies in the future to exist, the two of us are necessary.",
    "expected": "NANAHOSHI",
    "predicted": "SYLPHY",
@@ -5601,7 +5601,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00662",
+   "id": "seriesa16:seriesa16-00662",
    "line": "I understand your hypothesis.",
    "expected": "RUDEUS",
    "predicted": "ORSTED",
@@ -5616,7 +5616,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00674",
+   "id": "seriesa16:seriesa16-00674",
    "line": "Please stop. The Human God is probably watching our movements at this very moment.",
    "expected": "RUDEUS",
    "predicted": "ORSTED",
@@ -5631,7 +5631,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00678",
+   "id": "seriesa16:seriesa16-00678",
    "line": "…But, the Human God shouldn’t be able to just lay his hands on whoever he wants, right?",
    "expected": "NANAHOSHI",
    "predicted": "NANAHOSHI",
@@ -5646,7 +5646,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00685",
+   "id": "seriesa16:seriesa16-00685",
    "line": "Orsted is the Dragon God. If the diary can be believed, then he probably knows a technique to go to the void world. If I kill him, if the method to travel to the void world disappears, then in reality, the Human God should lose his reason to target my children.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5661,7 +5661,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00701",
+   "id": "seriesa16:seriesa16-00701",
    "line": "….. Yes. That’s right.",
    "expected": "NANAHOSHI",
    "predicted": "RUDEUS",
@@ -5676,7 +5676,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00734",
+   "id": "seriesa16:seriesa16-00734",
    "line": "Why are you looking at me with such pitiful eyes. Even I have already with Jino... No, never mind that.",
    "expected": "NINA",
    "predicted": "ERIS",
@@ -5691,7 +5691,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00760",
+   "id": "seriesa16:seriesa16-00760",
    "line": "Come to think of it, I have heard a few rumors about your boyfriend.",
    "expected": "NINA",
    "predicted": "ERIS",
@@ -5706,7 +5706,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00778",
+   "id": "seriesa16:seriesa16-00778",
    "line": "Somehow, it kind of feels like he's so strong that he's allowed to do whatever he likes?",
    "expected": "NINA",
    "predicted": "ERIS",
@@ -5721,7 +5721,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00780",
+   "id": "seriesa16:seriesa16-00780",
    "line": "Hey, Eris, just saying this as example, but could it be that...",
    "expected": "NINA",
    "predicted": "NINA",
@@ -5736,7 +5736,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00792",
+   "id": "seriesa16:seriesa16-00792",
    "line": "I've made you wait.",
    "expected": "GHYSLAINE",
    "predicted": "GHYSLAINE",
@@ -5751,7 +5751,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00804",
+   "id": "seriesa16:seriesa16-00804",
    "line": "No, a swordsman should fight fair and square from the front.",
    "expected": "NINA",
    "predicted": "ISOLTE",
@@ -5766,7 +5766,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00805",
+   "id": "seriesa16:seriesa16-00805",
    "line": "Such an honest and good child. Well, in the not so distant future, you should be able to win. Give it your best.",
    "expected": "REIDA",
    "predicted": "ISOLTE",
@@ -5781,7 +5781,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00818",
+   "id": "seriesa16:seriesa16-00818",
    "line": "Eris, it's about time we head off.",
    "expected": "ISOLTE",
    "predicted": "ISOLTE",
@@ -5796,7 +5796,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00849",
+   "id": "seriesa16:seriesa16-00849",
    "line": "What! If you can't read words when you need to, then you'll be in trouble!",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -5811,7 +5811,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00877",
+   "id": "seriesa16:seriesa16-00877",
    "line": "Currently, I have two wives.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5826,7 +5826,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00882",
+   "id": "seriesa16:seriesa16-00882",
    "line": "I have made arrangements to accept you.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5841,7 +5841,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00884",
+   "id": "seriesa16:seriesa16-00884",
    "line": "In the case that you feel unhappy about this, I have already resolved to receive your fist.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5856,7 +5856,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00887",
+   "id": "seriesa16:seriesa16-00887",
    "line": "I feel even if you do not wish to become a member of my family, we could form a fine friendship.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5871,7 +5871,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00895",
+   "id": "seriesa16:seriesa16-00895",
    "line": "Is that right? I think he put a considerable amount of thought into writing it.",
    "expected": "NINA",
    "predicted": "NINA",
@@ -5886,7 +5886,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00923",
+   "id": "seriesa16:seriesa16-00923",
    "line": "Wow, it has progressed better than I expected.",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -5901,7 +5901,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00927",
+   "id": "seriesa16:seriesa16-00927",
    "line": "Even I can't tell the outcome, how exciting!",
    "expected": "HITOGAMI",
    "predicted": "RUDEUS",
@@ -5916,7 +5916,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00937",
+   "id": "seriesa16:seriesa16-00937",
    "line": "OF course, I'm Hitogami! Since I know about Fighting God's armor, I can give you some pointers.",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -5931,7 +5931,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00947",
+   "id": "seriesa16:seriesa16-00947",
    "line": "Since you have been a harder worker than I expect, I ought to offer a hand as well. My desire to see Orsted dead is true.",
    "expected": "HITOGAMI",
    "predicted": "RUDEUS",
@@ -5946,7 +5946,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00963",
+   "id": "seriesa16:seriesa16-00963",
    "line": "Yep, just as you said. But if Roxy and you don't leave a child, I won't have to lie in the first place.",
    "expected": "HITOGAMI",
    "predicted": "HITOGAMI",
@@ -5961,7 +5961,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-00997",
+   "id": "seriesa16:seriesa16-00997",
    "line": "Don't worry.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -5976,7 +5976,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01009",
+   "id": "seriesa16:seriesa16-01009",
    "line": "Sorry... but would you please reconsider? About killing Orsted...",
    "expected": "NANAHOSHI",
    "predicted": "HITOGAMI",
@@ -5991,7 +5991,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01011",
+   "id": "seriesa16:seriesa16-01011",
    "line": "Ah, sorry, I understand.",
    "expected": "NANAHOSHI",
    "predicted": "HITOGAMI",
@@ -6006,7 +6006,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01018",
+   "id": "seriesa16:seriesa16-01018",
    "line": "Thought of anything?",
    "expected": "RUDEUS",
    "predicted": "NANAHOSHI",
@@ -6021,7 +6021,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01051",
+   "id": "seriesa16:seriesa16-01051",
    "line": "My wife is playful in bed.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6036,7 +6036,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01116",
+   "id": "seriesa16:seriesa16-01116",
    "line": "Alright, I'll suit up. Sylphy, Zanoba, and Elinalise, you three come at once. Cliff, please activate your Identification Eye. If you notice something, I'm counting on you.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6051,7 +6051,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01129",
+   "id": "seriesa16:seriesa16-01129",
    "line": "Whose... Unless, don't tell me, Rudeus?",
    "expected": "CLIFF",
    "predicted": "CLIFF",
@@ -6066,7 +6066,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01137",
+   "id": "seriesa16:seriesa16-01137",
    "line": "Alright alright.",
    "expected": "ELINALISE",
    "predicted": "ELINALISE",
@@ -6081,7 +6081,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01143",
+   "id": "seriesa16:seriesa16-01143",
    "line": "W-What? What do we do?",
    "expected": "CLIFF",
    "predicted": "CLIFF",
@@ -6096,7 +6096,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01144",
+   "id": "seriesa16:seriesa16-01144",
    "line": "Don't do anything.",
    "expected": "ELINALISE",
    "predicted": "RUDEUS",
@@ -6111,7 +6111,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01175",
+   "id": "seriesa16:seriesa16-01175",
    "line": "Rudi is my husband now, and I also want Rudi's child, so I think saying",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -6126,7 +6126,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01180",
+   "id": "seriesa16:seriesa16-01180",
    "line": "Isn't that a bit bossy?",
    "expected": "RUDEUS",
    "predicted": "NORN",
@@ -6141,7 +6141,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01185",
+   "id": "seriesa16:seriesa16-01185",
    "line": "Nii-san, please don't flirt so much during dinner.",
    "expected": "NORN",
    "predicted": "NORN",
@@ -6156,7 +6156,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01187",
+   "id": "seriesa16:seriesa16-01187",
    "line": "Once in a while is fine. For Roxy-ane it's service, today only.",
    "expected": "AISHA",
    "predicted": "ROXY",
@@ -6171,7 +6171,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01204",
+   "id": "seriesa16:seriesa16-01204",
    "line": "Also... Aisha, didn't you say you have a good harvest of your rice crop recently? And how nii-san is going to be?",
    "expected": "NORN",
    "predicted": "NORN",
@@ -6186,7 +6186,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01212",
+   "id": "seriesa16:seriesa16-01212",
    "line": "No, that's fine. So next year, and next year too?",
    "expected": "RUDEUS",
    "predicted": "ROXY",
@@ -6201,7 +6201,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01213",
+   "id": "seriesa16:seriesa16-01213",
    "line": "O-Onii-chan made soil with magic for me... Onii-chan's soil is the best!",
    "expected": "AISHA",
    "predicted": "ROXY",
@@ -6216,7 +6216,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01216",
+   "id": "seriesa16:seriesa16-01216",
    "line": "O-oh... Hey, can I, jump?",
    "expected": "AISHA",
    "predicted": "ROXY",
@@ -6231,7 +6231,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01270",
+   "id": "seriesa16:seriesa16-01270",
    "line": "Hey, Sylphy.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6246,7 +6246,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01272",
+   "id": "seriesa16:seriesa16-01272",
    "line": "I hope you won't get angry for what I'm about to say.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6261,7 +6261,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01288",
+   "id": "seriesa16:seriesa16-01288",
    "line": "But, the baby in here... that's fine, okay.",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -6276,7 +6276,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01293",
+   "id": "seriesa16:seriesa16-01293",
    "line": "Anyways, please sit down.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6291,7 +6291,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01317",
+   "id": "seriesa16:seriesa16-01317",
    "line": "No. I'm not leaving. I just thought it might be better if I open the door again.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6306,7 +6306,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01341",
+   "id": "seriesa16:seriesa16-01341",
    "line": "... Stop. Really, we're talking about serious stuff right now.",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -6321,7 +6321,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01346",
+   "id": "seriesa16:seriesa16-01346",
    "line": "... Soon, she will start talking, and in a year, she'll start to walk.",
    "expected": "SYLPHY",
    "predicted": "LILIA",
@@ -6336,7 +6336,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01470",
+   "id": "seriesa16:seriesa16-01470",
    "line": "Fuguuuuaaa!",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6351,7 +6351,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01480",
+   "id": "seriesa16:seriesa16-01480",
    "line": "Looks like I kept you waiting, Rudeus.",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -6366,7 +6366,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01535",
+   "id": "seriesa16:seriesa16-01535",
    "line": "We wanted to but he told us not to follow since we would just be a burden.",
    "expected": "SYLPHY",
    "predicted": "SYLPHY",
@@ -6381,7 +6381,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01550",
+   "id": "seriesa16:seriesa16-01550",
    "line": "Which do you want?",
    "expected": "GARU FARION",
    "predicted": "GARU FARION",
@@ -6396,7 +6396,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01563",
+   "id": "seriesa16:seriesa16-01563",
    "line": "It didn’t fit me, but you can probably master it.",
    "expected": "GARU FARION",
    "predicted": "ERIS",
@@ -6411,7 +6411,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01565",
+   "id": "seriesa16:seriesa16-01565",
    "line": "Now then, to the main problem. First, your tactic against Orsted...",
    "expected": "GARU FARION",
    "predicted": "RUDEUS",
@@ -6426,7 +6426,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01578",
+   "id": "seriesa16:seriesa16-01578",
    "line": "... That's surprising. Eris Boreas Greyrat will fight together with her companions. Is this also a part of your madness? Certainly, if Eris Boreas Greyrat held a little more judgement, if she were to study under a suitable master, I see... So this is what happens?",
    "expected": "ORSTED",
    "predicted": "ORSTED",
@@ -6441,7 +6441,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01585",
+   "id": "seriesa16:seriesa16-01585",
    "line": "He won't be faster than you using his wrists, aim at it and chop it off",
    "expected": "GARU FARION",
    "predicted": "ERIS",
@@ -6456,7 +6456,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01591",
+   "id": "seriesa16:seriesa16-01591",
    "line": "Sword God style hidden technique; 'Light Reversal'",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -6471,7 +6471,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01609",
+   "id": "seriesa16:seriesa16-01609",
    "line": "That person, for some reason won't fight seriously.",
    "expected": "GARU FARION",
    "predicted": "ERIS",
@@ -6486,7 +6486,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01614",
+   "id": "seriesa16:seriesa16-01614",
    "line": "Seeing a technique for the first time, he will try to study it. That is probably his weak point.",
    "expected": "GARU FARION",
    "predicted": "ERIS",
@@ -6501,7 +6501,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01658",
+   "id": "seriesa16:seriesa16-01658",
    "line": "Rudeus Greyrat!",
    "expected": "ORSTED",
    "predicted": "ORSTED",
@@ -6516,7 +6516,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01670",
+   "id": "seriesa16:seriesa16-01670",
    "line": "That's just dumb!",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -6531,7 +6531,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01673",
+   "id": "seriesa16:seriesa16-01673",
    "line": "If you do, I'll forget about this ambush of yours, and I'll heal your injured arm!",
    "expected": "ORSTED",
    "predicted": "ORSTED",
@@ -6546,7 +6546,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01678",
+   "id": "seriesa16:seriesa16-01678",
    "line": "Right now, even this conversation, will not reach him!",
    "expected": "ORSTED",
    "predicted": "ORSTED",
@@ -6561,7 +6561,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01682",
+   "id": "seriesa16:seriesa16-01682",
    "line": "Choose! Rudeus Greyrat! Side with the Human God, and lose everything to me! or follow me, and fight the Human God together! If it's you, since it's you who is immune to my curse, then you should be able to choose with your own will!",
    "expected": "ORSTED",
    "predicted": "ORSTED",
@@ -6576,7 +6576,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01729",
+   "id": "seriesa16:seriesa16-01729",
    "line": "Yeah, I had one too, so shouldn't she get one too?  I need to ask for a day off that day, so if you can tell me when...",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -6591,7 +6591,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01740",
+   "id": "seriesa16:seriesa16-01740",
    "line": "Hey!  I'm being serious here.  Quit joking around!",
    "expected": "ROXY",
    "predicted": "ROXY",
@@ -6606,7 +6606,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01778",
+   "id": "seriesa16:seriesa16-01778",
    "line": "Excuse me, Eris.... sama?",
    "expected": "RUDEUS",
    "predicted": "UNKNOWN",
@@ -6621,7 +6621,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01780",
+   "id": "seriesa16:seriesa16-01780",
    "line": "Eris... Em, I'm sorry.",
    "expected": "RUDEUS",
    "predicted": "RUDI",
@@ -6636,7 +6636,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01876",
+   "id": "seriesa16:seriesa16-01876",
    "line": "Rudeus-sama.",
    "expected": "LILIA",
    "predicted": "LILIA",
@@ -6651,7 +6651,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01878",
+   "id": "seriesa16:seriesa16-01878",
    "line": "Oh, what is it, Lilia?",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6666,7 +6666,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01890",
+   "id": "seriesa16:seriesa16-01890",
    "line": "Eris-sama, can I leave her in your care?",
    "expected": "GHYSLAINE",
    "predicted": "GHYSLAINE",
@@ -6681,7 +6681,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01908",
+   "id": "seriesa16:seriesa16-01908",
    "line": "Yes, Eris-sama actually knows them better. What of it?",
    "expected": "GHYSLAINE",
    "predicted": "GHYSLAINE",
@@ -6696,7 +6696,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01913",
+   "id": "seriesa16:seriesa16-01913",
    "line": "Who is she?",
    "expected": "GHYSLAINE",
    "predicted": "GHYSLAINE",
@@ -6711,7 +6711,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01925",
+   "id": "seriesa16:seriesa16-01925",
    "line": "Well, I was thinking, brother really was the teacher of Sword King-sama before.",
    "expected": "NORN",
    "predicted": "GHYSLAINE",
@@ -6726,7 +6726,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01941",
+   "id": "seriesa16:seriesa16-01941",
    "line": "... Oh, it's Eris.",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6741,7 +6741,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01947",
+   "id": "seriesa16:seriesa16-01947",
    "line": "I don't care about that. I don't even remember how to dance anymore... More importantly, as husband and wife, so it's okay right?",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -6756,7 +6756,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01952",
+   "id": "seriesa16:seriesa16-01952",
    "line": "It's done. They will let me have today.",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -6771,7 +6771,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01953",
+   "id": "seriesa16:seriesa16-01953",
    "line": "Roxy didn't say anything? Like hold back while she's pregnant or something?",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",
@@ -6786,7 +6786,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01958",
+   "id": "seriesa16:seriesa16-01958",
    "line": "Rudeus, I like you, so, it's okay right?",
    "expected": "ERIS",
    "predicted": "ERIS",
@@ -6801,7 +6801,7 @@
   },
   {
    "arm": "lora",
-   "id": "mushoku16:mushoku16-01976",
+   "id": "seriesa16:seriesa16-01976",
    "line": "Wow, amazing...",
    "expected": "RUDEUS",
    "predicted": "RUDEUS",

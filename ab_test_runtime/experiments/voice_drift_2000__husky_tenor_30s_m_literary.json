@@ -1,6 +1,6 @@
 {
  "adapter": "husky_tenor_30s_m_literary",
- "source": "ab_test_runtime/results/collect_all_20260722-155801/inputs/grimgar03.txt",
+ "source": "ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb03.txt",
  "lines_requested": 2000,
  "generated": 2000,
  "failed": 0,
@@ -24027,7 +24027,7 @@
   },
   "args": {
    "adapter": "husky_tenor_30s_m_literary",
-   "source": "ab_test_runtime/results/collect_all_20260722-155801/inputs/grimgar03.txt",
+   "source": "ab_test_runtime/results/collect_all_20260722-155801/inputs/seriesb03.txt",
    "lines": 2000,
    "anchor_lines": 8,
    "seed": 1234,

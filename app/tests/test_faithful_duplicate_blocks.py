@@ -1,7 +1,7 @@
 """A source that repeats itself must not be rejected for being reproduced.
 
-WHAT THIS COST. grimgar03 could not be generated at all. Its source opens with
-"Grimgar of Fantasy and Ash: Volume 3" eight times - the file carries it 49
+WHAT THIS COST. seriesb03 could not be generated at all. Its source opens with
+"seriesb of Fantasy and Ash: Volume 3" eight times - the file carries it 49
 times - and the model transcribed those title lines faithfully on every one of
 17 attempts. `find_adjacent_duplicate_blocks` flagged entries 1-8 as an
 adjacent duplicate block, and the repair refused to act unless the block
@@ -35,8 +35,8 @@ def entries(*texts):
 class FaithfulDuplicateBlockTest(unittest.TestCase):
 
     def test_source_repeating_a_block_is_not_a_defect(self):
-        """grimgar03's actual shape: a title the source repeats many times."""
-        title = "Grimgar of Fantasy and Ash: Volume 3"
+        """seriesb03's actual shape: a title the source repeats many times."""
+        title = "seriesb of Fantasy and Ash: Volume 3"
         source = "\n".join([title] * 8) + "\nTable of Contents\n"
         result = build_deterministic_repair(entries(title, title, title, title),
                                     source_text=source)
@@ -104,7 +104,7 @@ class FaithfulDuplicateBlockTest(unittest.TestCase):
         kept from one that was never examined.
         """
         title = "Volume 3"
-        long_title = "Grimgar of Fantasy and Ash: Volume 3"
+        long_title = "seriesb of Fantasy and Ash: Volume 3"
         source = "\n".join([long_title] * 6)
         result = build_deterministic_repair(entries(long_title, long_title,
                                             long_title, long_title),
@@ -128,7 +128,7 @@ class PreflightSeverityTest(unittest.TestCase):
     `script_preflight.find_adjacent_duplicate_blocks` both decide what an
     adjacent duplicate block means. Teaching only the repair path that a
     source-repeated block is faithful left the whole-book gate still calling
-    it blocking, so grimgar03 generated all 49 chunks and was rejected at the
+    it blocking, so seriesb03 generated all 49 chunks and was rejected at the
     final gate for the same title repetition that had stopped it at chunk 1.
 
     One decision in two implementations drifts. These tests pin the second.
@@ -136,7 +136,7 @@ class PreflightSeverityTest(unittest.TestCase):
 
     def test_a_source_repeated_block_is_not_blocking(self):
         from script_preflight import find_adjacent_duplicate_blocks
-        title = "Grimgar of Fantasy and Ash: Volume 3"
+        title = "seriesb of Fantasy and Ash: Volume 3"
         texts = [title] * 4
         source = "\n".join([title] * 8)
         findings = find_adjacent_duplicate_blocks(texts, source)

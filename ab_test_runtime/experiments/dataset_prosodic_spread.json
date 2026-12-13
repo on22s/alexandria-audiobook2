@@ -25,7 +25,7 @@
    "f0_outlier_frac_2sd": 0.175,
    "f0_between_over_within": 1.6367269170850214,
    "adapter": "silky_baritone_30s_m_fantasy",
-   "dataset": "narrator_alyssa_poon_robert_bradvica_rise_of_the_weakest_summoner_volume_i_b09nzklscb_char1_vol01",
+   "dataset": "local_dataset_036",
    "ecapa": 0.5768,
    "tightness": 0.8487
   },
@@ -52,7 +52,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.33981976783237017,
    "adapter": "husky_alto_40s_f",
-   "dataset": "narrator_amy_landon_a_memory_called_empire_teixcalaan_book_1_1250318955_char1_vol01",
+   "dataset": "local_dataset_012",
    "ecapa": 0.6898,
    "tightness": 0.899
   },
@@ -79,7 +79,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.36204143018962637,
    "adapter": "warm_baritone_30s_m_1",
-   "dataset": "narrator_brian_nishii_alita_battle_angel_the_official_movie_novelization_b07hhjpkmj_char1_vol01",
+   "dataset": "local_dataset_030",
    "ecapa": 0.5301,
    "tightness": 0.8923
   },
@@ -106,7 +106,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.4234988113718566,
    "adapter": "husky_soprano_20s_f",
-   "dataset": "narrator_brittney_karbowski_reincarnated_slime_char1_vol01",
+   "dataset": "local_dataset_031",
    "ecapa": 0.7411,
    "tightness": 0.8854
   },
@@ -133,7 +133,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.2972299981286635,
    "adapter": "warm_baritone_40s_m_scifi",
-   "dataset": "narrator_c_j_mission_monster_core_2_1774241641_char1_vol01",
+   "dataset": "local_dataset_038",
    "ecapa": 0.6929,
    "tightness": 0.8606
   },
@@ -160,7 +160,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.8010813313080221,
    "adapter": "silky_alto_40s_f_cyberpunk",
-   "dataset": "narrator_cherami_leigh_local_book_c_char1_vol01",
+   "dataset": "local_dataset_017",
    "ecapa": 0.6427,
    "tightness": 0.8346
   },
@@ -187,7 +187,7 @@
    "f0_outlier_frac_2sd": 0.05,
    "f0_between_over_within": 0.5675701249000906,
    "adapter": "warm_baritone_30s_m_2",
-   "dataset": "narrator_christian_j_gilliland_hazel_cohen_elemental_summoner_1_b09bxyjxyt_char1_vol01",
+   "dataset": "local_dataset_033",
    "ecapa": 0.5442,
    "tightness": 0.8342
   },
@@ -214,7 +214,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.5482656517209684,
    "adapter": "husky_tenor_30s_m_literary",
-   "dataset": "narrator_cindy_kay_water_moon_a_novel_b0d26l1r1d_char1_vol01",
+   "dataset": "local_dataset_029",
    "ecapa": 0.6875,
    "tightness": 0.8783
   },
@@ -241,7 +241,7 @@
    "f0_outlier_frac_2sd": 0.175,
    "f0_between_over_within": 0.4481195317487147,
    "adapter": "warm_baritone_30s_m_fantasy_1",
-   "dataset": "narrator_cliff_kurt_local_book_b_char1_vol01",
+   "dataset": "local_dataset_039",
    "ecapa": 0.6213,
    "tightness": 0.8373
   },
@@ -268,7 +268,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.33826028439456196,
    "adapter": "warm_mezzo_20s_f_anime",
-   "dataset": "narrator_cristina_vee_nekomonogatari_char1_vol01",
+   "dataset": "local_dataset_040",
    "ecapa": 0.6625,
    "tightness": 0.9139
   },
@@ -295,7 +295,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 1.6350487412568022,
    "adapter": "husky_baritone_20s_m_anime",
-   "dataset": "narrator_cristina_vee_nekomonogatari_char2_vol01",
+   "dataset": "local_dataset_057",
    "ecapa": 0.6821,
    "tightness": 0.6881
   },
@@ -322,7 +322,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.3727883678172345,
    "adapter": "husky_baritone_50s_m_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char1_vol01",
+   "dataset": "local_dataset_058",
    "ecapa": 0.6556,
    "tightness": 0.8624
   },
@@ -349,7 +349,7 @@
    "f0_outlier_frac_2sd": 0.0,
    "f0_between_over_within": 0.2930679538880642,
    "adapter": "warm_baritone_40s_m_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char2_vol01",
+   "dataset": "local_dataset_073",
    "ecapa": null,
    "tightness": 0.8768
   },
@@ -376,7 +376,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.9888171149262005,
    "adapter": "warm_alto_50s_f_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char3_vol01",
+   "dataset": "local_dataset_068",
    "ecapa": 0.6043,
    "tightness": 0.5736
   },
@@ -403,7 +403,7 @@
    "f0_outlier_frac_2sd": 0.175,
    "f0_between_over_within": 1.0960584735554708,
    "adapter": "silky_baritone_45s_m",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char4_vol01",
+   "dataset": "local_dataset_065",
    "ecapa": 0.1033,
    "tightness": 0.613
   },
@@ -430,7 +430,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 1.5199632307919086,
    "adapter": "warm_baritone_50s_m_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char5_vol01",
+   "dataset": "local_dataset_074",
    "ecapa": 0.4325,
    "tightness": 0.6146
   },
@@ -457,7 +457,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.8932932523212513,
    "adapter": "silky_mezzo_30s_f_supernatural",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char6_vol01",
+   "dataset": "local_dataset_066",
    "ecapa": 0.7032,
    "tightness": 0.6223
   },
@@ -484,7 +484,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.34260534317969327,
    "adapter": "warm_tenor_30s_m_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char7_vol01",
+   "dataset": "local_dataset_047",
    "ecapa": 0.6316,
    "tightness": 0.8994
   },
@@ -511,7 +511,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.6215196594713409,
    "adapter": "warm_baritone_40s_m_1",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char8_vol01",
+   "dataset": "local_dataset_053",
    "ecapa": 0.3378,
    "tightness": 0.7091
   },
@@ -538,7 +538,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 1.4602320201452084,
    "adapter": "velvety_mezzo_30s_f_gothic",
-   "dataset": "narrator_dracula_audible_edition_b0078pa1oa_char9_vol01",
+   "dataset": "local_dataset_048",
    "ecapa": 0.0792,
    "tightness": 0.7049
   },
@@ -565,7 +565,7 @@
    "f0_outlier_frac_2sd": 0.175,
    "f0_between_over_within": 0.36571216961293174,
    "adapter": "warm_mezzo_30s_f_fantasy_1",
-   "dataset": "narrator_emily_woo_zeller_red_winter_the_complete_trilogy_b0d1z63lzd_char1_vol01",
+   "dataset": "local_dataset_007",
    "ecapa": 0.6452,
    "tightness": 0.8597
   },
@@ -592,7 +592,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.5161347651716509,
    "adapter": "silky_mezzo_30s_f_fantasy",
-   "dataset": "narrator_emily_woo_zeller_red_winter_the_complete_trilogy_b0d1z63lzd_char2_vol01",
+   "dataset": "local_dataset_002",
    "ecapa": 0.5977,
    "tightness": 0.828
   },
@@ -619,7 +619,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.6542071954144203,
    "adapter": "warm_mezzo_30s_f_fantasy_2",
-   "dataset": "narrator_emily_woo_zeller_red_winter_the_complete_trilogy_b0d1z63lzd_char3_vol01",
+   "dataset": "local_dataset_020",
    "ecapa": 0.4801,
    "tightness": 0.7798
   },
@@ -646,7 +646,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.43949197991679434,
    "adapter": "warm_baritone_40s_m_2",
-   "dataset": "narrator_gareth_armstrong_the_devastation_of_baal_space_marine_conquests_warhammer_40000_book_1_b07ctt3bgq_char1_vol01",
+   "dataset": "local_dataset_070",
    "ecapa": 0.7294,
    "tightness": 0.9131
   },
@@ -673,7 +673,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.3137734938258404,
    "adapter": "warm_alto_50s_f_anime",
-   "dataset": "narrator_hollie_jackson_seize_the_day_a_world_conquest_isekai_empress_book_1_b0cxrzxtr9_char1_vol01",
+   "dataset": "local_dataset_010",
    "ecapa": 0.7111,
    "tightness": 0.8792
   },
@@ -700,7 +700,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.32592914465214495,
    "adapter": "warm_baritone_40s_m_3",
-   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char1_vol01",
+   "dataset": "local_dataset_045",
    "ecapa": 0.4901,
    "tightness": 0.8828
   },
@@ -727,7 +727,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 1.1106446237352277,
    "adapter": "husky_baritone_40s_m_1",
-   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char2_vol01",
+   "dataset": "local_dataset_042",
    "ecapa": 0.5125,
    "tightness": 0.7239
   },
@@ -754,7 +754,7 @@
    "f0_outlier_frac_2sd": 0.05,
    "f0_between_over_within": 0.6893286644444399,
    "adapter": "warm_baritone_40s_m_fantasy",
-   "dataset": "narrator_j_michael_tatum_local_book_a_vol_10_char3_vol01",
+   "dataset": "local_dataset_072",
    "ecapa": 0.6659,
    "tightness": 0.6857
   },
@@ -781,7 +781,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.647844000735983,
    "adapter": "warm_baritone_30s_m_scifi",
-   "dataset": "narrator_jay_snyder_ex_heroes_char1_vol01",
+   "dataset": "local_dataset_043",
    "ecapa": 0.6582,
    "tightness": 0.8608
   },
@@ -808,7 +808,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.5938480744262471,
    "adapter": "warm_baritone_20s_m_postapoc",
-   "dataset": "narrator_jay_snyder_ex_heroes_char2_vol01",
+   "dataset": "local_dataset_049",
    "ecapa": 0.5216,
    "tightness": 0.6893
   },
@@ -835,7 +835,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.6478011407832259,
    "adapter": "warm_baritone_30s_m_3",
-   "dataset": "narrator_jay_snyder_ex_heroes_char3_vol01",
+   "dataset": "local_dataset_069",
    "ecapa": 0.3359,
    "tightness": 0.6716
   },
@@ -862,7 +862,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.4169406595437928,
    "adapter": "warm_tenor_30s_m_1",
-   "dataset": "narrator_john_lee_spellmonger_spellmonger_book_1_b01n264eek_char1_vol01",
+   "dataset": "local_dataset_015",
    "ecapa": 0.7017,
    "tightness": 0.9054
   },
@@ -889,7 +889,7 @@
    "f0_outlier_frac_2sd": 0.05,
    "f0_between_over_within": 0.5286733714360902,
    "adapter": "husky_baritone_40s_m_scifi",
-   "dataset": "narrator_jon_lindstrom_nightfall_and_other_stories_059341635x_char1_vol01",
+   "dataset": "local_dataset_013",
    "ecapa": 0.5731,
    "tightness": 0.8733
   },
@@ -916,7 +916,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.6203914866861486,
    "adapter": "warm_baritone_50s_m",
-   "dataset": "narrator_jot_davies_the_vagrant_b00vus19w4_char1_vol01",
+   "dataset": "local_dataset_021",
    "ecapa": 0.7312,
    "tightness": 0.8942
   },
@@ -943,7 +943,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.3062871174983103,
    "adapter": "warm_mezzo_30s_f",
-   "dataset": "narrator_kate_reading_a_natural_history_of_dragons_char1_vol01",
+   "dataset": "local_dataset_027",
    "ecapa": 0.6771,
    "tightness": 0.8968
   },
@@ -970,7 +970,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.8018843071641717,
    "adapter": "husky_baritone_20s_m_supernatural",
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char1_vol01",
+   "dataset": "local_dataset_046",
    "ecapa": 0.1596,
    "tightness": 0.5272
   },
@@ -997,7 +997,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 1.0663208664104757,
    "adapter": "breathy_tenor_18s_m_supernatural",
-   "dataset": "narrator_keith_silverstein_kizumonogatari_char2_vol01",
+   "dataset": "local_dataset_041",
    "ecapa": 0.4834,
    "tightness": 0.7882
   },
@@ -1024,7 +1024,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.5091925764119636,
    "adapter": "warm_tenor_30s_m_2",
-   "dataset": "narrator_kirby_heyborne_out_of_house_and_home_fred_the_vampire_accountant_series_book_7_b09d1hqbvy_char1_vol01",
+   "dataset": "local_dataset_025",
    "ecapa": 0.6124,
    "tightness": 0.8768
   },
@@ -1051,7 +1051,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.43715685244262115,
    "adapter": "breathy_tenor_20s_m_fantasy",
-   "dataset": "narrator_liam_price_the_archer_of_beast_woods_char1_vol01",
+   "dataset": "local_dataset_037",
    "ecapa": 0.6106,
    "tightness": 0.8884
   },
@@ -1078,7 +1078,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.7394409047616284,
    "adapter": "warm_tenor_20s_m_scifi",
-   "dataset": "narrator_luci_christian_full_metal_panic_char1_vol01",
+   "dataset": "local_dataset_075",
    "ecapa": 0.5287,
    "tightness": 0.655
   },
@@ -1105,7 +1105,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.4902895980767691,
    "adapter": "breathy_mezzo_20s_f_scifi",
-   "dataset": "narrator_luci_christian_full_metal_panic_char2_vol01",
+   "dataset": "local_dataset_050",
    "ecapa": 0.5858,
    "tightness": 0.7366
   },
@@ -1132,7 +1132,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.3209145611667216,
    "adapter": "bright_tenor_30s_m",
-   "dataset": "narrator_mallorie_rodak_frieren_beyond_journey_s_end_prelude_vol_1_b0gx9t26cv_char1_vol01",
+   "dataset": "local_dataset_051",
    "ecapa": 0.6132,
    "tightness": 0.8804
   },
@@ -1159,7 +1159,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.5748858562458551,
    "adapter": "breathy_alto_50s_f_fantasy",
-   "dataset": "narrator_mare_trevathan_the_godking_s_legacy_char1_vol01",
+   "dataset": "local_dataset_014",
    "ecapa": 0.3983,
    "tightness": 0.7723
   },
@@ -1186,7 +1186,7 @@
    "f0_outlier_frac_2sd": 0.05,
    "f0_between_over_within": 0.4617653926243763,
    "adapter": "warm_bass_50s_m_fantasy",
-   "dataset": "narrator_michael_kramer_the_local_book_d_char1_vol01",
+   "dataset": "local_dataset_004",
    "ecapa": 0.6915,
    "tightness": 0.8858
   },
@@ -1213,7 +1213,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.4824459705313504,
    "adapter": "breathy_baritone_40s_m_military_1",
-   "dataset": "narrator_michael_page_house_of_chains_char1_vol01",
+   "dataset": "local_dataset_006",
    "ecapa": 0.688,
    "tightness": 0.9051
   },
@@ -1240,7 +1240,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.5424941021448862,
    "adapter": "warm_alto_40s_f_1",
-   "dataset": "narrator_miranda_parkin_my_happy_marriage_vol_1_char1_vol01",
+   "dataset": "local_dataset_067",
    "ecapa": 0.4786,
    "tightness": 0.8435
   },
@@ -1267,7 +1267,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 1.4746506895297384,
    "adapter": "crisp_mezzo_30s_f",
-   "dataset": "narrator_miranda_parkin_my_happy_marriage_vol_1_char2_vol01",
+   "dataset": "local_dataset_052",
    "ecapa": 0.4259,
    "tightness": 0.6644
   },
@@ -1294,7 +1294,7 @@
    "f0_outlier_frac_2sd": 0.175,
    "f0_between_over_within": 0.31260176328669864,
    "adapter": "silky_baritone_30s_m",
-   "dataset": "narrator_nick_podehl_super_sales_on_super_heroes_book_2_super_sales_on_super_heroes_book_2_b07cj4c449_char1_vol01",
+   "dataset": "local_dataset_023",
    "ecapa": 0.5008,
    "tightness": 0.8108
   },
@@ -1321,7 +1321,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.3838584121198188,
    "adapter": "warm_baritone_40s_m_4",
-   "dataset": "narrator_paul_boehmer_vampire_hunter_d_char1_vol01",
+   "dataset": "local_dataset_071",
    "ecapa": 0.5811,
    "tightness": 0.871
   },
@@ -1348,7 +1348,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.5647829138402196,
    "adapter": "husky_baritone_35s_m",
-   "dataset": "narrator_peter_kenny_sword_of_destiny_char1_vol01",
+   "dataset": "local_dataset_024",
    "ecapa": 0.6136,
    "tightness": 0.8369
   },
@@ -1375,7 +1375,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.31096796043060004,
    "adapter": "breathy_baritone_40s_m_military_2",
-   "dataset": "narrator_qarie_marshall_wolverine_road_of_bones_1662042051_char1_vol01",
+   "dataset": "local_dataset_032",
    "ecapa": 0.6558,
    "tightness": 0.8833
   },
@@ -1402,7 +1402,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.4515335473606101,
    "adapter": "breathy_tenor_50s_m_fantasy",
-   "dataset": "narrator_ralph_lister_gardens_of_the_moon_char1_vol01",
+   "dataset": "local_dataset_001",
    "ecapa": 0.6401,
    "tightness": 0.866
   },
@@ -1429,7 +1429,7 @@
    "f0_outlier_frac_2sd": 0.1282051282051282,
    "f0_between_over_within": 0.9396530606342772,
    "adapter": "warm_baritone_40s_m_5",
-   "dataset": "narrator_rc_bray_lost_gods_char1_vol01",
+   "dataset": "local_dataset_016",
    "ecapa": 0.6095,
    "tightness": 0.8634
   },
@@ -1456,7 +1456,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.44099813120612763,
    "adapter": "silky_mezzo_10s_f_fantasy",
-   "dataset": "narrator_reba_buhr_ascendance_of_a_bookworm_1_char1_vol01",
+   "dataset": "local_dataset_035",
    "ecapa": 0.6142,
    "tightness": 0.8499
   },
@@ -1483,7 +1483,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.5010851376941178,
    "adapter": "warm_baritone_30s_m_fantasy_2",
-   "dataset": "narrator_robert_west_damsels_of_jormia_char1_vol01",
+   "dataset": "local_dataset_034",
    "ecapa": 0.6285,
    "tightness": 0.8389
   },
@@ -1510,7 +1510,7 @@
    "f0_outlier_frac_2sd": 0.0,
    "f0_between_over_within": 0.7040858527597548,
    "adapter": "breathy_baritone_30s_m_fantasy",
-   "dataset": "narrator_robert_west_damsels_of_jormia_char2_vol01",
+   "dataset": "local_dataset_060",
    "ecapa": 0.7403,
    "tightness": 0.641
   },
@@ -1537,7 +1537,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.43791587110087454,
    "adapter": "gravelly_baritone_50s_m_scifi",
-   "dataset": "narrator_scott_brick_foundation_s_edge_b005wl4r7e_char1_vol01",
+   "dataset": "local_dataset_028",
    "ecapa": 0.6234,
    "tightness": 0.8678
   },
@@ -1564,7 +1564,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.52482394985133,
    "adapter": "husky_baritone_40s_m_2",
-   "dataset": "narrator_scott_brick_foundation_s_edge_b005wl4r7e_char2_vol01",
+   "dataset": "local_dataset_022",
    "ecapa": 0.5488,
    "tightness": 0.86
   },
@@ -1591,7 +1591,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.359219884455589,
    "adapter": "crisp_tenor_30s_m_fantasy",
-   "dataset": "narrator_shiromi_arserio_the_jasmine_throne_154910487x_char1_vol01",
+   "dataset": "local_dataset_008",
    "ecapa": 0.5163,
    "tightness": 0.8416
   },
@@ -1618,7 +1618,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.4319243541225337,
    "adapter": "warm_baritone_40s_m_military",
-   "dataset": "narrator_simon_vance_the_blinding_knife_b0096gj7g2_char1_vol01",
+   "dataset": "local_dataset_003",
    "ecapa": 0.6386,
    "tightness": 0.8697
   },
@@ -1645,7 +1645,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.34924751425535183,
    "adapter": "husky_tenor_30s_m_fantasy",
-   "dataset": "narrator_steven_pacey_the_blade_itself_char1_vol01",
+   "dataset": "local_dataset_005",
    "ecapa": 0.6859,
    "tightness": 0.8676
   },
@@ -1672,7 +1672,7 @@
    "f0_outlier_frac_2sd": 0.05,
    "f0_between_over_within": 0.46870918288239916,
    "adapter": "crisp_tenor_20s_m",
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char1_vol01",
+   "dataset": "local_dataset_056",
    "ecapa": 0.69,
    "tightness": 0.8956
   },
@@ -1699,7 +1699,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.6452836135892801,
    "adapter": "silky_alto_40s_f_literary_1",
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char2_vol01",
+   "dataset": "local_dataset_064",
    "ecapa": 0.6502,
    "tightness": 0.8601
   },
@@ -1726,7 +1726,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.5151612651554779,
    "adapter": "silky_alto_40s_f",
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char3_vol01",
+   "dataset": "local_dataset_063",
    "ecapa": 0.6527,
    "tightness": 0.7431
   },
@@ -1753,7 +1753,7 @@
    "f0_outlier_frac_2sd": 0.05,
    "f0_between_over_within": 1.2160893068936232,
    "adapter": "warm_tenor_20s_m",
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char4_vol01",
+   "dataset": "local_dataset_059",
    "ecapa": 0.6568,
    "tightness": 0.6887
   },
@@ -1780,7 +1780,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.9240853868332147,
    "adapter": "breathy_baritone_40s_m_literary",
-   "dataset": "narrator_suzie_yeung_even_if_these_tears_disappear_tonight_char5_vol01",
+   "dataset": "local_dataset_061",
    "ecapa": 0.6817,
    "tightness": 0.8682
   },
@@ -1807,7 +1807,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.8085874554038919,
    "adapter": "warm_tenor_25s_m_military",
-   "dataset": "narrator_suzie_yeung_stephen_fu_86_char1_vol01",
+   "dataset": "local_dataset_054",
    "ecapa": 0.6236,
    "tightness": 0.8419
   },
@@ -1834,7 +1834,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 1.308216998368312,
    "adapter": "husky_baritone_40s_m_military",
-   "dataset": "narrator_suzie_yeung_stephen_fu_86_char2_vol01",
+   "dataset": "local_dataset_055",
    "ecapa": 0.6175,
    "tightness": 0.7929
   },
@@ -1861,7 +1861,7 @@
    "f0_outlier_frac_2sd": 0.05,
    "f0_between_over_within": 0.4233209649322285,
    "adapter": "silky_mezzo_30s_f",
-   "dataset": "narrator_suzy_jackson_skyward_char1_vol01",
+   "dataset": "local_dataset_026",
    "ecapa": 0.7632,
    "tightness": 0.878
   },
@@ -1888,7 +1888,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.3297156526410676,
    "adapter": "warm_alto_40s_f_2",
-   "dataset": "narrator_suzy_jackson_skyward_char2_vol01",
+   "dataset": "local_dataset_018",
    "ecapa": 0.6971,
    "tightness": 0.8764
   },
@@ -1915,7 +1915,7 @@
    "f0_outlier_frac_2sd": 0.15,
    "f0_between_over_within": 0.39691015364802756,
    "adapter": "warm_alto_40s_f_3",
-   "dataset": "narrator_tara_sands_shorefall_a_novel_0593148053_char1_vol01",
+   "dataset": "local_dataset_009",
    "ecapa": 0.6603,
    "tightness": 0.8755
   },
@@ -1942,7 +1942,7 @@
    "f0_outlier_frac_2sd": 0.1,
    "f0_between_over_within": 0.5919415929954184,
    "adapter": "husky_baritone_50s_m_military",
-   "dataset": "narrator_tim_gerard_reynolds_age_of_war_char1_vol01",
+   "dataset": "local_dataset_011",
    "ecapa": 0.6354,
    "tightness": 0.8524
   },
@@ -1969,7 +1969,7 @@
    "f0_outlier_frac_2sd": 0.175,
    "f0_between_over_within": 0.2969670733342277,
    "adapter": "silky_baritone_40s_m_scifi",
-   "dataset": "narrator_todd_mclaren_altered_carbon_b002v1o6x8_char1_vol01",
+   "dataset": "local_dataset_019",
    "ecapa": 0.6793,
    "tightness": 0.8795
   },
@@ -1996,7 +1996,7 @@
    "f0_outlier_frac_2sd": 0.125,
    "f0_between_over_within": 0.2515579499561104,
    "adapter": "silky_alto_40s_f_literary_2",
-   "dataset": "narrator_traci_kato_kiriyama_the_phone_booth_at_the_edge_of_the_world_a_novel_059345894x_char1_vol01",
+   "dataset": "local_dataset_044",
    "ecapa": 0.7309,
    "tightness": 0.9236
   },
@@ -2023,7 +2023,7 @@
    "f0_outlier_frac_2sd": 0.075,
    "f0_between_over_within": 0.5696638465431938,
    "adapter": "husky_tenor_30s_m",
-   "dataset": "narrator_various_waking_gods_b01ngublbw_char1_vol01",
+   "dataset": "local_dataset_062",
    "ecapa": 0.3668,
    "tightness": 0.6731
   }

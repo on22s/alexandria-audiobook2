@@ -1,7 +1,7 @@
 """Can a rule catch the misfiled segments without eating real dialogue?
 
 `segmentation_eval` showed the segmenter sends narration to TTS as character
-speech - 17.5% of index18's judged rows, 10.0% of owarimonogatari3's - and that
+speech - 17.5% of setcx18's judged rows, 10.0% of seriesd3's - and that
 the failures are two distinct shapes:
 
     sentence cut in half     a segment ending mid-clause whose successor starts
@@ -36,7 +36,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
-BOOKS = ("grimgar03", "index18", "mushoku16", "owarimonogatari3")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 PAST = (r"\b(was|were|had|did|could|would|should|said|saw|looked|turned|walked|"
         r"ran|stood|sat|felt|thought|knew|seemed|began|opened|closed|reached|"
         r"appeared|remained|continued|became|gave|took|made|came|went)\b")

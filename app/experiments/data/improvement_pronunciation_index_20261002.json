@@ -1,7 +1,7 @@
 {
   "results": [
     {
-      "book": "Arc 3 - Volume 4.json",
+      "book": "local_volume004.json",
       "input_sha256": "6df9fa59f8fba53574abfb79d305a76699ece59143971198a0f206c739e74da1",
       "text_bytes": 399633,
       "speaker_candidates": 50,
@@ -21,7 +21,7 @@
       "identical_records": true
     },
     {
-      "book": "Arc 3 - Volume 9.json",
+      "book": "local_volume009.json",
       "input_sha256": "127af05e3aa644ee00cf4641c8d58f2a005bf2eb44fc4ea0700c1dfe2b2f37b1",
       "text_bytes": 453539,
       "speaker_candidates": 40,
@@ -41,7 +41,7 @@
       "identical_records": true
     },
     {
-      "book": "Arc 3 - Volume 4_3.json",
+      "book": "local_volume004_3.json",
       "input_sha256": "f82d98d4b24f9c98ef2fa2f52d84d97734266807a0c28a3f1e63911cb2f11232",
       "text_bytes": 397810,
       "speaker_candidates": 45,

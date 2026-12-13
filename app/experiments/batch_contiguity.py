@@ -1,7 +1,7 @@
 """Why is batch size worth 18.7 points? Context, or conversation?
 
 Batch size is the largest single lever measured in this investigation. On
-grimgar03 the 70B went from 60.5% at b1 to 79.2% at b25, and `batch_size` found
+seriesb03 the 70B went from 60.5% at b1 to 79.2% at b25, and `batch_size` found
 peaks at 50 on one book and 25 on another. The mechanism has never been tested,
 and it matters: the two candidate explanations point at different work.
 
@@ -32,7 +32,7 @@ READINGS, fixed before running:
   scattered >> contiguous   would mean contiguity actively hurts, e.g. the
                             model over-applies alternation within a run. That
                             would make it a candidate explanation for
-                            owarimonogatari3, where 50 of 63 arms score below a
+                            seriesd3, where 50 of 63 arms score below a
                             previous-speaker baseline.
 
 WHY THIS IS FAIR. Scattered batches are built to contain the SAME scored rows
@@ -62,7 +62,7 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "grimgar03")
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
 GOLD_PATH = APP + os.environ.get(
     "EXPERIMENT_GOLD", f"fixtures/attribution_gold_{BOOK}.json")
 BASE_URL = os.environ.get("EXPERIMENT_BASE_URL", "http://127.0.0.1:8090/v1")

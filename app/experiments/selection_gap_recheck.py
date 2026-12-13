@@ -46,7 +46,7 @@ sys.path.insert(0, os.path.join(REPO, "app"))
 
 EXPERIMENTS = os.path.join(REPO, "ab_test_runtime", "experiments")
 OPEN_ARM = "open"
-BOOKS = ("grimgar03", "index18", "mushoku16", "owarimonogatari3")
+BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 
 # The qwen3.5-9b figures goal 1.2 was written around.
 LEGACY_RECALL = 85.0

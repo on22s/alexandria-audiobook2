@@ -553,7 +553,7 @@ def _to_plain(value):
     back (the concurrency cache in llm_bench, personas, nicknames, review,
     project, ...), and every one of them raised
     "Object of type ThreePassModelProfile is not JSON serializable" as soon as
-    a profile was configured. Running --dedupe-speakers on index18 hit it.
+    a profile was configured. Running --dedupe-speakers on setcx18 hit it.
 
     three_pass_generate already worked around this locally with
     `as_profile_mapping`, whose docstring records the same class of crash. A

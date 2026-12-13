@@ -22,7 +22,7 @@ unattended production quality.
 The defensible conclusions are:
 
 1. **Selection, not candidate recall, is the main measured failure.** On the
-   Mushoku fixture, the full roster contains the correct speaker for 85.0% of
+   seriesa fixture, the full roster contains the correct speaker for 85.0% of
    lines, while the original shipped result was only 44/147 = 29.9%.
 2. **The original qwen3.5-9b is weaker than the tested 14B-class alternatives
    on the controlled decomposition.** Changing models is the only intervention
@@ -35,7 +35,7 @@ The defensible conclusions are:
 5. **The evidence does not establish a 90% path, an intrinsic model ceiling, or
    that Gemma is significantly worse than Qwen end to end.**
 6. **Two important transport failures are now measured.** A significant
-   `closed-6` harm on Mushoku does not replicate on Grimgar, and the descriptive
+   `closed-6` harm on seriesa does not replicate on seriesb, and the descriptive
    Gemma/Qwen ordering differs between a frozen-pass-1 decomposition and
    end-to-end output (§6). Neither result proves a true sign reversal, but both
    show that single-book, single-harness conclusions do not automatically
@@ -73,9 +73,9 @@ lock are deliberate safety constraints and must not be weakened for testing.
 
 ## 2. Measurement foundation
 
-The principal fixture contains 147 randomly sampled Mushoku 16 lines with
+The principal fixture contains 147 randomly sampled seriesa 16 lines with
 hand-judged speakers. Independent-reader agreement was 94% on 63 overlapping
-Mushoku lines and 97% with alias credit on 35 Grimgar lines.
+seriesa lines and 97% with alias credit on 35 seriesb lines.
 
 The scorer now:
 
@@ -85,7 +85,7 @@ The scorer now:
 - excludes repeated-text cases that cannot be aligned uniquely;
 - recomputes summaries from per-line rows.
 
-Alias-aware scoring raised the original Mushoku baseline from 20.4% to 29.9%;
+Alias-aware scoring raised the original seriesa baseline from 20.4% to 29.9%;
 14 lines had previously lost credit solely because of `RUDEUS`/`RUDI`
 spelling.
 
@@ -113,10 +113,10 @@ reconstructable from the recorded commit.
 
 | book/sample | measured result |
 |---|---:|
-| Mushoku 16 original random fixture | 44/147 = **29.9%** |
-| Grimgar 03 early judged sample | approximately **54%** on 35 lines |
+| seriesa 16 original random fixture | 44/147 = **29.9%** |
+| seriesb 03 early judged sample | approximately **54%** on 35 lines |
 
-Of the 103 Mushoku baseline errors:
+Of the 103 seriesa baseline errors:
 
 | error class | share |
 |---|---:|
@@ -143,7 +143,7 @@ Results below are scoped to their fixture, model, prompt, and harness.
 
 | intervention or diagnostic | current conclusion |
 |---|---|
-| full-roster recall | correct speaker available on 85.0% of Mushoku lines |
+| full-roster recall | correct speaker available on 85.0% of seriesa lines |
 | oracle small candidate set on tested 9B | 49.0% conditional selection; pruning alone is insufficient |
 | explicit context | helpful in the tested 9B decomposition |
 | scene-local candidates | no demonstrated gain over full roster |
@@ -248,10 +248,10 @@ both — and the three views disagree with each other.
 
 ### 6.1 The decomposition on both books
 
-Frozen segmentation from the qwen3.5-9b run; only pass 2 varies. Mushoku 16 is
-147 gold lines, Grimgar 03 is 400 (provisional fixture, see §7).
+Frozen segmentation from the qwen3.5-9b run; only pass 2 varies. seriesa 16 is
+147 gold lines, seriesb 03 is 400 (provisional fixture, see §7).
 
-| model | Mushoku open | Grimgar open | Mushoku oracle | Grimgar oracle |
+| model | seriesa open | seriesb open | seriesa oracle | seriesb oracle |
 |---|---:|---:|---:|---:|
 | qwen/qwen3-14b | 48.3% | **60.8%** | 66.0% | 72.5% |
 | gemma-4-e4b | 39.5% | 57.2% | 49.7% | 65.5% |
@@ -259,7 +259,7 @@ Frozen segmentation from the qwen3.5-9b run; only pass 2 varies. Mushoku 16 is
 | microsoft/phi-4 | 45.6% | not run | 59.2% | not run |
 | qwen3.5-9b (shipped) | 35.4% | not run | 49.0% | not run |
 
-Grimgar open-arm pairwise, exact McNemar:
+seriesb open-arm pairwise, exact McNemar:
 
 | comparison | discordant | p |
 |---|---|---:|
@@ -267,10 +267,10 @@ Grimgar open-arm pairwise, exact McNemar:
 | gemma vs ministral | 70 / 47 | **0.04150** |
 | qwen3-14b vs gemma | 56 / 42 | 0.18885 (unresolved) |
 
-Both books place qwen3-14b at or near the top. Mushoku also shows the shipped 9B
-behind all tested alternatives; the 9B was not run in the Grimgar decomposition.
-The books do **not** agree on second place: ministral is competitive on Mushoku
-(47.6%, within noise of qwen3-14b) and clearly last on Grimgar (p=0.042 behind
+Both books place qwen3-14b at or near the top. seriesa also shows the shipped 9B
+behind all tested alternatives; the 9B was not run in the seriesb decomposition.
+The books do **not** agree on second place: ministral is competitive on seriesa
+(47.6%, within noise of qwen3-14b) and clearly last on seriesb (p=0.042 behind
 gemma). Do not carry a full ranking across books. The narrow cross-book
 statement is “qwen3-14b is competitive with the best tested model on both
 fixtures.”
@@ -282,19 +282,19 @@ the open arm, same model, same lines:
 
 | book / model | effect | discordant | p |
 |---|---:|---|---:|
-| Mushoku / qwen3-14b | **−11.6pt** | 8 / 25 | **0.0046** |
-| Mushoku / phi-4 | **−12.9pt** | 9 / 28 | **0.0026** |
-| Mushoku / ministral | −6.1pt | 9 / 18 | 0.1221 |
-| Mushoku / gemma | −0.7pt | 12 / 13 | 1.0000 |
-| Mushoku / qwen3.5-9b | −0.7pt | 11 / 12 | 1.0000 |
-| Grimgar / gemma | +2.5pt | 29 / 19 | 0.1934 |
-| Grimgar / ministral | +1.0pt | 29 / 25 | 0.6835 |
-| Grimgar / qwen3-14b | −0.2pt | 25 / 26 | 1.0000 |
+| seriesa / qwen3-14b | **−11.6pt** | 8 / 25 | **0.0046** |
+| seriesa / phi-4 | **−12.9pt** | 9 / 28 | **0.0026** |
+| seriesa / ministral | −6.1pt | 9 / 18 | 0.1221 |
+| seriesa / gemma | −0.7pt | 12 / 13 | 1.0000 |
+| seriesa / qwen3.5-9b | −0.7pt | 11 / 12 | 1.0000 |
+| seriesb / gemma | +2.5pt | 29 / 19 | 0.1934 |
+| seriesb / ministral | +1.0pt | 29 / 25 | 0.6835 |
+| seriesb / qwen3-14b | −0.2pt | 25 / 26 | 1.0000 |
 
 Stated precisely, and narrower than an earlier session note claiming a
-"reversal": candidate pruning is **significantly harmful on Mushoku for two of
-five models, and indistinguishable from no effect on Grimgar for all three**.
-The sign flips numerically on Grimgar but never significantly. The honest
+"reversal": candidate pruning is **significantly harmful on seriesa for two of
+five models, and indistinguishable from no effect on seriesb for all three**.
+The sign flips numerically on seriesb but never significantly. The honest
 summary is that `closed-6`'s measured harm is specific to one book, not that it
 helps on the other.
 
@@ -304,33 +304,33 @@ ledger — five models agreeing. Five models on one book is one book.
 ### 6.3 Transport failure 2 — decomposition vs. whole pipeline
 
 The overnight full-book 2×2 left three cells as `.partial.json`; only
-Qwen/Mushoku completed without a reported generation failure. The recovered
+Qwen/seriesa completed without a reported generation failure. The recovered
 outputs nevertheless cover nearly all scoreable fixture rows. Quantified from
 the checkpoints, attributed entries against total segments:
 
 | cell | attributed / segments | missing |
 |---|---:|---:|
-| Qwen / Mushoku | 2056 / 2056 | 0 |
-| Qwen / Grimgar | 2539 / 2540 | 1 (0.04%) |
-| Gemma / Mushoku | 2039 / 2048 | 9 (0.44%) |
-| Gemma / Grimgar | 2640 / 2655 | 15 (0.56%) |
+| Qwen / seriesa | 2056 / 2056 | 0 |
+| Qwen / seriesb | 2539 / 2540 | 1 (0.04%) |
+| Gemma / seriesa | 2039 / 2048 | 9 (0.44%) |
+| Gemma / seriesb | 2640 / 2655 | 15 (0.56%) |
 
 Scored against the same fixtures, excluding repeated-text lines and applying
 fixture aliases:
 
-| model | Mushoku end-to-end | Grimgar end-to-end |
+| model | seriesa end-to-end | seriesb end-to-end |
 |---|---:|---:|
 | gemma-4-e4b | 39/138 = 28.3% | 237/399 = **59.4%** |
 | qwen/qwen3-14b | 53/139 = **38.1%** | 215/399 = 53.9% |
 
-Paired exact McNemar: Mushoku 27/14 discordant, p=0.0596; Grimgar 51/73
+Paired exact McNemar: seriesa 27/14 discordant, p=0.0596; seriesb 51/73
 discordant, p=0.0589. **Neither difference is significant**, and neither model
 should be described as the end-to-end winner.
 
 The useful signal is the comparison between §6.1 and §6.3 on the same book:
 
-- decomposition, Grimgar: qwen3-14b 60.8% > gemma 57.2%
-- end-to-end, Grimgar: gemma 59.4% > qwen3-14b 53.9%
+- decomposition, seriesb: qwen3-14b 60.8% > gemma 57.2%
+- end-to-end, seriesb: gemma 59.4% > qwen3-14b 53.9%
 
 The two instruments have opposite descriptive orderings on identical source
 text and fixture, but the relevant Gemma/Qwen differences are not statistically
@@ -341,7 +341,7 @@ the end-to-end output measures the combined product and includes partial-run
 effects.
 
 One qualification to that last clause, from the coverage table above:
-partial-run effects cannot account for the Grimgar ordering. Both models scored
+partial-run effects cannot account for the seriesb ordering. Both models scored
 the same 399 fixture rows with 398 shared, so incompleteness removed no gold
 rows differentially — and Gemma, the higher scorer, is the cell with *more*
 missing entries (15 against 1). Incompleteness therefore works against the
@@ -370,29 +370,29 @@ not safely fit the 15.92 GiB card. This was a deliberate VRAM-safety decision.
 Two runs are executing and are not yet reflected in any table above. Both are
 recorded here so a reviewer can tell missing results from suppressed ones.
 
-### 7.1 Reasoning arms on Grimgar 03 (local, running)
+### 7.1 Reasoning arms on seriesb 03 (local, running)
 
 `app/experiments/reasoning_arms.py`, qwen/qwen3-14b, five arms (baseline,
-`because`, `scaffold`, `thinking`, `scaffold_thinking`), 400 Grimgar gold lines
+`because`, `scaffold`, `thinking`, `scaffold_thinking`), 400 seriesb gold lines
 across 98 batch windows. Log:
 `ab_test_runtime/results/overnight_20260726-185022/day/reasoning_g03.log`.
 Expected artifact:
-`ab_test_runtime/experiments/reasoning_arms__grimgar03__qwen__qwen3-14b.json`.
+`ab_test_runtime/experiments/reasoning_arms__seriesb03__qwen__qwen3-14b.json`.
 
-Sizing: 98 gold-bearing windows against Mushoku's 60 (1.63×); Mushoku took 84
+Sizing: 98 gold-bearing windows against seriesa's 60 (1.63×); seriesa took 84
 minutes, of which `thinking` and `scaffold_thinking` were 59. Estimated 2h15m.
 
 Purpose: four of the five arms were negatives, and **all four are single-book
 results**. Given §6.2 and §6.3, a single-book negative is not a retired idea.
 
 The harness required a change to run at all: book, source text, checkpoint,
-gold fixture and *output filename* were hardcoded to Mushoku. Run as-was it
-would have loaded Mushoku data under a Grimgar label and overwritten the
-existing Mushoku artifact in place. It is now parameterized by
+gold fixture and *output filename* were hardcoded to seriesa. Run as-was it
+would have loaded seriesa data under a seriesb label and overwritten the
+existing seriesa artifact in place. It is now parameterized by
 `EXPERIMENT_BOOK`/`EXPERIMENT_GOLD` with the book in the filename, matching
-`closed_set.py`. Consequence for provenance: the existing Mushoku artifact keeps
-its old name `reasoning_arms__qwen__qwen3-14b.json`, while a future Mushoku
-rerun would write `reasoning_arms__mushoku16__…`.
+`closed_set.py`. Consequence for provenance: the existing seriesa artifact keeps
+its old name `reasoning_arms__qwen__qwen3-14b.json`, while a future seriesa
+rerun would write `reasoning_arms__seriesa16__…`.
 
 ### 7.2 Thunder A6000 context control (remote, downloading)
 
@@ -414,7 +414,7 @@ matter, this instance should be deleted rather than repurposed on the spot.
 
 ## 8. Human judging and second-book validation
 
-Four hundred Grimgar 03 rows were independently judged in ten batch files.
+Four hundred seriesb 03 rows were independently judged in ten batch files.
 Mechanical validation found:
 
 - all 400 expected IDs present;
@@ -453,8 +453,8 @@ aggregate.
   questions, thinking tokens, voting, or candidate IDs;
 - a significant end-to-end Gemma/Qwen difference — the 2×2 now completes on both
   books and is non-significant on both (p≈0.06), in *opposite* directions;
-- generalization from Mushoku to Grimgar — `closed-6` harm failed to replicate
-  on Grimgar, while the model order also varies descriptively (§6);
+- generalization from seriesa to seriesb — `closed-6` harm failed to replicate
+  on seriesb, while the model order also varies descriptively (§6);
 - that the closed-set decomposition predicts pipeline behavior.
 
 ### Do not do yet
@@ -485,7 +485,7 @@ transport failures displace the remaining intervention work.
    This 2×2 separates a pass-1 effect, a pass-2 model effect, and their
    interaction. Running only on Gemma's segmentation is a useful cheap probe,
    but it cannot distinguish all three.
-3. **Freeze the Grimgar scoring fixture and policy.** Report ambiguous and
+3. **Freeze the seriesb scoring fixture and policy.** Report ambiguous and
    unaligned rows separately. The 400-line fixture is currently single-judge and
    provisional; it is adequate for the paired rankings above and not for any
    absolute accuracy claim.
@@ -558,7 +558,7 @@ segmentation” belongs on each affected claim.
 The model result should also be stated narrowly, and more narrowly than the
 previous revision put it. The evidence supports moving off the original 9B. It
 does not select a winner among the 14B-class candidates: the two harnesses
-disagree on Grimgar, both end-to-end comparisons are non-significant, and the
+disagree on seriesb, both end-to-end comparisons are non-significant, and the
 second-place model differs by book. The context confound (§7.2) is still
 unresolved, so even "bigger model wins" is not yet separated from "bigger model
 got more context".

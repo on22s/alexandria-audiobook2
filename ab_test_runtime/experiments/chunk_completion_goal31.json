@@ -16,7 +16,7 @@
   },
   "per_book": [
     {
-      "book": "grimgar03_a",
+      "book": "seriesb03_a",
       "model": "qwen3-14b",
       "status": "complete",
       "total_chunks": 49,
@@ -24,7 +24,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "grimgar03_b",
+      "book": "seriesb03_b",
       "model": "qwen3-14b",
       "status": "complete",
       "total_chunks": 49,
@@ -32,7 +32,7 @@
       "completion_pct": 100.0
     },
     {
-      "book": "index18",
+      "book": "setcx18",
       "model": "qwen3-14b",
       "status": "complete",
       "total_chunks": 81,

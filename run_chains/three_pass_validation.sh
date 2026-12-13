@@ -3,9 +3,9 @@
 #
 # WHY. Every fix this week is present in BOTH generators - verified by reading
 # both modules and enforced by test_generation_path_agreement. But structural
-# presence is not the same as having been run. Only index18 has completed
-# three-pass on the current code; mushoku16 and owarimonogatari3 last ran
-# 2026-08-09, before the changes, and grimgar03 has never run three-pass at
+# presence is not the same as having been run. Only setcx18 has completed
+# three-pass on the current code; seriesa16 and seriesd3 last ran
+# 2026-08-09, before the changes, and seriesb03 has never run three-pass at
 # all.
 #
 # So this is a COMPLETION test, not an accuracy comparison. Reusing the
@@ -13,7 +13,7 @@
 # neither. The question here is narrower and answerable: does the three-pass
 # path finish these books on the code that ships now?
 #
-# grimgar03 is the interesting one. It has never been through this path, and
+# seriesb03 is the interesting one. It has never been through this path, and
 # its front matter carries the eight repeated titles that the
 # faithful-duplicate fix has to survive - on a path whose gates live in
 # pass_quality rather than chunk_quality.
@@ -63,7 +63,7 @@ json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
 print("config -> qwen3-14b")
 PYEOF
 
-for book in grimgar03 mushoku16 owarimonogatari3; do
+for book in seriesb03 seriesa16 seriesd3; do
     echo ""
     echo "=== three-pass $book  $(date -u +%FT%TZ) ==="
     STAGE_TOTAL=$((STAGE_TOTAL + 1))

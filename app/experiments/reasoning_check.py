@@ -1,9 +1,9 @@
 """Does a model's own justification reveal when its answer is wrong?
 
-The observation this comes from: judging owarimonogatari3, gemini answered
+The observation this comes from: judging seriesd3, gemini answered
 UNKNOWN on two rows while its own `reasoning` field named Ougi Oshino
 outright - "the speaker (Ougi Oshino) is missing from the roster". The answer
-was wrong and the reasoning was right, in the same response. Index18's LESSER
+was wrong and the reasoning was right, in the same response. setcx18's LESSER
 is a third instance.
 
 That is the "selection not recall" pattern again: the roster contains the
@@ -64,8 +64,8 @@ M = REPO + "/ab_test_runtime/results/matrix_20260725-115148/"
 INPUT_RUN = "qwen3.5-9b-uncensored-hauhaucs-aggressive"
 
 MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
-BOOK = os.environ.get("EXPERIMENT_BOOK", "grimgar03")
-# GOLD follows BOOK by default. It used to hardcode grimgar03's fixture
+BOOK = os.environ.get("EXPERIMENT_BOOK", "seriesb03")
+# GOLD follows BOOK by default. It used to hardcode seriesb03's fixture
 # while BOOK stayed settable, so setting only EXPERIMENT_BOOK scored one
 # book's lines against another book's gold - three matches out of 162,
 # every arm 0.0%. Two runs were lost to it before the pattern was seen.

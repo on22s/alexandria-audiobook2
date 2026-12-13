@@ -20,7 +20,7 @@
   },
   "args": {
    "adapter": "lora_models/breathy_alto_50s_f_fantasy",
-   "dataset": "narrator_mare_trevathan_the_godking's_legacy_char1_vol01_youthful_energetic_mid_voice_varied_mid_quiet_dynamic_range.zip",
+   "dataset": "local_dataset_014_youthful_energetic_mid_voice_varied_mid_quiet_dynamic_range.zip",
    "lines": 6,
    "min_ecapa": 0.45,
    "seed": 20260902,

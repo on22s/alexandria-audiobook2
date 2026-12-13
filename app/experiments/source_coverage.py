@@ -9,7 +9,7 @@ cannot see punctuation change either. Between them, no metric in this
 repository has ever compared the script to the SOURCE.
 
 WHAT IT FOUND, first run, seven books of the shipped single-pass arm: coverage
-0.969 to 0.993, never 1.0. On `index18` that is 2,618 source words that never
+0.969 to 0.993, never 1.0. On `setcx18` that is 2,618 source words that never
 reach the script - and the missing tokens are `the`, `a`, `her`, `said`, plus
 character names (`kamijou` 57 times, `carissa` 29), so it is ordinary prose and
 dialogue, not front matter being dropped on purpose.
