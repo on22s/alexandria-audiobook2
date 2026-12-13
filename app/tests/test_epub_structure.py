@@ -943,6 +943,12 @@ class EpubStructureTests(unittest.TestCase):
             ('nested_and_tail', '<p><ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>と<ruby><ruby>東<rt>とう</rt></ruby>京<rt>きょう</rt></ruby>。</p>', '漢字と東京。'),
             ('hidden_ruby', '<p><title>Meta</title><ruby hidden="hidden">秘<rt>ひ</rt></ruby><ruby>漢<rt>かん</rt></ruby>字。</p>', '漢字。'),
             ('rt_only_first', '<p><ruby><rt>かん</rt></ruby></p><p>Visible start.</p>', 'Visible start.'),
+            # Readings inside rtc are readings too, in a heading and in a paragraph.
+            ('heading_rb_rtc', '<h1><ruby><rb>漢</rb><rb>字</rb><rtc><rt>かん</rt><rt>じ</rt></rtc></ruby>の章</h1>'
+                               '<p>本文。</p>', '漢字の章'),
+            ('para_rb_rtc', '<p><ruby><rb>漢</rb><rtc><rt>かん</rt></rtc></ruby>字の本。</p>', '漢字の本。'),
+            # A heading with no visible text does not hide a later h2.
+            ('reading_only_h1_then_h2', '<h1><ruby><rt>だい</rt></ruby></h1><p>Para.</p><h2>Title</h2>', 'Title'),
         )
         for name, body, expected in cases:
             with self.subTest(case=name):
@@ -994,6 +1000,19 @@ class EpubStructureTests(unittest.TestCase):
             ('combining_straddle_one', '<p>' + 'A' * 79 + 'e\u0301tail</p>', 'A' * 79),
             ('combining_straddle_two', '<p>' + 'A' * 78 + 'e\u0301\u0323tail</p>', 'A' * 78),
             ('combining_complete_80', '<p>' + 'A' * 78 + 'e\u0301tail</p>', 'A' * 78 + 'e\u0301'),
+            # Spacing and zero-class vowel signs are marks too: the cut keeps them with their base.
+            ('thai_vowel_at_80', '<p>' + '\u0e01' * 80 + '\u0e31tail</p>', '\u0e01' * 79),
+            ('devanagari_vowel_at_80', '<p>' + '\u0915' * 80 + '\u093etail</p>', '\u0915' * 79),
+            ('space_at_1', '<p>A ' + 'b' * 100 + '</p>', 'A'),
+            # When every paragraph has U+FFFD, the first one is used, as visible text, cut at 80.
+            ('fffd_every_para', '<p>One \ufffd a.</p><p>Two \ufffd b.</p>', 'One \ufffd a.'),
+            ('fffd_every_para_ruby', '<p><ruby>漢<rt>かん</rt></ruby>字\ufffd。</p>', '漢字\ufffd。'),
+            ('fffd_every_para_long', '<p>Bad \ufffd ' + 'word ' * 30 + '</p>', 'Bad \ufffd ' + ('word ' * 15).strip()),
+            # A heading of up to 512 characters is the chapter title and is published whole,
+            # as round 4 and main's chapter_titles did. A longer one falls back to an excerpt.
+            ('heading_99', '<h1>' + 'Abcd ' * 19 + 'AbcdZ</h1><p>x.</p>', 'Abcd ' * 19 + 'AbcdZ'),
+            ('heading_512', '<h1>' + 'Abcd ' * 102 + 'Ab</h1><p>x.</p>', 'Abcd ' * 102 + 'Ab'),
+            ('heading_513', '<h1>' + 'Abcd ' * 102 + 'Abc</h1><p>x.</p>', ('Abcd ' * 16).strip()),
         )
         for name, body, expected in cases:
             with self.subTest(case=name):
@@ -1116,9 +1135,9 @@ class EpubStructureTests(unittest.TestCase):
             self.assertEqual(['A Cold Morning', 'The Bridge'], [li.findtext('{*}a') for li in items[1:]])
 
         # Wrapped dead list with trailing label drops the wrapper in both NCX and chapter fallback (N14).
-        for ncx in (False, True):
-            with self.subTest(wrapped_tail_ncx=ncx):
-                book = self._toc_book(f'<div><ol>{dead}</ol><span>Tail</span></div>', include_ncx=ncx)
+        for group, ncx in ((group, ncx) for group in ('ol', 'ul') for ncx in (False, True)):
+            with self.subTest(wrapped_tail_ncx=ncx, group=group):
+                book = self._toc_book(f'<div><{group}>{dead}</{group}><span>Tail</span></div>', include_ncx=ncx)
                 text = extract_epub_text('test.epub', archive_bytes=book)
                 titles = ['A Cold Morning', 'The Bridge'] if ncx else ['Story begins.', 'Story ends.']
                 for qwen in (False, True):
@@ -1142,6 +1161,68 @@ class EpubStructureTests(unittest.TestCase):
                     first_li = toc.find('{*}ol/{*}li')
                     self.assertEqual('Part', first_li.findtext('{*}span'))
                     self.assertIsNone(first_li.find('{*}ol'))
+
+    def test_ncx_fallback_lifts_a_group_whose_label_link_was_dead(self):
+        # N15: a loose dead link ahead of a wrapped dead group must not leave an li that
+        # starts with its sublist. The output matches the same TOC without that link.
+        section = '<section><h2>Part</h2><ol><li><a href="gone.xhtml">G</a></li></ol></section>'
+        for case, body in (('loose_link_first', f'<a href="gone.xhtml#x">G0</a>{section}'),
+                           ('section_only', section)):
+            with self.subTest(case=case):
+                book = self._toc_book(body, include_ncx=True)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertEqual([f'{{{X}}}ol'], [child.tag for child in toc])
+                    items = toc.findall('{*}ol/{*}li')
+                    self.assertEqual([[f'{{{X}}}span'], [f'{{{X}}}a'], [f'{{{X}}}a']],
+                                     [[child.tag for child in li] for li in items])
+                    self.assertEqual(['Part', 'A Cold Morning', 'The Bridge'],
+                                     [''.join(li.itertext()) for li in items])
+
+    def _fallback_links(self, chapter_body, chapter=None):
+        """Publish chapter one under a TOC whose only link is dead; return each export's links."""
+        book = self._toc_book('<ol><li><a href="gone.xhtml">Gone</a></li></ol>')
+        chapter = chapter or f'<html xmlns="{X}"><head><title>A</title></head><body>{chapter_body}</body></html>'
+        book = _put_member(book, 'one.xhtml', chapter)
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        return [[(a.get('href'), ''.join(a.itertext()))
+                 for a in self._export_nav(book, text, qwen).find('.//{*}nav').iter(f'{{{X}}}a')]
+                for qwen in (False, True)]
+
+    def test_fallback_label_keeps_text_the_narration_speaks_but_the_page_hides(self):
+        # N16, pinned: the label follows the narration and main's replacement_title. An SVG
+        # title and CSS-hidden text are in the source, so they stay. Changing this is a
+        # separate decision (leftover issue), not a fix.
+        ruby = '<ruby>第<rt>だい</rt></ruby>'
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><title>Icon</title></svg>'
+        for heading, expected in ((f'<h1>{ruby}一章{svg}</h1>', '第一章Icon'),
+                                  (f'<h1><span style="display:none">Secret</span>{ruby}一章</h1>', 'Secret第一章')):
+            with self.subTest(expected=expected):
+                for links in self._fallback_links(f'{heading}<p>本文。</p>'):
+                    self.assertEqual([('one.xhtml', expected), ('two.xhtml', 'Story ends.')], links)
+
+    def test_fallback_excerpt_prefers_a_space_even_when_it_keeps_only_the_first_token(self):
+        # N17, pinned: N13 asked for a word-boundary cut, and the label is source text.
+        # A minimum length before preferring the space would keep more of an unspaced excerpt.
+        for links in self._fallback_links('<p>ＡＢ ' + '本' * 120 + '</p>'):
+            self.assertEqual([('one.xhtml', 'ＡＢ'), ('two.xhtml', 'Story ends.')], links)
+
+    def test_fallback_label_uses_the_narration_when_nothing_is_visible(self):
+        # N18, pinned: a chapter whose only text is a ruby reading has no visible text to
+        # publish. The narration is the only source text left; the alternative is a generic label.
+        for links in self._fallback_links('<p><ruby><rt>かん</rt></ruby></p>'):
+            self.assertEqual([('one.xhtml', 'かん'), ('two.xhtml', 'Story ends.')], links)
+
+    def test_bodyless_chapter_fallback_labels_follow_each_export_segmentation(self):
+        # N19, pinned: in a chapter with no body element the two exports segment the
+        # document differently, so their excerpts differ. Both are source text, and neither
+        # includes the head title or the inline title element.
+        chapter = (f'<html xmlns="{X}"><head><title>A</title></head>'
+                   '<h1><ruby>第<rt>だい</rt></ruby>一章<title>Meta</title></h1><p>本文。</p></html>')
+        chunk_links, qwen_links = self._fallback_links('', chapter=chapter)
+        self.assertEqual([('one.xhtml', '第一章 本文。'), ('two.xhtml', 'Story ends.')], chunk_links)
+        self.assertEqual([('one.xhtml', '第一章'), ('two.xhtml', 'Story ends.')], qwen_links)
 
     def test_linked_headings_keep_inline_text_and_group_links(self):
         title = '<h2><span><a href="one.xhtml">Contents</a> after</span></h2>'
