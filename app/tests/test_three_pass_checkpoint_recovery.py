@@ -216,8 +216,9 @@ class CheckpointShapeTests(unittest.TestCase):
             output = str(Path(tmp) / 'book.json'); path = Path(tp.three_pass_checkpoint_path(output))
             for raw in ('{bad', '[]', 'null'):
                 path.write_text(raw)
-                with self.assertRaisesRegex(RuntimeError, re.escape(str(path))):
+                with self.assertRaisesRegex(RuntimeError, rf'^Invalid three-pass checkpoint {re.escape(path.name)}: .+') as caught:
                     tp._load_three_pass_checkpoint(output, {'settings':'wanted'})
+                self.assertNotIn(str(path.parent), str(caught.exception))
                 self.assertEqual(raw, path.read_text())
             path.write_text(json.dumps({'fingerprint':{'settings':'different'}, 'segmented':-1}))
             self.assertIsNone(tp._load_three_pass_checkpoint(output, {'settings':'wanted'}))
