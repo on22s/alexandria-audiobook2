@@ -381,7 +381,8 @@ class ModelSystemTests(unittest.TestCase):
     def test_system_edge_mark_stays_with_the_message(self):
         for mode in ("llm", "auto", "lexical"):
             params = support.get_params(mode, model_system=True)
-            for message in ("“Skill Dash acquired.", "Skill Dash acquired “"):
+            for message in ("“Skill Dash acquired.", "Skill Dash acquired “",
+                            "Skill 「Dash acquired.", "Skill 『Dash acquired."):
                 source = f"Mara waited.\n\n{message}\n\nShe ran."
                 for text, kind, valid in ((message, "NARRATOR", True), (message, "SPOKEN", False),
                                           ("Skill Dash acquired.", "NARRATOR", False)):
