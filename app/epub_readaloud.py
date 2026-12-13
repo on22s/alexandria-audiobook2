@@ -3278,9 +3278,7 @@ def _needs_toc_list_repair(toc):
     if len(direct) != 1 or any(_local(el.tag) == 'ul' for el in lists):
         return True
     ordered = direct[0]
-    if not len(ordered) or any(_local(li.tag) != 'li' for li in ordered):
-        return True
-    return any(_local(el.tag) == 'a' for child in toc if child is not ordered for el in child.iter())
+    return not len(ordered) or any(_local(li.tag) != 'li' for li in ordered)
 
 
 def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names=None, package_path=None,
@@ -3309,11 +3307,10 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
             raise ValueError("Built EPUB toc lacks a top-level ordered list.")
         ordered = next((el for el in lists if len(el)), lists[0])
         items = [li for el in lists for li in el]
-        links = [el for el in toc.iter() if _local(el.tag) == 'a']
-        if (any(_local(li.tag) != 'li' for li in items)
-                or links != [el for li in items for el in li.iter() if _local(el.tag) == 'a']):
+        if any(_local(li.tag) != 'li' for li in items):
             # Loose links have no list hierarchy to retain. Keep their labels,
             # inline formatting and original order.
+            links = [el for group in lists for el in group.iter() if _local(el.tag) == 'a']
             items = []
             for link in links:
                 parents[link].remove(link)
