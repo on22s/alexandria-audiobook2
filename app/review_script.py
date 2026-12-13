@@ -1665,7 +1665,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
             get_validated_alias_graph(current)
             return current
         except (ValueError, OSError) as e:
-            raise ValueError(f"Invalid alias registry at {registry_path}: {e}") from e
+            raise ValueError(f"Invalid alias registry at {get_safe_file_name(registry_path)}: {e}") from e
 
     initial_registry = get_current_registry()
     registry = get_resolved_speaker_merge_map(initial_registry)

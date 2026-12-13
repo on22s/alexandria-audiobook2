@@ -18,7 +18,9 @@ if _REPO_ROOT not in sys.path:
 from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
                                   encode_epub_markup_as_utf8,
                                   get_epub_declared_encoding,
-                                  get_epub_markup_refusal, get_toc_navigation,
+                                  get_epub_markup_refusal, get_epub_navigation_import_bytes,
+                                  get_epub_utf8_recovery, get_epub_xml_parser_encoding,
+                                  get_toc_navigation,
                                   is_epub_declaration_usable, is_linear_spine_value,
                                   is_safe_epub_member_name, is_unusable_epub_codec,
                                   read_epub_member_chunk,
@@ -98,13 +100,15 @@ def get_epub_declaration_refusal(raw):
     its closing ``?>`` (bounded by
     :data:`alexandria_alignment.EPUB_XML_DECL_MAX_BYTES`), so padding before
     ``encoding=`` cannot hide a codec; a declaration still unterminated at the
-    cap is refused as malformed. ``None`` means the declaration is usable or
-    absent.
+    cap is refused as malformed. A UTF-8 BOM overrides the codec name
+    after the length check. Expat still checks the declaration grammar.
     """
     declared, present, unterminated = get_epub_declared_encoding(raw)
     if unterminated:
         return EpubXmlEncodingError(
             'XML declaration does not end within the read limit')
+    if get_epub_xml_parser_encoding(raw):
+        return None
     if present and declared is not None and is_unusable_epub_codec(declared):
         return EpubXmlEncodingError(
             f'XML declaration names an unusable encoding: {declared}')
@@ -136,6 +140,8 @@ def parse_epub_xml(raw, resource=None, *, package=False):
     navigation labels before parsing. Import may narrate labels and checks
     the original declaration.
     """
+    if not package:
+        raw = get_epub_utf8_recovery(raw) or raw
     refusal = get_epub_markup_refusal(raw, resource, package=package)
     if refusal is not None:
         raise refusal
@@ -143,6 +149,10 @@ def parse_epub_xml(raw, resource=None, *, package=False):
     if refusal is not None:
         raise refusal
     try:
+        encoding = get_epub_xml_parser_encoding(raw)
+        if encoding:
+            # The caller bounds the input. Expat honors the UTF-8 BOM.
+            return ET.fromstring(raw, parser=ET.XMLParser(encoding=encoding))  # nosec B314
         # reviewed: callers bound the member read; expat is the only parser
         return ET.fromstring(raw)  # nosec B314
     except ET.ParseError as error:
@@ -848,6 +858,16 @@ def _resolve_navigation_target_and_record_ambiguity(
     return resolved, recovered, False
 
 
+def _prepare_navigation_import(raw, member, report):
+    prepared, warnings = get_epub_navigation_import_bytes(raw, member)
+    if report is not None:
+        if not warnings and get_epub_utf8_recovery(raw) is not None:
+            report.apply_row('encoding_warning', resource=member, reason='recovered_utf8', count=1)
+        for warning in warnings:
+            report.apply_row('encoding_warning', count=1, **warning)
+    return prepared
+
+
 def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                            spine_index_by_key=None, read_member=None, validate_link=None, on_toc=None, on_link=None):
     """Return None for no selected TOC, or its usable title locations (possibly empty)."""
@@ -878,6 +898,10 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
             # The retained reader supplies a bounded read callback.
             validate_retained_member_name(nav_member)
             raw = (read_member or zf.read)(nav_member)
+            raw = _prepare_navigation_import(raw, nav_member, report)
+            if raw is None:
+                decisions.append((nav_member, 'missing_or_malformed_navigation'))
+                continue
             # The nav is XHTML, so a valid Shift_JIS or other multi-byte
             # declaration takes the chapter parser's shared decode (#2451).
             # Strict: an undecodable byte is malformed navigation, never a
@@ -976,7 +1000,11 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
     try:
         # archive admitted by validate_epub_archive.
         validate_retained_member_name(ncx_member)
-        root = parse_epub_xml((read_member or zf.read)(ncx_member), ncx_member)
+        raw = (read_member or zf.read)(ncx_member)
+        raw = _prepare_navigation_import(raw, ncx_member, report)
+        if raw is None:
+            return [], [(ncx_member, 'missing_or_malformed_navigation')]
+        root = parse_epub_xml(raw, ncx_member)
     except (EpubMarkupRefusal, KeyError, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, exactly as for the EPUB 3 nav above: an NCX is
         # navigation in the spine or out of it, never a text chapter (review
