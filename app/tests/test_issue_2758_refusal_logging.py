@@ -1550,12 +1550,20 @@ class FieldNameTests(TableRefusalCase):
     def test_each_check_has_its_own_field_name(self):
         tree = ast.parse(Path(script.__file__).read_text(encoding="utf-8"))
         names = []
-        for function in tree.body:
+
+        def get_local_calls(node):
+            # Nested functions get their own scan, so count each refusal once.
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if isinstance(child, ast.Call):
+                    yield child
+                yield from get_local_calls(child)
+
+        for function in ast.walk(tree):
             if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            for call in ast.walk(function):
-                if not isinstance(call, ast.Call):
-                    continue
+            for call in get_local_calls(function):
                 helper = getattr(call.func, "id", "")
                 if helper in ("_strict_artifact", "record_recovery_refusal"):
                     field = call.args[1]

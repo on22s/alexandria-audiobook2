@@ -321,10 +321,10 @@ class UncasedScriptAttestationTest(unittest.TestCase):
                   "他说了什么。他人很好。他走了。"
                   "王明来了。王明笑了。王明走了。") + self.LONG_FILLER
         frozen = [{"type": "SPOKEN", "text": "你好"}]
-        # के has two code points but only one letter. Its vowel sign
-        # must not make a frequent particle eligible for the roster.
-        source += " के " * UNCASED_MIN_NAME_ATTESTATIONS
-        for name in ("的", "他", "के"):
+        # Both particles have one letter. Neither a nonspacing vowel sign
+        # (के) nor a spacing one (की) makes it eligible for the roster.
+        source += " के की " * UNCASED_MIN_NAME_ATTESTATIONS
+        for name in ("的", "他", "के", "की"):
             with self.subTest(name=name):
                 self.assertEqual(NAME_ATTESTATION_UNVERIFIABLE,
                                  get_name_attestation_verdict(name, source))

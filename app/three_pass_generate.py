@@ -3142,6 +3142,8 @@ def get_three_pass_preflight_capacity(report, context_length, parallel):
             "predicted_fits": bool(per_slot and report["worst_predicted_tokens"] <= per_slot)}
 
 
+# Short lines such as "Yes." recur in both context and chunk. A match
+# on a line that short is not evidence of context bleed.
 _CONTEXT_BLEED_MIN_CHARS = 40
 
 

@@ -5483,6 +5483,9 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             if expected_pass == 'instruct':
                 if not isinstance(annotated, list) or len(annotated) > len(named):
                     _refuse_recovery_evidence(field='checkpoint.annotated')
+                # This cannot fire today. Every index passed the segmented range
+                # check and named has the same length. Keep guarding named[index]
+                # in case either earlier check changes.
                 if any(type(index) is not int or not 0 <= index < len(named) for index in indices):
                     _refuse_recovery_evidence(field='checkpoint.failed.indices.named_range')
                 for position, index in enumerate(indices):

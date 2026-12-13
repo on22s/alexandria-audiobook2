@@ -362,7 +362,8 @@ class GeneratorTests(unittest.TestCase):
 
         def windows_open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None,
                          *args, **kwargs):
-            if file in (target, str(target)) and "b" not in mode and newline is None:
+            # The writer can open a temporary path or a file descriptor.
+            if "b" not in mode and newline is None:
                 newline = "\r\n"
             return real_open(file, mode, buffering, encoding, errors, newline, *args, **kwargs)
 
