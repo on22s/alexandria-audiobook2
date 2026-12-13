@@ -411,7 +411,8 @@ class OpenQuoteTests(unittest.TestCase):
                             pick = matrix._pick
                             prompts = []
 
-                            def answer(tag, payloads, fail, calls, text):
+                            def answer(tag, payloads, fail, calls, text, *, target=target, prompts=prompts,
+                                       paste=paste, pick=pick):
                                 if tag == "segment" and text.endswith(target):
                                     prompts.append(text)
                                     if paste:
