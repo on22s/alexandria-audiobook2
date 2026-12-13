@@ -76,6 +76,7 @@ class RetryDelaySitesTest(unittest.TestCase):
 
     def test_every_site_calls_the_helper_and_repeats_no_default(self):
         sites = {}
+        stray = []
         helper = "get_llm_retry_delay_settings"
         for path in app_python_files(APP):
             relative = path.relative_to(APP).as_posix()
@@ -94,6 +95,14 @@ class RetryDelaySitesTest(unittest.TestCase):
                         or getattr(call.func, "attr", None) == helper):
                     name = function.name if function else None
                     sites.setdefault((relative, name), []).append((function, call))
+            # Any other use (helper = get_llm_retry_delay_settings) would hide a call site.
+            called = {id(call.func) for _, call in _get_calls(tree)}
+            stray.extend(f"{relative}:{node.lineno}" for node in ast.walk(tree)
+                         if id(node) not in called
+                         and ((isinstance(node, ast.Name) and node.id in aliases)
+                              or (isinstance(node, ast.Attribute) and node.attr == helper)))
+
+        self.assertEqual([], stray)
 
         self.assertEqual({(path, function) for path, function, _ in SITES}, set(sites))
         for path, function, config in SITES:

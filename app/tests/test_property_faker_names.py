@@ -367,13 +367,21 @@ class GeneratorTests(unittest.TestCase):
                 newline = "\r\n"
             return real_open(file, mode, buffering, encoding, errors, newline, *args, **kwargs)
 
+        class WindowsTextWrapper(io.TextIOWrapper):
+            # A wrapper over a binary handle defaults to the platform newline too.
+            def __init__(self, buffer, encoding=None, errors=None, newline=None, *args, **kwargs):
+                if newline is None:
+                    newline = "\r\n"
+                super().__init__(buffer, encoding, errors, newline, *args, **kwargs)
+
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "faker_names.json"
             with mock.patch.object(self.generator, "build_fixture", return_value=FIXTURE), \
                     mock.patch.object(self.generator, "FIXTURE", target), \
                     mock.patch.object(Path, "open", windows_open), \
                     mock.patch("builtins.open", windows_open), \
-                    mock.patch.object(io, "open", windows_open):
+                    mock.patch.object(io, "open", windows_open), \
+                    mock.patch.object(io, "TextIOWrapper", WindowsTextWrapper):
                 self.assertEqual(0, self.run_main())
             written = target.read_bytes()
         self.assertNotIn(b"\r", written)
