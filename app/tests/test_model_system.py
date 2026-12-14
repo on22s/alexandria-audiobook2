@@ -2211,6 +2211,15 @@ class ModelSystemTests(unittest.TestCase):
                  [("NARRATOR", "Bob nodded."), ("SYSTEM", "“ „Skill „Dash“ done“ ”")],
                  [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Skill „Dash“ done“")],
                  [set()], False, True),
+                # Score17 nit 5: only a mark that can open the pair the right
+                # edge took is reached (`„` for `“`), not any partner of it: the
+                # `”` that ends carried speech stays out of the window.
+                ("partner-is-not-an-opener", "“Run!\n\nNow! ” „Notice: the „Wolf Friend“ ＂is closed’ till ’ome“",
+                 [("SPOKEN", "Run!"), ("SPOKEN", "Now!"),
+                  ("SYSTEM", "„Notice: the „Wolf Friend“ ＂is closed’ till ’ome“")],
+                 [("SPOKEN", "Run!"), ("SPOKEN", "Now!"),
+                  ("SYSTEM", "Notice: the „Wolf Friend“ ＂is closed’ till ’ome")],
+                 [{41}], False, True),
                 # Score17 nit 5: the left edge crosses every space, not one.
                 ("two-spaces-after-opener", "Bob nodded. «  „Quest „Old Mill“ done»",
                  [("NARRATOR", "Bob nodded."), ("SYSTEM", "«  „Quest „Old Mill“ done»")],
@@ -2266,6 +2275,27 @@ class ModelSystemTests(unittest.TestCase):
             [{i for i, (raw, seen) in enumerate(zip(after, other.get("system_masked_source", after),
                                                     strict=True)) if raw != seen}
              for other in (after_view, *after_view.get("system_mask_alternatives", ()))])
+        # Main's walk reads inside an outer pair too: the `"` after `Run!` is
+        # paired inside `『…』`, so the window does not take it. The walk stops
+        # at a blank line, as the window does, so the `"` after `Now` is the
+        # row's own opener and not the closer of the speech in the paragraph
+        # before. These chunks are refused either way; only the masks differ.
+        for source, rows, expected in (
+                ('Bob nodded. 『Mara: " Run! " „Skill „Dash“ done" she said』',
+                 (("NARRATOR", "Bob nodded."), ("SPOKEN", "Mara:"), ("SPOKEN", "Run!"),
+                  ("SYSTEM", "Skill „Dash“ done"), ("SPOKEN", "she said")), [set()]),
+                ('Bob said, "Run!\n\nNow " „Skill „Dash“ done"',
+                 (("NARRATOR", "Bob said,"), ("SPOKEN", "Run!"), ("NARRATOR", "Now"),
+                  ("SYSTEM", "Skill „Dash“ done")), [{30}]),
+        ):
+            walk_view = get_system_quote_analysis(source, get_rows(*rows),
+                                                  pass_quality.analyze_outer_quote_regions(source))
+            with self.subTest(walk_scope=source):
+                self.assertEqual(
+                    expected,
+                    [{i for i, (raw, seen) in enumerate(zip(source, other.get("system_masked_source", source),
+                                                            strict=True)) if raw != seen}
+                     for other in (walk_view, *walk_view.get("system_mask_alternatives", ()))])
         # Word-internal marks belong only to their own SYSTEM row, never the
         # first word of the following row (`position == end`).
         next_word = "Skill ‘ 'Hero Rock'n' Roll’"
