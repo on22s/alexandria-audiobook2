@@ -5729,15 +5729,13 @@ def _get_folded_word_offsets(text):
     return "".join(folded), starts, ends
 
 
-def _is_system_mark_paired_outside(source, position, low, high):
-    """True when main's double walk pairs the mark at `position` outside a SYSTEM window (#3130).
+def _get_system_outer_partner(source, position, low, high):
+    """-> the offset main's double walk pairs with the mark at `position`, or None (#3130).
 
     The walk is `_paired_quote_intervals`, strict, over the paragraph that
-    holds the window, with the window's own marks (`low` to `high`) left out.
-    It runs again inside the pair that holds `position`, so a nested pair
-    counts too. A mark it pairs belongs to another quotation on the line
-    (`" Run! " „Skill …`), and the window must not take it. A mark it leaves
-    unpaired may be the row's dropped outer mark.
+    holds the SYSTEM window `low` to `high`, with the window's own marks left
+    out: any of them may be a stray. It runs again inside the pair that holds
+    `position`, so a nested pair counts too.
     """
     start = 0
     for blank in _BLANK_LINE.finditer(source, 0, low):
@@ -5748,12 +5746,12 @@ def _is_system_mark_paired_outside(source, position, low, high):
     while True:
         for left, right in _paired_quote_intervals(source, start, end, unpaired=[], content_marks=window):
             if position in (left, right):
-                return True
+                return right if position == left else left
             if left < position < right:
                 start, end = left + 1, right
                 break
         else:
-            return False
+            return None
 
 
 def _get_system_literal_marks(source, entries, *, first=None, mixed_siblings=True):
@@ -5872,7 +5870,10 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
             # (`« „Quest „Old Mill“ done»`, `『 „Skill ...』`) or before its
             # closer. When one edge took a dropped outer mark, cross spaces on
             # the same line to a mark that pairs with it, unless main's double
-            # walk gives that mark to another quotation (#3130 rounds 17, 18).
+            # walk pairs that mark with one further out: it then belongs to
+            # another quotation (`" Run! " „Skill …`). A partner past the far
+            # edge encloses the row, and the mark the edge took is nearer
+            # (#3130 rounds 17, 18).
             left_added = source[low:left_before]
             right_added = source[right_before:high]
             openers = {o for c in right_added for o in _SYSTEM_DOUBLE_CLOSER_OPENERS.get(c, ())}
@@ -5880,17 +5881,19 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
                 probe = low
                 while probe > line_start and source[probe - 1].isspace():
                     probe -= 1
-                if (probe > line_start and source[probe - 1] in openers
-                        and not _is_system_mark_paired_outside(source, probe - 1, low, high)):
-                    low = probe - 1
+                if probe > line_start and source[probe - 1] in openers:
+                    partner = _get_system_outer_partner(source, probe - 1, low, high)
+                    if partner is None or partner >= high:
+                        low = probe - 1
             closers = {c for o in left_added for c in _SYSTEM_DOUBLE_OPENER_CLOSERS.get(o, ())}
             if closers and high < line_end and source[high].isspace():
                 probe = high
                 while probe < line_end and source[probe].isspace():
                     probe += 1
-                if (probe < line_end and source[probe] in closers
-                        and not _is_system_mark_paired_outside(source, probe, low, high)):
-                    high = probe + 1
+                if probe < line_end and source[probe] in closers:
+                    partner = _get_system_outer_partner(source, probe, low, high)
+                    if partner is None or partner < low:
+                        high = probe + 1
         window = source[low:high]
         # Only this row's own marks may be masked: the smallest set that makes
         # main's reading of the window consistent.
