@@ -5385,13 +5385,16 @@ def _get_label_rewritten_source(entries, regions):
     return None
 
 
-def _get_model_system_mismatch(source, source_tokens, entries, analysis):
+def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_reading=None):
     """Return the first mismatched row number, or None for an ordered match.
 
     Align by the gate's normalized words. Only a SYSTEM row must also match
     case and punctuation. Read those from the source, since the analysis
     regions omit quotation marks even around terms inside a message.
+    `outer_reading` is one of `_get_system_outer_pair_readings` for a reply
+    that drops a label; the rows must match under each reading.
     """
+    raw_source = source
     regions = analysis.get("regions") or ()
     gate_source = analysis.get("system_masked_source", source)
     label_source = _get_label_rewritten_source(entries, regions)
@@ -5409,8 +5412,15 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
     if label_rewritten:
         # The compared text is the analysis's own region text, which holds
         # no outer marks, so only marks inside one region can pair.
-        outer_pairs = [(left, right, ()) for left, right in _get_system_outer_pairs(
-            gate_source, mixed_siblings=(analysis.get("chunk_quote_context") or {}).get("mixed_siblings", True))]
+        if outer_reading is None:
+            readings = _get_system_outer_pair_readings(
+                gate_source, mixed_siblings=(analysis.get("chunk_quote_context") or {}).get("mixed_siblings", True))
+            if len(readings) > 1:
+                return next((number for number in (
+                    _get_model_system_mismatch(raw_source, source_tokens, entries, analysis, reading)
+                    for reading in readings) if number is not None), None)
+            outer_reading = readings[0]
+        outer_pairs = [(left, right, ()) for left, right in outer_reading]
         outer_closers = ()
     else:
         # Read the pairs the admitted analysis adopted, at its carried depth.
@@ -5529,6 +5539,9 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis):
 # Every mark a SYSTEM row can copy as a literal character.
 _SYSTEM_DOUBLE_MARKS = set(QUOTE_MARKS) | _CURLY_AND_JAPANESE_CLOSE
 _SYSTEM_PAIR_MARKS = _SYSTEM_DOUBLE_MARKS | {"‘", "’", "'"}
+# The marks each double mark can pair with, in either role.
+_SYSTEM_DOUBLE_PARTNERS = {mark: frozenset(b if a == mark else a for a, b in _PAIRED if mark in (a, b))
+                           for mark in _SYSTEM_DOUBLE_MARKS}
 
 
 # The most characters the smallest-mask search may read for one SYSTEM window
@@ -5536,25 +5549,37 @@ _SYSTEM_PAIR_MARKS = _SYSTEM_DOUBLE_MARKS | {"‘", "’", "'"}
 # row's literal marks are unverifiable and the gate refuses the reply with
 # `system_marks_unverified` (fail closed). About 0.7 s of search on any row.
 _SYSTEM_MASK_SEARCH_BUDGET = 1_000_000
+# The most smallest masks one SYSTEM window, or one chunk, may have (#3130).
+# Each smallest mask is an equally good reading of the row, so the gate runs
+# once per mask and a reply must pass every run. Past this many the row's
+# marks are unverifiable, as past the budget (fail closed).
+_SYSTEM_MASK_TIE_LIMIT = 8
 
 
-def _is_system_single_quote_mark(text, index):
-    """True when the caller's single-quote scanner treats `text[index]` as a quote mark.
+def _is_system_single_quote_mark(text, index, *, mixed_siblings=True):
+    """True when main's single-quote scan reads `text[index]` as a quote mark.
 
-    Elision apostrophes (`’Tis`, `'Tis`, `'em`, `’twas`), contractions (`don't`),
-    and `’n’` are never openers and never closers, so they are never masked.
-    A standalone `‘` followed by whitespace or end-of-text is never an elision
-    and can affect adjacent single-span shape checks, so it counts as a stray.
+    A `‘` or `'` counts when `_is_single_quote_opener` reads it as an opener.
+    A `’` or `'` counts when it closes a `get_single_quoted_speech_spans` span.
+    Main reads no other closer-shaped mark: an elision (`mornin’`, `’Tis`), a
+    possessive (`Knights’`) or a stray `’` outside every span is neutral.
     """
-    ch = text[index]
-    if ch in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, index):
+    char = text[index]
+    if char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, index):
         return True
-    if ch == "‘" and (index + 1 >= len(text) or text[index + 1].isspace()):
-        return True
-    return ch in ("’", "'") and _record_single_quote_closer(text, index)
+    return char in ("’", "'") and index in _get_system_single_closers(text, mixed_siblings)
 
 
-def _is_system_quote_mark(text, index):
+@lru_cache(maxsize=32)
+def _get_system_single_closers(text, mixed_siblings):
+    """-> the offsets of the closers of `text`'s `get_single_quoted_speech_spans` spans.
+
+    Cached: a window's candidates all ask about the same text.
+    """
+    return frozenset(span[-1] for span in get_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings))
+
+
+def _is_system_quote_mark(text, index, *, mixed_siblings=True):
     """True when main's strict walkers read `text[index]` as a quote mark.
 
     A double mark counts unless the strict `_paired_quote_intervals` walk skips
@@ -5564,26 +5589,45 @@ def _is_system_quote_mark(text, index):
     char = text[index]
     if char in _SYSTEM_DOUBLE_MARKS:
         return not ((char in _SELF_PAIRED or char == "“") and _is_inch_mark(text, index, char))
-    return char in ("‘", "’", "'") and _is_system_single_quote_mark(text, index)
+    return char in ("‘", "’", "'") and _is_system_single_quote_mark(text, index, mixed_siblings=mixed_siblings)
 
 
-def _is_system_mask_candidate(text, index):
-    """True when `text[index]` counts as a quote mark as written, or once a mark beside it is masked.
+def _is_system_mask_candidate(text, index, *, mixed_siblings=True):
+    """True when `text[index]` counts as a quote mark as written, or main reads it for another mark.
 
-    Masking `'` in `''Dash` makes the next `'` an opener, so a single mark is
-    also judged with each combination of its neighbouring marks masked. Main
-    decides a single mark from at most two characters before it and the
-    elision word after it, so a short slice around it is enough.
+    Two ways main reads a single mark it does not count:
+
+    - Masking `'` in `''Dash` makes the next `'` an opener, so a `‘` or `'`
+      is also judged with each combination of its neighbouring marks masked.
+      Main decides an opener from the character before it and the elision
+      word after it, so a short slice around it is enough.
+    - `get_guillemet_direction` reads the characters beside each `«` and `»`
+      up to the next word on the line. In `Quest «" »‘` the `‘` makes `»`
+      look like an opener, so `« »` pairs only once the `‘` is masked.
     """
-    if _is_system_quote_mark(text, index):
+    if _is_system_quote_mark(text, index, mixed_siblings=mixed_siblings):
         return True
-    if text[index] not in ("‘", "’", "'"):
+    if text[index] in ("‘", "’", "'") and _is_beside_guillemet(text, index):
+        return True
+    if text[index] not in _SINGLE_QUOTE_OPEN_CLOSE:
         return False
     low = max(0, index - 4)
     piece = text[low:index + 16]
     beside = [p for p in (index - 1 - low, index + 1 - low) if 0 <= p < len(piece) and piece[p] in _SYSTEM_PAIR_MARKS]
-    return any(_is_system_quote_mark(_get_system_masked_source(piece, combo), index - low)
+    return any(_is_single_quote_opener(_get_system_masked_source(piece, combo), index - low)
                for size in range(1, len(beside) + 1) for combo in itertools.combinations(beside, size))
+
+
+def _is_beside_guillemet(text, index):
+    """True when only spaces and quote marks separate `text[index]` from a `«` or `»` on its line."""
+    for step in (-1, 1):
+        other = index + step
+        while 0 <= other < len(text) and text[other] != "\n" and (
+                text[other].isspace() or text[other] in _SYSTEM_PAIR_MARKS):
+            if text[other] in "«»":
+                return True
+            other += step
+    return False
 
 
 def _is_system_double_reading_consistent(text):
@@ -5592,43 +5636,37 @@ def _is_system_double_reading_consistent(text):
     `_paired_quote_intervals`, run again inside each pair it returns. An inch
     mark may stay unpaired. Without an `unpaired` list the walk returns None
     exactly where a list would receive a stretch, and stops there: the list's
-    restarts cost O(n) each, quadratic on many unclosed `„`.
+    restarts cost O(n) each, quadratic on many unclosed `„`. Every double mark
+    the walk reads is pushed, popped or makes it return None, so a counted mark
+    outside every pair it returns cannot exist and needs no second sweep.
     """
     pairs = _paired_quote_intervals(text, 0, len(text))
     if pairs is None:
         return False
-    following = iter(pairs)
-    pair = next(following, None)
-    for index, char in enumerate(text):
-        while pair is not None and pair[1] < index:
-            pair = next(following, None)
-        if (char in _SYSTEM_DOUBLE_MARKS and not (pair is not None and pair[0] <= index)
-                and _is_system_quote_mark(text, index)):
-            return False
     return all(_is_system_double_reading_consistent(text[left + 1:right]) for left, right in pairs
                if any(char in _SYSTEM_DOUBLE_MARKS for char in text[left + 1:right]))
 
 
 def _is_system_single_reading_consistent(text, mixed_siblings, start=0, end=None):
-    """True when every single quote mark is an end of a `get_single_quoted_speech_spans` span.
+    """True when every single mark main reads as an opener opens a `get_single_quoted_speech_spans` span.
 
-    A mark inside a span is judged by the same rule on the span's content. A
-    mark counts when main counts it in the whole text, or would once a quote
-    mark beside it is masked (`‘'HP` holds two candidates, not one).
+    A mark inside a span is judged by the same rule on the span's content.
+    Main reads an opener in the whole text, so the opener test does too. A
+    closer-shaped mark that closes no span is neutral to main, so it is
+    neutral here.
     """
     end = len(text) if end is None else end
     piece = text[start:end]
-    if not any(char in ("‘", "’", "'") for char in piece):
+    if not any(char in _SINGLE_QUOTE_OPEN_CLOSE for char in piece):
         return True
     spans = get_single_quoted_speech_spans(piece, mixed_siblings=mixed_siblings)
-    ends = {span[0] for span in spans} | {span[-1] for span in spans}
     following = iter(spans)
     span = next(following, None)
     for index, char in enumerate(piece):
         while span is not None and span[-1] < index:
             span = next(following, None)
-        if (char in ("‘", "’", "'") and index not in ends and not (span is not None and span[0] < index)
-                and _is_system_mask_candidate(text, start + index)):
+        if (char in _SINGLE_QUOTE_OPEN_CLOSE and not (span is not None and span[0] <= index)
+                and _is_single_quote_opener(text, start + index)):
             return False
     return all(_is_system_single_reading_consistent(text, mixed_siblings, start + span[0] + 1, start + span[-1])
                for span in spans)
@@ -5666,15 +5704,47 @@ def _get_system_stray_seeds(text, candidates, mixed_siblings):
     return tuple(index for index in candidates if index in reported)
 
 
-def get_system_stray_marks(text, candidates, *, mixed_siblings=True):
-    """-> the smallest set of `candidates` whose masking makes `text` consistent, or None (#3130).
+def _get_system_forced_marks(text, candidates):
+    """-> the candidates every consistent mask holds, in offset order.
 
-    Sizes are tried in increasing order, and the lowest offsets break a tie.
-    The set main's own walks report as unpaired is checked first: when it is
-    consistent it bounds the size, and the search stops at it. An empty set
-    when no set of candidates fits: the inconsistency is not in these marks,
-    so none is masked. None when the search would read more than
-    `_SYSTEM_MASK_SEARCH_BUDGET` characters: the marks are unverifiable.
+    Masking only turns marks into spaces, so a counted mark that no other
+    mark could ever pair stays unpaired under every mask:
+
+    - a double mark with none of its partners elsewhere in `text`, unless it
+      is a mark main may read as an inch mark (`"`, `＂`, `“`), since masking
+      can change that reading;
+    - a `‘` or `'` that opens with no `’` or `'` after it, whose next character
+      is no candidate (masking it would stop the opener). A `'` must also be
+      followed by a letter or digit, so it cannot close an earlier `'`.
+    """
+    candidate_set = set(candidates)
+    forced = []
+    for index in candidates:
+        char = text[index]
+        if char in _SYSTEM_DOUBLE_MARKS:
+            if (char not in _SELF_PAIRED and char != "“"
+                    and not any(text[other] in _SYSTEM_DOUBLE_PARTNERS[char]
+                                for other in range(len(text)) if other != index)):
+                forced.append(index)
+        elif (char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, index)
+              and index + 1 not in candidate_set and not any(c in ("’", "'") for c in text[index + 1:])
+              and (char == "‘" or text[index + 1].isalnum())):
+            forced.append(index)
+    return tuple(forced)
+
+
+def get_system_stray_marks(text, candidates, *, mixed_siblings=True):
+    """-> every smallest set of `candidates` whose masking makes `text` consistent, or None (#3130).
+
+    Sizes are tried in increasing order. Each set is listed, lowest offsets
+    first: the gate reads the chunk once per set (`_SYSTEM_MASK_TIE_LIMIT`).
+    The marks every consistent set holds (`_get_system_forced_marks`) are
+    masked before the search, so they cost no combinations. The set main's
+    own walks report as unpaired is checked first: when it is consistent it
+    bounds the size. `[set()]` when no set of candidates fits: the
+    inconsistency is not in these marks, so none is masked. None when the
+    search would read more than `_SYSTEM_MASK_SEARCH_BUDGET` characters or
+    find more than `_SYSTEM_MASK_TIE_LIMIT` sets: the marks are unverifiable.
     """
     candidates = tuple(sorted(candidates))
     spent = 0
@@ -5686,8 +5756,12 @@ def get_system_stray_marks(text, candidates, *, mixed_siblings=True):
                                             mixed_siblings=mixed_siblings)
 
     if is_consistent(()):
-        return set()
-    largest = len(candidates)
+        return [set()]
+    # The forced marks read the text once.
+    spent += len(text)
+    forced = _get_system_forced_marks(text, candidates)
+    rest = tuple(index for index in candidates if index not in forced)
+    largest = len(rest)
     # The double walk with an `unpaired` list restarts once per stretch, so
     # charge one read of the text per double mark before running it.
     seed_cost = len(text) * (2 + sum(1 for index in candidates if text[index] in _SYSTEM_DOUBLE_MARKS))
@@ -5695,32 +5769,45 @@ def get_system_stray_marks(text, candidates, *, mixed_siblings=True):
     if spent + seed_cost + len(text) <= _SYSTEM_MASK_SEARCH_BUDGET:
         spent += seed_cost
         seeds = _get_system_stray_seeds(text, candidates, mixed_siblings)
-        if seeds and is_consistent(seeds):
+        if seeds and set(forced) <= set(seeds) and is_consistent(seeds):
+            seeds = tuple(index for index in seeds if index not in forced)
             largest = len(seeds)
         else:
             seeds = None
-    for size in range(1, largest + 1):
-        for combo in itertools.combinations(candidates, size):
-            if combo == seeds:
-                return set(seeds)
-            if spent + len(text) > _SYSTEM_MASK_SEARCH_BUDGET:
+    found = []
+    for size in range(0 if forced else 1, largest + 1):
+        for combo in itertools.combinations(rest, size):
+            if combo != seeds:
+                if spent + len(text) > _SYSTEM_MASK_SEARCH_BUDGET:
+                    return None
+                if not is_consistent(forced + combo):
+                    continue
+            found.append(set(forced + combo))
+            if len(found) > _SYSTEM_MASK_TIE_LIMIT:
                 return None
-            if is_consistent(combo):
-                return set(combo)
-    return set()
+        if found:
+            return found
+    return [set()]
 
 
-def _get_system_outer_pairs(source, *, mixed_siblings=True):
-    """-> the outer quote intervals of `source` read with its stray marks masked."""
+def _get_system_outer_pair_readings(source, *, mixed_siblings=True):
+    """-> one tuple of outer quote intervals per smallest mask of `source`'s stray marks.
+
+    Equal readings are listed once. The caller checks each (ties fail closed).
+    """
     candidates = [index for index, char in enumerate(source)
-                  if char in _SYSTEM_PAIR_MARKS and _is_system_mask_candidate(source, index)]
+                  if char in _SYSTEM_PAIR_MARKS and _is_system_mask_candidate(source, index, mixed_siblings=mixed_siblings)]
     # Past the budget the region text is read as written; the row's own
     # window refuses the reply (`get_system_quote_analysis`).
-    stray = get_system_stray_marks(source, candidates, mixed_siblings=mixed_siblings)
-    clean = _get_system_masked_source(source, stray) if stray else source
-    double_pairs = _paired_quote_intervals(clean, 0, len(clean), unpaired=[])
-    single_spans = get_single_quoted_speech_spans(clean, mixed_siblings=mixed_siblings)
-    return _get_outer_quote_intervals(double_pairs, single_spans, skip_crossings=True) or ()
+    readings = []
+    for stray in get_system_stray_marks(source, candidates, mixed_siblings=mixed_siblings) or [set()]:
+        clean = _get_system_masked_source(source, stray) if stray else source
+        double_pairs = _paired_quote_intervals(clean, 0, len(clean), unpaired=[])
+        single_spans = get_single_quoted_speech_spans(clean, mixed_siblings=mixed_siblings)
+        reading = tuple(_get_outer_quote_intervals(double_pairs, single_spans, skip_crossings=True) or ())
+        if reading not in readings:
+            readings.append(reading)
+    return tuple(readings)
 
 
 def _fold_word_text(text):
@@ -5752,10 +5839,14 @@ def _get_system_literal_marks(source, entries, *, first=None, mixed_siblings=Tru
 
 
 def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True):
-    """-> ({offset: row} for the literal marks to mask, (row, ...) whose marks are unverifiable).
+    """-> ({offset: row} for the literal marks to mask, (row, ...) whose marks are
+    unverifiable, ({offset: row}, ...) for each other smallest mask of the chunk).
 
     A row is unverifiable when its smallest-mask search passes
-    `_SYSTEM_MASK_SEARCH_BUDGET`. None of its marks is masked.
+    `_SYSTEM_MASK_SEARCH_BUDGET` or `_SYSTEM_MASK_TIE_LIMIT`, or when the rows'
+    smallest masks combine into more than `_SYSTEM_MASK_TIE_LIMIT` readings of
+    the chunk. None of its marks is masked. The first mask takes each row's
+    lowest set; the others are every other combination of the rows' sets.
     """
     marks = _SYSTEM_PAIR_MARKS
     # A checkpoint supplies all remaining rows. Stop at this chunk so
@@ -5771,7 +5862,7 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
             break
         row = entries[number]
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
-            return {}, ()
+            return {}, (), ()
         text = row["text"]
         if is_model_system_row(row, True) and any(c in text for c in marks):
             start = consumed
@@ -5784,7 +5875,7 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
         else:
             consumed += len(tokens(text))
     if not held:
-        return {}, ()
+        return {}, (), ()
     candidates = {}
     words = []
     consumed = 0
@@ -5811,6 +5902,7 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
     # Include the words around the marks for context-sensitive single quotes.
     by_row = {}
     unverified = []
+    readings = {}
     for offset, number in literal.items():
         by_row.setdefault(number, []).append(offset)
     for number, offsets in by_row.items():
@@ -5845,15 +5937,21 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
         window = source[low:high]
         # Only this row's own marks may be masked: the smallest set that makes
         # main's reading of the window consistent.
-        candidates = [offset - low for offset in offsets if _is_system_mask_candidate(window, offset - low)]
-        stray = get_system_stray_marks(window, candidates, mixed_siblings=mixed_siblings)
-        if stray is None:
+        candidates = [offset - low for offset in offsets
+                      if _is_system_mask_candidate(window, offset - low, mixed_siblings=mixed_siblings)]
+        strays = get_system_stray_marks(window, candidates, mixed_siblings=mixed_siblings)
+        if strays is None:
             unverified.append(number)
-            stray = set()
-        for offset in offsets:
-            if offset - low not in stray and literal.get(offset) == number:
-                del literal[offset]
-    return literal, tuple(sorted(unverified))
+            strays = [set()]
+        readings[number] = [{offset for offset in offsets if offset - low in stray and literal.get(offset) == number}
+                            for stray in strays]
+    tied = [number for number, sets in readings.items() if len(sets) > 1]
+    if math.prod(len(readings[number]) for number in tied) > _SYSTEM_MASK_TIE_LIMIT:
+        unverified.extend(tied)
+        readings.update((number, [set()]) for number in tied)
+    masks = [{offset: number for number, offsets in zip(readings, combo) for offset in offsets}
+             for combo in itertools.product(*readings.values())]
+    return masks[0], tuple(sorted(unverified)), tuple(masks[1:])
 
 
 def _get_system_masked_source(source, positions):
@@ -5861,15 +5959,30 @@ def _get_system_masked_source(source, positions):
 
 
 def get_system_quote_analysis(source, entries, analysis, *, auto_quote_roles=False, first=None):
-    """Read the chunk with literal SYSTEM marks hidden, at the admitted depth."""
+    """Read the chunk with literal SYSTEM marks hidden, at the admitted depth.
+
+    When the rows' marks have more than one smallest mask, the result reads
+    the first and lists a reading per other mask under
+    `system_mask_alternatives`. The gate reads each (`get_system_mask_views`).
+    """
     if "system_masked_source" in analysis:
         return analysis
     context = analysis.get("chunk_quote_context") or dict(
         initial_depth=analysis.get("initial_depth", 0), initial_outer_opener=analysis.get("initial_outer_opener"))
-    positions, unverified = _get_system_mark_reading(source, entries, first=first,
-                                                     mixed_siblings=context.get("mixed_siblings", True))
+    positions, unverified, alternatives = _get_system_mark_reading(
+        source, entries, first=first, mixed_siblings=context.get("mixed_siblings", True))
     if not positions:
         return {**analysis, "system_unverified_rows": unverified} if unverified else analysis
+    result = _get_system_masked_analysis(source, positions, analysis, context, auto_quote_roles, unverified)
+    if alternatives:
+        result["system_mask_alternatives"] = tuple(
+            _get_system_masked_analysis(source, other, analysis, context, auto_quote_roles, unverified)
+            for other in alternatives)
+    return result
+
+
+def _get_system_masked_analysis(source, positions, analysis, context, auto_quote_roles, unverified):
+    """-> the chunk's quote analysis with the marks at `positions` hidden."""
     masked = _get_system_masked_source(source, positions)
     result = _analyze_chunk_quotes(masked, context, auto_quote_roles, analysis.get("html_lines"),
                                    analysis.get("html_roles"))
@@ -5889,6 +6002,19 @@ def get_system_quote_analysis(source, entries, analysis, *, auto_quote_roles=Fal
     if unverified:
         result["system_unverified_rows"] = unverified
     return result
+
+
+def get_system_mask_views(analysis):
+    """-> each reading of `analysis` the gate must pass: the analysis, then one per other smallest mask.
+
+    Ties fail closed (#3130): every smallest mask is an equally good reading
+    of the SYSTEM rows' marks, so a reply passes only when it passes under
+    each of them.
+    """
+    alternatives = (analysis or {}).get("system_mask_alternatives")
+    if not alternatives:
+        return (analysis,)
+    return ({key: value for key, value in analysis.items() if key != "system_mask_alternatives"}, *alternatives)
 
 
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
@@ -5929,6 +6055,13 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     if system_rows:
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
         quote_analysis = get_system_quote_analysis(source_text, entries, analysis, auto_quote_roles=auto_quote_roles)
+        views = get_system_mask_views(quote_analysis)
+        if len(views) > 1:
+            reports = [validate_segment_quality(
+                source_text, entries, view, quoted_must_be_spoken=quoted_must_be_spoken,
+                unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut,
+                auto_quote_roles=auto_quote_roles, model_system=model_system) for view in views]
+            return next((report for report in reports if not report["passed"]), reports[0])
         gate_source = quote_analysis.get("system_masked_source", source_text)
         # Fail closed: a row whose stray marks cannot be found is never read
         # with its marks as written (#3130).
