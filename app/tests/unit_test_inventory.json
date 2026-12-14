@@ -11891,7 +11891,8 @@
     , "tests.test_model_residency.ModelResidencyTests.test_unknown_device_refuses_and_mps_uses_its_own_sync_and_cache"
   ]
   , "test_model_system": [
-    "tests.test_model_system.ModelSystemTests.test_adjacent_system_rows_share_only_the_outside_punctuation"
+    "tests.test_model_system.ModelSystemTests.test_a_reply_that_drops_the_label_reads_its_region_with_strays_masked"
+    , "tests.test_model_system.ModelSystemTests.test_adjacent_system_rows_share_only_the_outside_punctuation"
     , "tests.test_model_system.ModelSystemTests.test_analysis_without_recorded_pairs_is_read_at_its_admitted_depth"
     , "tests.test_model_system.ModelSystemTests.test_auto_prefix_accepts_folded_apostrophe_before_quote_spans"
     , "tests.test_model_system.ModelSystemTests.test_auto_prefix_checks_terms_hidden_by_a_literal_opener"
@@ -11939,6 +11940,7 @@
     , "tests.test_model_system.ModelSystemTests.test_model_overrides_speech_for_one_row_and_keeps_both_brackets"
     , "tests.test_model_system.ModelSystemTests.test_native_cli_reads_the_flag_without_a_receipt"
     , "tests.test_model_system.ModelSystemTests.test_old_run_stays_off_after_setup_opts_in"
+    , "tests.test_model_system.ModelSystemTests.test_only_counted_marks_enter_the_stray_search"
     , "tests.test_model_system.ModelSystemTests.test_opened_speech_system_row_matches_straight_and_curly"
     , "tests.test_model_system.ModelSystemTests.test_order_and_trailing_symbols_bind_even_when_recall_passes"
     , "tests.test_model_system.ModelSystemTests.test_outer_system_marks_end_before_the_following_punctuation"
@@ -11960,6 +11962,7 @@
     , "tests.test_model_system.ModelSystemTests.test_resume_after_quoted_system_sends_only_the_failed_chunk"
     , "tests.test_model_system.ModelSystemTests.test_resume_preserves_a_spaced_symbol_at_the_end_of_an_earlier_chunk"
     , "tests.test_model_system.ModelSystemTests.test_row_mark_pairs_only_inside_its_own_paragraph"
+    , "tests.test_model_system.ModelSystemTests.test_row_marks_are_read_with_the_marks_its_line_starts_with"
     , "tests.test_model_system.ModelSystemTests.test_run_three_pass_forwards_auto_policy_to_bracket_paragraphs"
     , "tests.test_model_system.ModelSystemTests.test_saved_book_keeps_the_switch_and_new_input_resets_it"
     , "tests.test_model_system.ModelSystemTests.test_setup_javascript_round_trip"
@@ -11982,6 +11985,7 @@
     , "tests.test_model_system.ModelSystemTests.test_system_keeps_inner_marks_and_ignores_dash_spacing"
     , "tests.test_model_system.ModelSystemTests.test_system_mark_shares_a_word_position_with_real_speech"
     , "tests.test_model_system.ModelSystemTests.test_system_marks_do_not_capture_other_rows"
+    , "tests.test_model_system.ModelSystemTests.test_system_masks_follow_the_chunk_scene_sibling_reading"
     , "tests.test_model_system.ModelSystemTests.test_system_on_a_borderline_angle_line_keeps_the_editor_choice"
     , "tests.test_model_system.ModelSystemTests.test_system_opener_keeps_later_speech"
     , "tests.test_model_system.ModelSystemTests.test_system_opener_preserves_angle_speech_and_saved_speakers"

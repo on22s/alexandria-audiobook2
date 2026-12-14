@@ -5586,29 +5586,6 @@ def _is_system_mask_candidate(text, index):
                for size in range(1, len(beside) + 1) for combo in itertools.combinations(beside, size))
 
 
-def _is_system_double_reading_consistent(text):
-    """True when main's strict walk pairs every double mark, at every depth.
-
-    `_paired_quote_intervals`, run again inside each pair it returns. An inch
-    mark may stay unpaired. Without an `unpaired` list the walk returns None
-    exactly where a list would receive a stretch, and stops there: the list's
-    restarts cost O(n) each, quadratic on many unclosed `„`.
-    """
-    pairs = _paired_quote_intervals(text, 0, len(text))
-    if pairs is None:
-        return False
-    following = iter(pairs)
-    pair = next(following, None)
-    for index, char in enumerate(text):
-        while pair is not None and pair[1] < index:
-            pair = next(following, None)
-        if (char in _SYSTEM_DOUBLE_MARKS and not (pair is not None and pair[0] <= index)
-                and _is_system_quote_mark(text, index)):
-            return False
-    return all(_is_system_double_reading_consistent(text[left + 1:right]) for left, right in pairs
-               if any(char in _SYSTEM_DOUBLE_MARKS for char in text[left + 1:right]))
-
-
 def _is_system_single_reading_consistent(text, mixed_siblings, start=0, end=None):
     """True when every single quote mark is an end of a `get_single_quoted_speech_spans` span.
 
@@ -5638,9 +5615,12 @@ def is_system_reading_consistent(text, *, mixed_siblings=True):
     """True when main's walkers read every quote mark in `text` as part of a pair (#3130).
 
     Built only from main's walkers with their default arguments, so the
-    reading a SYSTEM mask is judged by is the caller's own reading.
+    reading a SYSTEM mask is judged by is the caller's own reading. The
+    strict walk's stack holds every depth, and without an `unpaired` list it
+    returns None exactly where a list would receive a stretch. It stops
+    there: the list's restarts cost O(n) each, quadratic on many unclosed `„`.
     """
-    return (_is_system_double_reading_consistent(text)
+    return (_paired_quote_intervals(text, 0, len(text)) is not None
             and _is_system_single_reading_consistent(text, mixed_siblings))
 
 
