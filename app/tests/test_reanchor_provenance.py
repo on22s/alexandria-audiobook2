@@ -767,9 +767,10 @@ class ReanchorProvenanceTests(unittest.TestCase):
         _git(archive, "init", "-q", "-b", "main")
         _git(archive, "config", "core.autocrlf", "false")
         (archive / "README.txt").write_text("synthetic fixture\n", encoding="utf-8", newline="\n")
-        c0 = _commit_all(archive, "root without the token", 1700000100)
         harness = archive / "app" / "experiments"
         harness.mkdir(parents=True)
+        (harness / "base.py").write_text("BASE = 1\n", encoding="utf-8", newline="\n")
+        c0 = _commit_all(archive, "root without the token", 1700000100)
         (harness / "probe.py").write_text("LABEL = 'OLDTOKEN'\n", encoding="utf-8", newline="\n")
         c1 = _commit_all(archive, "harness", 1700000101)
         _git(archive, "checkout", "-q", "-b", "side")
@@ -782,6 +783,14 @@ class ReanchorProvenanceTests(unittest.TestCase):
             (experiments / f"{name}.json").write_text(json.dumps({"meta": {"git": {
                 "commit": commit, "dirty": True, "harness_sha256": "9" * 64}}}, indent=2) + "\n",
                 encoding="utf-8", newline="\n")
+        # A clean, verifying block on the unchanged root exists in both histories.
+        # The archive still judges it, so it is not taken for one written after the rewrite.
+        from experiments.provenance import get_harness_sha256_at_commit
+        clean_root = experiments / "clean_on_unchanged_root.json"
+        clean_root.write_text(json.dumps({"meta": {"git": {
+            "commit": c0, "dirty": False,
+            "harness_sha256": get_harness_sha256_at_commit(str(archive), c0, scheme=None)}}}, indent=2) + "\n",
+            encoding="utf-8", newline="\n")
         _commit_all(archive, "artifacts", 1700000103)
         map_path = self.root / "mini-map"
         commit_map = _rewrite_repo_with_filter(archive, rewritten, map_path, ("OLDTOKEN", "SYNTHBOOK"), {})
@@ -800,6 +809,8 @@ class ReanchorProvenanceTests(unittest.TestCase):
         report = reanchor_worktree(archive, rewritten, map_path, rewritten)
         self.assertEqual(3, report["provenance_blocks"]["kept_unverifiable"])
         self.assertEqual(0, report["provenance_blocks"]["ancestry_reanchored"])
+        self.assertEqual(1, report["provenance_blocks"]["unchanged_verified"])
+        self.assertEqual(0, report["provenance_blocks"]["written_after_rewrite"])
         for name in ("on_unchanged_root", "on_main", "on_side"):
             with self.subTest(name):
                 git = json.loads((rewritten / f"ab_test_runtime/experiments/{name}.json").read_text())
@@ -987,6 +998,7 @@ class ReanchorProvenanceTests(unittest.TestCase):
         )
         blocks = good["provenance_blocks"]
         self.assertFalse(good["needs_update"])
+        self.assertEqual(0, good["files_needing_update"])
         self.assertEqual(1, blocks["written_after_rewrite"])
         self.assertEqual(first["kept_inconsistent"], blocks["kept_inconsistent"])
         self.assertEqual(first["kept_unverifiable"], blocks["kept_unverifiable"])
@@ -995,6 +1007,7 @@ class ReanchorProvenanceTests(unittest.TestCase):
         # One whose harness does not match its commit is still inconsistent.
         bad = write_and_check("0" * 64, 1800000002)
         blocks = bad["provenance_blocks"]
+        self.assertEqual(0, bad["files_needing_update"])
         self.assertEqual(0, blocks["written_after_rewrite"])
         self.assertEqual(first["kept_inconsistent"] + 1, blocks["kept_inconsistent"])
 
