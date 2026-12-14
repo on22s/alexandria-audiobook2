@@ -1978,36 +1978,57 @@ class ModelSystemTests(unittest.TestCase):
             # marks, so it may be masked: two marks, not four.
             ("alone", "Skill ＂ Dash key „「x2“」 'em“. done!", [{6, 21}],
              {mode: (True, False, None) for mode in ("llm", "lexical", "auto")}),
-            # Score15 finding 1 (round 16): main's single scan uses one stack on
-            # the whole text without re-scanning span content, so an empty inner
-            # `‘’` pair is consistent. Mask `{6}` is therefore a smallest mask and
-            # Auto refuses flip A under the tie rule.
-            ("tail", "Skill ’‘Iron ‘’ Skin’ acquired", [{6}, {13}, {14}], free),
-            ("tail", "Quest ’‘Rock ‘’ Roll’ for the Mages’ guild", [{6}, {13}, {14}], free),
-            ("alone", "Quest ’'Fire ‘’ Ice' for the players' guild", [{6}, {13}, {14}], free),
-            ("inline", "Title ’‘Lord ‘’ Lady’ granted by the Knights‘’ vote", [{6}, {13}, {14}], free),
-            ("tail", "Quest ’'Lord ‘’ Lady': bring goin’ the ring", [{6}, {13}, {14}], free),
-            # Single_turn row from score15 finding 1: main's reading gives all six
-            # smallest masks (including `{15, 26, 29, 40}` and `{15, 26, 36, 40}`,
-            # which keep `‘’` inside the span). Under main's clean chunks all three
-            # modes refuse faith and flip A and accept flip B (the paired double
-            # quotes stop `‘Run home,’` adopting as speech).
+            # Score15 finding 1 + round 17 nit 3: main's single scan runs once on
+            # the whole text without re-scanning span content and pops empty
+            # pairs (`''`, `‘’`) at every depth. These five rows have `’‘` (not
+            # an opener) and a top-level empty `‘’` that main pops with no failed
+            # range, so nothing is masked (matching main's unmasked reading).
+            ("tail", "Skill ’‘Iron ‘’ Skin’ acquired", [set()],
+             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            ("tail", "Quest ’‘Rock ‘’ Roll’ for the Mages’ guild", [set()],
+             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            ("alone", "Quest ’'Fire ‘’ Ice' for the players' guild", [set()],
+             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            ("inline", "Title ’‘Lord ‘’ Lady’ granted by the Knights‘’ vote", [set()],
+             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            ("tail", "Quest ’'Lord ‘’ Lady': bring goin’ the ring", [set()],
+             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            # Single_turn row from score15 finding 1 (round 17 nit 3): with the
+            # top-level empty `‘’` (34, 35) paired by main's scan, two 3-mark
+            # sets suffice instead of six 4-mark sets.
             ("single_turn", 'Quest Hero… ‘“ "go— nothin’” „ 6" ‘’„o’”＂ gate',
-             [{15, 26, 29, 40}, {15, 26, 36, 40}, {15, 29, 34, 40}, {15, 29, 35, 40},
-              {15, 34, 36, 40}, {15, 35, 36, 40}],
+             [{15, 29, 40}, {15, 36, 40}],
              {mode: (False, False, True) for mode in ("llm", "lexical", "auto")}),
             # Score15 finding 1 stray-free and context-loss rows: consistent as
             # written under main's single scan, so nothing is masked.
             ("tail", "Title ‘Lord ‘’ Lady’ granted", [set()], free),
             ("tail", "Title ‘Dragon’s Bane ‘’ granted by the Guards’ vote", [set()], free),
             ("alone", "Quest key ‘‘Dash ’ome 'o'clock' …’", [set()], free),
-            # Score15 finding 2 (round 16): every quote mark is a candidate, so
-            # masking the first `’` of `’n’` (which turns the second into a closer)
-            # yields all three smallest sets, and the `single_turn` Auto case is
-            # refused under the tie rule.
+            # Round 17 nit 3: four top-level empty pairs cost no ties and pass
+            # in every mode instead of overflowing `_SYSTEM_MASK_TIE_LIMIT`.
+            ("alone", "Skill '' Dash '' Dash '' Dash '' Dash done", [set()],
+             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            ("alone", "Skill ‘’ Dash ‘’ Dash ‘’ Dash ‘’ Dash done", [set()],
+             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            # Score15 finding 2 & score16 finding 1 (rounds 16 and 17): every
+            # quote mark is a candidate, including marks inside multi-character
+            # word tokens (`Rock'n'`, `rock’n’`). Masking the first mark of an
+            # attached or spaced `’n’` / `'n'` elision lets the second close a
+            # span, so Auto refuses flip A under the tie rule.
             ("alone", "Status: Knights’ HP ‘+10, ‘rock ’n’ roll’ active", [{20}, {26}, {32}],
              {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            ("alone", "Status: Knights’ HP ‘+10, ‘rock’n’ roll’ active", [{20}, {26}, {31}],
+             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
             ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock ’n’ roll“ granted", [{11, 13}, {11, 30}], tie),
+            ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock’n’ roll“ granted", [{11, 13}, {11, 29}], tie),
+            ("inline", "[Skill ‘ 'Rock'n' Roll’ acquired]", [{9}, {14}], free),
+            ("alone", "Status: Guards’ HP +10,’ ‘ 'Rock'n' Roll’ active", [{27}, {32}], free),
+            ("alone", "【Notice】 ‘ 'Rock'n'「 Roll’ for the Joneses’ party", [{11, 19}, {16, 19}], free),
+            ("tail", "[Skill ‘ 'Rock'n' Roll’ acquired]", [{9}, {14}], free),
+            ("alone", "[Skill ‘ 'Salt'n' Pepper’ acquired]", [{9}, {14}], free),
+            ("alone", "[Skill ‘ 'Rock 'n' Roll’ acquired]", [{9}, {15}], free),
+            ("alone", "[Skill ‘ ‘Rock’n’ Roll’ acquired]", [set()], free),
+            ("alone", "’ ‘Title '' „rock’n’ roll“ granted ’cause", [{2}, {17}], refused),
         )
 
         def judge(source, rows, mode):
@@ -2092,6 +2113,91 @@ class ModelSystemTests(unittest.TestCase):
                                  source, [("NARRATOR" if i == flip_b else k, t) for i, (k, t) in enumerate(rows)], mode))
                     self.assertEqual(want, got_v)
 
+        # Score16 finding 2 (round 17): an inline whole-quoted SYSTEM row with
+        # a space after its outer opener (or before its closer) widens its
+        # window across same-line spaces to the matching outer mark, so the
+        # dropped-pair reply passes in all three modes and the verbatim reply
+        # stays refused. Adjacent earlier or later quotations are never stolen.
+        for label, source, verbatim, dropped, expected_drop_masks, want_v, want_d in (
+                ("noted-inline-spaced", 'Bob nodded. 『 „Skill „Swift Step“ "Lv. 2 x3』',
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", '『 „Skill „Swift Step“ "Lv. 2 x3』')],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", '„Skill „Swift Step“ "Lv. 2 x3')],
+                 [{14, 34}, {21, 34}], False, True),
+                ("noted-inline-unspaced", 'Bob nodded. 『„Skill „Swift Step“ "Lv. 2 x3』',
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", '『„Skill „Swift Step“ "Lv. 2 x3』')],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", '„Skill „Swift Step“ "Lv. 2 x3')],
+                 [{13, 33}, {20, 33}], False, True),
+                ("noted-alone", 'Bob nodded.\n\n『 „Skill „Swift Step“ "Lv. 2 x3』',
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", '『 „Skill „Swift Step“ "Lv. 2 x3』')],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", '„Skill „Swift Step“ "Lv. 2 x3')],
+                 [{15, 35}, {22, 35}], False, True),
+                ("noted-no-stray", "Bob nodded. 『 Skill „Swift Step“ Lv. 2 x3』",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "『 Skill „Swift Step“ Lv. 2 x3』")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "Skill „Swift Step“ Lv. 2 x3")],
+                 [set()], False, True),
+                ("noted-one-stray", "Bob nodded. 『 „Skill „Swift Step“ Lv. 2 x3』",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "『 „Skill „Swift Step“ Lv. 2 x3』")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Skill „Swift Step“ Lv. 2 x3")],
+                 [{14}, {21}], False, True),
+                ("noted-corner-keep", "Bob nodded. 「 “Skill “Swift Step” acquired」",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "「 “Skill “Swift Step” acquired」")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "“Skill “Swift Step” acquired")],
+                 [{14}, {21}], True, False),
+                ("french-guillemet-inline", "Bob nodded. « „Quest „Old Mill“ done»",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "« „Quest „Old Mill“ done»")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Quest „Old Mill“ done")],
+                 [{14}, {21}], False, True),
+                ("french-guillemet-both-spaces", "Bob nodded. « „Quest „Old Mill“ done »",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "« „Quest „Old Mill“ done »")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Quest „Old Mill“ done")],
+                 [{14}, {21}], False, True),
+                ("inline-both-spaces-empty-pair", "Bob nodded. 『 »Skill '' „Hunter’s Eye“ Lv. 3» 』",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "『 »Skill '' „Hunter’s Eye“ Lv. 3» 』")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "»Skill '' „Hunter’s Eye“ Lv. 3»")],
+                 [{14, 44}], False, True),
+                ("inline-space-before-closer-with-tail", "Bob nodded. «„Quest „Old Mill“ done » She ran.",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "«„Quest „Old Mill“ done »"),
+                  ("NARRATOR", "She ran.")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Quest „Old Mill“ done"),
+                  ("NARRATOR", "She ran.")],
+                 [{13}, {20}], False, True),
+                ("inline-single-neutral", "Bob nodded. 『 Skill 'Swift Step' ‘ acquired』",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "『 Skill 'Swift Step' ‘ acquired』")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "Skill 'Swift Step' ‘ acquired")],
+                 [set()], False, True),
+                ("adj-quote-no-steal-left", '"Run!" „Skill „Dash“ done"',
+                 [("SPOKEN", "Run!"), ("SYSTEM", '„Skill „Dash“ done"')],
+                 [("SPOKEN", "Run!"), ("SYSTEM", "„Skill „Dash“ done")],
+                 [set()], True, False),
+                ("adj-quote-no-steal-right", 'Bob nodded. "„Skill „Dash“ done "Run!"',
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", '"„Skill „Dash“ done'), ("SPOKEN", "Run!")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Skill „Dash“ done"), ("SPOKEN", "Run!")],
+                 [set()], True, False),
+        ):
+            view = get_system_quote_analysis(source, get_rows(*dropped),
+                                             pass_quality.analyze_outer_quote_regions(source))
+            got = [{i for i, (raw, seen) in enumerate(zip(source, other.get("system_masked_source", source),
+                                                          strict=True)) if raw != seen}
+                   for other in (view, *view.get("system_mask_alternatives", ()))]
+            with self.subTest(spaced_outer=label):
+                self.assertEqual(expected_drop_masks, got)
+                self.assertNotIn("system_unverified_rows", view)
+            for mode in ("llm", "lexical", "auto"):
+                with self.subTest(spaced_outer=label, mode=mode):
+                    self.assertIs(want_v, judge(source, verbatim, mode))
+                    self.assertIs(want_d, judge(source, dropped, mode))
+        # A strictly-opening mark (`『`) with no preceding space still pairs.
+        no_pre_space = 'Bob nodded.『 „Skill „Swift Step“ "Lv. 2 x3』'
+        no_pre_view = get_system_quote_analysis(
+            no_pre_space,
+            get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", '„Skill „Swift Step“ "Lv. 2 x3')),
+            pass_quality.analyze_outer_quote_regions(no_pre_space))
+        self.assertEqual(
+            [{13, 33}, {20, 33}],
+            [{i for i, (raw, seen) in enumerate(zip(no_pre_space, other.get("system_masked_source", no_pre_space),
+                                                    strict=True)) if raw != seen}
+             for other in (no_pre_view, *no_pre_view.get("system_mask_alternatives", ()))])
+
     def test_a_hidden_stray_before_a_whole_quoted_message_keeps_the_row_start(self):
         # The mask hides `„`, so `«Skill an»` is the whole message. Each reply
         # gets the verdict it gets on the chunk without `„`, where the hidden
@@ -2153,9 +2259,11 @@ class ModelSystemTests(unittest.TestCase):
                                  ("Title ‘Dragon’s Bane ‘’ granted by the Guards’ vote", True),
                                  ("Quest key ‘‘Dash ’ome 'o'clock' …’", True),
                                  ("Quest ‘a ‘b’", False),
-                                 # Top-level empty `''` pops with no failed range and no span,
-                                 # so its opener at 6 is uncovered.
-                                 ("Skill '' done", False),
+                                 # Top-level empty pairs (`''`, `‘’`) are pushed and popped
+                                 # by main's single scan with no failed range (round 17 nit 3).
+                                 ("Skill '' done", True),
+                                 ("Skill ‘’ done", True),
+                                 ("Skill '' Dash '' Dash '' Dash '' Dash done", True),
                                  ("Quest ‘'Tis done’ now", True), ("Quest ‘'HP+10\" ’ x3", True),
                                  ("Quest ‘’Tis done’ now", True), ("Quest “a «b» c” now", True),
                                  ("Quest “a now", False), ("Quest a” now", False), ("Quest ‘a now", False),
@@ -2212,12 +2320,19 @@ class ModelSystemTests(unittest.TestCase):
                 with patch.object(pass_quality, "_get_system_stray_seeds",
                                   side_effect=lambda t, c, m, e=expected[-1]: tuple(sorted(e))):
                     self.assertEqual(expected, search(text))
-        # Seed discovery reports only counted single openers outside spans, not
-        # neutral word-final apostrophes or elisions (#3130 round 16).
-        for seed_text in ("Sign: mornin’ doin’ goin’ “Hero.", "Sign: players' 'em “Hero."):
+        # Seed discovery reports only single openers inside failed ranges, not
+        # neutral word-final apostrophes, elisions, or top-level empty pairs (#3130 rounds 16 and 17).
+        for seed_text, expected_seeds in (
+                ("Sign: mornin’ doin’ goin’ “Hero.", ("“",)),
+                ("Sign: players' 'em “Hero.", ("“",)),
+                ("Sign: '' ‘’ “Hero.", ("“",)),
+                ("Sign: ‘open players' 'em", ("‘",)),
+                ("Sign: ‘one ‘two ‘three", ("‘", "‘", "‘")),
+        ):
             seed_cands = [i for i, char in enumerate(seed_text) if char in pass_quality._SYSTEM_PAIR_MARKS]
+            want_offsets = tuple(i for i, char in enumerate(seed_text) if char in expected_seeds)
             with self.subTest(seed_text=seed_text):
-                self.assertEqual((seed_text.index("“"),),
+                self.assertEqual(want_offsets,
                                  pass_quality._get_system_stray_seeds(seed_text, seed_cands, True))
         self.assertTrue(pass_quality.is_system_reading_consistent("Notice mornin’ sign"))
         # No set of the candidates fits: nothing is masked.
@@ -2431,8 +2546,11 @@ class ModelSystemTests(unittest.TestCase):
                 ("Quest 「'Skill 'em 'gate',」", ("'Skill 'em", "'gate',"), False, False),
                 ("Quest 「'go— ''em'. now, acquired.」", ("'go—", "''em'. now, acquired."), False, True),
                 # Only the first reading accepts this split.
-                ("Quest 「'a 'b 'c'」", ("'a", "'b 'c'"), False, False)):
-            clean = raw.replace("「'", "「")
+                ("Quest 「'a 'b 'c'」", ("'a", "'b 'c'"), False, False),
+                # Round 17 nit 4: masking the first `’` of `’n’` closes `‘rock  n’`
+                # around row 1, so `’` must stay a candidate in `_get_system_outer_pair_readings`.
+                ("Quest 「‘rock ’n’ roll」", ("‘rock ’n’", "roll"), False, True)):
+            clean = raw.replace("「'", "「").replace("「‘", "「")
             for mode in ("llm", "lexical"):
                 params = support.get_params(mode, model_system=True)
                 for chunk, first, want in ((raw, reply[0], want_raw), (clean, reply[0][1:], want_clean)):

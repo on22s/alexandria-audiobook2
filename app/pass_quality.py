@@ -5552,6 +5552,14 @@ _SYSTEM_PAIR_MARKS = _SYSTEM_DOUBLE_MARKS | {"‘", "’", "'"}
 # The marks each double mark can pair with, in either role.
 _SYSTEM_DOUBLE_PARTNERS = {mark: frozenset(b if a == mark else a for a, b in _PAIRED if mark in (a, b))
                            for mark in _SYSTEM_DOUBLE_MARKS}
+_SYSTEM_DOUBLE_CLOSER_OPENERS = {
+    closer: frozenset(opener for opener, close in _PAIRED if close == closer)
+    for closer in {close for _, close in _PAIRED}
+}
+_SYSTEM_DOUBLE_OPENER_CLOSERS = {
+    opener: frozenset(close for open_mark, close in _PAIRED if open_mark == opener)
+    for opener in {open_mark for open_mark, _ in _PAIRED}
+}
 
 
 # The most characters the smallest-mask search may read for one SYSTEM window
@@ -5584,27 +5592,17 @@ def _is_system_double_reading_consistent(text):
 
 
 def _is_system_single_reading_consistent(text, mixed_siblings):
-    """True when main's single scan reports no failed range and every opener lies in a returned span.
+    """True when main's single scan reports no failed range.
 
     Uses `_scan_single_quoted_speech_spans` once on the whole text, with no
     re-scan of span content: main's stack already checks nesting inside each
-    span, pushes and pops empty inner pairs (`‘’`), and leaves a closer-shaped
-    mark that closes no span neutral.
+    span, pushes and pops empty pairs (`''`, `‘’`) at every depth, and leaves
+    a closer-shaped mark that closes no span neutral. Every opener that fails
+    to close produces a failed range.
     """
     if not any(char in _SINGLE_QUOTE_OPEN_CLOSE for char in text):
         return True
-    spans, failed_ranges = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[:2]
-    if failed_ranges:
-        return False
-    following = iter(spans)
-    span = next(following, None)
-    for index, char in enumerate(text):
-        while span is not None and span[-1] < index:
-            span = next(following, None)
-        if (char in _SINGLE_QUOTE_OPEN_CLOSE and not (span is not None and span[0] <= index)
-                and _is_single_quote_opener(text, index)):
-            return False
-    return True
+    return not _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[1]
 
 
 def is_system_reading_consistent(text, *, mixed_siblings=True):
@@ -5620,24 +5618,19 @@ def is_system_reading_consistent(text, *, mixed_siblings=True):
 def _get_system_stray_seeds(text, candidates, mixed_siblings):
     """-> the candidates main's own walks report as unpaired, in offset order.
 
-    The ends of each `unpaired` stretch of the double walk, the opener of each
-    failed range of the single scan, and each counted single mark that no span
-    holds.
+    The ends of each `unpaired` stretch of the double walk and every single
+    opener inside a failed range of the single scan.
     """
     unpaired = []
     _paired_quote_intervals(text, 0, len(text), unpaired=unpaired)
     reported = {pos for begin, end in unpaired for pos in (begin, end - 1)}
-    spans, failed_ranges = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[:2]
-    reported.update(begin for begin, _ in failed_ranges)
-    following = iter(spans)
-    span = next(following, None)
-    for index in candidates:
-        while span is not None and span[-1] < index:
-            span = next(following, None)
-        if (text[index] in _SINGLE_QUOTE_OPEN_CLOSE
-                and not (span is not None and span[0] <= index)
-                and _is_single_quote_opener(text, index)):
-            reported.add(index)
+    failed_ranges = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[1]
+    if failed_ranges:
+        for index in candidates:
+            if (text[index] in _SINGLE_QUOTE_OPEN_CLOSE
+                    and any(begin <= index < end for begin, end in failed_ranges)
+                    and _is_single_quote_opener(text, index)):
+                reported.add(index)
     return tuple(index for index in candidates if index in reported)
 
 
@@ -5815,6 +5808,7 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
         return {}, (), ()
     candidates = {}
     words = []
+    inner = []
     consumed = 0
     # Count words as tokens() does, so a soft hyphen or a decomposed
     # accent earlier in the chunk cannot shift a mark to another word.
@@ -5824,6 +5818,9 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
         span = (starts[piece.start()], ends[piece.end() - 1])
         if (consumed, char) in held:
             candidates.setdefault((consumed, char), []).append(span[0])
+        elif len(char) > 1:
+            # A mark inside a word (`Rock'n'`) is still a quote mark to main's walkers.
+            inner.extend((consumed, starts[piece.start() + k]) for k, mark in enumerate(char) if mark in marks)
         count = len(tokens(char))
         words.extend([span] * count)
         consumed += count
@@ -5835,6 +5832,12 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
         for number, leading in held[key]:
             if offsets:
                 literal[offsets.pop(-1 if leading else 0)] = number
+    owners = set(literal.values())
+    for position, offset in inner:
+        for number in owners:
+            start, end = row_words[number]
+            if start <= position < end and offset not in literal:
+                literal[offset] = number
     # A stray mark in another message cannot break a pair in this one.
     # Include the words around the marks for context-sensitive single quotes.
     by_row = {}
@@ -5857,6 +5860,7 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
                 high = blank.start()
             # Include attached outer punctuation even when the reply
             # dropped it. Two adjacent quotations are not one outer pair.
+            left_before, right_before = low, high
             while low and not source[low - 1].isspace() and not source[low - 1].isalnum():
                 low -= 1
             while high < len(source) and not source[high].isspace() and not source[high].isalnum():
@@ -5871,6 +5875,30 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
                 low = line_end - len(source[line_start:line_end].lstrip())
             if not any(char.isalnum() for char in source[high:line_end]):
                 high = line_start + len(source[line_start:line_end].rstrip())
+            # An inline whole-quoted row may put a space after its opener
+            # (`« „Quest „Old Mill“ done»`, `『 „Skill ...』`) or before its
+            # closer. When one edge took a dropped outer mark, cross spaces on
+            # the same line to the mark that pairs with it (#3130 round 17).
+            left_added = source[low:left_before]
+            right_added = source[right_before:high]
+            openers = {o for c in right_added for o in _SYSTEM_DOUBLE_CLOSER_OPENERS.get(c, ())}
+            if openers and low > line_start and source[low - 1].isspace():
+                probe = low
+                while probe > line_start and source[probe - 1].isspace():
+                    probe -= 1
+                if probe > line_start and source[probe - 1] in openers and (
+                        probe - 1 == line_start or source[probe - 2].isspace()
+                        or source[probe - 1] not in _SYSTEM_DOUBLE_CLOSER_OPENERS):
+                    low = probe - 1
+            closers = {c for o in left_added for c in _SYSTEM_DOUBLE_OPENER_CLOSERS.get(o, ())}
+            if closers and high < line_end and source[high].isspace():
+                probe = high
+                while probe < line_end and source[probe].isspace():
+                    probe += 1
+                if probe < line_end and source[probe] in closers and (
+                        probe + 1 == line_end or source[probe + 1].isspace()
+                        or source[probe] not in _SYSTEM_DOUBLE_OPENER_CLOSERS):
+                    high = probe + 1
         window = source[low:high]
         # Only this row's own marks may be masked: the smallest set that makes
         # main's reading of the window consistent.
