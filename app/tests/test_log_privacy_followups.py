@@ -602,6 +602,25 @@ class DiagnosticLogs(unittest.TestCase):
              'Connection closed by user <redacted> <redacted> port 22'),
             ('Connection closed by user zq7user atlas port 22',
              'Connection closed by user <redacted> <redacted> port 22'),
+            ('Connection closed by user zq7user [10.0.7.7]',
+             'Connection closed by user <redacted> <redacted>'),
+            ('Connection closed by invalid user \'zq7 x\' 10.0.7.7 port 22',
+             'Connection closed by invalid user <redacted> <redacted> port 22'),
+            ('Connection closed by invalid user "zq7 x" atlas port 22',
+             'Connection closed by invalid user <redacted> <redacted> port 22'),
+            ('Connection closed by invalid user zq7user from 10.0.7.7 port 22',
+             'Connection closed by invalid user <redacted> from <redacted> port 22'),
+            ('Connection closed by invalid user zq7user,10.0.7.7 port 22',
+             'Connection closed by invalid user <redacted>,<redacted> port 22'),
+            ('Connection closed by invalid user zq7user host: atlas',
+             'Connection closed by invalid user <redacted> <redacted>'),
+            ('Connection closed by invalid user zq7user user=zq7',
+             'Connection closed by invalid user <redacted> <redacted>'),
+            ('Connection closed by invalid user zq7user [preauth]',
+             'Connection closed by invalid user <redacted> [preauth]'),
+            ('x 10.0.7.7 port 22', 'x <redacted> port 22'),
+            ('x [2001:db8::7] port 22', 'x <redacted> port 22'),
+            ('x 999.1.1.1 port 22', 'x 999.1.1.1 port 22'),
             ('Connection reset by authenticating user zq7user 10.0.7.7 port 22 in /srv/Zq7 Dir/a.mp3',
              'Connection reset by authenticating user <redacted> <redacted> port 22 in a.mp3'),
             ('Connection closed by authenticating user zq7user 10.0.7.7 port 22; retry zq7user at 10.0.7.7',
@@ -614,11 +633,20 @@ class DiagnosticLogs(unittest.TestCase):
              'Connection reset by authenticating user <redacted>.'),
             ('Connection reset by authenticating user zq7user.\nretry zq7user',
              'Connection reset by authenticating user <redacted>.\nretry <redacted>'),
-            # Controls: prose "by user" stays readable while bare SSH hosts still redact.
+            # Controls: prose "by user" stays readable while hosts starting with excluded words still redact.
             ('Connection closed by user', 'Connection closed by user'),
             ('Connection closed by user during handshake', 'Connection closed by user during handshake'),
             ('Connection closed by user: timeout', 'Connection closed by user: timeout'),
             ('Connection closed by 10.0.7.7 port 22', 'Connection closed by <redacted> port 22'),
+            ('Connection closed by user-pc port 22', 'Connection closed by <redacted> port 22'),
+            ('Connection closed by user.example.lan port 22', 'Connection closed by <redacted> port 22'),
+            ('Connection closed by invalid-host port 22', 'Connection closed by <redacted> port 22'),
+            ('Connection reset by invalid.zq7.lan port 22', 'Connection reset by <redacted> port 22'),
+            ('Connection closed by authenticated-gw port 22', 'Connection closed by <redacted> port 22'),
+            ('Connection closed by authenticating.zq7 port 22', 'Connection closed by <redacted> port 22'),
+            ('Connection closed by user-pc', 'Connection closed by <redacted>'),
+            ('Connection closed by user port 22', 'Connection closed by <redacted> port 22'),
+            ('Connection closed by remote host user-pc', 'Connection closed by remote host <redacted>'),
             ('Connection reset by remote host 10.0.7.7 port 22', 'Connection reset by remote host <redacted> port 22'),
         ]
         for message, expected in cases:
@@ -628,19 +656,36 @@ class DiagnosticLogs(unittest.TestCase):
     def test_counts_host_failure_words_and_quoted_speakers_stay_readable(self):
         cases = [
             ('Connecting to 2 workers failed', 'Connecting to 2 workers failed'),
+            ('Connecting to 1 worker', 'Connecting to 1 worker'),
+            ('Connecting to 3 workers: done', 'Connecting to 3 workers: done'),
+            ('Connecting to 12 servers', 'Connecting to 12 servers'),
+            ('Connection to 2 hosts lost', 'Connection to 2 hosts lost'),
+            ('Connecting to 2 nodes (retry)', 'Connecting to 2 nodes (retry)'),
             ('Failed to resolve 3 conflicts', 'Failed to resolve 3 conflicts'),
+            ('Failed to resolve 3 speakers: Alice, Bob', 'Failed to resolve 3 speakers: Alice, Bob'),
             ('Connection to host failed; host may be down', 'Connection to host failed; host may be down'),
             ('Connecting to host failed', 'Connecting to host failed'),
             ('Connection to host closed', 'Connection to host closed'),
             ('Connection to host timed out', 'Connection to host timed out'),
+            ('Connecting to host lost', 'Connecting to host lost'),
             ('connect to host failed; host may be down', 'connect to host failed; host may be down'),
-            # Controls: explicit hosts, numeric aliases and all quoted resolution targets still redact.
+            # Controls: explicit hosts, numeric/non-ASCII aliases and all quoted resolution targets still redact.
             ('connect to host atlas port 22', 'connect to host <redacted> port 22'),
             ('connect to host failed port 22', 'connect to host <redacted> port 22'),
+            ('connect to host reset: Connection refused', 'connect to host <redacted>: Connection refused'),
             ('Connection to host atlas failed', 'Connection to host <redacted> failed'),
             ('Connection to host 123 failed', 'Connection to host <redacted> failed'),
             ('Connecting to 123 failed', 'Connecting to <redacted> failed'),
             ('Connecting to 123 port 22', 'Connecting to <redacted> port 22'),
+            ('Connection to 42 lost', 'Connection to <redacted> lost'),
+            ('Connection to 42 reset', 'Connection to <redacted> reset'),
+            ('Connection to 42 dropped', 'Connection to <redacted> dropped'),
+            ('Connection to 42 unreachable', 'Connection to <redacted> unreachable'),
+            ('Connection to 42 refused: x', 'Connection to <redacted> refused: x'),
+            ('Connecting to 42 again', 'Connecting to <redacted> again'),
+            ('Connecting to 42 now', 'Connecting to <redacted> now'),
+            ('Connecting to n\u00f6de2 now', 'Connecting to <redacted> now'),
+            ('Connection to n\u00f6de2 dropped', 'Connection to <redacted> dropped'),
             ('Connecting to tnr-0 failed', 'Connecting to <redacted> failed'),
             ('Connecting to node2 failed', 'Connecting to <redacted> failed'),
             ('Connecting to 10-0-7-7 failed', 'Connecting to <redacted> failed'),
@@ -672,11 +717,13 @@ class DiagnosticLogs(unittest.TestCase):
 
     def test_prose_user_colon_user_repeats_curly_quotes_and_json_escapes(self):
         home_zq7 = posixpath.join('/', 'home', 'zq7')
+        home_zq7a = posixpath.join('/', 'home', 'Zq7a\u2019w')
         cases = [
             # Only the exact Cancelled/Closed by user:/host: <status word> shape stays readable.
             ('Cancelled by user: timeout', 'Cancelled by user: timeout'),
             ('Cancelled by host: timeout', 'Cancelled by host: timeout'),
             ('Cancelled by user: request', 'Cancelled by user: request'),
+            ('Closed by host: abort', 'Closed by host: abort'),
             ('x' * 30 + ' cancelled by user: timeout', 'x' * 30 + ' cancelled by user: timeout'),
             ('x' * 30 + 'uncancelled by user: timeout', 'x' * 30 + 'uncancelled by <redacted>'),
             ('uncancelled' + ' ' * 12 + 'by user: timeout', 'uncancelled' + ' ' * 12 + 'by <redacted>'),
@@ -689,6 +736,8 @@ class DiagnosticLogs(unittest.TestCase):
             ('Cancelled by user: "timeout"', 'Cancelled by <redacted>'),
             ('Cancelled by user=timeout', 'Cancelled by <redacted>'),
             ('Cancelled by hostname: timeout', 'Cancelled by <redacted>'),
+            ('Cancelled by user: timeout:atlas', 'Cancelled by <redacted>'),
+            ('Cancelled by user: timeout; host=atlas', 'Cancelled by user: timeout; <redacted>'),
             ('Authentication failed for user: deploy', 'Authentication failed for <redacted>'),
             ('Permission denied for user: root', 'Permission denied for <redacted>'),
             ('SSH for user: ubuntu failed', 'SSH for <redacted> failed'),
@@ -713,7 +762,7 @@ class DiagnosticLogs(unittest.TestCase):
             ('user=error retry error', '<redacted> retry error'),
             ('user=123 chunk 123', '<redacted> chunk 123'),
             ('user=1.2 version 1.2', '<redacted> version 1.2'),
-            # Curly-quoted paths, nested curly quotes, and apostrophes.
+            # Curly-quoted paths, nested curly quotes, possessives, and unclosed paths.
             ('lock on \u2018Zq7 Rock \u201980s/a.mp3\u2019', 'lock on \u2018a.mp3\u2019'),
             ('lock on \u2018Zq7 O\u2019Brien \u201990s/a.mp3\u2019 failed', 'lock on \u2018a.mp3\u2019 failed'),
             ('lock on \u201cZq7 Dir/a.mp3\u201d failed', 'lock on \u201ca.mp3\u201d failed'),
@@ -724,9 +773,15 @@ class DiagnosticLogs(unittest.TestCase):
              'open \u201ca.mp3\u201d and b.mp3'),
             (f'open \u2018{home_zq7}/My \u2018Q\u2019 Dir/a.mp3\u2019', 'open \u2018a.mp3\u2019'),
             (f'open \u201c{home_zq7}/My \u201d Dir/a.mp3\u201d', 'open \u201ca.mp3\u201d'),
+            (f'open \u201c{home_zq7}/My \u201d Dir/a.mp3', 'open \u201ca.mp3'),
+            (f'Cannot read \u2018{home_zq7}/Bob\u2019s Mix/Kids\u2019 Songs/a.mp3', 'Cannot read \u2018a.mp3'),
+            (f"Cannot read \u2018{home_zq7}/Kids\u2019 Songs/Zoe's Dir/a.mp3", 'Cannot read \u2018a.mp3'),
+            (f"Cannot read \u2018{home_zq7a}/Zq7bs\u2019 w/Zq7c'w/f.mp3 port 22", 'Cannot read \u2018f.mp3 port 22'),
+            ('open \u2018Zq7s\u2019 Dir/a.mp3\u2019', 'open \u2018a.mp3\u2019'),
+            ('open \u2018Zq7s\u2019 Dir/a.mp3', 'open \u2018a.mp3'),
             ('Can\u2019t open /srv/Zq7 Dir/a.mp3', 'Can\u2019t open a.mp3'),
             ('the \u201980s in /srv/Zq7 Dir/a.mp3', 'the \u201980s in a.mp3'),
-            # JSON, Python string escapes, and trailing backslashes inside user/host fields.
+            # JSON, Python string escapes, and trailing backslashes before any separator.
             ('{"user":"zq7\\"user"}', '{<redacted>}'),
             ('{"host":"zq7\\"host"}', '{<redacted>}'),
             ('{"user":"zq7\\\\","next":"ok"}', '{<redacted>,"next":"ok"}'),
@@ -738,6 +793,17 @@ class DiagnosticLogs(unittest.TestCase):
             ("user='O\\'Brien'", '<redacted>'),
             ("user='zq7\\' host='atlas'", '<redacted> <redacted>'),
             ('user="zq7\\" host="atlas"', '<redacted> <redacted>'),
+            ("user='zq7\\';host='atlas'", '<redacted>;<redacted>'),
+            ('user="zq7\\";host="atlas"', '<redacted>;<redacted>'),
+            ("[user='CORP\\'] [host='atlas']", '[<redacted>] [<redacted>]'),
+            ('user="CORP\\"; host="atlas"', '<redacted>; <redacted>'),
+            ("host='atlas\\'; user='zq7'", '<redacted>; <redacted>'),
+            ("user='zq7\\'|host='atlas'", '<redacted>|<redacted>'),
+            ("user='zq7\\'&host='atlas'", '<redacted>&<redacted>'),
+            ("user='zq7\\':host='atlas'", '<redacted>:<redacted>'),
+            ("user='zq7\\'.host='atlas'", '<redacted>.<redacted>'),
+            ("user='zq7\\'/host='atlas'", '<redacted>'),
+            ("user='zq7\\'host='atlas'", '<redacted><redacted>'),
             ("user='zq7 user\\' host='atlas'", '<redacted> <redacted>'),
             ('user="zq7 user\\" host="atlas"', '<redacted> <redacted>'),
             ('user="abc def\\', '<redacted>'),
@@ -876,6 +942,15 @@ class DiagnosticLogs(unittest.TestCase):
                     self.assertNotIn(secret, cleaned, f'{secret!r} leaked in {cleaned!r}')
 
     def test_adversarial_long_lines_stay_linear(self):
+        # Measure a linear same-size reference line in the same process so the
+        # bound scales with machine load instead of using fixed wall-clock limits.
+        reference = 'word ' * 20000
+        ref_samples = []
+        for _ in range(3):
+            started = time.perf_counter()
+            get_path_free_text(reference)
+            ref_samples.append(time.perf_counter() - started)
+        ref_time = sorted(ref_samples)[1]
         cases = [
             ('prose_user', 'for user: ' * 10000),
             ('prose_host', 'the host: a ' * 8333),
@@ -884,19 +959,27 @@ class DiagnosticLogs(unittest.TestCase):
             ('user_bs', 'user="' + '\\"' * 50000),
             ('user_sq', "user='" + "a'b" * 33333),
             ('curly', '\u2018\u2019' * 50000),
+            ('curly_possessive', '\u2018a\u2019 ' * 25000),
         ]
         for label, line in cases:
             with self.subTest(case=label):
                 started = time.perf_counter()
                 get_path_free_text(line)
                 elapsed = time.perf_counter() - started
-                self.assertLess(elapsed, 2.0, f'{label} took {elapsed:.2f}s')
+                self.assertLessEqual(
+                    elapsed, ref_time * 40,
+                    f'{label} took {elapsed:.3f}s vs linear reference {ref_time:.3f}s '
+                    f'({elapsed / max(ref_time, 1e-9):.1f}x)',
+                )
         # Unclosed hyphenated Failed to resolve must not backtrack quadratically in match(0).
         hyphen_line = "Failed to resolve '" + 'a1-' * 33333
         started = time.perf_counter()
         self.assertIsNone(_LOG_TOKEN.match(hyphen_line, 0))
         elapsed = time.perf_counter() - started
-        self.assertLess(elapsed, 1.0, f'resolve_quote match(0) took {elapsed:.2f}s')
+        self.assertLessEqual(
+            elapsed, ref_time * 20,
+            f'resolve_quote match(0) took {elapsed:.3f}s vs linear reference {ref_time:.3f}s',
+        )
 
 
 class EditorLogs(unittest.TestCase):
