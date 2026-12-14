@@ -116,7 +116,8 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, get_system_quote_analysis,
+from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, get_system_mask_views,
+                          get_system_quote_analysis,
                           index_head_check,
                           is_completed_prefix_matching as _completed_prefix_matches,
                           validate_attribution,
@@ -6002,23 +6003,29 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 chunk_analysis = get_system_quote_analysis(
                     failed["source"], entries, chunk_analysis or analyze_outer_quote_regions(
                         failed["source"], auto_quote_roles=policy or False), auto_quote_roles=policy or False)
-            bracket_paragraphs = (get_bracket_paragraphs(
-                failed["source"], chunk_analysis or analyze_outer_quote_regions(failed["source"]),
-                bracket_roles)
-                if bracket_roles and isinstance(entries, list) else [])
-            # Step 1's analysis carries the opening depth and limits unpaired
-            # stretches to Auto, with the same book-end handling (#2713, #2815).
-            report = validate_segment_quality(
-                failed["source"], get_bracket_gate_rows(failed["source"], entries, bracket_paragraphs)
-                if bracket_paragraphs else entries, source_cut=source_cut, model_system=model_system,
-                quote_analysis=chunk_analysis,
-                auto_quote_roles=policy if chunk_analysis and chunk_analysis.get("auto_quote_spans") else False,
-                quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
+            # Each smallest SYSTEM mask is one reading of the chunk, with its
+            # own bracket view; the reply must pass under each (#3130).
+            reports = []
+            for number, view in enumerate(get_system_mask_views(chunk_analysis)):
+                paragraphs = (get_bracket_paragraphs(
+                    failed["source"], view or analyze_outer_quote_regions(failed["source"]), bracket_roles)
+                    if bracket_roles and isinstance(entries, list) else [])
+                if not number:
+                    bracket_paragraphs = paragraphs
+                # Step 1's analysis carries the opening depth and limits unpaired
+                # stretches to Auto, with the same book-end handling (#2713, #2815).
+                reports.append(validate_segment_quality(
+                    failed["source"], get_bracket_gate_rows(failed["source"], entries, paragraphs)
+                    if paragraphs else entries, source_cut=source_cut, model_system=model_system,
+                    quote_analysis=view,
+                    auto_quote_roles=policy if view and view.get("auto_quote_spans") else False,
+                    quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted))
             # A dropped run of words (#1921) triggers retries during generation;
             # a pasted recovery reply with only that finding is accepted as before.
-            if not report.get("passed") and {
-                    finding.get("code") for finding in report.get("findings") or []} != {"missing_source_run"}:
-                return {"accepted": False, "report": report}
+            for report in reports:
+                if not report.get("passed") and {
+                        finding.get("code") for finding in report.get("findings") or []} != {"missing_source_run"}:
+                    return {"accepted": False, "report": report}
             if pass_fallback and is_marks_split_unvouched(marks):
                 # Skip may not guess where the quote decision abstains, with
                 # or without the quote controls (#2700).

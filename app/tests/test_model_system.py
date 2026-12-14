@@ -2049,11 +2049,12 @@ class ModelSystemTests(unittest.TestCase):
         self.assertTrue(pass_quality._is_system_mask_candidate("Skill ''Dash done", 7))
         self.assertFalse(pass_quality._is_system_mask_candidate("Skill don't done", 9))
         self.assertFalse(pass_quality._is_system_mask_candidate("Quest 6\" now", 7))
-        # A closer-shaped mark counts only when it closes a span. One that
-        # would close an open span, or sits beside a guillemet, is still a
-        # candidate: masking another mark can make main read it.
-        self.assertFalse(pass_quality._is_system_quote_mark("Notice mornin’ sign", 13))
+        # A closer-shaped mark that would close an open span, or sits beside a
+        # guillemet, is a candidate: masking another mark can make main read
+        # it. It never has to pair, so a row of them is consistent.
+        self.assertTrue(pass_quality._is_system_quote_mark("Notice mornin’ sign", 13))
         self.assertTrue(pass_quality._is_system_mask_candidate("Notice mornin’ sign", 13))
+        self.assertTrue(pass_quality.is_system_reading_consistent("Notice mornin’ sign"))
         self.assertFalse(pass_quality._is_system_mask_candidate("Notice ’twas sign", 7))
         self.assertTrue(pass_quality._is_system_mask_candidate("Quest ‘ring’ now", 11))
         self.assertTrue(pass_quality._is_system_mask_candidate("Quest « »’ now", 9))
@@ -2120,18 +2121,43 @@ class ModelSystemTests(unittest.TestCase):
                 ("Quest ‘a now", (6,)), ("Quest ‘a now’", ()), ("Quest ‘a now 'b", (13,)),
                 # A `‘` whose next mark is a candidate may stop opening once that is masked.
                 ("Quest ‘„a now", (7,)),
-                # A `'` must be followed by a letter or digit, so it cannot close.
-                ("Quest 'a now", (6,)), ("Quest '„a now", (7,))):
+                # A `'` must be followed by a letter or digit, so it cannot close:
+                # in `'a '…` the second `'` closes the first.
+                ("Quest 'a now", (6,)), ("Quest '„a now", (7,)), ("Quest 'a '… „", (12,))):
             with self.subTest(text=text):
                 self.assertEqual(expected, forced(text))
         # The search's result does not depend on the forced step.
-        for text in ("Quest ‘„a now", "Skill ‘n’ x’ ”", "Quest „a „b “c” now", "Quest 「a 』b」 ‘c"):
+        for text in ("Quest ‘„a now", "Skill ‘n’ x’ ”", "Quest „a „b “c” now", "Quest 「a 』b」 ‘c", "Quest 'a '… „"):
             candidates = [i for i, char in enumerate(text) if char in pass_quality._SYSTEM_PAIR_MARKS
                           and pass_quality._is_system_mask_candidate(text, i)]
             with self.subTest(text=text):
                 with patch.object(pass_quality, "_get_system_forced_marks", return_value=()):
                     plain = pass_quality.get_system_stray_marks(text, candidates)
                 self.assertEqual(plain, pass_quality.get_system_stray_marks(text, candidates))
+
+    def test_tied_rows_combine_up_to_the_tie_limit(self):
+        # Two rows with three smallest sets each give nine readings of the
+        # chunk, one more than `_SYSTEM_MASK_TIE_LIMIT`: both rows are
+        # unverifiable and the gate refuses the reply (#3130 round 15).
+        import pass_quality
+        message = "Skill „Hero… “level” x2“ “「ring」“『 x3"
+        source = f"Bob nodded.\n\n{message}\n\n{message}"
+        rows = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message), ("SYSTEM", message))
+        view = get_system_quote_analysis(source, rows, pass_quality.analyze_outer_quote_regions(source))
+        self.assertEqual((1, 2), view.get("system_unverified_rows"))
+        self.assertNotIn("system_mask_alternatives", view)
+        params = support.get_params("llm", model_system=True)
+        report = tp.validate_segment_for_params(source, rows, params)
+        self.assertEqual([2, 3], [finding["entry_number"] for finding in report["findings"]
+                                  if finding["code"] == "system_marks_unverified"])
+        with patch.object(pass_quality, "_SYSTEM_MASK_TIE_LIMIT", 9):
+            view = get_system_quote_analysis(source, rows, pass_quality.analyze_outer_quote_regions(source))
+        self.assertNotIn("system_unverified_rows", view)
+        self.assertEqual(8, len(view["system_mask_alternatives"]))
+        # One row alone has three readings, within the limit.
+        alone = get_system_quote_analysis(f"Bob nodded.\n\n{message}", rows[:2], pass_quality.analyze_outer_quote_regions(
+            f"Bob nodded.\n\n{message}"))
+        self.assertEqual(2, len(alone["system_mask_alternatives"]))
 
     def test_budget_refuses_thirteen_real_strays_and_spares_apostrophes(self):
         # Thirteen `“` that nothing can pair, none forced (an inch mark may
