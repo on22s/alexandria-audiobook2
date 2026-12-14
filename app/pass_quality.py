@@ -5578,12 +5578,14 @@ def _is_system_mask_candidate(text, index):
     """True when main may read `text[index]` as a quote mark, as written or once others are masked.
 
     A candidate may be masked; only a counted opener must pair. Besides
-    `_is_system_quote_mark`, main reads a single mark in two more ways:
+    `_is_system_quote_mark`, main reads a single mark in three more ways:
 
     - Masking `'` in `''Dash` makes the next `'` an opener, so a `‘` or `'`
       is also judged with each combination of its neighbouring marks masked.
       Main decides an opener from the character before it and the elision
       word after it, so a short slice around it is enough.
+    - The other way round, masking a single mark can stop a neighbouring `‘`
+      or `'` reading as an opener, as the second `‘` in `‘‘ now` does.
     - `get_guillemet_direction` reads the characters beside each `«` and `»`
       up to the next word on the line. In `Quest «" »‘` the `‘` makes `»`
       look like an opener, so `« »` pairs only once the `‘` is masked.
@@ -5592,10 +5594,23 @@ def _is_system_mask_candidate(text, index):
         return True
     if text[index] in ("‘", "’", "'") and _is_beside_guillemet(text, index):
         return True
-    if text[index] not in _SINGLE_QUOTE_OPEN_CLOSE:
+    if text[index] not in ("‘", "’", "'"):
         return False
     low = max(0, index - 4)
     piece = text[low:index + 16]
+    # Masking this mark can stop a neighbour reading as an opener: in
+    # `‘‘ now` the first `‘` opens only because a mark follows it.
+    # The neighbour's other side may be masked too, so both states are tried.
+    for p, other in ((index - 1 - low, index - 2 - low), (index + 1 - low, index + 2 - low)):
+        if not (0 <= p < len(piece) and piece[p] in _SINGLE_QUOTE_OPEN_CLOSE):
+            continue
+        bases = [set()] + ([{other}] if 0 <= other < len(piece) and piece[other] in _SYSTEM_PAIR_MARKS else [])
+        if any(_is_single_quote_opener(_get_system_masked_source(piece, base), p)
+               != _is_single_quote_opener(_get_system_masked_source(piece, base | {index - low}), p)
+               for base in bases):
+            return True
+    if text[index] not in _SINGLE_QUOTE_OPEN_CLOSE:
+        return False
     beside = [p for p in (index - 1 - low, index + 1 - low) if 0 <= p < len(piece) and piece[p] in _SYSTEM_PAIR_MARKS]
     return any(_is_single_quote_opener(_get_system_masked_source(piece, combo), index - low)
                for size in range(1, len(beside) + 1) for combo in itertools.combinations(beside, size))

@@ -1949,7 +1949,11 @@ class ModelSystemTests(unittest.TestCase):
             params = support.get_params(mode, model_system=True)
             analysis = next(tp.iter_chunk_quote_analyses(
                 [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
-            return tp.validate_segment_for_params(source, get_rows(*rows), params, analysis)["passed"]
+            passed = tp.validate_segment_for_params(source, get_rows(*rows), params, analysis)["passed"]
+            # The book's bracket choice reads each smallest mask's own bracket view.
+            bracketed = support.get_params(mode, model_system=True, bracket_roles=ROLES)
+            self.assertEqual(passed, tp.validate_segment_for_params(source, get_rows(*rows), bracketed)["passed"])
+            return passed
 
         def verdicts(source, rows, flip_a, flip_b, mode):
             spoken = [("SPOKEN" if i == flip_a else kind, text) for i, (kind, text) in enumerate(rows)]
@@ -1996,6 +2000,8 @@ class ModelSystemTests(unittest.TestCase):
         # `mornin’`, a lone `‘`) is neutral.
         for text, consistent in (("Quest “a” ‘b’ now", True), ("HP+10\" now", True),
                                  ("Quest «» „“ \"\" ＂＂ now", True), ("Skill ‘‘wait wait’ done", True),
+                                 # An opener inside a span must open a span in its content.
+                                 ("Quest ‘Hero’em''tisa ‘’  ! ’ now", False),
                                  ("Quest ‘'Tis done’ now", True), ("Quest ‘'HP+10\" ’ x3", True),
                                  ("Quest ‘’Tis done’ now", True), ("Quest “a «b» c” now", True),
                                  ("Quest “a now", False), ("Quest a” now", False), ("Quest ‘a now", False),
@@ -2055,6 +2061,17 @@ class ModelSystemTests(unittest.TestCase):
         self.assertTrue(pass_quality._is_system_quote_mark("Notice mornin’ sign", 13))
         self.assertTrue(pass_quality._is_system_mask_candidate("Notice mornin’ sign", 13))
         self.assertTrue(pass_quality.is_system_reading_consistent("Notice mornin’ sign"))
+        # Masking a mark can stop its neighbour opening: in `‘‘ now` the first
+        # `‘` opens only before the second, so masking either one fits. The
+        # neighbour's far side is tried masked too (`‘‘‘’don't`).
+        for text, sets in (("Quest ‘‘ now", [{6}, {7}]), ("Quest ‘‘‘’don't now", [{6, 8}, {7, 8}, {7, 9}])):
+            candidates = [i for i, char in enumerate(text) if char in pass_quality._SYSTEM_PAIR_MARKS
+                          and pass_quality._is_system_mask_candidate(text, i)]
+            with self.subTest(text=text):
+                self.assertEqual(sets, pass_quality.get_system_stray_marks(text, candidates))
+        # A guillemet is read beside a mark only on the mark's own line.
+        self.assertTrue(pass_quality._is_beside_guillemet("Quest ‘ » now", 6))
+        self.assertFalse(pass_quality._is_beside_guillemet("Quest ‘\n» now", 6))
         self.assertFalse(pass_quality._is_system_mask_candidate("Notice ’twas sign", 7))
         self.assertTrue(pass_quality._is_system_mask_candidate("Quest ‘ring’ now", 11))
         self.assertTrue(pass_quality._is_system_mask_candidate("Quest « »’ now", 9))
@@ -2123,11 +2140,14 @@ class ModelSystemTests(unittest.TestCase):
                 ("Quest ‘„a now", (7,)),
                 # A `'` must be followed by a letter or digit, so it cannot close:
                 # in `'a '…` the second `'` closes the first.
-                ("Quest 'a now", (6,)), ("Quest '„a now", (7,)), ("Quest 'a '… „", (12,))):
+                ("Quest 'a now", (6,)), ("Quest '„a now", (7,)), ("Quest 'a '… „", (12,)),
+                # A `‘` before a space is no opener, so it is never forced.
+                ("Quest ‘’em’„»‘ now", (11, 12))):
             with self.subTest(text=text):
                 self.assertEqual(expected, forced(text))
         # The search's result does not depend on the forced step.
-        for text in ("Quest ‘„a now", "Skill ‘n’ x’ ”", "Quest „a „b “c” now", "Quest 「a 』b」 ‘c", "Quest 'a '… „"):
+        for text in ("Quest ‘„a now", "Skill ‘n’ x’ ”", "Quest „a „b “c” now", "Quest 「a 』b」 ‘c", "Quest 'a '… „",
+                     "Quest ‘’em’„»‘ now"):
             candidates = [i for i, char in enumerate(text) if char in pass_quality._SYSTEM_PAIR_MARKS
                           and pass_quality._is_system_mask_candidate(text, i)]
             with self.subTest(text=text):
@@ -2249,7 +2269,9 @@ class ModelSystemTests(unittest.TestCase):
         # the first `'` holds no span and accepts it.
         for raw, reply, want_raw, want_clean in (
                 ("Quest 「'Skill 'em 'gate',」", ("'Skill 'em", "'gate',"), False, False),
-                ("Quest 「'go— ''em'. now, acquired.」", ("'go—", "''em'. now, acquired."), False, True)):
+                ("Quest 「'go— ''em'. now, acquired.」", ("'go—", "''em'. now, acquired."), False, True),
+                # Only the first reading accepts this split.
+                ("Quest 「'a 'b 'c'」", ("'a", "'b 'c'"), False, False)):
             clean = raw.replace("「'", "「")
             for mode in ("llm", "lexical"):
                 params = support.get_params(mode, model_system=True)
