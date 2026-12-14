@@ -14309,6 +14309,12 @@
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_every_fixture_name_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling"
   ]
+  , "test_property_log_redaction": [
+    "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_every_secret_hidden_by_origin_main_stays_hidden_on_head"
+    , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_hosts_prefixed_with_ssh_keywords_always_redact"
+    , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_numeric_host_aliases_without_count_noun_always_redact"
+    , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_property_module_uses_shared_hypothesis_profile"
+  ]
   , "test_property_recovery_boundaries": [
     "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_quote_refusal_is_atomic_then_truthful_paste_can_recover"
     , "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_segment_chunks_keep_exact_source_and_safe_continuation"

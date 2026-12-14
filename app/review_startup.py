@@ -508,15 +508,15 @@ _READABLE_COUNT_NOUN = (
 _PROSE_COLON_STATUS = (
     r"(?:timeout|cancell?(?:ed)?|request(?:ed)?|interrupt(?:ed)?|abort(?:ed)?)"
 )
-_READABLE_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?)\]]|\.(?!\w)))"
+_READABLE_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?)]|\.(?!\w)))"
 _READABLE_PHRASE = (
     rf"(?:^|(?<=[\s(\[{{;,]))(?:Connection[ \t]+)?(?:cancell?ed|closed)[ \t]+by[ \t]+(?:user|host)[ \t]*:[ \t]*{_PROSE_COLON_STATUS}{_READABLE_BOUNDARY}"
     rf"|\bconnect(?:ion|ing)?[ \t]+to[ \t]+host[ \t]+{_HOST_STATUS_WORD}"
-    r"(?=(?:[ \t]+(?!port[ \t]+\d+\b)|$|[,;!?)\]]|\.(?!\w)))"
+    r"(?=(?:[ \t]+(?!port[ \t]+\d+\b)|$|[,;!?)]|\.(?!\w)))"
     rf"|\b(?:connect(?:ion|ing) to|Connection refused by|Failed to resolve)[ \t]+\d+[ \t]+{_READABLE_COUNT_NOUN}"
-    r"(?=(?:[ \t]+|$|[,;!?)\]]|[.:](?!\w)))"
+    r"(?=(?:[ \t]+|$|[,;!?)]|[.:](?!\w)))"
     r"|\bConnection (?:closed|reset) by[ \t]+user"
-    r"(?=(?:$|[,;!?)\]]|\.(?!\w)|[ \t]+(?:during|before|after|while|on|at|with|without|request|action|cancel)\b))"
+    r"(?=(?:$|[,;!?)]|\.(?!\w)|[ \t]+(?:during|before|after|while|on|at|with|without|request|action|cancel)\b))"
 )
 _FIELD_LABEL_START = r"(?:user|host(?:name)?|server_hostname|remote_host|host_name)[ \t]*[:=]"
 _QUOTED_SINGLE = rf"(?:\\\\|\\'(?=\w)(?!{_FIELD_LABEL_START})|\\[^'\n]|{_STRAIGHT_APOSTROPHE}|[^'\\\n])*\\?"
@@ -537,7 +537,7 @@ _LOG_TOKEN = re.compile(
     rf"(?:[ \t]+(?P<ssh_auth_from>from[ \t]+)?(?!{_SSH_AUTH_NON_HOST})(?P<ssh_auth_host>[\w@.:%\[\]-]+)(?=[\s,;)}}!?]|$))?"
     r"|(?P<ssh_user_conn>\bConnection (?:closed|reset) by[ \t]+user[ \t]+)"
     r"(?!port[ \t]+\d+\b)(?P<ssh_conn_user>[^\s,;)}:;/\\]+)[ \t]+"
-    r"(?P<ssh_conn_host>(?:[\w@.:%\[\]-]+(?=[ \t]+port[ \t]+\d+\b)|\[[\w:.%-]+\]|[\w.-]*(?:[\d:@%]|\.\w)[\w.:%-]*))(?=[\s,;)}!?]|$)"
+    rf"(?!{_SSH_AUTH_NON_HOST})(?P<ssh_conn_host>(?:[\w@.:%\[\]-]+(?=[ \t]+port[ \t]+\d+\b)|\[[\w:.%-]+\]|[\w.-]*(?:[\d:@%]|\.\w)[\w.:%-]*))(?=[\s,;)}}!?]|$)"
     rf"|(?P<readable>{_READABLE_PHRASE})"
     r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to|The authenticity of host)[ \t]+"
     r"|(?:Connection (?:closed|reset) by(?: remote host)?(?![ \t]+(?:peer|server|remote host)\b)|Permanently added"
@@ -779,7 +779,8 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                             quotes.append(len(pieces))
                             quote = None
                             quote_opener = None
-                            word = len(pieces) + 1
+                            if end >= len(line) or line[end] not in ('/', '\\'):
+                                word = len(pieces) + 1
             elif match['separator'] or match['count'] or match['format'] or match['ratio']:
                 # A trailing space can belong to a folder. Only split
                 # division before a path or after a complete string.
