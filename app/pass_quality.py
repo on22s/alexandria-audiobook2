@@ -5656,9 +5656,13 @@ def _get_system_stray_seeds(text, candidates, mixed_siblings):
     reported = {pos for begin, end in unpaired for pos in (begin, end - 1)}
     spans, failed_ranges = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[:2]
     reported.update(begin for begin, _ in failed_ranges)
-    reported.update(index for index in candidates
-                    if text[index] in ("‘", "’", "'")
-                    and not any(span[0] <= index <= span[-1] for span in spans))
+    following = iter(spans)
+    span = next(following, None)
+    for index in candidates:
+        while span is not None and span[-1] < index:
+            span = next(following, None)
+        if text[index] in ("‘", "’", "'") and not (span is not None and span[0] <= index):
+            reported.add(index)
     return tuple(index for index in candidates if index in reported)
 
 

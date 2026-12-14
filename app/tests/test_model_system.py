@@ -1960,7 +1960,8 @@ class ModelSystemTests(unittest.TestCase):
                                  ("Quest ‘'Tis done’ now", True), ("Quest ‘'HP+10\" ’ x3", False),
                                  ("Quest ‘’Tis done’ now", True), ("Quest “a «b» c” now", True),
                                  ("Quest “a now", False), ("Quest a” now", False), ("Quest ‘a now", False),
-                                 ("Quest «\" »", False), ("Quest “a «b c” now", False), ("Quest ‘a ’ b’ now", False)):
+                                 ("Quest «\" »", False), ("Quest “a «b c” now", False), ("Quest ‘a ’ b’ now", False),
+                                 ("Quest ‘a b' c’ now", False)):
             with self.subTest(text=text):
                 self.assertEqual(consistent, pass_quality.is_system_reading_consistent(text))
 
