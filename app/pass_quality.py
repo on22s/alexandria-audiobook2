@@ -5564,14 +5564,17 @@ def _is_system_quote_mark(text, index):
     opener. A `’` or `'` that `_record_single_quote_closer` accepts, so it
     closes a span whenever one is open there. Only an opener must pair
     (`is_system_reading_consistent`): a closer that closes no span, such as
-    `mornin’` or `Knights’`, is neutral to main.
+    `mornin’` or `Knights’`, is neutral to main. A closer with no `‘` or `'`
+    before it can close nothing under any mask, since masking adds no opener,
+    so the `’` of a dialect sign costs the search nothing.
     """
     char = text[index]
     if char in _SYSTEM_DOUBLE_MARKS:
         return not ((char in _SELF_PAIRED or char == "“") and _is_inch_mark(text, index, char))
     if char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, index):
         return True
-    return char in ("’", "'") and _record_single_quote_closer(text, index)
+    return (char in ("’", "'") and (text.find("‘", 0, index) >= 0 or text.find("'", 0, index) >= 0)
+            and _record_single_quote_closer(text, index))
 
 
 def _is_system_mask_candidate(text, index):
@@ -5586,13 +5589,14 @@ def _is_system_mask_candidate(text, index):
       word after it, so a short slice around it is enough.
     - The other way round, masking a single mark can stop a neighbouring `‘`
       or `'` reading as an opener, as the second `‘` in `‘‘ now` does.
-    - `get_guillemet_direction` reads the characters beside each `«` and `»`
-      up to the next word on the line. In `Quest «" »‘` the `‘` makes `»`
-      look like an opener, so `« »` pairs only once the `‘` is masked.
+    - Main reads the characters beside a double mark up to the next word on
+      the line. `get_guillemet_direction` does: in `Quest «" »‘` the `‘` makes
+      `»` look like an opener, so `« »` pairs only once the `‘` is masked. The
+      strict walk does too: in `„’em` the `’` changes how `„` is read.
     """
     if _is_system_quote_mark(text, index):
         return True
-    if text[index] in ("‘", "’", "'") and _is_beside_guillemet(text, index):
+    if text[index] in ("‘", "’", "'") and _is_beside_mark(text, index, _SYSTEM_DOUBLE_MARKS):
         return True
     if text[index] not in ("‘", "’", "'"):
         return False
@@ -5616,13 +5620,13 @@ def _is_system_mask_candidate(text, index):
                for size in range(1, len(beside) + 1) for combo in itertools.combinations(beside, size))
 
 
-def _is_beside_guillemet(text, index):
-    """True when only spaces and quote marks separate `text[index]` from a `«` or `»` on its line."""
+def _is_beside_mark(text, index, marks):
+    """True when only spaces and quote marks separate `text[index]` from one of `marks` on its line."""
     for step in (-1, 1):
         other = index + step
         while 0 <= other < len(text) and text[other] != "\n" and (
                 text[other].isspace() or text[other] in _SYSTEM_PAIR_MARKS):
-            if text[other] in "«»":
+            if text[other] in marks:
                 return True
             other += step
     return False
