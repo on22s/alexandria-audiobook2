@@ -3133,7 +3133,7 @@
   "safety.generation.bracket_roles_book_changed": "当前书籍已更改；请先重新加载设置，再选择括号段落的朗读方式。",
   "safety.generation.recovery_changed": "恢复检查点在开始前发生了变化。",
   "safety.generation.recovery_destination_refusal": "无法将失败批次唯一对应到已保存的行。已保留检查点。请开始新的运行。",
-  "safety.generation.recovery_evidence_refusal": "无法验证已保存的进度以供继续运行。已保留检查点。请开始新的运行。",
+  "safety.generation.recovery_evidence_refusal": "无法验证已保存的进度以供继续运行。已保留检查点。选择“重新开始”会丢弃已保存的进度并开始新的运行。",
   "safety.generation.recovery_identity_refusal": "恢复文件不属于同一次保存的运行。已保留检查点。请开始新的运行。",
   "safety.generation.recovery_manifest_changed": "恢复清单已更改，请重新加载恢复信息。",
   "safety.generation.recovery_manifest_mismatch": "保存的进度与清单不一致。已保留检查点。",

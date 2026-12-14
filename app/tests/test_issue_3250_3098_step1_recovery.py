@@ -71,6 +71,10 @@ RELOC_SOURCE = (
 )
 
 
+_QUOTED_OFF = {"segmentation": "auto", "quoted_must_be_spoken": False,
+               "unquoted_must_be_narrator": True, "auto_quote_roles": False}
+
+
 class _CancelRun(BaseException):
     pass
 
@@ -143,7 +147,8 @@ def _adaptive_split_recomb_near_miss(chunk):
 class _Step1CancelHarness:
     """Drive real admission -> three_pass_generate.main(client_factory=...) -> cancel -> recovery."""
 
-    def __init__(self, source_text, *, config_overrides=None, chunk_size=550):
+    def __init__(self, source_text, *, config_overrides=None, chunk_size=550, request=None):
+        self.request = request
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.source = self.root / "book.txt"
@@ -213,7 +218,7 @@ class _Step1CancelHarness:
         self.tmp.cleanup()
 
     def run_and_cancel(self, responder, *, cancel_after_chunks=1):
-        script.start_script_generation(script.BackgroundTasks(), str(self.source), None)
+        script.start_script_generation(script.BackgroundTasks(), str(self.source), self.request)
         command = self.scheduled[-1][4]
         receipt_path = command[command.index("--run-spec-receipt") + 1]
         receipt = script.run_spec_receipt.load_receipt_file(receipt_path)
@@ -264,8 +269,6 @@ class Step1CancelledRecoveryTests(unittest.TestCase):
             ("drop_one_word", CHUNK1_QUOTED + "\n\n" + CHUNK2, 550, _drop_one_word, "clean"),
             ("punct_change", CHUNK1_QUOTED + "\n\n" + CHUNK2, 550, _punct_change, "clean"),
             ("strip_single_quotes", CHUNK1_SINGLE + "\n\n" + CHUNK2, 550, _strip_single_quotes, "clean"),
-            ("near_miss_missing_run", PARA_A + "\n\n" + PARA_B + "\n\n" + CHUNK2, 750,
-             _near_miss_missing_run, "near_miss"),
         )
         for label, source_text, chunk_size, responder, expected_res in cases:
             with self.subTest(case=label):
@@ -307,11 +310,10 @@ class Step1CancelledRecoveryTests(unittest.TestCase):
                 self.assertTrue(response["recoverable"])
                 self.assertEqual("incomplete", response["status"])
 
-    def test_cancelled_step1_after_adaptive_split_and_recombination_near_miss(self):
+    def test_cancelled_step1_after_adaptive_split_resumes(self):
         split_book = (PARA_A + " " + PARA_B) + "\n\n" + (PARA_C + " " + PARA_D) + "\n\n" + CHUNK2
         for label, responder, expected_res in (
             ("adaptive_split", _adaptive_split_drop_comma, "adaptive_split"),
-            ("recombination_near_miss", _adaptive_split_recomb_near_miss, "recombination_near_miss"),
         ):
             with self.subTest(case=label):
                 harness = _Step1CancelHarness(
@@ -380,6 +382,7 @@ class Step1CancelledRecoveryTests(unittest.TestCase):
             self.assertNotIn("malformed", caught.exception.detail.lower())
             self.assertNotIn("failed batch", caught.exception.detail.lower())
             self.assertIn("could not be verified for resume", caught.exception.detail.lower())
+            self.assertIn("start over discards the saved progress", caught.exception.detail.lower())
             self.assertEqual([("evidence", "checkpoint.segmented")], refusals)
 
         with self.subTest(tamper="replaced_text"):
@@ -407,21 +410,541 @@ class Step1CancelledRecoveryTests(unittest.TestCase):
             exact_rows = _exact_regions(CHUNK1_QUOTED)
             self.assertFalse(worker.is_completed_prefix_matching(
                 exact_rows, [CHUNK1_QUOTED, CHUNK2], 1,
-                segment_controls={"segmentation": "auto", "quoted_must_be_spoken": False,
-                                  "unquoted_must_be_narrator": True},
-                resolutions=["clean"],
+                segment_controls=_QUOTED_OFF, quote_settled=[False], resolutions=["clean"],
                 segment_chunk_counts=[len(exact_rows) + 1],
             ))
         with self.subTest(tamper="mixed_deterministic_chunk_altered_beside_model_chunk"):
+            # With the default controls the quote marks settle CHUNK1_QUOTED.
+            controls = dict(_QUOTED_OFF, quoted_must_be_spoken=True)
+            self.assertEqual([True, False], worker.get_quote_settled_chunks([CHUNK1_QUOTED, PARA_B], controls))
             chunk0_altered = _drop_comma(CHUNK1_QUOTED)
-            chunk1_model = _drop_comma(CHUNK2)
+            chunk1_model = _drop_comma(PARA_B)
             self.assertFalse(worker.is_completed_prefix_matching(
-                chunk0_altered + chunk1_model, [CHUNK1_QUOTED, CHUNK2], 2,
-                segment_controls={"segmentation": "auto", "quoted_must_be_spoken": False,
-                                  "unquoted_must_be_narrator": True},
+                chunk0_altered + chunk1_model, [CHUNK1_QUOTED, PARA_B], 2,
+                segment_controls=controls, quote_settled=[True, False],
                 resolutions=["quote_presegmented", "clean"],
                 segment_chunk_counts=[len(chunk0_altered), len(chunk1_model)],
             ))
+
+
+_KEEPER_NOUNS = ("lantern", "barrel", "ledger", "rope", "anchor", "compass", "kettle", "satchel")
+_KEEPER_PLACES = ("quay", "stair", "gate", "shed", "bridge", "well")
+_KEEPER_COUNTS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
+def _keeper_paragraph(index, sentences=5):
+    """A synthetic narration paragraph; every sentence is unique in the book."""
+    return " ".join(
+        f"The keeper carried {_KEEPER_COUNTS[(index + line) % 10]} {_KEEPER_NOUNS[(index * 3 + line) % 8]}s "
+        f"past the {_KEEPER_PLACES[(index + 2 * line) % 6]} while the tide turned slowly in watch {index} line {line}."
+        for line in range(sentences))
+
+
+def _sentence_rows_one_word_changed(chunk):
+    """One row per sentence, with one word replaced: a reply the Step 1 gate accepts."""
+    rows = [{"type": "NARRATOR", "text": part if part.endswith(".") else part + "."}
+            for part in chunk.split(". ") if part.strip()]
+    middle = rows[len(rows) // 2]
+    middle["text"] = middle["text"].replace("slowly", "gently", 1)
+    return rows
+
+
+_LEDGER_PLACES = ("harbor", "orchard", "bridge", "mill", "chapel", "market")
+
+
+def _ledger_paragraph(index, sentences=8):
+    """A synthetic narration paragraph whose every six-word run is unique in the book."""
+    return " ".join(
+        f"In watch {index} line {line} the keeper moved slowly past the "
+        f"{_LEDGER_PLACES[(index + line) % 6]} at {index} {line}." for line in range(sentences))
+
+
+def _word_rows_one_word_changed(chunk):
+    """One row per word, with one word replaced: a reply the Step 1 gate accepts."""
+    rows = [{"type": "NARRATOR", "text": word} for word in chunk.split()]
+    changed = next(row for row in rows if row["text"] == "slowly")
+    changed["text"] = "gently"
+    return rows
+
+
+def _refusal_fields(harness, checkpoint):
+    """Write `checkpoint`, ask recovery, and return the refusal fields it logged (empty when offered)."""
+    atomic_json_write(checkpoint, worker.three_pass_checkpoint_path(str(harness.script_path)),
+                      allow_nonatomic_fallback=False)
+    refusals = []
+    real_record = script.record_recovery_refusal
+
+    def spy(kind, field, expected=script._NOT_COMPARED, found=script._NOT_COMPARED):
+        refusals.append(field)
+        return real_record(kind, field, expected, found)
+
+    with patch.object(script, "record_recovery_refusal", side_effect=spy):
+        try:
+            response = script.ensure_script_recovery_response()
+        except HTTPException as error:
+            return refusals or [error.detail]
+    assert response["recoverable"] and response["status"] == "incomplete", response
+    return []
+
+
+def _drop_words(text, start, stop):
+    words = text.split()
+    return " ".join(words[:start] + words[stop:])
+
+
+class Step1RecoveryEvidenceTests(unittest.TestCase):
+    """#3250 L1: recovery decides its own check from the source, never from the checkpoint's labels."""
+
+    def _harness(self, source_text, overrides=None, chunk_size=550, request=None):
+        harness = _Step1CancelHarness(source_text, config_overrides=overrides or {},
+                                      chunk_size=chunk_size, request=request)
+        self.addCleanup(harness.close)
+        return harness
+
+    def test_quote_mark_chunk_is_checked_exactly_whatever_resolutions_say(self):
+        # Proves: a chunk the quote marks settled is compared exactly even when
+        # the checkpoint relabels it as a model chunk or drops its label.
+        harness = self._harness(CHUNK1_QUOTED + "\n\n" + PARA_B)
+        _, checkpoint, cancelled = harness.run_and_cancel(_exact_regions, cancel_after_chunks=1)
+        self.assertTrue(cancelled)
+        self.assertEqual(["quote_presegmented"], checkpoint["resolutions"])
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+
+        def drop_comma(saved):
+            edited = json.loads(json.dumps(saved))
+            narration = [row for row in edited["segmented"] if row["type"] == "NARRATOR" and "," in row["text"]]
+            narration[-1]["text"] = narration[-1]["text"].replace(",", "", 1)
+            return edited
+
+        for label, edit in (
+            ("label kept", lambda cp: cp),
+            ("forged clean", lambda cp: dict(cp, resolutions=["clean"])),
+            ("forged adaptive_split", lambda cp: dict(cp, resolutions=["adaptive_split"])),
+            ("label removed", lambda cp: {k: v for k, v in cp.items() if k != "resolutions"}),
+            ("labels emptied", lambda cp: dict(cp, resolutions=[])),
+        ):
+            with self.subTest(case=label):
+                self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, edit(drop_comma(checkpoint))))
+
+    def test_forged_near_miss_label_cannot_admit_a_dropped_run(self):
+        # Proves: relabelling a model chunk as a near miss does not let a
+        # dropped six-word clause through, alone or on both sides of a cut.
+        harness = self._harness(PARA_A + "\n\n" + PARA_B + "\n\n" + PARA_C + "\n\n" + PARA_D, chunk_size=750)
+        _, checkpoint, _ = harness.run_and_cancel(_exact_regions, cancel_after_chunks=1)
+        self.assertEqual(["clean"], checkpoint["resolutions"])
+        clause = json.loads(json.dumps(checkpoint))
+        clause["segmented"][-1]["text"] = _drop_words(clause["segmented"][-1]["text"], 20, 26)
+        for resolutions in (["clean"], ["near_miss"], ["recombination_near_miss"],
+                            ["context_rescue_near_miss"], ["manual"]):
+            with self.subTest(resolutions=resolutions):
+                self.assertEqual(["checkpoint.segmented"],
+                                 _refusal_fields(harness, dict(clause, resolutions=resolutions)))
+
+        three = self._harness(CHUNK1_QUOTED + "\n\n" + PARA_A + "\n\n" + PARA_B + "\n\n" + PARA_C, chunk_size=550)
+        _, saved, _ = three.run_and_cancel(_exact_regions, cancel_after_chunks=2)
+        self.assertEqual(2, saved["chunks_done"])
+        first = saved["segment_chunk_counts"][0]
+        cut = json.loads(json.dumps(saved))
+        cut["segmented"][first - 1]["text"] = " ".join(cut["segmented"][first - 1]["text"].split()[:-5])
+        cut["segmented"][first]["text"] = " ".join(cut["segmented"][first]["text"].split()[5:])
+        for resolutions in (saved["resolutions"], ["near_miss", "near_miss"]):
+            with self.subTest(cut=resolutions):
+                self.assertEqual(["checkpoint.segmented"],
+                                 _refusal_fields(three, dict(cut, resolutions=resolutions)))
+
+    def test_saved_resolutions_can_only_refuse(self):
+        # Proves: on a gate-accepted model chunk a label that disagrees with the
+        # recomputed quote decision, or a missing label, refuses; exact rows
+        # still resume without labels, as before #3250.
+        harness = self._harness(CHUNK1_QUOTED + "\n\n" + CHUNK2, {"three_pass_quoted_must_be_spoken": False})
+        _, checkpoint, _ = harness.run_and_cancel(_drop_comma, cancel_after_chunks=1)
+        self.assertEqual(["clean"], checkpoint["resolutions"])
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        for label, edit in (
+            ("quote label on a model chunk", lambda cp: dict(cp, resolutions=["quote_presegmented"])),
+            ("forced label on a model chunk", lambda cp: dict(cp, resolutions=["quote_forced"])),
+            ("fail label on a completed chunk", lambda cp: dict(cp, resolutions=["fail"])),
+            ("label removed", lambda cp: {k: v for k, v in cp.items() if k != "resolutions"}),
+            ("labels emptied", lambda cp: dict(cp, resolutions=[])),
+        ):
+            with self.subTest(case=label):
+                self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, edit(checkpoint)))
+        exact = self._harness(CHUNK1_QUOTED + "\n\n" + CHUNK2, {"three_pass_quoted_must_be_spoken": False})
+        _, exact_checkpoint, _ = exact.run_and_cancel(_exact_regions, cancel_after_chunks=1)
+        exact_checkpoint.pop("resolutions")
+        self.assertEqual([], _refusal_fields(exact, exact_checkpoint))
+
+    def test_near_miss_chunks_are_refused_on_resume(self):
+        # Proves the chosen trade-off: the worker accepts a near miss only after
+        # retries it does not record, so recovery cannot tell a real near miss
+        # from a forged label and refuses both, as before #3250.
+        for label, source_text, chunk_size, responder, expected in (
+            ("exhaustion near miss", PARA_A + "\n\n" + PARA_B + "\n\n" + CHUNK2, 750,
+             _near_miss_missing_run, "near_miss"),
+            ("recombination near miss", (PARA_A + " " + PARA_B) + "\n\n" + (PARA_C + " " + PARA_D) + "\n\n" + CHUNK2,
+             1500, _adaptive_split_recomb_near_miss, "recombination_near_miss"),
+        ):
+            with self.subTest(case=label):
+                harness = self._harness(source_text, {"three_pass_quoted_must_be_spoken": False}, chunk_size)
+                _, checkpoint, cancelled = harness.run_and_cancel(responder, cancel_after_chunks=1)
+                self.assertTrue(cancelled)
+                self.assertEqual([expected], checkpoint["resolutions"])
+                self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, checkpoint))
+
+    def test_literal_run_is_checked_with_the_literal_audit(self):
+        # Proves: recovery applies the admitted run's literal word audit, so a
+        # dropped word the ordinary gate would accept is refused.
+        harness = self._harness(PARA_A + "\n\n" + PARA_B + "\n\n" + CHUNK2,
+                                {"three_pass_quoted_must_be_spoken": False}, 750,
+                                script.GenerateScriptRequest(literal_source_preserving=True))
+        receipt, checkpoint, _ = harness.run_and_cancel(_drop_comma, cancel_after_chunks=1)
+        self.assertTrue(worker.is_spec_literal_source_preserving(receipt["spec"]))
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        dropped = json.loads(json.dumps(checkpoint))
+        dropped["segmented"][-1]["text"] = _drop_words(dropped["segmented"][-1]["text"], 5, 6)
+        self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, dropped))
+        self.assertEqual({"literal_source_preserving": True},
+                         {key: value for key, value in script.get_spec_segment_controls(receipt["spec"]).items()
+                          if key == "literal_source_preserving"})
+        # The run's options decide, as they do for the resumed worker, even
+        # where the spec's params record the other value.
+        for in_params, in_options in ((False, True), (True, False)):
+            with self.subTest(params=in_params, options=in_options):
+                spec = json.loads(json.dumps(receipt["spec"]))
+                spec["params"]["literal_source_preserving"] = in_params
+                spec["options"]["literal_source_preserving"] = in_options
+                self.assertIs(in_options, worker.is_spec_literal_source_preserving(spec))
+                self.assertIs(in_options, script.get_spec_segment_controls(spec)["literal_source_preserving"])
+
+    def test_without_a_recomputed_quote_decision_only_exact_rows_match(self):
+        # Proves: the gate path needs the caller's per-chunk quote decision. A
+        # missing, short or non-boolean decision list falls back to the exact
+        # comparison, so gate-accepted rows are refused and exact rows still match.
+        import pass_quality
+        chunks = [PARA_A, PARA_B]
+        rows = _drop_comma(PARA_A)
+        self.assertNotEqual(_exact_regions(PARA_A), rows)
+
+        def matches(segmented, quote_settled):
+            return pass_quality.is_completed_prefix_matching(
+                segmented, chunks, 1, segment_controls=dict(_QUOTED_OFF),
+                quote_settled=quote_settled, resolutions=["clean"])
+
+        self.assertTrue(matches(rows, [False]))
+        for label, decision in (("missing", None), ("short", []), ("not boolean", [0]), ("text", ["False"])):
+            with self.subTest(decision=label):
+                self.assertFalse(matches(rows, decision))
+                self.assertTrue(matches(_exact_regions(PARA_A), decision))
+
+
+class Step1RecoveryBranchTests(unittest.TestCase):
+    """#3250 L3: each refusal branch of the per-chunk check has a test."""
+
+    def test_chunk_counts_must_be_positive_even_for_exact_rows(self):
+        # Proves: a zero chunk count is refused before the exact comparison,
+        # both when every row is exact (the exact path would otherwise offer
+        # it) and when a chunk differs, and an extra row after a quote-settled
+        # chunk's last row is refused.
+        exact = _Step1CancelHarness(PARA_A + "\n\n" + PARA_B + "\n\n" + PARA_C)
+        self.addCleanup(exact.close)
+        _, checkpoint, _ = exact.run_and_cancel(_exact_regions, cancel_after_chunks=2)
+        self.assertEqual([], _refusal_fields(exact, checkpoint))
+        total = len(checkpoint["segmented"])
+        self.assertEqual(["checkpoint.segmented"],
+                         _refusal_fields(exact, dict(checkpoint, segment_chunk_counts=[0, total])))
+        harness = _Step1CancelHarness(CHUNK1_QUOTED + "\n\n" + PARA_A + "\n\n" + PARA_B)
+        self.addCleanup(harness.close)
+        _, checkpoint, _ = harness.run_and_cancel(_drop_comma, cancel_after_chunks=2)
+        self.assertEqual(["quote_presegmented", "clean"], checkpoint["resolutions"])
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        total = len(checkpoint["segmented"])
+        self.assertEqual(["checkpoint.segmented"],
+                         _refusal_fields(harness, dict(checkpoint, segment_chunk_counts=[0, total])))
+        first = checkpoint["segment_chunk_counts"][0]
+        extra = json.loads(json.dumps(checkpoint))
+        extra["segmented"].insert(first, {"type": "NARRATOR", "text": "Nobody wrote this line."})
+        extra["segment_chunk_counts"] = [first + 1, total - first]
+        self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, extra))
+
+    def test_legacy_quote_settled_chunk_before_a_model_chunk_is_checked_exactly(self):
+        # Proves: without chunk counts, a quote-settled chunk that is not the
+        # last must still match its quote marks exactly; the search does not
+        # skip it when no exact end exists.
+        harness = _Step1CancelHarness(CHUNK1_QUOTED + "\n\n" + PARA_A + "\n\n" + PARA_B)
+        self.addCleanup(harness.close)
+        _, checkpoint, _ = harness.run_and_cancel(_drop_comma, cancel_after_chunks=2)
+        self.assertEqual(["quote_presegmented", "clean"], checkpoint["resolutions"])
+        first = checkpoint.pop("segment_chunk_counts")[0]
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        altered = json.loads(json.dumps(checkpoint))
+        narration = [row for row in altered["segmented"][:first] if row["type"] == "NARRATOR" and "," in row["text"]]
+        narration[0]["text"] = narration[0]["text"].replace(",", "", 1)
+        self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, altered))
+
+    def test_model_system_runs_settle_no_chunk_by_quote_marks(self):
+        # Proves: the worker and recovery share one quote decision, and a run
+        # that lets the model find system messages sends every chunk to the
+        # model, so recovery never applies the exact check to it.
+        controls = dict(_QUOTED_OFF, quoted_must_be_spoken=True)
+        self.assertEqual([True, False], worker.get_quote_settled_chunks([CHUNK1_QUOTED, PARA_B], controls))
+        controls["model_system"] = True
+        self.assertEqual([False, False], worker.get_quote_settled_chunks([CHUNK1_QUOTED, PARA_B], controls))
+        self.assertEqual(["model_system", "model_system"],
+                         [reason for _, _, reason in worker.get_step1_quote_decisions(
+                             [CHUNK1_QUOTED, PARA_B], SimpleNamespace(**controls))])
+
+    def test_lexical_model_chunk_is_read_with_the_lexical_classification(self):
+        # Proves: in "lexical" mode recovery reads a model chunk's quoted term
+        # as narration, as segment_chunk's gate does, so the same rows pass both.
+        chunk = ("The old warehouse by the quay was known as “the Lantern House” among the sailors, though "
+                 "nobody remembered why, and the brass lantern above its door had long since gone dark.")
+        params = SimpleNamespace(segmentation="lexical", quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
+                                 auto_quote_roles=False, bracket_roles=None, model_system=False,
+                                 literal_source_preserving=False)
+        analysis = worker.classify_lexical_quote_regions(chunk, worker.analyze_outer_quote_regions(chunk))
+        rows = [{"type": "NARRATOR", "text": region["text"]} for region in analysis["regions"]]
+        rows[-1]["text"] = rows[-1]["text"].replace(",", "", 1)
+        self.assertEqual("LEXICAL_QUOTE", analysis["regions"][1].get("quote_role"))
+        self.assertTrue(worker.validate_segment_for_params(chunk, rows, params, analysis)["passed"])
+        controls = vars(params)
+        for mode, expected in (("lexical", True), ("auto", False)):
+            with self.subTest(segmentation=mode):
+                self.assertIs(expected, worker.is_completed_prefix_matching(
+                    rows, [chunk, CHUNK2], 1, segment_controls=dict(controls, segmentation=mode),
+                    quote_settled=[False], resolutions=["clean"], segment_chunk_counts=[len(rows)]))
+
+    def test_interrupted_cut_trims_chunk_counts_to_the_diagnostic_prefix(self):
+        # Proves: the worker's own resume check reads the chunk counts and labels
+        # only for the chunks it keeps when a diagnostic run failed a later chunk.
+        rows = _exact_regions(PARA_A)
+        checkpoint = {
+            "chunks_done": 2, "stage": "segment", "segmented": rows,
+            "resolutions": ["clean", "fail"], "segment_chunk_counts": [len(rows), 0],
+            "diagnostic_failures": [{"pass": "segment", "chunk": 2}],
+            "diagnostic_segment_resume": {"chunks_done": 1, "segmented_entries": len(rows)},
+        }
+        records = [{"text": text} for text in (PARA_A, PARA_B, CHUNK2)]
+        cut = {"code": "held", "message": "held"}
+        with patch.object(worker, "get_checkpoint_segment_cut", return_value=cut):
+            self.assertIs(cut, worker.get_interrupted_checkpoint_cut(records, checkpoint, dict(_QUOTED_OFF)))
+            with self.assertRaises(ValueError):
+                worker.get_interrupted_checkpoint_cut(records, dict(checkpoint, segmented=rows[:-1] + [
+                    {"type": "NARRATOR", "text": "Nobody wrote this line."}]), dict(_QUOTED_OFF))
+
+    def test_diagnostic_resume_trims_chunk_counts_before_appending(self):
+        # Proves: after a diagnostic run, the retry keeps one chunk count per
+        # kept chunk, so the saved counts still add up to the saved rows.
+        from tests.test_three_pass_checkpoint_recovery import delivery_client
+        from generate_script import LLMGenParams
+        source = "First paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+        chunks = [record["text"] for record in worker.split_into_chunk_records(source, max_size=18)]
+        self.assertEqual(3, len(chunks))
+        params = LLMGenParams(max_tokens=500, segmentation="llm", structured_output="off")
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            path = str(Path(tmp) / "book.json")
+
+            def first(client, model, chunk, params, **kwargs):
+                if chunk == chunks[1]:
+                    kwargs["failure_sink"].append({"low_source_token_recall"})
+                    return []
+                return [{"type": "NARRATOR", "text": chunk}]
+
+            with patch.object(worker, "segment_chunk_adaptively", side_effect=first):
+                worker.run_three_pass(delivery_client(), "fixture", source, params, 18,
+                                      output_path=path, collect_all_failures=True)
+            checkpoint_path = Path(worker.three_pass_checkpoint_path(path))
+            self.assertEqual([1, 0, 1], json.loads(checkpoint_path.read_text())["segment_chunk_counts"])
+            with patch.object(worker, "segment_chunk_adaptively",
+                              side_effect=lambda client, model, chunk, params, **kwargs: [
+                                  {"type": "NARRATOR", "text": chunk}]):
+                worker.run_three_pass(delivery_client(), "fixture", source, params, 18,
+                                      output_path=path, collect_all_failures=True)
+            final = json.loads(checkpoint_path.read_text())
+        self.assertEqual([1, 1, 1], final["segment_chunk_counts"])
+        worker.validate_three_pass_checkpoint(final)
+
+
+class ManualRecoveryAllowanceTests(unittest.TestCase):
+    """A pasted Step 1 reply keeps the missing-run allowance it had before #3250 (Rule 15 move)."""
+
+    def test_pasted_reply_whose_only_finding_is_a_dropped_run_is_accepted(self):
+        # Proves: apply_manual_recovery accepts a pasted reply whose only gate
+        # finding is missing_source_run, as on main, and still refuses a reply
+        # with any other finding.
+        import pass_quality
+        from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
+        case = {"case": "issue-3250-manual", "inputs": {}, "order": [], "expected": {},
+                "observed": {}, "artifacts": {}, "comparison": {}}
+        source = _ledger_paragraph(0)
+        harness = _Harness(case, config=_config(force_segment_llm=True), source_text=source)
+        self.addCleanup(harness.close)
+        command, _receipt_path, _digest, _receipt = harness.admit()
+        harness.worker(command, _factory(_payloads(), fail=("segment",)), policy="fail")
+        checkpoint_path = Path(worker.three_pass_checkpoint_path(str(harness.script_path)))
+        token = script.get_script_recovery_token(json.loads(checkpoint_path.read_text()))
+        dropped_run = [{"type": "NARRATOR", "text": _drop_words(source, 20, 26)}]
+        report = pass_quality.validate_segment_for_controls(source, dropped_run)
+        self.assertEqual({"missing_source_run"}, {finding["code"] for finding in report["findings"]})
+        too_short = [{"type": "NARRATOR", "text": _drop_words(source, 5, 40)}]
+        refused = script.apply_manual_recovery(too_short, "manual", expected_checkpoint_token=token)
+        self.assertFalse(refused["accepted"], refused)
+        self.assertNotEqual({"missing_source_run"},
+                            {finding["code"] for finding in refused["report"]["findings"]})
+        accepted = script.apply_manual_recovery(dropped_run, "manual", expected_checkpoint_token=token)
+        self.assertTrue(accepted["accepted"], accepted)
+
+
+class LegacyPartitionTests(unittest.TestCase):
+    """#3250 L2: checkpoints without `segment_chunk_counts` are partitioned in linear time."""
+
+    def _legacy_checkpoint(self, chunk_total, paragraph=_keeper_paragraph, rows=None):
+        book = "\n\n".join(paragraph(index) for index in range(chunk_total + 1))
+        harness = _Step1CancelHarness(book, chunk_size=600)
+        self.addCleanup(harness.close)
+        receipt, checkpoint, cancelled = harness.run_and_cancel(
+            rows or _sentence_rows_one_word_changed, cancel_after_chunks=chunk_total)
+        self.assertTrue(cancelled)
+        self.assertEqual(chunk_total + 1, receipt["chunk_count"])
+        self.assertEqual(chunk_total, checkpoint["chunks_done"])
+        counts = checkpoint.pop("segment_chunk_counts")
+        return harness, checkpoint, counts
+
+    def _gate_calls(self, harness, checkpoint):
+        import pass_quality
+        real_gate = pass_quality.validate_segment_for_controls
+        calls = []
+
+        def counting(*args, **kwargs):
+            calls.append(1)
+            return real_gate(*args, **kwargs)
+
+        with patch.object(pass_quality, "validate_segment_for_controls", side_effect=counting):
+            fields = _refusal_fields(harness, checkpoint)
+        return fields, len(calls)
+
+    def test_legacy_search_checks_each_chunk_about_once(self):
+        # Proves: with no chunk counts, both resuming and refusing (the last
+        # chunk replaced) run the Step 1 gate at most once per chunk plus one,
+        # at 10 and at 40 chunks: the search grows linearly, not by candidates.
+        for chunk_total in (10, 40):
+            with self.subTest(chunks=chunk_total):
+                harness, checkpoint, counts = self._legacy_checkpoint(chunk_total)
+                fields, valid_calls = self._gate_calls(harness, checkpoint)
+                self.assertEqual([], fields)
+                tampered = json.loads(json.dumps(checkpoint))
+                tampered["segmented"] = tampered["segmented"][:-counts[-1]] + [
+                    {"type": "NARRATOR", "text": "Something else entirely happened here at the end of it."}]
+                fields, refused_calls = self._gate_calls(harness, tampered)
+                self.assertEqual(["checkpoint.segmented"], fields)
+                self.assertLessEqual(valid_calls, chunk_total + 1)
+                self.assertLessEqual(refused_calls, chunk_total + 1)
+
+    def _refused_last_chunk(self, checkpoint, counts):
+        tampered = json.loads(json.dumps(checkpoint))
+        tampered["segmented"] = tampered["segmented"][:-counts[-1]] + [
+            {"type": "NARRATOR", "text": word}
+            for word in "Something else entirely happened here at the end of it".split()]
+        return tampered
+
+    def test_one_word_rows_are_placed_by_runs_read_across_rows(self):
+        # Proves: rows too short to place on their own are placed by six-token
+        # runs read across row breaks. Resuming and refusing each cost at most
+        # one gate call per chunk plus one, at 10 and at 40 chunks. Whole-row
+        # anchors place none of these rows, and refusing then took 2,987 gate
+        # calls at 40 chunks.
+        for chunk_total in (10, 40):
+            with self.subTest(chunks=chunk_total):
+                harness, checkpoint, counts = self._legacy_checkpoint(
+                    chunk_total, _ledger_paragraph, _word_rows_one_word_changed)
+                self.assertEqual(["clean"] * chunk_total, checkpoint["resolutions"])
+                fields, valid_calls = self._gate_calls(harness, checkpoint)
+                self.assertEqual([], fields)
+                self.assertLessEqual(valid_calls, chunk_total + 1)
+                fields, refused_calls = self._gate_calls(harness, self._refused_last_chunk(checkpoint, counts))
+                self.assertEqual(["checkpoint.segmented"], fields)
+                self.assertLessEqual(refused_calls, chunk_total + 1)
+
+    def test_a_run_repeated_from_another_chunk_does_not_place_rows(self):
+        # Proves: a reply that repeats six words of an earlier chunk passes the
+        # Step 1 gate, and its legacy checkpoint still resumes. The repeated
+        # run occurs twice in the saved rows, so it places no row; placing the
+        # copy in chunk 1 made the chunk ends cross and refused the checkpoint.
+        paragraphs = [_ledger_paragraph(index) for index in range(4)]
+        copied = " ".join(paragraphs[0].split()[1:7]) + "."
+
+        def reply(chunk):
+            rows = _sentence_rows_one_word_changed(chunk)
+            if chunk == paragraphs[1]:
+                rows.insert(3, {"type": "NARRATOR", "text": copied})
+            return rows
+
+        harness = _Step1CancelHarness("\n\n".join(paragraphs), chunk_size=600)
+        self.addCleanup(harness.close)
+        receipt, checkpoint, cancelled = harness.run_and_cancel(reply, cancel_after_chunks=3)
+        self.assertTrue(cancelled)
+        self.assertEqual(4, receipt["chunk_count"])
+        self.assertEqual(["clean"] * 3, checkpoint["resolutions"])
+        self.assertIn(copied, [row["text"] for row in checkpoint["segmented"]])
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        checkpoint.pop("segment_chunk_counts")
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+
+    def test_repeated_paragraphs_are_bounded_by_the_gate_length_band(self):
+        # Proves: when no row can be placed (every paragraph is the same text),
+        # the gate's length band still limits each chunk to the ends it could
+        # pass, and the end nearest the chunk's token count is tried first.
+        # With sentence rows, resuming and refusing each cost at most one gate
+        # call per chunk plus one, at 10 and at 40 chunks. With one-word rows a
+        # valid checkpoint resumes with one call per chunk; refusing 6 chunks
+        # costs 60 calls, against 1,412 when each chunk is checked before the
+        # chunks after it.
+        def same(_index):
+            return _keeper_paragraph(0)
+
+        for chunk_total in (10, 40):
+            with self.subTest(chunks=chunk_total):
+                harness, checkpoint, counts = self._legacy_checkpoint(chunk_total, same)
+                fields, valid_calls = self._gate_calls(harness, checkpoint)
+                self.assertEqual([], fields)
+                self.assertLessEqual(valid_calls, chunk_total + 1)
+                fields, refused_calls = self._gate_calls(harness, self._refused_last_chunk(checkpoint, counts))
+                self.assertEqual(["checkpoint.segmented"], fields)
+                self.assertLessEqual(refused_calls, chunk_total + 1)
+        harness, checkpoint, counts = self._legacy_checkpoint(6, same, _word_rows_one_word_changed)
+        fields, valid_calls = self._gate_calls(harness, checkpoint)
+        self.assertEqual([], fields)
+        self.assertLessEqual(valid_calls, 7)
+        fields, refused_calls = self._gate_calls(harness, self._refused_last_chunk(checkpoint, counts))
+        self.assertEqual(["checkpoint.segmented"], fields)
+        self.assertLessEqual(refused_calls, 12 * 7)
+
+    def test_chunk_ending_far_from_its_token_target_still_resumes(self):
+        # Proves: a valid legacy checkpoint whose first chunk ends 14 one-word
+        # rows past its source length is found; a fixed cap of 12 nearest ends missed it.
+        extra = ("indeed", "quietly", "again", "slowly", "outside", "together", "briefly", "softly",
+                 "nearby", "carefully", "finally", "later", "still", "once")
+        long_one, short_two, long_three = (
+            " ".join(_keeper_paragraph(3, sentences=8).split()[:150]) + ".",
+            "Dana nodded at the door and lit the small lamp beside the narrow window before the storm.",
+            " ".join(_keeper_paragraph(9, sentences=8).split()[:150]) + ".")
+
+        def one_word_rows(chunk):
+            if chunk.startswith("Dana"):
+                return [{"type": "NARRATOR", "text": chunk}]
+            words = [{"type": "NARRATOR", "text": word} for word in chunk.split()]
+            return words + [{"type": "NARRATOR", "text": word} for word in extra] if chunk == long_one else words
+
+        chunk_size = max(len(long_one), len(long_three)) + 10
+        self.assertGreater(len(long_one) + len(short_two), chunk_size)
+        harness = _Step1CancelHarness("\n\n".join((long_one, short_two, long_three)), chunk_size=chunk_size)
+        self.addCleanup(harness.close)
+        receipt, checkpoint, cancelled = harness.run_and_cancel(one_word_rows, cancel_after_chunks=2)
+        self.assertTrue(cancelled)
+        self.assertEqual(3, receipt["chunk_count"])
+        self.assertEqual(["clean", "clean"], checkpoint["resolutions"])
+        self.assertEqual(len(long_one.split()) + len(extra), checkpoint["segment_chunk_counts"][0])
+        checkpoint.pop("segment_chunk_counts")
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
 
 
 class CliCompletionBoundaryTests(unittest.TestCase):
@@ -520,6 +1043,7 @@ class CliCompletionBoundaryTests(unittest.TestCase):
             if fail_at == "post_commit":
                 self.assertEqual(new_bytes, active_now)
                 self.assertEqual("complete", manifest_now["status"])
+                self.assertEqual("complete", manifest_now["completion"]["status"])
                 self.assertEqual(hashlib.sha256(active_now).hexdigest(),
                                  manifest_now["publication"]["script_sha256"])
                 self.assertEqual(hashlib.sha256(active_now).hexdigest(),
@@ -561,7 +1085,10 @@ class CliCompletionBoundaryTests(unittest.TestCase):
                     raise RuntimeError("interrupted before unjournaled complete quality manifest write")
                 return real_save_quality(output_path, manifest)
 
+            published = []
+
             def patched_publish(*args, **kwargs):
+                published.append(kwargs)
                 if fail_at == "publish":
                     raise RuntimeError("interrupted before active publish")
                 if fail_at == "before_replace":
@@ -611,6 +1138,10 @@ class CliCompletionBoundaryTests(unittest.TestCase):
                 checkpoint_exists = checkpoint_path.exists()
                 shard_dirs = list(root.glob(checkpoint_path.name + ".parts-*"))
 
+            # The checkpoint it removes is locked for the whole publication.
+            self.assertEqual(1, len(published))
+            self.assertIn(os.path.abspath(checkpoint_path),
+                          [os.path.abspath(path) for path in published[0]["extra_locks"]])
             if fail_at in ("clear_checkpoint", "complete_manifest_write", "post_commit"):
                 self.assertEqual(new_bytes, active_now)
                 self.assertEqual("complete", quality_now["status"])
@@ -624,6 +1155,46 @@ class CliCompletionBoundaryTests(unittest.TestCase):
                 self.assertEqual("verified", quality_now["status"])
                 self.assertIsNotNone(completion_error)
                 self.assertTrue(checkpoint_exists, "interrupted run before publish must preserve checkpoint")
+
+    def test_active_cli_publication_locks_and_journals_its_extras(self):
+        # Proves: publish_active_cli_generation locks the book files and every
+        # extra path, writes the extra file and removes the extra removals in
+        # the same transaction, and refuses an extra that would replace the script.
+        import utils
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, active, old_bytes = self._seed_active_book(root)
+            source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+            new_bytes = json.dumps(self.NEW_SCRIPT, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+            (root / "stale.checkpoint.json").write_text("{}", encoding="utf-8")
+            real_lock = utils.file_lock
+            locked = []
+
+            def recording_lock(path, *args, **kwargs):
+                locked.append(os.path.abspath(path))
+                return real_lock(path, *args, **kwargs)
+
+            def publish(**extras):
+                binding.publish_active_cli_generation(
+                    str(root), new_bytes, str(source), source_sha,
+                    expected_token=books.get_book_operation_token(str(root)),
+                    before_replace=lambda: None, **extras)
+
+            with self.assertRaisesRegex(ValueError, "cannot overwrite annotated_script.json"):
+                publish(extra_replacements={"annotated_script.json": b"[]"})
+            self.assertEqual(old_bytes, active.read_bytes())
+            with patch.object(utils, "file_lock", side_effect=recording_lock):
+                publish(extra_replacements={"extra.manifest.json": b'{"status": "complete"}'},
+                        extra_removals=["stale.checkpoint.json"],
+                        extra_locks=[str(root / "stale.checkpoint.json")])
+            with books.ensure_book_state(str(root)):
+                self.assertEqual(new_bytes, active.read_bytes())
+                self.assertEqual({"status": "complete"},
+                                 json.loads((root / "extra.manifest.json").read_text(encoding="utf-8")))
+                self.assertFalse((root / "stale.checkpoint.json").exists())
+            for name in ("state.json", "annotated_script.json", "chunks.json", binding.BINDING_NAME,
+                         "voice_config.json", "stale.checkpoint.json", "extra.manifest.json"):
+                self.assertIn(os.path.abspath(root / name), locked, name)
 
     def test_single_pass_cli_interrupted_between_each_write_never_reports_wrong_completion(self):
         for label, fail_at in (

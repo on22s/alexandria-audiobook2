@@ -87,6 +87,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_receipt_checkpoint_fingerprint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
+                                  get_quote_settled_chunks, is_spec_literal_source_preserving,
                                   iter_chunk_quote_analyses, get_saved_plan_fields,
                                   get_segment_auto_quote_policy, get_inert_parser_fields,
                                   get_segment_chunk_digests,
@@ -4698,7 +4699,7 @@ def _refuse_recovery_evidence(cause=None, *, field=None, expected=_NOT_COMPARED,
     record_recovery_refusal('evidence', field, expected, found)
     raise AppError(409,
                    'Saved progress could not be verified for resume; the checkpoint was preserved. '
-                   'Start a new run.',
+                   'Start over discards the saved progress and starts a new run.',
                    key='safety.generation.recovery_evidence_refusal') from cause
 
 
@@ -4904,6 +4905,12 @@ def get_spec_auto_quote_policy(spec):
     return get_segment_auto_quote_policy(spec["params"], get_source_cut_plan(spec))
 
 
+def get_spec_segment_controls(spec):
+    """-> the Step 1 controls an admitted run's worker used, for recovery checks."""
+    return dict(spec['params'], auto_quote_roles=get_spec_auto_quote_policy(spec),
+                literal_source_preserving=is_spec_literal_source_preserving(spec))
+
+
 def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=False):
     chunks_done = checkpoint.get('chunks_done')
     chunk_digests = get_segment_chunk_digests(admitted_records)
@@ -4918,14 +4925,15 @@ def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=F
         _refuse_recovery_evidence(
             field='checkpoint.stage.partial_segment' if in_range else 'checkpoint.chunks_done.range',
             expected=len(admitted_records), found=chunks_done)
-    segment_controls = dict(spec['params'])
-    if (spec.get('options') or {}).get('literal_source_preserving'):
-        segment_controls['literal_source_preserving'] = True
+    segment_controls = get_spec_segment_controls(spec)
+    chunk_texts = [record['text'] for record in admitted_records]
     if not _completed_prefix_matches(
-            checkpoint.get('segmented'), [record['text'] for record in admitted_records],
+            checkpoint.get('segmented'), chunk_texts,
             chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec),
             bracket_roles=spec["params"].get("bracket_roles"), model_system=is_model_system_allowed(spec["params"]),
-            segment_controls=segment_controls, resolutions=checkpoint.get('resolutions'),
+            segment_controls=segment_controls,
+            quote_settled=get_quote_settled_chunks(chunk_texts, segment_controls, chunks_done),
+            resolutions=checkpoint.get('resolutions'),
             segment_chunk_counts=checkpoint.get('segment_chunk_counts')):
         _refuse_recovery_evidence(field='checkpoint.segmented')
     params = spec['params']
@@ -5243,8 +5251,7 @@ def _get_interrupted_legacy_cut(checkpoint, state):
     spec = verified['spec']
     records = _get_admitted_chunk_records(prepared, spec)
     try:
-        return get_interrupted_checkpoint_cut(records, checkpoint, dict(
-            spec['params'], auto_quote_roles=get_spec_auto_quote_policy(spec)))
+        return get_interrupted_checkpoint_cut(records, checkpoint, get_spec_segment_controls(spec))
     except ValueError:
         _refuse_recovery_evidence(field='checkpoint.segmented.cut')
 

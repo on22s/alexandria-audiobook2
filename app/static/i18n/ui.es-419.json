@@ -3133,7 +3133,7 @@
   "safety.generation.bracket_roles_book_changed": "El libro activo cambió; recarga la configuración antes de elegir cómo se leen los párrafos entre corchetes.",
   "safety.generation.recovery_changed": "El punto de control de recuperación cambió antes de comenzar.",
   "safety.generation.recovery_destination_refusal": "El lote fallido no se puede vincular de forma única a las filas guardadas; se conservó el punto de control. Inicia una nueva ejecución.",
-  "safety.generation.recovery_evidence_refusal": "No se pudo verificar el progreso guardado para reanudar; se conservó el punto de control. Inicia una nueva ejecución.",
+  "safety.generation.recovery_evidence_refusal": "No se pudo verificar el progreso guardado para reanudar; se conservó el punto de control. Empezar de nuevo descarta el progreso guardado e inicia una nueva ejecución.",
   "safety.generation.recovery_identity_refusal": "Los archivos de recuperación no pertenecen a la misma ejecución guardada; se conservó el punto de control. Inicia una nueva ejecución.",
   "safety.generation.recovery_manifest_changed": "El manifiesto de recuperación cambió; vuelve a cargar la recuperación.",
   "safety.generation.recovery_manifest_mismatch": "El avance guardado y su manifiesto no coinciden; se conservó el punto de control.",

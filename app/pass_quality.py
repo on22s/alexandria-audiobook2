@@ -5286,26 +5286,23 @@ def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles
     return analysis
 
 
-_MODEL_SEGMENT_RESOLUTIONS = frozenset({
-    "clean", "compact", "adaptive_split", "manual",
-    "near_miss", "recombination_near_miss", "context_rescue_near_miss",
+# What the worker records for a chunk its quote marks settled. Every other
+# completed chunk went to the model, or to a hand recovery, and records
+# something else.
+_QUOTE_MARK_RESOLUTIONS = frozenset({
+    "quote_presegmented", "quote_presegmented_repaired",
+    "quote_presegmented_continuation", "quote_forced",
 })
-_NEAR_MISS_SEGMENT_RESOLUTIONS = frozenset({
-    "near_miss", "recombination_near_miss", "context_rescue_near_miss",
-})
 
 
-def is_model_segment_resolution(resolution):
-    """True when Step 1 accepted this chunk through the fidelity gate rather than quote marks alone."""
-    return isinstance(resolution, str) and (
-        resolution in _MODEL_SEGMENT_RESOLUTIONS
-        or resolution.startswith("context_rescue:")
-    )
+def _is_resolution_consistent(resolution, quote_settled):
+    """True when a saved resolution agrees with the recomputed quote decision.
 
-
-def is_near_miss_segment_resolution(resolution):
-    """True when Step 1 accepted this chunk via the exhaustion/recombination near-miss gate."""
-    return isinstance(resolution, str) and resolution in _NEAR_MISS_SEGMENT_RESOLUTIONS
+    Recovery only ever refuses on a disagreement: the label never picks a
+    check, so editing it can make recovery stricter but never looser."""
+    if not isinstance(resolution, str) or resolution == "fail":
+        return False
+    return (resolution in _QUOTE_MARK_RESOLUTIONS) is quote_settled
 
 
 def is_segment_quality_accepted(quality, *, allow_near_miss=False, allow_missing_run=False):
@@ -5465,13 +5462,20 @@ def _get_control_value(controls, key, default):
     return getattr(controls, key, default)
 
 
-def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, resolution=None,
+def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settled,
                                     auto_quote_roles=False, bracket_roles=None, model_system=False,
                                     segmentation="auto", quoted_must_be_spoken=True,
                                     unquoted_must_be_narrator=True, literal_source_preserving=False):
+    """One completed chunk's saved rows against its own source slice.
+
+    A chunk the quote marks settled was never sent to the model: its rows must
+    be the marks' rows, exactly and to the last row. Every other chunk must
+    pass the Step 1 gate outright. The near-miss and missing-run allowances
+    are not offered here: the worker grants them after retries it does not
+    record, so nothing outside the checkpoint could vouch for them (#3250)."""
     if not chunk_rows:
         return False
-    if resolution is not None and not is_model_segment_resolution(resolution):
+    if quote_settled:
         return _get_exact_chunk_end(
             chunk_rows, 0, chunk, analysis,
             auto_quote_roles=auto_quote_roles, model_system=model_system) == len(chunk_rows)
@@ -5483,46 +5487,118 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, resolution=N
         model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
         unquoted_must_be_narrator=unquoted_must_be_narrator,
         literal_source_preserving=literal_source_preserving)
-    return is_segment_quality_accepted(
-        quality, allow_near_miss=is_near_miss_segment_resolution(resolution),
-        allow_missing_run=(resolution == "manual"))
+    return is_segment_quality_accepted(quality)
+
+
+def _get_gate_token_band(source_tokens):
+    """-> (low, high): every row-token total the Step 1 gate's length ratio can accept.
+
+    The gate refuses `output / source` outside [MIN_OUTPUT_SOURCE_RATIO,
+    MAX_OUTPUT_SOURCE_RATIO] in `tokens`, and a row's tokens add up because rows
+    are joined with spaces. One token of slack on each side keeps float
+    rounding from excluding an end the gate would pass."""
+    if not source_tokens:
+        return 0, 0
+    return (max(0, math.floor(MIN_OUTPUT_SOURCE_RATIO * source_tokens) - 1),
+            math.ceil(MAX_OUTPUT_SOURCE_RATIO * source_tokens) + 1)
+
+
+_ANCHOR_RUN_TOKENS = 6
+
+
+def _get_row_chunk_anchors(row_tokens, chunk_tokens):
+    """-> per saved row, the chunk its text comes from, or None.
+
+    A run of `_ANCHOR_RUN_TOKENS` consecutive saved tokens, read across row
+    breaks, anchors every row it touches when the run occurs exactly once in
+    the whole source, lies inside one chunk, and occurs exactly once in the
+    saved rows. The Step 1 gate lets a reply repeat a few words of another
+    chunk (the length band allows 10% extra), but it refuses a chunk whose
+    own reply drops such a run (`missing_source_run`). A copied run therefore
+    appears twice in the saved rows, and neither copy anchors. A row touched
+    by runs from two chunks is left unanchored."""
+    size = _ANCHOR_RUN_TOKENS
+    source = [token for chunk in chunk_tokens for token in chunk]
+    starts = list(itertools.accumulate(map(len, chunk_tokens), initial=0))
+    positions = {}
+    for start in range(len(source) - size + 1):
+        positions.setdefault(tuple(source[start:start + size]), []).append(start)
+    stream = [token for row in row_tokens for token in row]
+    owners = [index for index, row in enumerate(row_tokens) for _ in row]
+    saved_runs = Counter(tuple(stream[start:start + size]) for start in range(len(stream) - size + 1))
+    anchors = [None] * len(row_tokens)
+    conflicted = set()
+    for start in range(len(stream) - size + 1):
+        run = tuple(stream[start:start + size])
+        found = positions.get(run, ())
+        if len(found) != 1 or saved_runs[run] != 1:
+            continue
+        chunk = bisect.bisect_right(starts, found[0]) - 1
+        if found[0] + size > starts[chunk + 1]:
+            continue
+        for row in range(owners[start], owners[start + size - 1] + 1):
+            if row in conflicted:
+                continue
+            if anchors[row] is None:
+                anchors[row] = chunk
+            elif anchors[row] != chunk:
+                anchors[row] = None
+                conflicted.add(row)
+    return anchors
+
+
+def _get_chunk_end_fences(anchors, chunk_count, row_count):
+    """-> per chunk, (first, last) row index its end may take, or None when the anchors cross.
+
+    Chunk i ends after every row anchored to chunk i or earlier, and no later
+    than the first row anchored to a later chunk."""
+    after = [0] * chunk_count
+    before = [row_count] * chunk_count
+    for index, chunk in enumerate(anchors):
+        if chunk is not None:
+            after[chunk] = max(after[chunk], index + 1)
+            if chunk:
+                before[chunk - 1] = min(before[chunk - 1], index)
+    after = list(itertools.accumulate(after, max))
+    before = list(itertools.accumulate(reversed(before), min))[::-1]
+    fences = list(zip(after, before, strict=True))
+    return None if any(first > last for first, last in fences) else fences
 
 
 def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, *,
                                        auto_quote_roles=False, bracket_roles=None,
                                        model_system=False, segment_controls=None,
-                                       resolutions=None, segment_chunk_counts=None):
+                                       quote_settled=None, resolutions=None,
+                                       segment_chunk_counts=None):
     if chunks_done < 0 or chunks_done > len(admitted_chunks):
         return False
     if chunks_done == 0:
         return not segmented
     if not segmented:
         return False
-    if resolutions is not None:
-        if not isinstance(resolutions, list) or any(not isinstance(value, str) for value in resolutions):
-            return False
-        if resolutions:
-            if len(resolutions) < chunks_done:
-                return False
-            chunk_resolutions = resolutions[:chunks_done]
-            if not any(is_model_segment_resolution(value) for value in chunk_resolutions):
-                return False
-        else:
-            chunk_resolutions = [None] * chunks_done
-    else:
-        chunk_resolutions = [None] * chunks_done
+    # The checkpoint never chooses its own check: which chunks the quote marks
+    # settled is recomputed from the source and the run's saved controls.
+    if (not isinstance(quote_settled, (list, tuple)) or len(quote_settled) < chunks_done
+            or any(type(value) is not bool for value in quote_settled[:chunks_done])):
+        return False
+    settled = list(quote_settled[:chunks_done])
+    # The worker records one resolution per completed chunk. A missing, short
+    # or edited list cannot loosen anything; it refuses.
+    if (not isinstance(resolutions, list) or len(resolutions) < chunks_done
+            or not all(map(_is_resolution_consistent, resolutions[:chunks_done], settled))):
+        return False
 
     segmentation = _get_control_value(segment_controls, "segmentation", "auto")
     quoted = bool(_get_control_value(segment_controls, "quoted_must_be_spoken", True))
     unquoted = bool(_get_control_value(segment_controls, "unquoted_must_be_narrator", True))
     literal = bool(_get_control_value(segment_controls, "literal_source_preserving", False))
-    analyses = list(iter_chunk_quote_analyses(
-        admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles))[:chunks_done]
+    analyses = list(itertools.islice(iter_chunk_quote_analyses(
+        admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles), chunks_done))
 
     def check_chunk(index, chunk_rows):
         return _matches_accepted_segment_chunk(
             chunk_rows, admitted_chunks[index], analyses[index],
-            resolution=chunk_resolutions[index], auto_quote_roles=auto_quote_roles,
+            quote_settled=settled[index], auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system,
             segmentation=segmentation, quoted_must_be_spoken=quoted,
             unquoted_must_be_narrator=unquoted, literal_source_preserving=literal)
@@ -5538,63 +5614,72 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     if chunks_done == 1:
         return check_chunk(0, segmented)
 
-    # Pre-fix multi-chunk checkpoints do not store per-chunk row counts.
-    # Partition deterministically by exact end (for deterministic chunks) or
-    # closest cumulative token match (for model chunks) and validate each chunk
-    # through the same Step-1 acceptance gate.
-    cum_tokens = [0]
+    # Checkpoints saved before `segment_chunk_counts` existed: find the chunk
+    # boundaries. A quote-settled chunk has one exact end. A model chunk can
+    # only end inside the gate's length band, after the rows that can only
+    # belong to it and before the rows that can only belong to a later chunk.
+    row_tokens = []
     for row in segmented:
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
             return False
-        cum_tokens.append(cum_tokens[-1] + len(tokens(row["text"])))
-    chunk_token_counts = [len(tokens(chunk)) for chunk in admitted_chunks[:chunks_done]]
+        row_tokens.append(tokens(row["text"]))
+    cum_tokens = list(itertools.accumulate(map(len, row_tokens), initial=0))
+    chunk_tokens = [tokens(chunk) for chunk in admitted_chunks[:chunks_done]]
+    fences = _get_chunk_end_fences(_get_row_chunk_anchors(row_tokens, chunk_tokens), chunks_done, len(segmented))
+    if fences is None:
+        return False
+    # A reply that drops printed speaker labels is measured against other
+    # source text (`_get_label_rewritten_source`): no band, every end is tried.
+    labelled = any(row.get("source_label") for row in segmented)
     seen = {}
+
+    def get_model_chunk_ends(index, cursor, max_end):
+        low, high = (0, math.inf) if labelled else _get_gate_token_band(len(chunk_tokens[index]))
+        first_end, last_end = fences[index]
+        first = max(cursor + 1, first_end, bisect.bisect_left(cum_tokens, cum_tokens[cursor] + low))
+        last = min(max_end, last_end, bisect.bisect_right(cum_tokens, cum_tokens[cursor] + high) - 1)
+        target = cum_tokens[cursor] + len(chunk_tokens[index])
+        return sorted(range(first, last + 1), key=lambda end: (abs(cum_tokens[end] - target), end))
 
     def match_from(index, cursor):
         key = (index, cursor)
         if key in seen:
             return seen[key]
-        if index == chunks_done:
-            result = cursor == len(segmented)
-            seen[key] = result
-            return result
-        remaining = chunks_done - index
-        if len(segmented) - cursor < remaining:
-            seen[key] = False
-            return False
         if index == chunks_done - 1:
             result = check_chunk(index, segmented[cursor:])
-            seen[key] = result
-            return result
-        max_end = len(segmented) - (remaining - 1)
-        res = chunk_resolutions[index]
-        if res is not None and not is_model_segment_resolution(res):
-            end = _get_exact_chunk_end(
-                segmented, cursor, admitted_chunks[index], analyses[index],
-                auto_quote_roles=auto_quote_roles, model_system=model_system)
-            result = bool(end is not None and cursor < end <= max_end and match_from(index + 1, end))
-            seen[key] = result
-            return result
-        target = cum_tokens[cursor] + chunk_token_counts[index]
-        candidates = sorted(
-            range(cursor + 1, max_end + 1),
-            key=lambda end: abs(cum_tokens[end] - target),
-        )[:12]
-        for end in candidates:
-            if check_chunk(index, segmented[cursor:end]) and match_from(index + 1, end):
-                seen[key] = True
-                return True
-        seen[key] = False
-        return False
+        else:
+            max_end = len(segmented) - (chunks_done - index - 1)
+            if settled[index]:
+                end = _get_exact_chunk_end(
+                    segmented, cursor, admitted_chunks[index], analyses[index],
+                    auto_quote_roles=auto_quote_roles, model_system=model_system)
+                result = bool(end is not None and cursor < end <= max_end and match_from(index + 1, end))
+            else:
+                # Descend before checking: the gate runs on a chunk only once
+                # every later chunk has matched behind it, so a refusal costs
+                # one gate call per cursor the last chunk can start from.
+                result = any(match_from(index + 1, end) and check_chunk(index, segmented[cursor:end])
+                             for end in get_model_chunk_ends(index, cursor, max_end))
+        seen[key] = result
+        return result
 
     return match_from(0, 0)
 
 
 def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                  bracket_roles=None, model_system=False,
-                                 segment_controls=None, resolutions=None,
-                                 segment_chunk_counts=None):
-    """A valid saved prefix covers exactly the committed chunks, no more."""
+                                 segment_controls=None, quote_settled=None,
+                                 resolutions=None, segment_chunk_counts=None):
+    """A valid saved prefix covers exactly the committed chunks, no more.
+
+    With `segment_controls`, a chunk the Step 1 gate accepted from the model
+    may differ from its source as far as that gate allows (#3250).
+    `quote_settled` says, per chunk, whether the quote marks settled it
+    without the model; the caller recomputes it from the source
+    (`three_pass_generate.get_quote_settled_chunks`) and never reads it from
+    the checkpoint. The checkpoint's own `resolutions` can only refuse: each
+    must agree with that decision. Without `quote_settled` only the exact
+    comparison applies."""
     if not isinstance(segmented, list) or type(chunks_done) is not int:
         return False
     if segment_chunk_counts is not None:
@@ -5618,8 +5703,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     return _matches_accepted_completed_prefix(
         segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
         bracket_roles=bracket_roles, model_system=model_system,
-        segment_controls=segment_controls, resolutions=resolutions,
-        segment_chunk_counts=segment_chunk_counts)
+        segment_controls=segment_controls, quote_settled=quote_settled,
+        resolutions=resolutions, segment_chunk_counts=segment_chunk_counts)
 
 
 def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_controls=None, **quote_controls):

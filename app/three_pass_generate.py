@@ -10,6 +10,7 @@ from script_recovery_facts import three_pass_checkpoint_path, three_pass_manifes
 from script_recovery_guard import (RECOVERY_CAST_INVALIDATED_DETAIL, SCRIPT_PATH_NAME,
                                    is_script_recovery_cast_invalidated)
 import hashlib
+import itertools
 import json
 import math
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_delta_checkpoint
@@ -2023,6 +2024,34 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
     return (entries, resolution, reason) if with_reason else (entries, resolution)
 
 
+def get_step1_quote_decisions(chunks, controls, quote_analyses=None, *, count=None):
+    """-> (regions, resolution, reason) per chunk: what the quote marks settle before any model call.
+
+    The pass-1 loop and checkpoint recovery both ask here (Rule 15), so recovery
+    learns which chunks the marks settled from the source and the run's saved
+    controls, never from the checkpoint's own `resolutions` (#3250). `controls`
+    is the run's params or a mapping of them. `count` limits the answer to the
+    first chunks; the quote analysis still reads the whole plan."""
+    def read(key):
+        return controls.get(key) if isinstance(controls, Mapping) else getattr(controls, key)
+
+    if quote_analyses is None:
+        quote_analyses = iter_chunk_quote_analyses(
+            chunks, auto_quote_roles=get_segment_auto_quote_policy(controls),
+            bracket_roles=(controls.get("bracket_roles") if isinstance(controls, Mapping)
+                           else getattr(controls, "bracket_roles", None)))
+    pairs = itertools.islice(zip(chunks, quote_analyses), count)
+    return [quote_regions_decision(
+        read("segmentation"), chunk, analysis, read("quoted_must_be_spoken"), read("unquoted_must_be_narrator"),
+        auto_quote_roles=read("auto_quote_roles"), with_reason=True, model_system=is_model_system_allowed(controls))
+        for chunk, analysis in pairs]
+
+
+def get_quote_settled_chunks(chunks, controls, count=None):
+    """-> one bool per chunk: True when its quote marks settled Step 1 without the model."""
+    return [regions is not None for regions, _, _ in get_step1_quote_decisions(chunks, controls, count=count)]
+
+
 def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted_must_be_narrator,
                           *, title_context, auto_quote_roles):
     if mode == "llm":
@@ -2553,6 +2582,14 @@ _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PL
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
 
 
+def is_spec_literal_source_preserving(spec):
+    """True when the admitted run asked for literal source-preserving Step 1.
+
+    The run's options carry the choice, not its params: the worker and
+    recovery both read it here (Rule 15)."""
+    return bool((spec.get("options") or {}).get("literal_source_preserving", False))
+
+
 def get_source_cut_plan(spec):
     if spec and "auto_quote_policy" in spec:
         if spec["auto_quote_policy"] not in NATIVE_QUOTE_PLANS or "relocate_source_cuts" in spec:
@@ -2837,12 +2874,15 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
         records, count, checkpoint['stage'],
         quoted_must_be_spoken=controls['quoted_must_be_spoken'],
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
-    if cut and not is_completed_prefix_matching(
-            segmented, [r['text'] for r in records], count,
-            auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles"),
-            model_system=is_model_system_allowed(controls), segment_controls=controls,
-            resolutions=resolutions, segment_chunk_counts=chunk_counts):
-        raise ValueError('Saved segmentation does not match the interrupted source prefix.')
+    if cut:
+        chunks = [r['text'] for r in records]
+        if not is_completed_prefix_matching(
+                segmented, chunks, count,
+                auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles"),
+                model_system=is_model_system_allowed(controls), segment_controls=controls,
+                quote_settled=get_quote_settled_chunks(chunks, controls, count),
+                resolutions=resolutions, segment_chunk_counts=chunk_counts):
+            raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut
 
 
@@ -4334,11 +4374,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # room for reasoning at all.
     observed_attempts = 0
     progress = RunProgress(planned_calls) if planned_calls else None
-    quote_decisions = [quote_regions_decision(
-        params.segmentation, chunk, analysis,
-        params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-        auto_quote_roles=params.auto_quote_roles, with_reason=True, model_system=is_model_system_allowed(params))
-                       for chunk, analysis in zip(chunks, quote_analyses)]
+    quote_decisions = get_step1_quote_decisions(chunks, params, quote_analyses)
     # The reason each chunk was or was not sent goes to the log (#2729).
     quote_reasons = [reason for _, _, reason in quote_decisions]
     quote_decisions = [(regions, resolution) for regions, resolution, _ in quote_decisions]
@@ -5759,8 +5795,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 params.context_length is None or native_params.context_length < params.context_length):
             raise RunRefusal('context_below_admission',
                              'The loaded context cannot serve the admitted chunk plan; saved progress was preserved.')
-        params.literal_source_preserving = admitted_spec['options'].get(
-            'literal_source_preserving', False)
+        params.literal_source_preserving = is_spec_literal_source_preserving(admitted_spec)
         params.literal_input_sha256 = input_source_sha256
         params.literal_strip_front_matter = admitted_spec['options'].get('strip_front_matter')
         model_name = admitted_spec['model_name']
@@ -6038,19 +6073,11 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         # to. Pin the text writer's newline so a native-CRLF platform cannot
         # emit different bytes than the digest that was validated.
         if chunks_path is not None:
-            from script_selection_binding import publish_active_cli_generation
-            completed_manifest = {
-                **manifest,
-                "status": "complete",
-                "completion": {**manifest["completion"], "status": "complete"},
-                "publication": {
-                    "run_id": run_id,
-                    "script_sha256": hashlib.sha256(script_bytes).hexdigest(),
-                },
-            }
+            from script_selection_binding import get_completed_three_pass_manifest, publish_active_cli_generation
             manifest_rel = os.path.basename(three_pass_manifest_path(output_path))
             manifest_bytes = json.dumps(
-                completed_manifest, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+                get_completed_three_pass_manifest(manifest, run_id, script_bytes),
+                ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
             publish_active_cli_generation(
                 data_dir, script_bytes, args.input_file, publish_source_sha256,
                 expected_token=cli_token, before_replace=require_source_unchanged,

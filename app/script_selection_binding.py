@@ -1258,6 +1258,15 @@ def check_script_selection_binding(raw, book_token, source_sha256, current_scrip
     return {'edited_after_publication': edited}
 
 
+def get_completed_three_pass_manifest(manifest, run_id, script_bytes):
+    """-> a copy of a publishing three-pass manifest, completed for `script_bytes`.
+
+    App publication and active CLI publication both build it here (Rule 15)."""
+    return {**manifest, 'status': 'complete',
+            'completion': {**manifest['completion'], 'status': 'complete'},
+            'publication': {'run_id': run_id, 'script_sha256': hashlib.sha256(script_bytes).hexdigest()}}
+
+
 def publish_generated_script(data_dir, expected_token, expected_source_path,
                              expected_source_sha256, script_bytes, *, expected_run_id,
                              complete_manifest=False, before_replace=None):
@@ -1353,12 +1362,7 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
                 raise ValueError('Generation completion evidence is invalid; edits were preserved') from error
             if blocker:
                 raise ValueError(f'Generation completion evidence is invalid: {blocker}; edits were preserved')
-            manifest['status'] = 'complete'
-            manifest['completion']['status'] = 'complete'
-            manifest['publication'] = {
-                'run_id': expected_run_id,
-                'script_sha256': hashlib.sha256(script_bytes).hexdigest(),
-            }
             replacements[manifest_path.name] = json.dumps(
-                manifest, ensure_ascii=False, indent=2, allow_nan=False).encode()
+                get_completed_three_pass_manifest(manifest, expected_run_id, script_bytes),
+                ensure_ascii=False, indent=2, allow_nan=False).encode()
         _apply_active_publication_locked(data_dir, replacements, old_script, before_replace=before_replace)

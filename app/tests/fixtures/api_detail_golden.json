@@ -450,7 +450,7 @@
     "'Saved occurrence rules need repair; existing data was retained.'",
     "'Saved progress and its manifest disagree; the checkpoint was preserved.'",
     "'Saved progress could not be verified against the source.'",
-    "'Saved progress could not be verified for resume; the checkpoint was preserved. Start a new run.'",
+    "'Saved progress could not be verified for resume; the checkpoint was preserved. Start over discards the saved progress and starts a new run.'",
     "'Saved recovery settings are invalid; start a new run.'",
     "'Saved script identity requires inspection.'",
     "'Saved script identity requires inspection; existing files were preserved.'",

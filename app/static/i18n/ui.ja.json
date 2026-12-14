@@ -3133,7 +3133,7 @@
   "safety.generation.bracket_roles_book_changed": "アクティブな本が変更されました。括弧で囲まれた段落の読み方を選ぶ前に、セットアップを再読み込みしてください。",
   "safety.generation.recovery_changed": "開始前にリカバリチェックポイントが変更されました。",
   "safety.generation.recovery_destination_refusal": "失敗したバッチを保存済みの行に一意に対応付けられません。チェックポイントは保持されています。新しい実行を開始してください。",
-  "safety.generation.recovery_evidence_refusal": "再開のために保存された進行状況を検証できませんでした。チェックポイントは保持されています。新しい実行を開始してください。",
+  "safety.generation.recovery_evidence_refusal": "再開のために保存された進行状況を検証できませんでした。チェックポイントは保持されています。「最初からやり直す」を選ぶと、保存された進行状況は破棄され、新しい実行が始まります。",
   "safety.generation.recovery_identity_refusal": "復旧ファイルが同じ保存済みの実行に属していません。チェックポイントは保持されています。新しい実行を開始してください。",
   "safety.generation.recovery_manifest_changed": "復旧マニフェストが変更されました。復旧情報を再読み込みしてください。",
   "safety.generation.recovery_manifest_mismatch": "保存済みの進捗とマニフェストが一致しません。チェックポイントは保持されています。",
