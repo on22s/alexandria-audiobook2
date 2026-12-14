@@ -2279,8 +2279,17 @@ class ModelSystemTests(unittest.TestCase):
         # paired inside `『…』`, so the window does not take it. The walk stops
         # at a blank line, as the window does, so the `"` after `Now` is the
         # row's own opener and not the closer of the speech in the paragraph
-        # before. These chunks are refused either way; only the masks differ.
+        # before. A partner past the window's far edge encloses the row, so
+        # the edge still crosses the spaces: the `«` before the row and the
+        # `"` after `done` are the row's own. These chunks are refused either
+        # way; only the masks differ.
         for source, rows, expected in (
+                ("Bob nodded. « „Quest „Old Mill“ done» » Run! « Mara said.",
+                 (("NARRATOR", "Bob nodded."), ("SYSTEM", "„Quest „Old Mill“ done"), ("SPOKEN", "Run!"),
+                  ("NARRATOR", "Mara said.")), [{14}, {21}]),
+                ('Mara said, " Run! "„Skill „Dash“ done " Bob nodded.',
+                 (("NARRATOR", "Mara said,"), ("SPOKEN", "Run!"), ("SYSTEM", "„Skill „Dash“ done"),
+                  ("NARRATOR", "Bob nodded.")), [{19}, {26}]),
                 ('Bob nodded. 『Mara: " Run! " „Skill „Dash“ done" she said』',
                  (("NARRATOR", "Bob nodded."), ("SPOKEN", "Mara:"), ("SPOKEN", "Run!"),
                   ("SYSTEM", "Skill „Dash“ done"), ("SPOKEN", "she said")), [set()]),
