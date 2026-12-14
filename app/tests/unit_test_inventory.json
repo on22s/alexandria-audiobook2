@@ -15174,6 +15174,7 @@
     , "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_rewritten_from_and_gold_rewritten_from_need_the_record"
     , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_a_write_that_does_not_verify_on_the_worktree_stops_the_run"
     , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_block_written_after_the_rewrite_is_judged_on_the_worktree"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_check_fails_when_a_reanchored_block_loses_rewritten_from"
     , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_commit_map_pairs_off_main_or_unchanged_are_not_vouched"
     , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_gold_fixture_with_own_provenance_reanchors_before_artifact_gold_hash"
     , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_gold_hashes_that_cannot_be_paired_are_left_alone"
