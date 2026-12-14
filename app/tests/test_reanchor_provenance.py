@@ -820,8 +820,9 @@ class ReanchorProvenanceTests(unittest.TestCase):
         shas = {}
         for suffix, line in (("a", "first"), ("b", "second")):
             gold = fixtures / f"attribution_gold_OLDTOKEN_{suffix}.json"
-            # Same structure, different text: a rename cannot say which is which.
-            gold.write_text(json.dumps({"entries": [dict(entries[0], line=line)]}, indent=2) + "\n",
+            # Same structure, different text that the rewrite changes: a rename
+            # cannot say which archive file became which rewritten one.
+            gold.write_text(json.dumps({"entries": [dict(entries[0], line=f"OLDTOKEN {line}")]}, indent=2) + "\n",
                             encoding="utf-8", newline="\n")
             shas[suffix] = hashlib.sha256(gold.read_bytes()).hexdigest()
             (experiments / f"uses_gold_{suffix}.json").write_text(json.dumps({"meta": {
