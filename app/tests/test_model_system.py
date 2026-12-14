@@ -1547,12 +1547,13 @@ class ModelSystemTests(unittest.TestCase):
 
         import pass_quality
         for message, masked, modes in (
-                ('Quest "Find the “key””', "Quest  Find the “key” ", ("llm", "lexical", "auto")),
+                # Two smallest masks fit; the lowest offsets break the tie (#3130 round 14).
+                ('Quest "Find the “key””', "Quest  Find the “key ”", ("llm", "lexical", "auto")),
                 # Both stray marks after a spaced pair: the pair keeps its marks.
-                ("Quest „ Find the key “ « now ”", "Quest „ Find the key “   now  ", ("llm", "lexical", "auto")),
+                ("Quest „ Find the key “ « now ”", "Quest   Find the key “   now ”", ("llm", "lexical", "auto")),
                 ("Quest 「Find the “key”»", "Quest  Find the “key” ", ("llm", "lexical", "auto")),
                 # Stray marks that pair with each other cross the found pair: keep the pair.
-                ('Quest " “Find the key” » ” now', "Quest   “Find the key”     now", ("llm", "lexical", "auto")),
+                ('Quest " “Find the key” » ” now', "Quest   “Find the key    ” now", ("llm", "lexical", "auto")),
                 ("Skill ‘Dash ‘Hero’ acquired.", "Skill  Dash ‘Hero’ acquired.", ("auto",)),
                 # A stray mark inside the pair: only the stray mark is literal.
                 ("Skill ‘Hero 'Dash acquired.’", "Skill ‘Hero  Dash acquired.’", ("auto",)),
@@ -1581,7 +1582,7 @@ class ModelSystemTests(unittest.TestCase):
         source = f"Bob nodded.\n\n{message}"
         reply = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
         view = get_system_quote_analysis(source, reply, pass_quality.analyze_outer_quote_regions(source))
-        masked = 'Quest  ' + " up" * 2000 + " “Find”     now"
+        masked = 'Quest  ' + " up" * 2000 + " “Find    ” now"
         self.assertEqual(f"Bob nodded.\n\n{masked}", view["system_masked_source"])
 
     def test_stray_mark_inside_pair_and_single_wrapped_double_pair_keep_speech(self):
@@ -1611,11 +1612,11 @@ class ModelSystemTests(unittest.TestCase):
             ("«Notice « “„Quest »Skill Hero«”” acquired", " Notice   “„Quest »Skill Hero«”” acquired",
              ("llm", "lexical", "auto")),
             ("Quest „“ring ring“ now", "Quest „ ring ring“ now", ("llm", "lexical", "auto")),
-            ("Quest „“ ring ring“ now", "Quest „“ ring ring  now", ("llm", "lexical", "auto")),
+            ("Quest „“ ring ring“ now", "Quest „  ring ring“ now", ("llm", "lexical", "auto")),
             ("Quest „the »key “ now", "Quest „the  key “ now", ("llm", "lexical", "auto")),
             ('Quest »wait "Find 「wait gold Skill"« acquired', 'Quest »wait "Find  wait gold Skill"« acquired',
              ("llm", "lexical", "auto")),
-            ("Skill “„ring “ring mark“ Hero” done", "Skill “„ring  ring mark“ Hero” done",
+            ("Skill “„ring “ring mark“ Hero” done", "Skill  „ring “ring mark“ Hero” done",
              ("llm", "lexical", "auto")),
             ("Quest ‘Find “the’ key” now", None, ("llm", "lexical", "auto")),
             ("Skill ‘‘wait wait’ done", None, ("auto",)),
@@ -1801,7 +1802,7 @@ class ModelSystemTests(unittest.TestCase):
         # single quote with stray `’`, German opener-shaped stray `”`, and
         # German deeper closer before a second English pair.
         for msg_extra, expected_extra in (
-                ("Quest »Go!» Go!« now", "Quest »Go!  Go!« now"),
+                ("Quest »Go!» Go!« now", "Quest  Go!» Go!« now"),
                 ("Notice Run! Quest ‘x2 x2 'don't x2’', ring’ now",
                  "Notice Run! Quest ‘x2 x2 'don't x2 ', ring’ now"),
                 ('Quest Dash „＂Run! "gate" ‘Hero…’!＂ ”Run!”!',
@@ -1830,24 +1831,30 @@ class ModelSystemTests(unittest.TestCase):
             fn()
             return time.perf_counter() - start
 
-        # Direct ratio checks on the pairing functions (1,500 vs 3,000 marks).
+        # The smallest-mask search reads at most `_SYSTEM_MASK_SEARCH_BUDGET`
+        # characters per window (#3130 round 14). A row of many strays passes
+        # the budget and keeps every mark (fail closed), so the cost of finding
+        # its marks grows with the row's length, not with the number of masks.
+        def literal_marks(message):
+            return lambda: pass_quality._get_system_literal_marks(
+                f"Bob nodded.\n\n{message}", get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message)))
+
         s_1500 = "Skill " + "‘Dash " * 1500 + "‘Hero’ acquired."
         s_3000 = "Skill " + "‘Dash " * 3000 + "‘Hero’ acquired."
-        t_s1 = time_call(lambda: pass_quality._get_system_single_pairs(s_1500))
-        t_s2 = time_call(lambda: pass_quality._get_system_single_pairs(s_3000))
-        self.assertLessEqual(t_s2, max(t_s1 * 3.0, 0.05),
-                             f"Single-quote pairing grew superlinearly: 1500={t_s1:.4f}s 3000={t_s2:.4f}s")
-
         g_1500 = "Quest " + "„ " * 1500 + "„key“ now"
         g_3000 = "Quest " + "„ " * 3000 + "„key“ now"
-        t_g1 = time_call(lambda: pass_quality._get_system_double_pairs(g_1500))
-        t_g2 = time_call(lambda: pass_quality._get_system_double_pairs(g_3000))
-        self.assertLessEqual(t_g2, max(t_g1 * 3.0, 0.05),
-                             f"German-stray double pairing grew superlinearly: 1500={t_g1:.4f}s 3000={t_g2:.4f}s")
+        for name, short, long in (("single", s_1500, s_3000), ("German", g_1500, g_3000)):
+            with self.subTest(shape=name):
+                self.assertEqual({}, literal_marks(short)())
+                t_1 = time_call(literal_marks(short))
+                t_2 = time_call(literal_marks(long))
+                self.assertLessEqual(t_2, max(t_1 * 3.0, 0.05),
+                                     f"{name} stray search grew superlinearly: 1500={t_1:.4f}s 3000={t_2:.4f}s")
 
-        for message, masked, modes in (
-                (s_1500, "Skill " + " Dash " * 1500 + "‘Hero’ acquired.", ("auto",)),
-                ("Skill ‘Hero’ " + "'em " * 1500 + "acquired.", None, ("auto",))):
+        # Past the budget the row's marks are unverifiable: nothing is masked
+        # and the gate refuses the reply, faithful or flipped (fail closed).
+        # Elision apostrophes are no quote marks, so that row needs no search.
+        for message, unverified in ((s_1500, True), ("Skill ‘Hero’ " + "'em " * 1500 + "acquired.", False)):
             source = f"Bob nodded.\n\n{message}"
             faithful = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
             flip = get_rows(("SPOKEN", "Bob nodded."), ("SYSTEM", message))
@@ -1856,11 +1863,16 @@ class ModelSystemTests(unittest.TestCase):
                 policy = tp.get_segment_auto_quote_policy(params)
                 analysis = next(tp.iter_chunk_quote_analyses([source], auto_quote_roles=policy))
                 view = get_system_quote_analysis(source, faithful, analysis, auto_quote_roles=policy)
-                expected = None if masked is None else f"Bob nodded.\n\n{masked}"
-                self.assertEqual(expected, view.get("system_masked_source"))
-                self.assertTrue(tp.validate_segment_for_params(source, faithful, params, analysis)["passed"])
-                if mode in modes:
-                    self.assertFalse(tp.validate_segment_for_params(source, flip, params, analysis)["passed"])
+                with self.subTest(unverified=unverified, mode=mode):
+                    self.assertIsNone(view.get("system_masked_source"))
+                    self.assertEqual((1,) if unverified else (), view.get("system_unverified_rows", ()))
+                    report = tp.validate_segment_for_params(source, faithful, params, analysis)
+                    self.assertEqual(not unverified, report["passed"])
+                    self.assertEqual([2] if unverified else [], [
+                        finding["entry_number"] for finding in report["findings"]
+                        if finding["code"] == "system_marks_unverified"])
+                    if unverified or mode == "auto":
+                        self.assertFalse(tp.validate_segment_for_params(source, flip, params, analysis)["passed"])
 
     def test_label_prefixed_cjk_message_keeps_its_label_in_a_system_row(self):
         # A row that keeps the printed name is read against the chunk as written.
