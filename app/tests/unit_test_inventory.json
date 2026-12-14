@@ -15165,6 +15165,27 @@
     , "tests.test_readaloud_sync_followups.TerminalAcronymTests.test_split_reaches_the_packaged_smil"
     , "tests.test_readaloud_sync_followups.ZeroLengthTokenBuildTests.test_book_builds_with_zero_length_words"
   ]
+  , "test_reanchor_provenance": [
+    "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_ancestry_rewritten_to_must_match_the_committed_record"
+    , "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_check_harness_provenance_accepts_valid_rewritten_from_and_rejects_malformed"
+    , "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_forged_ancestry_rewritten_to_promotes_nothing_without_a_committed_record"
+    , "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_malformed_history_rewrite_record_is_ignored"
+    , "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_pdnc_context_result_rejects_malformed_gold_rewritten_from"
+    , "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_rewritten_from_and_gold_rewritten_from_need_the_record"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_a_write_that_does_not_verify_on_the_worktree_stops_the_run"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_block_written_after_the_rewrite_is_judged_on_the_worktree"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_check_fails_when_a_reanchored_block_loses_rewritten_from"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_commit_map_pairs_off_main_or_unchanged_are_not_vouched"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_gold_fixture_with_own_provenance_reanchors_before_artifact_gold_hash"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_gold_hashes_that_cannot_be_paired_are_left_alone"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_hand_edited_rewritten_from_fails_check_without_being_rewritten"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_malformed_reanchor_metadata_fails_closed"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_parse_commit_map_rejects_malformed_line_and_writes_atomically"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_reanchor_verifying_blocks_preserves_unverifiable_and_inconsistent"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_running_twice_changes_nothing_and_check_mode_catches_missed_block"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_squash_proof_block_is_counted_unrecheckable_and_still_checked"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_unchanged_gold_fixture_is_kept_without_rewritten_from"
+  ]
   , "test_reasoning_budget": [
     "tests.test_reasoning_budget.NullContentTest.test_a_null_content_response_does_not_raise"
     , "tests.test_reasoning_budget.NullContentTest.test_null_content_classifies_as_escalate_then_overflow"

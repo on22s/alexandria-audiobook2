@@ -71,7 +71,7 @@ p=r/'ab_test_runtime/experiments'/('pdnc_evidence__'+phase+'__local-llamacpp.jso
         # The shell imports the production pilot-state reader before invoking
         # this CPU worker. Keep that import pure and use the actual contract.
         contract_source = REPO / 'app/experiments/pdnc_context_evidence.py'
-        for name in ('pdnc_fixture.py', 'scoring.py', 'stats.py'):
+        for name in ('pdnc_fixture.py', 'provenance.py', 'scoring.py', 'stats.py'):
             shutil.copyfile(REPO / 'app/experiments' / name, self.root / 'app/experiments' / name)
         evaluator.write_text("import runpy\nif __name__ != '__main__':\n"
             + "    globals().update(runpy.run_path(" + repr(str(contract_source)) + "))\n"
