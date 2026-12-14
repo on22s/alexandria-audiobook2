@@ -14311,6 +14311,7 @@
   ]
   , "test_property_log_redaction": [
     "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_every_secret_hidden_by_origin_main_stays_hidden_on_head"
+    , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_every_token_revealed_beyond_origin_main_is_in_closed_word_lists"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_hosts_prefixed_with_ssh_keywords_always_redact"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_numeric_host_aliases_without_count_noun_always_redact"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_property_module_uses_shared_hypothesis_profile"

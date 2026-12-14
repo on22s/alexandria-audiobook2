@@ -2,8 +2,12 @@
 
 Every generated line is passed through both a frozen copy of ``origin/main``'s
 ``get_path_free_text`` (commit ``83de7dcb9``) and the current implementation.
-The core invariant: for every generated line, every secret token hidden by
-``origin/main`` is also hidden by head.
+Two invariants hold on every generated line:
+1. Every secret token hidden by ``origin/main`` stays hidden on head (no secret
+   appears more times on head than on ``origin/main``).
+2. Every word token whose count on head exceeds its count on ``origin/main`` is
+   in the closed restore word lists (or is a small decimal count directly
+   followed by a closed singular/plural count noun).
 
 Deterministic and bounded for CI via ``tests.hypothesis_profile`` (fixed seed,
 derandomized, no database, no deadline). Run locally with a larger budget via::
@@ -12,6 +16,7 @@ derandomized, no database, no deadline). Run locally with a larger budget via::
 
 All generated data is synthetic; no real user, machine, or book names appear.
 """
+from collections import Counter
 import ipaddress
 import posixpath
 import re
@@ -291,6 +296,22 @@ _PROSE_STATUS_WORDS_SET = frozenset((
     'timeout', 'cancel', 'cancelled', 'canceled',
     'request', 'requested', 'interrupt', 'interrupted', 'abort', 'aborted',
 ))
+_CLOSED_COUNT_SINGULAR = frozenset((
+    'worker', 'conflict', 'server', 'host', 'node',
+    'speaker', 'peer', 'chunk', 'file',
+))
+_CLOSED_COUNT_PLURAL = frozenset((
+    'workers', 'conflicts', 'servers', 'hosts', 'nodes',
+    'speakers', 'peers', 'chunks', 'files',
+))
+# Complete closed set of words the post-redaction restore pass may ever reveal
+# beyond origin/main (excluding small decimal counts before closed count nouns).
+_CLOSED_RESTORE_WORDS = (
+    _HOST_STATUS_WORDS_SET
+    | _PROSE_STATUS_WORDS_SET
+    | frozenset(('user', 'host', 'timed', 'authenticating', 'authenticated', 'invalid'))
+)
+_WORD_TOKEN_RE = re.compile(r'\w+')
 _SUFFIXES = (
     '',
     ' port 22',
@@ -304,6 +325,9 @@ _SUFFIXES = (
     ' refused: x',
     ' now',
     ' again',
+    ' error: refused',
+    ' retry',
+    ' request timed out',
     ';',
     ']',
     '|',
@@ -311,8 +335,12 @@ _SUFFIXES = (
     ':',
     '.',
     '/',
+    '!atlas7',
+    '?user-pc',
+    ';zq7box',
+    '..atlas7',
 )
-_FIELD_SEPARATORS = (';', ' ', '] ', '|', '&', ':', '.', '/', '; ', ', ')
+_FIELD_SEPARATORS = (';', ' ', '] ', '|', '&', ':', '.', '/', '; ', ', ', '?', '!')
 
 _PLAIN_SECRETS = (
     'atlas', 'gpubox', 'deploy', 'zq7user', 'zq7host', 'tnr-0', 'node2',
@@ -348,15 +376,20 @@ def _connection_line(draw):
         token = raw_secret
 
     line = prefix + token + suffix
-    # Intentional readability phrase: "connect/Connection to host <status>" without ":" or "port N".
+    # Intentional readability phrase: "connect/Connection to host <status>" with strict H1 boundary.
     is_intentional_host_status = (
         quote_kind == 'none'
         and prefix in ('connect to host ', 'Connection to host ')
         and raw_secret.lower() in _HOST_STATUS_WORDS_SET
-        and suffix not in (' port 22', ':')
-        and not suffix.startswith(':')
+        and suffix in (
+            '', ' failed', ' closed', ' reset', ' dropped', ' unreachable',
+            ' lost', ' timed out', ' refused: x', ' now', ' again',
+            ' error: refused', ' retry', ' request timed out', ';', '.',
+        )
     )
     secrets = [] if is_intentional_host_status else [raw_secret]
+    if suffix in ('!atlas7', '?user-pc', ';zq7box', '..atlas7'):
+        secrets.append(suffix.lstrip('!?;.'))
     return line, secrets
 
 
@@ -367,17 +400,21 @@ def _field_and_escape_line(draw):
     second = draw(st.sampled_from(('atlas', 'zq7host', 'gpubox', 'tnr-0', '10.0.7.7', 'n\u00f6de2')))
     mode = draw(st.sampled_from((
         'bare', 'single', 'double', 'single_trail_bs', 'double_trail_bs',
-        'single_escape', 'double_escape', 'json_pair', 'bracket_pair',
+        'single_escape', 'double_escape', 'single_unclosed_escape', 'double_unclosed_escape',
+        'json_pair', 'bracket_pair',
     )))
     sep = draw(st.sampled_from(_FIELD_SEPARATORS))
-    second_field = draw(st.sampled_from((f"host='{second}'", f'host="{second}"', f'host: {second}', f'user={second}')))
+    second_field = draw(st.sampled_from((
+        f"host='{second}'", f'host="{second}"', f'host: {second}', f'user={second}',
+        f'"host": "{second}"', f'"host"={second}',
+    )))
 
     if mode == 'bare':
         line = f'{prefix}{first}{sep}{second_field}'
         is_intentional_prose = (
             prefix in ('Cancelled by user: ', 'Closed by host: ')
             and first.lower() in _PROSE_STATUS_WORDS_SET
-            and sep in (';', '; ', ' ', ', ', '.')
+            and sep in ('; ', ' ', ', ')
         )
         secrets = [second] if is_intentional_prose else [first, second]
     elif mode == 'single':
@@ -398,6 +435,12 @@ def _field_and_escape_line(draw):
     elif mode == 'double_escape':
         line = f'{prefix}"{first}\\"x"{sep}{second_field}'
         secrets = [first, second]
+    elif mode == 'single_unclosed_escape':
+        line = f"{prefix}'{first}\\'s{sep}{second_field}"
+        secrets = [first, second]
+    elif mode == 'double_unclosed_escape':
+        line = f'{prefix}"{first}\\"s{sep}{second_field}'
+        secrets = [first, second]
     elif mode == 'json_pair':
         escaped_kind = draw(st.sampled_from(('\\"', '\\\\', '\\\\\\"')))
         line = f'{{"user":"{first}{escaped_kind}u","host":"{second}"}}'
@@ -411,15 +454,18 @@ def _field_and_escape_line(draw):
 @st.composite
 def _ssh_auth_line(draw):
     prefix = draw(st.sampled_from(_SSH_AUTH_PREFIXES))
-    user = draw(st.sampled_from(('zq7user', 'deploy', 'user-pc', 'invalid-u', 'n\u00f6de2', 'zq7 x')))
+    user = draw(st.sampled_from((
+        'zq7user', 'deploy', 'user-pc', 'invalid-u', 'n\u00f6de2', 'zq7 x',
+        'CORP\\zq7u', 'zq7/v', 'host:',
+    )))
     quoted_user = draw(st.sampled_from(('none', 'single', 'double')))
     if ' ' in user and quoted_user == 'none':
         quoted_user = 'single'
     user_text = f"'{user}'" if quoted_user == 'single' else f'"{user}"' if quoted_user == 'double' else user
 
-    tail_kind = draw(st.sampled_from(('host', 'from_host', 'comma_ip', 'field_after', 'user_only')))
+    tail_kind = draw(st.sampled_from(('host', 'from_host', 'comma_ip', 'field_after', 'glued_after', 'user_only')))
     host = draw(st.sampled_from(('10.0.7.7', '2001:db8::7', '[2001:db8::7]', 'atlas', 'tnr-0', 'atlas.lan', 'user-pc')))
-    suffix = draw(st.sampled_from(('', ' port 22', ' port 22 [preauth]', '; retry', '.')))
+    suffix = draw(st.sampled_from(('', ' port 22', ' port 22 [preauth]', '; retry', '.', ' /srv/Zq7p/f.mp3')))
 
     if tail_kind == 'host':
         line = f'{prefix}{user_text} {host}{suffix}'
@@ -434,9 +480,53 @@ def _ssh_auth_line(draw):
     elif tail_kind == 'field_after':
         line = f'{prefix}{user_text} host: {host}'
         secrets = [user, host]
+    elif tail_kind == 'glued_after':
+        line = f'{prefix}host: aborted?{host}'
+        secrets = [host]
     else:
         line = f'{prefix}{user_text}{suffix}'
         secrets = [user]
+    if 'Zq7p' in suffix:
+        secrets.append('Zq7p')
+    return line, [s for s in secrets if s not in ('host:',)]
+
+
+@st.composite
+def _scorer_style_mixed_line(draw):
+    """Mixed line combining prefixes, counts/nouns, glued punctuation, quotes, and paths."""
+    lead = draw(st.sampled_from(('', 'ERROR ', '[sshd] ', 'retry 2: ', '{', '/srv/Zq7p/a.log: ')))
+    prefix = draw(st.sampled_from((
+        'connect to host ', 'Connection to host ', 'Connecting to host ',
+        'Connection closed by ', 'Connection reset by ', 'Connection closed by user ',
+        'Connection closed by invalid user ', 'Connection closed by authenticating user ',
+        'Connection to ', 'Connecting to ', 'Failed to resolve ', 'Connection refused by ',
+        'Cancelled by user: ', 'Closed by host: ', 'user=', 'host=',
+    )))
+    secret = draw(st.sampled_from((
+        'zq7', 'atlas7', 'tnr-0', 'user-pc', 'user.example.lan', 'invalid-host',
+        'n\u00f6de2', '10.0.7.7', '2001:db8::7', '42', '1', '2', 'CORP\\zq7u',
+    )))
+    mid = draw(st.sampled_from((
+        'failed', 'lost', 'timeout', 'abort', 'workers', 'worker', 'hosts', 'error', 'retry', 'request',
+        'during', 'port 22', 'host: atlas7', 'user="zq7\\"s host="atlas"',
+    )))
+    sep = draw(st.sampled_from((' ', ';', '!', '?', '..', ', ', ': ', '/', '\\')))
+    tail = draw(st.sampled_from((
+        '', ' port 22', ' (10.0.7.7)', ' retry ' + secret, ' /srv/Zq7q/f.mp3',
+        " \u2018Zq7r\u2019s Dir/a.mp3\u2019",
+    )))
+    line = f'{lead}{prefix}{secret}{sep}{mid}{tail}'
+    secrets = [secret]
+    if 'atlas7' in mid:
+        secrets.append('atlas7')
+    if 'atlas"' in mid:
+        secrets.append('atlas')
+    if 'Zq7p' in lead:
+        secrets.append('Zq7p')
+    if 'Zq7q' in tail:
+        secrets.append('Zq7q')
+    if 'Zq7r' in tail:
+        secrets.append('Zq7r')
     return line, secrets
 
 
@@ -476,7 +566,31 @@ generated_log_line = st.one_of(
     _field_and_escape_line(),
     _ssh_auth_line(),
     _path_with_quotes_and_possessives_line(),
+    _scorer_style_mixed_line(),
 )
+
+
+def _count_secret(secret, text):
+    if re.match(r'\w', secret):
+        return len(re.findall(r'(?<![\w-])' + re.escape(secret) + r'(?![\w-])', text, flags=re.I))
+    return text.count(secret)
+
+
+def _extract_non_redacted_words(text):
+    return _WORD_TOKEN_RE.findall(text.replace('<redacted>', ' '))
+
+
+def _is_allowed_revealed_token(token, head_out):
+    if token.lower() in _CLOSED_RESTORE_WORDS:
+        return True
+    if token.isascii() and token.isdecimal() and len(token) <= 6:
+        nouns = _CLOSED_COUNT_SINGULAR if token == '1' else _CLOSED_COUNT_PLURAL
+        pattern = re.compile(
+            r'(?<!\w)' + re.escape(token) + r'[ \t]+(?:' + '|'.join(sorted(nouns)) + r')(?=[ \t]|$|[,;!?).:](?:[ \t]|$))',
+            re.I,
+        )
+        return pattern.search(head_out) is not None
+    return False
 
 
 class LogRedactionDifferentialProperties(unittest.TestCase):
@@ -486,18 +600,38 @@ class LogRedactionDifferentialProperties(unittest.TestCase):
         base_out = frozen_origin_main_get_path_free_text(line)
         head_out = get_path_free_text(line)
         for secret in secrets:
-            if secret not in base_out:
-                self.assertNotIn(
-                    secret,
-                    head_out,
+            if secret.lower() in _CLOSED_RESTORE_WORDS:
+                continue
+            if _count_secret(secret, head_out) > _count_secret(secret, base_out):
+                if _is_allowed_revealed_token(secret, head_out):
+                    continue
+                self.fail(
                     f'Regression vs origin/main: {secret!r} hidden on base ({base_out!r}) '
-                    f'but leaked on head ({head_out!r}) for input {line!r}',
+                    f'but leaked on head ({head_out!r}) for input {line!r}'
                 )
+
+    @given(generated_log_line)
+    def test_every_token_revealed_beyond_origin_main_is_in_closed_word_lists(self, case):
+        line, _secrets = case
+        base_out = frozen_origin_main_get_path_free_text(line)
+        head_out = get_path_free_text(line)
+        base_counts = Counter(_extract_non_redacted_words(base_out))
+        head_counts = Counter(_extract_non_redacted_words(head_out))
+        extra = head_counts - base_counts
+        for token in extra:
+            self.assertTrue(
+                _is_allowed_revealed_token(token, head_out),
+                f'Disallowed token {token!r} revealed on head ({head_out!r}) '
+                f'vs origin/main ({base_out!r}) for input {line!r}',
+            )
 
     @given(
         st.sampled_from(('Connection to ', 'Connecting to ', 'Failed to resolve ', 'Connection refused by ')),
-        st.sampled_from(('2', '7', '42', '123')),
-        st.sampled_from(('now', 'again', 'reset', 'dropped', 'unreachable', 'lost', 'failed', 'refused: x', 'port 22', '')),
+        st.sampled_from(('1', '2', '7', '42', '123')),
+        st.sampled_from((
+            'now', 'again', 'reset', 'dropped', 'unreachable', 'lost', 'failed',
+            'refused: x', 'port 22', 'error: Connection refused', 'retry', 'request timed out', '',
+        )),
     )
     def test_numeric_host_aliases_without_count_noun_always_redact(self, prefix, num, suffix):
         line = f'{prefix}{num}' + (f' {suffix}' if suffix else '')
@@ -522,7 +656,7 @@ class LogRedactionDifferentialProperties(unittest.TestCase):
 
     def test_property_module_uses_shared_hypothesis_profile(self):
         found = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertGreaterEqual(len(found), 3)
+        self.assertGreaterEqual(len(found), 4)
         for name, configured in found.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, configured, name)
 
