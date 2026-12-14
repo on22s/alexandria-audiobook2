@@ -7,6 +7,7 @@ import hashlib
 import json
 from urllib.parse import urlsplit
 
+from bracket_roles import MODEL_SYSTEM_KEY
 from generate_script import LLMGenParams, get_failover_request_policy
 from three_pass_generate import (LEGACY_CUT_PLAN, NATIVE_QUOTE_PLANS, get_context_cut_plan, get_saved_plan_fields,
                                  get_segment_chunk_digests, get_segment_chunk_records,
@@ -112,7 +113,8 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
                     and not _is_secret_key(key) and key != "auto_quote_roles"
                     # The book's bracket choice only off its default (#2808), so
                     # every receipt admitted before it existed still matches.
-                    and not (key == "bracket_roles" and value is None)}
+                    and not (key == "bracket_roles" and value is None)
+                    and not (key == MODEL_SYSTEM_KEY and value is False)}
     safe_profile = get_safe_llm_profile(llm_profile)
     spec = redact_secrets({
         'model_name': model_name or '', 'chunk_size': chunk_size,

@@ -32,6 +32,7 @@ SYSTEM_SPEAKER = "SYSTEM"
 # The key in the active book's state.json and in a saved book's .meta.json.
 # Present only off the default.
 BRACKET_ROLES_KEY = "three_pass_bracket_roles"
+MODEL_SYSTEM_KEY = "model_system"
 
 _MAX_SPAN_CHARS = 600
 _SPAN_PATTERNS = tuple(
@@ -41,6 +42,42 @@ _SPAN_PATTERNS = tuple(
 # What may stand beside the spans in a whole-bracket paragraph.
 _RESIDUE = re.compile(r"[\s.,!?;:…—–\-~*]+")
 _TOKEN = re.compile(r"\S+")
+
+
+def is_model_system_allowed(controls):
+    """Read the book or run's opt-in. Never enable it from a truthy string."""
+    value = (controls.get(MODEL_SYSTEM_KEY, False) if isinstance(controls, dict)
+             else getattr(controls, MODEL_SYSTEM_KEY, False))
+    if type(value) is not bool:
+        raise ValueError("model_system must be a boolean")
+    return value
+
+
+def is_model_system_row(row, model_system):
+    """Only an opted-in Step 1 row may stand in for either quote role."""
+    return model_system is True and isinstance(row, dict) and row.get("type") == SYSTEM_SPEAKER
+
+
+def is_segment_type_allowed(kind, *, model_system=False):
+    """The same label vocabulary for full text, compact labels, paste and Auto."""
+    return kind in ("NARRATOR", "SPOKEN") or (model_system is True and kind == SYSTEM_SPEAKER)
+
+
+def get_model_system_prompt(controls):
+    if not is_model_system_allowed(controls):
+        return ""
+    return ('\n\nOverride the two-label rule for system messages. '
+            'Use the additional type "SYSTEM" for game windows, status screens and system announcements '
+            'on any line, with or without brackets or quotes. '
+            'Drop the quotation marks around a SYSTEM line as for speech. Keep quotation marks inside the line. '
+            'Keep brackets and every word in source order. '
+            'Keep character speech and narration separate from system messages.')
+
+
+def get_model_system_rows(rows):
+    """Store an accepted SYSTEM label as the fixed voice Pass 2 already knows."""
+    return [{**row, "type": "NARRATOR", BRACKET_ROLE_FIELD: "system"}
+            if is_model_system_row(row, True) else row for row in rows]
 
 
 def get_bracket_roles(value):
@@ -141,7 +178,7 @@ def _locate_rows(chunk, rows):
     return spans
 
 
-def get_bracket_paragraphs(chunk, quote_analysis, roles):
+def get_bracket_paragraphs(chunk, quote_analysis, roles, *, system_rows=(), auto_quote_roles=False):
     """-> [(start, end, shape, role)] for the paragraphs `roles` changes, in order.
 
     A paragraph counts when it is made of spans of one shape and punctuation,
@@ -152,6 +189,10 @@ def get_bracket_paragraphs(chunk, quote_analysis, roles):
     if not roles or not isinstance(chunk, str):
         return []
     quote_analysis = quote_analysis or {}
+    if system_rows:
+        from pass_quality import get_system_quote_analysis
+        quote_analysis = get_system_quote_analysis(
+            chunk, system_rows, quote_analysis, auto_quote_roles=auto_quote_roles)
     regions = [region for region in quote_analysis.get("regions") or () if isinstance(region, dict)]
     narration = [span for region, span in zip(regions, _locate_rows(chunk, regions))
                  if span is not None and region.get("type") == "NARRATOR"]
@@ -224,6 +265,11 @@ def get_bracket_gate_rows(chunk, rows, paragraphs):
 
 
 def _get_bracket_row(row, text, role, origin):
+    if is_model_system_row(row, True):
+        # Keep the Editor's HTML question when the model chose a system message.
+        if role.startswith("hint_"):
+            return {**row, "html_choice": {"model": "story", "role": "system", "origin": origin}}
+        return row
     if role.startswith("hint_"):
         role = role.removeprefix("hint_")
         story = row["type"] == "SPOKEN"
@@ -278,6 +324,10 @@ def get_bracket_role_rows(chunk, rows, paragraphs, *, origin="marks"):
             splits.setdefault(holder, []).append(paragraph)
         elif inside:
             retypes.update((index, paragraph[3]) for index in inside)
+            if any(is_model_system_row(rows[index], True) for index in inside):
+                # The model overrode the book choice. Count the paragraph as read.
+                counts["unapplied"] += 1
+                continue
         else:
             counts["unapplied"] += 1
             continue

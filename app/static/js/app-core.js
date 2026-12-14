@@ -2485,6 +2485,8 @@
         async function loadBracketRoles() {
             const group = document.getElementById('tp-bracket-roles');
             const fields = document.getElementById('tp-bracket-fields');
+            const modelSystem = document.getElementById('tp-bracket-model-system');
+            if (modelSystem) { modelSystem.checked = false; }
             const request = {};
             loadBracketRoles.request = request;
             group.disabled = true;
@@ -2522,15 +2524,21 @@
                     controls.set(shape, select);
                     fields.append(label, select);
                 }
+                if (modelSystem) { modelSystem.checked = view.model_system === true; }
                 group.disabled = !currentBookFilename;
                 group.onchange = async () => {
                     if (group.disabled || loadBracketRoles.request !== request) { return; }
                     group.disabled = true;
                     const choices = Object.fromEntries(Array.from(controls, ([shape, select]) => [shape, select.value]));
                     try {
-                        const saved = await API.post(url, {bracket_roles: choices, expected_book_token: view.book_token});
+                        const body = {bracket_roles: choices, expected_book_token: view.book_token};
+                        if (modelSystem && (modelSystem.checked || view.model_system)) {
+                            body.model_system = modelSystem.checked;
+                        }
+                        const saved = await API.post(url, body);
                         if (loadBracketRoles.request !== request) { return; }
                         view = saved;
+                        if (modelSystem) { modelSystem.checked = view.model_system === true; }
                         for (const [shape, select] of controls) {
                             select.value = view.bracket_roles[shape];
                         }
@@ -4581,7 +4589,7 @@
                 : escapeHtml(t('script.recovery.where-chunk', 'chunk {chunk} of {total}', {chunk: String(detail.failed_chunk), total: String(detail.chunks_total)}));
             const pasteHint = isAttribute
                 ? `${t('script.recovery.attribute-hint', 'Speakers JSON, one per batch entry (n as shown). NARRATOR lines stay NARRATOR.')} <code>[{"n":0,"speaker":"NAME"}, …]</code>`
-                : `${t('script.recovery.segment-hint', 'Segmentation JSON, every word of the source, in order.')} <code>[{"type":"NARRATOR"|"SPOKEN","text":"..."}]</code>`;
+                : `${t('script.recovery.segment-hint', 'Segmentation JSON, every word of the source, in order.')} <code>[{"type":"NARRATOR"|"SPOKEN"${detail.model_system ? '|"SYSTEM"' : ''},"text":"..."}]</code>`;
             const skipLabel = isAttribute ? t('script.recovery.skip-attribute', 'Mark speakers UNKNOWN') : t('script.recovery.skip-segment', 'Narrate as-is');
             panel.style.display = '';
             panel.innerHTML = `

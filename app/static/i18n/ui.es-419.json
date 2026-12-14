@@ -1,4 +1,6 @@
 {
+  "setup.strategy.tp-bracket-model-system.help": "Usa la voz SYSTEM para ventanas de juego, pantallas de estado y anuncios, con o sin corchetes. Se enviarán todos los fragmentos de este libro al modelo salvo si eliges Solo comillas.",
+  "setup.strategy.tp-bracket-model-system.label": "Permitir que el modelo del paso 1 marque cualquier línea como SYSTEM",
   "setup.strategy.tp-bracket-roles.label": "Párrafos entre corchetes",
   "setup.strategy.tp-bracket-roles.help": "Se aplica a párrafos que solo contienen una línea entre corchetes. Narración conserva la lectura habitual. Diálogo busca al hablante en el paso 2. Voz del sistema usa la voz SYSTEM de la pestaña Voces. Los corchetes dentro de una oración o cita no cambian. Si cambias esta opción, el libro sin terminar se reinicia en lugar de reanudarse.",
   "setup.strategy.tp-bracket-role-square.label": "Corchetes [ ]",
@@ -8,6 +10,9 @@
   "setup.strategy.tp-bracket-role.option.narration": "Narración (predeterminado)",
   "setup.strategy.tp-bracket-role.option.speech": "Diálogo",
   "setup.strategy.tp-bracket-role.option.system": "Voz del sistema",
+  "help.field.tp-bracket-model-system.recommend": "Activa esta opción solo si el libro mezcla diálogos y mensajes del sistema. Puede aumentar el costo del modelo. Inicia una nueva generación para cambiar la opción.",
+  "help.field.tp-bracket-model-system.source": "#3130",
+  "help.field.tp-bracket-model-system.what": "La etiqueta SYSTEM tiene prioridad sobre la opción de corchetes para esa línea. Elige la voz en Voces.",
   "help.field.tp-bracket-roles.what": "Si el párrafo solo contiene una línea entre corchetes ([…], <…>, 《…》, 【…】), elige narración, diálogo con un hablante identificado en el paso 2 o la voz SYSTEM.",
   "help.field.tp-bracket-roles.recommend": "Narración. Cambia un tipo de corchete solo si el libro lo usa para una sola cosa, como diálogos en una traducción de aficionados o ventanas de juego en un libro LitRPG. Cada libro conserva su elección. Los libros nuevos comienzan con Narración.",
   "help.field.tp-bracket-roles.source": "#2808",

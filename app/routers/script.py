@@ -63,10 +63,11 @@ from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                 get_failover_llm_config, get_planned_request_context)
 from llm_provider import get_run_fingerprint_identity
 from narrator_prompt import get_valid_narrator_name, is_narrator_attested
-from bracket_roles import (BRACKET_ROLES, BRACKET_ROLES_KEY, BRACKET_SHAPES,
+from bracket_roles import (BRACKET_ROLES, BRACKET_ROLES_KEY, BRACKET_SHAPES, MODEL_SYSTEM_KEY,
                            get_book_bracket_roles, get_bracket_gate_rows,
                            get_bracket_paragraphs, get_bracket_role_rows, get_bracket_roles,
-                           get_html_hint_prompt)
+                           get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
+                           is_model_system_allowed, is_segment_type_allowed)
 from script_preflight import audit_unicode_text
 from source_normalization import normalize_known_source_corruptions
 from three_pass_generate import (_load_three_pass_checkpoint,
@@ -115,7 +116,9 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, index_head_check,
+from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, get_system_mask_views,
+                          get_system_quote_analysis,
+                          index_head_check,
                           is_completed_prefix_matching as _completed_prefix_matches,
                           validate_attribution,
                           validate_instruct, validate_segment_quality)
@@ -3121,6 +3124,7 @@ BracketRolesChoice = create_model(
 class BracketRolesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     bracket_roles: BracketRolesChoice
+    model_system: StrictBool = False
     expected_book_token: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
@@ -3137,9 +3141,11 @@ def _get_bracket_roles_view_locked(data_dir):
     state, token = _read_bracket_roles_state(data_dir)
     try:
         roles = get_book_bracket_roles(state)
+        model_system = is_model_system_allowed(state)
     except ValueError as error:
         raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.", key='error.book.chunk_snapshot_unreadable') from error
     return {"bracket_roles": roles or dict.fromkeys(BRACKET_SHAPES, "narration"),
+            **({MODEL_SYSTEM_KEY: True} if model_system else {}),
             "shapes": list(BRACKET_SHAPES), "roles": list(BRACKET_ROLES), "book_token": token}
 
 
@@ -3167,6 +3173,10 @@ def save_bracket_roles(request):
         if not get_active_book_id(state=state):
             raise AppError(400, 'No input file selected', key='error.generation.no_input')
         updated = {key: value for key, value in state.items() if key != BRACKET_ROLES_KEY}
+        if MODEL_SYSTEM_KEY in request.model_fields_set:
+            updated.pop(MODEL_SYSTEM_KEY, None)
+            if request.model_system:
+                updated[MODEL_SYSTEM_KEY] = True
         if roles := get_bracket_roles(request.bracket_roles.model_dump()):
             updated[BRACKET_ROLES_KEY] = roles
         atomic_json_write(updated, state_path, allow_nonatomic_fallback=False)
@@ -3308,7 +3318,8 @@ def start_book_preflight(background_tasks, request):
             first_person_narrator=request.first_person_narrator if request else None,
             reasoning_effort=get_active_llm_config(config).get("reasoning_effort"),
             cast_file=get_existing_cast_list(source_path),
-            bracket_roles=get_book_bracket_roles(book_state))
+            bracket_roles=get_book_bracket_roles(book_state),
+            model_system=is_model_system_allowed(book_state))
         command.append("--preflight")
         job_id = uuid.uuid4().hex
         receipt = {"job_id": job_id, "status": "running", "book_id": source_book,
@@ -3425,7 +3436,8 @@ def build_generate_script_command(input_file: str, output_path: Optional[str] = 
                                   literal_source_preserving: bool = False,
                                   selection_binding: Optional[dict] = None,
                                   cast_aliases: Optional[bool] = None,
-                                  bracket_roles: Optional[dict] = None) -> List[str]:
+                                  bracket_roles: Optional[dict] = None,
+                                  model_system: bool = False) -> List[str]:
     """Build the one production command used by single and batch generation.
 
     `reasoning_effort` is passed explicitly so three_pass_generate records it
@@ -3450,6 +3462,8 @@ def build_generate_script_command(input_file: str, output_path: Optional[str] = 
         raise ValueError("literal_source_preserving must be a boolean")
     if literal_source_preserving:
         command.append("--literal-source-preserving")
+    if is_model_system_allowed({MODEL_SYSTEM_KEY: model_system}):
+        command.append("--model-system")
     if bracket_roles := get_bracket_roles(bracket_roles):
         # The book's own choice (#2808); absent at the default.
         command.extend(["--bracket-roles", json.dumps(bracket_roles, sort_keys=True)])
@@ -3572,6 +3586,7 @@ def _snapshot_script_sync(request):
             if not isinstance(options, dict):
                 raise ValueError('Generation options are unreadable')
             bracket_roles = get_bracket_roles(options.get('bracket_roles'))
+            model_system = is_model_system_allowed(options)
             expected = source_state.get('script_generation_selection')
             captured = capture_generation_selection(DATA_DIR, source_state.get('input_file_path'))
             if not isinstance(expected, dict) or expected != captured:
@@ -3627,6 +3642,8 @@ def _snapshot_script_sync(request):
             recorded_normalizations = []
         if bracket_roles:
             snapshot_meta[BRACKET_ROLES_KEY] = bracket_roles
+        if model_system:
+            snapshot_meta[MODEL_SYSTEM_KEY] = True
         snapshot_meta.update(get_saved_script_normalization_metadata(
             recorded_normalizations, script_bytes))
         replacements[os.path.basename(metadata)] = json.dumps(
@@ -3686,7 +3703,10 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         }
         if not require_recovery:
             # The book's own bracket choice (#2808); Retry reads the run's below.
-            if bracket_roles := get_book_bracket_roles(safe_load_json(os.path.join(DATA_DIR, 'state.json'), {})):
+            book_state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), {})
+            if is_model_system_allowed(book_state):
+                options[MODEL_SYSTEM_KEY] = True
+            if bracket_roles := get_book_bracket_roles(book_state):
                 options["bracket_roles"] = bracket_roles
             config = load_app_config(CONFIG_PATH)
             settings = get_script_sizing_settings(config)
@@ -3706,6 +3726,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         quotes_only = settings["segmentation"] == "quotes"
         job = {"filename": os.path.basename(input_file), "input_path": input_file,
                "first_person_narrator": options["first_person_narrator"],
+               **({MODEL_SYSTEM_KEY: True} if options.get(MODEL_SYSTEM_KEY) else {}),
                **({"bracket_roles": options["bracket_roles"]} if "bracket_roles" in options else {})}
         if quotes_only:
             job.update(options)
@@ -3760,6 +3781,11 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         options["bracket_roles"] = bracket_roles
                 except ValueError:
                     _refuse_recovery_identity(field='options.bracket_roles')
+                try:
+                    if is_model_system_allowed(stored):
+                        options[MODEL_SYSTEM_KEY] = True
+                except ValueError:
+                    _refuse_recovery_identity(field='options.model_system')
                 options["cast_sha256"] = stored.get("cast_sha256")
                 if "cast_sha256" not in stored and saved_receipt is not None:
                     admitted_options = saved_receipt.get("options")
@@ -3783,6 +3809,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     cast_file=get_run_cast_path() if uses_cast else None,
                     **({"literal_source_preserving": True} if options.get("literal_source_preserving") else {}),
                     bracket_roles=options.get("bracket_roles"),
+                    model_system=is_model_system_allowed(options),
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -4038,6 +4065,17 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 if saved_receipt is not None:
                     mismatch = run_spec_receipt.get_attempt_inputs_mismatch(saved_receipt, receipt)
                     if mismatch is not None:
+                        # The book switch is in options, compared before the spec.
+                        # Only a fresh Generate can supply a changed Setup value.
+                        if not require_recovery and mismatch["field"] == "options":
+                            before, after = mismatch["expected"], mismatch["found"]
+                            try:
+                                changed = is_model_system_allowed(before) != is_model_system_allowed(after)
+                            except ValueError as error:
+                                _refuse_recovery_identity(error, field='receipt.options.model_system.type')
+                            if (changed and isinstance(before, dict) and isinstance(after, dict)
+                                    and {**before, MODEL_SYSTEM_KEY: False} == {**after, MODEL_SYSTEM_KEY: False}):
+                                mismatch = {"field": "spec", "expected": saved_receipt["spec"], "found": receipt["spec"]}
                         _refuse_recovery_receipt_mismatch(mismatch)
                     attempt_id = _get_recovery_attempt_id(current_state, saved_receipt)
                     if saved_receipt.get('run_id') != attempt_id:
@@ -4477,13 +4515,14 @@ def build_recovery_detail(checkpoint):
             unquoted_must_be_narrator=failed.get("unquoted_must_be_narrator", True))
         sys_prompt = (get_auto_segment_prompt(sys_prompt) if failed.get("auto_quote_roles")
                       else apply_segment_gate_controls(sys_prompt, gate_params))
-        sys_prompt += get_html_hint_prompt(failed.get("html_hints"))
+        sys_prompt += get_html_hint_prompt(failed.get("html_hints")) + get_model_system_prompt(failed)
         user_prompt = usr_template.format(chunk=failed["source"])
         unit = {"failed_chunk": failed.get("chunk"), "chunks_total": failed.get("chunks_total"),
                 "source": failed["source"]}
     return {
         "stage": checkpoint.get("stage"),
         "failed_pass": failed.get("pass"),
+        **({MODEL_SYSTEM_KEY: True} if is_model_system_allowed(failed) else {}),
         **unit,
         "chunks_done": checkpoint.get("chunks_done"),
         "failure_codes": failed.get("failure_codes") or [],
@@ -4666,6 +4705,7 @@ def _refuse_recovery_evidence(cause=None, *, field=None, expected=_NOT_COMPARED,
 # element whose label names them. Any other setting is named by its own key.
 _SETUP_SETTING_ELEMENTS = {
     'bracket_roles': 'tp-bracket-roles',
+    MODEL_SYSTEM_KEY: 'tp-bracket-model-system',
     'segment_output_ratio': 'tp-segment-output-ratio',
     'quoted_must_be_spoken': 'tp-quoted-must-be-spoken',
     'unquoted_must_be_narrator': 'tp-unquoted-must-be-narrator',
@@ -4733,7 +4773,7 @@ def get_setup_changes(saved_spec, current_spec):
             if all(not spec.get('profile_output_ceiling') or spec['profile_output_ceiling'] == spec.get('max_tokens')
                    for spec in (saved, current)):
                 continue
-        if key == 'cast_aliases':
+        if key in ('cast_aliases', MODEL_SYSTEM_KEY):
             before, after = before is True, after is True
         elif key == 'keep_scope':
             before, after = before == 'batch', after == 'batch'
@@ -4880,7 +4920,7 @@ def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=F
     if not _completed_prefix_matches(
             checkpoint.get('segmented'), [record['text'] for record in admitted_records],
             chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec),
-            bracket_roles=spec["params"].get("bracket_roles")):
+            bracket_roles=spec["params"].get("bracket_roles"), model_system=is_model_system_allowed(spec["params"])):
         _refuse_recovery_evidence(field='checkpoint.segmented')
     params = spec['params']
     # Older workers could save the failed unit's quote controls without a
@@ -4978,7 +5018,8 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
                                    native_plan=False, native_identity=None):
     """Rebuild the run identity from source + saved settings, not artifacts."""
     config = load_app_config(CONFIG_PATH)
-    settings = resolve_three_pass_generation_settings(config, bracket_roles=options.get('bracket_roles'))
+    settings = resolve_three_pass_generation_settings(
+        config, bracket_roles=options.get('bracket_roles'), model_system=is_model_system_allowed(options))
     llm = get_active_llm_config(config)
     reasoning_effort = get_active_reasoning_effort()
     effective_context = llm.get('context_length')
@@ -5516,6 +5557,12 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             if failed.get('source') != admitted_chunks[chunk - 1]:
                 _refuse_recovery_evidence(field='checkpoint.failed.source',
                                           expected=admitted_chunks[chunk - 1], found=failed.get('source'))
+            try:
+                changed = is_model_system_allowed(failed) != is_model_system_allowed(spec['params'])
+            except ValueError as error:
+                _refuse_recovery_evidence(error, field='checkpoint.failed.model_system.type')
+            if changed:
+                _refuse_recovery_evidence(field='checkpoint.failed.model_system')
             if not legacy and any(
                     failed.get(key, True) is not spec['params'][key]
                     for key in ('quoted_must_be_spoken', 'unquoted_must_be_narrator')):
@@ -5934,7 +5981,9 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             unquoted = failed.get("unquoted_must_be_narrator", True)
             chunk_analysis = marks = None
             policy = get_spec_auto_quote_policy(spec)
-            bracket_roles = get_bracket_roles(((spec or {}).get("params") or {}).get("bracket_roles"))
+            controls = (spec or {}).get("params") or {}
+            bracket_roles = get_bracket_roles(controls.get("bracket_roles"))
+            model_system = is_model_system_allowed(controls)
             if admitted_records:
                 analyses = iter_chunk_quote_analyses(
                     [record["text"] for record in admitted_records], auto_quote_roles=policy or False,
@@ -5950,22 +5999,33 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                            for r in marks["regions"] if r.get("text", "").strip()]
             # The run's bracket choice (#2808), read and applied as generation
             # does: the gate reads its view, and the saved rows carry the role.
-            bracket_paragraphs = (get_bracket_paragraphs(
-                failed["source"], chunk_analysis or analyze_outer_quote_regions(failed["source"]),
-                bracket_roles) if bracket_roles and isinstance(entries, list) else [])
-            # Step 1's analysis carries the opening depth and limits unpaired
-            # stretches to Auto, with the same book-end handling (#2713, #2815).
-            report = validate_segment_quality(
-                failed["source"], get_bracket_gate_rows(failed["source"], entries, bracket_paragraphs)
-                if bracket_paragraphs else entries, source_cut=source_cut,
-                quote_analysis=chunk_analysis,
-                auto_quote_roles=policy if chunk_analysis and chunk_analysis.get("auto_quote_spans") else False,
-                quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
+            if model_system and isinstance(entries, list):
+                chunk_analysis = get_system_quote_analysis(
+                    failed["source"], entries, chunk_analysis or analyze_outer_quote_regions(
+                        failed["source"], auto_quote_roles=policy or False), auto_quote_roles=policy or False)
+            # Each smallest SYSTEM mask is one reading of the chunk, with its
+            # own bracket view; the reply must pass under each (#3130).
+            reports = []
+            for number, view in enumerate(get_system_mask_views(chunk_analysis)):
+                paragraphs = (get_bracket_paragraphs(
+                    failed["source"], view or analyze_outer_quote_regions(failed["source"]), bracket_roles)
+                    if bracket_roles and isinstance(entries, list) else [])
+                if not number:
+                    bracket_paragraphs = paragraphs
+                # Step 1's analysis carries the opening depth and limits unpaired
+                # stretches to Auto, with the same book-end handling (#2713, #2815).
+                reports.append(validate_segment_quality(
+                    failed["source"], get_bracket_gate_rows(failed["source"], entries, paragraphs)
+                    if paragraphs else entries, source_cut=source_cut, model_system=model_system,
+                    quote_analysis=view,
+                    auto_quote_roles=policy if view and view.get("auto_quote_spans") else False,
+                    quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted))
             # A dropped run of words (#1921) triggers retries during generation;
             # a pasted recovery reply with only that finding is accepted as before.
-            if not report.get("passed") and {
-                    finding.get("code") for finding in report.get("findings") or []} != {"missing_source_run"}:
-                return {"accepted": False, "report": report}
+            for report in reports:
+                if not report.get("passed") and {
+                        finding.get("code") for finding in report.get("findings") or []} != {"missing_source_run"}:
+                    return {"accepted": False, "report": report}
             if pass_fallback and is_marks_split_unvouched(marks):
                 # Skip may not guess where the quote decision abstains, with
                 # or without the quote controls (#2700).
@@ -5976,6 +6036,8 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             if bracket_paragraphs:
                 rows, _ = get_bracket_role_rows(
                     failed["source"], rows, bracket_paragraphs, origin="marks" if pass_fallback else "paste")
+            if model_system:
+                rows = get_model_system_rows(rows)
             checkpoint["segmented"] = list(checkpoint.get("segmented") or []) + rows
             checkpoint["chunks_done"] = int(failed["chunk"])
             resolutions = list(checkpoint.get("resolutions") or [])
@@ -6129,15 +6191,17 @@ async def generate_script_inject(request: InjectSegmentationRequest):
                               if key in e})
             entries.append(entry)
     else:
+        model_system = is_model_system_allowed(checkpoint["failed"])
         for i, e in enumerate(request.entries):
             if (not isinstance(e, dict) or not isinstance(e.get("type"), str)
                     or not isinstance(e.get("text"), str)):
                 _refuse_recovery_evidence(field='entries.pass1')
             kind = e["type"].strip().upper()
             text = e["text"].strip()
-            if kind not in ("NARRATOR", "SPOKEN") or not text:
+            if not is_segment_type_allowed(kind, model_system=model_system) or not text:
+                labels = "NARRATOR, SPOKEN or SYSTEM" if model_system else "NARRATOR or SPOKEN"
                 raise HTTPException(status_code=422,
-                                    detail=f"Entry {i + 1}: type must be NARRATOR or SPOKEN and text non-empty.")
+                                    detail=f"Entry {i + 1}: type must be {labels} and text non-empty.")
             entries.append({"type": kind, "text": text})
     if not entries:
         raise HTTPException(status_code=422, detail="No entries supplied.")
@@ -7120,6 +7184,7 @@ class BatchScriptTask(BaseModel):
     first_person_narrator: Optional[str] = None
     # This book's choice for whole-bracket paragraphs (#2808); absent is narration.
     bracket_roles: Optional[BracketRolesChoice] = Field(default=None, exclude_if=lambda value: value is None)
+    model_system: StrictBool = Field(default=False, exclude_if=lambda value: not value)
 
 class BatchScriptRequest(BaseModel):
     tasks: List[BatchScriptTask] = Field(max_length=MAX_SCRIPT_BATCH_ITEMS)
@@ -7197,6 +7262,7 @@ def get_batch_script_request_jobs(request, config):
             reserved.add(output["output_path"])
         jobs.append({**output, "filename": task.filename, "input_path": source,
                      "first_person_narrator": get_valid_narrator_name(task.first_person_narrator),
+                     **({MODEL_SYSTEM_KEY: True} if task.model_system else {}),
                      **({"bracket_roles": roles} if (roles := get_bracket_roles(
                          task.bracket_roles.model_dump() if task.bracket_roles is not None else None))
                         else {}),
@@ -7397,6 +7463,8 @@ def get_batch_script_sizing(job, text, settings, context, context_windows, cast_
         settings = {**settings, "literal_source_preserving": True}
     if job.get("first_person_narrator"):
         settings = {**settings, "first_person_narrator": job["first_person_narrator"]}
+    if is_model_system_allowed(job):
+        settings = {**settings, MODEL_SYSTEM_KEY: True}
     if job.get("bracket_roles"):
         settings = {**settings, "bracket_roles": job["bracket_roles"]}
     settings = get_cast_sizing_settings(settings, cast_path, job.get("cast_list_settings"))
@@ -7727,6 +7795,7 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
         cast_aliases=(job.get("cast_list_settings") or {}).get("incremental"),
         **({"literal_source_preserving": True} if job.get("literal_source_preserving") else {}),
         bracket_roles=job.get("bracket_roles"),
+        model_system=is_model_system_allowed(job),
     )
     command.extend(["--batch-source-snapshot", source, digest,
                     "--batch-config-sha256", config_digest])
@@ -7853,6 +7922,7 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                          "cast_list_settings": prepared_jobs[i]["cast_list_settings"],
                          **({"literal_source_preserving": True} if getattr(request, "literal_source_preserving", False) else {}),
                          "first_person_narrator": prepared_jobs[i]["first_person_narrator"],
+                         **({MODEL_SYSTEM_KEY: True} if prepared_jobs[i].get(MODEL_SYSTEM_KEY) else {}),
                          **({"bracket_roles": prepared_jobs[i]["bracket_roles"]}
                             if prepared_jobs[i].get("bracket_roles") else {}),
                          "prepared_source": prepared_jobs[i].get("prepared_source"),
