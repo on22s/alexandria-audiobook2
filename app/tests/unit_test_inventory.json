@@ -11212,7 +11212,8 @@
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_worker_report_carries_skip_reasons_to_the_verdict"
   ]
   , "test_log_privacy_followups": [
-    "tests.test_log_privacy_followups.DiagnosticLogs.test_adversarial_long_lines_stay_linear"
+    "tests.test_log_privacy_followups.DiagnosticLogs.test_additive_redaction_returns_new_names_without_mutating_inputs"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_adversarial_long_lines_stay_linear"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_apostrophes_preserve_prose_and_do_not_end_paths"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_connection_errors_hide_host_fields_and_ports_but_keep_file_names"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_connection_hosts_need_address_or_hyphen_evidence"
@@ -11229,14 +11230,17 @@
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_login_scan_starts_only_at_a_user_boundary"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_no_new_leak_table_redacts_every_synthetic_secret_shape"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_openssh_addresses_keep_failure_and_filename"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_origin_main_host_repeats_are_not_split_by_additive_names"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_peer_addresses_and_malformed_host_repeats"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_plain_connection_status_does_not_hide_later_prose"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_prefixed_paths_hide_folders_in_messages_and_tracebacks"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_prose_user_colon_user_repeats_curly_quotes_and_json_escapes"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_ssh_and_host_fields_keep_the_reason_and_file"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_ssh_authenticated_and_invalid_user_connection_closed"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_surviving_mutant_rows"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_two_lock_timeouts_on_one_line_stay_separate"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_user_field_keeps_the_reason_and_file"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_whitespace_runs_before_port_keep_the_port_guard"
     , "tests.test_log_privacy_followups.EditorLogs.test_drift_failure"
     , "tests.test_log_privacy_followups.EditorLogs.test_drift_flag_keeps_score_and_reference_name"
     , "tests.test_log_privacy_followups.EditorLogs.test_epub_progress_is_safe_in_live_and_saved_logs"
@@ -14314,6 +14318,7 @@
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_every_token_revealed_beyond_origin_main_is_in_closed_word_lists"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_hosts_prefixed_with_ssh_keywords_always_redact"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_numeric_host_aliases_without_count_noun_always_redact"
+    , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_overlap_user_names_never_split_origin_main_hosts"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_property_module_uses_shared_hypothesis_profile"
   ]
   , "test_property_recovery_boundaries": [

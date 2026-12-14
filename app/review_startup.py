@@ -567,8 +567,8 @@ _STRICT_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?).](?:[ \t]|$)))"
 _STRICT_COUNT_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?).:](?:[ \t]|$)))"
 _STRICT_BOUNDARY_RE = re.compile(r"(?:[ \t]+|$|[,;!?).](?:[ \t]|$))")
 _STRICT_END_OR_PUNCT = re.compile(r"(?:$|[,;!?).](?:[ \t]|$))")
-_HOST_STATUS_FOLLOW = re.compile(r"(?:[ \t]+(?!port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$))", re.I)
-_TIMED_OUT_FOLLOW = re.compile(r"[ \t]+out(?=(?:[ \t]+(?!port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$)))", re.I)
+_HOST_STATUS_FOLLOW = re.compile(r"(?:[ \t]+(?![ \t]|port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$))", re.I)
+_TIMED_OUT_FOLLOW = re.compile(r"[ \t]+out(?=(?:[ \t]+(?![ \t]|port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$)))", re.I)
 _PROSE_COLON_LEAD = re.compile(r"(?:^|[\s(\[{;,])(?:Connection[ \t]+)?(?:cancell?ed|closed)[ \t]+by[ \t]+$", re.I)
 _PROSE_COLON_FIELD = re.compile(r"^(?:user|host)[ \t]*:[ \t]*([a-z]+)$", re.I)
 _PROSE_COLON_AFTER_USER = re.compile(rf":[ \t]*([a-z]+){_STRICT_BOUNDARY}", re.I)
@@ -581,16 +581,12 @@ _USER_WORD_AFTER_RE = re.compile(r"[ \t]+user(?=[ \t]+)", re.I)
 _SPACES_RE = re.compile(r"[ \t]+")
 
 # Additive pass helpers (#3157, #3161): strictly more redacting than origin/main.
-_FIELD_OPEN_RE = re.compile(
-    r"""[\s;,|&(\[{]['"]?(?:user|host(?:name)?|server_hostname|remote_host|host_name)['"]?[ \t]*[:=][ \t]*['"]""",
-    re.I,
-)
 _SSH_AUTH_NON_HOST_RE = re.compile(
     r"(?:port[ \t]+\d+\b|\[preauth\](?=[\s,;)}!?]|$)"
     r"|(?:in|from|to|then|and|or|during|before|after|while|cannot|open|lock)(?=[ \t]|$)"
     r"|connect(?:ion|ing)?(?=[ \t]|$)|ssh(?=[ \t]|$)|cancell?ed(?=[ \t]|$)|error(?=[ \t]*:)"
     rf"|(?:{'|'.join(sorted(_HOST_STATUS_WORDS))}|timed[ \t]+out)"
-    r"(?=(?:[ \t]+(?!port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$)))"
+    r"(?=(?:[ \t]+(?![ \t]|port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$)))"
     r"|(?:user|host(?:name)?|server_hostname|remote_host|host_name)[ \t]*[:=]"
     r"|[\w.-]+:(?!:)(?=[\s'\"\u2018\u2019\u201c\u201d]|$))",
     re.I,
@@ -712,7 +708,7 @@ def _find_open_curly_quote(prefix, rest):
 
 
 def _absorb_escaped_quoted_tails(line, marker, slots, slot_re):
-    """Absorb escaped-quote fragments up to a real closing quote without crossing any marker or field."""
+    """Absorb escaped-quote fragments up to a real closing quote without crossing any marker."""
     if marker not in line:
         return line
     out = []
@@ -734,13 +730,10 @@ def _absorb_escaped_quoted_tails(line, marker, slots, slot_re):
         first = line[pos]
         if first.isspace() or first in ',;)]}|&:/' or line.startswith(marker, pos):
             continue
-        # Scan linearly for the real closing quote, never crossing a marker or a new field opener.
+        # Scan linearly for the real closing quote, never crossing a marker.
         limit = line.find(marker, pos)
         if limit < 0:
             limit = n
-        field_match = _FIELD_OPEN_RE.search(line, pos, limit)
-        if field_match is not None:
-            limit = field_match.start()
         idx = pos
         close_end = None
         while idx < limit:
@@ -763,9 +756,13 @@ def _absorb_escaped_quoted_tails(line, marker, slots, slot_re):
     return ''.join(out)
 
 
-def _apply_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slot_re, extra_hosts,
-                                            ssh_restorable_slots):
-    """Apply additive #3157 SSH auth/user-conn and bare IP-before-port redactions on Pass-1 output."""
+def _apply_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slot_re):
+    """Apply additive #3157 SSH auth/user-conn and bare IP-before-port redactions on Pass-1 output.
+
+    Returns (line, new_hosts, restorable_slot_ids); inputs are not mutated (Rule 17).
+    """
+    extra_hosts = set()
+    ssh_restorable_slots = set()
     if marker in line and 'connection ' in line.lower():
         out = []
         pos = 0
@@ -878,7 +875,7 @@ def _apply_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, s
             return plain_marker
 
         line = _PORT_ADDRESS_RE.sub(_replace_port_address, line)
-    return line
+    return line, extra_hosts, ssh_restorable_slots
 
 
 def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots):
@@ -1183,15 +1180,20 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     lines = [clean(line) for line in text.split('\n')]
     # Additive Pass 2a + 2c (strictly more redacting than origin/main).
     lines = [_absorb_escaped_quoted_tails(line, marker, slots, slot_re) for line in lines]
-    lines = [
-        _apply_additive_ssh_and_port_redactions(
-            line, marker, plain_marker, slots, slot_re, extra_hosts, ssh_restorable_slots,
+    redacted_lines = []
+    for line in lines:
+        line, new_hosts, restorable_ids = _apply_additive_ssh_and_port_redactions(
+            line, marker, plain_marker, slots, slot_re,
         )
-        for line in lines
-    ]
-    text = '\n'.join(lines)
+        extra_hosts.update(new_hosts)
+        ssh_restorable_slots.update(restorable_ids)
+        redacted_lines.append(line)
+    text = '\n'.join(redacted_lines)
     # Pass 2d: SSH and urllib3 can repeat the host (and user repeats) in the failure reason.
-    text = redact_known_tokens(text, hosts | extra_hosts, replacement=plain_marker)
+    # Hide origin/main's hosts in their own pass first, then the additive names, so a
+    # longer new name can never split a host origin/main hides whole (H1).
+    text = redact_known_tokens(text, hosts, replacement=plain_marker)
+    text = redact_known_tokens(text, extra_hosts - hosts, replacement=plain_marker)
     # Pass 3: restore only closed-set readable words/counts, then finalize markers.
     return '\n'.join(
         _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots)

@@ -5,6 +5,7 @@ import io
 import json
 import os
 import posixpath
+import re
 import socket
 import sys
 import time
@@ -684,6 +685,58 @@ class DiagnosticLogs(unittest.TestCase):
         for message, expected in cases:
             with self.subTest(message=message):
                 self.assertEqual(expected, get_path_free_text(message))
+
+    def test_origin_main_host_repeats_are_not_split_by_additive_names(self):
+        # H1: main's reused host is hidden in its own pass before additive user/host repeats.
+        cases = [
+            ('host=zq7.lan user=lan.ops1 retry zq7.lan.ops1',
+             '<redacted> <redacted> retry <redacted>.ops1'),
+            ('connect to host web.corp port 22\nuser=corp.admin1 failed: web.corp.admin1',
+             'connect to host <redacted> port 22\n<redacted> failed: <redacted>.admin1'),
+            ('Connection closed by invalid user lan.ops1 10.0.0.9 port 22; '
+             'Permanently added zq7.lan; zq7.lan.ops1',
+             'Connection closed by invalid user <redacted> <redacted> port 22; '
+             'Permanently added <redacted>; <redacted>.ops1'),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
+    def test_whitespace_runs_before_port_keep_the_port_guard(self):
+        # L1: any whitespace run before `port N` counts the same as one space.
+        cases = [
+            ('connect to host failed  port 22', 'connect to host <redacted>  port 22'),
+            ('connect to host failed\t\tport 22', 'connect to host <redacted>\t\tport 22'),
+            ('Connection to host timed out  port 22', 'Connection to host <redacted> out  port 22'),
+            ('Connection closed by invalid user zq7 failed  port 22',
+             'Connection closed by invalid user <redacted> <redacted>  port 22'),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
+    def test_surviving_mutant_rows(self):
+        # L3: rows that kill the five real-behaviour surviving mutants.
+        cases = [
+            ('Connecting to \uff12 workers', 'Connecting to <redacted> workers'),
+            ('Connecting to 1234567 workers', 'Connecting to <redacted> workers'),
+            ('Connection closed by user: atlas', 'Connection closed by <redacted>: atlas'),
+            ('Connection closed by invalid user zq7 failed',
+             'Connection closed by invalid user <redacted> failed'),
+            ('Connecting to 2 Workers', 'Connecting to 2 Workers'),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
+    def test_additive_redaction_returns_new_names_without_mutating_inputs(self):
+        # L2 (Rule 17): the additive pass returns new hosts/restorable ids instead of mutating inputs.
+        cleaned, new_hosts, restorable_ids = review_startup._apply_additive_ssh_and_port_redactions(
+            '10.0.0.1 port 22', '\x00', '\x00\x03\x00', [], re.compile(r'x'),
+        )
+        self.assertEqual('\x00\x03\x00 port 22', cleaned)
+        self.assertEqual({'10.0.0.1'}, new_hosts)
+        self.assertEqual(set(), restorable_ids)
 
     def test_counts_host_failure_words_and_quoted_speakers_stay_readable(self):
         cases = [

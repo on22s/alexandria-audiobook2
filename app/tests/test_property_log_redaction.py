@@ -561,12 +561,51 @@ def _path_with_quotes_and_possessives_line(draw):
     return line, secrets
 
 
+_OVERLAP_HEADS = ('ci', 'zq7', 'kq9', 'gw4')
+_OVERLAP_SHARED = ('ops7', 'web1', 'lan2', 'corp')
+_OVERLAP_TAILS = ('atlas', 'corp7', 'build9', 'models')
+
+
+@st.composite
+def _overlap_host_user_line(draw):
+    """A user name continues the host's dotted name (H1 overlap family)."""
+    head = draw(st.sampled_from(_OVERLAP_HEADS))
+    shared = draw(st.sampled_from(_OVERLAP_SHARED))
+    tail = draw(st.sampled_from(_OVERLAP_TAILS))
+    host = f'{head}.{shared}'
+    user = f'{shared}.{tail}'
+    host_field = draw(st.sampled_from((
+        f'host={host}',
+        f'connect to host {host} port 22',
+        f'host: "{host}"',
+        f'Permanently added {host}',
+        f'getaddrinfo failed for {host}',
+    )))
+    user_field = draw(st.sampled_from((
+        f'user={user}',
+        f"user: '{user}'",
+        f'Connection closed by invalid user {user} 10.9.1.4 port 22',
+        f'Connection closed by user {user} 10.9.1.4 port 22',
+        f'"user": "{user}"',
+        f'Connection reset by authenticating user {user}',
+    )))
+    fields = [host_field, user_field]
+    if draw(st.booleans()):
+        fields.reverse()
+    field_sep = draw(st.sampled_from((' ', '; ', '\n')))
+    chain = f'{host}.{tail}' if draw(st.booleans()) else f'{host}.{tail}.x2'
+    tail_sep = draw(st.sampled_from((' retry ', '; ', '\n', ' then ')))
+    line = field_sep.join(fields) + tail_sep + chain
+    return line, [host, user, head, shared, tail]
+
+
 generated_log_line = st.one_of(
     _connection_line(),
     _field_and_escape_line(),
     _ssh_auth_line(),
     _path_with_quotes_and_possessives_line(),
     _scorer_style_mixed_line(),
+    _overlap_host_user_line(),
 )
 
 
@@ -653,6 +692,27 @@ class LogRedactionDifferentialProperties(unittest.TestCase):
         head_out = get_path_free_text(line)
         self.assertNotIn(host, base_out)
         self.assertNotIn(host, head_out, f'{host!r} leaked in {head_out!r} for {line!r}')
+
+    @given(_overlap_host_user_line())
+    def test_overlap_user_names_never_split_origin_main_hosts(self, case):
+        # H1: a longer additive user repeat must not split a host origin/main hides whole.
+        line, secrets = case
+        base_out = frozen_origin_main_get_path_free_text(line)
+        head_out = get_path_free_text(line)
+        for secret in secrets:
+            if _count_secret(secret, head_out) > _count_secret(secret, base_out):
+                self.fail(
+                    f'H1 overlap leak: {secret!r} hidden on base ({base_out!r}) '
+                    f'but leaked on head ({head_out!r}) for input {line!r}'
+                )
+        base_counts = Counter(_extract_non_redacted_words(base_out))
+        head_counts = Counter(_extract_non_redacted_words(head_out))
+        for token in head_counts - base_counts:
+            self.assertTrue(
+                _is_allowed_revealed_token(token, head_out),
+                f'Disallowed token {token!r} revealed on head ({head_out!r}) '
+                f'vs origin/main ({base_out!r}) for input {line!r}',
+            )
 
     def test_property_module_uses_shared_hypothesis_profile(self):
         found = hypothesis_profile.given_test_settings(sys.modules[__name__])
