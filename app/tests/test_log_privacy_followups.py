@@ -4,8 +4,10 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import socket
 import sys
+import time
 from contextlib import ExitStack, nullcontext, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -608,6 +610,10 @@ class DiagnosticLogs(unittest.TestCase):
              'Connection closed by invalid user <redacted> in a.mp3'),
             ('Connection closed by invalid user  10.0.7.7 port 22',
              'Connection closed by invalid user  <redacted> port 22'),
+            ('Connection reset by authenticating user zq7user.',
+             'Connection reset by authenticating user <redacted>.'),
+            ('Connection reset by authenticating user zq7user.\nretry zq7user',
+             'Connection reset by authenticating user <redacted>.\nretry <redacted>'),
             # Controls: prose "by user" stays readable while bare SSH hosts still redact.
             ('Connection closed by user', 'Connection closed by user'),
             ('Connection closed by user during handshake', 'Connection closed by user during handshake'),
@@ -628,11 +634,7 @@ class DiagnosticLogs(unittest.TestCase):
             ('Connection to host closed', 'Connection to host closed'),
             ('Connection to host timed out', 'Connection to host timed out'),
             ('connect to host failed; host may be down', 'connect to host failed; host may be down'),
-            ("Failed to resolve 'Alice' in chunk 2; Alice kept",
-             "Failed to resolve 'Alice' in chunk 2; Alice kept"),
-            ('Failed to resolve "Alice" in chunk 2; Alice kept',
-             'Failed to resolve "Alice" in chunk 2; Alice kept'),
-            # Controls: explicit hosts, numeric aliases and real resolution failures still redact.
+            # Controls: explicit hosts, numeric aliases and all quoted resolution targets still redact.
             ('connect to host atlas port 22', 'connect to host <redacted> port 22'),
             ('connect to host failed port 22', 'connect to host <redacted> port 22'),
             ('Connection to host atlas failed', 'Connection to host <redacted> failed'),
@@ -647,6 +649,16 @@ class DiagnosticLogs(unittest.TestCase):
             ('Failed to resolve 123', 'Failed to resolve <redacted>'),
             ('Failed to resolve 123: Name or service not known',
              'Failed to resolve <redacted>: Name or service not known'),
+            ('Failed to resolve atlas failed; atlas down',
+             'Failed to resolve <redacted> failed; atlas down'),
+            ("Failed to resolve 'atlas'", 'Failed to resolve <redacted>'),
+            ('Failed to resolve "atlas"', 'Failed to resolve <redacted>'),
+            ("Failed to resolve 'atlas': Name or service not known",
+             'Failed to resolve <redacted>: Name or service not known'),
+            ("Failed to resolve 'gpubox'; retrying gpubox",
+             'Failed to resolve <redacted>; retrying <redacted>'),
+            ("HTTPConnectionPool(host='10.0.7.7', port=1234): Failed to resolve 'atlas'",
+             'HTTPConnectionPool(<redacted>, port=1234): Failed to resolve <redacted>'),
             ("Failed to resolve 'atlas' ([Errno -2] Name or service not known)",
              'Failed to resolve <redacted> ([Errno -2] Name or service not known)'),
             ("Failed to resolve 'atlas' ([Errno -2] Name or service not known); atlas down",
@@ -659,12 +671,31 @@ class DiagnosticLogs(unittest.TestCase):
                 self.assertEqual(expected, get_path_free_text(message))
 
     def test_prose_user_colon_user_repeats_curly_quotes_and_json_escapes(self):
+        home_zq7 = posixpath.join('/', 'home', 'zq7')
         cases = [
-            # Prose user:/host: stays readable while paths/logins and real fields still redact.
+            # Only the exact Cancelled/Closed by user:/host: <status word> shape stays readable.
             ('Cancelled by user: timeout', 'Cancelled by user: timeout'),
             ('Cancelled by host: timeout', 'Cancelled by host: timeout'),
-            ('Cancelled by user: /srv/Zq7 Dir/a.mp3', 'Cancelled by user: a.mp3'),
-            ('Cancelled by user: zq7user@zq7host', 'Cancelled by user: <redacted>'),
+            ('Cancelled by user: request', 'Cancelled by user: request'),
+            ('x' * 30 + ' cancelled by user: timeout', 'x' * 30 + ' cancelled by user: timeout'),
+            ('x' * 30 + 'uncancelled by user: timeout', 'x' * 30 + 'uncancelled by <redacted>'),
+            ('uncancelled' + ' ' * 12 + 'by user: timeout', 'uncancelled' + ' ' * 12 + 'by <redacted>'),
+            ('Cancelled by user: /srv/Zq7 Dir/a.mp3', 'Cancelled by <redacted> a.mp3'),
+            ('Cancelled by user: zq7user@zq7host', 'Cancelled by <redacted>'),
+            (r'Cancelled by user: CORP\alice', 'Cancelled by <redacted>'),
+            ('Cancelled by user: deploy', 'Cancelled by <redacted>'),
+            ('Cancelled by user: Zq7', 'Cancelled by <redacted>'),
+            ("Cancelled by user: 'timeout'", 'Cancelled by <redacted>'),
+            ('Cancelled by user: "timeout"', 'Cancelled by <redacted>'),
+            ('Cancelled by user=timeout', 'Cancelled by <redacted>'),
+            ('Cancelled by hostname: timeout', 'Cancelled by <redacted>'),
+            ('Authentication failed for user: deploy', 'Authentication failed for <redacted>'),
+            ('Permission denied for user: root', 'Permission denied for <redacted>'),
+            ('SSH for user: ubuntu failed', 'SSH for <redacted> failed'),
+            ('login rejected by user: alice', 'login rejected by <redacted>'),
+            ('Cannot reach remote host: atlas', 'Cannot reach remote <redacted>'),
+            ('Cannot reach the host:gpubox', 'Cannot reach the <redacted>'),
+            ('the host: atlas (10.0.7.7)', 'the <redacted> (<redacted>)'),
             ('user: zq7user host=zq7host', '<redacted> <redacted>'),
             ('Host: zq7host.example', '<redacted>'),
             ('Host: atlas', '<redacted>'),
@@ -675,29 +706,197 @@ class DiagnosticLogs(unittest.TestCase):
             ('user=zq7user retry zq7user', '<redacted> retry <redacted>'),
             ('user=zq7.user retry zq7.user', '<redacted> retry <redacted>'),
             ('user="Zq7 User" retry Zq7 User', '<redacted> retry <redacted>'),
+            ('user=zq7@zq7host retry zq7host', '<redacted> retry <redacted>'),
             ('zq7user@zq7host: Permission denied; retry zq7user and zq7host',
              '<redacted>: Permission denied; retry <redacted> and <redacted>'),
             ('user=alice retry alice', '<redacted> retry alice'),
             ('user=error retry error', '<redacted> retry error'),
             ('user=123 chunk 123', '<redacted> chunk 123'),
             ('user=1.2 version 1.2', '<redacted> version 1.2'),
-            # Curly-quoted paths and apostrophes.
+            # Curly-quoted paths, nested curly quotes, and apostrophes.
             ('lock on \u2018Zq7 Rock \u201980s/a.mp3\u2019', 'lock on \u2018a.mp3\u2019'),
             ('lock on \u2018Zq7 O\u2019Brien \u201990s/a.mp3\u2019 failed', 'lock on \u2018a.mp3\u2019 failed'),
             ('lock on \u201cZq7 Dir/a.mp3\u201d failed', 'lock on \u201ca.mp3\u201d failed'),
+            (f'open \u201c{home_zq7}/My Dir/a.mp3\u201d and {home_zq7}/Other/b.mp3',
+             'open \u201ca.mp3\u201d and b.mp3'),
+            (f'open \u201c{home_zq7}/My \u201cQ\u201d Dir/a.mp3\u201d', 'open \u201ca.mp3\u201d'),
+            (f'open \u201c{home_zq7}/My \u201cQ\u201d Dir/a.mp3\u201d and {home_zq7}/Other/b.mp3',
+             'open \u201ca.mp3\u201d and b.mp3'),
+            (f'open \u2018{home_zq7}/My \u2018Q\u2019 Dir/a.mp3\u2019', 'open \u2018a.mp3\u2019'),
+            (f'open \u201c{home_zq7}/My \u201d Dir/a.mp3\u201d', 'open \u201ca.mp3\u201d'),
             ('Can\u2019t open /srv/Zq7 Dir/a.mp3', 'Can\u2019t open a.mp3'),
             ('the \u201980s in /srv/Zq7 Dir/a.mp3', 'the \u201980s in a.mp3'),
-            # JSON and Python string escapes inside user/host fields.
+            # JSON, Python string escapes, and trailing backslashes inside user/host fields.
             ('{"user":"zq7\\"user"}', '{<redacted>}'),
             ('{"host":"zq7\\"host"}', '{<redacted>}'),
             ('{"user":"zq7\\\\","next":"ok"}', '{<redacted>,"next":"ok"}'),
             ('{"host":"zq7\\\\\\"host","next":"ok"}', '{<redacted>,"next":"ok"}'),
+            ('{"user": "zq7\\\\", "host": "atlas"}', '{<redacted>, <redacted>}'),
+            ('{"user": "a\\\\\\"b", "host": "atlas"}', '{<redacted>, <redacted>}'),
             ("{'user': 'zq7\\'user', 'next': 'ok'}", "{<redacted>, 'next': 'ok'}"),
             ("{'host': 'zq7\\'host', 'next': 'ok'}", "{<redacted>, 'next': 'ok'}"),
+            ("user='O\\'Brien'", '<redacted>'),
+            ("user='zq7\\' host='atlas'", '<redacted> <redacted>'),
+            ('user="zq7\\" host="atlas"', '<redacted> <redacted>'),
+            ("user='zq7 user\\' host='atlas'", '<redacted> <redacted>'),
+            ('user="zq7 user\\" host="atlas"', '<redacted> <redacted>'),
+            ('user="abc def\\', '<redacted>'),
+            ("user='abc def\\", '<redacted>'),
         ]
         for message, expected in cases:
             with self.subTest(message=message):
                 self.assertEqual(expected, get_path_free_text(message))
+
+    def test_no_new_leak_table_redacts_every_synthetic_secret_shape(self):
+        home_zq7 = posixpath.join('/', 'home', 'zq7')
+        home_zq7user = posixpath.join('/', 'home', 'zq7user')
+        home_zq8 = posixpath.join('/', 'home', 'zq8')
+        cases = [
+            # SSH user/host auth lines (#3157)
+            ('Connection closed by authenticating user zq7user 10.0.7.7 port 22', ['zq7user', '10.0.7.7']),
+            ('Connection closed by invalid user zq7user 10.0.7.7 port 22', ['zq7user', '10.0.7.7']),
+            ('Connection closed by authenticated user zq7user 10.0.7.7 port 22 [preauth]', ['zq7user', '10.0.7.7']),
+            ('Connection reset by invalid user deploy fe80::1%eth0 port 22', ['deploy', 'fe80::1']),
+            ('Connection closed by invalid user  10.0.7.7 port 22', ['10.0.7.7']),
+            ('Connection closed by user zq7user 10.0.7.7 port 22', ['zq7user', '10.0.7.7']),
+            ('Connection closed by authenticating user zq7user [2001:db8::7] port 22', ['zq7user', '2001:db8::7']),
+            ('Connection closed by user bob atlas port 22', ['bob', 'atlas']),
+            ('Connection closed by invalid user bob', ['bob']),
+            ('Connection closed by authenticating user bob in 3s', ['bob']),
+            ('Connection closed by invalid user bob in-house', ['bob']),
+            ('Connection closed by invalid user admin atlas port 22', ['admin', 'atlas']),
+            ('Connection closed by invalid user admin atlas', ['admin', 'atlas']),
+            ('Connection closed by invalid user zq7user/x 10.0.7.7 port 22', ['zq7user', '10.0.7.7']),
+            # Host / connection / resolution shapes (#3158 & H2)
+            ('ssh: connect to host atlas port 22: Connection refused', ['atlas']),
+            ('ssh: connect to host tnr-0 port 22: Connection timed out', ['tnr-0']),
+            ('ssh: connect to host node2 port 22: No route to host', ['node2']),
+            ('ssh: connect to host 10.0.7.7 port 22: Connection refused', ['10.0.7.7']),
+            ('ssh: Could not resolve hostname tnr-0: Name or service not known', ['tnr-0']),
+            ('ssh: Could not resolve hostname gpubox: Temporary failure', ['gpubox']),
+            ('Connection to 7 closed by remote host.', ['7']),
+            ('Connection to 42 port 22 timed out', ['42']),
+            ('Connecting to 7 failed', ['7']),
+            ('Connecting to tnr-0 failed', ['tnr-0']),
+            ('Connection to atlas closed.', ['atlas']),
+            ('Connection to host atlas closed.', ['atlas']),
+            ('connect to host atlas failed', ['atlas']),
+            ('connect to host failed port 22', ['failed']),
+            ('Connection refused by host atlas', ['atlas']),
+            ('Connection closed by 10.0.7.7 port 22', ['10.0.7.7']),
+            ('Connection closed by tnr-0 port 22', ['tnr-0']),
+            ('Connection closed by atlas port 22', ['atlas']),
+            ("Failed to resolve 'atlas' (NameResolutionError)", ['atlas']),
+            ("Failed to resolve 'atlas'", ['atlas']),
+            ('Failed to resolve "atlas"', ['atlas']),
+            ("Failed to resolve 'atlas': Name or service not known", ['atlas']),
+            ("Failed to resolve 'gpubox'; retrying gpubox", ['gpubox']),
+            ("Failed to resolve 'tnr-0'", ['tnr-0']),
+            ("Failed to resolve 'api.example.com' ([Errno -2] Name or service not known)", ['api.example.com']),
+            ('Failed to resolve atlas.internal', ['atlas.internal']),
+            ('Failed to resolve host atlas', ['atlas']),
+            ("HTTPConnectionPool(host='atlas', port=1234): Max retries exceeded", ['atlas']),
+            ("HTTPConnectionPool(host='10.0.7.7', port=1234): Failed to resolve 'atlas'", ['10.0.7.7', 'atlas']),
+            # Prose and structured user:/host: fields (#3161 & H1)
+            ('user=deploy', ['deploy']),
+            ('user: deploy', ['deploy']),
+            ('Authentication failed for user: deploy', ['deploy']),
+            ('Permission denied for user: root', ['root']),
+            ('SSH for user: ubuntu failed', ['ubuntu']),
+            ('Login for user: ubuntu.', ['ubuntu']),
+            ('login rejected by user: alice', ['alice']),
+            ('Session opened for the user: alice', ['alice']),
+            ('remote host: atlas', ['atlas']),
+            ('Cannot reach remote host: atlas', ['atlas']),
+            ('Cannot reach remote host: atlas.lan', ['atlas.lan']),
+            ('Cannot reach the host: gpubox', ['gpubox']),
+            ('Cannot reach the host:gpubox', ['gpubox']),
+            ('Cannot reach target host: atlas', ['atlas']),
+            ('Connected to the host: atlas', ['atlas']),
+            ('Using local user: zq7user', ['zq7user']),
+            ('by user: Zq7 Name', ['Zq7']),
+            ('for user: deploy@atlas', ['deploy', 'atlas']),
+            ('Retrying for host: atlas.', ['atlas']),
+            ('each host: atlas, node2', ['atlas']),
+            ('no user: root', ['root']),
+            ('the host: atlas (10.0.7.7)', ['atlas', '10.0.7.7']),
+            ('Cancelled by user: Zq7', ['Zq7']),
+            # Escapes and trailing backslashes (H3)
+            ("{'user': 'deploy', 'host': 'atlas'}", ['deploy', 'atlas']),
+            ('{"user": "deploy", "host": "atlas"}', ['deploy', 'atlas']),
+            ('{"user":"zq7\\"user"}', ['zq7', 'user"']),
+            ('{"host":"zq7\\"host"}', ['zq7', 'host"']),
+            ('{"user":"de\\\\ploy"}', ['de', 'ploy']),
+            ('{"user":"a\\u0041b"}', ['a\\u0041b']),
+            ('{"user": "zq7\\\\", "host": "atlas"}', ['zq7', 'atlas']),
+            ('{"user": "a\\\\\\"b", "host": "atlas"}', ['atlas']),
+            ("user='O\\'Brien'", ['Brien', 'O\\']),
+            ("user='zq7\\' host='atlas'", ['zq7', 'atlas']),
+            ('user="zq7\\" host="atlas"', ['zq7', 'atlas']),
+            ('user="abc\\', ['abc']),
+            ('user=\u201cdeploy\u201d', ['deploy']),
+            ('host=\u2018atlas\u2019', ['atlas']),
+            # Repeats, logins, URLs, IPs
+            ('user=zq7user retry zq7user', ['zq7user']),
+            ("user='zq7 user' then zq7 user", ['zq7 user']),
+            ('deploy@atlas failed; retry deploy later', ['atlas']),
+            ('zq7user@10.0.7.7: Permission denied (publickey). zq7user', ['zq7user', '10.0.7.7']),
+            ('ssh -p 2222 zq7user@tnr-0', ['zq7user', 'tnr-0']),
+            ('http://zq7user:pa55w0rd@atlas:1234/v1', ['zq7user', 'pa55w0rd', 'atlas']),
+            ('https://user:secret@api.example.com/v1/models', ['secret', 'api.example.com']),
+            ('peer 10.0.7.7 dropped', ['10.0.7.7']),
+            ('peer [2001:db8::7]:22 dropped', ['2001:db8::7']),
+            ('Connection closed by 2001:db8::7 port 22 [preauth]', ['2001:db8::7']),
+            # Paths and curly quotes (H4)
+            (f'{home_zq7user}/My Books/a b.epub missing', ['zq7user', 'My Books']),
+            (r'C:\Users\Zq7 User\Desktop\a.wav missing', ['Zq7 User', 'Desktop']),
+            ("lock on 'Zq7 Rock '80s/a.mp3'", ['Zq7 Rock']),
+            ('lock on \u2018Zq7 Rock \u201980s/a.mp3\u2019', ['Zq7 Rock']),
+            ('lock on \u201cZq7 Rock/a.mp3\u201d', ['Zq7 Rock']),
+            (f'open \u201c{home_zq7}/My \u201cQ\u201d Dir/a.mp3\u201d', ['zq7', 'My']),
+            (f'open \u2018{home_zq7}/My \u2018Q\u2019 Dir/a.mp3\u2019', ['zq7', 'My']),
+            (f'open \u201c{home_zq7}/My \u201d Dir/a.mp3\u201d', ['zq7', 'My']),
+            (f'open \u2018{home_zq7}/Rock\u2019n\u2019roll/a.mp3\u2019', ['zq7', 'Rock']),
+            (f"open '{home_zq7}/Rock'n'roll/a.mp3'", ['zq7', 'Rock']),
+            (f'Could not acquire file lock on {home_zq7}/x y/a.json.lock within 5 seconds.', ['zq7', 'x y']),
+            (f'JSON {{"path": "{home_zq7}/a\\"b/c.json"}}', ['zq7']),
+            ('JSON {"path": "C:\\\\Users\\\\zq7\\\\c.json"}', ['zq7']),
+            ('JSON {"path": "C:\\\\Users\\\\zq7 x\\\\c.json", "user": "zq7u"}', ['zq7', 'zq7u']),
+            (f"'{home_zq7}/a.txt' and \u2019{home_zq8}/b.txt\u2019", ['zq7', 'zq8']),
+            (f'\u2019{home_zq8}/b.txt', ['zq8']),
+            (f'\u201d{home_zq8} x/b.txt\u201d', ['zq8']),
+            (f'open \u201c{home_zq7} x/a.mp3', ['zq7']),
+            (f'open \u2018{home_zq7} x/a.mp3 and later', ['zq7']),
+        ]
+        self.assertGreaterEqual(len(cases), 60)
+        for line, secrets in cases:
+            with self.subTest(line=line):
+                cleaned = get_path_free_text(line)
+                for secret in secrets:
+                    self.assertNotIn(secret, cleaned, f'{secret!r} leaked in {cleaned!r}')
+
+    def test_adversarial_long_lines_stay_linear(self):
+        cases = [
+            ('prose_user', 'for user: ' * 10000),
+            ('prose_host', 'the host: a ' * 8333),
+            ('prose_cancelled', 'Cancelled by user: timeout ' * 3704),
+            ('resolve_unclosed', "Failed to resolve '" + 'a1_' * 33333),
+            ('user_bs', 'user="' + '\\"' * 50000),
+            ('user_sq', "user='" + "a'b" * 33333),
+            ('curly', '\u2018\u2019' * 50000),
+        ]
+        for label, line in cases:
+            with self.subTest(case=label):
+                started = time.perf_counter()
+                get_path_free_text(line)
+                elapsed = time.perf_counter() - started
+                self.assertLess(elapsed, 2.0, f'{label} took {elapsed:.2f}s')
+        # Unclosed hyphenated Failed to resolve must not backtrack quadratically in match(0).
+        hyphen_line = "Failed to resolve '" + 'a1-' * 33333
+        started = time.perf_counter()
+        self.assertIsNone(_LOG_TOKEN.match(hyphen_line, 0))
+        elapsed = time.perf_counter() - started
+        self.assertLess(elapsed, 1.0, f'resolve_quote match(0) took {elapsed:.2f}s')
 
 
 class EditorLogs(unittest.TestCase):
@@ -939,12 +1138,16 @@ class EditorLogs(unittest.TestCase):
 class RouteRedactionTests(unittest.TestCase):
     def test_remote_optimize_502_reports_category_and_keeps_bounded_diagnostic(self):
         ssh_alias = 'zq7-ssh-alias'
-        ssh_stderr = 'ssh: connect to host zq7host.invalid port 22: Permission denied in /srv/Zq7 Dir/lms'
+        ssh_stderr = (f'ssh: connect to host zq7host.invalid port 22: Permission denied '
+                      f'on {ssh_alias} in /srv/Zq7 Dir/lms')
+        timeout_stderr = f"SSH to '{ssh_alias}' failed: timed out; retry {ssh_alias}"
         cases = [
-            (settings._SettingsFailure(ssh_stderr, 'ssh_exit_255'), 'ssh_exit_255', 255),
-            (settings._SettingsFailure(ssh_stderr, 'remote_server_start_failed'), 'remote_server_start_failed', None),
-            (settings._SettingsFailure(ssh_stderr, 'ssh_error:TimeoutExpired'), 'ssh_error:TimeoutExpired', None),
-            (ssh_stderr, 'reload_failed', None),
+            (settings._SettingsFailure(ssh_stderr, 'ssh_exit_255'), 'ssh_exit_255', 255, 'Permission denied'),
+            (settings._SettingsFailure(ssh_stderr, 'remote_server_start_failed'),
+             'remote_server_start_failed', None, 'Permission denied'),
+            (settings._SettingsFailure(timeout_stderr, 'ssh_error:TimeoutExpired'),
+             'ssh_error:TimeoutExpired', None, 'timed out'),
+            (ssh_stderr, 'reload_failed', None, 'Permission denied'),
         ]
         cfg = {
             'llm_mode': 'remote',
@@ -952,7 +1155,8 @@ class RouteRedactionTests(unittest.TestCase):
             'llm_remote': {'base_url': 'https://zq7host.invalid/v1', 'model_name': 'fixture-model'},
         }
         ownership = {'management_verified': True, 'management_port': 1234, 'loaded': True, 'optimized': False}
-        for failure_value, expected_category, expected_exit_code in cases:
+        saved_categories = {}
+        for failure_value, expected_category, expected_exit_code, expected_excerpt in cases:
             with self.subTest(category=expected_category), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
                 root = Path(tmp, 'Zq7Root')
                 log_dir = root / 'logs' / 'api'
@@ -979,7 +1183,8 @@ class RouteRedactionTests(unittest.TestCase):
                 self.assertEqual(502, response.status_code, response.text)
                 detail = response.json()['detail']
                 self.assertIn(expected_category, detail)
-                for secret in ('zq7host.invalid', 'Permission denied', 'Zq7', ssh_alias, 'llm_optimize-latest.log'):
+                for secret in ('zq7host.invalid', 'Permission denied', 'timed out', 'Zq7',
+                               ssh_alias, 'llm_optimize-latest.log', 'lmstudio_optimize-latest.log'):
                     self.assertNotIn(secret, detail)
 
                 saved_mirror = log_dir / 'llm_optimize-latest.log'
@@ -989,18 +1194,45 @@ class RouteRedactionTests(unittest.TestCase):
                 expected_hash = hashlib.sha256(os.fsencode(ssh_alias)).hexdigest()[:16]
                 for diag_file in (saved_mirror, saved_central):
                     text = diag_file.read_text(encoding='utf-8')
-                    for secret in ('zq7host.invalid', 'Permission denied', 'Zq7', ssh_alias):
+                    for secret in ('zq7host.invalid', 'Permission denied', 'timed out', 'Zq7', ssh_alias):
                         self.assertNotIn(secret, text)
                     records = [json.loads(line) for line in text.splitlines() if line.strip()]
                     matching = [r for r in records if r.get('stage') == 'llm_optimize_failed']
                     self.assertEqual(1, len(matching))
                     self.assertEqual('llm', matching[0]['task'])
                     self.assertEqual('reload', matching[0]['operation'])
+                    self.assertEqual(expected_category, matching[0].get('category'))
                     self.assertEqual(expected_hash, matching[0]['resource_id'])
                     if expected_exit_code is not None:
                         self.assertEqual(expected_exit_code, matching[0].get('exit_code'))
                     else:
                         self.assertNotIn('exit_code', matching[0])
+                    saved_categories[expected_category] = matching[0]['category']
+
+                # Redacted SSH stderr is kept locally in the lmstudio_optimize task log.
+                task_log = log_dir / 'lmstudio_optimize-latest.log'
+                self.assertTrue(task_log.is_file())
+                task_text = task_log.read_text(encoding='utf-8')
+                self.assertIn(expected_category, task_text)
+                self.assertIn(expected_excerpt, task_text)
+                if expected_excerpt == 'Permission denied':
+                    self.assertIn('lms', task_text)
+                for secret in ('zq7host.invalid', 'Zq7', '/srv/', ssh_alias):
+                    self.assertNotIn(secret, task_text)
+
+        self.assertNotEqual(saved_categories['remote_server_start_failed'],
+                            saved_categories['ssh_error:TimeoutExpired'])
+        # Shared category helper (Rule 15): public reader used by both modules; unsafe categories rejected.
+        self.assertEqual('ssh_exit_255',
+                         settings.get_settings_failure_category(settings._SettingsFailure('err', 'ssh_exit_255')))
+        self.assertEqual('reload_failed', settings.get_settings_failure_category('plain error'))
+        self.assertFalse(hasattr(system, '_SettingsFailure'))
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = review_startup.ReviewStartupTrace(Path(tmp, 'diag.log'))
+            trace.event('llm_optimize_failed', failure=True, task='llm', operation='reload',
+                        category='unsafe /srv/Zq7 value')
+            record = json.loads(Path(tmp, 'diag.log').read_text(encoding='utf-8').strip())
+            self.assertNotIn('category', record)
 
     def test_preparer_batch_logs_only_file_names_and_keeps_disk_lookup(self):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -1043,6 +1275,7 @@ class RouteRedactionTests(unittest.TestCase):
                     {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': 'out_b.zip'},
                     {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': 'out_c.zip'},
                     {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': ''},
+                    {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': '..'},
                     {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': 'Zq7 Out/dataset.zip'},
                 ],
                 'lang': 'English',
@@ -1060,14 +1293,15 @@ class RouteRedactionTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
             logs = '\n'.join(state['batch_preparer']['logs'])
             tasks = state['batch_preparer']['tasks']
-            self.assertEqual(['a.wav', 'b.wav', 'b.wav', 'b.wav', 'b.wav'], [t['audio'] for t in tasks])
-            self.assertEqual(['failed', 'done', 'failed', 'failed', 'failed'], [t['status'] for t in tasks])
+            self.assertEqual(['a.wav', 'b.wav', 'b.wav', 'b.wav', 'b.wav', 'b.wav'], [t['audio'] for t in tasks])
+            self.assertEqual(['failed', 'done', 'failed', 'failed', 'failed', 'failed'], [t['status'] for t in tasks])
             self.assertIn('Skipping — audio not found: a.wav', logs)
-            self.assertIn('--- [2/5] b.wav ---', logs)
+            self.assertIn('--- [2/6] b.wav ---', logs)
             self.assertIn('[2] Done: b.wav', logs)
             self.assertIn('[3] Failed (exit 2): b.wav', logs)
-            self.assertIn('[4] Skipping — invalid output filename: <redacted>', logs)
-            self.assertIn('[5] Skipping — too many filename collisions for: dataset.zip', logs)
+            self.assertIn('[4] Skipping — invalid output filename: (empty)', logs)
+            self.assertIn('[5] Skipping — invalid output filename: ..', logs)
+            self.assertIn('[6] Skipping — too many filename collisions for: dataset.zip', logs)
             self.assertNotIn('Zq7 Dir', logs)
             self.assertNotIn('Zq7 Out', logs)
             self.assertEqual([present_audio, present_audio], looked_up)

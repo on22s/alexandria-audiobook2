@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 from contextlib import nullcontext
@@ -28,7 +29,7 @@ from llm_provider import (get_effective_authorization, is_api_key_reference,
 from device_utils import get_available_gpu_device, normalize_device
 from review_prompts import load_review_prompts
 from diagnostics import redact_text
-from review_startup import record_failure
+from review_startup import get_path_free_text, record_failure
 from persona_prompts import load_persona_prompts
 from lmstudio_settings import (get_lmstudio_status, apply_lmstudio_settings, is_remote_llm,
                                get_failover_llm_config,
@@ -37,7 +38,7 @@ from lmstudio_settings import (get_lmstudio_status, apply_lmstudio_settings, is_
                                get_saved_llm_profile, is_active_llm_remote,
                                get_document_with_retained_cache, is_billed_http_profile,
                                get_hydrated_profile_source, BENCHMARK_CACHE_KEYS,
-                               _SettingsFailure)
+                               get_settings_failure_category)
 
 
 from core import (
@@ -757,12 +758,19 @@ async def lmstudio_status():
     return status
 
 
-def _log_llm_failure(kind: str, error=None, *, operation=None, resource=None, exit_code=None) -> str:
+_OPTIMIZE_STDERR_MAX_CHARS = 4096
+
+
+def _log_llm_failure(kind: str, error=None, *, operation=None, resource=None, exit_code=None, category=None) -> str:
     """Return the legacy log path, retaining only bounded content-free evidence."""
     if kind not in ('test', 'optimize'):
         raise ValueError('Invalid LLM diagnostic kind')
     path = os.path.join(API_LOG_DIR, f"llm_{kind}-latest.log")
-    options = {'exit_code': exit_code} if type(exit_code) is int else {}
+    options = {}
+    if type(exit_code) is int:
+        options['exit_code'] = exit_code
+    if isinstance(category, str):
+        options['category'] = category
     if not record_failure('llm_test_failed' if kind == 'test' else 'llm_optimize_failed',
                           error if isinstance(error, BaseException) else None,
                           task='llm', resource=resource, operation=operation, mirror_path=path, **options):
@@ -771,9 +779,29 @@ def _log_llm_failure(kind: str, error=None, *, operation=None, resource=None, ex
     return path
 
 
+def _write_remote_optimize_task_log(category: str, message: str, *, ssh_alias: str = "") -> str:
+    """Write a bounded, redacted remote optimize failure excerpt to the local task log."""
+    path = os.path.join(API_LOG_DIR, "lmstudio_optimize-latest.log")
+    raw = str(message or "").strip()
+    excerpt = redact_text(get_path_free_text(raw[:_OPTIMIZE_STDERR_MAX_CHARS])) if raw else ""
+    if ssh_alias:
+        excerpt = re.sub(r'(?<![\w-])' + re.escape(ssh_alias) + r'(?![\w-])', '<redacted>', excerpt, flags=re.I)
+    lines = [f"# lmstudio_optimize failure ({category})"]
+    if excerpt:
+        lines.append(excerpt)
+    try:
+        os.makedirs(API_LOG_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+    except OSError as error:
+        record_failure('task_log_create_failed', error, task='lmstudio_optimize', resource=path)
+        return ""
+    return path
+
+
 def _get_remote_reload_failure(message):
     """Extract a safe category and optional exit code from a remote reload failure."""
-    category = message.category if isinstance(message, _SettingsFailure) else "reload_failed"
+    category = get_settings_failure_category(message)
     exit_code = None
     if category.startswith("ssh_exit_"):
         try:
@@ -864,7 +892,9 @@ async def lmstudio_optimize(req: LMStudioOptimizeRequest):
         ok, msg = apply_remote_lmstudio_settings(ssh_alias, model_name, req.enable, ownership["management_port"])
         if not ok:
             category, exit_code = _get_remote_reload_failure(msg)
-            _log_llm_failure("optimize", operation='reload', resource=ssh_alias, exit_code=exit_code)
+            _log_llm_failure("optimize", operation='reload', resource=ssh_alias,
+                             exit_code=exit_code, category=category)
+            _write_remote_optimize_task_log(category, msg, ssh_alias=ssh_alias)
             raise HTTPException(status_code=502, detail=f"Could not apply remote LM Studio settings ({category}).")
         return _get_reload_response(msg)
 

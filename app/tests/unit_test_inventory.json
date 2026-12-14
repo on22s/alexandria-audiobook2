@@ -11212,7 +11212,8 @@
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_worker_report_carries_skip_reasons_to_the_verdict"
   ]
   , "test_log_privacy_followups": [
-    "tests.test_log_privacy_followups.DiagnosticLogs.test_apostrophes_preserve_prose_and_do_not_end_paths"
+    "tests.test_log_privacy_followups.DiagnosticLogs.test_adversarial_long_lines_stay_linear"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_apostrophes_preserve_prose_and_do_not_end_paths"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_connection_errors_hide_host_fields_and_ports_but_keep_file_names"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_connection_hosts_need_address_or_hyphen_evidence"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_connection_prose_does_not_hide_repeated_words"
@@ -11226,6 +11227,7 @@
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_loader_handles_quotes_fractions_and_tabs"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_local_and_remote_failures_keep_only_safe_reasons"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_login_scan_starts_only_at_a_user_boundary"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_no_new_leak_table_redacts_every_synthetic_secret_shape"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_openssh_addresses_keep_failure_and_filename"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_peer_addresses_and_malformed_host_repeats"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_plain_connection_status_does_not_hide_later_prose"

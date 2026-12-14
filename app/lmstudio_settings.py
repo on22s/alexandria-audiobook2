@@ -1186,6 +1186,11 @@ class _SettingsFailure(str):
         return result
 
 
+def get_settings_failure_category(message) -> str:
+    """Return the bounded failure category for a settings reload failure."""
+    return message.category if isinstance(message, _SettingsFailure) else "reload_failed"
+
+
 def apply_lmstudio_settings(model_name, ideal=True, ttl=3600):
     """Reload model_name with either the VRAM-safe (ideal) or default settings.
 
@@ -1652,7 +1657,7 @@ def ensure_ideal_settings(llm_mode, base_url, model_name, ssh_alias=None, api_ke
         if not (status.get("management_verified") and status.get("loaded") and status.get("optimized")):
             return is_remote, status, f"{label}: CLI reported reload, but fresh status did not verify ideal settings. {status.get('management_reason', '')}"
         return is_remote, status, f"{label}: Reloaded {model_label} with ideal settings."
-    reason = message.category if isinstance(message, _SettingsFailure) else "reload_failed"
+    reason = get_settings_failure_category(message)
     if status["loaded"] and status["optimized"]:
         return (is_remote, status,
                 f"{label}: could not reload ({reason}), but {model_label} is "

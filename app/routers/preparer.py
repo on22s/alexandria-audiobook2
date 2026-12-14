@@ -684,7 +684,10 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
             state["logs"].append(f"--- [{i+1}/{len(request.tasks)}] {safe_audio_label} ---")
 
             # Sanitize output filename to prevent path traversal
-            safe_output_label = get_safe_file_name(task.output_filename)
+            safe_output_label = (
+                "(empty)" if not (task.output_filename or "").strip()
+                else get_safe_file_name(task.output_filename)
+            )
             safe_output = secure_filename(task.output_filename)
             if not safe_output:
                 state["logs"].append(
