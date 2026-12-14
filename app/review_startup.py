@@ -484,27 +484,58 @@ def get_safe_file_name(path):
 # Tokenize the whole diagnostic together. In particular an apostrophe in a
 # word must have the same meaning for counters, quoted paths and division.
 _STRING_PREFIX = r"(?:[bruft]|[bft]r|r[bft])"
-_WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
+_STRAIGHT_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
+_WORD_APOSTROPHE = r"(?<=[^\W_])['\u2019](?=[^\W\d_])"
+_QUOTE_CLOSER = {"'": "'", '"': '"', '\u2018': '\u2019', '\u201c': '\u201d'}
 _DECADE = re.compile(r"\d{2}s\b", re.I)
 _LOCK_PATH = re.compile(r"(Could not acquire file lock on )((?:(?! within ).)+\.lock)(?= within \S+ seconds\.)")
+_HOST_STATUS_WORD = (
+    r"(?:failed|closed|refused|lost|reset|dropped|unreachable|aborted|interrupted|"
+    r"terminated|disconnected|unavailable|timed[ \t]+out)"
+)
+_NOT_HOST_STATUS = rf"(?!{_HOST_STATUS_WORD}(?![ \t]+port[ \t]+\d+)(?=[\s,)}};:,!?]|$))"
+_IMPLICIT_HOST = (
+    r"\["
+    r"|[\w.-]*(?:[:@]|\.\w)"
+    r"|(?=[a-zA-Z_-]*\d)(?=\d*[a-zA-Z_-])[\w.-]+"
+    r"|\d+(?=(?:[ \t]+(?:port[ \t]+\d+|closed|failed|refused(?!:)|timed[ \t]+out|lost)\b|[ \t]*[(,;.:!?]|$))"
+    r"|(?!host(?![\w-]))[\w-]+[ \t]+(?:port[ \t]+\d+|closed|failed|refused(?!:)|timed[ \t]+out)\b"
+)
+_PROSE_FIELD_PREFIX = re.compile(
+    r'(?:^|[\s(\[{;,])\b(?:by|the|a|an|for|from|to|on|of|with|per|this|that|'
+    r'local|remote|current|target|each|every|no)[ \t]+$',
+    re.I,
+)
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]*://\S+)"
-    r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to|The authenticity of host)[ \t]+"
-    r"|(?:Connection (?:closed|reset) by(?: remote host)?(?![ \t]+(?:peer|server|remote host)\b)|Permanently added"
+    r"|(?P<ssh_auth>\bConnection (?:closed|reset) by[ \t]+(?:authenticating|authenticated|invalid)[ \t]+user[ \t]+)"
+    r"(?P<ssh_auth_user>[^\s,)}]+)"
+    r"(?:[ \t]+(?!(?:port[ \t]+\d+\b|in\b))(?P<ssh_auth_host>[\w@.:%\[\]-]+))?"
+    r"|(?P<ssh_user_conn>\bConnection (?:closed|reset) by[ \t]+user[ \t]+)"
+    r"(?P<ssh_conn_user>[^\s,)}:;/\\]+)[ \t]+"
+    r"(?P<ssh_conn_host>(?:[\w@.:%\[\]-]+(?=[ \t]+port[ \t]+\d+\b)|\[[\w:.%-]+\]|[\w.-]*(?:[\d:@%]|\.\w)[\w.:%-]*))"
+    rf"|(?:(?P<ssh>\b(?:(?:connect to host[ \t]+{_NOT_HOST_STATUS}"
+    r"|(?:could not resolve hostname|SSH to|The authenticity of host)[ \t]+)"
+    r"|(?:Connection (?:closed|reset) by(?: remote host)?"
+    r"(?![ \t]+(?:peer|server|remote host|user|authenticating|authenticated|invalid)\b)|Permanently added"
     r"|ssh -p \d+|ssh(?= [\w.-]+ failed\b)|Host key verification failed for"
     r"|getaddrinfo failed for|Name or service not known:|connect failed: Connection refused"
-    # These phrases also introduce prose. Require an explicit host, address
-    # punctuation, a digit, or an SSH status before hiding a word and its repeats.
-    r"|(?:connect(?:ion|ing) to|Failed to resolve|Connection refused by)"
-    r"""(?: host|(?P<implicit>(?=[ \t]+(?:['"\[]|[\w.-]*(?:[\d:@]|\.\w)"""
-    r"|[\w-]+[ \t]+(?:port \d+|closed|failed|refused(?!:)|timed out)\b)))))[ \t]+"
+    # These phrases also introduce prose. Require an explicit host (not a status
+    # word like "host failed;"), address punctuation, a non-count host alias, or
+    # an SSH status before hiding a word and its repeats.
+    rf"|(?:connect(?:ion|ing) to|Connection refused by)(?: host(?=[ \t]+{_NOT_HOST_STATUS})"
+    rf"""|(?P<implicit>(?=[ \t]+(?:['"]|{_IMPLICIT_HOST}))))"""
+    rf"|Failed to resolve(?: host(?=[ \t]+{_NOT_HOST_STATUS})"
+    rf"""|(?P<implicit_resolve>(?=[ \t]+(?:['"][\w@.:%\[\],-]*[\d.:@%\[\]-][\w@.:%\[\],-]*['"]"""
+    rf"""|['"][\w@.:%\[\],-]+['"](?=[ \t]+\()|{_IMPLICIT_HOST}))))"""
+    r")[ \t]+"
     # Leave paths following "Connection to" to the quote and separator rules.
     r"""(?=['"][\w@.:%\[\],-]+['"]|[\w@.:%\[\]-]+(?:[\s,)};!?]|$))|Connect call failed \())"""
-    r"""|(?P<user>\buser|'user'|"user")[ \t]*[:=][ \t]*"""
-    r"""|(?:\bhost(?:name)?|'host(?:name)?'|"host(?:name)?")[ \t]*[:=][ \t]*"""
+    r"""|(?P<user>\buser|'user'|"user")(?P<user_sep>[ \t]*[:=][ \t]*)"""
+    r"""|(?P<host_field>\bhost(?:name)?|'host(?:name)?'|"host(?:name)?")(?P<host_sep>[ \t]*[:=][ \t]*)"""
     r"""|\b(?:server_hostname|remote_host|host_name)[ \t]*[:=][ \t]*(?![^'"\s,)}]*[\\/]))"""
-    rf"(?:{_STRING_PREFIX}?(?:'(?P<single>[^'\n]*(?:{_WORD_APOSTROPHE}[^'\n]*)*)(?:'|$)"
-    r'''|"(?P<double>[^"\n]*)(?:"|$))|(?P<bare>[^\s,)}]+))'''
+    rf"(?:{_STRING_PREFIX}?(?:'(?P<single>(?:\\[^\n]|{_STRAIGHT_APOSTROPHE}|[^'\\\n])*\\?)(?:'|$)"
+    r'''|"(?P<double>(?:\\[^\n]|[^"\\\n])*\\?)(?:"|$))|(?P<bare>[^\s,)}]+))'''
     r"|(?P<login>(?<![\w.+-])[\w.+-]+@(?:\[[\w:.%-]+\](?::\d+)?|[\w.:%-]*[\w%-]))"
     # A numeric IPv6 endpoint without :: needs eight groups before the port.
     # Keep shorter numeric sequences such as 01:02:03:04 as timecodes.
@@ -526,7 +557,7 @@ _LOG_TOKEN = re.compile(
     r"""|(?P<format>(?<=['"\s])(?:%d/%d|\{\w+\}/\{\w+\})(?=['"\s:.,;!?]))"""
     r"|(?P<count>(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$)))"
     r"|(?P<ratio>(?<!\S)[a-z]/[a-z](?=[.,;:)]?(?:\s|$)))"
-    r"""|(?P<quote>['"])|(?P<separator>[\\/])|\s+""", re.I)
+    r"""|(?P<quote>['"\u2018\u2019\u201c\u201d])|(?P<separator>[\\/])|\s+""", re.I)
 _HOST_VALUE = re.compile(r"(?P<name>\w[\w.-]*|\[[\w:.%-]+\])(?::\d+)?|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
 _COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$")
 
@@ -556,6 +587,36 @@ def _get_host_repeats(value, implicit):
     return ()
 
 
+def _get_user_repeats(value):
+    """Reuse user values that carry letters plus a digit or dot; skip plain words and bare numbers."""
+    if value == 'None' or value.isdecimal():
+        return ()
+    if (re.fullmatch(r'[\w.-]+', value) and any(c.isalpha() for c in value)
+            and any(c.isdigit() or c == '.' for c in value)):
+        return (value,)
+    if (re.fullmatch(r'[\w.-]+(?:[ \t]+[\w.-]+)+', value)
+            and any(c.isalpha() for c in value) and any(c.isdigit() for c in value)):
+        return (value,)
+    return ()
+
+
+def _is_prose_colon_field(line, match):
+    field = match['user'] or match['host_field']
+    sep = match['user_sep'] or match['host_sep']
+    if not field or not sep or ':' not in sep:
+        return False
+    if field.lower() not in ('user', 'host'):
+        return False
+    if not _PROSE_FIELD_PREFIX.search(line[:match.start()]):
+        return False
+    if not match['bare']:
+        return False
+    value = match['bare'].rstrip('.:;!?')
+    if '/' in value or '\\' in value or '@' in value:
+        return True
+    return value.isalpha()
+
+
 def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     """Free text with paths cut to file names and endpoints removed."""
     hosts = set()
@@ -577,19 +638,45 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
         paths = []
         quotes = []
         quote = None
-        word = end = 0
+        word = end = pos = 0
         host_end = None
         escaped = False
-        for match in _LOG_TOKEN.finditer(line):
+        while True:
+            match = _LOG_TOKEN.search(line, pos)
+            if match is None:
+                break
+            if _is_prose_colon_field(line, match):
+                field = match['user'] or match['host_field']
+                sep = match['user_sep'] or match['host_sep']
+                pos = match.start() + len(field) + sep.index(':') + 1
+                continue
             gap = line[end:match.start()]
             pieces.append(gap)
-            end = match.end()
+            end = pos = match.end()
             token = match[0]
             # A URL or bare host can consume a source literal's closing quote.
             closing = (frame_source and quote and end == len(line) and token.endswith(quote)
                        and (match['url'] or match['bare']))
             if match['url']:
                 token = marker
+            elif match['ssh_auth'] or match['ssh_user_conn']:
+                prefix = match['ssh_auth'] or match['ssh_user_conn']
+                ssh_user = match['ssh_auth_user'] or match['ssh_conn_user']
+                ssh_host = match['ssh_auth_host'] or match['ssh_conn_host']
+                if ssh_host is not None:
+                    trimmed_host = ssh_host.rstrip('.;!?')
+                    suffix = ssh_host[len(trimmed_host):]
+                    hosts.update(_get_user_repeats(ssh_user))
+                    hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
+                    host_end = end
+                    token = prefix + marker + ' ' + marker + suffix
+                else:
+                    trimmed_user = ssh_user.rstrip('.;!?')
+                    suffix = ssh_user[len(trimmed_user):]
+                    hosts.update(_get_user_repeats(trimmed_user))
+                    hosts.update(_get_host_repeats(trimmed_user.rsplit('@', 1)[-1], False))
+                    host_end = end
+                    token = prefix + marker + suffix
             elif match['address']:
                 parenthesized = line[match.start() - 1] == '('
                 if not parenthesized or (host_end is not None and line[host_end:match.start()].strip() == '('):
@@ -613,16 +700,30 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                 colon = match['bare'] and value.endswith(':') and not value.endswith('::')
                 if colon:
                     value = value[:-1]
-                if not match['user']:
-                    implicit = match['implicit'] is not None and bool(match['bare'])
+                if match['user']:
+                    if '@' in value:
+                        user_part, host_part = value.rsplit('@', 1)
+                        hosts.update(_get_user_repeats(user_part))
+                        hosts.update(_get_host_repeats(host_part, False))
+                    else:
+                        hosts.update(_get_user_repeats(value))
+                else:
+                    if match['login'] and '@' in value:
+                        hosts.update(_get_user_repeats(value.rsplit('@', 1)[0]))
+                    implicit = (match['implicit'] is not None or match['implicit_resolve'] is not None) and bool(match['bare'])
                     hosts.update(_get_host_repeats(value.rsplit('@', 1)[-1], implicit))
                     host_end = end
                 token = (match['ssh'] or '') + marker + (':' if colon else '') + suffix
             elif (match['quote'] or (match['prefix'] and not quote)) and not (syntax_source and escaped and not gap):
-                decade = quote == token and _DECADE.match(line, end)
-                if quote is None or (quote == token and not decade):
+                if quote is None:
+                    closer = _QUOTE_CLOSER.get(token[-1])
+                    if closer is not None:
+                        quotes.append(len(pieces))
+                        quote = closer
+                        word = len(pieces) + 1
+                elif quote == token and not _DECADE.match(line, end):
                     quotes.append(len(pieces))
-                    quote = None if quote else token[-1]
+                    quote = None
                     word = len(pieces) + 1
             elif match['separator'] or match['count'] or match['format'] or match['ratio']:
                 # A trailing space can belong to a folder. Only split

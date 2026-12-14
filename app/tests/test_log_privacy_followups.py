@@ -1,15 +1,20 @@
 """Capture synthetic launch, worker and Editor failures without a model."""
 import asyncio
+import hashlib
 import io
 import json
+import os
 import socket
-from contextlib import nullcontext, redirect_stdout
+import sys
+from contextlib import ExitStack, nullcontext, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 import requests
 from urllib3.connection import HTTPConnection
 from urllib3.connectionpool import HTTPConnectionPool
@@ -18,11 +23,12 @@ from urllib3.exceptions import ConnectTimeoutError, MaxRetryError, NameResolutio
 import core
 import lmstudio_settings as settings
 import readalong_export
+import review_startup
 import speaker_identity
 import tts
 from project import GENERATION_INPUTS_CHANGED
 from review_startup import _LOG_TOKEN, get_path_free_text, get_path_free_traceback, get_safe_error
-from routers import editor
+from routers import editor, preparer, system
 from tests import test_private_task_logs
 from validation_reporting import get_text_fingerprint
 
@@ -578,6 +584,121 @@ class DiagnosticLogs(unittest.TestCase):
                 self.assertNotIn(PRIVATE, log)
                 self.assertNotIn('tts.invalid', log)
 
+    def test_ssh_authenticated_and_invalid_user_connection_closed(self):
+        cases = [
+            ('Connection closed by authenticating user zq7user 10.0.7.7 port 22',
+             'Connection closed by authenticating user <redacted> <redacted> port 22'),
+            ('Connection closed by authenticating user zq7user 10.0.7.7 port 22 [preauth]',
+             'Connection closed by authenticating user <redacted> <redacted> port 22 [preauth]'),
+            ('Connection closed by invalid user zq7user 10.0.7.7 port 22',
+             'Connection closed by invalid user <redacted> <redacted> port 22'),
+            ('Connection closed by invalid user zq7user 2001:db8::7 port 22 [preauth]',
+             'Connection closed by invalid user <redacted> <redacted> port 22 [preauth]'),
+            ('Connection closed by authenticated user zq7user 10.0.7.7 port 22',
+             'Connection closed by authenticated user <redacted> <redacted> port 22'),
+            ('Connection closed by user zq7user 10.0.7.7 port 22',
+             'Connection closed by user <redacted> <redacted> port 22'),
+            ('Connection closed by user zq7user atlas port 22',
+             'Connection closed by user <redacted> <redacted> port 22'),
+            ('Connection reset by authenticating user zq7user 10.0.7.7 port 22 in /srv/Zq7 Dir/a.mp3',
+             'Connection reset by authenticating user <redacted> <redacted> port 22 in a.mp3'),
+            ('Connection closed by authenticating user zq7user 10.0.7.7 port 22; retry zq7user at 10.0.7.7',
+             'Connection closed by authenticating user <redacted> <redacted> port 22; retry <redacted> at <redacted>'),
+            ('Connection closed by invalid user zq7user in /srv/Zq7 Dir/a.mp3',
+             'Connection closed by invalid user <redacted> in a.mp3'),
+            ('Connection closed by invalid user  10.0.7.7 port 22',
+             'Connection closed by invalid user  <redacted> port 22'),
+            # Controls: prose "by user" stays readable while bare SSH hosts still redact.
+            ('Connection closed by user', 'Connection closed by user'),
+            ('Connection closed by user during handshake', 'Connection closed by user during handshake'),
+            ('Connection closed by user: timeout', 'Connection closed by user: timeout'),
+            ('Connection closed by 10.0.7.7 port 22', 'Connection closed by <redacted> port 22'),
+            ('Connection reset by remote host 10.0.7.7 port 22', 'Connection reset by remote host <redacted> port 22'),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
+    def test_counts_host_failure_words_and_quoted_speakers_stay_readable(self):
+        cases = [
+            ('Connecting to 2 workers failed', 'Connecting to 2 workers failed'),
+            ('Failed to resolve 3 conflicts', 'Failed to resolve 3 conflicts'),
+            ('Connection to host failed; host may be down', 'Connection to host failed; host may be down'),
+            ('Connecting to host failed', 'Connecting to host failed'),
+            ('Connection to host closed', 'Connection to host closed'),
+            ('Connection to host timed out', 'Connection to host timed out'),
+            ('connect to host failed; host may be down', 'connect to host failed; host may be down'),
+            ("Failed to resolve 'Alice' in chunk 2; Alice kept",
+             "Failed to resolve 'Alice' in chunk 2; Alice kept"),
+            ('Failed to resolve "Alice" in chunk 2; Alice kept',
+             'Failed to resolve "Alice" in chunk 2; Alice kept'),
+            # Controls: explicit hosts, numeric aliases and real resolution failures still redact.
+            ('connect to host atlas port 22', 'connect to host <redacted> port 22'),
+            ('connect to host failed port 22', 'connect to host <redacted> port 22'),
+            ('Connection to host atlas failed', 'Connection to host <redacted> failed'),
+            ('Connection to host 123 failed', 'Connection to host <redacted> failed'),
+            ('Connecting to 123 failed', 'Connecting to <redacted> failed'),
+            ('Connecting to 123 port 22', 'Connecting to <redacted> port 22'),
+            ('Connecting to tnr-0 failed', 'Connecting to <redacted> failed'),
+            ('Connecting to node2 failed', 'Connecting to <redacted> failed'),
+            ('Connecting to 10-0-7-7 failed', 'Connecting to <redacted> failed'),
+            ('Connecting to 10.0.7.7 failed', 'Connecting to <redacted> failed'),
+            ('Connection to host-alpha closed', 'Connection to <redacted> closed'),
+            ('Failed to resolve 123', 'Failed to resolve <redacted>'),
+            ('Failed to resolve 123: Name or service not known',
+             'Failed to resolve <redacted>: Name or service not known'),
+            ("Failed to resolve 'atlas' ([Errno -2] Name or service not known)",
+             'Failed to resolve <redacted> ([Errno -2] Name or service not known)'),
+            ("Failed to resolve 'atlas' ([Errno -2] Name or service not known); atlas down",
+             'Failed to resolve <redacted> ([Errno -2] Name or service not known); <redacted> down'),
+            ("Failed to resolve 'zq7host.example'", 'Failed to resolve <redacted>'),
+            ("Failed to resolve 'tnr-0'", 'Failed to resolve <redacted>'),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
+    def test_prose_user_colon_user_repeats_curly_quotes_and_json_escapes(self):
+        cases = [
+            # Prose user:/host: stays readable while paths/logins and real fields still redact.
+            ('Cancelled by user: timeout', 'Cancelled by user: timeout'),
+            ('Cancelled by host: timeout', 'Cancelled by host: timeout'),
+            ('Cancelled by user: /srv/Zq7 Dir/a.mp3', 'Cancelled by user: a.mp3'),
+            ('Cancelled by user: zq7user@zq7host', 'Cancelled by user: <redacted>'),
+            ('user: zq7user host=zq7host', '<redacted> <redacted>'),
+            ('Host: zq7host.example', '<redacted>'),
+            ('Host: atlas', '<redacted>'),
+            ('auth failed, user: alice', 'auth failed, <redacted>'),
+            ('Cancelled by user: zq7user', 'Cancelled by <redacted>'),
+            ('Error from host: zq7host.example', 'Error from <redacted>'),
+            # User repeat reuse: values with letters plus a digit or dot repeat; plain words/numbers do not.
+            ('user=zq7user retry zq7user', '<redacted> retry <redacted>'),
+            ('user=zq7.user retry zq7.user', '<redacted> retry <redacted>'),
+            ('user="Zq7 User" retry Zq7 User', '<redacted> retry <redacted>'),
+            ('zq7user@zq7host: Permission denied; retry zq7user and zq7host',
+             '<redacted>: Permission denied; retry <redacted> and <redacted>'),
+            ('user=alice retry alice', '<redacted> retry alice'),
+            ('user=error retry error', '<redacted> retry error'),
+            ('user=123 chunk 123', '<redacted> chunk 123'),
+            ('user=1.2 version 1.2', '<redacted> version 1.2'),
+            # Curly-quoted paths and apostrophes.
+            ('lock on \u2018Zq7 Rock \u201980s/a.mp3\u2019', 'lock on \u2018a.mp3\u2019'),
+            ('lock on \u2018Zq7 O\u2019Brien \u201990s/a.mp3\u2019 failed', 'lock on \u2018a.mp3\u2019 failed'),
+            ('lock on \u201cZq7 Dir/a.mp3\u201d failed', 'lock on \u201ca.mp3\u201d failed'),
+            ('Can\u2019t open /srv/Zq7 Dir/a.mp3', 'Can\u2019t open a.mp3'),
+            ('the \u201980s in /srv/Zq7 Dir/a.mp3', 'the \u201980s in a.mp3'),
+            # JSON and Python string escapes inside user/host fields.
+            ('{"user":"zq7\\"user"}', '{<redacted>}'),
+            ('{"host":"zq7\\"host"}', '{<redacted>}'),
+            ('{"user":"zq7\\\\","next":"ok"}', '{<redacted>,"next":"ok"}'),
+            ('{"host":"zq7\\\\\\"host","next":"ok"}', '{<redacted>,"next":"ok"}'),
+            ("{'user': 'zq7\\'user', 'next': 'ok'}", "{<redacted>, 'next': 'ok'}"),
+            ("{'host': 'zq7\\'host', 'next': 'ok'}", "{<redacted>, 'next': 'ok'}"),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
 
 class EditorLogs(unittest.TestCase):
     def setUp(self):
@@ -813,3 +934,140 @@ class EditorLogs(unittest.TestCase):
                 side_effect=RuntimeError(MESSAGE)):
             asyncio.run(editor.explain_report('report.md', None))
             self.assertEqual(MESSAGE, self.run_job('report_explanation')['error'])
+
+
+class RouteRedactionTests(unittest.TestCase):
+    def test_remote_optimize_502_reports_category_and_keeps_bounded_diagnostic(self):
+        ssh_alias = 'zq7-ssh-alias'
+        ssh_stderr = 'ssh: connect to host zq7host.invalid port 22: Permission denied in /srv/Zq7 Dir/lms'
+        cases = [
+            (settings._SettingsFailure(ssh_stderr, 'ssh_exit_255'), 'ssh_exit_255', 255),
+            (settings._SettingsFailure(ssh_stderr, 'remote_server_start_failed'), 'remote_server_start_failed', None),
+            (settings._SettingsFailure(ssh_stderr, 'ssh_error:TimeoutExpired'), 'ssh_error:TimeoutExpired', None),
+            (ssh_stderr, 'reload_failed', None),
+        ]
+        cfg = {
+            'llm_mode': 'remote',
+            'llm_remote_ssh': ssh_alias,
+            'llm_remote': {'base_url': 'https://zq7host.invalid/v1', 'model_name': 'fixture-model'},
+        }
+        ownership = {'management_verified': True, 'management_port': 1234, 'loaded': True, 'optimized': False}
+        for failure_value, expected_category, expected_exit_code in cases:
+            with self.subTest(category=expected_category), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+                root = Path(tmp, 'Zq7Root')
+                log_dir = root / 'logs' / 'api'
+                log_dir.mkdir(parents=True)
+                state = {'lmstudio_optimize': {'running': False, 'cancel': False, 'logs': []}}
+                stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}))
+                stack.enter_context(patch.object(system, 'API_LOG_DIR', str(log_dir)))
+                stack.enter_context(patch.object(system, 'load_app_config', return_value=cfg))
+                stack.enter_context(patch.object(system, 'get_active_llm_config', return_value=cfg['llm_remote']))
+                stack.enter_context(patch.object(system, 'get_current_status', return_value=ownership))
+                stack.enter_context(patch.object(system, 'is_remote_llm', return_value=True))
+                stack.enter_context(patch.object(system, 'apply_remote_lmstudio_settings',
+                                                 return_value=(False, failure_value)))
+                stack.enter_context(patch.object(system, 'reserve_background_task', return_value='claim-1'))
+                stack.enter_context(patch.object(system, 'release_gpu_task_claim'))
+                stack.enter_context(patch.object(system, '_run_owned_background_task',
+                                                 side_effect=lambda _task, _claim, fn: fn()))
+                stack.enter_context(patch.dict(core.process_state, state))
+                api = FastAPI()
+                api.include_router(system.router)
+                client = stack.enter_context(TestClient(api))
+                response = client.post('/api/lmstudio/optimize', json={'enable': True})
+
+                self.assertEqual(502, response.status_code, response.text)
+                detail = response.json()['detail']
+                self.assertIn(expected_category, detail)
+                for secret in ('zq7host.invalid', 'Permission denied', 'Zq7', ssh_alias, 'llm_optimize-latest.log'):
+                    self.assertNotIn(secret, detail)
+
+                saved_mirror = log_dir / 'llm_optimize-latest.log'
+                saved_central = review_startup.get_failure_log_path()
+                self.assertTrue(saved_mirror.is_file())
+                self.assertTrue(saved_central.is_file())
+                expected_hash = hashlib.sha256(os.fsencode(ssh_alias)).hexdigest()[:16]
+                for diag_file in (saved_mirror, saved_central):
+                    text = diag_file.read_text(encoding='utf-8')
+                    for secret in ('zq7host.invalid', 'Permission denied', 'Zq7', ssh_alias):
+                        self.assertNotIn(secret, text)
+                    records = [json.loads(line) for line in text.splitlines() if line.strip()]
+                    matching = [r for r in records if r.get('stage') == 'llm_optimize_failed']
+                    self.assertEqual(1, len(matching))
+                    self.assertEqual('llm', matching[0]['task'])
+                    self.assertEqual('reload', matching[0]['operation'])
+                    self.assertEqual(expected_hash, matching[0]['resource_id'])
+                    if expected_exit_code is not None:
+                        self.assertEqual(expected_exit_code, matching[0].get('exit_code'))
+                    else:
+                        self.assertNotIn('exit_code', matching[0])
+
+    def test_preparer_batch_logs_only_file_names_and_keeps_disk_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp)
+            uploads = root / 'uploads'
+            outputs = root / 'outputs'
+            uploads.mkdir()
+            outputs.mkdir()
+            present_audio = uploads / preparer.secure_filename('Zq7 Dir/b.wav')
+            present_audio.write_bytes(b'audio fixture')
+            state = {'batch_preparer': {'running': False, 'cancel': False, 'logs': []}}
+            looked_up = []
+
+            def fake_stream(command, cwd, proc_state, **kwargs):
+                audio_arg = Path(command[command.index('--audio') + 1])
+                looked_up.append(audio_arg)
+                return (0 if len(looked_up) == 1 else 2), []
+
+            for name, value in (('UPLOADS_DIR', str(uploads)),
+                                ('PREPARER_OUTPUT_DIR', str(outputs)),
+                                ('process_state', state)):
+                stack.enter_context(patch.object(preparer, name, value))
+            stack.enter_context(patch.object(preparer, '_resolve_preparer_interpreter', return_value=sys.executable))
+            stack.enter_context(patch.object(preparer, '_revalidate_voicelab_paths', return_value=None))
+            stack.enter_context(patch.object(preparer, 'check_disk_space', return_value=(True, 50)))
+            stack.enter_context(patch.object(preparer, 'check_global_gpu_lock'))
+            stack.enter_context(patch.object(preparer, 'reserve_background_task', return_value='claim-1'))
+            stack.enter_context(patch.object(preparer, 'release_gpu_task_claim'))
+            stack.enter_context(patch.object(preparer, '_stream_subprocess_to_logs', side_effect=fake_stream))
+            stack.enter_context(patch.object(preparer, '_run_claimed_background_task',
+                                             side_effect=lambda _name, run: run()))
+            stack.enter_context(patch.object(preparer, 'register_claimed_background_task',
+                                             side_effect=lambda _bg, _name, _claim, fn, *args: fn(*args)))
+            api = FastAPI()
+            api.include_router(preparer.router)
+            client = stack.enter_context(TestClient(api))
+            payload = {
+                'tasks': [
+                    {'audio_filename': 'Zq7 Dir/a.wav', 'output_filename': 'out_a.zip'},
+                    {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': 'out_b.zip'},
+                    {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': 'out_c.zip'},
+                    {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': ''},
+                    {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': 'Zq7 Out/dataset.zip'},
+                ],
+                'lang': 'English',
+                'min_confidence': 0.85,
+                'min_snr': 25,
+            }
+            base_out = preparer.secure_filename('Zq7 Out/dataset.zip')
+            stem, ext = os.path.splitext(base_out)
+            existing = [SimpleNamespace(name=base_out, is_file=lambda: True)] + [
+                SimpleNamespace(name=f'{stem}_{n}{ext}', is_file=lambda: True) for n in range(1, 1002)
+            ]
+            with patch.object(preparer.os, 'scandir', return_value=existing):
+                response = client.post('/api/preparer/batch/start', json=payload)
+
+            self.assertEqual(200, response.status_code, response.text)
+            logs = '\n'.join(state['batch_preparer']['logs'])
+            tasks = state['batch_preparer']['tasks']
+            self.assertEqual(['a.wav', 'b.wav', 'b.wav', 'b.wav', 'b.wav'], [t['audio'] for t in tasks])
+            self.assertEqual(['failed', 'done', 'failed', 'failed', 'failed'], [t['status'] for t in tasks])
+            self.assertIn('Skipping — audio not found: a.wav', logs)
+            self.assertIn('--- [2/5] b.wav ---', logs)
+            self.assertIn('[2] Done: b.wav', logs)
+            self.assertIn('[3] Failed (exit 2): b.wav', logs)
+            self.assertIn('[4] Skipping — invalid output filename: <redacted>', logs)
+            self.assertIn('[5] Skipping — too many filename collisions for: dataset.zip', logs)
+            self.assertNotIn('Zq7 Dir', logs)
+            self.assertNotIn('Zq7 Out', logs)
+            self.assertEqual([present_audio, present_audio], looked_up)
