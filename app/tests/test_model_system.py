@@ -2055,11 +2055,17 @@ class ModelSystemTests(unittest.TestCase):
         self.assertTrue(pass_quality._is_system_mask_candidate("Skill ''Dash done", 7))
         self.assertFalse(pass_quality._is_system_mask_candidate("Skill don't done", 9))
         self.assertFalse(pass_quality._is_system_mask_candidate("Quest 6\" now", 7))
-        # A closer-shaped mark that would close an open span, or sits beside a
-        # guillemet, is a candidate: masking another mark can make main read
-        # it. It never has to pair, so a row of them is consistent.
-        self.assertTrue(pass_quality._is_system_quote_mark("Notice mornin’ sign", 13))
-        self.assertTrue(pass_quality._is_system_mask_candidate("Notice mornin’ sign", 13))
+        # A closer-shaped mark that would close an open span is a candidate:
+        # masking another mark can make main read it. It never has to pair,
+        # so a row of them is consistent. With no `‘` or `'` before it, it can
+        # close nothing. One beside a double mark is still a candidate: main
+        # reads the marks beside a double mark.
+        self.assertTrue(pass_quality._is_system_quote_mark("Notice ‘a mornin’ sign", 16))
+        self.assertFalse(pass_quality._is_system_quote_mark("Notice mornin’ sign", 13))
+        self.assertFalse(pass_quality._is_system_mask_candidate("Notice mornin’ sign", 13))
+        self.assertFalse(pass_quality._is_system_quote_mark("Quest „„’emx\"“「’ ” now", 15))
+        self.assertTrue(pass_quality._is_system_mask_candidate("Quest „„’emx\"“「’ ” now", 15))
+        self.assertTrue(pass_quality._is_system_mask_candidate("Quest  key « don't „’em“’”” now", 20))
         self.assertTrue(pass_quality.is_system_reading_consistent("Notice mornin’ sign"))
         # Masking a mark can stop its neighbour opening: in `‘‘ now` the first
         # `‘` opens only before the second, so masking either one fits. The
@@ -2070,8 +2076,8 @@ class ModelSystemTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(sets, pass_quality.get_system_stray_marks(text, candidates))
         # A guillemet is read beside a mark only on the mark's own line.
-        self.assertTrue(pass_quality._is_beside_guillemet("Quest ‘ » now", 6))
-        self.assertFalse(pass_quality._is_beside_guillemet("Quest ‘\n» now", 6))
+        self.assertTrue(pass_quality._is_beside_mark("Quest ‘ » now", 6, "«»"))
+        self.assertFalse(pass_quality._is_beside_mark("Quest ‘\n» now", 6, "«»"))
         self.assertFalse(pass_quality._is_system_mask_candidate("Notice ’twas sign", 7))
         self.assertTrue(pass_quality._is_system_mask_candidate("Quest ‘ring’ now", 11))
         self.assertTrue(pass_quality._is_system_mask_candidate("Quest « »’ now", 9))
@@ -2192,6 +2198,17 @@ class ModelSystemTests(unittest.TestCase):
         self.assertIsNone(pass_quality.get_system_stray_marks(row, candidates))
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", 10_000_000):
             self.assertEqual([set(candidates)], pass_quality.get_system_stray_marks(row, candidates))
+        # A dialect sign's `’` can close nothing, so only its real strays are
+        # searched: five `“` among twenty elisions are found within the budget.
+        for count in (13, 20):
+            message = ("Sign: " + " ".join((["goin’", "nothin’", "mornin’", "o’", "wi’"] * 4)[:count])
+                       + " road" + " “Hero" * 5 + ".")
+            source = "Bob nodded.\n\n" + message
+            masks, unverified, _ = pass_quality._get_system_mark_reading(
+                source, [{"type": "NARRATOR", "text": "Bob nodded."}, {"type": "SYSTEM", "text": message}])
+            with self.subTest(count=count):
+                self.assertEqual(((), 5), (unverified, len(masks)))
+                self.assertTrue(all(source[offset] == "“" for offset in masks))
         # A sign or a roll of apostrophes holds no quote mark main reads, so
         # the row is consistent as written: no mask is tried, and the row
         # passes as SYSTEM in every mode (score14 finding 1).
