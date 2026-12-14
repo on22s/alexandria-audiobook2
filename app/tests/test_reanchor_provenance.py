@@ -104,6 +104,14 @@ def _rewrite_repo_with_filter(archive_repo: Path, rewritten_repo: Path, map_path
     return commit_map
 
 
+def _commit_reanchored_tree(worktree):
+    """Commit the tool's output, as the runbook does before regenerating indexes."""
+    return _commit_all(worktree, "re-anchor provenance after history rewrite", 1800000000)
+
+
+HISTORY_REWRITE_REL = "ab_test_runtime/audit/history_rewrite.json"
+
+
 class ReanchorProvenanceTests(unittest.TestCase):
     def setUp(self):
         isolate_git_environment(self)
@@ -336,6 +344,20 @@ class ReanchorProvenanceTests(unittest.TestCase):
         self.assertEqual(2, report["gold_hashes"]["reanchored"])
         self.assertEqual(2, report["gold_hashes"]["kept_stale"])
 
+        # The rewrite record binds the commit-map digest and the one vouched ancestry pair.
+        record = json.loads((self.rewritten / HISTORY_REWRITE_REL).read_text(encoding="utf-8"))
+        self.assertEqual(
+            {
+                "schema_version": 1,
+                "map_sha256": self.map_sha256,
+                "ancestry_mappings": [
+                    {"from_commit": self.c1, "commit": self.commit_map[self.c1]},
+                ],
+            },
+            record,
+        )
+        _commit_reanchored_tree(self.rewritten)
+
         # 1. Clean verified block now verifies on rewritten repo and records rewritten_from + map_sha256.
         clean_doc = json.loads((self.rewritten / "ab_test_runtime/experiments/clean_verified.json").read_text())
         clean_git = clean_doc["meta"]["git"]
@@ -541,6 +563,7 @@ class ReanchorProvenanceTests(unittest.TestCase):
         self.map_sha256 = hashlib.sha256(self.map_path.read_bytes()).hexdigest()
 
         run1 = reanchor_worktree(self.archive, self.rewritten, self.map_path, self.rewritten, check=False)
+        _commit_reanchored_tree(self.rewritten)
         post = reanchor_worktree(self.archive, self.rewritten, self.map_path, self.rewritten, check=True)
         self.assertFalse(post["needs_update"])
         self.assertEqual(run1["gold_hashes"]["kept_stale"], post["gold_hashes"]["kept_stale"])
@@ -643,6 +666,133 @@ class ReanchorProvenanceTests(unittest.TestCase):
             self.assertTrue(legacy_audit._current_gold(bad_gold, clean_doc["rows"])["hash_changed"])
 
 
+    def test_hand_edited_rewritten_from_fails_check_without_being_rewritten(self):
+        from tools.audit.reanchor_provenance import reanchor_worktree
+
+        reanchor_worktree(self.archive, self.rewritten, self.map_path, self.rewritten, check=False)
+        target = self.rewritten / "ab_test_runtime/experiments/clean_verified.json"
+        reanchored = target.read_bytes()
+        doc = json.loads(reanchored)
+        # The block itself still verifies on the work tree: only the archive side was edited.
+        cases = {
+            "harness": lambda git: git["rewritten_from"].__setitem__("harness_sha256", "0" * 64),
+            "malformed": lambda git: git["rewritten_from"].__setitem__("commit", "not-hex"),
+        }
+        for name, edit in cases.items():
+            with self.subTest(edit=name):
+                edited = copy.deepcopy(doc)
+                edit(edited["meta"]["git"])
+                edited_bytes = (json.dumps(edited, indent=2) + "\n").encode("utf-8")
+                target.write_bytes(edited_bytes)
+                report = reanchor_worktree(
+                    self.archive, self.rewritten, self.map_path, self.rewritten, check=True
+                )
+                self.assertTrue(report["needs_update"])
+                self.assertEqual(1, report["provenance_blocks"].get("rewritten_from_unconfirmed"))
+                self.assertEqual(0, report["provenance_blocks"]["missed_in_check"])
+                # A write run cannot repair it either, and must not touch it.
+                write = reanchor_worktree(
+                    self.archive, self.rewritten, self.map_path, self.rewritten, check=False
+                )
+                self.assertEqual(1, write["provenance_blocks"]["rewritten_from_unconfirmed"])
+                self.assertEqual(edited_bytes, target.read_bytes())
+        target.write_bytes(reanchored)
+        report = reanchor_worktree(self.archive, self.rewritten, self.map_path, self.rewritten, check=True)
+        self.assertFalse(report["needs_update"])
+        self.assertEqual(0, report["provenance_blocks"]["rewritten_from_unconfirmed"])
+
+    def test_squash_proof_block_is_counted_unrecheckable_and_still_checked(self):
+        from experiments.manifest import HARNESS_DIGEST_SCHEME
+        from experiments.provenance import (
+            check_harness_provenance,
+            get_harness_commit_proof,
+            get_harness_sha256_at_commit,
+        )
+        from tools.audit.reanchor_provenance import reanchor_worktree
+
+        # A PR-only commit that never reaches the archive: same harness as c2, one more file.
+        pr = self.root / "pr"
+        _git(self.root, "clone", "-q", str(self.archive), str(pr))
+        _git(pr, "checkout", "-q", "-b", "pr", self.c2)
+        (pr / "notes.txt").write_text("pr-only change\n", encoding="utf-8", newline="\n")
+        pr_commit = _commit_all(pr, "pr-only commit", 1700000005)
+        squash_git = {
+            "commit": pr_commit,
+            "dirty": False,
+            "source_state": "clean",
+            "harness_sha256": get_harness_sha256_at_commit(
+                str(pr), pr_commit, scheme=HARNESS_DIGEST_SCHEME),
+            "harness_sha256_scheme": HARNESS_DIGEST_SCHEME,
+            "harness_commit_proof": get_harness_commit_proof(str(pr), pr_commit),
+        }
+        rel = "ab_test_runtime/experiments/squash_proof.json"
+        (self.archive / rel).write_text(
+            json.dumps({"provenance": {"script": "probe.py", "git": squash_git}}, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        _commit_all(self.archive, "commit 4 squash-proof record", 1700000004)
+        with self.assertRaises(subprocess.CalledProcessError):
+            _git(self.archive, "cat-file", "-e", f"{pr_commit}^{{commit}}")
+        self.assertEqual(
+            "verified",
+            check_harness_provenance({"git": squash_git}, repo=str(self.archive))[0],
+        )
+
+        rewritten = self.root / "rewritten-squash"
+        rewritten.mkdir()
+        commit_map = _rewrite_repo_with_filter(
+            self.archive, rewritten, self.map_path,
+            text_replace=("OLDTOKEN", "SYNTHBOOK"),
+            path_renames={
+                "app/fixtures/attribution_gold_OLDTOKEN.json":
+                    "app/fixtures/attribution_gold_SYNTHBOOK.json",
+            },
+        )
+
+        first = reanchor_worktree(self.archive, rewritten, self.map_path, rewritten, check=False)
+        self.assertEqual(5, first["provenance_blocks"]["reanchored"])
+        git = json.loads((rewritten / rel).read_text(encoding="utf-8"))["provenance"]["git"]
+        self.assertEqual(pr_commit, git["rewritten_from"]["commit"])
+        self.assertIn(git["commit"], set(commit_map.values()))
+        self.assertEqual("verified", check_harness_provenance({"git": git}, repo=str(rewritten))[0])
+        _commit_reanchored_tree(rewritten)
+
+        # A second run and --check cannot re-verify it from the archive (no old proof
+        # bytes are kept), so they count it apart instead of calling it inconsistent.
+        second = reanchor_worktree(self.archive, rewritten, self.map_path, rewritten, check=False)
+        self.assertEqual(0, second["files_modified"])
+        self.assertEqual(1, second["provenance_blocks"].get("reanchored_unrecheckable"))
+        self.assertEqual(4, second["provenance_blocks"]["already_reanchored"])
+        self.assertEqual(
+            first["provenance_blocks"]["kept_inconsistent"],
+            second["provenance_blocks"]["kept_inconsistent"],
+        )
+        check = reanchor_worktree(self.archive, rewritten, self.map_path, rewritten, check=True)
+        self.assertFalse(check["needs_update"])
+        self.assertEqual(1, check["provenance_blocks"]["reanchored_unrecheckable"])
+
+        # --check still catches a later edit to such a block.
+        target = rewritten / rel
+        good = target.read_bytes()
+        edits = {
+            "old_harness": lambda g: g["rewritten_from"].__setitem__("harness_sha256", "0" * 64),
+            "map_digest": lambda g: g["rewritten_from"].__setitem__("map_sha256", "1" * 64),
+            "commit": lambda g: g.__setitem__("commit", commit_map[self.c1]),
+            "harness": lambda g: g.__setitem__("harness_sha256", "2" * 64),
+        }
+        for name, edit in edits.items():
+            with self.subTest(edit=name):
+                doc = json.loads(good)
+                edit(doc["provenance"]["git"])
+                target.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+                check = reanchor_worktree(self.archive, rewritten, self.map_path, rewritten, check=True)
+                self.assertTrue(check["needs_update"])
+                self.assertEqual(0, check["provenance_blocks"]["reanchored_unrecheckable"])
+                self.assertEqual(1, check["provenance_blocks"]["rewritten_from_unconfirmed"])
+        target.write_bytes(good)
+
+
 class HistoryCheckReanchorTests(unittest.TestCase):
     """Direct tests of provenance.py and audit_legacy_attribution.py re-anchor support."""
 
@@ -703,37 +853,182 @@ class HistoryCheckReanchorTests(unittest.TestCase):
                 self.assertIsNone(get_reproducible_harness_source(bad_block, repo=str(self.repo)))
                 self.assertEqual("inconsistent", check_harness_provenance(bad_block, repo=str(self.repo))[0])
 
-    def test_legacy_audit_accepts_ancestry_rewritten_to_and_validates_gold_rewritten_from(self):
-        from tools.audit import audit_legacy_attribution as legacy_audit
+    def _write_record(self, map_sha256, pairs, *, commit=True, stage=False):
+        path = self.repo / HISTORY_REWRITE_REL
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "schema_version": 1,
+            "map_sha256": map_sha256,
+            "ancestry_mappings": [
+                {"from_commit": from_commit, "commit": to_commit}
+                for from_commit, to_commit in sorted(pairs)
+            ],
+        }, indent=2) + "\n", encoding="utf-8", newline="\n")
+        if commit:
+            return _commit_all(self.repo, "history rewrite record", 1700000009)
+        if stage:
+            _git(self.repo, "add", HISTORY_REWRITE_REL)
+        return None
 
-        git_block = {
-            "commit": "a" * 40,
+    def _side_commit(self):
+        """A commit object present in the repository that is not an ancestor of main."""
+        _git(self.repo, "checkout", "-q", "-b", "side")
+        (self.repo / "side.txt").write_text("side\n", encoding="utf-8")
+        side = _commit_all(self.repo, "side", 1700000002)
+        _git(self.repo, "checkout", "-q", "main")
+        return side
+
+    @staticmethod
+    def _anc_block(from_commit, to_commit, map_sha256):
+        return {
+            "commit": from_commit,
             "dirty": True,
             "ancestry_rewritten_to": {
-                "commit": self.commit,
-                "from_commit": "a" * 40,
-                "map_sha256": "4" * 64,
+                "commit": to_commit, "from_commit": from_commit, "map_sha256": map_sha256,
             },
         }
+
+    def test_forged_ancestry_rewritten_to_promotes_nothing_without_a_committed_record(self):
+        from tools.audit import audit_legacy_attribution as legacy_audit
+
+        side = self._side_commit()
+        absent = "a" * 40
+        forged_map = "0" * 64
         with mock.patch.object(legacy_audit, "REPO", str(self.repo)):
-            self.assertTrue(legacy_audit._git_commit_is_in_history(git_block))
+            # The scorer's probe: no rewrite has happened, so no record exists.
+            for from_commit in (absent, side):
+                with self.subTest(from_commit=from_commit, record="none"):
+                    self.assertFalse(legacy_audit._git_commit_is_in_history(
+                        self._anc_block(from_commit, self.commit, forged_map)))
 
-            bad_anc = copy.deepcopy(git_block)
-            bad_anc["ancestry_rewritten_to"]["from_commit"] = "b" * 40
-            self.assertFalse(legacy_audit._git_commit_is_in_history(bad_anc))
+            # A record that lists the forged pairs but is not committed at HEAD.
+            pairs = {(absent, self.commit), (side, self.commit)}
+            self._write_record(forged_map, pairs, commit=False)
+            for from_commit in (absent, side):
+                with self.subTest(from_commit=from_commit, record="untracked"):
+                    self.assertFalse(legacy_audit._git_commit_is_in_history(
+                        self._anc_block(from_commit, self.commit, forged_map)))
+            self._write_record(forged_map, pairs, commit=False, stage=True)
+            for from_commit in (absent, side):
+                with self.subTest(from_commit=from_commit, record="staged"):
+                    self.assertFalse(legacy_audit._git_commit_is_in_history(
+                        self._anc_block(from_commit, self.commit, forged_map)))
 
-            gold_sha = hashlib.sha256(self.gold.read_bytes()).hexdigest()
-            meta_ok = {
-                "gold_path": "app/fixtures/gold.json",
-                "gold_sha256": gold_sha,
-                "gold_lines": 1,
-                "gold_rewritten_from": {"gold_sha256": "5" * 64, "map_sha256": "4" * 64},
+            # Committed, then edited in the work tree: only the committed bytes count.
+            real_map = "4" * 64
+            self._write_record(real_map, {(absent, self.commit)})
+            self._write_record(forged_map, pairs, commit=False)
+            with self.subTest(record="edited after commit"):
+                self.assertFalse(legacy_audit._git_commit_is_in_history(
+                    self._anc_block(absent, self.commit, forged_map)))
+                self.assertFalse(legacy_audit._git_commit_is_in_history(
+                    self._anc_block(side, self.commit, forged_map)))
+            _git(self.repo, "checkout", "-q", "--", HISTORY_REWRITE_REL)
+            self.assertTrue(legacy_audit._git_commit_is_in_history(
+                self._anc_block(absent, self.commit, real_map)))
+
+    def test_ancestry_rewritten_to_must_match_the_committed_record(self):
+        from tools.audit import audit_legacy_attribution as legacy_audit
+
+        side = self._side_commit()
+        absent = "a" * 40
+        unlisted = "b" * 40
+        map_sha = "4" * 64
+        # The rewrite target is an ancestor of HEAD. self.commit is listed as a
+        # from_commit too, to check that an old commit still in history is refused.
+        (self.repo / "later.txt").write_text("later\n", encoding="utf-8")
+        record_parent = _commit_all(self.repo, "rewritten target", 1700000003)
+        self._write_record(map_sha, {
+            (absent, record_parent), (side, record_parent), (self.commit, record_parent),
+        })
+        with mock.patch.object(legacy_audit, "REPO", str(self.repo)):
+            # Positive control: a vouched pair verifies whether or not the old
+            # object is still in this clone, so the answer is the same everywhere.
+            self.assertTrue(legacy_audit._git_commit_is_in_history(
+                self._anc_block(absent, record_parent, map_sha)))
+            self.assertTrue(legacy_audit._git_commit_is_in_history(
+                self._anc_block(side, record_parent, map_sha)))
+            refused = {
+                "wrong map digest": self._anc_block(absent, record_parent, "5" * 64),
+                "pair not in record": self._anc_block(unlisted, record_parent, map_sha),
+                "target differs from record": self._anc_block(absent, self.commit, map_sha),
+                "old commit still in history": self._anc_block(self.commit, record_parent, map_sha),
             }
-            self.assertFalse(legacy_audit._current_gold(meta_ok, [])["hash_changed"])
+            for name, block in refused.items():
+                with self.subTest(name):
+                    self.assertFalse(legacy_audit._git_commit_is_in_history(block))
+            mismatched = self._anc_block(absent, record_parent, map_sha)
+            mismatched["ancestry_rewritten_to"]["from_commit"] = unlisted
+            self.assertFalse(legacy_audit._git_commit_is_in_history(mismatched))
 
-            meta_bad = copy.deepcopy(meta_ok)
-            meta_bad["gold_rewritten_from"] = {"gold_sha256": "bad", "map_sha256": "4" * 64}
-            self.assertTrue(legacy_audit._current_gold(meta_bad, [])["hash_changed"])
+            # rewritten_from must carry the record's digest as well.
+            rf_block = {
+                "commit": self.commit,
+                "dirty": False,
+                "rewritten_from": {"commit": absent, "harness_sha256": "2" * 64, "map_sha256": map_sha},
+            }
+            self.assertTrue(legacy_audit._git_commit_is_in_history(rf_block))
+            rf_block["rewritten_from"]["map_sha256"] = "5" * 64
+            self.assertFalse(legacy_audit._git_commit_is_in_history(rf_block))
+
+    def test_rewritten_from_and_gold_rewritten_from_need_the_record(self):
+        from tools.audit import audit_legacy_attribution as legacy_audit
+
+        gold_sha = hashlib.sha256(self.gold.read_bytes()).hexdigest()
+        meta = {
+            "gold_path": "app/fixtures/gold.json",
+            "gold_sha256": gold_sha,
+            "gold_lines": 1,
+            "gold_rewritten_from": {"gold_sha256": "5" * 64, "map_sha256": "4" * 64},
+        }
+        rf_block = {
+            "commit": self.commit,
+            "dirty": False,
+            "rewritten_from": {"commit": "a" * 40, "harness_sha256": "2" * 64, "map_sha256": "4" * 64},
+        }
+        with mock.patch.object(legacy_audit, "REPO", str(self.repo)):
+            self.assertTrue(legacy_audit._current_gold(meta, [])["hash_changed"])
+            self.assertFalse(legacy_audit._git_commit_is_in_history(rf_block))
+            self._write_record("4" * 64, set())
+            self.assertFalse(legacy_audit._current_gold(meta, [])["hash_changed"])
+            self.assertTrue(legacy_audit._git_commit_is_in_history(rf_block))
+            for name, grf in {
+                "wrong map digest": {"gold_sha256": "5" * 64, "map_sha256": "6" * 64},
+                "malformed": {"gold_sha256": "bad", "map_sha256": "4" * 64},
+            }.items():
+                with self.subTest(name):
+                    bad = copy.deepcopy(meta)
+                    bad["gold_rewritten_from"] = grf
+                    self.assertTrue(legacy_audit._current_gold(bad, [])["hash_changed"])
+
+    def test_malformed_history_rewrite_record_is_ignored(self):
+        from experiments.provenance import load_history_rewrite_record
+
+        good = {
+            "schema_version": 1,
+            "map_sha256": "4" * 64,
+            "ancestry_mappings": [{"from_commit": "a" * 40, "commit": self.commit}],
+        }
+        bad_records = {
+            "extra key": {**good, "note": "x"},
+            "schema": {**good, "schema_version": 2},
+            "bool schema": {**good, "schema_version": True},
+            "map digest": {**good, "map_sha256": "4" * 63},
+            "short target": {**good, "ancestry_mappings": [{"from_commit": "a" * 40, "commit": "c" * 12}]},
+            "self pair": {**good, "ancestry_mappings": [{"from_commit": self.commit, "commit": self.commit}]},
+            "duplicate from": {**good, "ancestry_mappings": good["ancestry_mappings"] * 2},
+            "not a list": {**good, "ancestry_mappings": {}},
+        }
+        path = self.repo / HISTORY_REWRITE_REL
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(good), encoding="utf-8")
+        _commit_all(self.repo, "good record", 1700000010)
+        self.assertEqual("4" * 64, load_history_rewrite_record(str(self.repo))["map_sha256"])
+        for name, record in bad_records.items():
+            with self.subTest(name):
+                path.write_text(json.dumps(record), encoding="utf-8")
+                _commit_all(self.repo, f"bad record {name}", 1700000011)
+                self.assertIsNone(load_history_rewrite_record(str(self.repo)))
 
     def test_pdnc_context_result_rejects_malformed_gold_rewritten_from(self):
         from experiments import pdnc_context_evidence as pce

@@ -1050,23 +1050,22 @@
  ],
  "provenance": {
   "script": "goal_evidence_audit.py",
-  "written": "2026-12-13T18:16:48",
+  "written": "2026-12-13T19:25:20",
   "host": "mitch-linux",
   "git": {
-   "commit": "8fc0c04c81454cd32770aad58ec9df9803e48e87",
+   "commit": "6d3486fa7d340ce758156cc39f3b23c35a481875",
    "branch": "feat/provenance-reanchor",
    "dirty": true,
-   "source_state": "dirty:124959ee52f7",
+   "source_state": "dirty:322329a78bba",
    "source_state_detail": null,
    "modified_tracked_files": [
-    "M  app/experiments/pdnc_context_evidence.py",
     "M  app/experiments/provenance.py",
-    "A  app/tests/test_reanchor_provenance.py",
+    "M  app/tests/test_reanchor_provenance.py",
     "M  tools/audit/audit_legacy_attribution.py",
-    "A  tools/audit/reanchor_provenance.py"
+    "M  tools/audit/reanchor_provenance.py"
    ],
    "untracked_harness_files": null,
-   "harness_sha256": "77e8add95e730e198b840ea66872fcb92b5f331c7aa91e1e7a0ad7647e58f810",
+   "harness_sha256": "af5b274540c86f9518f78596e25f63aa8e48676468a4c9e5f7189690f1918816",
    "harness_sha256_scheme": "sha256-lf-v1"
   },
   "args": {

@@ -39,6 +39,7 @@ import base64
 import hashlib
 import functools
 import io
+import json
 import os
 import platform
 import re
@@ -213,6 +214,77 @@ def get_harness_sha256_at_commit(repo, commit, harness_path="app/experiments",
 _HEX_COMMIT_RE = re.compile(r"[0-9a-f]{7,40}")
 _HEX_40_RE = re.compile(r"[0-9a-f]{40}")
 _HEX_64_RE = re.compile(r"[0-9a-f]{64}")
+HISTORY_REWRITE_REL = "ab_test_runtime/audit/history_rewrite.json"
+
+
+def is_valid_history_rewrite_record(value):
+    """Return True if value is a well-formed tracked history_rewrite.json record."""
+    if not isinstance(value, dict):
+        return False
+    if set(value.keys()) != {"schema_version", "map_sha256", "ancestry_mappings"}:
+        return False
+    if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+        return False
+    map_sha = value.get("map_sha256")
+    if not isinstance(map_sha, str) or not _HEX_64_RE.fullmatch(map_sha):
+        return False
+    mappings = value.get("ancestry_mappings")
+    if not isinstance(mappings, list):
+        return False
+    seen_from = set()
+    for entry in mappings:
+        if not isinstance(entry, dict):
+            return False
+        if set(entry.keys()) != {"from_commit", "commit"}:
+            return False
+        from_commit = entry.get("from_commit")
+        commit = entry.get("commit")
+        if not (
+            isinstance(from_commit, str) and bool(_HEX_COMMIT_RE.fullmatch(from_commit))
+            and isinstance(commit, str) and bool(_HEX_40_RE.fullmatch(commit))
+            and from_commit != commit
+        ):
+            return False
+        if from_commit in seen_from:
+            return False
+        seen_from.add(from_commit)
+    return True
+
+
+def load_history_rewrite_record(repo=REPO):
+    """Load the history_rewrite.json record committed at HEAD, or None.
+
+    The record is what ties rewrite metadata to a real rewrite, so only the
+    committed bytes count: a missing, untracked, staged-only or locally edited
+    record (or a link) returns None and every check that needs it fails closed.
+    """
+    path = os.path.join(repo, HISTORY_REWRITE_REL)
+    if os.path.islink(path) or not os.path.isfile(path):
+        return None
+    try:
+        committed = subprocess.run(
+            ["git", "cat-file", "blob", f"HEAD:{HISTORY_REWRITE_REL}"],
+            cwd=repo,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
+            capture_output=True,
+            timeout=10,
+        )
+        if committed.returncode != 0:
+            return None
+        with open(path, "rb") as handle:
+            if handle.read() != committed.stdout:
+                return None
+        doc = json.loads(committed.stdout.decode("utf-8"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if not is_valid_history_rewrite_record(doc):
+        return None
+    return {
+        "map_sha256": doc["map_sha256"],
+        "ancestry_pairs": frozenset(
+            (entry["from_commit"], entry["commit"]) for entry in doc["ancestry_mappings"]
+        ),
+    }
 
 
 def is_valid_rewritten_from(value):
