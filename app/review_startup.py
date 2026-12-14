@@ -567,8 +567,8 @@ _STRICT_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?).](?:[ \t]|$)))"
 _STRICT_COUNT_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?).:](?:[ \t]|$)))"
 _STRICT_BOUNDARY_RE = re.compile(r"(?:[ \t]+|$|[,;!?).](?:[ \t]|$))")
 _STRICT_END_OR_PUNCT = re.compile(r"(?:$|[,;!?).](?:[ \t]|$))")
-_HOST_STATUS_FOLLOW = re.compile(r"(?:[ \t]+(?![ \t]|port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$))", re.I)
-_TIMED_OUT_FOLLOW = re.compile(r"[ \t]+out(?=(?:[ \t]+(?![ \t]|port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$)))", re.I)
+_HOST_STATUS_FOLLOW = re.compile(r"(?:[ \t]+(?!\s|port\s+\d+\b)|$|[,;!?).](?:[ \t]|$))", re.I)
+_TIMED_OUT_FOLLOW = re.compile(r"[ \t]+out(?=(?:[ \t]+(?!\s|port\s+\d+\b)|$|[,;!?).](?:[ \t]|$)))", re.I)
 _PROSE_COLON_LEAD = re.compile(r"(?:^|[\s(\[{;,])(?:Connection[ \t]+)?(?:cancell?ed|closed)[ \t]+by[ \t]+$", re.I)
 _PROSE_COLON_FIELD = re.compile(r"^(?:user|host)[ \t]*:[ \t]*([a-z]+)$", re.I)
 _PROSE_COLON_AFTER_USER = re.compile(rf":[ \t]*([a-z]+){_STRICT_BOUNDARY}", re.I)
@@ -586,7 +586,7 @@ _SSH_AUTH_NON_HOST_RE = re.compile(
     r"|(?:in|from|to|then|and|or|during|before|after|while|cannot|open|lock)(?=[ \t]|$)"
     r"|connect(?:ion|ing)?(?=[ \t]|$)|ssh(?=[ \t]|$)|cancell?ed(?=[ \t]|$)|error(?=[ \t]*:)"
     rf"|(?:{'|'.join(sorted(_HOST_STATUS_WORDS))}|timed[ \t]+out)"
-    r"(?=(?:[ \t]+(?![ \t]|port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$)))"
+    r"(?=(?:[ \t]+(?!\s|port\s+\d+\b)|$|[,;!?).](?:[ \t]|$)))"
     r"|(?:user|host(?:name)?|server_hostname|remote_host|host_name)[ \t]*[:=]"
     r"|[\w.-]+:(?!:)(?=[\s'\"\u2018\u2019\u201c\u201d]|$))",
     re.I,
@@ -652,11 +652,58 @@ def _get_user_repeats(value):
     return ()
 
 
+_ASCII_TOKEN_EDGE_CHARS = frozenset(
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'
+)
+
+
 def redact_known_tokens(text, tokens, replacement='<redacted>'):
     """Replace whole-token occurrences of known private identifiers, longest first."""
-    for token in sorted({item for item in tokens if item}, key=len, reverse=True):
-        text = re.sub(r'(?<![\w-])' + re.escape(token) + r'(?![\w-])',
-                      lambda _match: replacement, text, flags=re.I)
+    ordered = sorted({item for item in tokens if item}, key=lambda item: (-len(item), item))
+    ascii_text = text.isascii()
+    lower_text = text.lower() if ascii_text else None
+    for token in ordered:
+        if ascii_text and token.isascii():
+            if lower_text is None:
+                lower_text = text.lower()
+            token_lower = token.lower()
+            if token_lower not in lower_text:
+                continue
+            # Exact ASCII fast path for re.I: find matches in lower_text, check
+            # the [\w-] edges, and splice once, like non-overlapping re.sub.
+            pieces = []
+            pos = 0
+            start = 0
+            text_len = len(text)
+            width = len(token_lower)
+            found = False
+            while True:
+                index = lower_text.find(token_lower, start)
+                if index < 0:
+                    break
+                end = index + width
+                before_ok = index == 0 or text[index - 1] not in _ASCII_TOKEN_EDGE_CHARS
+                after_ok = end == text_len or text[end] not in _ASCII_TOKEN_EDGE_CHARS
+                if before_ok and after_ok:
+                    pieces.append(text[pos:index])
+                    pieces.append(replacement)
+                    pos = end
+                    start = end
+                    found = True
+                else:
+                    start = index + 1
+            if found:
+                pieces.append(text[pos:])
+                text = ''.join(pieces)
+                ascii_text = text.isascii()
+                lower_text = text.lower() if ascii_text else None
+            continue
+        new_text = re.sub(r'(?<![\w-])' + re.escape(token) + r'(?![\w-])',
+                          lambda _match: replacement, text, flags=re.I)
+        if new_text != text:
+            text = new_text
+            ascii_text = text.isascii()
+            lower_text = text.lower() if ascii_text else None
     return text
 
 
@@ -756,7 +803,7 @@ def _absorb_escaped_quoted_tails(line, marker, slots, slot_re):
     return ''.join(out)
 
 
-def _apply_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slot_re):
+def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slot_re):
     """Apply additive #3157 SSH auth/user-conn and bare IP-before-port redactions on Pass-1 output.
 
     Returns (line, new_hosts, restorable_slot_ids); inputs are not mutated (Rule 17).
@@ -875,6 +922,9 @@ def _apply_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, s
             return plain_marker
 
         line = _PORT_ADDRESS_RE.sub(_replace_port_address, line)
+    # Keep a `port` taken as a host name out of Pass 2d names, so replacing it
+    # cannot hide the port guard from Shape 2 restore checks.
+    extra_hosts = {name for name in extra_hosts if name.lower() != 'port'}
     return line, extra_hosts, ssh_restorable_slots
 
 
@@ -1182,7 +1232,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     lines = [_absorb_escaped_quoted_tails(line, marker, slots, slot_re) for line in lines]
     redacted_lines = []
     for line in lines:
-        line, new_hosts, restorable_ids = _apply_additive_ssh_and_port_redactions(
+        line, new_hosts, restorable_ids = _get_additive_ssh_and_port_redactions(
             line, marker, plain_marker, slots, slot_re,
         )
         extra_hosts.update(new_hosts)

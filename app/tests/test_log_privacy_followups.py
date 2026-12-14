@@ -710,6 +710,25 @@ class DiagnosticLogs(unittest.TestCase):
             ('Connection to host timed out  port 22', 'Connection to host <redacted> out  port 22'),
             ('Connection closed by invalid user zq7 failed  port 22',
              'Connection closed by invalid user <redacted> <redacted>  port 22'),
+            ('connect to host failed \xa0port 22', 'connect to host <redacted> \xa0port 22'),
+            ('connect to host failed \u2003port 22', 'connect to host <redacted> \u2003port 22'),
+            ('connect to host failed \u2009port 22', 'connect to host <redacted> \u2009port 22'),
+            ('connect to host failed \vport 22', 'connect to host <redacted> \vport 22'),
+            ('connect to host failed \fport 22', 'connect to host <redacted> \fport 22'),
+            ('connect to host failed \x85port 22', 'connect to host <redacted> \x85port 22'),
+            ('connect to host failed \u2028port 22', 'connect to host <redacted> \u2028port 22'),
+            ('connect to host failed\t\xa0port 22', 'connect to host <redacted>\t\xa0port 22'),
+            ('connect to host failed port\xa022', 'connect to host <redacted> port\xa022'),
+            ('connect to host failed port\u200322', 'connect to host <redacted> port\u200322'),
+            ('connect to host failed PORT 22', 'connect to host <redacted> PORT 22'),
+            ('connect to host failed port  22', 'connect to host <redacted> port  22'),
+            ('connect to host failed port\t22', 'connect to host <redacted> port\t22'),
+            ('Connection to host timed out \xa0port 22', 'Connection to host <redacted> out \xa0port 22'),
+            ('Connection closed by invalid user zq7 failed \xa0port 22',
+             'Connection closed by invalid user <redacted> <redacted> \xa0port 22'),
+            ('Connection closed by invalid user bob port\nconnect to host failed port 22',
+             'Connection closed by invalid user <redacted> <redacted>\n'
+             'connect to host <redacted> port 22'),
         ]
         for message, expected in cases:
             with self.subTest(message=message):
@@ -729,14 +748,85 @@ class DiagnosticLogs(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(expected, get_path_free_text(message))
 
+    def test_round5_surviving_mutant_rows(self):
+        # L2: rows that kill the three real-behaviour surviving round 5 mutants.
+        cases = [
+            ('[2001:db8::7] port 22; retry 2001:db8::7',
+             '<redacted> port 22; retry <redacted>'),
+            ('Connecting to 123456 workers', 'Connecting to 123456 workers'),
+            ('Connection closed by invalid user zq7 zq7.lan.',
+             'Connection closed by invalid user <redacted> <redacted>.'),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
+    def test_equal_length_host_tie_order_is_fixed(self):
+        # N1: overlapping equal-length hosts resolve in a fixed order, not set/hash order.
+        text = '\n'.join(
+            'host=a%d.b%d server_hostname=b%d.c%d x a%d.b%d.c%d' % (i, i, i, i, i, i, i)
+            for i in range(10)
+        )
+        expected = '\n'.join('<redacted> <redacted> x <redacted>.c%d' % i for i in range(10))
+        self.assertEqual(expected, get_path_free_text(text))
+
+    def test_distinct_known_tokens_skip_is_exact_and_fast(self):
+        # M1: skipping absent tokens keeps exact re.I behavior and avoids per-token scans.
+        self.assertEqual('<redacted>', review_startup.redact_known_tokens('Host.Example', ['host.example']))
+        self.assertEqual('<redacted>', review_startup.redact_known_tokens('HOST.EXAMPLE', ['HOST.EXAMPLE']))
+        self.assertEqual('<redacted>', review_startup.redact_known_tokens('\u017f', ['s']))
+        self.assertEqual('<redacted>', review_startup.redact_known_tokens('caf\u00e9', ['CAF\u00c9']))
+        self.assertEqual('alpha beta', review_startup.redact_known_tokens('alpha beta', ['gamma']))
+        self.assertEqual('xhost.example', review_startup.redact_known_tokens('xhost.example', ['host.example']))
+        self.assertEqual('host.examplex', review_startup.redact_known_tokens('host.examplex', ['host.example']))
+        self.assertEqual('host-example', review_startup.redact_known_tokens('host-example', ['host.example']))
+        self.assertEqual('\u00e9caf\u00e9', review_startup.redact_known_tokens('\u00e9caf\u00e9', ['CAF\u00c9']))
+        self.assertEqual('caf\u00e9x', review_startup.redact_known_tokens('caf\u00e9x', ['CAF\u00c9']))
+        # A replacement that inserts a later token keeps the old second-file match behavior.
+        self.assertEqual('<<redacted>>', review_startup.redact_known_tokens('longtoken', ['longtoken', 'redacted']))
+        line = ''.join('user=u%d.x ' % index for index in range(4000))
+        reference = 'word ' * 20000
+        ref_samples = []
+        for _ in range(3):
+            started = time.perf_counter()
+            get_path_free_text(reference)
+            ref_samples.append(time.perf_counter() - started)
+        ref_time = sorted(ref_samples)[1]
+        started = time.perf_counter()
+        get_path_free_text(line)
+        elapsed = time.perf_counter() - started
+        self.assertLessEqual(
+            elapsed, ref_time * 40,
+            f'known_tokens_distinct took {elapsed:.3f}s vs linear reference {ref_time:.3f}s',
+        )
+
     def test_additive_redaction_returns_new_names_without_mutating_inputs(self):
         # L2 (Rule 17): the additive pass returns new hosts/restorable ids instead of mutating inputs.
-        cleaned, new_hosts, restorable_ids = review_startup._apply_additive_ssh_and_port_redactions(
+        cleaned, new_hosts, restorable_ids = review_startup._get_additive_ssh_and_port_redactions(
             '10.0.0.1 port 22', '\x00', '\x00\x03\x00', [], re.compile(r'x'),
         )
         self.assertEqual('\x00\x03\x00 port 22', cleaned)
         self.assertEqual({'10.0.0.1'}, new_hosts)
         self.assertEqual(set(), restorable_ids)
+        # N3: Shape A returns a restorable slot id without mutating the slots input.
+        marker = '\x00'
+        slot_marker = review_startup._encode_slot_marker(marker, 0)
+        plain_marker = marker + '\x03' + marker
+        slots = [{
+            'kind': 'ssh', 'is_bare': True, 'had_colon': False, 'suffix': '',
+            'raw_value': 'invalid', 'raw_body': 'invalid',
+            'ssh_prefix': 'Connection closed by ', 'escaped_quote': '',
+        }]
+        slot_re = re.compile(re.escape(marker) + r'([\x01\x02]+|\x03)' + re.escape(marker))
+        line = 'Connection closed by ' + slot_marker + ' user ' + plain_marker
+        before = [dict(slot) for slot in slots]
+        cleaned, new_hosts, restorable_ids = review_startup._get_additive_ssh_and_port_redactions(
+            line, marker, plain_marker, slots, slot_re,
+        )
+        self.assertEqual(line, cleaned)
+        self.assertEqual(set(), new_hosts)
+        self.assertEqual({0}, restorable_ids)
+        self.assertEqual(before, slots)
 
     def test_counts_host_failure_words_and_quoted_speakers_stay_readable(self):
         cases = [
