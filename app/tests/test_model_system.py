@@ -1922,6 +1922,9 @@ class ModelSystemTests(unittest.TestCase):
             "single_turn": lambda m: ("‘Run home,’ Mara said.\n\nBob nodded.\n\n" + m,
                                       [("SPOKEN", "Run home,"), ("NARRATOR", "Mara said."),
                                        ("NARRATOR", "Bob nodded."), ("SYSTEM", m)], 2, 0),
+            "inline_speech": lambda m: ("Bob nodded. " + m + " “Run!” Mara said.",
+                                        [("NARRATOR", "Bob nodded."), ("SYSTEM", m), ("SPOKEN", "Run!"),
+                                         ("NARRATOR", "Mara said.")], 0, 2),
         }
         # (layout, message, [masked offsets in the message, per smallest set], {mode: (faithful, flip A, flip B)})
         refused = {mode: (True, False, None) for mode in ("llm", "lexical", "auto")}
@@ -1930,6 +1933,7 @@ class ModelSystemTests(unittest.TestCase):
         # A reply that keeps a whole-quoted message's pair is refused.
         whole = {mode: (False, False, False) for mode in ("llm", "lexical", "auto")}
         free = {"llm": (True, True, None), "lexical": (True, True, None), "auto": (True, False, None)}
+        inner_speech = {mode: (True, False, False) for mode in ("llm", "lexical", "auto")}
         cases = (
             ("alone", "Quest «\" »‘", [{7, 10}], refused),
             ("alone", "Quest Dash «\" »‘", [{12, 15}], refused),
@@ -2029,6 +2033,9 @@ class ModelSystemTests(unittest.TestCase):
             ("alone", "[Skill ‘ 'Rock 'n' Roll’ acquired]", [{9}, {15}], free),
             ("alone", "[Skill ‘ ‘Rock’n’ Roll’ acquired]", [set()], free),
             ("alone", "’ ‘Title '' „rock’n’ roll“ granted ’cause", [{2}, {17}], refused),
+            # Score17 nit 5 (round 18): every mark inside one word is a
+            # candidate, not only the first (`'Rock'n'Roll'n'`).
+            ("inline_speech", "[Skill 'Rock'n'Roll'n' acquired]", [{7}, {19}], inner_speech),
         )
 
         def judge(source, rows, mode):
@@ -2173,6 +2180,42 @@ class ModelSystemTests(unittest.TestCase):
                  [("NARRATOR", "Bob nodded."), ("SYSTEM", '"„Skill „Dash“ done'), ("SPOKEN", "Run!")],
                  [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Skill „Dash“ done"), ("SPOKEN", "Run!")],
                  [set()], True, False),
+                # Score17 low 1 (round 18): a spaced quotation beside the row
+                # keeps its own marks, because main's double walk pairs them
+                # with each other. The dropped-pair reply passes, as on
+                # `0fc100e08` and on the chunk without the row's strays.
+                ("adj-spaced-quote-no-steal-left", 'Bob nodded. " Run! " „Skill „Dash“ done"',
+                 [("NARRATOR", "Bob nodded."), ("SPOKEN", "Run!"), ("SYSTEM", '„Skill „Dash“ done"')],
+                 [("NARRATOR", "Bob nodded."), ("SPOKEN", "Run!"), ("SYSTEM", "Skill „Dash“ done")],
+                 [set()], True, True),
+                ("adj-spaced-fullwidth-no-steal-left", "Bob nodded. ＂ Run! ＂ „Skill „Dash“ done＂",
+                 [("NARRATOR", "Bob nodded."), ("SPOKEN", "Run!"), ("SYSTEM", "„Skill „Dash“ done＂")],
+                 [("NARRATOR", "Bob nodded."), ("SPOKEN", "Run!"), ("SYSTEM", "Skill „Dash“ done")],
+                 [set()], True, True),
+                ("adj-spaced-quote-no-steal-right",
+                 "Bob nodded. „Level up! «Hit’n’Run» »reached Lv. 5“ “ Run! ” Mara said.",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Level up! «Hit’n’Run» »reached Lv. 5“"),
+                  ("SPOKEN", "Run!"), ("NARRATOR", "Mara said.")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "Level up! «Hit’n’Run» »reached Lv. 5"),
+                  ("SPOKEN", "Run!"), ("NARRATOR", "Mara said.")],
+                 [{33}, {35}], False, True),
+                # The walk reads the whole paragraph: the quotation's opener on
+                # the line above pairs the `"` before the row.
+                ("adj-spaced-quote-line-above", 'Bob nodded. " Run!\nNow " „Skill „Dash“ done"',
+                 [("NARRATOR", "Bob nodded."), ("SPOKEN", "Run! Now"), ("SYSTEM", '„Skill „Dash“ done"')],
+                 [("NARRATOR", "Bob nodded."), ("SPOKEN", "Run! Now"), ("SYSTEM", "Skill „Dash“ done")],
+                 [set()], True, True),
+                # The row's own marks are left out of the walk, so an outer
+                # opener whose closer the right edge took is still reached.
+                ("own-outer-pair-spaced", "Bob nodded. “ „Skill „Dash“ done“ ”",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "“ „Skill „Dash“ done“ ”")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Skill „Dash“ done“")],
+                 [set()], False, True),
+                # Score17 nit 5: the left edge crosses every space, not one.
+                ("two-spaces-after-opener", "Bob nodded. «  „Quest „Old Mill“ done»",
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "«  „Quest „Old Mill“ done»")],
+                 [("NARRATOR", "Bob nodded."), ("SYSTEM", "„Quest „Old Mill“ done")],
+                 [{15}, {22}], False, True),
         ):
             view = get_system_quote_analysis(source, get_rows(*dropped),
                                              pass_quality.analyze_outer_quote_regions(source))
@@ -2209,6 +2252,20 @@ class ModelSystemTests(unittest.TestCase):
             [{i for i, (raw, seen) in enumerate(zip(non_pair, other.get("system_masked_source", non_pair),
                                                     strict=True)) if raw != seen}
              for other in (non_pair_view, *non_pair_view.get("system_mask_alternatives", ()))])
+        # The right edge does not take the opener of a spaced quotation after
+        # the row: main pairs it with the mark after `Run!` (score17 low 1).
+        # Nothing is masked, as on `0fc100e08`.
+        after = 'Bob nodded. "„Skill „Dash“ done " Run! " Mara said.'
+        after_view = get_system_quote_analysis(
+            after,
+            get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", "„Skill „Dash“ done"), ("SPOKEN", "Run!"),
+                     ("NARRATOR", "Mara said.")),
+            pass_quality.analyze_outer_quote_regions(after))
+        self.assertEqual(
+            [set()],
+            [{i for i, (raw, seen) in enumerate(zip(after, other.get("system_masked_source", after),
+                                                    strict=True)) if raw != seen}
+             for other in (after_view, *after_view.get("system_mask_alternatives", ()))])
         # Word-internal marks belong only to their own SYSTEM row, never the
         # first word of the following row (`position == end`).
         next_word = "Skill ‘ 'Hero Rock'n' Roll’"
@@ -2304,7 +2361,7 @@ class ModelSystemTests(unittest.TestCase):
 
     def test_stray_search_is_smallest_then_lowest_and_bounded(self):
         # Sizes are tried in order and every smallest set is listed, lowest
-        # offsets first, whatever the seed (#3130 round 15). Only candidates
+        # offsets first (#3130 round 15). Only candidates
         # may be masked. Past the budget or the tie limit the marks are
         # unverifiable (#3130 round 14).
         import pass_quality
@@ -2336,29 +2393,8 @@ class ModelSystemTests(unittest.TestCase):
         for text, expected in cases:
             with self.subTest(text=text):
                 self.assertEqual(expected, search(text))
-                with patch.object(pass_quality, "_get_system_stray_seeds", return_value=()):
-                    self.assertEqual(expected, search(text))
                 with patch.object(pass_quality, "_get_system_forced_marks", return_value=()):
                     self.assertEqual(expected, search(text))
-                # A consistent seed that is not the lowest set does not win.
-                with patch.object(pass_quality, "_get_system_stray_seeds",
-                                  side_effect=lambda t, c, m, e=expected[-1]: tuple(sorted(e))):
-                    self.assertEqual(expected, search(text))
-        # Seed discovery reports only single openers inside failed ranges, not
-        # neutral word-final apostrophes, elisions, closed spans, or top-level
-        # empty pairs (#3130 rounds 16 and 17).
-        for seed_text, want_offsets in (
-                ("Sign: mornin’ doin’ goin’ “Hero.", (26,)),
-                ("Sign: players' 'em “Hero.", (19,)),
-                ("Sign: '' ‘’ “Hero.", (12,)),
-                ("Sign: ‘open players' 'em", (6,)),
-                ("Sign: ‘ok’ ‘open", (11,)),
-                ("Sign: ‘one ‘two ‘three", (6, 11, 16)),
-        ):
-            seed_cands = [i for i, char in enumerate(seed_text) if char in pass_quality._SYSTEM_PAIR_MARKS]
-            with self.subTest(seed_text=seed_text):
-                self.assertEqual(want_offsets,
-                                 pass_quality._get_system_stray_seeds(seed_text, seed_cands, True))
         self.assertTrue(pass_quality.is_system_reading_consistent("Notice mornin’ sign"))
         # No set of the candidates fits: nothing is masked.
         self.assertEqual([set()], search("Quest “a” ” now", [6]))
@@ -2369,16 +2405,16 @@ class ModelSystemTests(unittest.TestCase):
         with patch.object(pass_quality, "is_system_reading_consistent",
                           side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
             self.assertEqual([{6, 21, 23}, {6, 23, 25}], search(text))
-        needed = len(text) * (len(reads) + 3 + sum(1 for c in text if c in "\"“”»"))
+        needed = len(text) * (len(reads) + 1)
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", needed):
             self.assertEqual([{6, 21, 23}, {6, 23, 25}], search(text))
-        # The forced marks are charged one read, and the seed walk one read per
-        # double mark plus two.
+        # The forced marks are charged one read, and each set tried one read
+        # (#3130 round 18: no seed walk).
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", needed - 1):
             self.assertIsNone(search(text))
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", len(text) * 4):
             self.assertIsNone(search(text))
-        # A consistent seed is not read again when the search reaches it.
+        # One read for the unmasked text and one per set tried.
         reads.clear()
         with patch.object(pass_quality, "is_system_reading_consistent",
                           side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
@@ -2435,8 +2471,8 @@ class ModelSystemTests(unittest.TestCase):
                 with patch.object(pass_quality, "_get_system_forced_marks", return_value=()):
                     plain = pass_quality.get_system_stray_marks(text, candidates)
                 self.assertEqual(plain, pass_quality.get_system_stray_marks(text, candidates))
-        # The seed set bounds the search only when it holds every forced mark;
-        # otherwise the forced marks plus the seeds were never checked.
+        # The forced marks are part of every set tried, so a forced mark that
+        # needs other marks with it is never returned alone.
         text = "Quest “a” „b now"
         with patch.object(pass_quality, "_get_system_forced_marks", return_value=(6,)):
             self.assertEqual([{6, 8, 10}], pass_quality.get_system_stray_marks(text, [6, 8, 10]))
