@@ -11997,6 +11997,7 @@
     , "tests.test_model_system.ModelSystemTests.test_system_row_pair_test_includes_leading_word_context"
     , "tests.test_model_system.ModelSystemTests.test_system_rows_preserve_nested_quotes_and_dash_openings"
     , "tests.test_model_system.ModelSystemTests.test_system_suffix_allows_a_dash_but_keeps_a_symbol"
+    , "tests.test_model_system.ModelSystemTests.test_tied_rows_combine_up_to_the_tie_limit"
     , "tests.test_model_system.ModelSystemTests.test_trailing_stray_marks_stay_with_system_row"
     , "tests.test_model_system.ModelSystemTests.test_two_system_openers_leave_both_paragraphs_in_narration"
     , "tests.test_model_system.ModelSystemTests.test_typography_folds_with_and_without_system_rows"

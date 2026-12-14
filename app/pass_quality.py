@@ -5556,51 +5556,30 @@ _SYSTEM_MASK_SEARCH_BUDGET = 1_000_000
 _SYSTEM_MASK_TIE_LIMIT = 8
 
 
-def _is_system_single_quote_mark(text, index, *, mixed_siblings=True):
-    """True when main's single-quote scan reads `text[index]` as a quote mark.
+def _is_system_quote_mark(text, index):
+    """True when main's walkers can read `text[index]` as a quote mark as written.
 
-    A `‘` or `'` counts when `_is_single_quote_opener` reads it as an opener.
-    A `’` or `'` counts when it closes a `get_single_quoted_speech_spans` span.
-    Main reads no other closer-shaped mark: an elision (`mornin’`, `’Tis`), a
-    possessive (`Knights’`) or a stray `’` outside every span is neutral.
-    """
-    char = text[index]
-    if char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, index):
-        return True
-    return char in ("’", "'") and index in _get_system_single_closers(text, mixed_siblings)
-
-
-@lru_cache(maxsize=32)
-def _get_system_single_closers(text, mixed_siblings):
-    """-> the offsets of the closers of `text`'s `get_single_quoted_speech_spans` spans.
-
-    Cached: a window's candidates all ask about the same text.
-    """
-    return frozenset(span[-1] for span in get_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings))
-
-
-def _is_system_quote_mark(text, index, *, mixed_siblings=True):
-    """True when main's strict walkers read `text[index]` as a quote mark.
-
-    A double mark counts unless the strict `_paired_quote_intervals` walk skips
-    it as an inch mark. A single mark counts as `_is_system_single_quote_mark`
-    says.
+    A double mark unless the strict `_paired_quote_intervals` walk skips it
+    as an inch mark. A `‘` or `'` that `_is_single_quote_opener` reads as an
+    opener. A `’` or `'` that `_record_single_quote_closer` accepts, so it
+    closes a span whenever one is open there. Only an opener must pair
+    (`is_system_reading_consistent`): a closer that closes no span, such as
+    `mornin’` or `Knights’`, is neutral to main.
     """
     char = text[index]
     if char in _SYSTEM_DOUBLE_MARKS:
         return not ((char in _SELF_PAIRED or char == "“") and _is_inch_mark(text, index, char))
-    return char in ("‘", "’", "'") and _is_system_single_quote_mark(text, index, mixed_siblings=mixed_siblings)
+    if char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, index):
+        return True
+    return char in ("’", "'") and _record_single_quote_closer(text, index)
 
 
-def _is_system_mask_candidate(text, index, *, mixed_siblings=True):
-    """True when `text[index]` counts as a quote mark as written, or main may read it once others are masked.
+def _is_system_mask_candidate(text, index):
+    """True when main may read `text[index]` as a quote mark, as written or once others are masked.
 
-    A candidate may be masked; only a counted mark must pair. Main reads a
-    single mark it does not count in three ways:
+    A candidate may be masked; only a counted opener must pair. Besides
+    `_is_system_quote_mark`, main reads a single mark in two more ways:
 
-    - A `’` or `'` that `_record_single_quote_closer` accepts closes a span
-      whenever one is open there. Masking another mark can open one, so it
-      can decide where a span ends (`Mrs. 'a ' b'`).
     - Masking `'` in `''Dash` makes the next `'` an opener, so a `‘` or `'`
       is also judged with each combination of its neighbouring marks masked.
       Main decides an opener from the character before it and the elision
@@ -5609,9 +5588,7 @@ def _is_system_mask_candidate(text, index, *, mixed_siblings=True):
       up to the next word on the line. In `Quest «" »‘` the `‘` makes `»`
       look like an opener, so `« »` pairs only once the `‘` is masked.
     """
-    if _is_system_quote_mark(text, index, mixed_siblings=mixed_siblings):
-        return True
-    if text[index] in ("’", "'") and _record_single_quote_closer(text, index):
+    if _is_system_quote_mark(text, index):
         return True
     if text[index] in ("‘", "’", "'") and _is_beside_guillemet(text, index):
         return True
@@ -5724,16 +5701,17 @@ def _get_system_forced_marks(text, candidates):
       followed by a letter or digit, so it cannot close an earlier `'`.
     """
     candidate_set = set(candidates)
+    present = set(text)
+    last_closer = max(text.rfind("’"), text.rfind("'"))
     forced = []
     for index in candidates:
         char = text[index]
         if char in _SYSTEM_DOUBLE_MARKS:
-            if (char not in _SELF_PAIRED and char != "“"
-                    and not any(text[other] in _SYSTEM_DOUBLE_PARTNERS[char]
-                                for other in range(len(text)) if other != index)):
+            # No mark here partners itself, so any partner is another mark.
+            if char not in _SELF_PAIRED and char != "“" and _SYSTEM_DOUBLE_PARTNERS[char].isdisjoint(present):
                 forced.append(index)
         elif (char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, index)
-              and index + 1 not in candidate_set and not any(c in ("’", "'") for c in text[index + 1:])
+              and index + 1 not in candidate_set and last_closer <= index
               and (char == "‘" or text[index + 1].isalnum())):
             forced.append(index)
     return tuple(forced)
@@ -5802,7 +5780,7 @@ def _get_system_outer_pair_readings(source, *, mixed_siblings=True):
     Equal readings are listed once. The caller checks each (ties fail closed).
     """
     candidates = [index for index, char in enumerate(source)
-                  if char in _SYSTEM_PAIR_MARKS and _is_system_mask_candidate(source, index, mixed_siblings=mixed_siblings)]
+                  if char in _SYSTEM_PAIR_MARKS and _is_system_mask_candidate(source, index)]
     # Past the budget the region text is read as written; the row's own
     # window refuses the reply (`get_system_quote_analysis`).
     readings = []
@@ -5943,8 +5921,7 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
         window = source[low:high]
         # Only this row's own marks may be masked: the smallest set that makes
         # main's reading of the window consistent.
-        candidates = [offset - low for offset in offsets
-                      if _is_system_mask_candidate(window, offset - low, mixed_siblings=mixed_siblings)]
+        candidates = [offset - low for offset in offsets if _is_system_mask_candidate(window, offset - low)]
         strays = get_system_stray_marks(window, candidates, mixed_siblings=mixed_siblings)
         if strays is None:
             unverified.append(number)
