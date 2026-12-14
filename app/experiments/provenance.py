@@ -39,6 +39,7 @@ import base64
 import hashlib
 import functools
 import io
+import json
 import os
 import platform
 import re
@@ -210,6 +211,151 @@ def get_harness_sha256_at_commit(repo, commit, harness_path="app/experiments",
     return digest.hexdigest()
 
 
+_HEX_COMMIT_RE = re.compile(r"[0-9a-f]{7,40}")
+_HEX_40_RE = re.compile(r"[0-9a-f]{40}")
+_HEX_64_RE = re.compile(r"[0-9a-f]{64}")
+HISTORY_REWRITE_REL = "ab_test_runtime/audit/history_rewrite.json"
+
+
+def is_valid_history_rewrite_record(value):
+    """Return True if value is a well-formed tracked history_rewrite.json record."""
+    if not isinstance(value, dict):
+        return False
+    if set(value.keys()) != {
+        "schema_version", "map_sha256", "ancestry_mappings", "reanchored_blocks",
+    }:
+        return False
+    if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+        return False
+    count = value["reanchored_blocks"]
+    if type(count) is not int or count < 0:
+        return False
+    map_sha = value.get("map_sha256")
+    if not isinstance(map_sha, str) or not _HEX_64_RE.fullmatch(map_sha):
+        return False
+    mappings = value.get("ancestry_mappings")
+    if not isinstance(mappings, list):
+        return False
+    seen_from = set()
+    for entry in mappings:
+        if not isinstance(entry, dict):
+            return False
+        if set(entry.keys()) != {"from_commit", "commit"}:
+            return False
+        from_commit = entry.get("from_commit")
+        commit = entry.get("commit")
+        if not (
+            isinstance(from_commit, str) and bool(_HEX_COMMIT_RE.fullmatch(from_commit))
+            and isinstance(commit, str) and bool(_HEX_40_RE.fullmatch(commit))
+            and from_commit != commit
+        ):
+            return False
+        if from_commit in seen_from:
+            return False
+        seen_from.add(from_commit)
+    return True
+
+
+def load_history_rewrite_record(repo=REPO):
+    """Load the history_rewrite.json record committed at HEAD, or None.
+
+    The record is what ties rewrite metadata to a real rewrite, so only the
+    committed bytes count: a missing, untracked, staged-only or locally edited
+    record (or a link) returns None and every check that needs it fails closed.
+    """
+    path = os.path.join(repo, HISTORY_REWRITE_REL)
+    if os.path.islink(path) or not os.path.isfile(path):
+        return None
+    try:
+        committed = subprocess.run(
+            ["git", "cat-file", "blob", f"HEAD:{HISTORY_REWRITE_REL}"],
+            cwd=repo,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
+            capture_output=True,
+            timeout=10,
+        )
+        if committed.returncode != 0:
+            return None
+        with open(path, "rb") as handle:
+            if handle.read() != committed.stdout:
+                return None
+        doc = json.loads(committed.stdout.decode("utf-8"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if not is_valid_history_rewrite_record(doc):
+        return None
+    return {
+        "map_sha256": doc["map_sha256"],
+        "ancestry_pairs": frozenset(
+            (entry["from_commit"], entry["commit"]) for entry in doc["ancestry_mappings"]
+        ),
+    }
+
+
+def is_valid_rewritten_from(value):
+    """Return True if value is a well-formed git.rewritten_from re-anchor record."""
+    if not isinstance(value, dict):
+        return False
+    if set(value.keys()) != {"commit", "harness_sha256", "map_sha256"}:
+        return False
+    commit = value.get("commit")
+    harness_sha = value.get("harness_sha256")
+    map_sha = value.get("map_sha256")
+    return (
+        isinstance(commit, str) and bool(_HEX_COMMIT_RE.fullmatch(commit))
+        and isinstance(harness_sha, str) and bool(_HEX_64_RE.fullmatch(harness_sha))
+        and isinstance(map_sha, str) and bool(_HEX_64_RE.fullmatch(map_sha))
+    )
+
+
+def is_valid_ancestry_rewritten_to(value, recorded_commit=None):
+    """Return True if value is a well-formed git.ancestry_rewritten_to record."""
+    if not isinstance(value, dict):
+        return False
+    if set(value.keys()) != {"commit", "from_commit", "map_sha256"}:
+        return False
+    commit = value.get("commit")
+    from_commit = value.get("from_commit")
+    map_sha = value.get("map_sha256")
+    if not (
+        isinstance(commit, str) and bool(_HEX_40_RE.fullmatch(commit))
+        and isinstance(from_commit, str) and bool(_HEX_COMMIT_RE.fullmatch(from_commit))
+        and isinstance(map_sha, str) and bool(_HEX_64_RE.fullmatch(map_sha))
+    ):
+        return False
+    if recorded_commit is not None and from_commit != recorded_commit:
+        return False
+    return True
+
+
+def is_valid_gold_rewritten_from(value):
+    """Return True if value is a well-formed meta.gold_rewritten_from record."""
+    if not isinstance(value, dict):
+        return False
+    allowed = {"gold_sha256", "gold_files", "map_sha256"}
+    if not set(value.keys()).issubset(allowed) or "map_sha256" not in value:
+        return False
+    map_sha = value.get("map_sha256")
+    if not isinstance(map_sha, str) or not _HEX_64_RE.fullmatch(map_sha):
+        return False
+    has_payload = False
+    if "gold_sha256" in value:
+        old_sha = value["gold_sha256"]
+        if not isinstance(old_sha, str) or not _HEX_64_RE.fullmatch(old_sha):
+            return False
+        has_payload = True
+    if "gold_files" in value:
+        gold_files = value["gold_files"]
+        if not isinstance(gold_files, dict) or not gold_files:
+            return False
+        for key, digest in gold_files.items():
+            if (not isinstance(key, str) or not key
+                    or not isinstance(digest, str) or not _HEX_64_RE.fullmatch(digest)):
+                return False
+        has_payload = True
+    return has_payload
+
+
 def _get_clean_source_inconsistency(git):
     """Missing legacy diagnostics are allowed; contradictory ones are not."""
     if git.get("dirty") is not False:
@@ -240,6 +386,8 @@ def get_reproducible_harness_source(
     if not isinstance(git, dict):
         return None
     if _get_clean_source_inconsistency(git):
+        return None
+    if "rewritten_from" in git and not is_valid_rewritten_from(git["rewritten_from"]):
         return None
     scheme = git.get("harness_sha256_scheme")
     if "harness_sha256_scheme" in git:
@@ -318,6 +466,8 @@ def check_harness_provenance(
     inconsistent = _get_clean_source_inconsistency(git)
     if inconsistent:
         return "inconsistent", inconsistent
+    if "rewritten_from" in git and not is_valid_rewritten_from(git["rewritten_from"]):
+        return "inconsistent", "malformed rewritten_from provenance metadata"
     target = git.get("harness_sha256")
     if not isinstance(target, str) or not re.fullmatch(r"[0-9a-f]{64}", target):
         return "unverifiable", "no harness fingerprint was recorded"
@@ -336,6 +486,11 @@ def check_harness_provenance(
                 return "unverifiable", f"current harness could not be fingerprinted: {exc}"
             if current != target:
                 return "inconsistent", "current harness differs from the recorded harness"
+        if "rewritten_from" in git:
+            old_commit = git["rewritten_from"]["commit"]
+            return ("verified",
+                    f"harness reproduced at {resolved} "
+                    f"(re-anchored from {old_commit[:12]})")
         return "verified", f"harness reproduced at {resolved}"
     if git.get("dirty") is False:
         return ("inconsistent",
