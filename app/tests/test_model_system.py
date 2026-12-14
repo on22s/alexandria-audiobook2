@@ -409,7 +409,8 @@ class ModelSystemTests(unittest.TestCase):
             views = []
             real = script.get_system_mask_views
             with self.subTest(message=message), patch.object(
-                    script, "get_system_mask_views", side_effect=lambda a: views.append(len(real(a))) or real(a)):
+                    script, "get_system_mask_views",
+                    side_effect=lambda a, views=views, real=real: views.append(len(real(a))) or real(a)):
                 self.assertEqual(422, harness.api("post", "/api/generate_script/inject",
                                                   {"chunk": 1, "entries": flipped}).status_code)
                 self.assertEqual([2], views)
@@ -2300,8 +2301,9 @@ class ModelSystemTests(unittest.TestCase):
                         [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
                     reads = []
                     real = pass_quality.is_system_reading_consistent
-                    with patch.object(pass_quality, "is_system_reading_consistent",
-                                      side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
+                    with patch.object(
+                            pass_quality, "is_system_reading_consistent",
+                            side_effect=lambda t, reads=reads, real=real, **k: reads.append(t) or real(t, **k)):
                         report = tp.validate_segment_for_params(source, rows, params, analysis)
                     with self.subTest(count=count, message=message, mode=mode):
                         self.assertTrue(report["passed"], report["findings"])

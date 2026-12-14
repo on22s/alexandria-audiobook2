@@ -5962,7 +5962,7 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
     if math.prod(len(readings[number]) for number in tied) > _SYSTEM_MASK_TIE_LIMIT:
         unverified.extend(tied)
         readings.update((number, [set()]) for number in tied)
-    masks = [{offset: number for number, offsets in zip(readings, combo) for offset in offsets}
+    masks = [{offset: number for number, offsets in zip(readings, combo, strict=True) for offset in offsets}
              for combo in itertools.product(*readings.values())]
     return masks[0], tuple(sorted(unverified)), tuple(masks[1:])
 
@@ -5971,7 +5971,7 @@ def _get_system_hidden_marks(source, masked):
     """-> the offsets of the SYSTEM marks `masked` hides in `source`; none when their lengths differ."""
     if source == masked or len(source) != len(masked):
         return frozenset()
-    return frozenset(pos for pos, (raw, seen) in enumerate(zip(source, masked)) if raw != seen)
+    return frozenset(pos for pos, (raw, seen) in enumerate(zip(source, masked, strict=True)) if raw != seen)
 
 
 def _get_system_masked_source(source, positions):
