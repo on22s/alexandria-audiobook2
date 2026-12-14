@@ -368,7 +368,6 @@ def _is_valid_squash_reanchored_block(
     archive_repo,
     rewritten_repo,
     worktree,
-    commit_map,
     rewritten_to_archive,
     map_sha256,
     harness_path,
@@ -397,8 +396,6 @@ def _is_valid_squash_reanchored_block(
     scheme = git.get("harness_sha256_scheme")
     matched_archive = False
     for archive_resolved in rewritten_to_archive[commit]:
-        if commit_map.get(archive_resolved) != commit:
-            continue
         try:
             arch_harness = prov_mod.get_harness_sha256_at_commit(
                 str(archive_repo), archive_resolved, harness_path, scheme
@@ -466,7 +463,6 @@ def _reanchor_git_block(
                     archive_repo,
                     rewritten_repo,
                     worktree,
-                    commit_map,
                     rewritten_to_archive,
                     map_sha256,
                     harness_path,
