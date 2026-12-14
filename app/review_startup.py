@@ -66,7 +66,7 @@ class ReviewStartupTrace:
                 if isinstance(value, str) and re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]{0,63}', value):
                     record[key] = value
             category = options.get('category')
-            if isinstance(category, str) and re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_:]{0,63}', category):
+            if isinstance(category, str) and re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_:-]{0,63}', category):
                 record['category'] = category
             resource = options.get('resource')
             if resource is not None:
@@ -486,59 +486,14 @@ def get_safe_file_name(path):
 
 # Tokenize the whole diagnostic together. In particular an apostrophe in a
 # word must have the same meaning for counters, quoted paths and division.
+# _LOG_TOKEN and its helper patterns below match origin/main verbatim so the
+# default redaction pass never weakens path spans, quote state, or host rules.
 _STRING_PREFIX = r"(?:[bruft]|[bft]r|r[bft])"
-_STRAIGHT_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
-_WORD_APOSTROPHE = r"(?<=[^\W_])['\u2019](?=[^\W\d_])"
-_QUOTE_CLOSER = {"'": "'", '"': '"', '\u2018': '\u2019', '\u201c': '\u201d'}
+_WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
 _DECADE = re.compile(r"\d{2}s\b", re.I)
 _LOCK_PATH = re.compile(r"(Could not acquire file lock on )((?:(?! within ).)+\.lock)(?= within \S+ seconds\.)")
-# Exact, anchored readable phrases kept unredacted (#3157, #3158, #3161).
-# Anything that does not match one of these closed shapes falls through to the
-# default redaction rules below (matching origin/main plus additive SSH/IP rules).
-_HOST_STATUS_WORD = (
-    r"(?:failed|closed|refused|lost|reset|dropped|unreachable|aborted|interrupted|"
-    r"terminated|disconnected|unavailable|timed[ \t]+out)"
-)
-_READABLE_COUNT_NOUN = (
-    r"(?:workers?|conflicts?|servers?|hosts?|nodes?|speakers?|peers?|"
-    r"chunks?|items?|entries|entry|tasks?|jobs?|requests?|attempts?|"
-    r"errors?|warnings?|failures?|retries|retry|endpoints?|models?|"
-    r"connections?|clients?|threads?|processes?|files?)"
-)
-_PROSE_COLON_STATUS = (
-    r"(?:timeout|cancell?(?:ed)?|request(?:ed)?|interrupt(?:ed)?|abort(?:ed)?)"
-)
-_READABLE_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?)]|\.(?!\w)))"
-_READABLE_PHRASE = (
-    rf"(?:^|(?<=[\s(\[{{;,]))(?:Connection[ \t]+)?(?:cancell?ed|closed)[ \t]+by[ \t]+(?:user|host)[ \t]*:[ \t]*{_PROSE_COLON_STATUS}{_READABLE_BOUNDARY}"
-    rf"|\bconnect(?:ion|ing)?[ \t]+to[ \t]+host[ \t]+{_HOST_STATUS_WORD}"
-    r"(?=(?:[ \t]+(?!port[ \t]+\d+\b)|$|[,;!?)]|\.(?!\w)))"
-    rf"|\b(?:connect(?:ion|ing) to|Connection refused by|Failed to resolve)[ \t]+\d+[ \t]+{_READABLE_COUNT_NOUN}"
-    r"(?=(?:[ \t]+|$|[,;!?)]|[.:](?!\w)))"
-    r"|\bConnection (?:closed|reset) by[ \t]+user"
-    r"(?=(?:$|[,;!?)]|\.(?!\w)|[ \t]+(?:during|before|after|while|on|at|with|without|request|action|cancel)\b))"
-)
-_FIELD_LABEL_START = r"(?:user|host(?:name)?|server_hostname|remote_host|host_name)[ \t]*[:=]"
-_QUOTED_SINGLE = rf"(?:\\\\|\\'(?=\w)(?!{_FIELD_LABEL_START})|\\[^'\n]|{_STRAIGHT_APOSTROPHE}|[^'\\\n])*\\?"
-_QUOTED_DOUBLE = rf'(?:\\\\|\\"(?=\w)(?!{_FIELD_LABEL_START})|\\[^"\n]|[^"\\\n])*\\?'
-_SSH_AUTH_NON_HOST = (
-    rf"(?:port[ \t]+\d+\b|\[preauth\](?=[\s,;)}}!?]|$)"
-    rf"|(?:in|from|to|then|and|or|during|before|after|while|cannot|open|lock)(?=[ \t]|$)"
-    rf"|connect(?:ion|ing)?(?=[ \t]|$)|ssh(?=[ \t]|$)|cancell?ed(?=[ \t]|$)|error(?=[ \t]*:)"
-    rf"|{_HOST_STATUS_WORD}(?![ \t]+port[ \t]+\d+\b)(?=[\s,;)}}!?]|$)"
-    rf"|{_FIELD_LABEL_START}|[\w.-]+:(?!:)(?=[\s'\"\u2018\u2019\u201c\u201d]|$))"
-)
-_SSH_QUOTED_SINGLE = rf"(?:\\\\|\\'(?=\w)(?!{_FIELD_LABEL_START})|\\[^'\n;:=\\/)\]]|{_STRAIGHT_APOSTROPHE}|[^'\\\n;:=\\/)\]])*"
-_SSH_QUOTED_DOUBLE = rf'(?:\\\\|\\"(?=\w)(?!{_FIELD_LABEL_START})|\\[^"\n;:=\\/)\]]|[^"\\\n;:=\\/)\]])*'
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]*://\S+)"
-    r"|(?P<ssh_auth>\bConnection (?:closed|reset) by[ \t]+(?:authenticating|authenticated|invalid)[ \t]+user[ \t]+)"
-    rf"""(?:(?:'(?P<ssh_auth_user_sq>{_SSH_QUOTED_SINGLE})'|"(?P<ssh_auth_user_dq>{_SSH_QUOTED_DOUBLE})")|(?P<ssh_auth_user>[^\s,;)}}]+))"""
-    rf"(?:[ \t]+(?P<ssh_auth_from>from[ \t]+)?(?!{_SSH_AUTH_NON_HOST})(?P<ssh_auth_host>[\w@.:%\[\]-]+)(?=[\s,;)}}!?]|$))?"
-    r"|(?P<ssh_user_conn>\bConnection (?:closed|reset) by[ \t]+user[ \t]+)"
-    r"(?!port[ \t]+\d+\b)(?P<ssh_conn_user>[^\s,;)}:;/\\]+)[ \t]+"
-    rf"(?!{_SSH_AUTH_NON_HOST})(?P<ssh_conn_host>(?:[\w@.:%\[\]-]+(?=[ \t]+port[ \t]+\d+\b)|\[[\w:.%-]+\]|[\w.-]*(?:[\d:@%]|\.\w)[\w.:%-]*))(?=[\s,;)}}!?]|$)"
-    rf"|(?P<readable>{_READABLE_PHRASE})"
     r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to|The authenticity of host)[ \t]+"
     r"|(?:Connection (?:closed|reset) by(?: remote host)?(?![ \t]+(?:peer|server|remote host)\b)|Permanently added"
     r"|ssh -p \d+|ssh(?= [\w.-]+ failed\b)|Host key verification failed for"
@@ -553,7 +508,8 @@ _LOG_TOKEN = re.compile(
     r"""|(?P<user>\buser|'user'|"user")[ \t]*[:=][ \t]*"""
     r"""|(?:\bhost(?:name)?|'host(?:name)?'|"host(?:name)?")[ \t]*[:=][ \t]*"""
     r"""|\b(?:server_hostname|remote_host|host_name)[ \t]*[:=][ \t]*(?![^'"\s,)}]*[\\/]))"""
-    rf"""(?:{_STRING_PREFIX}?(?:'(?P<single>{_QUOTED_SINGLE})(?:'|$)|"(?P<double>{_QUOTED_DOUBLE})(?:"|$))|(?P<bare>[^\s,)}}]+))"""
+    rf"(?:{_STRING_PREFIX}?(?:'(?P<single>[^'\n]*(?:{_WORD_APOSTROPHE}[^'\n]*)*)(?:'|$)"
+    r'''|"(?P<double>[^"\n]*)(?:"|$))|(?P<bare>[^\s,)}]+))'''
     r"|(?P<login>(?<![\w.+-])[\w.+-]+@(?:\[[\w:.%-]+\](?::\d+)?|[\w.:%-]*[\w%-]))"
     # A numeric IPv6 endpoint without :: needs eight groups before the port.
     # Keep shorter numeric sequences such as 01:02:03:04 as timecodes.
@@ -568,7 +524,6 @@ _LOG_TOKEN = re.compile(
     # context so version numbers and source locations stay readable.
     r"|(?P<address>(?:(?<=\bpeer[ \t])|(?<=\())"
     r"(?:\d+(?:\.\d+){3}\.*|[\da-f]*:[\da-f:.]+(?:%[\w.-]+)?))(?=[\s,;)!?]|$)"
-    r"|(?P<port_address>(?<![\w.:-])(?:\d+(?:\.\d+){3}|\[[\da-f:.]+(?:%[\w.-]+)?\]|[\da-f]*:[\da-f:.]+(?:%[\w.-]+)?))(?=[ \t]+port[ \t]+\d+\b)"
     # A Python prefix can open a string, but inside 'Zq7 R's/a.mp3'
     # the same letters belong to the folder.
     rf"|(?P<prefix>\b{_STRING_PREFIX}'(?=[^\W\d_]))"
@@ -576,9 +531,93 @@ _LOG_TOKEN = re.compile(
     r"""|(?P<format>(?<=['"\s])(?:%d/%d|\{\w+\}/\{\w+\})(?=['"\s:.,;!?]))"""
     r"|(?P<count>(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$)))"
     r"|(?P<ratio>(?<!\S)[a-z]/[a-z](?=[.,;:)]?(?:\s|$)))"
-    r"""|(?P<quote>['"\u2018\u2019\u201c\u201d])|(?P<separator>[\\/])|\s+""", re.I)
+    r"""|(?P<quote>['"])|(?P<separator>[\\/])|\s+""", re.I)
 _HOST_VALUE = re.compile(r"(?P<name>\w[\w.-]*|\[[\w:.%-]+\])(?::\d+)?|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
 _COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$")
+
+# Closed word sets for the post-redaction restore pass (#3157, #3158, #3161).
+# The restore pass only ever reveals words from these closed sets (or a small
+# decimal count directly before a closed count noun).
+_PROSE_COLON_STATUS_WORDS = frozenset((
+    'timeout', 'cancel', 'cancelled', 'canceled',
+    'request', 'requested', 'interrupt', 'interrupted',
+    'abort', 'aborted',
+))
+_HOST_STATUS_WORDS = frozenset((
+    'failed', 'closed', 'refused', 'lost', 'reset', 'dropped',
+    'unreachable', 'aborted', 'interrupted', 'terminated',
+    'disconnected', 'unavailable',
+))
+_READABLE_COUNT_SINGULAR = frozenset((
+    'worker', 'conflict', 'server', 'host', 'node',
+    'speaker', 'peer', 'chunk', 'file',
+))
+_READABLE_COUNT_PLURAL = frozenset((
+    'workers', 'conflicts', 'servers', 'hosts', 'nodes',
+    'speakers', 'peers', 'chunks', 'files',
+))
+_PROSE_USER_FOLLOWERS = frozenset((
+    'during', 'before', 'after', 'while', 'on', 'at',
+    'with', 'without', 'request', 'action', 'cancel',
+))
+_SSH_AUTH_KEYWORDS = frozenset(('authenticating', 'authenticated', 'invalid'))
+
+# Strict H1 boundary: punctuation counts only when followed by whitespace or EOL.
+_STRICT_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?).](?:[ \t]|$)))"
+_STRICT_COUNT_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?).:](?:[ \t]|$)))"
+_STRICT_BOUNDARY_RE = re.compile(r"(?:[ \t]+|$|[,;!?).](?:[ \t]|$))")
+_STRICT_END_OR_PUNCT = re.compile(r"(?:$|[,;!?).](?:[ \t]|$))")
+_HOST_STATUS_FOLLOW = re.compile(r"(?:[ \t]+(?!port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$))", re.I)
+_TIMED_OUT_FOLLOW = re.compile(r"[ \t]+out(?=(?:[ \t]+(?!port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$)))", re.I)
+_PROSE_COLON_LEAD = re.compile(r"(?:^|[\s(\[{;,])(?:Connection[ \t]+)?(?:cancell?ed|closed)[ \t]+by[ \t]+$", re.I)
+_PROSE_COLON_FIELD = re.compile(r"^(?:user|host)[ \t]*:[ \t]*([a-z]+)$", re.I)
+_PROSE_COLON_AFTER_USER = re.compile(rf":[ \t]*([a-z]+){_STRICT_BOUNDARY}", re.I)
+_PROSE_USER_FOLLOW_RE = re.compile(rf"[ \t]+([a-z]+){_STRICT_BOUNDARY}", re.I)
+_COUNT_PREFIX_RE = re.compile(r"^(?:connect(?:ion|ing) to|Connection refused by|Failed to resolve)[ \t]+$", re.I)
+_COUNT_NOUN_FOLLOW = re.compile(rf"[ \t]+([a-z]+){_STRICT_COUNT_BOUNDARY}", re.I)
+_HOST_STATUS_PREFIX_RE = re.compile(r"^connect(?:ion|ing)?[ \t]+to[ \t]+host[ \t]+$", re.I)
+_CONN_CLOSED_BY_RE = re.compile(r"^Connection (?:closed|reset) by[ \t]+$", re.I)
+_USER_WORD_AFTER_RE = re.compile(r"[ \t]+user(?=[ \t]+)", re.I)
+_SPACES_RE = re.compile(r"[ \t]+")
+
+# Additive pass helpers (#3157, #3161): strictly more redacting than origin/main.
+_FIELD_OPEN_RE = re.compile(
+    r"""[\s;,|&(\[{]['"]?(?:user|host(?:name)?|server_hostname|remote_host|host_name)['"]?[ \t]*[:=][ \t]*['"]""",
+    re.I,
+)
+_SSH_AUTH_NON_HOST_RE = re.compile(
+    r"(?:port[ \t]+\d+\b|\[preauth\](?=[\s,;)}!?]|$)"
+    r"|(?:in|from|to|then|and|or|during|before|after|while|cannot|open|lock)(?=[ \t]|$)"
+    r"|connect(?:ion|ing)?(?=[ \t]|$)|ssh(?=[ \t]|$)|cancell?ed(?=[ \t]|$)|error(?=[ \t]*:)"
+    rf"|(?:{'|'.join(sorted(_HOST_STATUS_WORDS))}|timed[ \t]+out)"
+    r"(?=(?:[ \t]+(?!port[ \t]+\d+\b)|$|[,;!?).](?:[ \t]|$)))"
+    r"|(?:user|host(?:name)?|server_hostname|remote_host|host_name)[ \t]*[:=]"
+    r"|[\w.-]+:(?!:)(?=[\s'\"\u2018\u2019\u201c\u201d]|$))",
+    re.I,
+)
+_SSH_QUOTED_SINGLE = rf"(?:\\\\|\\'(?=\w)|\\[^'\n;:=\\/)\]]|{_WORD_APOSTROPHE}|[^'\\\n;:=\\/)\]])*"
+_SSH_QUOTED_DOUBLE = r'(?:\\\\|\\"(?=\w)|\\[^"\n;:=\\/)\]]|[^"\\\n;:=\\/)\]])*'
+_SSH_AUTH_TAIL_RE = re.compile(
+    r"(?P<space>[ \t]+)"
+    rf"""(?:(?:'(?P<sq>{_SSH_QUOTED_SINGLE})'|"(?P<dq>{_SSH_QUOTED_DOUBLE})")|(?P<user>[^\s,;)}}]+))""",
+    re.I,
+)
+_SSH_AUTH_HOST_RE = re.compile(
+    r"(?P<gap>[ \t]+)(?P<from>from[ \t]+)?(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)",
+    re.I,
+)
+_SSH_CONN_TAIL_RE = re.compile(
+    r"(?P<space>[ \t]+)(?!port[ \t]+\d+\b)(?P<user>[^\s,;)}:/\\]+)(?P<gap>[ \t]+)"
+    r"(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)",
+    re.I,
+)
+_PORT_FOLLOW_RE = re.compile(r"[ \t]+port[ \t]+\d+\b", re.I)
+_BRACKET_HOST_RE = re.compile(r"\[[\w:.%-]+\]", re.I)
+_DOT_WORD_RE = re.compile(r"\.\w")
+_PORT_ADDRESS_RE = re.compile(
+    r"(?<![\w.:-])(?:\d+(?:\.\d+){3}|\[[\da-f:.]+(?:%[\w.-]+)?\]|[\da-f]*:[\da-f:.]+(?:%[\w.-]+)?)(?=[ \t]+port[ \t]+\d+\b)",
+    re.I,
+)
 
 
 def _get_host_repeats(value, implicit):
@@ -625,14 +664,328 @@ def redact_known_tokens(text, tokens, replacement='<redacted>'):
     return text
 
 
+def _encode_slot_marker(marker, slot_id):
+    bits = bin(slot_id)[2:].replace('0', '\x01').replace('1', '\x02')
+    return marker + bits + marker
+
+
+def _decode_slot_id(bits):
+    return int(bits.replace('\x01', '0').replace('\x02', '1'), 2)
+
+
+def _has_odd_trailing_backslashes(text):
+    count = 0
+    idx = len(text) - 1
+    while idx >= 0 and text[idx] == '\\':
+        count += 1
+        idx -= 1
+    return (count % 2) == 1
+
+
+def _find_open_curly_quote(prefix, rest):
+    """Return index of outermost unclosed curly quote in prefix before a path cut, or None."""
+    if '\u2018' not in prefix and '\u201c' not in prefix:
+        return None
+    unmatched_rdquote = rest.count('\u201d') > rest.count('\u201c')
+    last_lquote = prefix.rfind('\u2018')
+    last_ldquote = prefix.rfind('\u201c')
+    stack = []
+    for idx, ch in enumerate(prefix):
+        if ch in ('\u2018', '\u201c'):
+            stack.append((ch, idx))
+        elif ch == '\u201d':
+            if stack and stack[-1][0] == '\u201c':
+                if len(stack) == 1 and unmatched_rdquote and idx > last_ldquote:
+                    continue
+                stack.pop()
+        elif ch == '\u2019':
+            if stack and stack[-1][0] == '\u2018':
+                if _DECADE.match(prefix, idx + 1):
+                    continue
+                if idx > 0 and (prefix[idx - 1].isalnum() or prefix[idx - 1] == '_'):
+                    if idx + 1 < len(prefix) and prefix[idx + 1].isalpha():
+                        continue
+                    if idx > last_lquote:
+                        continue
+                stack.pop()
+    return stack[0][1] if stack else None
+
+
+def _absorb_escaped_quoted_tails(line, marker, slots, slot_re):
+    """Absorb escaped-quote fragments up to a real closing quote without crossing any marker or field."""
+    if marker not in line:
+        return line
+    out = []
+    pos = 0
+    n = len(line)
+    for match in slot_re.finditer(line):
+        if match.start() < pos:
+            continue
+        out.append(line[pos:match.start()])
+        out.append(match[0])
+        pos = match.end()
+        bits = match[1]
+        if bits == '\x03':
+            continue
+        slot = slots[_decode_slot_id(bits)]
+        quote_char = slot['escaped_quote']
+        if not quote_char or pos >= n:
+            continue
+        first = line[pos]
+        if first.isspace() or first in ',;)]}|&:/' or line.startswith(marker, pos):
+            continue
+        # Scan linearly for the real closing quote, never crossing a marker or a new field opener.
+        limit = line.find(marker, pos)
+        if limit < 0:
+            limit = n
+        field_match = _FIELD_OPEN_RE.search(line, pos, limit)
+        if field_match is not None:
+            limit = field_match.start()
+        idx = pos
+        close_end = None
+        while idx < limit:
+            ch = line[idx]
+            if ch == '\\':
+                idx += 2
+                continue
+            if ch == quote_char:
+                if (quote_char == "'" and idx > pos and idx + 1 < limit
+                        and (line[idx - 1].isalnum() or line[idx - 1] == '_')
+                        and line[idx + 1].isalpha()):
+                    idx += 1
+                    continue
+                close_end = idx + 1
+                break
+            idx += 1
+        if close_end is not None:
+            pos = close_end
+    out.append(line[pos:])
+    return ''.join(out)
+
+
+def _apply_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slot_re, extra_hosts,
+                                            ssh_restorable_slots):
+    """Apply additive #3157 SSH auth/user-conn and bare IP-before-port redactions on Pass-1 output."""
+    if marker in line and 'connection ' in line.lower():
+        out = []
+        pos = 0
+        line_len = len(line)
+        for match in slot_re.finditer(line):
+            if match.start() < pos:
+                continue
+            bits = match[1]
+            if bits == '\x03':
+                continue
+            slot_id = _decode_slot_id(bits)
+            slot = slots[slot_id]
+            if (slot['kind'] != 'ssh' or not slot['is_bare'] or slot['had_colon'] or slot['suffix']
+                    or not _CONN_CLOSED_BY_RE.match(slot['ssh_prefix'])):
+                continue
+            keyword = slot['raw_value'].lower()
+            after = match.end()
+            # Shape A: Connection closed/reset by <authenticating|authenticated|invalid> user ...
+            if keyword in _SSH_AUTH_KEYWORDS:
+                user_word = _USER_WORD_AFTER_RE.match(line, after)
+                if user_word is None:
+                    continue
+                tail_start = user_word.end()
+                space_match = _SPACES_RE.match(line, tail_start)
+                if space_match is None:
+                    continue
+                after_space = space_match.end()
+                if line.startswith(marker, after_space):
+                    # origin/main already redacted what followed `user ` (e.g. `host: ...`).
+                    ssh_restorable_slots.add(slot_id)
+                    continue
+                # Match the user token without crossing any marker.
+                limit = line.find(marker, tail_start)
+                end_limit = limit if limit >= 0 else line_len
+                user_match = _SSH_AUTH_TAIL_RE.match(line, tail_start, end_limit)
+                if user_match is None:
+                    continue
+                out.append(line[pos:after])
+                out.append(user_word[0])
+                out.append(user_match['space'])
+                quoted = user_match['sq'] is not None or user_match['dq'] is not None
+                raw_user = (user_match['sq'] if user_match['sq'] is not None
+                            else user_match['dq'] if user_match['dq'] is not None
+                            else user_match['user'])
+                abs_user_end = user_match.end()
+                host_match = _SSH_AUTH_HOST_RE.match(line, abs_user_end, end_limit)
+                if host_match is not None and not _SSH_AUTH_NON_HOST_RE.match(line, host_match.start('host'), end_limit):
+                    raw_host = host_match['host']
+                    trimmed_host = raw_host.rstrip('.;!?')
+                    host_suffix = raw_host[len(trimmed_host):]
+                    extra_hosts.update(_get_user_repeats(raw_user))
+                    extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
+                    out.append(plain_marker + host_match['gap'] + (host_match['from'] or '') + plain_marker + host_suffix)
+                    pos = host_match.end()
+                else:
+                    trimmed_user = raw_user if quoted else raw_user.rstrip('.;!?')
+                    user_suffix = '' if quoted else raw_user[len(trimmed_user):]
+                    extra_hosts.update(_get_user_repeats(trimmed_user))
+                    if not quoted:
+                        extra_hosts.update(_get_host_repeats(trimmed_user.rsplit('@', 1)[-1], False))
+                    out.append(plain_marker + user_suffix)
+                    pos = abs_user_end
+                ssh_restorable_slots.add(slot_id)
+            # Shape B: Connection closed/reset by <user> <username> <host-shaped>
+            elif keyword == 'user':
+                limit = line.find(marker, after)
+                end_limit = limit if limit >= 0 else line_len
+                conn_match = _SSH_CONN_TAIL_RE.match(line, after, end_limit)
+                if conn_match is None:
+                    continue
+                if _SSH_AUTH_NON_HOST_RE.match(line, conn_match.start('host'), end_limit):
+                    continue
+                raw_host = conn_match['host']
+                abs_host_end = conn_match.end()
+                has_port = _PORT_FOLLOW_RE.match(line, abs_host_end) is not None
+                is_host_shaped = (
+                    has_port
+                    or (raw_host.startswith('[') and raw_host.endswith(']')
+                        and _BRACKET_HOST_RE.fullmatch(raw_host) is not None)
+                    or any(c.isdigit() or c in ':@%' for c in raw_host)
+                    or _DOT_WORD_RE.search(raw_host) is not None
+                )
+                if not is_host_shaped:
+                    continue
+                raw_user = conn_match['user']
+                trimmed_host = raw_host.rstrip('.;!?')
+                host_suffix = raw_host[len(trimmed_host):]
+                extra_hosts.update(_get_user_repeats(raw_user))
+                extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
+                out.append(line[pos:after])
+                out.append(conn_match['space'] + plain_marker + conn_match['gap'] + plain_marker + host_suffix)
+                pos = abs_host_end
+                ssh_restorable_slots.add(slot_id)
+        if pos:
+            out.append(line[pos:])
+            line = ''.join(out)
+
+    # Shape C: bare IPv4 or bare/bracketed IPv6 before `port N` anywhere on the line (#3157, L3).
+    if 'port' in line.lower():
+        def _replace_port_address(match):
+            raw = match[0]
+            unbracketed = raw[1:-1] if raw.startswith('[') and raw.endswith(']') else raw
+            try:
+                ipaddress.ip_address(unbracketed)
+            except ValueError:
+                return raw
+            extra_hosts.add(raw)
+            if unbracketed != raw:
+                extra_hosts.add(unbracketed)
+            return plain_marker
+
+        line = _PORT_ADDRESS_RE.sub(_replace_port_address, line)
+    return line
+
+
+def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots):
+    """Restore only closed-set readable words or counts in anchored readable shapes."""
+    if marker not in line:
+        return line
+
+    def _replace_slot(match):
+        bits = match[1]
+        if bits == '\x03':
+            return '<redacted>'
+        slot_id = _decode_slot_id(bits)
+        slot = slots[slot_id]
+        if not slot['is_bare']:
+            return '<redacted>'
+        after_pos = match.end()
+        kind = slot['kind']
+
+        # Shape 5 (and 4b): SSH auth/user-conn keyword verified by additive Pass 2c.
+        if slot_id in ssh_restorable_slots:
+            return slot['raw_value']
+
+        # Shape 1: Cancelled/Closed by user:/host: <closed status word> (#3161).
+        if kind in ('user', 'host') and not slot['had_colon']:
+            lead_start = max(0, match.start() - 48)
+            if _PROSE_COLON_LEAD.search(line, lead_start, match.start()):
+                field_match = _PROSE_COLON_FIELD.match(slot['raw_body'])
+                if (field_match is not None
+                        and field_match[1].lower() in _PROSE_COLON_STATUS_WORDS
+                        and _STRICT_BOUNDARY_RE.match(line, after_pos) is not None):
+                    return slot['raw_body']
+            return '<redacted>'
+
+        if kind != 'ssh':
+            return '<redacted>'
+
+        ssh_prefix = slot['ssh_prefix']
+        val_lower = slot['raw_value'].lower()
+
+        # Shape 2: connect(ion|ing) to host <closed status word> (#3158, N3).
+        if not slot['had_colon'] and _HOST_STATUS_PREFIX_RE.match(ssh_prefix):
+            if val_lower in _HOST_STATUS_WORDS and _HOST_STATUS_FOLLOW.match(line, after_pos) is not None:
+                return slot['raw_value']
+            if val_lower == 'timed' and not slot['suffix'] and _TIMED_OUT_FOLLOW.match(line, after_pos) is not None:
+                return slot['raw_value']
+            return '<redacted>'
+
+        # Shape 3: Connecting/Connection to / Connection refused by / Failed to resolve <N> <noun> (#3158, H3).
+        if (not slot['had_colon'] and not slot['suffix']
+                and _COUNT_PREFIX_RE.match(ssh_prefix)
+                and slot['raw_value'].isascii() and slot['raw_value'].isdecimal()
+                and len(slot['raw_value']) <= 6):
+            noun_match = _COUNT_NOUN_FOLLOW.match(line, after_pos)
+            if noun_match is not None:
+                noun = noun_match[1].lower()
+                if (slot['raw_value'] == '1' and noun in _READABLE_COUNT_SINGULAR) or (
+                        slot['raw_value'] != '1' and noun in _READABLE_COUNT_PLURAL):
+                    return slot['raw_value']
+            return '<redacted>'
+
+        # Shape 4: Connection closed/reset by user (+ EOL/punct, closed prose word, or : <status>) (#3157).
+        if _CONN_CLOSED_BY_RE.match(ssh_prefix) and val_lower == 'user':
+            if slot['had_colon']:
+                colon_match = _PROSE_COLON_AFTER_USER.match(line, after_pos)
+                if colon_match is not None and colon_match[1].lower() in _PROSE_COLON_STATUS_WORDS:
+                    return slot['raw_value']
+                return '<redacted>'
+            if _STRICT_END_OR_PUNCT.match(line, after_pos) is not None:
+                return slot['raw_value']
+            follow_match = _PROSE_USER_FOLLOW_RE.match(line, after_pos)
+            if follow_match is not None and follow_match[1].lower() in _PROSE_USER_FOLLOWERS:
+                return slot['raw_value']
+            return '<redacted>'
+
+        return '<redacted>'
+
+    return slot_re.sub(_replace_slot, line)
+
+
 def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     """Free text with paths cut to file names and endpoints removed."""
     hosts = set()
+    extra_hosts = set()
+    slots = []
+    ssh_restorable_slots = set()
     text = str(text)
     # Keep input NULs distinct from the marker, including during repeat removal.
     marker = '\0'
     while marker in text:
         marker = '\0' + uuid.uuid4().hex + '\0'
+    plain_marker = marker + '\x03' + marker
+    slot_re = re.compile(re.escape(marker) + r'([\x01\x02]+|\x03)' + re.escape(marker))
+
+    def new_slot(kind, *, is_bare=False, had_colon=False, suffix='', raw_value='',
+                 raw_body='', ssh_prefix='', escaped_quote=''):
+        slot_id = len(slots)
+        slots.append({
+            'kind': kind,
+            'is_bare': is_bare,
+            'had_colon': had_colon,
+            'suffix': suffix,
+            'raw_value': raw_value,
+            'raw_body': raw_body,
+            'ssh_prefix': ssh_prefix,
+            'escaped_quote': escaped_quote,
+        })
+        return _encode_slot_marker(marker, slot_id)
 
     def clean_line(line, *, comment_start=None):
         # file_lock supplies both boundaries, even for an unquoted relative path.
@@ -646,68 +999,30 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
         paths = []
         quotes = []
         quote = None
-        quote_opener = None
-        quote_depth = 0
-        word = end = pos = 0
+        word = end = 0
         host_end = None
         escaped = False
-        next_lquote = next_rquote = next_slash = next_bslash = -1
-        while True:
-            match = _LOG_TOKEN.search(line, pos)
-            if match is None:
-                break
+        for match in _LOG_TOKEN.finditer(line):
             gap = line[end:match.start()]
             pieces.append(gap)
-            end = pos = match.end()
+            end = match.end()
             token = match[0]
             # A URL or bare host can consume a source literal's closing quote.
             closing = (frame_source and quote and end == len(line) and token.endswith(quote)
                        and (match['url'] or match['bare']))
             if match['url']:
-                token = marker
-            elif match['readable']:
-                # Exact readable phrase: keep text intact, still allow a following
-                # parenthesized IP address to redact as on origin/main.
-                host_end = end
-            elif match['ssh_auth'] or match['ssh_user_conn']:
-                prefix = match['ssh_auth'] or match['ssh_user_conn']
-                ssh_quoted_user = (match['ssh_auth_user_sq'] is not None
-                                   or match['ssh_auth_user_dq'] is not None)
-                ssh_user = (match['ssh_auth_user'] or match['ssh_auth_user_sq']
-                            or match['ssh_auth_user_dq'] or match['ssh_conn_user'] or '')
-                ssh_from = match['ssh_auth_from'] or ''
-                ssh_host = match['ssh_auth_host'] or match['ssh_conn_host']
-                if ssh_host is not None:
-                    trimmed_host = ssh_host.rstrip('.;!?')
-                    suffix = ssh_host[len(trimmed_host):]
-                    hosts.update(_get_user_repeats(ssh_user))
-                    hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
-                    host_end = end
-                    token = prefix + marker + ' ' + ssh_from + marker + suffix
-                else:
-                    trimmed_user = ssh_user if ssh_quoted_user else ssh_user.rstrip('.;!?')
-                    suffix = '' if ssh_quoted_user else ssh_user[len(trimmed_user):]
-                    hosts.update(_get_user_repeats(trimmed_user))
-                    if not ssh_quoted_user:
-                        hosts.update(_get_host_repeats(trimmed_user.rsplit('@', 1)[-1], False))
-                    host_end = end
-                    token = prefix + marker + suffix
-            elif match['address'] or match['port_address']:
-                raw_token = match['address'] or match['port_address']
-                parenthesized = (match['address'] is not None
-                                 and match.start() > 0 and line[match.start() - 1] == '(')
+                token = plain_marker
+            elif match['address']:
+                parenthesized = line[match.start() - 1] == '('
                 if not parenthesized or (host_end is not None and line[host_end:match.start()].strip() == '('):
                     try:
-                        address = raw_token.rstrip('.')
-                        unbracketed = address[1:-1] if address.startswith('[') and address.endswith(']') else address
-                        ipaddress.ip_address(unbracketed)
+                        address = match['address'].rstrip('.')
+                        ipaddress.ip_address(address)
                     except ValueError:
                         pass
                     else:
                         hosts.add(address)
-                        if unbracketed != address:
-                            hosts.add(unbracketed)
-                        token = marker + raw_token[len(address):]
+                        token = plain_marker + match['address'][len(address):]
             elif match.lastgroup in ('login', 'endpoint', 'single', 'double', 'bare'):
                 # Only reuse host-shaped values. A separator or a number in
                 # a malformed field must never remove one elsewhere.
@@ -723,61 +1038,48 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                 if match['user']:
                     if '@' in value:
                         user_part, host_part = value.rsplit('@', 1)
-                        hosts.update(_get_user_repeats(user_part))
-                        hosts.update(_get_host_repeats(host_part, False))
+                        extra_hosts.update(_get_user_repeats(user_part))
+                        extra_hosts.update(_get_host_repeats(host_part, False))
                     else:
-                        hosts.update(_get_user_repeats(value))
+                        extra_hosts.update(_get_user_repeats(value))
                 else:
                     if match['login'] and '@' in value:
-                        hosts.update(_get_user_repeats(value.rsplit('@', 1)[0]))
+                        extra_hosts.update(_get_user_repeats(value.rsplit('@', 1)[0]))
                     implicit = match['implicit'] is not None and bool(match['bare'])
                     hosts.update(_get_host_repeats(value.rsplit('@', 1)[-1], implicit))
                     host_end = end
-                token = (match['ssh'] or '') + marker + (':' if colon else '') + suffix
+                escaped_quote = ''
+                if match['single'] is not None and token.endswith("'") and _has_odd_trailing_backslashes(token[:-1]):
+                    escaped_quote = "'"
+                elif match['double'] is not None and token.endswith('"') and _has_odd_trailing_backslashes(token[:-1]):
+                    escaped_quote = '"'
+                if match['ssh']:
+                    slot_kind = 'ssh'
+                elif match['user']:
+                    slot_kind = 'user'
+                elif match.lastgroup in ('single', 'double', 'bare'):
+                    slot_kind = 'host'
+                else:
+                    slot_kind = match.lastgroup
+                tail_len = len(suffix) + (1 if colon else 0)
+                raw_body = token[:-tail_len] if tail_len else token
+                slot_token = new_slot(
+                    slot_kind,
+                    is_bare=bool(match['bare']),
+                    had_colon=bool(colon),
+                    suffix=suffix,
+                    raw_value=value,
+                    raw_body=raw_body,
+                    ssh_prefix=match['ssh'] or '',
+                    escaped_quote=escaped_quote,
+                )
+                token = (match['ssh'] or '') + slot_token + (':' if colon else '') + suffix
             elif (match['quote'] or (match['prefix'] and not quote)) and not (syntax_source and escaped and not gap):
-                if quote is None:
-                    closer = _QUOTE_CLOSER.get(token[-1])
-                    if closer is not None:
-                        quotes.append(len(pieces))
-                        quote = closer
-                        quote_opener = token[-1] if token[-1] != closer else None
-                        quote_depth = 1
-                        word = len(pieces) + 1
-                    elif (quotes and _QUOTE_CLOSER.get(pieces[quotes[0]][-1]) == token
-                          and not _DECADE.match(line, end)):
-                        quotes.append(len(pieces))
-                elif quote_opener is not None and token == quote_opener:
-                    quote_depth += 1
-                elif quote == token and not _DECADE.match(line, end):
-                    possessive = False
-                    if (quote == '\u2019' and quote_depth == 1
-                            and match.start() > 0
-                            and (line[match.start() - 1].isalnum() or line[match.start() - 1] == '_')):
-                        if next_lquote < end:
-                            found = line.find('\u2018', end)
-                            next_lquote = len(line) if found < 0 else found
-                        if next_rquote < end:
-                            found = line.find('\u2019', end)
-                            next_rquote = len(line) if found < 0 else found
-                        if next_rquote < next_lquote:
-                            possessive = True
-                        else:
-                            if next_slash < end:
-                                found = line.find('/', end)
-                                next_slash = len(line) if found < 0 else found
-                            if next_bslash < end:
-                                found = line.find('\\', end)
-                                next_bslash = len(line) if found < 0 else found
-                            if min(next_slash, next_bslash) < next_lquote:
-                                possessive = True
-                    if not possessive:
-                        quote_depth -= 1
-                        if quote_depth == 0:
-                            quotes.append(len(pieces))
-                            quote = None
-                            quote_opener = None
-                            if end >= len(line) or line[end] not in ('/', '\\'):
-                                word = len(pieces) + 1
+                decade = quote == token and _DECADE.match(line, end)
+                if quote is None or (quote == token and not decade):
+                    quotes.append(len(pieces))
+                    quote = None if quote else token[-1]
+                    word = len(pieces) + 1
             elif match['separator'] or match['count'] or match['format'] or match['ratio']:
                 # A trailing space can belong to a folder. Only split
                 # division before a path or after a complete string.
@@ -808,20 +1110,25 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
             cuts = [(paths[0][0], paths[-1][1])]
             if len(quotes) == 2 and len(paths) > 1:
                 quoted = (quotes[0] + 1, quotes[1])
-                curly_opener = pieces[quotes[0]][-1]
                 if paths[-1] == quoted and paths[-2][1] < quotes[0]:
                     cuts = [(paths[0][0], paths[-2][1]), quoted]
                 elif paths[0] == quoted and quotes[1] + 1 < paths[1][0]:
-                    second_start = ''.join(pieces[paths[1][0]:paths[1][0] + 2])
-                    if curly_opener not in ('\u2018', '\u201c') or (
-                        curly_opener == '\u201c'
-                        and any(piece.strip() for piece in pieces[quotes[1] + 1:paths[1][0]])
-                        and (second_start.startswith(('/', '\\')) or bool(re.match(r'[A-Za-z]:', second_start)))
-                    ):
-                        cuts = [quoted, (paths[1][0], paths[-1][1])]
-            for start, stop in reversed(cuts):
+                    cuts = [quoted, (paths[1][0], paths[-1][1])]
+            # Additive Pass 2b: extend each cut leftward to an enclosing curly quote
+            # without ever splitting or shortening origin/main's path spans (#3161, M1).
+            for cut_idx in range(len(cuts) - 1, -1, -1):
+                start, stop = cuts[cut_idx]
+                prev_end = cuts[cut_idx - 1][1] if cut_idx > 0 else 0
                 path = ''.join(pieces[start:stop])
-                pieces[start:stop] = [get_safe_file_name(path) + (':' if path.endswith(marker + ':') else '')]
+                prefix = ''.join(pieces[prev_end:start])
+                open_idx = _find_open_curly_quote(prefix, path)
+                if open_idx is not None:
+                    kept_prefix = prefix[:open_idx + 1]
+                    extended_path = prefix[open_idx + 1:] + path
+                    safe = get_safe_file_name(extended_path) + (':' if extended_path.endswith(marker + ':') else '')
+                    pieces[prev_end:stop] = [kept_prefix + safe]
+                else:
+                    pieces[start:stop] = [get_safe_file_name(path) + (':' if path.endswith(marker + ':') else '')]
         return ''.join(pieces)
 
     def clean_frame_line(line):
@@ -873,10 +1180,23 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
         return ''.join(pieces)
 
     clean = clean_frame_line if frame_source else clean_line
-    text = '\n'.join(clean(line) for line in text.split('\n'))
-    # SSH and urllib3 can repeat the host in the failure reason.
-    text = redact_known_tokens(text, hosts, replacement=marker)
-    return text.replace(marker, '<redacted>')
+    lines = [clean(line) for line in text.split('\n')]
+    # Additive Pass 2a + 2c (strictly more redacting than origin/main).
+    lines = [_absorb_escaped_quoted_tails(line, marker, slots, slot_re) for line in lines]
+    lines = [
+        _apply_additive_ssh_and_port_redactions(
+            line, marker, plain_marker, slots, slot_re, extra_hosts, ssh_restorable_slots,
+        )
+        for line in lines
+    ]
+    text = '\n'.join(lines)
+    # Pass 2d: SSH and urllib3 can repeat the host (and user repeats) in the failure reason.
+    text = redact_known_tokens(text, hosts | extra_hosts, replacement=plain_marker)
+    # Pass 3: restore only closed-set readable words/counts, then finalize markers.
+    return '\n'.join(
+        _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots)
+        for line in text.split('\n')
+    )
 
 
 def get_safe_error(error):
