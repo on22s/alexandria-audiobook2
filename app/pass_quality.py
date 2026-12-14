@@ -5593,10 +5593,14 @@ def _is_system_quote_mark(text, index, *, mixed_siblings=True):
 
 
 def _is_system_mask_candidate(text, index, *, mixed_siblings=True):
-    """True when `text[index]` counts as a quote mark as written, or main reads it for another mark.
+    """True when `text[index]` counts as a quote mark as written, or main may read it once others are masked.
 
-    Two ways main reads a single mark it does not count:
+    A candidate may be masked; only a counted mark must pair. Main reads a
+    single mark it does not count in three ways:
 
+    - A `’` or `'` that `_record_single_quote_closer` accepts closes a span
+      whenever one is open there. Masking another mark can open one, so it
+      can decide where a span ends (`Mrs. 'a ' b'`).
     - Masking `'` in `''Dash` makes the next `'` an opener, so a `‘` or `'`
       is also judged with each combination of its neighbouring marks masked.
       Main decides an opener from the character before it and the elision
@@ -5606,6 +5610,8 @@ def _is_system_mask_candidate(text, index, *, mixed_siblings=True):
       look like an opener, so `« »` pairs only once the `‘` is masked.
     """
     if _is_system_quote_mark(text, index, mixed_siblings=mixed_siblings):
+        return True
+    if text[index] in ("’", "'") and _record_single_quote_closer(text, index):
         return True
     if text[index] in ("‘", "’", "'") and _is_beside_guillemet(text, index):
         return True
