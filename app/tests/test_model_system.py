@@ -2007,8 +2007,75 @@ class ModelSystemTests(unittest.TestCase):
         needed = len(text) * (len(reads) + 2 + sum(1 for c in text if c in "\"“”»"))
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", needed):
             self.assertEqual({6, 21, 23}, search(text))
+        # The seed walk is charged one read per double mark plus two.
+        with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", needed - 1):
+            self.assertIsNone(search(text))
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", len(text) * 4):
             self.assertIsNone(search(text))
+        # A consistent seed is read once: the search stops when it reaches it.
+        reads.clear()
+        with patch.object(pass_quality, "is_system_reading_consistent",
+                          side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
+            self.assertEqual({6}, search("Quest “ now"))
+        self.assertEqual(2, len(reads))
+
+    def test_system_masks_follow_the_chunk_scene_sibling_reading(self):
+        # The span scan joins a speech across a scene break only when the
+        # chunk reads scene siblings; the SYSTEM masks use the chunk's own
+        # setting (#3130 round 14).
+        message = "Quest ‘Rain fell.\n\n* * *\n\nThe hall emptied.’ 'Who called?' done"
+        source = "Bob nodded.\n\n" + message
+        rows = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", " ".join(message.split())))
+        for siblings, masked in ((True, []), (False, [source.index("‘"), source.index("’")])):
+            analysis = next(tp.iter_chunk_quote_analyses([source], mixed_siblings=siblings))
+            view = get_system_quote_analysis(source, rows, analysis)
+            with self.subTest(siblings=siblings):
+                self.assertEqual(masked, [i for i, (raw, seen) in enumerate(
+                    zip(source, view.get("system_masked_source", source))) if raw != seen])
+
+    def test_row_marks_are_read_with_the_marks_its_line_starts_with(self):
+        # The reply dropped the `«` that starts the line. Read with it, `»`
+        # closes it and `＂` is the stray (#3130 round 14).
+        from pass_quality import analyze_outer_quote_regions
+        source = "Bob nodded.\n\n« System gold＂ »"
+        view = get_system_quote_analysis(source, get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", "System gold＂ »")),
+                                         analyze_outer_quote_regions(source))
+        self.assertEqual(source.replace("＂", " "), view.get("system_masked_source", source))
+
+    def test_only_counted_marks_enter_the_stray_search(self):
+        # Elisions and inch marks are not candidates, so 40 of them before
+        # three stray `„` cost the search nothing (#3130 round 14).
+        from pass_quality import analyze_outer_quote_regions
+        message = "Quest " + "'em 6\" " * 20 + "„a „b „c now"
+        source = "Bob nodded.\n\n" + message
+        rows = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
+        view = get_system_quote_analysis(source, rows, analyze_outer_quote_regions(source))
+        self.assertEqual(source.replace("„", " "), view.get("system_masked_source", source))
+        self.assertNotIn("system_unverified_rows", view)
+        for mode in ("llm", "lexical", "auto"):
+            params = support.get_params(mode, model_system=True)
+            analysis = next(tp.iter_chunk_quote_analyses(
+                [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+            with self.subTest(mode=mode):
+                self.assertTrue(tp.validate_segment_for_params(source, rows, params, analysis)["passed"])
+
+    def test_a_reply_that_drops_the_label_reads_its_region_with_strays_masked(self):
+        # The region text `'Skill 'em 'gate',` pairs `'gate'` once the first
+        # `'` is masked. Each verdict equals the one on the chunk without that
+        # mark (#3130 round 14).
+        for raw, reply, want in (("Quest 「'Skill 'em 'gate',」", ("'Skill 'em", "'gate',"), False),
+                                 ("Quest 「'go— ''em'. now, acquired.」", ("'go—", "''em'. now, acquired."), True)):
+            clean = raw.replace("「'", "「")
+            for mode in ("llm", "lexical"):
+                params = support.get_params(mode, model_system=True)
+                for chunk, first in ((raw, reply[0]), (clean, reply[0][1:])):
+                    source = "Bob nodded.\n\n" + chunk
+                    analysis = next(tp.iter_chunk_quote_analyses(
+                        [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+                    rows = [dict(type="NARRATOR", text="Bob nodded.")] + [
+                        dict(type="SYSTEM", text=text, source_label="Quest") for text in (first, reply[1])]
+                    with self.subTest(chunk=chunk, mode=mode):
+                        self.assertIs(want, tp.validate_segment_for_params(source, rows, params, analysis)["passed"])
 
     def test_label_prefixed_cjk_message_keeps_its_label_in_a_system_row(self):
         # A row that keeps the printed name is read against the chunk as written.
