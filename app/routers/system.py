@@ -29,7 +29,7 @@ from llm_provider import (get_effective_authorization, is_api_key_reference,
 from device_utils import get_available_gpu_device, normalize_device
 from review_prompts import load_review_prompts
 from diagnostics import redact_text
-from review_startup import get_path_free_text, record_failure
+from review_startup import get_path_free_text, record_failure, redact_known_tokens
 from persona_prompts import load_persona_prompts
 from lmstudio_settings import (get_lmstudio_status, apply_lmstudio_settings, is_remote_llm,
                                get_failover_llm_config,
@@ -52,6 +52,7 @@ from core import (
     RUN_HISTORY_DIR,
     STATIC_DIR,
     _compute_eta,
+    _init_task_log,
     _load_llm_config,
     _validate_local_llm_base_url,
     pause_resume_supported,
@@ -781,22 +782,14 @@ def _log_llm_failure(kind: str, error=None, *, operation=None, resource=None, ex
 
 def _write_remote_optimize_task_log(category: str, message: str, *, ssh_alias: str = "") -> str:
     """Write a bounded, redacted remote optimize failure excerpt to the local task log."""
-    path = os.path.join(API_LOG_DIR, "lmstudio_optimize-latest.log")
     raw = str(message or "").strip()
     excerpt = redact_text(get_path_free_text(raw[:_OPTIMIZE_STDERR_MAX_CHARS])) if raw else ""
     if ssh_alias:
-        excerpt = re.sub(r'(?<![\w-])' + re.escape(ssh_alias) + r'(?![\w-])', '<redacted>', excerpt, flags=re.I)
+        excerpt = redact_known_tokens(excerpt, (ssh_alias,))
     lines = [f"# lmstudio_optimize failure ({category})"]
     if excerpt:
         lines.append(excerpt)
-    try:
-        os.makedirs(API_LOG_DIR, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
-    except OSError as error:
-        record_failure('task_log_create_failed', error, task='lmstudio_optimize', resource=path)
-        return ""
-    return path
+    return _init_task_log("lmstudio_optimize", extra_header="\n".join(lines) + "\n")
 
 
 def _get_remote_reload_failure(message):
@@ -895,7 +888,10 @@ async def lmstudio_optimize(req: LMStudioOptimizeRequest):
             _log_llm_failure("optimize", operation='reload', resource=ssh_alias,
                              exit_code=exit_code, category=category)
             _write_remote_optimize_task_log(category, msg, ssh_alias=ssh_alias)
-            raise HTTPException(status_code=502, detail=f"Could not apply remote LM Studio settings ({category}).")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not apply remote LM Studio settings ({category}). See the lmstudio_optimize log.",
+            )
         return _get_reload_response(msg)
 
     try:

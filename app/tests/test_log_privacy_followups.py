@@ -1222,14 +1222,17 @@ class RouteRedactionTests(unittest.TestCase):
     def test_remote_optimize_502_reports_category_and_keeps_bounded_diagnostic(self):
         ssh_alias = 'zq7-ssh-alias'
         ssh_stderr = (f'ssh: connect to host zq7host.invalid port 22: Permission denied '
-                      f'on {ssh_alias} in /srv/Zq7 Dir/lms')
+                      f'on {ssh_alias} and {ssh_alias.upper()} in /srv/Zq7 Dir/lms')
         timeout_stderr = f"SSH to '{ssh_alias}' failed: timed out; retry {ssh_alias}"
+        oversized_tail = 'TAIL_BEYOND_BOUND_MARKER'
+        oversized_stderr = 'Permission denied ' + ('x' * (system._OPTIMIZE_STDERR_MAX_CHARS + 200)) + oversized_tail
         cases = [
             (settings._SettingsFailure(ssh_stderr, 'ssh_exit_255'), 'ssh_exit_255', 255, 'Permission denied'),
             (settings._SettingsFailure(ssh_stderr, 'remote_server_start_failed'),
              'remote_server_start_failed', None, 'Permission denied'),
             (settings._SettingsFailure(timeout_stderr, 'ssh_error:TimeoutExpired'),
              'ssh_error:TimeoutExpired', None, 'timed out'),
+            (settings._SettingsFailure(oversized_stderr, 'ssh_exit_1'), 'ssh_exit_1', 1, 'Permission denied'),
             (ssh_stderr, 'reload_failed', None, 'Permission denied'),
         ]
         cfg = {
@@ -1246,6 +1249,7 @@ class RouteRedactionTests(unittest.TestCase):
                 log_dir.mkdir(parents=True)
                 state = {'lmstudio_optimize': {'running': False, 'cancel': False, 'logs': []}}
                 stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}))
+                stack.enter_context(patch.object(core, 'API_LOG_DIR', str(log_dir)))
                 stack.enter_context(patch.object(system, 'API_LOG_DIR', str(log_dir)))
                 stack.enter_context(patch.object(system, 'load_app_config', return_value=cfg))
                 stack.enter_context(patch.object(system, 'get_active_llm_config', return_value=cfg['llm_remote']))
@@ -1266,8 +1270,10 @@ class RouteRedactionTests(unittest.TestCase):
                 self.assertEqual(502, response.status_code, response.text)
                 detail = response.json()['detail']
                 self.assertIn(expected_category, detail)
+                self.assertIn('See the lmstudio_optimize log.', detail)
                 for secret in ('zq7host.invalid', 'Permission denied', 'timed out', 'Zq7',
-                               ssh_alias, 'llm_optimize-latest.log', 'lmstudio_optimize-latest.log'):
+                               ssh_alias, ssh_alias.upper(), 'llm_optimize-latest.log',
+                               'lmstudio_optimize-latest.log'):
                     self.assertNotIn(secret, detail)
 
                 saved_mirror = log_dir / 'llm_optimize-latest.log'
@@ -1277,7 +1283,8 @@ class RouteRedactionTests(unittest.TestCase):
                 expected_hash = hashlib.sha256(os.fsencode(ssh_alias)).hexdigest()[:16]
                 for diag_file in (saved_mirror, saved_central):
                     text = diag_file.read_text(encoding='utf-8')
-                    for secret in ('zq7host.invalid', 'Permission denied', 'timed out', 'Zq7', ssh_alias):
+                    for secret in ('zq7host.invalid', 'Permission denied', 'timed out', 'Zq7',
+                                   ssh_alias, ssh_alias.upper()):
                         self.assertNotIn(secret, text)
                     records = [json.loads(line) for line in text.splitlines() if line.strip()]
                     matching = [r for r in records if r.get('stage') == 'llm_optimize_failed']
@@ -1292,15 +1299,20 @@ class RouteRedactionTests(unittest.TestCase):
                         self.assertNotIn('exit_code', matching[0])
                     saved_categories[expected_category] = matching[0]['category']
 
-                # Redacted SSH stderr is kept locally in the lmstudio_optimize task log.
-                task_log = log_dir / 'lmstudio_optimize-latest.log'
+                # Redacted SSH stderr is kept locally via core._init_task_log / core._task_log_path.
+                task_log = Path(core._task_log_path('lmstudio_optimize'))
+                self.assertEqual(log_dir / 'lmstudio_optimize-latest.log', task_log)
                 self.assertTrue(task_log.is_file())
                 task_text = task_log.read_text(encoding='utf-8')
-                self.assertIn(expected_category, task_text)
+                self.assertIn('# lmstudio_optimize log \u2014 ', task_text)
+                self.assertIn(f'# lmstudio_optimize failure ({expected_category})', task_text)
                 self.assertIn(expected_excerpt, task_text)
-                if expected_excerpt == 'Permission denied':
+                if expected_category == 'ssh_exit_1':
+                    self.assertNotIn(oversized_tail, task_text)
+                    self.assertLessEqual(len(task_text), system._OPTIMIZE_STDERR_MAX_CHARS + 256)
+                elif expected_excerpt == 'Permission denied':
                     self.assertIn('lms', task_text)
-                for secret in ('zq7host.invalid', 'Zq7', '/srv/', ssh_alias):
+                for secret in ('zq7host.invalid', 'Zq7', '/srv/', ssh_alias, ssh_alias.upper()):
                     self.assertNotIn(secret, task_text)
 
         self.assertNotEqual(saved_categories['remote_server_start_failed'],
