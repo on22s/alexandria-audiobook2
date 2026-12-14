@@ -1560,8 +1560,9 @@ class ModelSystemTests(unittest.TestCase):
                 ("Skill ‘Hero 'o'clock acquired.’", "Skill ‘Hero  o'clock acquired.’", ("auto",)),
                 # Two stray marks: neither alone lets the pair be read.
                 ("Skill ‘Dash ‘Run ‘Hero’ acquired.", "Skill  Dash  Run ‘Hero’ acquired.", ("auto",)),
-                # A mark at the edge of a span already read is not set aside.
-                ("Quest ‘Find it' 'Level up’ 'Run now' done.", "Quest ‘Find it   Level up’ 'Run now' done.", ("auto",))):
+                # The `'` after `it` closes no span, so main does not read it
+                # and it is not set aside (#3130 round 15).
+                ("Quest ‘Find it' 'Level up’ 'Run now' done.", "Quest ‘Find it'  Level up’ 'Run now' done.", ("auto",))):
             for narration in ("Bob nodded.", "Bob's cart rolled on."):
                 source = f"{narration}\n\n{message}"
                 reply = get_rows(("NARRATOR", narration), ("SYSTEM", message))
@@ -1619,9 +1620,12 @@ class ModelSystemTests(unittest.TestCase):
             ("Skill “„ring “ring mark“ Hero” done", "Skill  „ring “ring mark“ Hero” done",
              ("llm", "lexical", "auto")),
             ("Quest ‘Find “the’ key” now", None, ("llm", "lexical", "auto")),
-            # The second `‘` opens once the first is masked, so it counts (#3130 round 14).
-            ("Skill ‘‘wait wait’ done", "Skill  ‘wait wait’ done", ("auto",)),
-            ("Notice ’'key Dash ring the' now", "Notice  'key Dash ring the' now", ("auto",)),
+            # Main does not read the second `‘` (it follows a mark) as an opener,
+            # so `‘‘wait wait’` is one span and nothing is masked. In `’'key`
+            # main reads neither mark, so the chunk holds no quotation at all,
+            # as with the option off (#3130 round 15).
+            ("Skill ‘‘wait wait’ done", None, ("auto",)),
+            ("Notice ’'key Dash ring the' now", None, ()),
         )
         for message, masked, modes in cases:
             source = f"Bob nodded.\n\n{message}"
@@ -1804,8 +1808,9 @@ class ModelSystemTests(unittest.TestCase):
         # German deeper closer before a second English pair.
         for msg_extra, expected_extra in (
                 ("Quest »Go!» Go!« now", "Quest  Go!» Go!« now"),
-                ("Notice Run! Quest ‘x2 x2 'don't x2’', ring’ now",
-                 "Notice Run! Quest ‘x2 x2 'don't x2 ', ring’ now"),
+                # Main pairs `'don't x2’'` inside `‘…’`; the `’` closes no span,
+                # so it is neutral and nothing is masked (#3130 round 15).
+                ("Notice Run! Quest ‘x2 x2 'don't x2’', ring’ now", None),
                 ('Quest Dash „＂Run! "gate" ‘Hero…’!＂ ”Run!”!',
                  'Quest Dash „＂Run! "gate" ‘Hero…’!＂  Run!”!'),
                 ("Quest Find „the »key“ “ok” now", "Quest Find „the  key“ “ok” now")):
@@ -1815,7 +1820,8 @@ class ModelSystemTests(unittest.TestCase):
             view_extra = get_system_quote_analysis(
                 src_extra, get_rows(*faith_extra), pass_quality.analyze_outer_quote_regions(src_extra))
             with self.subTest(case="extra", message=msg_extra):
-                self.assertEqual(f"Bob nodded.\n\n{expected_extra}", view_extra.get("system_masked_source"))
+                self.assertEqual(expected_extra and f"Bob nodded.\n\n{expected_extra}",
+                                 view_extra.get("system_masked_source"))
                 self.assertTrue(judge(src_extra, faith_extra, "auto"))
                 flip_extra_off = [("SPOKEN", "Bob nodded."), ("NARRATOR", msg_extra)]
                 if not judge(src_extra, flip_extra_off, "auto", on=False):
@@ -1879,39 +1885,64 @@ class ModelSystemTests(unittest.TestCase):
         # Doubles and singles are masked in one set, so a guillemet pair is
         # read on the fully masked message, and an empty pair's closer that
         # touches a word still pairs (#3130 round 14, score13 findings 1 to 3).
-        # Each verdict equals the verdict on the chunk with only the expected
-        # marks removed.
+        # When several smallest sets fit, each is listed and a reply passes
+        # only when it passes under every one (#3130 round 15). Each verdict
+        # equals the verdict on the chunks with only each set's marks removed,
+        # combined that way.
         import pass_quality
 
         layouts = {
             "alone": lambda m: ("Bob nodded.\n\n" + m, [("NARRATOR", "Bob nodded."), ("SYSTEM", m)], 0, None),
+            "inline": lambda m: ("Bob nodded. " + m, [("NARRATOR", "Bob nodded."), ("SYSTEM", m)], 0, None),
             "tail": lambda m: (m + "\n\nBob nodded.", [("SYSTEM", m), ("NARRATOR", "Bob nodded.")], 1, None),
             "single_turn": lambda m: ("‘Run home,’ Mara said.\n\nBob nodded.\n\n" + m,
                                       [("SPOKEN", "Run home,"), ("NARRATOR", "Mara said."),
                                        ("NARRATOR", "Bob nodded."), ("SYSTEM", m)], 2, 0),
         }
-        # (layout, message, masked offsets in the message, {mode: (faithful, flip A, flip B)})
+        # (layout, message, [masked offsets in the message, per smallest set], {mode: (faithful, flip A, flip B)})
         refused = {mode: (True, False, None) for mode in ("llm", "lexical", "auto")}
         turn = {"llm": (False, False, True), "lexical": (False, False, True), "auto": (True, False, False)}
+        tie = {"llm": (False, False, True), "lexical": (False, False, True), "auto": (False, False, False)}
+        free = {"llm": (True, True, None), "lexical": (True, True, None), "auto": (True, False, None)}
         cases = (
-            ("alone", "Quest «\" »‘", {7, 10}, refused),
-            ("alone", "Quest Dash «\" »‘", {12, 15}, refused),
-            ("alone", "Quest «\"x »‘", {7, 11}, refused),
-            ("tail", "Skill now, ‘ Dash «\" »‘", {11, 19, 22}, refused),
-            ("single_turn", "Quest »‘“”Run’« now”", {19}, turn),
-            ("single_turn", "Quest »‘“”n’«”", {13}, turn),
-            ("single_turn", "Quest »“”Run« now”", {17}, turn),
-            ("tail", "Quest key «'« '“ ” …'» Run! »x3", {11}, refused),
+            ("alone", "Quest «\" »‘", [{7, 10}], refused),
+            ("alone", "Quest Dash «\" »‘", [{12, 15}], refused),
+            ("alone", "Quest «\"x »‘", [{7, 11}], refused),
+            # The `‘` after `now,` is no opener and touches no guillemet:
+            # main does not read it, so it stays (#3130 round 15).
+            ("tail", "Skill now, ‘ Dash «\" »‘", [{19, 22}], refused),
+            ("single_turn", "Quest »‘“”Run’« now”", [{19}], turn),
+            ("single_turn", "Quest »‘“”n’«”", [{13}], turn),
+            ("single_turn", "Quest »“”Run« now”", [{17}], turn),
+            ("tail", "Quest key «'« '“ ” …'» Run! »x3", [{11}, {14}], refused),
             ("single_turn", "System Quest path »Hero… ‘Dash gate\" “go— ring” 'Run!’ 「„the“. 6\"」« "
-                            "「Dash \"HP+10\" … »the« „the”,\" o'clock」, x3", {35, 48}, turn),
-            ("single_turn", "System\" „HP+10\" HP+10\"‘ ＂\" \"” … ＂＂", {6, 22, 24}, turn),
-            ("single_turn", "Quest \" gold x2 ＂'em 'Tis ‘gold’ Dash 'Mrs. „\" HP+10\"”'＂", {6, 45}, turn),
+                            "「Dash \"HP+10\" … »the« „the”,\" o'clock」, x3", [{35, 48}], turn),
+            ("single_turn", "System\" „HP+10\" HP+10\"‘ ＂\" \"” … ＂＂", [{6, 24}], turn),
+            ("single_turn", "Quest \" gold x2 ＂'em 'Tis ‘gold’ Dash 'Mrs. „\" HP+10\"”'＂", [{6, 45}], turn),
             # The row's trailing ` …` is read with it: a `«` that ends the
             # text would read as a closer.
-            ("alone", "Notice path «„ ” key» « …", {22}, refused),
-            ("tail", "Notice path «„ ” key» « …", {22}, refused),
-            # The `'` after `‘` opens once `‘` is masked, so it counts.
-            ("single_turn", "Quest ‘'HP+10\"'’ \"’Twas\" x3", {6, 15}, turn),
+            ("alone", "Notice path «„ ” key» « …", [{22}], refused),
+            ("tail", "Notice path «„ ” key» « …", [{22}], refused),
+            # Main reads the `'` after `‘` as no opener, so either `‘` or the
+            # `'` before `’` is the stray: two readings, both checked.
+            ("single_turn", "Quest ‘'HP+10\"'’ \"’Twas\" x3", [{6}, {14}], turn),
+            # Score14 finding 2: the smallest sets disagree, so both are read and
+            # Auto refuses flip B (and the faithful reply one reading refuses).
+            ("single_turn", "Skill “„ring “ring mark“ Hero” done", [{6}, {13}], tie),
+            ("single_turn", "Quest „“ ring ring“ now", [{7}, {18}], tie),
+            # Score14 finding 1: a word-final apostrophe closes no span, so main
+            # does not read it. These rows need no mask; the verdicts are option off's.
+            ("alone", "Quest ‘Find the ring’ for the Knights’ guild", [set()], free),
+            ("inline", "Skill ‘Hunter’s Eye’ acquired, goin’ strong", [set()], free),
+            ("tail", "Notice: the ‘Old Mill’ is closed till mornin’", [set()], free),
+            ("single_turn", "Title ‘Wolf Friend’ granted by the players’ vote", [set()],
+             {"llm": (True, True, True), "lexical": (True, True, True), "auto": (True, False, False)}),
+            # Only `「` is unpaired; `‘ring’` keeps its marks, so Auto refuses flip A.
+            ("inline", "「Notice ‘ring’ go— mornin’", [{0}], free),
+            # Score14 finding 3: in the whole text `‘n’ x’` is one span (`rock
+            # ’n’ roll`), so only the last mark is the stray.
+            ("alone", "Skill ‘n’ x’ ”", [{13}], free),
+            ("alone", "Quest ‘n’ gold’ »", [{16}], free),
         )
 
         def judge(source, rows, mode):
@@ -1928,20 +1959,24 @@ class ModelSystemTests(unittest.TestCase):
                                            for i, (kind, text) in enumerate(rows)], mode)
             return tuple(result)
 
-        for layout, message, masked, expected in cases:
+        for layout, message, masks, expected in cases:
             source, rows, flip_a, flip_b = layouts[layout](message)
             offset = source.index(message)
             view = get_system_quote_analysis(source, get_rows(*rows), pass_quality.analyze_outer_quote_regions(source))
-            got = {i - offset for i, (raw, seen) in enumerate(zip(source, view.get("system_masked_source", source), strict=True))
-                   if raw != seen}
-            clean_message = "".join(" " if i in masked else char for i, char in enumerate(message))
-            clean = layouts[layout](" ".join(clean_message.split()))
+            got = [{i - offset for i, (raw, seen) in enumerate(zip(source, other.get("system_masked_source", source),
+                                                                   strict=True)) if raw != seen}
+                   for other in (view, *view.get("system_mask_alternatives", ()))]
+            cleans = [layouts[layout](" ".join("".join(" " if i in masked else char
+                                                       for i, char in enumerate(message)).split()))
+                      for masked in masks]
             with self.subTest(message=message, layout=layout):
-                self.assertEqual(masked, got)
+                self.assertEqual(masks, got)
             for mode, want in expected.items():
                 with self.subTest(message=message, layout=layout, mode=mode):
                     self.assertEqual(want, verdicts(source, rows, flip_a, flip_b, mode))
-                    self.assertEqual(verdicts(clean[0], clean[1], flip_a, flip_b, mode), want)
+                    each = [verdicts(clean[0], clean[1], flip_a, flip_b, mode) for clean in cleans]
+                    self.assertEqual(want, tuple(None if want[i] is None else all(v[i] for v in each)
+                                                 for i in range(3)))
 
     def test_system_reading_is_main_strict_walk_and_span_scan(self):
         # The predicate is built from main's walkers with default arguments
@@ -1955,13 +1990,20 @@ class ModelSystemTests(unittest.TestCase):
             pass_quality._paired_quote_intervals(text, 0, len(text), unpaired=unpaired)
             with self.subTest(text=text):
                 self.assertEqual(not unpaired, pass_quality._paired_quote_intervals(text, 0, len(text)) is not None)
+        # A single mark counts as main reads it (#3130 round 15): a `‘` or `'`
+        # that `_is_single_quote_opener` reads as an opener must open a span,
+        # and a closer-shaped mark that closes no span (`b’`, `Knights’`,
+        # `mornin’`, a lone `‘`) is neutral.
         for text, consistent in (("Quest “a” ‘b’ now", True), ("HP+10\" now", True),
-                                 ("Quest «» „“ \"\" ＂＂ now", True), ("Skill ‘‘wait wait’ done", False),
-                                 ("Quest ‘'Tis done’ now", True), ("Quest ‘'HP+10\" ’ x3", False),
+                                 ("Quest «» „“ \"\" ＂＂ now", True), ("Skill ‘‘wait wait’ done", True),
+                                 ("Quest ‘'Tis done’ now", True), ("Quest ‘'HP+10\" ’ x3", True),
                                  ("Quest ‘’Tis done’ now", True), ("Quest “a «b» c” now", True),
                                  ("Quest “a now", False), ("Quest a” now", False), ("Quest ‘a now", False),
-                                 ("Quest «\" »", False), ("Quest “a «b c” now", False), ("Quest ‘a ’ b’ now", False),
-                                 ("Quest ‘a b' c’ now", False),
+                                 ("Quest «\" »", False), ("Quest “a «b c” now", False), ("Quest ‘a ’ b’ now", True),
+                                 ("Quest ‘a b' c’ now", True), ("Quest ‘Find the ring’ for the Knights’ guild", True),
+                                 ("Notice: the ‘Old Mill’ is closed till mornin’", True), ("Quest a ’ now ‘", True),
+                                 ("Skill ''Dash done", False), ("Skill ' Dash done", True), ("Skill ‘n’ x’ ”", False),
+                                 ("Skill ‘n’ x’ ", True), ("Quest ‘He said ‘run’ now’ done", True),
                                  # The walk pairs `„…“` here, but read alone the
                                  # inside of `「…“` is unbalanced.
                                  ("Skill „Hero… “level” x2“  「ring」“  x3", False)):
@@ -1969,9 +2011,10 @@ class ModelSystemTests(unittest.TestCase):
                 self.assertEqual(consistent, pass_quality.is_system_reading_consistent(text))
 
     def test_stray_search_is_smallest_then_lowest_and_bounded(self):
-        # Sizes are tried in order and the lowest offsets break a tie, whatever
-        # the seed. Only candidates may be masked. Past the budget the marks
-        # are unverifiable (#3130 round 14).
+        # Sizes are tried in order and every smallest set is listed, lowest
+        # offsets first, whatever the seed (#3130 round 15). Only candidates
+        # may be masked. Past the budget or the tie limit the marks are
+        # unverifiable (#3130 round 14).
         import pass_quality
 
         def search(text, candidates=None):
@@ -1980,47 +2023,145 @@ class ModelSystemTests(unittest.TestCase):
                               and pass_quality._is_system_mask_candidate(text, i)]
             return pass_quality.get_system_stray_marks(text, candidates)
 
-        cases = (("Quest “a” now", set()), ("Quest »Go!» Go!« now", {6}), ('Quest "Find the “key””', {6, 20}),
-                 ("Quest „“ ring ring“ now", {7}), ('Quest " “Find the key” » ” now', {6, 21, 23}),
-                 ("Skill ''Dash done", {6, 7}), ("Skill ‘‘wait wait’ done", {6}),
-                 ("Quest ‘'HP+10\"'’ \"’Twas\" x3", {6, 15}), ("Skill „Hero… “level” x2“ “「ring」“『 x3", {23, 25, 33}))
+        cases = (("Quest “a” now", [set()]), ("Quest »Go!» Go!« now", [{6}, {10}]),
+                 ('Quest "Find the “key””', [{6, 20}, {6, 21}]), ("Quest „“ ring ring“ now", [{7}, {18}]),
+                 ('Quest " “Find the key” » ” now', [{6, 21, 23}, {6, 23, 25}]),
+                 ("Skill ''Dash done", [{7}]), ("Skill ‘‘wait wait’ done", [set()]),
+                 ("Quest ‘'HP+10\"'’ \"’Twas\" x3", [{6}, {14}]),
+                 ("Skill „Hero… “level” x2“ “「ring」“『 x3", [{23, 25, 33}, {23, 32, 33}, {25, 32, 33}]),
+                 # Score14 finding 3: the whole text reads `‘n’ x’` as one span.
+                 ("Skill ‘n’ x’ ”", [{13}]), ("Quest ‘n’ gold’ »", [{16}]),
+                 # Score14 finding 1: apostrophes are no candidates, so no search.
+                 ("Quest ‘Find the ring’ for the Knights’ guild", [set()]))
         for text, expected in cases:
             with self.subTest(text=text):
                 self.assertEqual(expected, search(text))
                 with patch.object(pass_quality, "_get_system_stray_seeds", return_value=()):
                     self.assertEqual(expected, search(text))
+                with patch.object(pass_quality, "_get_system_forced_marks", return_value=()):
+                    self.assertEqual(expected, search(text))
                 # A consistent seed that is not the lowest set does not win.
                 with patch.object(pass_quality, "_get_system_stray_seeds",
-                                  side_effect=lambda t, c, m, e=expected: tuple(c[-len(e):]) if e else ()):
+                                  side_effect=lambda t, c, m, e=expected[-1]: tuple(sorted(e))):
                     self.assertEqual(expected, search(text))
-        # The second `'` of `''Dash` counts only once the first is masked.
+        # The second `'` of `''Dash` opens only once the first is masked.
         self.assertFalse(pass_quality._is_system_quote_mark("Skill ''Dash done", 7))
         self.assertTrue(pass_quality._is_system_mask_candidate("Skill ''Dash done", 7))
         self.assertFalse(pass_quality._is_system_mask_candidate("Skill don't done", 9))
         self.assertFalse(pass_quality._is_system_mask_candidate("Quest 6\" now", 7))
+        # A closer-shaped mark counts only when it closes a span; one beside a
+        # guillemet is still a candidate, since main's direction reads it.
+        self.assertFalse(pass_quality._is_system_mask_candidate("Notice mornin’ sign", 13))
+        self.assertTrue(pass_quality._is_system_mask_candidate("Quest ‘ring’ now", 11))
+        self.assertTrue(pass_quality._is_system_mask_candidate("Quest « »’ now", 9))
+        self.assertTrue(pass_quality._is_system_mask_candidate("Quest «\" » ‘", 11))
+        self.assertFalse(pass_quality._is_system_mask_candidate("Quest « » ‘a’ now ‘", 18))
         # No set of the candidates fits: nothing is masked.
-        self.assertEqual(set(), search("Quest “a” ” now", [6]))
+        self.assertEqual([set()], search("Quest “a” ” now", [6]))
         # The budget counts characters read; one read short of the answer is None.
         text = 'Quest " “Find the key” » ” now'
         reads = []
         real = pass_quality.is_system_reading_consistent
         with patch.object(pass_quality, "is_system_reading_consistent",
                           side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
-            self.assertEqual({6, 21, 23}, search(text))
-        needed = len(text) * (len(reads) + 2 + sum(1 for c in text if c in "\"“”»"))
+            self.assertEqual([{6, 21, 23}, {6, 23, 25}], search(text))
+        needed = len(text) * (len(reads) + 3 + sum(1 for c in text if c in "\"“”»"))
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", needed):
-            self.assertEqual({6, 21, 23}, search(text))
-        # The seed walk is charged one read per double mark plus two.
+            self.assertEqual([{6, 21, 23}, {6, 23, 25}], search(text))
+        # The forced marks are charged one read, and the seed walk one read per
+        # double mark plus two.
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", needed - 1):
             self.assertIsNone(search(text))
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", len(text) * 4):
             self.assertIsNone(search(text))
-        # A consistent seed is read once: the search stops when it reaches it.
+        # A consistent seed is not read again when the search reaches it.
         reads.clear()
         with patch.object(pass_quality, "is_system_reading_consistent",
                           side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
-            self.assertEqual({6}, search("Quest “ now"))
+            self.assertEqual([{6}], search("Quest “ now"))
         self.assertEqual(2, len(reads))
+        # Past the tie limit the marks are unverifiable (fail closed).
+        self.assertEqual(8, pass_quality._SYSTEM_MASK_TIE_LIMIT)
+        ties = "Quest „“ ring ring“ now"
+        with patch.object(pass_quality, "_SYSTEM_MASK_TIE_LIMIT", 1):
+            self.assertIsNone(search(ties))
+        with patch.object(pass_quality, "_SYSTEM_MASK_TIE_LIMIT", 2):
+            self.assertEqual([{7}, {18}], search(ties))
+
+    def test_forced_marks_are_masked_before_the_search(self):
+        # A mark no other mark could ever pair is in every consistent set, so
+        # it is masked first and costs no combinations (#3130 round 15).
+        import pass_quality
+
+        def forced(text):
+            candidates = tuple(i for i, char in enumerate(text) if char in pass_quality._SYSTEM_PAIR_MARKS
+                               and pass_quality._is_system_mask_candidate(text, i))
+            return pass_quality._get_system_forced_marks(text, candidates)
+
+        # Twenty `„` with no `“` or `”` anywhere: each is forced, and the
+        # search reads the text three times however many there are.
+        many = "Quest " + "„a " * 20 + "now"
+        self.assertEqual(tuple(range(6, 66, 3)), forced(many))
+        reads = []
+        real = pass_quality.is_system_reading_consistent
+        with patch.object(pass_quality, "is_system_reading_consistent",
+                          side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
+            self.assertEqual([set(range(6, 66, 3))], pass_quality.get_system_stray_marks(many, forced(many)))
+        self.assertEqual(2, len(reads))
+        for text, expected in (
+                # A partner anywhere in the text may pair it: not forced.
+                ("Quest „a now “b", ()), ("Quest 」a now", (6,)), ("Quest 」a 「b", ()),
+                # A mark main may read as an inch mark is never forced.
+                ("Quest “a now", ()), ("Quest \"a now", ()), ("Quest ＂a now", ()),
+                # A `‘` with no closer after it is forced; one before `’` or `'` is not.
+                ("Quest ‘a now", (6,)), ("Quest ‘a now’", ()), ("Quest ‘a now 'b", (13,)),
+                # A `‘` whose next mark is a candidate may stop opening once that is masked.
+                ("Quest ‘„a now", (7,)),
+                # A `'` must be followed by a letter or digit, so it cannot close.
+                ("Quest 'a now", (6,)), ("Quest '„a now", (7,))):
+            with self.subTest(text=text):
+                self.assertEqual(expected, forced(text))
+        # The search's result does not depend on the forced step.
+        for text in ("Quest ‘„a now", "Skill ‘n’ x’ ”", "Quest „a „b “c” now", "Quest 「a 』b」 ‘c"):
+            candidates = [i for i, char in enumerate(text) if char in pass_quality._SYSTEM_PAIR_MARKS
+                          and pass_quality._is_system_mask_candidate(text, i)]
+            with self.subTest(text=text):
+                with patch.object(pass_quality, "_get_system_forced_marks", return_value=()):
+                    plain = pass_quality.get_system_stray_marks(text, candidates)
+                self.assertEqual(plain, pass_quality.get_system_stray_marks(text, candidates))
+
+    def test_budget_refuses_thirteen_real_strays_and_spares_apostrophes(self):
+        # Thirteen `“` that nothing can pair, none forced (an inch mark may
+        # change), cost 2^13 checks of a 171-character row: past 1,000,000
+        # characters, so the row is unverifiable. Ten times the budget would
+        # find them (#3130 round 15, score14 nit 5).
+        import pass_quality
+        self.assertEqual(1_000_000, pass_quality._SYSTEM_MASK_SEARCH_BUDGET)
+        row = "Skill " + "“Hero level " * 13 + "acquired."
+        candidates = [i for i, char in enumerate(row) if char == "“"]
+        self.assertEqual((), pass_quality._get_system_forced_marks(row, tuple(candidates)))
+        self.assertIsNone(pass_quality.get_system_stray_marks(row, candidates))
+        with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", 10_000_000):
+            self.assertEqual([set(candidates)], pass_quality.get_system_stray_marks(row, candidates))
+        # A sign or a roll of apostrophes holds no quote mark main reads, so
+        # none is a candidate, nothing is searched, and the row passes as
+        # SYSTEM in every mode (score14 finding 1).
+        for count in (13, 20):
+            for message in ("Notice " + " ".join((["mornin’", "o’", "goin’", "nothin’"] * 5)[:count]) + " sign",
+                            "Roll " + " ".join((["Knights’", "players'", "Guards’", "Mages’"] * 5)[:count]) + " vote"):
+                source = "Bob nodded.\n\n" + message
+                rows = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
+                with self.subTest(count=count, message=message):
+                    self.assertEqual(count, sum(1 for c in message if c in "’'"))
+                    self.assertFalse(any(pass_quality._is_system_mask_candidate(message, i)
+                                         for i, c in enumerate(message) if c in "’'"))
+                for mode in ("llm", "lexical", "auto"):
+                    params = support.get_params(mode, model_system=True)
+                    analysis = next(tp.iter_chunk_quote_analyses(
+                        [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+                    with self.subTest(count=count, message=message, mode=mode):
+                        report = tp.validate_segment_for_params(source, rows, params, analysis)
+                        self.assertTrue(report["passed"], report["findings"])
 
     def test_system_masks_follow_the_chunk_scene_sibling_reading(self):
         # The span scan joins a speech across a scene break only when the
@@ -2029,7 +2170,9 @@ class ModelSystemTests(unittest.TestCase):
         message = "Quest ‘Rain fell.\n\n* * *\n\nThe hall emptied.’ 'Who called?' done"
         source = "Bob nodded.\n\n" + message
         rows = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", " ".join(message.split())))
-        for siblings, masked in ((True, []), (False, [source.index("‘"), source.index("’")])):
+        # Without siblings the `‘` opens no span; the `’` then closes none, so
+        # main does not read it and it stays (#3130 round 15).
+        for siblings, masked in ((True, []), (False, [source.index("‘")])):
             analysis = next(tp.iter_chunk_quote_analyses([source], mixed_siblings=siblings))
             view = get_system_quote_analysis(source, rows, analysis)
             with self.subTest(siblings=siblings):
@@ -2064,14 +2207,18 @@ class ModelSystemTests(unittest.TestCase):
 
     def test_a_reply_that_drops_the_label_reads_its_region_with_strays_masked(self):
         # The region text `'Skill 'em 'gate',` pairs `'gate'` once the first
-        # `'` is masked. Each verdict equals the one on the chunk without that
-        # mark (#3130 round 14).
-        for raw, reply, want in (("Quest 「'Skill 'em 'gate',」", ("'Skill 'em", "'gate',"), False),
-                                 ("Quest 「'go— ''em'. now, acquired.」", ("'go—", "''em'. now, acquired."), True)):
+        # `'` is masked, and pairs `'Skill 'em '` once the last is: the reply
+        # must match under both readings (#3130 rounds 14 and 15). In
+        # `'go— ''em'.` main pairs `'go— '`, so nothing is masked and a reply
+        # that splits that span between two rows is refused; the chunk without
+        # the first `'` holds no span and accepts it.
+        for raw, reply, want_raw, want_clean in (
+                ("Quest 「'Skill 'em 'gate',」", ("'Skill 'em", "'gate',"), False, False),
+                ("Quest 「'go— ''em'. now, acquired.」", ("'go—", "''em'. now, acquired."), False, True)):
             clean = raw.replace("「'", "「")
             for mode in ("llm", "lexical"):
                 params = support.get_params(mode, model_system=True)
-                for chunk, first in ((raw, reply[0]), (clean, reply[0][1:])):
+                for chunk, first, want in ((raw, reply[0], want_raw), (clean, reply[0][1:], want_clean)):
                     source = "Bob nodded.\n\n" + chunk
                     analysis = next(tp.iter_chunk_quote_analyses(
                         [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
@@ -2124,12 +2271,16 @@ class ModelSystemTests(unittest.TestCase):
                         self.assertTrue(judge(source, [("NARRATOR", "Mara read it."), ("SYSTEM", text)] + tail))
                     # A whole-quoted message continued over two paragraphs keeps its
                     # format character, and its marks read as they do without one.
+                    # Masking either `“` fits, so the reply must pass under both
+                    # (#3130 round 15): one reading pairs `“…”` over both paragraphs,
+                    # which a row must drop as the prompt asks, so the row that keeps
+                    # every mark is refused and the row that drops them passes.
                     source = f"Mara said.\n\n{lead}“Level up.\n\n“Skill acquired.”\n\n“Run!” Bob said."
                     for text, valid in ((f"{lead}Level up.\n\nSkill acquired.", True),
                                         (f"{lead}Level up. Skill acquired.", True),
                                         ("Level up.\n\nSkill acquired.", False),
                                         (f"{lead}Level up.\n\n“Skill acquired.", False),
-                                        (f"{lead}“Level up.\n\n“Skill acquired.”", True)):
+                                        (f"{lead}“Level up.\n\n“Skill acquired.”", False)):
                         self.assertEqual(valid, judge(source, [("NARRATOR", "Mara said."), ("SYSTEM", text)] + tail))
 
     def test_order_and_trailing_symbols_bind_even_when_recall_passes(self):

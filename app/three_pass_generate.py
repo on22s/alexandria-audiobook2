@@ -72,7 +72,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_paragraph_initial_opener,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, get_auto_quote_reply_spans, matches_auto_quote_roles,
-                          get_system_quote_analysis,
+                          get_system_mask_views, get_system_quote_analysis,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
                           ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES,
                           CLAUSE_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, BOUND_AUTO_QUOTE_ROLES,
@@ -1713,6 +1713,11 @@ def validate_segment_for_params(source_text, entries, params, quote_analysis=Non
         if is_model_system_allowed(params):
             quote_analysis = get_system_quote_analysis(
                 source_text, entries, quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params))
+            views = get_system_mask_views(quote_analysis)
+            if len(views) > 1:
+                # Each smallest SYSTEM mask has its own bracket view (#3130).
+                reports = [validate_segment_for_params(source_text, entries, params, view) for view in views]
+                return next((report for report in reports if not report["passed"]), reports[0])
         gate_entries = get_bracket_gate_rows(source_text, entries, get_bracket_paragraphs(
             source_text, quote_analysis, params.bracket_roles))
     quality = validate_segment_quality(
