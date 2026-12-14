@@ -2049,9 +2049,12 @@ class ModelSystemTests(unittest.TestCase):
         self.assertTrue(pass_quality._is_system_mask_candidate("Skill ''Dash done", 7))
         self.assertFalse(pass_quality._is_system_mask_candidate("Skill don't done", 9))
         self.assertFalse(pass_quality._is_system_mask_candidate("Quest 6\" now", 7))
-        # A closer-shaped mark counts only when it closes a span; one beside a
-        # guillemet is still a candidate, since main's direction reads it.
-        self.assertFalse(pass_quality._is_system_mask_candidate("Notice mornin’ sign", 13))
+        # A closer-shaped mark counts only when it closes a span. One that
+        # would close an open span, or sits beside a guillemet, is still a
+        # candidate: masking another mark can make main read it.
+        self.assertFalse(pass_quality._is_system_quote_mark("Notice mornin’ sign", 13))
+        self.assertTrue(pass_quality._is_system_mask_candidate("Notice mornin’ sign", 13))
+        self.assertFalse(pass_quality._is_system_mask_candidate("Notice ’twas sign", 7))
         self.assertTrue(pass_quality._is_system_mask_candidate("Quest ‘ring’ now", 11))
         self.assertTrue(pass_quality._is_system_mask_candidate("Quest « »’ now", 9))
         self.assertTrue(pass_quality._is_system_mask_candidate("Quest «\" » ‘", 11))
@@ -2144,8 +2147,8 @@ class ModelSystemTests(unittest.TestCase):
         with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", 10_000_000):
             self.assertEqual([set(candidates)], pass_quality.get_system_stray_marks(row, candidates))
         # A sign or a roll of apostrophes holds no quote mark main reads, so
-        # none is a candidate, nothing is searched, and the row passes as
-        # SYSTEM in every mode (score14 finding 1).
+        # the row is consistent as written: no mask is tried, and the row
+        # passes as SYSTEM in every mode (score14 finding 1).
         for count in (13, 20):
             for message in ("Notice " + " ".join((["mornin’", "o’", "goin’", "nothin’"] * 5)[:count]) + " sign",
                             "Roll " + " ".join((["Knights’", "players'", "Guards’", "Mages’"] * 5)[:count]) + " vote"):
@@ -2153,15 +2156,21 @@ class ModelSystemTests(unittest.TestCase):
                 rows = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
                 with self.subTest(count=count, message=message):
                     self.assertEqual(count, sum(1 for c in message if c in "’'"))
-                    self.assertFalse(any(pass_quality._is_system_mask_candidate(message, i)
-                                         for i, c in enumerate(message) if c in "’'"))
+                    self.assertTrue(pass_quality.is_system_reading_consistent(message))
                 for mode in ("llm", "lexical", "auto"):
                     params = support.get_params(mode, model_system=True)
                     analysis = next(tp.iter_chunk_quote_analyses(
                         [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
-                    with self.subTest(count=count, message=message, mode=mode):
+                    reads = []
+                    real = pass_quality.is_system_reading_consistent
+                    with patch.object(pass_quality, "is_system_reading_consistent",
+                                      side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
                         report = tp.validate_segment_for_params(source, rows, params, analysis)
+                    with self.subTest(count=count, message=message, mode=mode):
                         self.assertTrue(report["passed"], report["findings"])
+                        # Every read is of the window as written: no mask was tried.
+                        self.assertTrue(reads)
+                        self.assertTrue(all(sum(1 for c in text if c in "’'") == count for text in reads))
 
     def test_system_masks_follow_the_chunk_scene_sibling_reading(self):
         # The span scan joins a speech across a scene break only when the
