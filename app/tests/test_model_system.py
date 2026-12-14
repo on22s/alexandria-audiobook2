@@ -2197,6 +2197,30 @@ class ModelSystemTests(unittest.TestCase):
             [{i for i, (raw, seen) in enumerate(zip(no_pre_space, other.get("system_masked_source", no_pre_space),
                                                     strict=True)) if raw != seen}
              for other in (no_pre_view, *no_pre_view.get("system_mask_alternatives", ()))])
+        # Widening across same-line spaces only takes an opener that pairs with
+        # the right edge's dropped closer (`«` does not pair with `”`).
+        non_pair = "Bob nodded. « »Skill „Lv. 2 x3”"
+        non_pair_view = get_system_quote_analysis(
+            non_pair,
+            get_rows(("NARRATOR", "Bob nodded. «"), ("SYSTEM", "»Skill „Lv. 2 x3")),
+            pass_quality.analyze_outer_quote_regions(non_pair))
+        self.assertEqual(
+            [{14}],
+            [{i for i, (raw, seen) in enumerate(zip(non_pair, other.get("system_masked_source", non_pair),
+                                                    strict=True)) if raw != seen}
+             for other in (non_pair_view, *non_pair_view.get("system_mask_alternatives", ()))])
+        # Word-internal marks belong only to their own SYSTEM row, never the
+        # first word of the following row (`position == end`).
+        next_word = "Skill ‘ 'Hero Rock'n' Roll’"
+        next_word_view = get_system_quote_analysis(
+            next_word,
+            get_rows(("SYSTEM", "Skill ‘ 'Hero"), ("NARRATOR", "Rock'n' Roll’")),
+            pass_quality.analyze_outer_quote_regions(next_word))
+        self.assertEqual(
+            [{8}],
+            [{i for i, (raw, seen) in enumerate(zip(next_word, other.get("system_masked_source", next_word),
+                                                    strict=True)) if raw != seen}
+             for other in (next_word_view, *next_word_view.get("system_mask_alternatives", ()))])
 
     def test_a_hidden_stray_before_a_whole_quoted_message_keeps_the_row_start(self):
         # The mask hides `„`, so `«Skill an»` is the whole message. Each reply
@@ -2321,16 +2345,17 @@ class ModelSystemTests(unittest.TestCase):
                                   side_effect=lambda t, c, m, e=expected[-1]: tuple(sorted(e))):
                     self.assertEqual(expected, search(text))
         # Seed discovery reports only single openers inside failed ranges, not
-        # neutral word-final apostrophes, elisions, or top-level empty pairs (#3130 rounds 16 and 17).
-        for seed_text, expected_seeds in (
-                ("Sign: mornin’ doin’ goin’ “Hero.", ("“",)),
-                ("Sign: players' 'em “Hero.", ("“",)),
-                ("Sign: '' ‘’ “Hero.", ("“",)),
-                ("Sign: ‘open players' 'em", ("‘",)),
-                ("Sign: ‘one ‘two ‘three", ("‘", "‘", "‘")),
+        # neutral word-final apostrophes, elisions, closed spans, or top-level
+        # empty pairs (#3130 rounds 16 and 17).
+        for seed_text, want_offsets in (
+                ("Sign: mornin’ doin’ goin’ “Hero.", (26,)),
+                ("Sign: players' 'em “Hero.", (19,)),
+                ("Sign: '' ‘’ “Hero.", (12,)),
+                ("Sign: ‘open players' 'em", (6,)),
+                ("Sign: ‘ok’ ‘open", (11,)),
+                ("Sign: ‘one ‘two ‘three", (6, 11, 16)),
         ):
             seed_cands = [i for i, char in enumerate(seed_text) if char in pass_quality._SYSTEM_PAIR_MARKS]
-            want_offsets = tuple(i for i, char in enumerate(seed_text) if char in expected_seeds)
             with self.subTest(seed_text=seed_text):
                 self.assertEqual(want_offsets,
                                  pass_quality._get_system_stray_seeds(seed_text, seed_cands, True))
