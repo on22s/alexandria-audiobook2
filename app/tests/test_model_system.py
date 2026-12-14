@@ -391,6 +391,29 @@ class ModelSystemTests(unittest.TestCase):
             self.assertEqual(200, harness.api("post", "/api/generate_script/inject",
                                               {"chunk": 1, "entries": good}).status_code)
 
+    def test_paste_must_pass_under_every_smallest_system_mask(self):
+        # A pasted recovery reply is gated like a model reply: under each
+        # smallest SYSTEM mask (#3130 round 15). Each message has two; the
+        # reply that narrates the speech before it fails under the second
+        # mask of the first message and under the first mask of the second.
+        for message in ("Skill “„ring “ring mark“ Hero” done", "Quest „“ ring ring“ now"):
+            source = "‘Run home,’ Mara said.\n\nBob nodded.\n\n" + message
+            harness = _Harness({}, config=_config(), source_text=source)
+            self.addCleanup(harness.close)
+            path = harness.root / "state.json"
+            atomic_json_write({**json.loads(path.read_bytes()), "model_system": True}, path)
+            command, _, _, _ = harness.admit()
+            self.assertNotEqual(0, harness.worker(command, _factory(_payloads(), fail=("segment",)), policy="fail"))
+            flipped = get_rows(("NARRATOR", "Run home,"), ("NARRATOR", "Mara said."),
+                               ("NARRATOR", "Bob nodded."), ("SYSTEM", message))
+            views = []
+            real = script.get_system_mask_views
+            with self.subTest(message=message), patch.object(
+                    script, "get_system_mask_views", side_effect=lambda a: views.append(len(real(a))) or real(a)):
+                self.assertEqual(422, harness.api("post", "/api/generate_script/inject",
+                                                  {"chunk": 1, "entries": flipped}).status_code)
+                self.assertEqual([2], views)
+
     def test_run_three_pass_forwards_auto_policy_to_bracket_paragraphs(self):
         source = "Mara waited.\n\nSkill “Dash acquired.\n\n[Over here!]"
         reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", "Skill “Dash acquired."), ("SPOKEN", "[Over here!]"))
@@ -2160,6 +2183,11 @@ class ModelSystemTests(unittest.TestCase):
                 with patch.object(pass_quality, "_get_system_forced_marks", return_value=()):
                     plain = pass_quality.get_system_stray_marks(text, candidates)
                 self.assertEqual(plain, pass_quality.get_system_stray_marks(text, candidates))
+        # The seed set bounds the search only when it holds every forced mark;
+        # otherwise the forced marks plus the seeds were never checked.
+        text = "Quest “a” „b now"
+        with patch.object(pass_quality, "_get_system_forced_marks", return_value=(6,)):
+            self.assertEqual([{6, 8, 10}], pass_quality.get_system_stray_marks(text, [6, 8, 10]))
 
     def test_tied_rows_combine_up_to_the_tie_limit(self):
         # Two rows with three smallest sets each give nine readings of the
