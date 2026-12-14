@@ -1619,7 +1619,8 @@ class ModelSystemTests(unittest.TestCase):
             ("Skill “„ring “ring mark“ Hero” done", "Skill  „ring “ring mark“ Hero” done",
              ("llm", "lexical", "auto")),
             ("Quest ‘Find “the’ key” now", None, ("llm", "lexical", "auto")),
-            ("Skill ‘‘wait wait’ done", None, ("auto",)),
+            # The second `‘` opens once the first is masked, so it counts (#3130 round 14).
+            ("Skill ‘‘wait wait’ done", "Skill  ‘wait wait’ done", ("auto",)),
             ("Notice ’'key Dash ring the' now", "Notice  'key Dash ring the' now", ("auto",)),
         )
         for message, masked, modes in cases:
@@ -1873,6 +1874,140 @@ class ModelSystemTests(unittest.TestCase):
                         if finding["code"] == "system_marks_unverified"])
                     if unverified or mode == "auto":
                         self.assertFalse(tp.validate_segment_for_params(source, flip, params, analysis)["passed"])
+
+    def test_stray_marks_are_masked_together_on_the_whole_message(self):
+        # Doubles and singles are masked in one set, so a guillemet pair is
+        # read on the fully masked message, and an empty pair's closer that
+        # touches a word still pairs (#3130 round 14, score13 findings 1 to 3).
+        # Each verdict equals the verdict on the chunk with only the expected
+        # marks removed.
+        import pass_quality
+
+        layouts = {
+            "alone": lambda m: ("Bob nodded.\n\n" + m, [("NARRATOR", "Bob nodded."), ("SYSTEM", m)], 0, None),
+            "tail": lambda m: (m + "\n\nBob nodded.", [("SYSTEM", m), ("NARRATOR", "Bob nodded.")], 1, None),
+            "single_turn": lambda m: ("‘Run home,’ Mara said.\n\nBob nodded.\n\n" + m,
+                                      [("SPOKEN", "Run home,"), ("NARRATOR", "Mara said."),
+                                       ("NARRATOR", "Bob nodded."), ("SYSTEM", m)], 2, 0),
+        }
+        # (layout, message, masked offsets in the message, {mode: (faithful, flip A, flip B)})
+        refused = {mode: (True, False, None) for mode in ("llm", "lexical", "auto")}
+        turn = {"llm": (False, False, True), "lexical": (False, False, True), "auto": (True, False, False)}
+        cases = (
+            ("alone", "Quest «\" »‘", {7, 10}, refused),
+            ("alone", "Quest Dash «\" »‘", {12, 15}, refused),
+            ("alone", "Quest «\"x »‘", {7, 11}, refused),
+            ("tail", "Skill now, ‘ Dash «\" »‘", {11, 19, 22}, refused),
+            ("single_turn", "Quest »‘“”Run’« now”", {19}, turn),
+            ("single_turn", "Quest »‘“”n’«”", {13}, turn),
+            ("single_turn", "Quest »“”Run« now”", {17}, turn),
+            ("tail", "Quest key «'« '“ ” …'» Run! »x3", {11}, refused),
+            ("single_turn", "System Quest path »Hero… ‘Dash gate\" “go— ring” 'Run!’ 「„the“. 6\"」« "
+                            "「Dash \"HP+10\" … »the« „the”,\" o'clock」, x3", {35, 48}, turn),
+            ("single_turn", "System\" „HP+10\" HP+10\"‘ ＂\" \"” … ＂＂", {6, 22, 24}, turn),
+            ("single_turn", "Quest \" gold x2 ＂'em 'Tis ‘gold’ Dash 'Mrs. „\" HP+10\"”'＂", {6, 45}, turn),
+            # The row's trailing ` …` is read with it: a `«` that ends the
+            # text would read as a closer.
+            ("alone", "Notice path «„ ” key» « …", {22}, refused),
+            ("tail", "Notice path «„ ” key» « …", {22}, refused),
+            # The `'` after `‘` opens once `‘` is masked, so it counts.
+            ("single_turn", "Quest ‘'HP+10\"'’ \"’Twas\" x3", {6, 15}, turn),
+        )
+
+        def judge(source, rows, mode):
+            params = support.get_params(mode, model_system=True)
+            analysis = next(tp.iter_chunk_quote_analyses(
+                [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+            return tp.validate_segment_for_params(source, get_rows(*rows), params, analysis)["passed"]
+
+        def verdicts(source, rows, flip_a, flip_b, mode):
+            spoken = [("SPOKEN" if i == flip_a else kind, text) for i, (kind, text) in enumerate(rows)]
+            result = [judge(source, rows, mode), judge(source, spoken, mode), None]
+            if flip_b is not None:
+                result[2] = judge(source, [("NARRATOR" if i == flip_b else kind, text)
+                                           for i, (kind, text) in enumerate(rows)], mode)
+            return tuple(result)
+
+        for layout, message, masked, expected in cases:
+            source, rows, flip_a, flip_b = layouts[layout](message)
+            offset = source.index(message)
+            view = get_system_quote_analysis(source, get_rows(*rows), pass_quality.analyze_outer_quote_regions(source))
+            got = {i - offset for i, (raw, seen) in enumerate(zip(source, view.get("system_masked_source", source)))
+                   if raw != seen}
+            clean_message = "".join(" " if i in masked else char for i, char in enumerate(message))
+            clean = layouts[layout](" ".join(clean_message.split()))
+            with self.subTest(message=message, layout=layout):
+                self.assertEqual(masked, got)
+            for mode, want in expected.items():
+                with self.subTest(message=message, layout=layout, mode=mode):
+                    self.assertEqual(want, verdicts(source, rows, flip_a, flip_b, mode))
+                    self.assertEqual(verdicts(clean[0], clean[1], flip_a, flip_b, mode), want)
+
+    def test_system_reading_is_main_strict_walk_and_span_scan(self):
+        # The predicate is built from main's walkers with default arguments
+        # (#3130 round 14). The strict walk returns None exactly when a list
+        # passed as `unpaired` would receive a stretch.
+        import pass_quality
+        for text in ("Quest “a” ‘b’ now", "Quest „ „ „key“ now", "Quest «\" »‘", "Quest »‘“”Run’« now”",
+                     "Quest “a\n\n“b” now", "Quest a” now", "HP+10\" now", "Quest «» „“ \"\" ＂＂ now",
+                     "Skill “„ring “ring mark“ Hero” done", "Quest 「a」」 『b』 now"):
+            unpaired = []
+            pass_quality._paired_quote_intervals(text, 0, len(text), unpaired=unpaired)
+            with self.subTest(text=text):
+                self.assertEqual(not unpaired, pass_quality._paired_quote_intervals(text, 0, len(text)) is not None)
+        for text, consistent in (("Quest “a” ‘b’ now", True), ("HP+10\" now", True),
+                                 ("Quest «» „“ \"\" ＂＂ now", True), ("Skill ‘‘wait wait’ done", False),
+                                 ("Quest ‘'Tis done’ now", True), ("Quest ‘'HP+10\" ’ x3", False),
+                                 ("Quest ‘’Tis done’ now", True), ("Quest “a «b» c” now", True),
+                                 ("Quest “a now", False), ("Quest a” now", False), ("Quest ‘a now", False),
+                                 ("Quest «\" »", False), ("Quest “a «b c” now", False), ("Quest ‘a ’ b’ now", False)):
+            with self.subTest(text=text):
+                self.assertEqual(consistent, pass_quality.is_system_reading_consistent(text))
+
+    def test_stray_search_is_smallest_then_lowest_and_bounded(self):
+        # Sizes are tried in order and the lowest offsets break a tie, whatever
+        # the seed. Only candidates may be masked. Past the budget the marks
+        # are unverifiable (#3130 round 14).
+        import pass_quality
+
+        def search(text, candidates=None):
+            if candidates is None:
+                candidates = [i for i, char in enumerate(text) if char in pass_quality._SYSTEM_PAIR_MARKS
+                              and pass_quality._is_system_mask_candidate(text, i)]
+            return pass_quality.get_system_stray_marks(text, candidates)
+
+        cases = (("Quest “a” now", set()), ("Quest »Go!» Go!« now", {6}), ('Quest "Find the “key””', {6, 20}),
+                 ("Quest „“ ring ring“ now", {7}), ('Quest " “Find the key” » ” now', {6, 21, 23}),
+                 ("Skill ''Dash done", {6, 7}), ("Skill ‘‘wait wait’ done", {6}),
+                 ("Quest ‘'HP+10\"'’ \"’Twas\" x3", {6, 15}))
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(expected, search(text))
+                with patch.object(pass_quality, "_get_system_stray_seeds", return_value=()):
+                    self.assertEqual(expected, search(text))
+                # A consistent seed that is not the lowest set does not win.
+                with patch.object(pass_quality, "_get_system_stray_seeds",
+                                  side_effect=lambda t, c, m: tuple(c[-len(expected):]) if expected else ()):
+                    self.assertEqual(expected, search(text))
+        # The second `'` of `''Dash` counts only once the first is masked.
+        self.assertFalse(pass_quality._is_system_quote_mark("Skill ''Dash done", 7))
+        self.assertTrue(pass_quality._is_system_mask_candidate("Skill ''Dash done", 7))
+        self.assertFalse(pass_quality._is_system_mask_candidate("Skill don't done", 9))
+        self.assertFalse(pass_quality._is_system_mask_candidate("Quest 6\" now", 7))
+        # No set of the candidates fits: nothing is masked.
+        self.assertEqual(set(), search("Quest “a” ” now", [6]))
+        # The budget counts characters read; one read short of the answer is None.
+        text = 'Quest " “Find the key” » ” now'
+        reads = []
+        real = pass_quality.is_system_reading_consistent
+        with patch.object(pass_quality, "is_system_reading_consistent",
+                          side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
+            self.assertEqual({6, 21, 23}, search(text))
+        needed = len(text) * (len(reads) + 2 + sum(1 for c in text if c in "\"“”»"))
+        with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", needed):
+            self.assertEqual({6, 21, 23}, search(text))
+        with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", len(text) * 4):
+            self.assertIsNone(search(text))
 
     def test_label_prefixed_cjk_message_keeps_its_label_in_a_system_row(self):
         # A row that keeps the printed name is read against the chunk as written.
