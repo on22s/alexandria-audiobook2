@@ -20,9 +20,21 @@ tip, this tool:
 4. For tracked artifacts whose `meta.gold_sha256` (or `meta.gold_files`) matched
    the archive gold fixture at HEAD, records the rewritten digest alongside the
    original in `meta.gold_rewritten_from`.
+5. Writes `ab_test_runtime/audit/history_rewrite.json` with the commit-map
+   sha256 and every `(from_commit, commit)` ancestry pair it vouched for. The
+   legacy attribution audit accepts rewrite metadata only when it matches this
+   record as committed at HEAD, so commit the record before regenerating indexes.
+
+A block re-anchored through its squash proof keeps no pre-rewrite proof bytes,
+so a later run cannot re-verify it from the archive. It is counted as
+`reanchored_unrecheckable` after checking that it verifies on the work tree and
+that its commit is the commit-map target of an archive commit holding the
+recorded pre-rewrite harness. Any other `rewritten_from` block the archive no
+longer confirms is counted as `rewritten_from_unconfirmed`.
 
 Writes go through `utils.atomic_json_write`. `--check` modifies nothing and
-exits non-zero if any verifiable record is not yet re-anchored.
+exits non-zero if any verifiable record is not yet re-anchored, or if any
+`rewritten_from` block cannot be confirmed.
 """
 import argparse
 import copy
@@ -351,15 +363,79 @@ def _expected_reanchored_block(
     }
 
 
+def _is_valid_squash_reanchored_block(
+    block,
+    archive_repo,
+    rewritten_repo,
+    worktree,
+    commit_map,
+    rewritten_to_archive,
+    map_sha256,
+    harness_path,
+):
+    """Verify a squash-proof re-anchored block on the worktree and commit-map.
+
+    Pre-rewrite proof bytes are omitted from rewritten_from (Rule 27), so the
+    pre-squash commit cannot be re-verified from the archive. Confirm instead
+    that rewritten_from.map_sha256 matches, the block still verifies on the
+    worktree, its commit equals commit_map[resolved] for an archive commit whose
+    harness digest matches rewritten_from.harness_sha256, and its harness digest
+    and proof match rewritten_repo at that commit.
+    """
+    git = block["git"]
+    rf = git["rewritten_from"]
+    if rf["map_sha256"] != map_sha256:
+        return False
+    status, _detail = prov_mod.check_harness_provenance(
+        block, repo=str(worktree), harness_path=harness_path
+    )
+    if status != "verified":
+        return False
+    commit = git.get("commit")
+    if not isinstance(commit, str) or commit not in rewritten_to_archive:
+        return False
+    scheme = git.get("harness_sha256_scheme")
+    matched_archive = False
+    for archive_resolved in rewritten_to_archive[commit]:
+        if commit_map.get(archive_resolved) != commit:
+            continue
+        try:
+            arch_harness = prov_mod.get_harness_sha256_at_commit(
+                str(archive_repo), archive_resolved, harness_path, scheme
+            )
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if arch_harness == rf["harness_sha256"]:
+            matched_archive = True
+            break
+    if not matched_archive:
+        return False
+    try:
+        expected_harness = prov_mod.get_harness_sha256_at_commit(
+            str(rewritten_repo), commit, harness_path, scheme
+        )
+        expected_proof = prov_mod.get_harness_commit_proof(
+            str(rewritten_repo), commit, harness_path
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return (
+        git.get("harness_sha256") == expected_harness
+        and git.get("harness_commit_proof") == expected_proof
+    )
+
+
 def _reanchor_git_block(
     block,
     archive_repo,
     rewritten_repo,
     worktree,
     commit_map,
+    rewritten_to_archive,
     resolve_archive,
     archive_head_ancestors,
     rewritten_head_ancestors,
+    vouched_ancestry_pairs,
     map_sha256,
     harness_path,
     check,
@@ -379,15 +455,31 @@ def _reanchor_git_block(
     if "rewritten_from" in git:
         rf = git["rewritten_from"]
         if prov_mod.is_valid_rewritten_from(rf):
+            if (
+                resolve_archive(rf["commit"]) is None
+                and "harness_commit_proof" in git
+                and git.get("dirty") is False
+                and git.get("harness_sha256_scheme") is not None
+            ):
+                if _is_valid_squash_reanchored_block(
+                    block,
+                    archive_repo,
+                    rewritten_repo,
+                    worktree,
+                    commit_map,
+                    rewritten_to_archive,
+                    map_sha256,
+                    harness_path,
+                ):
+                    stats["reanchored_unrecheckable"] += 1
+                    return False, False
+                stats["rewritten_from_unconfirmed"] += 1
+                return False, True
             orig_block = copy.deepcopy(block)
             orig_block["git"]["commit"] = rf["commit"]
             orig_block["git"]["harness_sha256"] = rf["harness_sha256"]
             orig_block["git"].pop("rewritten_from", None)
             orig_block["git"].pop("harness_commit_proof", None)
-            if "harness_commit_proof" in git:
-                # Recompute proof flag so expected dict also builds proof.
-                orig_block["git"]["harness_commit_proof"] = None
-                orig_block["git"].pop("harness_commit_proof")
             orig_status, target = _expected_reanchored_block(
                 orig_block,
                 archive_repo,
@@ -433,9 +525,12 @@ def _reanchor_git_block(
                     )
                 stats["reanchored"] += 1
                 return True, False
-        # Malformed or non-archive-verifying rewritten_from: leave alone as inconsistent.
-        stats["kept_inconsistent"] += 1
-        return False, False
+        # Only this tool writes rewritten_from, and only for a block that
+        # verified against the archive. One that is malformed, or that the
+        # archive and commit-map no longer confirm, was edited afterwards: keep
+        # its bytes, and report it so --check fails.
+        stats["rewritten_from_unconfirmed"] += 1
+        return False, True
 
     if has_harness:
         orig_status, target = _expected_reanchored_block(
@@ -497,6 +592,7 @@ def _reanchor_git_block(
             and new_commit != old_commit
             and new_commit in rewritten_head_ancestors
         ):
+            vouched_ancestry_pairs.add((old_commit, new_commit))
             expected_anc = {
                 "commit": new_commit,
                 "from_commit": old_commit,
@@ -610,6 +706,10 @@ def reanchor_worktree(
     worktree = Path(worktree).resolve()
 
     commit_map, map_sha256 = parse_commit_map(commit_map_path)
+    rewritten_to_archive = {}
+    for old_sha, new_sha in commit_map.items():
+        if new_sha != _NULL_SHA:
+            rewritten_to_archive.setdefault(new_sha, []).append(old_sha)
     archive_commits = _git_output(archive_repo, "rev-list", "--all").decode("ascii").splitlines()
     resolve_archive = _build_commit_resolver(archive_commits)
     archive_head_ancestors = set(
@@ -662,6 +762,8 @@ def reanchor_worktree(
         "with_harness": 0,
         "reanchored": 0,
         "already_reanchored": 0,
+        "reanchored_unrecheckable": 0,
+        "rewritten_from_unconfirmed": 0,
         "unchanged_verified": 0,
         "missed_in_check": 0,
         "kept_unverifiable": 0,
@@ -683,6 +785,7 @@ def reanchor_worktree(
 
     modified_paths = set()
     missed_paths = set()
+    vouched_ancestry_pairs = set()
 
     # Temporarily expand get_harness_sha256_at_commit cache across this run.
     original_fn = prov_mod.get_harness_sha256_at_commit
@@ -703,9 +806,11 @@ def reanchor_worktree(
                     rewritten_repo,
                     worktree,
                     commit_map,
+                    rewritten_to_archive,
                     resolve_archive,
                     archive_head_ancestors,
                     rewritten_head_ancestors,
+                    vouched_ancestry_pairs,
                     map_sha256,
                     harness_path,
                     check,
@@ -750,14 +855,53 @@ def reanchor_worktree(
     finally:
         prov_mod.get_harness_sha256_at_commit = original_fn
 
+    # Pass 3: tracked history_rewrite.json binding map_sha256 and vouched ancestry pairs.
+    expected_rewrite_record = {
+        "schema_version": 1,
+        "map_sha256": map_sha256,
+        "ancestry_mappings": [
+            {"from_commit": from_commit, "commit": to_commit}
+            for from_commit, to_commit in sorted(vouched_ancestry_pairs)
+        ],
+    }
+    rewrite_record_path = worktree / prov_mod.HISTORY_REWRITE_REL
+    rewrite_record_current = False
+    if not rewrite_record_path.is_symlink() and rewrite_record_path.is_file():
+        try:
+            existing_record = json.loads(rewrite_record_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            existing_record = None
+        rewrite_record_current = existing_record == expected_rewrite_record
+
+    history_rewrite_missed = False
+    if rewrite_record_current:
+        history_rewrite_status = "already_current"
+    elif check:
+        history_rewrite_status = "missed_in_check"
+        history_rewrite_missed = True
+        missed_paths.add(prov_mod.HISTORY_REWRITE_REL)
+    else:
+        rewrite_record_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json_write(
+            expected_rewrite_record,
+            str(rewrite_record_path),
+            newline="\n",
+            trailing_newline=True,
+            allow_nonatomic_fallback=False,
+        )
+        modified_paths.add(prov_mod.HISTORY_REWRITE_REL)
+        history_rewrite_status = "written"
+
     files_modified = len(modified_paths)
     files_needing_update = len(missed_paths)
 
     needs_update = (
         prov_stats["missed_in_check"] > 0
+        or prov_stats["rewritten_from_unconfirmed"] > 0
         or prov_stats["ancestry_missed_in_check"] > 0
         or gold_stats["missed_in_check"] > 0
         or gold_stats["gold_files_missed_in_check"] > 0
+        or history_rewrite_missed
     )
     return {
         "check": bool(check),
@@ -768,6 +912,12 @@ def reanchor_worktree(
         "needs_update": needs_update,
         "provenance_blocks": prov_stats,
         "gold_hashes": gold_stats,
+        "history_rewrite_record": {
+            "path": prov_mod.HISTORY_REWRITE_REL,
+            "status": history_rewrite_status,
+            "ancestry_mappings": len(vouched_ancestry_pairs),
+            "missed_in_check": history_rewrite_missed,
+        },
     }
 
 

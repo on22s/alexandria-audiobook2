@@ -18,6 +18,7 @@ from experiments.provenance import (  # noqa: E402
     is_valid_ancestry_rewritten_to,
     is_valid_gold_rewritten_from,
     is_valid_rewritten_from,
+    load_history_rewrite_record,
 )
 from experiments.scoring import alias_groups, same_speaker  # noqa: E402
 
@@ -85,32 +86,59 @@ def _commit_is_in_history(commit):
 def _git_commit_is_in_history(git):
     """Check whether a git provenance block's commit is an ancestor of HEAD.
 
-    Accepts re-anchored blocks (`rewritten_from` on verified blocks whose
-    `commit` was updated, and `ancestry_rewritten_to` on unverifiable dirty
-    blocks whose `commit` was kept untouched). Fails closed if re-anchor
-    metadata is malformed.
+    Rewrite metadata is accepted only when it is bound to the
+    history_rewrite.json record committed at HEAD, which only the re-anchor
+    tool writes and only during a real history rewrite. Before a rewrite there
+    is no record, so a hand-written field changes nothing. `rewritten_from`
+    must carry the record's commit-map digest, and the block's own (re-anchored)
+    `commit` must still be an ancestor. `ancestry_rewritten_to` must carry the
+    same digest, its `(from_commit, commit)` pair must be listed in the record,
+    its `from_commit` must not be an ancestor of HEAD, and its `commit` must be.
+
+    Whether the old commit object is still present locally is deliberately not
+    asked. Clones keep pre-rewrite objects in reflogs after a fetch and reset,
+    and this audit is committed, so its answer must not depend on one
+    checkout's object database. Fails closed if any rewrite metadata is
+    malformed or unbound.
     """
     if not isinstance(git, dict):
         return False
-    if "rewritten_from" in git and not is_valid_rewritten_from(git["rewritten_from"]):
+    if "rewritten_from" in git and "ancestry_rewritten_to" in git:
         return False
+    if "rewritten_from" in git:
+        rf = git["rewritten_from"]
+        if not is_valid_rewritten_from(rf):
+            return False
+        record = load_history_rewrite_record(REPO)
+        if record is None or rf["map_sha256"] != record["map_sha256"]:
+            return False
     commit = git.get("commit")
-    in_history = _commit_is_in_history(commit)
-    if in_history is True:
-        return True
     if "ancestry_rewritten_to" in git:
         ancestry = git["ancestry_rewritten_to"]
         if not is_valid_ancestry_rewritten_to(ancestry, commit):
             return False
+        record = load_history_rewrite_record(REPO)
+        if record is None or ancestry["map_sha256"] != record["map_sha256"]:
+            return False
+        if (ancestry["from_commit"], ancestry["commit"]) not in record["ancestry_pairs"]:
+            return False
+        # A missing old object makes git error out (None): that is the normal
+        # state of a fresh clone after the rewrite, and it is not an ancestor.
+        if _commit_is_in_history(commit) is True:
+            return False
         return _commit_is_in_history(ancestry["commit"])
-    return in_history
+    return _commit_is_in_history(commit)
 
 
 def _gold_hash_matches(raw_sha256, meta):
     """Compare a gold fixture digest against recorded meta, validating re-anchor state."""
-    if "gold_rewritten_from" in meta and not is_valid_gold_rewritten_from(
-            meta["gold_rewritten_from"]):
-        return False
+    if "gold_rewritten_from" in meta:
+        grf = meta["gold_rewritten_from"]
+        if not is_valid_gold_rewritten_from(grf):
+            return False
+        record = load_history_rewrite_record(REPO)
+        if record is None or grf["map_sha256"] != record["map_sha256"]:
+            return False
     return raw_sha256 == meta.get("gold_sha256")
 
 
