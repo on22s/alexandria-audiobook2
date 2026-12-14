@@ -30,7 +30,8 @@ from silent_word_characters import (SILENT_WORD_CHARACTERS,
 from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
                            MIN_OUTPUT_SOURCE_RATIO, MAX_OUTPUT_SOURCE_RATIO,
                            get_introduced_non_ascii_letters,
-                           get_unsupported_cyrillic_characters, get_missing_source_runs)
+                           get_unsupported_cyrillic_characters, get_missing_source_runs,
+                           is_segment_near_miss)
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
 
@@ -5285,17 +5286,132 @@ def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles
     return analysis
 
 
-def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
-                                 bracket_roles=None, model_system=False):
-    """A valid saved prefix covers exactly the committed chunks, no more."""
-    if not isinstance(segmented, list) or type(chunks_done) is not int:
+_MODEL_SEGMENT_RESOLUTIONS = frozenset({
+    "clean", "compact", "adaptive_split", "manual",
+    "near_miss", "recombination_near_miss", "context_rescue_near_miss",
+})
+_NEAR_MISS_SEGMENT_RESOLUTIONS = frozenset({
+    "near_miss", "recombination_near_miss", "context_rescue_near_miss",
+})
+
+
+def is_model_segment_resolution(resolution):
+    """True when Step 1 accepted this chunk through the fidelity gate rather than quote marks alone."""
+    return isinstance(resolution, str) and (
+        resolution in _MODEL_SEGMENT_RESOLUTIONS
+        or resolution.startswith("context_rescue:")
+    )
+
+
+def is_near_miss_segment_resolution(resolution):
+    """True when Step 1 accepted this chunk via the exhaustion/recombination near-miss gate."""
+    return isinstance(resolution, str) and resolution in _NEAR_MISS_SEGMENT_RESOLUTIONS
+
+
+def is_segment_quality_accepted(quality, *, allow_near_miss=False, allow_missing_run=False):
+    """Single acceptance decision for a Step-1 quality report across worker and recovery (Rule 15)."""
+    if not isinstance(quality, dict):
         return False
-    # A bracketed paragraph voiced by the book's choice (#2808) is narration
-    # to the quote marks this walk compares against.
-    from bracket_roles import get_source_typed_rows, is_bracket_system_row
-    segmented = get_source_typed_rows(segmented)
+    if quality.get("passed"):
+        return True
+    if allow_near_miss and is_segment_near_miss(quality):
+        return True
+    if allow_missing_run:
+        codes = {finding.get("code") for finding in quality.get("findings") or []}
+        if codes == {"missing_source_run"}:
+            return True
+    return False
+
+
+def validate_segment_for_controls(
+    source_text,
+    entries,
+    *,
+    quote_analysis=None,
+    auto_quote_roles=False,
+    bracket_roles=None,
+    model_system=False,
+    quoted_must_be_spoken=True,
+    unquoted_must_be_narrator=True,
+    literal_source_preserving=False,
+    source_cut=None,
+):
+    """Run Step 1's fidelity gate for explicit run controls (shared by worker and recovery, Rule 15).
+
+    With the book's bracket choice set (#2808), the gate reads a view where a
+    Speech paragraph's SPOKEN rows are narration, as the quote marks expect.
+    """
+    from bracket_roles import get_bracket_gate_rows, get_bracket_paragraphs
+
+    gate_entries = entries
+    if bracket_roles and isinstance(entries, list):
+        if (bracket_roles.get("angle", "narration") != "narration" and "<" in source_text
+                and "html_lines" not in (quote_analysis or {})
+                and not (quote_analysis or {}).get("initial_depth")):
+            quote_analysis = next(iter_chunk_quote_analyses(
+                [source_text], auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles))
+        elif quote_analysis is None:
+            quote_analysis = analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
+        if model_system:
+            quote_analysis = get_system_quote_analysis(
+                source_text, entries, quote_analysis, auto_quote_roles=auto_quote_roles)
+            views = get_system_mask_views(quote_analysis)
+            if len(views) > 1:
+                # Each smallest SYSTEM mask has its own bracket view (#3130).
+                reports = [
+                    validate_segment_for_controls(
+                        source_text, entries, quote_analysis=view,
+                        auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles,
+                        model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
+                        unquoted_must_be_narrator=unquoted_must_be_narrator,
+                        literal_source_preserving=literal_source_preserving,
+                        source_cut=source_cut)
+                    for view in views
+                ]
+                return next((report for report in reports if not report["passed"]), reports[0])
+        gate_entries = get_bracket_gate_rows(source_text, entries, get_bracket_paragraphs(
+            source_text, quote_analysis, bracket_roles))
+    quality = validate_segment_quality(
+        source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=auto_quote_roles,
+        model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
+        unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut)
+    if literal_source_preserving:
+        from literal_fidelity import audit_literal_words
+        literal = audit_literal_words(source_text, entries)
+        quality["literal_source_fidelity"] = literal
+        if not literal["passed"]:
+            finding = {"code": "literal_source_word_mismatch",
+                       "message": "Segmentation changed ordered source words.",
+                       "details": literal}
+            quality["findings"].append(finding)
+            quality["rejection_evidence"] = [*quality.get("rejection_evidence", []),
+                                             get_segment_finding_evidence(source_text, entries, finding)]
+            quality["passed"] = False
+    return quality
+
+
+def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=False, model_system=False):
+    """Locate the exact end row index for one deterministically matched chunk."""
     if model_system:
-        segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
+        analysis = get_system_quote_analysis(
+            chunk, rows, analysis, auto_quote_roles=auto_quote_roles, first=cursor)
+    spans = (get_auto_quote_reply_spans(analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
+             if auto_quote_roles or model_system else None)
+    if spans:
+        end, _ = _walk_auto_quote_rows(
+            chunk, rows, spans, cursor, analysis.get("auto_quote_continuations", ()),
+            model_system=model_system,
+            hidden=_get_system_hidden_marks(chunk, analysis.get("system_masked_source", chunk)))
+        if end is not None:
+            return end
+        if not analysis.get("auto_quote_strict_unbalanced"):
+            return None
+    return _get_ordinary_checkpoint_end(
+        rows, cursor, chunk, system_analysis=analysis if model_system else None)
+
+
+def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
+                                    bracket_roles=None, model_system=False):
     if auto_quote_roles or model_system:
         cursor = 0
         ordinary_start = 0
@@ -5341,6 +5457,169 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     saved = ' '.join(row.get('text', '') for row in segmented if isinstance(row, dict))
     source = " ".join(admitted_chunks[:chunks_done])
     return any(get_words(saved) == target for get_words, target in _iter_checkpoint_word_variants(source))
+
+
+def _get_control_value(controls, key, default):
+    if isinstance(controls, dict):
+        return controls.get(key, default)
+    return getattr(controls, key, default)
+
+
+def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, resolution=None,
+                                    auto_quote_roles=False, bracket_roles=None, model_system=False,
+                                    segmentation="auto", quoted_must_be_spoken=True,
+                                    unquoted_must_be_narrator=True, literal_source_preserving=False):
+    if not chunk_rows:
+        return False
+    if resolution is not None and not is_model_segment_resolution(resolution):
+        return _get_exact_chunk_end(
+            chunk_rows, 0, chunk, analysis,
+            auto_quote_roles=auto_quote_roles, model_system=model_system) == len(chunk_rows)
+    chunk_analysis = (classify_lexical_quote_regions(chunk, analysis)
+                      if segmentation == "lexical" else analysis)
+    quality = validate_segment_for_controls(
+        chunk, chunk_rows, quote_analysis=chunk_analysis,
+        auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles,
+        model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
+        unquoted_must_be_narrator=unquoted_must_be_narrator,
+        literal_source_preserving=literal_source_preserving)
+    return is_segment_quality_accepted(
+        quality, allow_near_miss=is_near_miss_segment_resolution(resolution),
+        allow_missing_run=(resolution == "manual"))
+
+
+def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, *,
+                                       auto_quote_roles=False, bracket_roles=None,
+                                       model_system=False, segment_controls=None,
+                                       resolutions=None, segment_chunk_counts=None):
+    if chunks_done < 0 or chunks_done > len(admitted_chunks):
+        return False
+    if chunks_done == 0:
+        return not segmented
+    if not segmented:
+        return False
+    if resolutions is not None:
+        if not isinstance(resolutions, list) or any(not isinstance(value, str) for value in resolutions):
+            return False
+        if resolutions:
+            if len(resolutions) < chunks_done:
+                return False
+            chunk_resolutions = resolutions[:chunks_done]
+            if not any(is_model_segment_resolution(value) for value in chunk_resolutions):
+                return False
+        else:
+            chunk_resolutions = [None] * chunks_done
+    else:
+        chunk_resolutions = [None] * chunks_done
+
+    segmentation = _get_control_value(segment_controls, "segmentation", "auto")
+    quoted = bool(_get_control_value(segment_controls, "quoted_must_be_spoken", True))
+    unquoted = bool(_get_control_value(segment_controls, "unquoted_must_be_narrator", True))
+    literal = bool(_get_control_value(segment_controls, "literal_source_preserving", False))
+    analyses = list(iter_chunk_quote_analyses(
+        admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles))[:chunks_done]
+
+    def check_chunk(index, chunk_rows):
+        return _matches_accepted_segment_chunk(
+            chunk_rows, admitted_chunks[index], analyses[index],
+            resolution=chunk_resolutions[index], auto_quote_roles=auto_quote_roles,
+            bracket_roles=bracket_roles, model_system=model_system,
+            segmentation=segmentation, quoted_must_be_spoken=quoted,
+            unquoted_must_be_narrator=unquoted, literal_source_preserving=literal)
+
+    if segment_chunk_counts is not None:
+        offset = 0
+        for index, count in enumerate(segment_chunk_counts):
+            if not check_chunk(index, segmented[offset:offset + count]):
+                return False
+            offset += count
+        return offset == len(segmented)
+
+    if chunks_done == 1:
+        return check_chunk(0, segmented)
+
+    # Pre-fix multi-chunk checkpoints do not store per-chunk row counts.
+    # Partition deterministically by exact end (for deterministic chunks) or
+    # closest cumulative token match (for model chunks) and validate each chunk
+    # through the same Step-1 acceptance gate.
+    cum_tokens = [0]
+    for row in segmented:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return False
+        cum_tokens.append(cum_tokens[-1] + len(tokens(row["text"])))
+    chunk_token_counts = [len(tokens(chunk)) for chunk in admitted_chunks[:chunks_done]]
+    seen = {}
+
+    def match_from(index, cursor):
+        key = (index, cursor)
+        if key in seen:
+            return seen[key]
+        if index == chunks_done:
+            result = cursor == len(segmented)
+            seen[key] = result
+            return result
+        remaining = chunks_done - index
+        if len(segmented) - cursor < remaining:
+            seen[key] = False
+            return False
+        if index == chunks_done - 1:
+            result = check_chunk(index, segmented[cursor:])
+            seen[key] = result
+            return result
+        max_end = len(segmented) - (remaining - 1)
+        res = chunk_resolutions[index]
+        if res is not None and not is_model_segment_resolution(res):
+            end = _get_exact_chunk_end(
+                segmented, cursor, admitted_chunks[index], analyses[index],
+                auto_quote_roles=auto_quote_roles, model_system=model_system)
+            result = bool(end is not None and cursor < end <= max_end and match_from(index + 1, end))
+            seen[key] = result
+            return result
+        target = cum_tokens[cursor] + chunk_token_counts[index]
+        candidates = sorted(
+            range(cursor + 1, max_end + 1),
+            key=lambda end: abs(cum_tokens[end] - target),
+        )[:12]
+        for end in candidates:
+            if check_chunk(index, segmented[cursor:end]) and match_from(index + 1, end):
+                seen[key] = True
+                return True
+        seen[key] = False
+        return False
+
+    return match_from(0, 0)
+
+
+def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
+                                 bracket_roles=None, model_system=False,
+                                 segment_controls=None, resolutions=None,
+                                 segment_chunk_counts=None):
+    """A valid saved prefix covers exactly the committed chunks, no more."""
+    if not isinstance(segmented, list) or type(chunks_done) is not int:
+        return False
+    if segment_chunk_counts is not None:
+        if (not isinstance(segment_chunk_counts, list)
+                or len(segment_chunk_counts) != chunks_done
+                or any(type(count) is not int or count < 1 for count in segment_chunk_counts)
+                or sum(segment_chunk_counts) != len(segmented)):
+            return False
+    # A bracketed paragraph voiced by the book's choice (#2808) is narration
+    # to the quote marks this walk compares against.
+    from bracket_roles import get_source_typed_rows, is_bracket_system_row
+    segmented = get_source_typed_rows(segmented)
+    if model_system:
+        segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
+    if _matches_exact_completed_prefix(
+            segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
+            bracket_roles=bracket_roles, model_system=model_system):
+        return True
+    if segment_controls is None:
+        return False
+    return _matches_accepted_completed_prefix(
+        segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
+        bracket_roles=bracket_roles, model_system=model_system,
+        segment_controls=segment_controls, resolutions=resolutions,
+        segment_chunk_counts=segment_chunk_counts)
 
 
 def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_controls=None, **quote_controls):

@@ -10192,6 +10192,15 @@
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_padded_closer_leaves_both_measurements_in_speech"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_source_map_counts_each_outer_speech_once"
   ]
+  , "test_issue_3250_3098_step1_recovery": [
+    "tests.test_issue_3250_3098_step1_recovery.CliCompletionBoundaryTests.test_single_pass_cli_interrupted_between_each_write_never_reports_wrong_completion"
+    , "tests.test_issue_3250_3098_step1_recovery.CliCompletionBoundaryTests.test_three_pass_cli_interrupted_between_each_write_never_reports_wrong_completion"
+    , "tests.test_issue_3250_3098_step1_recovery.Step1CancelledRecoveryTests.test_cancelled_step1_after_adaptive_split_and_recombination_near_miss"
+    , "tests.test_issue_3250_3098_step1_recovery.Step1CancelledRecoveryTests.test_cancelled_step1_source_cut_relocation_and_classifier_on_controls"
+    , "tests.test_issue_3250_3098_step1_recovery.Step1CancelledRecoveryTests.test_cancelled_step1_with_auto_classifier_off_resumes_for_each_worker_accepted_variation"
+    , "tests.test_issue_3250_3098_step1_recovery.Step1CancelledRecoveryTests.test_prefixed_multichunk_checkpoint_without_segment_chunk_counts_still_resumes"
+    , "tests.test_issue_3250_3098_step1_recovery.Step1CancelledRecoveryTests.test_tampered_checkpoint_is_still_refused_with_clear_non_malformed_wording"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

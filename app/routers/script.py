@@ -120,6 +120,7 @@ from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cu
                           get_system_quote_analysis,
                           index_head_check,
                           is_completed_prefix_matching as _completed_prefix_matches,
+                          is_segment_quality_accepted,
                           validate_attribution,
                           validate_instruct, validate_segment_quality)
 from speaker_identity import stabilize_speaker_identities
@@ -4696,7 +4697,7 @@ def _refuse_recovery_evidence(cause=None, *, field=None, expected=_NOT_COMPARED,
                               found=_NOT_COMPARED):
     record_recovery_refusal('evidence', field, expected, found)
     raise AppError(409,
-                   'The failed batch evidence is malformed; the checkpoint was preserved. '
+                   'Saved progress could not be verified for resume; the checkpoint was preserved. '
                    'Start a new run.',
                    key='safety.generation.recovery_evidence_refusal') from cause
 
@@ -4917,10 +4918,15 @@ def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=F
         _refuse_recovery_evidence(
             field='checkpoint.stage.partial_segment' if in_range else 'checkpoint.chunks_done.range',
             expected=len(admitted_records), found=chunks_done)
+    segment_controls = dict(spec['params'])
+    if (spec.get('options') or {}).get('literal_source_preserving'):
+        segment_controls['literal_source_preserving'] = True
     if not _completed_prefix_matches(
             checkpoint.get('segmented'), [record['text'] for record in admitted_records],
             chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec),
-            bracket_roles=spec["params"].get("bracket_roles"), model_system=is_model_system_allowed(spec["params"])):
+            bracket_roles=spec["params"].get("bracket_roles"), model_system=is_model_system_allowed(spec["params"]),
+            segment_controls=segment_controls, resolutions=checkpoint.get('resolutions'),
+            segment_chunk_counts=checkpoint.get('segment_chunk_counts')):
         _refuse_recovery_evidence(field='checkpoint.segmented')
     params = spec['params']
     # Older workers could save the failed unit's quote controls without a
@@ -6023,8 +6029,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             # A dropped run of words (#1921) triggers retries during generation;
             # a pasted recovery reply with only that finding is accepted as before.
             for report in reports:
-                if not report.get("passed") and {
-                        finding.get("code") for finding in report.get("findings") or []} != {"missing_source_run"}:
+                if not is_segment_quality_accepted(report, allow_missing_run=True):
                     return {"accepted": False, "report": report}
             if pass_fallback and is_marks_split_unvouched(marks):
                 # Skip may not guess where the quote decision abstains, with
@@ -6040,6 +6045,13 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 rows = get_model_system_rows(rows)
             checkpoint["segmented"] = list(checkpoint.get("segmented") or []) + rows
             checkpoint["chunks_done"] = int(failed["chunk"])
+            if isinstance(checkpoint.get("segment_chunk_counts"), list):
+                chunk_counts = list(checkpoint["segment_chunk_counts"])
+                if len(chunk_counts) >= failed["chunk"]:
+                    chunk_counts[failed["chunk"] - 1] = len(rows)
+                else:
+                    chunk_counts.append(len(rows))
+                checkpoint["segment_chunk_counts"] = chunk_counts
             resolutions = list(checkpoint.get("resolutions") or [])
             if len(resolutions) >= failed["chunk"]:
                 resolutions[failed["chunk"] - 1] = resolution
