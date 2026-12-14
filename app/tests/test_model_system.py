@@ -1926,6 +1926,8 @@ class ModelSystemTests(unittest.TestCase):
         refused = {mode: (True, False, None) for mode in ("llm", "lexical", "auto")}
         turn = {"llm": (False, False, True), "lexical": (False, False, True), "auto": (True, False, False)}
         tie = {"llm": (False, False, True), "lexical": (False, False, True), "auto": (False, False, False)}
+        # A reply that keeps a whole-quoted message's pair is refused.
+        whole = {mode: (False, False, False) for mode in ("llm", "lexical", "auto")}
         free = {"llm": (True, True, None), "lexical": (True, True, None), "auto": (True, False, None)}
         cases = (
             ("alone", "Quest «\" »‘", [{7, 10}], refused),
@@ -1966,6 +1968,15 @@ class ModelSystemTests(unittest.TestCase):
             # ’n’ roll`), so only the last mark is the stray.
             ("alone", "Skill ‘n’ x’ ”", [{13}], free),
             ("alone", "Quest ‘n’ gold’ »", [{16}], free),
+            # A masked stray before a whole-quoted message: the row still
+            # starts at the quote, so a reply keeping its pair is refused as
+            # on the chunk without the stray (#3130 round 15).
+            ("single_turn", "„ «Skill an» ’", [{0}], whole),
+            ("single_turn", "“ 『Notice wait? 6\" 『x2 now,』", [{0, 2}, {0, 19}], whole),
+            # Whether `“` after `x2` is an inch mark depends on the other
+            # marks, so it may be masked: two marks, not four.
+            ("alone", "Skill ＂ Dash key „「x2“」 'em“. done!", [{6, 21}],
+             {mode: (True, False, None) for mode in ("llm", "lexical", "auto")}),
         )
 
         def judge(source, rows, mode):
@@ -2004,6 +2015,28 @@ class ModelSystemTests(unittest.TestCase):
                     each = [verdicts(clean[0], clean[1], flip_a, flip_b, mode) for clean in cleans]
                     self.assertEqual(want, tuple(None if want[i] is None else all(v[i] for v in each)
                                                  for i in range(3)))
+
+    def test_a_hidden_stray_before_a_whole_quoted_message_keeps_the_row_start(self):
+        # The mask hides `„`, so `«Skill an»` is the whole message. Each reply
+        # gets the verdict it gets on the chunk without `„`, where the hidden
+        # mark is plain text, in every mode (#3130 round 15).
+        lead = "‘Run home,’ Mara said.\n\nBob nodded.\n\n"
+        rows = [("SPOKEN", "Run home,"), ("NARRATOR", "Mara said."), ("NARRATOR", "Bob nodded.")]
+
+        def judge(source, text, mode):
+            params = support.get_params(mode, model_system=True)
+            analysis = next(tp.iter_chunk_quote_analyses(
+                [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+            report = tp.validate_segment_for_params(source, get_rows(*rows, ("SYSTEM", text)), params, analysis)
+            return report["passed"]
+
+        for mode in ("llm", "lexical", "auto"):
+            for kept in (False, True):
+                with self.subTest(mode=mode, kept=kept):
+                    clean = "«Skill an» ’" if kept else "Skill an ’"
+                    self.assertEqual(judge(lead + "«Skill an» ’", clean, mode),
+                                     judge(lead + "„ «Skill an» ’", "„ " + clean, mode))
+        self.assertTrue(judge(lead + "„ «Skill an» ’", "„ Skill an ’", "auto"))
 
     def test_system_reading_is_main_strict_walk_and_span_scan(self):
         # The predicate is built from main's walkers with default arguments
@@ -2077,7 +2110,9 @@ class ModelSystemTests(unittest.TestCase):
         self.assertFalse(pass_quality._is_system_quote_mark("Skill ''Dash done", 7))
         self.assertTrue(pass_quality._is_system_mask_candidate("Skill ''Dash done", 7))
         self.assertFalse(pass_quality._is_system_mask_candidate("Skill don't done", 9))
-        self.assertFalse(pass_quality._is_system_mask_candidate("Quest 6\" now", 7))
+        # Every double mark is a candidate: whether main reads one as an inch
+        # mark depends on the other marks.
+        self.assertTrue(pass_quality._is_system_mask_candidate("Quest 6\" now", 7))
         # A closer-shaped mark that would close an open span is a candidate:
         # masking another mark can make main read it. It never has to pair,
         # so a row of them is consistent. With no `‘` or `'` before it, it can
