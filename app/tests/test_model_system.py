@@ -1932,7 +1932,7 @@ class ModelSystemTests(unittest.TestCase):
             source, rows, flip_a, flip_b = layouts[layout](message)
             offset = source.index(message)
             view = get_system_quote_analysis(source, get_rows(*rows), pass_quality.analyze_outer_quote_regions(source))
-            got = {i - offset for i, (raw, seen) in enumerate(zip(source, view.get("system_masked_source", source)))
+            got = {i - offset for i, (raw, seen) in enumerate(zip(source, view.get("system_masked_source", source), strict=True))
                    if raw != seen}
             clean_message = "".join(" " if i in masked else char for i, char in enumerate(message))
             clean = layouts[layout](" ".join(clean_message.split()))
@@ -1991,7 +1991,7 @@ class ModelSystemTests(unittest.TestCase):
                     self.assertEqual(expected, search(text))
                 # A consistent seed that is not the lowest set does not win.
                 with patch.object(pass_quality, "_get_system_stray_seeds",
-                                  side_effect=lambda t, c, m: tuple(c[-len(expected):]) if expected else ()):
+                                  side_effect=lambda t, c, m, e=expected: tuple(c[-len(e):]) if e else ()):
                     self.assertEqual(expected, search(text))
         # The second `'` of `''Dash` counts only once the first is masked.
         self.assertFalse(pass_quality._is_system_quote_mark("Skill ''Dash done", 7))
@@ -2034,7 +2034,7 @@ class ModelSystemTests(unittest.TestCase):
             view = get_system_quote_analysis(source, rows, analysis)
             with self.subTest(siblings=siblings):
                 self.assertEqual(masked, [i for i, (raw, seen) in enumerate(
-                    zip(source, view.get("system_masked_source", source))) if raw != seen])
+                    zip(source, view.get("system_masked_source", source), strict=True)) if raw != seen])
 
     def test_row_marks_are_read_with_the_marks_its_line_starts_with(self):
         # The reply dropped the `«` that starts the line. Read with it, `»`
