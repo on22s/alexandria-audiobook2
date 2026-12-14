@@ -196,7 +196,7 @@ def stage_index_scripts(tmp):
                  "run_spec_receipt.py", "utils.py", "loaded_module_code.py", "adapter_publication.py"):
         shutil.copy2(os.path.join(APP, name), os.path.join(tmp, "app", name))
     shutil.copy2(os.path.join(APP, "..", "gpu_stats.py"), os.path.join(tmp, "gpu_stats.py"))
-    for name in ("__init__.py", "manifest.py", "scoring.py"):
+    for name in ("__init__.py", "manifest.py", "provenance.py", "scoring.py"):
         src = os.path.join(APP, "experiments", name)
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(pkg, name))
