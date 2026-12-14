@@ -3672,13 +3672,17 @@ def _get_system_pieces(text):
     return pieces
 
 
-def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, model_system=False):
+def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, model_system=False, hidden=()):
     """-> (end, stop): `_get_auto_quote_rows_end`'s end index, and where the walk stopped (#2792).
 
     `stop` is None when the rows cover the source. Otherwise it is
     (row index, offset): the row the walk could not match, and the offset of
     the source word it was matching. The offset is None when that row runs
     past the end of the source.
+
+    `hidden` holds the offsets of marks the SYSTEM mask hid
+    (`_get_system_hidden_marks`). They quote nothing, so a quote that only
+    they precede still starts its SYSTEM row (#3130 round 15).
     """
     words = _SYSTEM_WORDS if model_system else _AUTO_WORDS
 
@@ -3698,12 +3702,12 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
 
     output = output_words()
     current = next(output, None)
-    previous_row = None
+    previous_row = visible_row = None
     previous_end = 0
     failed_at = None
 
     def consume(start, end, role, skip=()):
-        nonlocal current, previous_row, previous_end, failed_at
+        nonlocal current, previous_row, visible_row, previous_end, failed_at
         for match in words.finditer(source, start, end):
             if match.start() in skip:
                 continue
@@ -3722,6 +3726,8 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                 if current[3] != has_space:
                     return False
             previous_row = current[2]
+            if match.start() not in hidden:
+                visible_row = current[2]
             previous_end = match.end()
             current = next(output, None)
         return True
@@ -3741,7 +3747,7 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         if role == "SPOKEN" and previous_row == current[2] and not current_is_system():
             return stopped(start)
         if current_is_system():
-            keep_marks = (previous_row == current[2] or not _is_outer_system_quote(
+            keep_marks = (visible_row == current[2] or not _is_outer_system_quote(
                 source, start, end, tokens(entries[current[2]]["text"]), at_row_start=True,
                 continuations=continuations))
         else:
@@ -5312,7 +5318,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             end = None
             if spans:
                 end, _ = _walk_auto_quote_rows(
-                    chunk, segmented, spans, start, analysis.get("auto_quote_continuations", ()), model_system=model_system)
+                    chunk, segmented, spans, start, analysis.get("auto_quote_continuations", ()), model_system=model_system,
+                    hidden=_get_system_hidden_marks(chunk, analysis.get("system_masked_source", chunk)))
                 if end is None and not analysis.get("auto_quote_strict_unbalanced"):
                     return False
             if end is None:
@@ -5453,6 +5460,9 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
             pairs[conts[-1]] = end_pos
     closers = {pos for pos in closers if pos + 1 == len(source) or not source[pos + 1].isalnum()}
     pieces = list(_AUTO_WORDS.finditer(source))
+    # A mark the SYSTEM mask hid quotes nothing, so the row's whole-message
+    # pair is read past it, as past a format character (#3130 round 15).
+    hidden = _get_system_hidden_marks(source, gate_source)
     cursor = consumed = 0
     for number, row in enumerate(entries, 1):
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
@@ -5472,7 +5482,7 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
         # A format character before the row's first mark has no word. Read
         # the mark's pair past it, as tokens() reads the row.
         lead = start
-        while lead + 1 < cursor and _is_format_piece(pieces[lead].group()):
+        while lead + 1 < cursor and (_is_format_piece(pieces[lead].group()) or pieces[lead].start() in hidden):
             lead += 1
         first = pieces[lead].start() if lead < len(pieces) else len(source)
         close = pairs.get(first)
@@ -5580,8 +5590,12 @@ def _is_system_quote_mark(text, index):
 def _is_system_mask_candidate(text, index):
     """True when main may read `text[index]` as a quote mark, as written or once others are masked.
 
-    A candidate may be masked; only a counted opener must pair. Besides
-    `_is_system_quote_mark`, main reads a single mark in three more ways:
+    A candidate may be masked; only a counted opener must pair. Every double
+    mark is a candidate, an inch mark too: whether main reads `“` or `"` as
+    an inch mark depends on the other marks (`is_inch_mark` reads the next
+    mark and `classify_german_high_marks` the whole text), so masking one can
+    change it. Besides `_is_system_quote_mark`, main reads a single mark in
+    three more ways:
 
     - Masking `'` in `''Dash` makes the next `'` an opener, so a `‘` or `'`
       is also judged with each combination of its neighbouring marks masked.
@@ -5594,7 +5608,7 @@ def _is_system_mask_candidate(text, index):
       `»` look like an opener, so `« »` pairs only once the `‘` is masked. The
       strict walk does too: in `„’em` the `’` changes how `„` is read.
     """
-    if _is_system_quote_mark(text, index):
+    if text[index] in _SYSTEM_DOUBLE_MARKS or _is_system_quote_mark(text, index):
         return True
     if text[index] in ("‘", "’", "'") and _is_beside_mark(text, index, _SYSTEM_DOUBLE_MARKS):
         return True
@@ -5956,6 +5970,14 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
     return masks[0], tuple(sorted(unverified)), tuple(masks[1:])
 
 
+def _get_system_hidden_marks(source, masked):
+    """-> the offsets of the SYSTEM marks `masked` hides in `source`; none when their lengths differ."""
+    if source == masked or len(source) != len(masked):
+        return frozenset()
+    return frozenset(pos for pos, (raw, seen) in enumerate(zip(source, masked))
+                     if raw != seen and raw in _SYSTEM_PAIR_MARKS)
+
+
 def _get_system_masked_source(source, positions):
     return "".join(" " if i in positions else char for i, char in enumerate(source))
 
@@ -6116,7 +6138,8 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         quote_gate = "ran"
         continuations = analysis.get("auto_quote_continuations", ())
         quote_findings = []
-        end, stop = _walk_auto_quote_rows(source_text, entries, spans, 0, continuations, model_system=model_system)
+        end, stop = _walk_auto_quote_rows(source_text, entries, spans, 0, continuations, model_system=model_system,
+                                          hidden=_get_system_hidden_marks(source_text, gate_source))
         if end != len(entries):
             # #2759: number the row the rejection evidence (#2758) names, so the
             # warning, the retry and the log name one row. The record is kept

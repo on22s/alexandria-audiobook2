@@ -11891,7 +11891,8 @@
     , "tests.test_model_residency.ModelResidencyTests.test_unknown_device_refuses_and_mps_uses_its_own_sync_and_cache"
   ]
   , "test_model_system": [
-    "tests.test_model_system.ModelSystemTests.test_a_reply_that_drops_the_label_reads_its_region_with_strays_masked"
+    "tests.test_model_system.ModelSystemTests.test_a_hidden_stray_before_a_whole_quoted_message_keeps_the_row_start"
+    , "tests.test_model_system.ModelSystemTests.test_a_reply_that_drops_the_label_reads_its_region_with_strays_masked"
     , "tests.test_model_system.ModelSystemTests.test_adjacent_system_rows_share_only_the_outside_punctuation"
     , "tests.test_model_system.ModelSystemTests.test_analysis_without_recorded_pairs_is_read_at_its_admitted_depth"
     , "tests.test_model_system.ModelSystemTests.test_auto_prefix_accepts_folded_apostrophe_before_quote_spans"
