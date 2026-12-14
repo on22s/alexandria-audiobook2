@@ -21,9 +21,12 @@ tip, this tool:
    the archive gold fixture at HEAD, records the rewritten digest alongside the
    original in `meta.gold_rewritten_from`.
 5. Writes `ab_test_runtime/audit/history_rewrite.json` with the commit-map
-   sha256 and every `(from_commit, commit)` ancestry pair it vouched for. The
-   legacy attribution audit accepts rewrite metadata only when it matches this
-   record as committed at HEAD, so commit the record before regenerating indexes.
+   sha256, every `(from_commit, commit)` ancestry pair it vouched for, and the
+   number of re-anchored provenance blocks. The legacy attribution audit
+   accepts rewrite metadata only when it matches this record as committed at
+   HEAD, so commit the record before regenerating indexes. Regenerating an
+   artifact replaces its re-anchored block with one written after the rewrite,
+   so run the tool again after regenerating indexes to update the count.
 
 A block re-anchored through its squash proof keeps no pre-rewrite proof bytes,
 so a later run cannot re-verify it from the archive. It is counted as
@@ -38,8 +41,10 @@ judge it, so it is judged on the work tree, never modified, and counted as
 `written_after_rewrite` when it verifies.
 
 Writes go through `utils.atomic_json_write`. `--check` modifies nothing and
-exits non-zero if any verifiable record is not yet re-anchored, or if any
-`rewritten_from` block cannot be confirmed.
+exits non-zero if any verifiable record is not yet re-anchored, if any
+`rewritten_from` block cannot be confirmed, or if the record's count of
+re-anchored blocks differs from `already_reanchored + reanchored_unrecheckable`
+(a block whose `rewritten_from` was deleted no longer counts).
 """
 import argparse
 import copy
@@ -879,7 +884,15 @@ def reanchor_worktree(
     finally:
         prov_mod.get_harness_sha256_at_commit = original_fn
 
-    # Pass 3: tracked history_rewrite.json binding map_sha256 and vouched ancestry pairs.
+    # Pass 3: tracked history_rewrite.json binding map_sha256, vouched ancestry
+    # pairs and the number of re-anchored blocks. In check mode nothing is
+    # re-anchored, so the count is already_reanchored + reanchored_unrecheckable,
+    # and a block that lost its rewritten_from makes the record differ.
+    reanchored_blocks = (
+        prov_stats["reanchored"]
+        + prov_stats["already_reanchored"]
+        + prov_stats["reanchored_unrecheckable"]
+    )
     expected_rewrite_record = {
         "schema_version": 1,
         "map_sha256": map_sha256,
@@ -887,14 +900,18 @@ def reanchor_worktree(
             {"from_commit": from_commit, "commit": to_commit}
             for from_commit, to_commit in sorted(vouched_ancestry_pairs)
         ],
+        "reanchored_blocks": reanchored_blocks,
     }
     rewrite_record_path = worktree / prov_mod.HISTORY_REWRITE_REL
     rewrite_record_current = False
+    recorded_reanchored_blocks = None
     if not rewrite_record_path.is_symlink() and rewrite_record_path.is_file():
         try:
             existing_record = json.loads(rewrite_record_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError):
             existing_record = None
+        if isinstance(existing_record, dict):
+            recorded_reanchored_blocks = existing_record.get("reanchored_blocks")
         rewrite_record_current = existing_record == expected_rewrite_record
 
     history_rewrite_missed = False
@@ -940,6 +957,8 @@ def reanchor_worktree(
             "path": prov_mod.HISTORY_REWRITE_REL,
             "status": history_rewrite_status,
             "ancestry_mappings": len(vouched_ancestry_pairs),
+            "reanchored_blocks": reanchored_blocks,
+            "recorded_reanchored_blocks": recorded_reanchored_blocks,
             "missed_in_check": history_rewrite_missed,
         },
     }

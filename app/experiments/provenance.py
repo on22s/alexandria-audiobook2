@@ -221,9 +221,14 @@ def is_valid_history_rewrite_record(value):
     """Return True if value is a well-formed tracked history_rewrite.json record."""
     if not isinstance(value, dict):
         return False
-    if set(value.keys()) != {"schema_version", "map_sha256", "ancestry_mappings"}:
+    if set(value.keys()) != {
+        "schema_version", "map_sha256", "ancestry_mappings", "reanchored_blocks",
+    }:
         return False
     if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+        return False
+    count = value["reanchored_blocks"]
+    if type(count) is not int or count < 0:
         return False
     map_sha = value.get("map_sha256")
     if not isinstance(map_sha, str) or not _HEX_64_RE.fullmatch(map_sha):

@@ -353,6 +353,7 @@ class ReanchorProvenanceTests(unittest.TestCase):
                 "ancestry_mappings": [
                     {"from_commit": self.c1, "commit": self.commit_map[self.c1]},
                 ],
+                "reanchored_blocks": 4,
             },
             record,
         )
@@ -941,6 +942,12 @@ class ReanchorProvenanceTests(unittest.TestCase):
             "harness": lambda g: g.__setitem__("harness_sha256", "2" * 64),
             "unmapped commit": lambda g: g.__setitem__("commit", "e" * 40),
             "proof": lambda g: g["harness_commit_proof"].__setitem__("trees", []),
+            # Dirty-source contradictions are only caught by verifying on the work tree.
+            "source_state dirty": lambda g: g.__setitem__("source_state", "dirty:edited"),
+            "modified_tracked_files": lambda g: g.__setitem__("modified_tracked_files", ["x.py"]),
+            "source_state_detail": lambda g: g.__setitem__("source_state_detail", "edited"),
+            # Not a squash-proof entry any more: it takes the archive path.
+            "dirty flipped to true": lambda g: g.__setitem__("dirty", True),
         }
         for name, edit in edits.items():
             with self.subTest(edit=name):
@@ -953,6 +960,68 @@ class ReanchorProvenanceTests(unittest.TestCase):
                 self.assertEqual(1, check["provenance_blocks"]["rewritten_from_unconfirmed"])
         target.write_bytes(good)
 
+
+    def test_check_fails_when_a_reanchored_block_loses_rewritten_from(self):
+        from tools.audit.reanchor_provenance import reanchor_worktree
+
+        first = reanchor_worktree(self.archive, self.rewritten, self.map_path, self.rewritten, check=False)
+        record_path = self.rewritten / HISTORY_REWRITE_REL
+        self.assertEqual(4, json.loads(record_path.read_text(encoding="utf-8"))["reanchored_blocks"])
+        self.assertEqual(4, first["history_rewrite_record"]["reanchored_blocks"])
+        _commit_reanchored_tree(self.rewritten)
+        good_check = reanchor_worktree(self.archive, self.rewritten, self.map_path, self.rewritten, check=True)
+        self.assertFalse(good_check["needs_update"])
+        self.assertEqual(4, good_check["history_rewrite_record"]["recorded_reanchored_blocks"])
+
+        target = self.rewritten / "ab_test_runtime/experiments/clean_verified.json"
+        good = target.read_bytes()
+
+        def drop_rewritten_from(git):
+            del git["rewritten_from"]
+
+        def drop_and_edit_harness(git):
+            del git["rewritten_from"]
+            git["harness_sha256"] = "2" * 64
+
+        # The scorer's C1 and C2: each moves the block out of already_reanchored
+        # into a counter that --check alone would accept.
+        edits = {
+            "C1 rewritten_from removed": (drop_rewritten_from, "written_after_rewrite"),
+            "C2 rewritten_from removed, harness edited": (drop_and_edit_harness, "kept_inconsistent"),
+        }
+        for name, (edit, landed_in) in edits.items():
+            with self.subTest(edit=name):
+                doc = json.loads(good)
+                edit(doc["meta"]["git"])
+                target.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+                check = reanchor_worktree(
+                    self.archive, self.rewritten, self.map_path, self.rewritten, check=True
+                )
+                blocks = check["provenance_blocks"]
+                self.assertEqual(3, blocks["already_reanchored"] + blocks["reanchored_unrecheckable"])
+                self.assertEqual(
+                    good_check["provenance_blocks"][landed_in] + 1, blocks[landed_in])
+                self.assertEqual(0, blocks["rewritten_from_unconfirmed"])
+                self.assertEqual(0, blocks["missed_in_check"])
+                self.assertTrue(check["needs_update"])
+                self.assertTrue(check["history_rewrite_record"]["missed_in_check"])
+                self.assertEqual(3, check["history_rewrite_record"]["reanchored_blocks"])
+                self.assertEqual(4, check["history_rewrite_record"]["recorded_reanchored_blocks"])
+        target.write_bytes(good)
+
+        # Regenerating an artifact after the rewrite is the same edit. A write
+        # run updates the count, as the runbook does after regenerating indexes.
+        doc = json.loads(good)
+        drop_rewritten_from(doc["meta"]["git"])
+        target.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+        regenerated = target.read_bytes()
+        write = reanchor_worktree(self.archive, self.rewritten, self.map_path, self.rewritten, check=False)
+        self.assertEqual("written", write["history_rewrite_record"]["status"])
+        self.assertEqual(1, write["files_modified"])
+        self.assertEqual(regenerated, target.read_bytes())
+        self.assertEqual(3, json.loads(record_path.read_text(encoding="utf-8"))["reanchored_blocks"])
+        self.assertFalse(reanchor_worktree(
+            self.archive, self.rewritten, self.map_path, self.rewritten, check=True)["needs_update"])
 
     def test_block_written_after_the_rewrite_is_judged_on_the_worktree(self):
         from experiments.manifest import HARNESS_DIGEST_SCHEME
@@ -1081,6 +1150,7 @@ class HistoryCheckReanchorTests(unittest.TestCase):
                 {"from_commit": from_commit, "commit": to_commit}
                 for from_commit, to_commit in sorted(pairs)
             ],
+            "reanchored_blocks": 0,
         }, indent=2) + "\n", encoding="utf-8", newline="\n")
         if commit:
             return _commit_all(self.repo, "history rewrite record", 1700000009)
@@ -1203,6 +1273,13 @@ class HistoryCheckReanchorTests(unittest.TestCase):
             malformed = copy.deepcopy(rf_block)
             malformed["rewritten_from"]["harness_sha256"] = "bad"
             self.assertFalse(legacy_audit._git_commit_is_in_history(malformed))
+            # A record-bound rewritten_from does not vouch for its block's own
+            # commit: that commit must still be an ancestor of HEAD.
+            for name, commit in {"side commit": side, "absent commit": unlisted}.items():
+                with self.subTest(name):
+                    off_main = copy.deepcopy(rf_block)
+                    off_main["commit"] = commit
+                    self.assertFalse(legacy_audit._git_commit_is_in_history(off_main))
             rf_block["rewritten_from"]["map_sha256"] = "5" * 64
             self.assertFalse(legacy_audit._git_commit_is_in_history(rf_block))
 
@@ -1244,9 +1321,15 @@ class HistoryCheckReanchorTests(unittest.TestCase):
             "schema_version": 1,
             "map_sha256": "4" * 64,
             "ancestry_mappings": [{"from_commit": "a" * 40, "commit": self.commit}],
+            "reanchored_blocks": 3,
         }
+        no_count = {key: value for key, value in good.items() if key != "reanchored_blocks"}
         bad_records = {
             "extra key": {**good, "note": "x"},
+            "no count": no_count,
+            "bool count": {**good, "reanchored_blocks": True},
+            "negative count": {**good, "reanchored_blocks": -1},
+            "text count": {**good, "reanchored_blocks": "3"},
             "schema": {**good, "schema_version": 2},
             "bool schema": {**good, "schema_version": True},
             "map digest": {**good, "map_sha256": "4" * 63},
