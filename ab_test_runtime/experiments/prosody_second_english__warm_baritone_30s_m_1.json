@@ -467,12 +467,17 @@
     "written": "2026-08-21T02:33:04",
     "host": "mitch-linux",
     "git": {
-      "commit": "db122ab1a536a197ce9a38d9ea6783166b2c6ef7",
+      "commit": "295560bb66d48b638df21b10e0ddf94bb50a575e",
       "branch": "main",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "5661251d044f00eaa0fda7c9eddccf013f5c5179ebbaf78c77548647bbf32f19"
+      "harness_sha256": "cdec52df68964647bef43b0aa44ac423daf7304d55c7c83f7a4a74600dcc1c74",
+      "rewritten_from": {
+        "commit": "db122ab1a536a197ce9a38d9ea6783166b2c6ef7",
+        "harness_sha256": "5661251d044f00eaa0fda7c9eddccf013f5c5179ebbaf78c77548647bbf32f19",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "generated": "ab_test_runtime/experiments/second_english__warm_baritone_30s_m_1_generate.json",

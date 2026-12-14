@@ -3189,7 +3189,7 @@
     "written": "2026-08-05T04:55:11",
     "host": "mitch-linux",
     "git": {
-      "commit": "e97aa517ce8fbbc08a37bec084f8b7db2db0f9fa",
+      "commit": "859825e2e3eff7d8c271ec3219f01b18c80b5ad6",
       "branch": "agent/evidence-driven-safety",
       "dirty": true,
       "modified_tracked_files": [
@@ -3200,7 +3200,12 @@
         "app/experiments/simd_benchmark.py",
         "app/experiments/simd_benchmark_worker.py"
       ],
-      "harness_sha256": "17838b8641a2cc2e7dfeb754385e1a33dac40328e51105842e539d5e0ad75465"
+      "harness_sha256": "a7e794268e5864fad3e246914228540bfc15fde870bfac0cc616487cd753f120",
+      "rewritten_from": {
+        "commit": "e97aa517ce8fbbc08a37bec084f8b7db2db0f9fa",
+        "harness_sha256": "17838b8641a2cc2e7dfeb754385e1a33dac40328e51105842e539d5e0ad75465",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "profile": "full",

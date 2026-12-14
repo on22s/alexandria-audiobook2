@@ -5,12 +5,17 @@
     "written": "2026-08-19T03:10:39",
     "host": "mitch-linux",
     "git": {
-      "commit": "f20b97bee840bd336777ddc6063824c959e9ab36",
+      "commit": "561f8b8eba60c152351a692b1340dd7d6f8f0dfb",
       "branch": "agent/pause-status-isolation-20260817",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "4e96448026fa2099f48532177899199f7f2d77163129897f54fcef694839d034"
+      "harness_sha256": "1b94002615ef6f0087b5fa90f8eef269b084ea508fe7eb7d2c3ca8cc3698d9e9",
+      "rewritten_from": {
+        "commit": "f20b97bee840bd336777ddc6063824c959e9ab36",
+        "harness_sha256": "4e96448026fa2099f48532177899199f7f2d77163129897f54fcef694839d034",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "source": "app/experiments/nonprose_category_probes.json",

@@ -7355,12 +7355,17 @@
     "written": "2026-08-22T18:53:57",
     "host": "mitch-linux",
     "git": {
-      "commit": "29ccc772fa619c3fa555d1d4bba391a19efef245",
+      "commit": "1cc5c4bef3901e78db36f46ed3c2a9a11d7d163f",
       "branch": "main",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "76a2d8c25ebc84812df868fc07de08c79199c28dcbaf47f74985861fcd90a3df"
+      "harness_sha256": "336701d4f60c1327d5a26969c03732656965219d5a78ba1c937593ded1284adc",
+      "rewritten_from": {
+        "commit": "29ccc772fa619c3fa555d1d4bba391a19efef245",
+        "harness_sha256": "76a2d8c25ebc84812df868fc07de08c79199c28dcbaf47f74985861fcd90a3df",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "generated": "ab_test_runtime/experiments/longref__ja_generate.json",

@@ -1,29 +1,34 @@
 {
- "summary": {},
- "rows": [],
- "provenance": {
-  "script": "prose_vs_nonprose.py",
-  "written": "2026-09-04T13:05:23",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "93e2dcd5527b9190a0b4d7969a4f40af869a8e38",
-   "branch": "main",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "0a3470fd337b181737be3dbb3ab32b4575cd3cc7e61764f1e0c38599ff31194a"
-  },
-  "args": {
-   "script": "chunks.json",
-   "voice_config": "voice_config.json",
-   "config": "app/config.json",
-   "out_dir": "ab_test_runtime/wider_tts_pilot_lora",
-   "limit": 6,
-   "pool_library": true,
-   "voice": "breathy_alto_50s_f_fantasy",
-   "seed": 20260904,
-   "out": "ab_test_runtime/experiments/wider_tts_pilot_lora.json"
-  },
-  "seed": 20260904
- }
+  "summary": {},
+  "rows": [],
+  "provenance": {
+    "script": "prose_vs_nonprose.py",
+    "written": "2026-09-04T13:05:23",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "e79bd8acfc83b5aa9ee143e7b52deab7ad50cb48",
+      "branch": "main",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "38b3817b11956600a395070e9850cbbf3c7311965652b42282580387bf203914",
+      "rewritten_from": {
+        "commit": "93e2dcd5527b9190a0b4d7969a4f40af869a8e38",
+        "harness_sha256": "0a3470fd337b181737be3dbb3ab32b4575cd3cc7e61764f1e0c38599ff31194a",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "script": "chunks.json",
+      "voice_config": "voice_config.json",
+      "config": "app/config.json",
+      "out_dir": "ab_test_runtime/wider_tts_pilot_lora",
+      "limit": 6,
+      "pool_library": true,
+      "voice": "breathy_alto_50s_f_fantasy",
+      "seed": 20260904,
+      "out": "ab_test_runtime/experiments/wider_tts_pilot_lora.json"
+    },
+    "seed": 20260904
+  }
 }

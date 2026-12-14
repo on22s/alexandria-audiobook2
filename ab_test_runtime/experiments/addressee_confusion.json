@@ -1,142 +1,147 @@
 {
- "status": "complete",
- "provenance": {
-  "script": "addressee_confusion.py",
-  "written": "2026-08-21T15:13:06",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "15739c57bf42a8494691639f797dd1e025a30d79",
-   "branch": "main",
-   "dirty": true,
-   "modified_tracked_files": [
-    "M  .gitignore",
-    "M  GOALS.md",
-    "A  app/experiments/addressee_confusion.py",
-    "A  app/experiments/aozora_quotes.py",
-    "A  app/experiments/descriptor_candidates.py",
-    "A  app/experiments/name_variant_triage.py",
-    "A  app/experiments/riqua_fixture.py",
-    "M  app/experiments/two_stage_attribution.py",
-    "A  app/experiments/wp2021_fixture.py",
-    "A  app/tests/test_addressee_confusion.py",
-    "A  app/tests/test_aozora_quotes.py",
-    "A  app/tests/test_descriptor_candidates.py",
-    "A  app/tests/test_name_variant_triage.py",
-    "M  app/tests/test_prompt_variant.py",
-    "A  app/tests/test_riqua_fixture.py",
-    "M  app/tests/test_split_quote_repair.py",
-    "A  app/tests/test_wp2021_fixture.py",
-    "M  app/tests/unit_test_inventory.json",
-    "M  ready.sh",
-    "M  run_chains/explicit_hint_20260821.sh"
-   ],
-   "untracked_harness_files": null,
-   "harness_sha256": "54e386bd2fce135b23ef9b019c18ce083b7f168e02d2e2b7c2bd2e14a6d74c3a"
+  "status": "complete",
+  "provenance": {
+    "script": "addressee_confusion.py",
+    "written": "2026-08-21T15:13:06",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "2a10b63c3f5640f477b60909cb3e63ade9be34d9",
+      "branch": "main",
+      "dirty": true,
+      "modified_tracked_files": [
+        "M  .gitignore",
+        "M  GOALS.md",
+        "A  app/experiments/addressee_confusion.py",
+        "A  app/experiments/aozora_quotes.py",
+        "A  app/experiments/descriptor_candidates.py",
+        "A  app/experiments/name_variant_triage.py",
+        "A  app/experiments/riqua_fixture.py",
+        "M  app/experiments/two_stage_attribution.py",
+        "A  app/experiments/wp2021_fixture.py",
+        "A  app/tests/test_addressee_confusion.py",
+        "A  app/tests/test_aozora_quotes.py",
+        "A  app/tests/test_descriptor_candidates.py",
+        "A  app/tests/test_name_variant_triage.py",
+        "M  app/tests/test_prompt_variant.py",
+        "A  app/tests/test_riqua_fixture.py",
+        "M  app/tests/test_split_quote_repair.py",
+        "A  app/tests/test_wp2021_fixture.py",
+        "M  app/tests/unit_test_inventory.json",
+        "M  ready.sh",
+        "M  run_chains/explicit_hint_20260821.sh"
+      ],
+      "untracked_harness_files": null,
+      "harness_sha256": "25cc7c9343bb974a8cda3983695b43ac07a617473408df9295e962ddeb86f2da",
+      "rewritten_from": {
+        "commit": "15739c57bf42a8494691639f797dd1e025a30d79",
+        "harness_sha256": "54e386bd2fce135b23ef9b019c18ce083b7f168e02d2e2b7c2bd2e14a6d74c3a",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "artifact": "ab_test_runtime/experiments/two_stage_attribution_w3200.json",
+      "fixtures": "app/fixtures",
+      "pdnc": "ab_test_runtime/pdnc/data",
+      "out": "ab_test_runtime/experiments/addressee_confusion.json"
+    }
   },
-  "args": {
-   "artifact": "ab_test_runtime/experiments/two_stage_attribution_w3200.json",
-   "fixtures": "app/fixtures",
-   "pdnc": "ab_test_runtime/pdnc/data",
-   "out": "ab_test_runtime/experiments/addressee_confusion.json"
-  }
- },
- "scope": "which KIND of person the model names when it is wrong, using PDNC's addressee annotation. No model was re-run",
- "all_wrong_rows_with_an_addressee": {
-  "n": 852,
-  "named_an_addressee": 669,
-  "share": 0.7852,
-  "caveat": "in a two-person scene the addressee is the only alternative, so this number alone proves nothing"
- },
- "rows_where_another_present_person_was_available": {
-  "n": 798,
-  "addressee": {
-   "n": 621,
-   "share": 0.7782
+  "scope": "which KIND of person the model names when it is wrong, using PDNC's addressee annotation. No model was re-run",
+  "all_wrong_rows_with_an_addressee": {
+    "n": 852,
+    "named_an_addressee": 669,
+    "share": 0.7852,
+    "caveat": "in a two-person scene the addressee is the only alternative, so this number alone proves nothing"
   },
-  "absent": {
-   "n": 67,
-   "share": 0.084
+  "rows_where_another_present_person_was_available": {
+    "n": 798,
+    "addressee": {
+      "n": 621,
+      "share": 0.7782
+    },
+    "absent": {
+      "n": 67,
+      "share": 0.084
+    },
+    "other_present": {
+      "n": 110,
+      "share": 0.1378
+    },
+    "mean_addressee_options": 2.28,
+    "mean_other_present_options": 3.26,
+    "share_expected_if_choosing_at_random": 0.4119
   },
-  "other_present": {
-   "n": 110,
-   "share": 0.1378
+  "also_named_the_neighbouring_speaker": {
+    "previous_speaker": 468,
+    "next_speaker": 471,
+    "rows_with_an_order": 852
   },
-  "mean_addressee_options": 2.28,
-  "mean_other_present_options": 3.26,
-  "share_expected_if_choosing_at_random": 0.4119
- },
- "also_named_the_neighbouring_speaker": {
-  "previous_speaker": 468,
-  "next_speaker": 471,
-  "rows_with_an_order": 852
- },
- "addressee_or_persistence": {
-  "both_agree": 643,
-  "addressee_not_previous_speaker": 205,
-  "previous_speaker_not_addressee": 4,
-  "note": "in a two-party exchange the addressee IS the previous speaker, so only the disagreeing rows carry information"
- },
- "examples": [
-  {
-   "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00007",
-   "gold": "MR. BENNET",
-   "model_said": "MRS. BENNET",
-   "annotated_addressees": [
-    "Mrs. Bennet"
-   ]
+  "addressee_or_persistence": {
+    "both_agree": 643,
+    "addressee_not_previous_speaker": 205,
+    "previous_speaker_not_addressee": 4,
+    "note": "in a two-party exchange the addressee IS the previous speaker, so only the disagreeing rows carry information"
   },
-  {
-   "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00020",
-   "gold": "MRS. BENNET",
-   "model_said": "MR. BENNET",
-   "annotated_addressees": [
-    "Mr. Bennet"
-   ]
-  },
-  {
-   "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00026",
-   "gold": "MRS. BENNET",
-   "model_said": "MR. BENNET",
-   "annotated_addressees": [
-    "Mr. Bennet"
-   ]
-  },
-  {
-   "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00031",
-   "gold": "MRS. BENNET",
-   "model_said": "MR. BENNET",
-   "annotated_addressees": [
-    "Mary",
-    "Elizabeth",
-    "Lydia",
-    "Kitty",
-    "Mr. Bennet"
-   ]
-  },
-  {
-   "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00033",
-   "gold": "MRS. BENNET",
-   "model_said": "MR. BENNET",
-   "annotated_addressees": [
-    "Mary",
-    "Elizabeth",
-    "Lydia",
-    "Kitty",
-    "Mr. Bennet"
-   ]
-  },
-  {
-   "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00037",
-   "gold": "MRS. BENNET",
-   "model_said": "MR. BENNET",
-   "annotated_addressees": [
-    "Mary",
-    "Elizabeth",
-    "Lydia",
-    "Kitty",
-    "Mr. Bennet"
-   ]
-  }
- ],
- "verdict": "when it is wrong the model names the person being spoken TO, 77.8% of the time against 41.2% expected from choosing among present people at random"
+  "examples": [
+    {
+      "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00007",
+      "gold": "MR. BENNET",
+      "model_said": "MRS. BENNET",
+      "annotated_addressees": [
+        "Mrs. Bennet"
+      ]
+    },
+    {
+      "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00020",
+      "gold": "MRS. BENNET",
+      "model_said": "MR. BENNET",
+      "annotated_addressees": [
+        "Mr. Bennet"
+      ]
+    },
+    {
+      "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00026",
+      "gold": "MRS. BENNET",
+      "model_said": "MR. BENNET",
+      "annotated_addressees": [
+        "Mr. Bennet"
+      ]
+    },
+    {
+      "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00031",
+      "gold": "MRS. BENNET",
+      "model_said": "MR. BENNET",
+      "annotated_addressees": [
+        "Mary",
+        "Elizabeth",
+        "Lydia",
+        "Kitty",
+        "Mr. Bennet"
+      ]
+    },
+    {
+      "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00033",
+      "gold": "MRS. BENNET",
+      "model_said": "MR. BENNET",
+      "annotated_addressees": [
+        "Mary",
+        "Elizabeth",
+        "Lydia",
+        "Kitty",
+        "Mr. Bennet"
+      ]
+    },
+    {
+      "id": "attribution_gold_pdnc_prideandprejudice_w3200:PrideAndPrejudice-00037",
+      "gold": "MRS. BENNET",
+      "model_said": "MR. BENNET",
+      "annotated_addressees": [
+        "Mary",
+        "Elizabeth",
+        "Lydia",
+        "Kitty",
+        "Mr. Bennet"
+      ]
+    }
+  ],
+  "verdict": "when it is wrong the model names the person being spoken TO, 77.8% of the time against 41.2% expected from choosing among present people at random"
 }

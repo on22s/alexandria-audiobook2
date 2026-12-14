@@ -10,12 +10,17 @@
     "written": "2026-09-13T10:06:11",
     "host": "mitch-linux",
     "git": {
-      "commit": "2895204dadf8a15e99fcd69d9fa25756c16b348c",
+      "commit": "8f7acf140b027ceca38cf1cd45546d489af72ae4",
       "branch": "exp/measure-neither-terms",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "4aeca55f27a9a64ae9163614f13305223b0fd3bd5109002f391133483bd66063"
+      "harness_sha256": "4dc346163228aa6a4a5210fdac0ffa44306fa25493a5ce08fcd5d9ce43c07ea6",
+      "rewritten_from": {
+        "commit": "2895204dadf8a15e99fcd69d9fa25756c16b348c",
+        "harness_sha256": "4aeca55f27a9a64ae9163614f13305223b0fd3bd5109002f391133483bd66063",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "candidates": "lexicon_attributed.json",

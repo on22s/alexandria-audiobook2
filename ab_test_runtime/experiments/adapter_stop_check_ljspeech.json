@@ -1,65 +1,70 @@
 {
- "adapter": "ab_test_runtime/ljspeech_eval/adapter_lr1e6",
- "seed": 1234,
- "max_ratio": 3.0,
- "median_ratio": 1.0104133678582736,
- "worst_ratio": 1.0934798129660888,
- "passed": true,
- "verdict": "PASS - the adapter stops. Median 1.0x the human duration.",
- "lines": [
-  {
-   "id": "LJ020-0001",
-   "human_seconds": 5.37,
-   "generated_seconds": 5.28,
-   "ratio": 0.98
-  },
-  {
-   "id": "LJ020-0002",
-   "human_seconds": 10.1,
-   "generated_seconds": 11.04,
-   "ratio": 1.09
-  },
-  {
-   "id": "LJ020-0003",
-   "human_seconds": 8.95,
-   "generated_seconds": 9.04,
-   "ratio": 1.01
-  },
-  {
-   "id": "LJ020-0005",
-   "human_seconds": 7.34,
-   "generated_seconds": 7.92,
-   "ratio": 1.08
-  },
-  {
-   "id": "LJ020-0007",
-   "human_seconds": 5.07,
-   "generated_seconds": 5.12,
-   "ratio": 1.01
+  "adapter": "ab_test_runtime/ljspeech_eval/adapter_lr1e6",
+  "seed": 1234,
+  "max_ratio": 3.0,
+  "median_ratio": 1.0104133678582736,
+  "worst_ratio": 1.0934798129660888,
+  "passed": true,
+  "verdict": "PASS - the adapter stops. Median 1.0x the human duration.",
+  "lines": [
+    {
+      "id": "LJ020-0001",
+      "human_seconds": 5.37,
+      "generated_seconds": 5.28,
+      "ratio": 0.98
+    },
+    {
+      "id": "LJ020-0002",
+      "human_seconds": 10.1,
+      "generated_seconds": 11.04,
+      "ratio": 1.09
+    },
+    {
+      "id": "LJ020-0003",
+      "human_seconds": 8.95,
+      "generated_seconds": 9.04,
+      "ratio": 1.01
+    },
+    {
+      "id": "LJ020-0005",
+      "human_seconds": 7.34,
+      "generated_seconds": 7.92,
+      "ratio": 1.08
+    },
+    {
+      "id": "LJ020-0007",
+      "human_seconds": 5.07,
+      "generated_seconds": 5.12,
+      "ratio": 1.01
+    }
+  ],
+  "provenance": {
+    "script": "verify_adapter_stops.py",
+    "written": "2026-08-19T00:52:40",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "973d144dacf54fe34c20bb14c6defd5a47345e1f",
+      "branch": "agent/pause-status-isolation-20260817",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "36bc9ebdedd9588474ae24bfabc40bec896af77ace3d3e35fc5f53854d040114",
+      "rewritten_from": {
+        "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
+        "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "build": "ab_test_runtime/ljspeech_eval/build.json",
+      "adapter": "ab_test_runtime/ljspeech_eval/adapter_lr1e6",
+      "config": "app/config.json",
+      "lines": 5,
+      "seed": 1234,
+      "max_ratio": 3.0,
+      "out_dir": null,
+      "out": "ab_test_runtime/experiments/adapter_stop_check_ljspeech.json"
+    },
+    "seed": 1234
   }
- ],
- "provenance": {
-  "script": "verify_adapter_stops.py",
-  "written": "2026-08-19T00:52:40",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
-   "branch": "agent/pause-status-isolation-20260817",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69"
-  },
-  "args": {
-   "build": "ab_test_runtime/ljspeech_eval/build.json",
-   "adapter": "ab_test_runtime/ljspeech_eval/adapter_lr1e6",
-   "config": "app/config.json",
-   "lines": 5,
-   "seed": 1234,
-   "max_ratio": 3.0,
-   "out_dir": null,
-   "out": "ab_test_runtime/experiments/adapter_stop_check_ljspeech.json"
-  },
-  "seed": 1234
- }
 }

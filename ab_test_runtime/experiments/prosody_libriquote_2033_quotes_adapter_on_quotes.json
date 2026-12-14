@@ -2139,12 +2139,17 @@
     "written": "2026-09-13T18:46:19",
     "host": "mitch-linux",
     "git": {
-      "commit": "a18d4c436556bb13efcf7487c89f04bb64667169",
+      "commit": "45571f6fc659eb673e6ecceacd1e5fef240ff898",
       "branch": "feat/libriquote-quotes-vs-narration",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "e276c8df2ea2f9ad0c9ff6eae49cc4e32a0ee2e9b381d816b6dd6222c98b45fc"
+      "harness_sha256": "c66b2a899dae80f3b840fd96978262da52b563765c5388e2051745fcaa122003",
+      "rewritten_from": {
+        "commit": "a18d4c436556bb13efcf7487c89f04bb64667169",
+        "harness_sha256": "e276c8df2ea2f9ad0c9ff6eae49cc4e32a0ee2e9b381d816b6dd6222c98b45fc",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "generated": "ab_test_runtime/experiments/libriquote_2033_quotes_adapter_on_quotes_generate.json",

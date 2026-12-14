@@ -463,7 +463,12 @@
         "app/experiments/paired_arm_check.py",
         "app/tests/test_paired_arm_check.py"
       ],
-      "harness_sha256": "590f16ace10a1e575b123ec05c5ed261185e6dee1320a18e7196cc712f22a09e"
+      "harness_sha256": "590f16ace10a1e575b123ec05c5ed261185e6dee1320a18e7196cc712f22a09e",
+      "ancestry_rewritten_to": {
+        "commit": "50a1466fbfc2c37e244d8e92c80ac06516e08ac3",
+        "from_commit": "7b4ec45729fa8c1585e683ec5b12e04ba3e5f447",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "artifacts": [

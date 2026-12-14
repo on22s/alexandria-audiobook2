@@ -3152,7 +3152,7 @@
     "written": "2026-09-07T12:58:34",
     "host": "mitch-linux",
     "git": {
-      "commit": "ae3de4530075074dcf9d397c39e5c70e3b7ee8d9",
+      "commit": "1fc1fb07b5c9db024eab9a4927a5113ec51c866a",
       "branch": "fix/tsukihi-alias-scoring",
       "dirty": true,
       "modified_tracked_files": [
@@ -3164,7 +3164,12 @@
         "M  app/tests/unit_test_inventory.json"
       ],
       "untracked_harness_files": null,
-      "harness_sha256": "72926c7292c5c3dfab6ce541a4aaecc889cf8126c5b4abd7534965b5289a3cb6"
+      "harness_sha256": "fd13dea91195ca17dd10d5cdd5c87283821a38714d3282ca515b9e9ceb881c02",
+      "rewritten_from": {
+        "commit": "ae3de4530075074dcf9d397c39e5c70e3b7ee8d9",
+        "harness_sha256": "72926c7292c5c3dfab6ce541a4aaecc889cf8126c5b4abd7534965b5289a3cb6",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "fixture": "app/fixtures/attribution_gold_seriesd3.json",

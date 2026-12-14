@@ -8,12 +8,17 @@
     "written": "2026-08-17T15:59:37",
     "host": "mitch-linux",
     "git": {
-      "commit": "7ce3e45251cc3cad1b04df4fcc88aab2724f0b50",
+      "commit": "b9c8ad60866f2965b400fa3524ee3ffb74495aa0",
       "branch": "agent/llm-preflight-20260817",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "9227afc0400ccc12090789b1cb56325d49a538e98e3639f86f2a411efbacb00a"
+      "harness_sha256": "d8788576fcb3e1d16d972dcee18338d7fd20a58470c22c29361f7124258b9091",
+      "rewritten_from": {
+        "commit": "7ce3e45251cc3cad1b04df4fcc88aab2724f0b50",
+        "harness_sha256": "9227afc0400ccc12090789b1cb56325d49a538e98e3639f86f2a411efbacb00a",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "candidates": "ab_test_runtime/experiments/lexicon_attributed.json",

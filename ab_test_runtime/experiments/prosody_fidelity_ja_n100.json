@@ -2227,12 +2227,17 @@
     "written": "2026-08-19T05:49:56",
     "host": "mitch-linux",
     "git": {
-      "commit": "ef0a60ae272a61767275827e024079868ebfeb11",
+      "commit": "910092165212de2a2169f60ae0241e7a9990605b",
       "branch": "agent/pause-status-isolation-20260817",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "1cb0b5ba45817d177d3fdf237e89a5c173b91f0e37de1731bcdb6e1b3f640da9"
+      "harness_sha256": "1c806dabf3ed83c1a1c20ad07e1d5799e609ef3aab155e6450d810f5f6b9379a",
+      "rewritten_from": {
+        "commit": "ef0a60ae272a61767275827e024079868ebfeb11",
+        "harness_sha256": "1cb0b5ba45817d177d3fdf237e89a5c173b91f0e37de1731bcdb6e1b3f640da9",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "generated": "ab_test_runtime/experiments/kokoro_generate.json",

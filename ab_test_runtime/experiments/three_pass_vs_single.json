@@ -1,81 +1,86 @@
 {
- "books": [
-  "seriesb03",
-  "setcx18",
-  "seriesa16",
-  "seriesd3"
- ],
- "results": [
-  {
-   "book": "seriesa16",
-   "gold_lines": 136,
-   "comparable": 136,
-   "single_entries": 3167,
-   "three_entries": 2052,
-   "single_minutes": 103.4,
-   "three_minutes": 38.3,
-   "single": {
-    "correct": 0,
-    "accuracy": 0.0
-   },
-   "three_pass": {
-    "correct": 1,
-    "accuracy": 0.007352941176470588
-   }
-  },
-  {
-   "book": "seriesd3",
-   "gold_lines": 162,
-   "comparable": 162,
-   "single_entries": 3784,
-   "three_entries": 3929,
-   "single_minutes": 176.9,
-   "three_minutes": 80.0,
-   "single": {
-    "correct": 0,
-    "accuracy": 0.0
-   },
-   "three_pass": {
-    "correct": 7,
-    "accuracy": 0.043209876543209874
-   }
-  }
- ],
- "failures": [
-  {
-   "book": "seriesb03",
-   "arm": "single",
-   "rc": 1
-  },
-  {
-   "book": "setcx18",
-   "arm": "single",
-   "rc": 1
-  }
- ],
- "provenance": {
-  "script": "three_pass_vs_single.py",
-  "written": "2026-08-06T13:22:48",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "ac1d2faee5c1013aa840ed204c6cec727078220f",
-   "branch": "agent/fix-tpvs-alignment",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "db80364883c7e68ae1f16fbee879d6c3673112f24ca1288a580da7a2cb80cb44"
-  },
-  "args": {
-   "books": [
+  "books": [
     "seriesb03",
     "setcx18",
     "seriesa16",
     "seriesd3"
-   ],
-   "inputs": "ab_test_runtime/results/collect_all_20260722-155801/inputs",
-   "work": "ab_test_runtime/three_pass_vs_single",
-   "timeout": 14400,
-   "out": "ab_test_runtime/experiments/three_pass_vs_single.json"
+  ],
+  "results": [
+    {
+      "book": "seriesa16",
+      "gold_lines": 136,
+      "comparable": 136,
+      "single_entries": 3167,
+      "three_entries": 2052,
+      "single_minutes": 103.4,
+      "three_minutes": 38.3,
+      "single": {
+        "correct": 0,
+        "accuracy": 0.0
+      },
+      "three_pass": {
+        "correct": 1,
+        "accuracy": 0.007352941176470588
+      }
+    },
+    {
+      "book": "seriesd3",
+      "gold_lines": 162,
+      "comparable": 162,
+      "single_entries": 3784,
+      "three_entries": 3929,
+      "single_minutes": 176.9,
+      "three_minutes": 80.0,
+      "single": {
+        "correct": 0,
+        "accuracy": 0.0
+      },
+      "three_pass": {
+        "correct": 7,
+        "accuracy": 0.043209876543209874
+      }
+    }
+  ],
+  "failures": [
+    {
+      "book": "seriesb03",
+      "arm": "single",
+      "rc": 1
+    },
+    {
+      "book": "setcx18",
+      "arm": "single",
+      "rc": 1
+    }
+  ],
+  "provenance": {
+    "script": "three_pass_vs_single.py",
+    "written": "2026-08-06T13:22:48",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "b25d139c41802205222261072765c4d422063c2f",
+      "branch": "agent/fix-tpvs-alignment",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "1e63245b45cf781447da5390e21c41925e75b14985865e3d4cd24351ebf1d951",
+      "rewritten_from": {
+        "commit": "ac1d2faee5c1013aa840ed204c6cec727078220f",
+        "harness_sha256": "db80364883c7e68ae1f16fbee879d6c3673112f24ca1288a580da7a2cb80cb44",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "books": [
+        "seriesb03",
+        "setcx18",
+        "seriesa16",
+        "seriesd3"
+      ],
+      "inputs": "ab_test_runtime/results/collect_all_20260722-155801/inputs",
+      "work": "ab_test_runtime/three_pass_vs_single",
+      "timeout": 14400,
+      "out": "ab_test_runtime/experiments/three_pass_vs_single.json"
+    }
   }
- }
 }

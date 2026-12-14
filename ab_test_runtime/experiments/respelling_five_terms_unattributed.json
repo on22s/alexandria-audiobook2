@@ -10,12 +10,17 @@
     "written": "2026-09-04T16:39:59",
     "host": "mitch-linux",
     "git": {
-      "commit": "a357961be39b3ee54baddf518991ff94eec04b8d",
+      "commit": "790d8831ff4ccb501dddae99bd8b2aa55aeafcfe",
       "branch": "main",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "30f85df892c02f0d19129e32e31c5a0f1897dd09218c40ca82d66eaec0b2e28a"
+      "harness_sha256": "07971bb03beb05f2299b9e0d2ac8e4fd40dedd64c433851e6d455d640f431201",
+      "rewritten_from": {
+        "commit": "a357961be39b3ee54baddf518991ff94eec04b8d",
+        "harness_sha256": "30f85df892c02f0d19129e32e31c5a0f1897dd09218c40ca82d66eaec0b2e28a",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "candidates": "ab_test_runtime/five_terms_candidates.json",

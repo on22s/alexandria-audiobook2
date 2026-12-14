@@ -1,31 +1,36 @@
 {
- "adapter": "ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/adapter",
- "median_ecapa": 0.7072,
- "lines": 6,
- "generation_failures": 0,
- "threshold": 0.45,
- "passed": true,
- "verdict": "PASS - the adapter sounds like its narrator (0.707)",
- "provenance": {
-  "script": "verify_adapter_identity.py",
-  "written": "2026-08-18T11:21:00",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "0a18e3af134fdae337ec7c4219630e0618bc160b",
-   "branch": "agent/pause-status-isolation-20260817",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "26c5be024122c65a57d7bdda7ec830c0124b33a59090e20f60663d25556c2070"
-  },
-  "args": {
-   "adapter": "ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/adapter",
-   "dataset": "ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/data",
-   "lines": 6,
-   "min_ecapa": 0.45,
-   "seed": 1234,
-   "out": "ab_test_runtime/experiments/gate_promote__breathy_baritone_40s_m_military_2.json"
-  },
-  "seed": 1234
- }
+  "adapter": "ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/adapter",
+  "median_ecapa": 0.7072,
+  "lines": 6,
+  "generation_failures": 0,
+  "threshold": 0.45,
+  "passed": true,
+  "verdict": "PASS - the adapter sounds like its narrator (0.707)",
+  "provenance": {
+    "script": "verify_adapter_identity.py",
+    "written": "2026-08-18T11:21:00",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "c1229c54ce30c34ae326f3e847188eb7db664599",
+      "branch": "agent/pause-status-isolation-20260817",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "8a8da57f88fc7cafbca66359f4ff35563e2b31d18b3773cf8dfcb57fc18c5c8b",
+      "rewritten_from": {
+        "commit": "0a18e3af134fdae337ec7c4219630e0618bc160b",
+        "harness_sha256": "26c5be024122c65a57d7bdda7ec830c0124b33a59090e20f60663d25556c2070",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "adapter": "ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/adapter",
+      "dataset": "ab_test_runtime/decontaminate/batch1/breathy_baritone_40s_m_military_2/data",
+      "lines": 6,
+      "min_ecapa": 0.45,
+      "seed": 1234,
+      "out": "ab_test_runtime/experiments/gate_promote__breathy_baritone_40s_m_military_2.json"
+    },
+    "seed": 1234
+  }
 }

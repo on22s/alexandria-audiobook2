@@ -5,12 +5,17 @@
     "written": "2026-08-22T12:24:07",
     "host": "mitch-linux",
     "git": {
-      "commit": "c93d35cfa11dec3f8fc714a2335b7b50277fc864",
+      "commit": "8831388733d8dc4c939ebdd9a226287327a10837",
       "branch": "main",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "ff1423665170bce5d9054a06d8c6d634f7739fe78b9254b18a84f3aff4f8d939"
+      "harness_sha256": "46e5ee8ed8b5599724c09abb206c82f36240ac022c76708f156fbbf2a6069005",
+      "rewritten_from": {
+        "commit": "c93d35cfa11dec3f8fc714a2335b7b50277fc864",
+        "harness_sha256": "ff1423665170bce5d9054a06d8c6d634f7739fe78b9254b18a84f3aff4f8d939",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "script": "chunks.json",

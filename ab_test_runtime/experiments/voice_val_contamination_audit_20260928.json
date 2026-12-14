@@ -1,1693 +1,1698 @@
 {
- "summary": {
-  "clean": 50,
-  "trained on val": 15,
-  "unmatched": 9,
-  "no val split": 1
- },
- "rows": [
-  {
-   "adapter": "breathy_alto_50s_f_fantasy",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_014.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_014_youthful_energetic_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_014_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
+  "summary": {
+    "clean": 50,
+    "trained on val": 15,
+    "unmatched": 9,
+    "no val split": 1
+  },
+  "rows": [
+    {
+      "adapter": "breathy_alto_50s_f_fantasy",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_014.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_014_youthful_energetic_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_014_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "breathy_baritone_30s_m_fantasy",
+      "num_samples": 24,
+      "dataset": "local_dataset_060",
+      "zips": [
+        {
+          "zip": "local_dataset_060.zip",
+          "train": 22,
+          "val": 2,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_060_youthful_energetic_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 22,
+          "val": 2,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_060_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 22,
+          "val": 2,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "breathy_baritone_40s_m_literary",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_061.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_061_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "breathy_baritone_40s_m_military_1",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_006.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_006_authoritative_deep_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_006_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "breathy_baritone_40s_m_military_2",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_032.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_032_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "breathy_mezzo_20s_f_scifi",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_050.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_050_youthful_energetic_bright_voice_animated_quiet_dynamic_rang.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_050_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "breathy_tenor_18s_m_supernatural",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [],
+      "verdict": "unmatched"
+    },
+    {
+      "adapter": "breathy_tenor_20s_m_fantasy",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_037.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_037_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_037_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "breathy_tenor_50s_m_fantasy",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_001.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_001_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_001_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "bright_tenor_30s_m",
+      "num_samples": 170,
+      "dataset": "local_dataset_051",
+      "zips": [
+        {
+          "zip": "local_dataset_051.zip",
+          "train": 153,
+          "val": 17,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_051_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 153,
+          "val": 17,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "crisp_mezzo_30s_f",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_052.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_052_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "crisp_tenor_20s_m",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_056.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_056_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "crisp_tenor_30s_m_fantasy",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_008.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_008_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "gravelly_baritone_50s_m_scifi",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_028.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_028_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_alto_40s_f",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_012.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_012_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_baritone_20s_m_anime",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_057.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_057_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_057_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_baritone_20s_m_supernatural",
+      "num_samples": 200,
+      "dataset": "local_dataset_046",
+      "zips": [],
+      "verdict": "unmatched"
+    },
+    {
+      "adapter": "husky_baritone_35s_m",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_024.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_024_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_024_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_baritone_40s_m_1",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_042.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_042_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_042_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_baritone_40s_m_2",
+      "num_samples": 200,
+      "dataset": "local_dataset_022",
+      "zips": [
+        {
+          "zip": "local_dataset_022.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_022_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "husky_baritone_40s_m_military",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [],
+      "verdict": "unmatched"
+    },
+    {
+      "adapter": "husky_baritone_40s_m_scifi",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_013.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_013_youthful_energetic_deep_voice_monotone_quiet_dynamic_range_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_baritone_50s_m_gothic",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_058.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_058_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_baritone_50s_m_military",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_011.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_011_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_soprano_20s_f",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_031.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_031_bright_expressive_high_voice_very_animated_moderate_volume.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_031_authoritative_deep_high_voice_very_animated_moderate_volume.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_tenor_30s_m",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [],
+      "verdict": "unmatched"
+    },
+    {
+      "adapter": "husky_tenor_30s_m_fantasy",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_005.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_005_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "husky_tenor_30s_m_literary",
+      "num_samples": 180,
+      "dataset": "train",
+      "zips": [
+        {
+          "zip": "local_dataset_029.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_029_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "silky_alto_40s_f",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_063.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_063_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "silky_alto_40s_f_cyberpunk",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_017.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_017_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_017_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "silky_alto_40s_f_literary_1",
+      "num_samples": 200,
+      "dataset": "local_dataset_064",
+      "zips": [
+        {
+          "zip": "local_dataset_064.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_064_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "silky_alto_40s_f_literary_2",
+      "num_samples": 188,
+      "dataset": "local_dataset_044",
+      "zips": [
+        {
+          "zip": "local_dataset_044.zip",
+          "train": 170,
+          "val": 18,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_044_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 170,
+          "val": 18,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "silky_baritone_30s_m",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_023.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_023_bright_expressive_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "silky_baritone_30s_m_fantasy",
+      "num_samples": 200,
+      "dataset": "local_dataset_036",
+      "zips": [
+        {
+          "zip": "local_dataset_036.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_036_youthful_energetic_mid_voice_varied_mid_moderate_volume_dyn.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "silky_baritone_40s_m_scifi",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_019.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_019_youthful_energetic_deep_voice_monotone_moderate_volume_dyna.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "silky_baritone_45s_m",
+      "num_samples": 200,
+      "dataset": "local_dataset_065",
+      "zips": [
+        {
+          "zip": "local_dataset_065.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_065_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "silky_mezzo_10s_f_fantasy",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_035.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_035_youthful_energetic_bright_voice_animated_quiet_dynamic_rang.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_035_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "silky_mezzo_30s_f",
+      "num_samples": 88,
+      "dataset": "local_dataset_026",
+      "zips": [
+        {
+          "zip": "local_dataset_026.zip",
+          "train": 80,
+          "val": 8,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_026_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 80,
+          "val": 8,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "silky_mezzo_30s_f_fantasy",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_002.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_002_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "silky_mezzo_30s_f_supernatural",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_066.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_066_authoritative_deep_bright_voice_animated_moderate_volume_dy.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "velvety_mezzo_30s_f_gothic",
+      "num_samples": 200,
+      "dataset": "local_dataset_048",
+      "zips": [
+        {
+          "zip": "local_dataset_048.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_048_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "warm_alto_40s_f_1",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_067.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_067_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_alto_40s_f_2",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_018.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_018_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_alto_40s_f_3",
+      "num_samples": 116,
+      "dataset": "local_dataset_009",
+      "zips": [
+        {
+          "zip": "local_dataset_009.zip",
+          "train": 105,
+          "val": 11,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_009_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 105,
+          "val": 11,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "warm_alto_50s_f_anime",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_010.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_010_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_alto_50s_f_gothic",
+      "num_samples": 200,
+      "dataset": "local_dataset_068",
+      "zips": [
+        {
+          "zip": "local_dataset_068.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_068_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "warm_baritone_20s_m_postapoc",
+      "num_samples": 81,
+      "dataset": "local_dataset_049",
+      "zips": [
+        {
+          "zip": "local_dataset_049.zip",
+          "train": 73,
+          "val": 8,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_049_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 73,
+          "val": 8,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_049_youthful_energetic_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 73,
+          "val": 8,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_1",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_030.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_030_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_2",
+      "num_samples": 200,
+      "dataset": "local_dataset_033",
+      "zips": [
+        {
+          "zip": "local_dataset_033.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_033_intimate_dramatic_mid_voice_varied_mid_moderate_volume_dyn.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_3",
+      "num_samples": 180,
+      "dataset": "train",
+      "zips": [
+        {
+          "zip": "local_dataset_069.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_069_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_fantasy_1",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [],
+      "verdict": "unmatched"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_fantasy_2",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [],
+      "verdict": "unmatched"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_scifi",
+      "num_samples": 200,
+      "dataset": "local_dataset_043",
+      "zips": [
+        {
+          "zip": "local_dataset_043.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_043_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_043_youthful_energetic_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_1",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_053.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_053_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_2",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_070.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_070_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_3",
+      "num_samples": 130,
+      "dataset": "local_dataset_045",
+      "zips": [
+        {
+          "zip": "local_dataset_045.zip",
+          "train": 117,
+          "val": 13,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_045_intimate_dramatic_deep_voice_monotone_quiet_dynamic_range_.zip",
+          "train": 117,
+          "val": 13,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_045_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
+          "train": 117,
+          "val": 13,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "trained on val"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_4",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_071.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_071_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_071_youthful_energetic_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_5",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_016.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_016_authoritative_deep_deep_voice_monotone_quiet_dynamic_range_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_016_youthful_energetic_deep_voice_monotone_quiet_dynamic_range_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_fantasy",
+      "num_samples": 180,
+      "dataset": "train",
+      "zips": [
+        {
+          "zip": "local_dataset_072.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_072_intimate_dramatic_mid_voice_even_keeled_quiet_dynamic_rang.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_072_bright_expressive_mid_voice_even_keeled_quiet_dynamic_rang.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_gothic",
+      "num_samples": 2,
+      "dataset": "local_dataset_073",
+      "zips": [
+        {
+          "zip": "local_dataset_073.zip",
+          "train": 2,
+          "val": 0,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        },
+        {
+          "zip": "local_dataset_073_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 2,
+          "val": 0,
+          "ref_text_in_zip": true,
+          "matched_by": "dataset name"
+        }
+      ],
+      "verdict": "no val split"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_military",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_003.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_003_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_scifi",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_038.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_038_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_baritone_50s_m",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [],
+      "verdict": "unmatched"
+    },
+    {
+      "adapter": "warm_baritone_50s_m_gothic",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_074.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_074_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_bass_50s_m_fantasy",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [],
+      "verdict": "unmatched"
+    },
+    {
+      "adapter": "warm_mezzo_20s_f_anime",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_040.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_040_bright_expressive_bright_voice_animated_moderate_volume_dy.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_040_authoritative_deep_bright_voice_animated_moderate_volume_dy.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_mezzo_30s_f",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_027.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_027_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_027_youthful_energetic_mid_voice_varied_mid_moderate_volume_dyn.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_mezzo_30s_f_fantasy_1",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_007.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_007_intimate_dramatic_high_voice_very_animated_moderate_volume.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_mezzo_30s_f_fantasy_2",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_020.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_020_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_tenor_20s_m",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_059.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_059_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_tenor_20s_m_scifi",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_075.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_075_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_075_youthful_energetic_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_tenor_25s_m_military",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_054.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_054_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_tenor_30s_m_1",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [],
+      "verdict": "unmatched"
+    },
+    {
+      "adapter": "warm_tenor_30s_m_2",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_025.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_025_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    },
+    {
+      "adapter": "warm_tenor_30s_m_gothic",
+      "num_samples": 180,
+      "dataset": "data",
+      "zips": [
+        {
+          "zip": "local_dataset_047.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        },
+        {
+          "zip": "local_dataset_047_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
+          "train": 180,
+          "val": 20,
+          "ref_text_in_zip": true,
+          "matched_by": "reference text"
+        }
+      ],
+      "verdict": "clean"
+    }
+  ],
+  "provenance": {
+    "script": "voice_val_audit.py",
+    "written": "2026-09-28T04:27:34",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "eb7dbc78a88de29f161062e871171d4e7e6b3262",
+      "branch": "goals-2-7-5-4-6-6",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "b05965e6e29a78801c2b860ed628042a8cc5f0a4782a25fe7abc34a6b7ded1b7",
+      "rewritten_from": {
+        "commit": "97a9d2319be3b55a532f88310c1c5d7456471ab1",
+        "harness_sha256": "600f70786f8524e4bbbcad65831c8e0e3d457678d72b393264e80b3a005f026d",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "adapters": "lora_models_ro",
+      "zips": [
+        "/home/fakemitch/Desktop/zips2/_deduped",
+        "/home/fakemitch/Desktop/zips2/_deduped_labeled"
+      ],
+      "out": "ab_test_runtime/experiments/voice_val_contamination_audit_20260928.json"
     }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "breathy_baritone_30s_m_fantasy",
-   "num_samples": 24,
-   "dataset": "local_dataset_060",
-   "zips": [
-    {
-     "zip": "local_dataset_060.zip",
-     "train": 22,
-     "val": 2,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_060_youthful_energetic_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 22,
-     "val": 2,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_060_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 22,
-     "val": 2,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "breathy_baritone_40s_m_literary",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_061.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_061_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "breathy_baritone_40s_m_military_1",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_006.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_006_authoritative_deep_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_006_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "breathy_baritone_40s_m_military_2",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_032.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_032_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "breathy_mezzo_20s_f_scifi",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_050.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_050_youthful_energetic_bright_voice_animated_quiet_dynamic_rang.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_050_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "breathy_tenor_18s_m_supernatural",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [],
-   "verdict": "unmatched"
-  },
-  {
-   "adapter": "breathy_tenor_20s_m_fantasy",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_037.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_037_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_037_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "breathy_tenor_50s_m_fantasy",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_001.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_001_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_001_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "bright_tenor_30s_m",
-   "num_samples": 170,
-   "dataset": "local_dataset_051",
-   "zips": [
-    {
-     "zip": "local_dataset_051.zip",
-     "train": 153,
-     "val": 17,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_051_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 153,
-     "val": 17,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "crisp_mezzo_30s_f",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_052.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_052_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "crisp_tenor_20s_m",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_056.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_056_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "crisp_tenor_30s_m_fantasy",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_008.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_008_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "gravelly_baritone_50s_m_scifi",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_028.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_028_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_alto_40s_f",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_012.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_012_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_baritone_20s_m_anime",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_057.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_057_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_057_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_baritone_20s_m_supernatural",
-   "num_samples": 200,
-   "dataset": "local_dataset_046",
-   "zips": [],
-   "verdict": "unmatched"
-  },
-  {
-   "adapter": "husky_baritone_35s_m",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_024.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_024_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_024_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_baritone_40s_m_1",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_042.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_042_intimate_dramatic_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_042_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_baritone_40s_m_2",
-   "num_samples": 200,
-   "dataset": "local_dataset_022",
-   "zips": [
-    {
-     "zip": "local_dataset_022.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_022_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "husky_baritone_40s_m_military",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [],
-   "verdict": "unmatched"
-  },
-  {
-   "adapter": "husky_baritone_40s_m_scifi",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_013.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_013_youthful_energetic_deep_voice_monotone_quiet_dynamic_range_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_baritone_50s_m_gothic",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_058.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_058_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_baritone_50s_m_military",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_011.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_011_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_soprano_20s_f",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_031.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_031_bright_expressive_high_voice_very_animated_moderate_volume.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_031_authoritative_deep_high_voice_very_animated_moderate_volume.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_tenor_30s_m",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [],
-   "verdict": "unmatched"
-  },
-  {
-   "adapter": "husky_tenor_30s_m_fantasy",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_005.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_005_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "husky_tenor_30s_m_literary",
-   "num_samples": 180,
-   "dataset": "train",
-   "zips": [
-    {
-     "zip": "local_dataset_029.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_029_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "silky_alto_40s_f",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_063.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_063_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "silky_alto_40s_f_cyberpunk",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_017.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_017_intimate_dramatic_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_017_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "silky_alto_40s_f_literary_1",
-   "num_samples": 200,
-   "dataset": "local_dataset_064",
-   "zips": [
-    {
-     "zip": "local_dataset_064.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_064_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "silky_alto_40s_f_literary_2",
-   "num_samples": 188,
-   "dataset": "local_dataset_044",
-   "zips": [
-    {
-     "zip": "local_dataset_044.zip",
-     "train": 170,
-     "val": 18,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_044_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 170,
-     "val": 18,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "silky_baritone_30s_m",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_023.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_023_bright_expressive_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "silky_baritone_30s_m_fantasy",
-   "num_samples": 200,
-   "dataset": "local_dataset_036",
-   "zips": [
-    {
-     "zip": "local_dataset_036.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_036_youthful_energetic_mid_voice_varied_mid_moderate_volume_dyn.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "silky_baritone_40s_m_scifi",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_019.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_019_youthful_energetic_deep_voice_monotone_moderate_volume_dyna.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "silky_baritone_45s_m",
-   "num_samples": 200,
-   "dataset": "local_dataset_065",
-   "zips": [
-    {
-     "zip": "local_dataset_065.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_065_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "silky_mezzo_10s_f_fantasy",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_035.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_035_youthful_energetic_bright_voice_animated_quiet_dynamic_rang.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_035_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "silky_mezzo_30s_f",
-   "num_samples": 88,
-   "dataset": "local_dataset_026",
-   "zips": [
-    {
-     "zip": "local_dataset_026.zip",
-     "train": 80,
-     "val": 8,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_026_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 80,
-     "val": 8,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "silky_mezzo_30s_f_fantasy",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_002.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_002_authoritative_deep_bright_voice_animated_quiet_dynamic_rang.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "silky_mezzo_30s_f_supernatural",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_066.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_066_authoritative_deep_bright_voice_animated_moderate_volume_dy.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "velvety_mezzo_30s_f_gothic",
-   "num_samples": 200,
-   "dataset": "local_dataset_048",
-   "zips": [
-    {
-     "zip": "local_dataset_048.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_048_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "warm_alto_40s_f_1",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_067.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_067_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_alto_40s_f_2",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_018.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_018_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_alto_40s_f_3",
-   "num_samples": 116,
-   "dataset": "local_dataset_009",
-   "zips": [
-    {
-     "zip": "local_dataset_009.zip",
-     "train": 105,
-     "val": 11,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_009_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 105,
-     "val": 11,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "warm_alto_50s_f_anime",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_010.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_010_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_alto_50s_f_gothic",
-   "num_samples": 200,
-   "dataset": "local_dataset_068",
-   "zips": [
-    {
-     "zip": "local_dataset_068.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_068_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "warm_baritone_20s_m_postapoc",
-   "num_samples": 81,
-   "dataset": "local_dataset_049",
-   "zips": [
-    {
-     "zip": "local_dataset_049.zip",
-     "train": 73,
-     "val": 8,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_049_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 73,
-     "val": 8,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_049_youthful_energetic_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 73,
-     "val": 8,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_1",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_030.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_030_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_2",
-   "num_samples": 200,
-   "dataset": "local_dataset_033",
-   "zips": [
-    {
-     "zip": "local_dataset_033.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_033_intimate_dramatic_mid_voice_varied_mid_moderate_volume_dyn.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_3",
-   "num_samples": 180,
-   "dataset": "train",
-   "zips": [
-    {
-     "zip": "local_dataset_069.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_069_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_fantasy_1",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [],
-   "verdict": "unmatched"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_fantasy_2",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [],
-   "verdict": "unmatched"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_scifi",
-   "num_samples": 200,
-   "dataset": "local_dataset_043",
-   "zips": [
-    {
-     "zip": "local_dataset_043.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_043_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_043_youthful_energetic_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_1",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_053.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_053_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_2",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_070.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_070_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_3",
-   "num_samples": 130,
-   "dataset": "local_dataset_045",
-   "zips": [
-    {
-     "zip": "local_dataset_045.zip",
-     "train": 117,
-     "val": 13,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_045_intimate_dramatic_deep_voice_monotone_quiet_dynamic_range_.zip",
-     "train": 117,
-     "val": 13,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_045_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
-     "train": 117,
-     "val": 13,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "trained on val"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_4",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_071.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_071_authoritative_deep_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_071_youthful_energetic_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_5",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_016.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_016_authoritative_deep_deep_voice_monotone_quiet_dynamic_range_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_016_youthful_energetic_deep_voice_monotone_quiet_dynamic_range_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_fantasy",
-   "num_samples": 180,
-   "dataset": "train",
-   "zips": [
-    {
-     "zip": "local_dataset_072.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_072_intimate_dramatic_mid_voice_even_keeled_quiet_dynamic_rang.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_072_bright_expressive_mid_voice_even_keeled_quiet_dynamic_rang.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_gothic",
-   "num_samples": 2,
-   "dataset": "local_dataset_073",
-   "zips": [
-    {
-     "zip": "local_dataset_073.zip",
-     "train": 2,
-     "val": 0,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    },
-    {
-     "zip": "local_dataset_073_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 2,
-     "val": 0,
-     "ref_text_in_zip": true,
-     "matched_by": "dataset name"
-    }
-   ],
-   "verdict": "no val split"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_military",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_003.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_003_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_scifi",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_038.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_038_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_baritone_50s_m",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [],
-   "verdict": "unmatched"
-  },
-  {
-   "adapter": "warm_baritone_50s_m_gothic",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_074.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_074_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_bass_50s_m_fantasy",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [],
-   "verdict": "unmatched"
-  },
-  {
-   "adapter": "warm_mezzo_20s_f_anime",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_040.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_040_bright_expressive_bright_voice_animated_moderate_volume_dy.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_040_authoritative_deep_bright_voice_animated_moderate_volume_dy.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_mezzo_30s_f",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_027.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_027_authoritative_deep_mid_voice_varied_mid_moderate_volume_dyn.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_027_youthful_energetic_mid_voice_varied_mid_moderate_volume_dyn.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_mezzo_30s_f_fantasy_1",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_007.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_007_intimate_dramatic_high_voice_very_animated_moderate_volume.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_mezzo_30s_f_fantasy_2",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_020.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_020_bright_expressive_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_tenor_20s_m",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_059.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_059_bright_expressive_deep_voice_expressive_low_quiet_dynamic_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_tenor_20s_m_scifi",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_075.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_075_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_075_youthful_energetic_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_tenor_25s_m_military",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_054.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_054_bright_expressive_deep_voice_monotone_quiet_dynamic_range_.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_tenor_30s_m_1",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [],
-   "verdict": "unmatched"
-  },
-  {
-   "adapter": "warm_tenor_30s_m_2",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_025.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_025_youthful_energetic_deep_voice_expressive_low_moderate_volum.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
-  },
-  {
-   "adapter": "warm_tenor_30s_m_gothic",
-   "num_samples": 180,
-   "dataset": "data",
-   "zips": [
-    {
-     "zip": "local_dataset_047.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    },
-    {
-     "zip": "local_dataset_047_authoritative_deep_mid_voice_varied_mid_quiet_dynamic_range.zip",
-     "train": 180,
-     "val": 20,
-     "ref_text_in_zip": true,
-     "matched_by": "reference text"
-    }
-   ],
-   "verdict": "clean"
   }
- ],
- "provenance": {
-  "script": "voice_val_audit.py",
-  "written": "2026-09-28T04:27:34",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "97a9d2319be3b55a532f88310c1c5d7456471ab1",
-   "branch": "goals-2-7-5-4-6-6",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "600f70786f8524e4bbbcad65831c8e0e3d457678d72b393264e80b3a005f026d"
-  },
-  "args": {
-   "adapters": "lora_models_ro",
-   "zips": [
-    "/home/fakemitch/Desktop/zips2/_deduped",
-    "/home/fakemitch/Desktop/zips2/_deduped_labeled"
-   ],
-   "out": "ab_test_runtime/experiments/voice_val_contamination_audit_20260928.json"
-  }
- }
 }

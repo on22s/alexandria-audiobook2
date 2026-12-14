@@ -3303,12 +3303,17 @@
     "written": "2026-09-13T09:15:41",
     "host": "mitch-linux",
     "git": {
-      "commit": "ff62f3f20da950c2915806971e7c33883ded9f2b",
+      "commit": "2919bdd2bbd1f0dd1dba35988a2f26770c474ba5",
       "branch": "feat/hifitts-second-english",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "8f80d41d4ce9c49eab25950e3dd63501903e1c9ec57876336d7233c0b70d0edc"
+      "harness_sha256": "a58ff3355ac2e7d4e4eb1aa6ca41ea246f5c97a1c77162e127b105d98a158d71",
+      "rewritten_from": {
+        "commit": "ff62f3f20da950c2915806971e7c33883ded9f2b",
+        "harness_sha256": "8f80d41d4ce9c49eab25950e3dd63501903e1c9ec57876336d7233c0b70d0edc",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "generated": "ab_test_runtime/experiments/hifitts_9017_generate.json",

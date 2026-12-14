@@ -125,12 +125,17 @@
     "written": "2026-08-19T01:30:14",
     "host": "mitch-linux",
     "git": {
-      "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
+      "commit": "973d144dacf54fe34c20bb14c6defd5a47345e1f",
       "branch": "agent/pause-status-isolation-20260817",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69"
+      "harness_sha256": "36bc9ebdedd9588474ae24bfabc40bec896af77ace3d3e35fc5f53854d040114",
+      "rewritten_from": {
+        "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
+        "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "input": "ab_test_runtime/experiments/kokoro_same_speaker_generate.json",

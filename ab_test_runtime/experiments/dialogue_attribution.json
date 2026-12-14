@@ -1,54 +1,59 @@
 {
- "status": "complete",
- "candidates_considered": 1,
- "spoken_line_threshold": 0.85,
- "results": [
-  {
-   "book": "setcx18_clean",
-   "entries": 3888,
-   "measurable": true,
-   "spoken_lines": 1123,
-   "left_with_narrator": 125,
-   "rate": 0.1113,
-   "straight_quoted_only": {
-    "spoken_lines": 932,
-    "left_with_narrator": 60,
-    "rate": 0.0644,
-    "why": "curly-quoted lines may be the first-person narrator's own thought, which BELONGS to the narrator; this excludes them"
-   },
-   "examples_left_with_narrator": [
-    "“Understood, ma’am.”",
-    "“Your enemy will be an old friend. Don’t pull any punches.”",
-    "“I assure you, I have no acquaintances within the enemy ranks.”",
-    "You have no need to fight any further, either.",
-    "You may try your hardest and wield your sword for someone who doesn’t trust you, but it would all be empty, wouldn’t it?",
-    "“The third princess is that way, then?”",
-    "“But why do you stand in my way now? Acqua of the Back is a member of the Roman Orthodox Church’s God’s Right Seat. He s",
-    "“I see. No matter what your attachment, it doesn’t change what you need to do. That way of thinking is so truly like you",
-    "“…More men to die.”",
-    "“I will duel you.”",
-    "“I meant it in the old sense—a duel to the death.”",
-    "“Hrunting?”"
-   ]
+  "status": "complete",
+  "candidates_considered": 1,
+  "spoken_line_threshold": 0.85,
+  "results": [
+    {
+      "book": "setcx18_clean",
+      "entries": 3888,
+      "measurable": true,
+      "spoken_lines": 1123,
+      "left_with_narrator": 125,
+      "rate": 0.1113,
+      "straight_quoted_only": {
+        "spoken_lines": 932,
+        "left_with_narrator": 60,
+        "rate": 0.0644,
+        "why": "curly-quoted lines may be the first-person narrator's own thought, which BELONGS to the narrator; this excludes them"
+      },
+      "examples_left_with_narrator": [
+        "“Understood, ma’am.”",
+        "“Your enemy will be an old friend. Don’t pull any punches.”",
+        "“I assure you, I have no acquaintances within the enemy ranks.”",
+        "You have no need to fight any further, either.",
+        "You may try your hardest and wield your sword for someone who doesn’t trust you, but it would all be empty, wouldn’t it?",
+        "“The third princess is that way, then?”",
+        "“But why do you stand in my way now? Acqua of the Back is a member of the Roman Orthodox Church’s God’s Right Seat. He s",
+        "“I see. No matter what your attachment, it doesn’t change what you need to do. That way of thinking is so truly like you",
+        "“…More men to die.”",
+        "“I will duel you.”",
+        "“I meant it in the old sense—a duel to the death.”",
+        "“Hrunting?”"
+      ]
+    }
+  ],
+  "provenance": {
+    "script": "measure_dialogue_attribution.py",
+    "written": "2026-08-19T08:19:29",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "7dd1af7d8ffdf7790a3c4a93ae9d355058ca5bb8",
+      "branch": "agent/pause-status-isolation-20260817",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "634a382627fb202c252f15cf1828c93a01a6b720312218e23a57ec6d1aed449f",
+      "rewritten_from": {
+        "commit": "bbf61818c80f4d5660ed42c068b07a47d64b6cdc",
+        "harness_sha256": "89756994d81ee0f7b93ad89c35427437dc3c4b9a75fb8f6c655939c77e975355",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "scripts": [
+        "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/unseen_books/setcx18_clean.json"
+      ],
+      "out": "ab_test_runtime/experiments/dialogue_attribution.json"
+    }
   }
- ],
- "provenance": {
-  "script": "measure_dialogue_attribution.py",
-  "written": "2026-08-19T08:19:29",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "bbf61818c80f4d5660ed42c068b07a47d64b6cdc",
-   "branch": "agent/pause-status-isolation-20260817",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "89756994d81ee0f7b93ad89c35427437dc3c4b9a75fb8f6c655939c77e975355"
-  },
-  "args": {
-   "scripts": [
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/unseen_books/setcx18_clean.json"
-   ],
-   "out": "ab_test_runtime/experiments/dialogue_attribution.json"
-  }
- }
 }

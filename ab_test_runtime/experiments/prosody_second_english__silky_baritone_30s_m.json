@@ -467,12 +467,17 @@
     "written": "2026-08-24T21:29:53",
     "host": "mitch-linux",
     "git": {
-      "commit": "be3e7eadec171fac532c98a0ab65507b56181483",
+      "commit": "8dda09d67217436dcafc5930ab3d05991bdf2c2e",
       "branch": "HEAD",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "5320145ca25057936d308188dd0161a1a3a588c90d4efafb32d185f70d6c13af"
+      "harness_sha256": "7758e96a0851e5c4cb321d7e526d3ae9b212bfc37d0b8743357ca46931cb6506",
+      "rewritten_from": {
+        "commit": "be3e7eadec171fac532c98a0ab65507b56181483",
+        "harness_sha256": "5320145ca25057936d308188dd0161a1a3a588c90d4efafb32d185f70d6c13af",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "generated": "second_english__silky_baritone_30s_m_generate.json",

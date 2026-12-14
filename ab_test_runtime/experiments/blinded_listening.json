@@ -5,7 +5,7 @@
     "written": "2026-08-04T21:27:20",
     "host": "mitch-linux",
     "git": {
-      "commit": "a30421404c28aaf2d83092581a465eff304e2813",
+      "commit": "6914e7ad1ea702939620fc4de5a5b78fcee96c63",
       "branch": "agent/overnight-costcurve",
       "dirty": true,
       "modified_tracked_files": [
@@ -13,7 +13,12 @@
         " M ab_test_runtime/experiments/listener_impact.json"
       ],
       "untracked_harness_files": null,
-      "harness_sha256": "9a268cbea2ddbaea35475911a8f91919eb1ec4331e5116f9d0c53850b95e87d1"
+      "harness_sha256": "6a767fcf77f4fa73c9b0b27bd6efdfd931ec106b9a0a8111d565bfd9eb2d8229",
+      "rewritten_from": {
+        "commit": "a30421404c28aaf2d83092581a465eff304e2813",
+        "harness_sha256": "9a268cbea2ddbaea35475911a8f91919eb1ec4331e5116f9d0c53850b95e87d1",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "source_artifacts": {
       "ab_test_runtime/experiments/stage6_instruction_source.json": "33ceccb51439526a06d055af207566b93c42f28594a12e710d01cbd806ef2541",

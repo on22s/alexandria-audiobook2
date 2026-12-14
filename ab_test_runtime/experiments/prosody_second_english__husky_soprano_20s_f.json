@@ -474,7 +474,12 @@
       "untracked_harness_files": [
         "app/experiments/_pqp_patched.py"
       ],
-      "harness_sha256": "618402fcdc705d156801207f04b7b123cce682ba053f8113a5095b19771df576"
+      "harness_sha256": "618402fcdc705d156801207f04b7b123cce682ba053f8113a5095b19771df576",
+      "ancestry_rewritten_to": {
+        "commit": "dae800c7b89d1891ce9f51698d23d99c3fc69c4d",
+        "from_commit": "31c420d80fc492dc95eaaf0aeafb367c6d2eb79b",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "generated": "ab_test_runtime/experiments/second_english__husky_soprano_20s_f_generate.json",

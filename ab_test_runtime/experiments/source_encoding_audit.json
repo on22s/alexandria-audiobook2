@@ -1,80 +1,85 @@
 {
- "status": "complete",
- "candidates_considered": 8,
- "gate": 0.005,
- "results": [
-  {
-   "book": "set7_part01",
-   "replacements": 0,
-   "chars": 912865,
-   "share": 0.0,
-   "passes_gate": true
-  },
-  {
-   "book": "seriesb03",
-   "replacements": 0,
-   "chars": 305782,
-   "share": 0.0,
-   "passes_gate": true
-  },
-  {
-   "book": "seriesb06",
-   "replacements": 0,
-   "chars": 432387,
-   "share": 0.0,
-   "passes_gate": true
-  },
-  {
-   "book": "setcx18",
-   "replacements": 0,
-   "chars": 477276,
-   "share": 0.0,
-   "passes_gate": true
-  },
-  {
-   "book": "seriesa16",
-   "replacements": 0,
-   "chars": 282575,
-   "share": 0.0,
-   "passes_gate": true
-  },
-  {
-   "book": "seriesa18",
-   "replacements": 0,
-   "chars": 376431,
-   "share": 0.0,
-   "passes_gate": true
-  },
-  {
-   "book": "seriesa23",
-   "replacements": 0,
-   "chars": 785927,
-   "share": 0.0,
-   "passes_gate": true
-  },
-  {
-   "book": "seriesd3",
-   "replacements": 0,
-   "chars": 660312,
-   "share": 0.0,
-   "passes_gate": true
+  "status": "complete",
+  "candidates_considered": 8,
+  "gate": 0.005,
+  "results": [
+    {
+      "book": "set7_part01",
+      "replacements": 0,
+      "chars": 912865,
+      "share": 0.0,
+      "passes_gate": true
+    },
+    {
+      "book": "seriesb03",
+      "replacements": 0,
+      "chars": 305782,
+      "share": 0.0,
+      "passes_gate": true
+    },
+    {
+      "book": "seriesb06",
+      "replacements": 0,
+      "chars": 432387,
+      "share": 0.0,
+      "passes_gate": true
+    },
+    {
+      "book": "setcx18",
+      "replacements": 0,
+      "chars": 477276,
+      "share": 0.0,
+      "passes_gate": true
+    },
+    {
+      "book": "seriesa16",
+      "replacements": 0,
+      "chars": 282575,
+      "share": 0.0,
+      "passes_gate": true
+    },
+    {
+      "book": "seriesa18",
+      "replacements": 0,
+      "chars": 376431,
+      "share": 0.0,
+      "passes_gate": true
+    },
+    {
+      "book": "seriesa23",
+      "replacements": 0,
+      "chars": 785927,
+      "share": 0.0,
+      "passes_gate": true
+    },
+    {
+      "book": "seriesd3",
+      "replacements": 0,
+      "chars": 660312,
+      "share": 0.0,
+      "passes_gate": true
+    }
+  ],
+  "provenance": {
+    "script": "audit_source_encoding.py",
+    "written": "2026-08-18T16:46:47",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "516ec848810f627f1cc0d9ad4c56bcd6266089c7",
+      "branch": "agent/pause-status-isolation-20260817",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "5244b241f8cba3605906ccaa3d80e6e3b099bd889f219bebd2365a3d3aa95e45",
+      "rewritten_from": {
+        "commit": "443df812576444991e94155617c09ab0936c6de0",
+        "harness_sha256": "d4adfd0327f6e4221f66c83e9c3d1fe6d0ac3059a6b7ffd75226b7c87f38883b",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "inputs": "ab_test_runtime/results/collect_all_20260722-155801/inputs",
+      "out": "ab_test_runtime/experiments/source_encoding_audit.json"
+    }
   }
- ],
- "provenance": {
-  "script": "audit_source_encoding.py",
-  "written": "2026-08-18T16:46:47",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "443df812576444991e94155617c09ab0936c6de0",
-   "branch": "agent/pause-status-isolation-20260817",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "d4adfd0327f6e4221f66c83e9c3d1fe6d0ac3059a6b7ffd75226b7c87f38883b"
-  },
-  "args": {
-   "inputs": "ab_test_runtime/results/collect_all_20260722-155801/inputs",
-   "out": "ab_test_runtime/experiments/source_encoding_audit.json"
-  }
- }
 }

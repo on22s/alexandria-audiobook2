@@ -1,31 +1,36 @@
 {
- "adapter": "lora_models/breathy_mezzo_20s_f_scifi",
- "median_ecapa": 0.5469,
- "lines": 12,
- "generation_failures": 0,
- "threshold": 0.45,
- "passed": true,
- "verdict": "PASS - the adapter sounds like its narrator (0.5469)",
- "provenance": {
-  "script": "verify_adapter_identity.py",
-  "written": "2026-09-06T00:04:16",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "b8c2d69b5032f1fd433fe983c7573a12c0bb389c",
-   "branch": "main",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "cf97aa28b685e8b92346e579640c9ff29c78b94957f94212732e4a644c5084b8"
-  },
-  "args": {
-   "adapter": "lora_models/breathy_mezzo_20s_f_scifi",
-   "dataset": "ab_test_runtime/tight_rebuild_newly_exposed/breathy_mezzo_20s_f_scifi/tight",
-   "lines": 12,
-   "min_ecapa": 0.45,
-   "seed": 1234,
-   "out": "ab_test_runtime/experiments/rebuild_newexp__breathy_mezzo_20s_f_scifi__shipped.json"
-  },
-  "seed": 1234
- }
+  "adapter": "lora_models/breathy_mezzo_20s_f_scifi",
+  "median_ecapa": 0.5469,
+  "lines": 12,
+  "generation_failures": 0,
+  "threshold": 0.45,
+  "passed": true,
+  "verdict": "PASS - the adapter sounds like its narrator (0.5469)",
+  "provenance": {
+    "script": "verify_adapter_identity.py",
+    "written": "2026-09-06T00:04:16",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "0047e55c26351439df510e7d1079154055b19807",
+      "branch": "main",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "23e4c23fe8856a649e6e01003d1c24b4ae9e8673a48a6f9b7372fdbb854161ef",
+      "rewritten_from": {
+        "commit": "b8c2d69b5032f1fd433fe983c7573a12c0bb389c",
+        "harness_sha256": "cf97aa28b685e8b92346e579640c9ff29c78b94957f94212732e4a644c5084b8",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "adapter": "lora_models/breathy_mezzo_20s_f_scifi",
+      "dataset": "ab_test_runtime/tight_rebuild_newly_exposed/breathy_mezzo_20s_f_scifi/tight",
+      "lines": 12,
+      "min_ecapa": 0.45,
+      "seed": 1234,
+      "out": "ab_test_runtime/experiments/rebuild_newexp__breathy_mezzo_20s_f_scifi__shipped.json"
+    },
+    "seed": 1234
+  }
 }

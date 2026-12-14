@@ -1,409 +1,414 @@
 {
- "clean_threshold": 0.6,
- "adapter_threshold": 0.45,
- "clips_per_dataset": 16,
- "seed": 3,
- "summary": {
-  "error": 75
- },
- "results": [
-  {
-   "adapter": "husky_baritone_20s_m_anime",
-   "dataset": "local_dataset_057",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_baritone_20s_m_supernatural",
-   "dataset": "local_dataset_046",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_fantasy",
-   "dataset": "local_dataset_072",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_baritone_45s_m",
-   "dataset": "local_dataset_065",
-   "error": "no zip"
-  },
-  {
-   "adapter": "velvety_mezzo_30s_f_gothic",
-   "dataset": "local_dataset_048",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_tenor_20s_m",
-   "dataset": "local_dataset_059",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_alto_50s_f_gothic",
-   "dataset": "local_dataset_068",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_baritone_40s_m_military",
-   "dataset": "local_dataset_055",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_baritone_30s_m",
-   "dataset": "local_dataset_023",
-   "error": "no zip"
-  },
-  {
-   "adapter": "breathy_alto_50s_f_fantasy",
-   "dataset": "local_dataset_014",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_baritone_40s_m_1",
-   "dataset": "local_dataset_042",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_mezzo_30s_f_fantasy_2",
-   "dataset": "local_dataset_020",
-   "error": "no zip"
-  },
-  {
-   "adapter": "breathy_tenor_18s_m_supernatural",
-   "dataset": "local_dataset_041",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_tenor_25s_m_military",
-   "dataset": "local_dataset_054",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_tenor_30s_m",
-   "dataset": "local_dataset_062",
-   "error": "no zip"
-  },
-  {
-   "adapter": "crisp_mezzo_30s_f",
-   "dataset": "local_dataset_052",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_3",
-   "dataset": "local_dataset_045",
-   "error": "no zip"
-  },
-  {
-   "adapter": "crisp_tenor_30s_m_fantasy",
-   "dataset": "local_dataset_008",
-   "error": "no zip"
-  },
-  {
-   "adapter": "breathy_mezzo_20s_f_scifi",
-   "dataset": "local_dataset_050",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_3",
-   "dataset": "local_dataset_069",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_alto_40s_f_1",
-   "dataset": "local_dataset_067",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_5",
-   "dataset": "local_dataset_016",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_tenor_30s_m_gothic",
-   "dataset": "local_dataset_047",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_mezzo_10s_f_fantasy",
-   "dataset": "local_dataset_035",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_50s_m_gothic",
-   "dataset": "local_dataset_074",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_mezzo_30s_f",
-   "dataset": "local_dataset_027",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_baritone_50s_m_military",
-   "dataset": "local_dataset_011",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_baritone_40s_m_scifi",
-   "dataset": "local_dataset_013",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_2",
-   "dataset": "local_dataset_033",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_alto_40s_f_cyberpunk",
-   "dataset": "local_dataset_017",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_mezzo_30s_f_fantasy",
-   "dataset": "local_dataset_002",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_tenor_30s_m_2",
-   "dataset": "local_dataset_025",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_4",
-   "dataset": "local_dataset_071",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_baritone_40s_m_2",
-   "dataset": "local_dataset_022",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_alto_40s_f",
-   "dataset": "local_dataset_063",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_1",
-   "dataset": "local_dataset_030",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_fantasy_1",
-   "dataset": "local_dataset_039",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_tenor_30s_m_1",
-   "dataset": "local_dataset_015",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_fantasy_2",
-   "dataset": "local_dataset_034",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_baritone_35s_m",
-   "dataset": "local_dataset_024",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_alto_40s_f_3",
-   "dataset": "local_dataset_009",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_20s_m_postapoc",
-   "dataset": "local_dataset_049",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_tenor_30s_m_fantasy",
-   "dataset": "local_dataset_005",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_tenor_20s_m_scifi",
-   "dataset": "local_dataset_075",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_mezzo_30s_f_fantasy_1",
-   "dataset": "local_dataset_007",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_1",
-   "dataset": "local_dataset_053",
-   "error": "no zip"
-  },
-  {
-   "adapter": "breathy_tenor_20s_m_fantasy",
-   "dataset": "local_dataset_037",
-   "error": "no zip"
-  },
-  {
-   "adapter": "breathy_baritone_40s_m_military_1",
-   "dataset": "local_dataset_006",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_alto_40s_f_2",
-   "dataset": "local_dataset_018",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_baritone_50s_m_gothic",
-   "dataset": "local_dataset_058",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_alto_50s_f_anime",
-   "dataset": "local_dataset_010",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_soprano_20s_f",
-   "dataset": "local_dataset_031",
-   "error": "no zip"
-  },
-  {
-   "adapter": "breathy_tenor_50s_m_fantasy",
-   "dataset": "local_dataset_001",
-   "error": "no zip"
-  },
-  {
-   "adapter": "gravelly_baritone_50s_m_scifi",
-   "dataset": "local_dataset_028",
-   "error": "no zip"
-  },
-  {
-   "adapter": "crisp_tenor_20s_m",
-   "dataset": "local_dataset_056",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_baritone_30s_m_fantasy",
-   "dataset": "local_dataset_036",
-   "error": "no zip"
-  },
-  {
-   "adapter": "bright_tenor_30s_m",
-   "dataset": "local_dataset_051",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_military",
-   "dataset": "local_dataset_003",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_mezzo_20s_f_anime",
-   "dataset": "local_dataset_040",
-   "error": "no zip"
-  },
-  {
-   "adapter": "breathy_baritone_40s_m_military_2",
-   "dataset": "local_dataset_032",
-   "error": "no zip"
-  },
-  {
-   "adapter": "breathy_baritone_40s_m_literary",
-   "dataset": "local_dataset_061",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_2",
-   "dataset": "local_dataset_070",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_50s_m",
-   "dataset": "local_dataset_021",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_alto_40s_f",
-   "dataset": "local_dataset_012",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_scifi",
-   "dataset": "local_dataset_038",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_bass_50s_m_fantasy",
-   "dataset": "local_dataset_004",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_baritone_40s_m_scifi",
-   "dataset": "local_dataset_019",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_30s_m_scifi",
-   "dataset": "local_dataset_043",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_alto_40s_f_literary_1",
-   "dataset": "local_dataset_064",
-   "error": "no zip"
-  },
-  {
-   "adapter": "breathy_baritone_30s_m_fantasy",
-   "dataset": "local_dataset_060",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_mezzo_30s_f_supernatural",
-   "dataset": "local_dataset_066",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_mezzo_30s_f",
-   "dataset": "local_dataset_026",
-   "error": "no zip"
-  },
-  {
-   "adapter": "husky_tenor_30s_m_literary",
-   "dataset": "local_dataset_029",
-   "error": "no zip"
-  },
-  {
-   "adapter": "silky_alto_40s_f_literary_2",
-   "dataset": "local_dataset_044",
-   "error": "no zip"
-  },
-  {
-   "adapter": "warm_baritone_40s_m_gothic",
-   "dataset": "local_dataset_073",
-   "error": "no zip"
+  "clean_threshold": 0.6,
+  "adapter_threshold": 0.45,
+  "clips_per_dataset": 16,
+  "seed": 3,
+  "summary": {
+    "error": 75
+  },
+  "results": [
+    {
+      "adapter": "husky_baritone_20s_m_anime",
+      "dataset": "local_dataset_057",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_baritone_20s_m_supernatural",
+      "dataset": "local_dataset_046",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_fantasy",
+      "dataset": "local_dataset_072",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_baritone_45s_m",
+      "dataset": "local_dataset_065",
+      "error": "no zip"
+    },
+    {
+      "adapter": "velvety_mezzo_30s_f_gothic",
+      "dataset": "local_dataset_048",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_tenor_20s_m",
+      "dataset": "local_dataset_059",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_alto_50s_f_gothic",
+      "dataset": "local_dataset_068",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_baritone_40s_m_military",
+      "dataset": "local_dataset_055",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_baritone_30s_m",
+      "dataset": "local_dataset_023",
+      "error": "no zip"
+    },
+    {
+      "adapter": "breathy_alto_50s_f_fantasy",
+      "dataset": "local_dataset_014",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_baritone_40s_m_1",
+      "dataset": "local_dataset_042",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_mezzo_30s_f_fantasy_2",
+      "dataset": "local_dataset_020",
+      "error": "no zip"
+    },
+    {
+      "adapter": "breathy_tenor_18s_m_supernatural",
+      "dataset": "local_dataset_041",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_tenor_25s_m_military",
+      "dataset": "local_dataset_054",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_tenor_30s_m",
+      "dataset": "local_dataset_062",
+      "error": "no zip"
+    },
+    {
+      "adapter": "crisp_mezzo_30s_f",
+      "dataset": "local_dataset_052",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_3",
+      "dataset": "local_dataset_045",
+      "error": "no zip"
+    },
+    {
+      "adapter": "crisp_tenor_30s_m_fantasy",
+      "dataset": "local_dataset_008",
+      "error": "no zip"
+    },
+    {
+      "adapter": "breathy_mezzo_20s_f_scifi",
+      "dataset": "local_dataset_050",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_3",
+      "dataset": "local_dataset_069",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_alto_40s_f_1",
+      "dataset": "local_dataset_067",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_5",
+      "dataset": "local_dataset_016",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_tenor_30s_m_gothic",
+      "dataset": "local_dataset_047",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_mezzo_10s_f_fantasy",
+      "dataset": "local_dataset_035",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_50s_m_gothic",
+      "dataset": "local_dataset_074",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_mezzo_30s_f",
+      "dataset": "local_dataset_027",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_baritone_50s_m_military",
+      "dataset": "local_dataset_011",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_baritone_40s_m_scifi",
+      "dataset": "local_dataset_013",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_2",
+      "dataset": "local_dataset_033",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_alto_40s_f_cyberpunk",
+      "dataset": "local_dataset_017",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_mezzo_30s_f_fantasy",
+      "dataset": "local_dataset_002",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_tenor_30s_m_2",
+      "dataset": "local_dataset_025",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_4",
+      "dataset": "local_dataset_071",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_baritone_40s_m_2",
+      "dataset": "local_dataset_022",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_alto_40s_f",
+      "dataset": "local_dataset_063",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_1",
+      "dataset": "local_dataset_030",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_fantasy_1",
+      "dataset": "local_dataset_039",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_tenor_30s_m_1",
+      "dataset": "local_dataset_015",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_fantasy_2",
+      "dataset": "local_dataset_034",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_baritone_35s_m",
+      "dataset": "local_dataset_024",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_alto_40s_f_3",
+      "dataset": "local_dataset_009",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_20s_m_postapoc",
+      "dataset": "local_dataset_049",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_tenor_30s_m_fantasy",
+      "dataset": "local_dataset_005",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_tenor_20s_m_scifi",
+      "dataset": "local_dataset_075",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_mezzo_30s_f_fantasy_1",
+      "dataset": "local_dataset_007",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_1",
+      "dataset": "local_dataset_053",
+      "error": "no zip"
+    },
+    {
+      "adapter": "breathy_tenor_20s_m_fantasy",
+      "dataset": "local_dataset_037",
+      "error": "no zip"
+    },
+    {
+      "adapter": "breathy_baritone_40s_m_military_1",
+      "dataset": "local_dataset_006",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_alto_40s_f_2",
+      "dataset": "local_dataset_018",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_baritone_50s_m_gothic",
+      "dataset": "local_dataset_058",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_alto_50s_f_anime",
+      "dataset": "local_dataset_010",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_soprano_20s_f",
+      "dataset": "local_dataset_031",
+      "error": "no zip"
+    },
+    {
+      "adapter": "breathy_tenor_50s_m_fantasy",
+      "dataset": "local_dataset_001",
+      "error": "no zip"
+    },
+    {
+      "adapter": "gravelly_baritone_50s_m_scifi",
+      "dataset": "local_dataset_028",
+      "error": "no zip"
+    },
+    {
+      "adapter": "crisp_tenor_20s_m",
+      "dataset": "local_dataset_056",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_baritone_30s_m_fantasy",
+      "dataset": "local_dataset_036",
+      "error": "no zip"
+    },
+    {
+      "adapter": "bright_tenor_30s_m",
+      "dataset": "local_dataset_051",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_military",
+      "dataset": "local_dataset_003",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_mezzo_20s_f_anime",
+      "dataset": "local_dataset_040",
+      "error": "no zip"
+    },
+    {
+      "adapter": "breathy_baritone_40s_m_military_2",
+      "dataset": "local_dataset_032",
+      "error": "no zip"
+    },
+    {
+      "adapter": "breathy_baritone_40s_m_literary",
+      "dataset": "local_dataset_061",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_2",
+      "dataset": "local_dataset_070",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_50s_m",
+      "dataset": "local_dataset_021",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_alto_40s_f",
+      "dataset": "local_dataset_012",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_scifi",
+      "dataset": "local_dataset_038",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_bass_50s_m_fantasy",
+      "dataset": "local_dataset_004",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_baritone_40s_m_scifi",
+      "dataset": "local_dataset_019",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_30s_m_scifi",
+      "dataset": "local_dataset_043",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_alto_40s_f_literary_1",
+      "dataset": "local_dataset_064",
+      "error": "no zip"
+    },
+    {
+      "adapter": "breathy_baritone_30s_m_fantasy",
+      "dataset": "local_dataset_060",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_mezzo_30s_f_supernatural",
+      "dataset": "local_dataset_066",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_mezzo_30s_f",
+      "dataset": "local_dataset_026",
+      "error": "no zip"
+    },
+    {
+      "adapter": "husky_tenor_30s_m_literary",
+      "dataset": "local_dataset_029",
+      "error": "no zip"
+    },
+    {
+      "adapter": "silky_alto_40s_f_literary_2",
+      "dataset": "local_dataset_044",
+      "error": "no zip"
+    },
+    {
+      "adapter": "warm_baritone_40s_m_gothic",
+      "dataset": "local_dataset_073",
+      "error": "no zip"
+    }
+  ],
+  "provenance": {
+    "script": "dataset_speaker_consistency.py",
+    "written": "2026-08-19T01:30:14",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "973d144dacf54fe34c20bb14c6defd5a47345e1f",
+      "branch": "agent/pause-status-isolation-20260817",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "36bc9ebdedd9588474ae24bfabc40bec896af77ace3d3e35fc5f53854d040114",
+      "rewritten_from": {
+        "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
+        "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "fidelity": "ab_test_runtime/experiments/library_voice_fidelity_n10.json",
+      "zips": "_deduped_labeled",
+      "clips": 16,
+      "seed": 3,
+      "clean_threshold": 0.6,
+      "adapter_threshold": 0.45,
+      "out": "ab_test_runtime/experiments/dataset_speaker_consistency_n10.json"
+    },
+    "seed": 3
   }
- ],
- "provenance": {
-  "script": "dataset_speaker_consistency.py",
-  "written": "2026-08-19T01:30:14",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
-   "branch": "agent/pause-status-isolation-20260817",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69"
-  },
-  "args": {
-   "fidelity": "ab_test_runtime/experiments/library_voice_fidelity_n10.json",
-   "zips": "_deduped_labeled",
-   "clips": 16,
-   "seed": 3,
-   "clean_threshold": 0.6,
-   "adapter_threshold": 0.45,
-   "out": "ab_test_runtime/experiments/dataset_speaker_consistency_n10.json"
-  },
-  "seed": 3
- }
 }

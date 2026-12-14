@@ -1,62 +1,67 @@
 {
- "build": "ab_test_runtime/kokoro_ja_asr_eval/by_reader/kusamakura-by-soseki-natsume.json",
- "limit": 13,
- "language": "ja",
- "whisper_cpp_model": "ggml-base.bin",
- "backends": [
-  "silero_whisper_cpp"
- ],
- "results": {
-  "silero_whisper_cpp": {
-   "n": 13,
-   "failures": [],
-   "failed": 0,
-   "clips_without_timestamps": 0,
-   "wer_mean": 0.262,
-   "wer_median": 0.2692,
-   "rtf": 0.46,
-   "seconds_total": 30.7
-  }
- },
- "alignment": {
-  "silero_whisper_cpp": {
-   "scored": 13,
-   "predicted_segments": 24,
-   "expected_segments": 13,
-   "median_error_s": 0.243,
-   "p90_error_s": 0.314,
-   "worst_error_s": 0.479,
-   "within_tolerance_pct": 69.2,
-   "tolerance_s": 0.3
-  }
- },
- "alignment_truth_clips": 13,
- "provenance": {
-  "script": "asr_backends.py",
-  "written": "2026-08-19T01:25:11",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
-   "branch": "agent/pause-status-isolation-20260817",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69"
-  },
-  "args": {
-   "build": "ab_test_runtime/kokoro_ja_asr_eval/by_reader/kusamakura-by-soseki-natsume.json",
-   "backends": [
+  "build": "ab_test_runtime/kokoro_ja_asr_eval/by_reader/kusamakura-by-soseki-natsume.json",
+  "limit": 13,
+  "language": "ja",
+  "whisper_cpp_model": "ggml-base.bin",
+  "backends": [
     "silero_whisper_cpp"
-   ],
-   "limit": 13,
-   "row_offset": 0,
-   "align_clips": 13,
-   "score_readings": false,
-   "keep_hypotheses": false,
-   "whisper_cpp_bin": "whisper.cpp/build/bin/whisper-cli",
-   "whisper_cpp_model": "whisper.cpp/models/ggml-base.bin",
-   "lang": "ja",
-   "out": "ab_test_runtime/experiments/asr_ja_reader__kusamakura-by-soseki-natsume.json"
+  ],
+  "results": {
+    "silero_whisper_cpp": {
+      "n": 13,
+      "failures": [],
+      "failed": 0,
+      "clips_without_timestamps": 0,
+      "wer_mean": 0.262,
+      "wer_median": 0.2692,
+      "rtf": 0.46,
+      "seconds_total": 30.7
+    }
+  },
+  "alignment": {
+    "silero_whisper_cpp": {
+      "scored": 13,
+      "predicted_segments": 24,
+      "expected_segments": 13,
+      "median_error_s": 0.243,
+      "p90_error_s": 0.314,
+      "worst_error_s": 0.479,
+      "within_tolerance_pct": 69.2,
+      "tolerance_s": 0.3
+    }
+  },
+  "alignment_truth_clips": 13,
+  "provenance": {
+    "script": "asr_backends.py",
+    "written": "2026-08-19T01:25:11",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "973d144dacf54fe34c20bb14c6defd5a47345e1f",
+      "branch": "agent/pause-status-isolation-20260817",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "36bc9ebdedd9588474ae24bfabc40bec896af77ace3d3e35fc5f53854d040114",
+      "rewritten_from": {
+        "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
+        "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "build": "ab_test_runtime/kokoro_ja_asr_eval/by_reader/kusamakura-by-soseki-natsume.json",
+      "backends": [
+        "silero_whisper_cpp"
+      ],
+      "limit": 13,
+      "row_offset": 0,
+      "align_clips": 13,
+      "score_readings": false,
+      "keep_hypotheses": false,
+      "whisper_cpp_bin": "whisper.cpp/build/bin/whisper-cli",
+      "whisper_cpp_model": "whisper.cpp/models/ggml-base.bin",
+      "lang": "ja",
+      "out": "ab_test_runtime/experiments/asr_ja_reader__kusamakura-by-soseki-natsume.json"
+    }
   }
- }
 }

@@ -228,7 +228,12 @@
         " M app/experiments/build_unseen_holdout.py"
       ],
       "untracked_harness_files": null,
-      "harness_sha256": "bf25e2e855bbd9de80c8e8f4b592953d629b1aa7e3d8790375902e0b6c81cca8"
+      "harness_sha256": "bf25e2e855bbd9de80c8e8f4b592953d629b1aa7e3d8790375902e0b6c81cca8",
+      "ancestry_rewritten_to": {
+        "commit": "efbc97583b2122432679222cc5dbec2f0fc63b3b",
+        "from_commit": "57f32d221b1affc6c3b80bd48a054ab6d27cab2e",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "error": "vars() argument must have __dict__ attribute"

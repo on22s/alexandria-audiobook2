@@ -389,12 +389,17 @@
     "written": "2026-08-16T13:10:42",
     "host": "mitch-linux",
     "git": {
-      "commit": "566dc8f58456bf452193d4ffccdbe0764ff97036",
+      "commit": "d637002b979a8ea6e6fb0f87c809c9dbc6df5d49",
       "branch": "agent/japanese-asr-50-clip-set-20260816",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "1da222e52a80962897e88f4c162105765d947124a63a6cf733703b03553d3999"
+      "harness_sha256": "f3877c347e5e075dff8eba4b25e6342d3506e612be7fe13c32f9188bf1d00810",
+      "rewritten_from": {
+        "commit": "566dc8f58456bf452193d4ffccdbe0764ff97036",
+        "harness_sha256": "1da222e52a80962897e88f4c162105765d947124a63a6cf733703b03553d3999",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "adapters": [

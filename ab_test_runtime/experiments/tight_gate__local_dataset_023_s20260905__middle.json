@@ -1,31 +1,36 @@
 {
- "adapter": "ab_test_runtime/tight_selection/local_dataset_023_s20260905/middle/adapter",
- "median_ecapa": 0.5482,
- "lines": 6,
- "generation_failures": 0,
- "threshold": 0.45,
- "passed": true,
- "verdict": "PASS - the adapter sounds like its narrator (0.5482)",
- "provenance": {
-  "script": "verify_adapter_identity.py",
-  "written": "2026-09-05T07:00:51",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "75a152581274ec30073803de4972033d107bca29",
-   "branch": "agent/tight-selection-experiment-20260904",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "efc8954dde156d01d44a32a103aff5f2f77ef291cd82275eda663d372fb86821"
-  },
-  "args": {
-   "adapter": "ab_test_runtime/tight_selection/local_dataset_023_s20260905/middle/adapter",
-   "dataset": "ab_test_runtime/tight_selection/local_dataset_023_s20260905/middle",
-   "lines": 6,
-   "min_ecapa": 0.45,
-   "seed": 1234,
-   "out": "ab_test_runtime/experiments/tight_gate__local_dataset_023_s20260905__middle.json"
-  },
-  "seed": 1234
- }
+  "adapter": "ab_test_runtime/tight_selection/local_dataset_023_s20260905/middle/adapter",
+  "median_ecapa": 0.5482,
+  "lines": 6,
+  "generation_failures": 0,
+  "threshold": 0.45,
+  "passed": true,
+  "verdict": "PASS - the adapter sounds like its narrator (0.5482)",
+  "provenance": {
+    "script": "verify_adapter_identity.py",
+    "written": "2026-09-05T07:00:51",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "274c9a00b390080f695891226f281f7ec3e9f842",
+      "branch": "agent/tight-selection-experiment-20260904",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "eaf638c3d1810d3cb855e9730c800d3718272ff839d66e0169150be35dac60a3",
+      "rewritten_from": {
+        "commit": "75a152581274ec30073803de4972033d107bca29",
+        "harness_sha256": "efc8954dde156d01d44a32a103aff5f2f77ef291cd82275eda663d372fb86821",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "adapter": "ab_test_runtime/tight_selection/local_dataset_023_s20260905/middle/adapter",
+      "dataset": "ab_test_runtime/tight_selection/local_dataset_023_s20260905/middle",
+      "lines": 6,
+      "min_ecapa": 0.45,
+      "seed": 1234,
+      "out": "ab_test_runtime/experiments/tight_gate__local_dataset_023_s20260905__middle.json"
+    },
+    "seed": 1234
+  }
 }

@@ -1,31 +1,36 @@
 {
- "adapter": "lora_models/velvety_mezzo_30s_f_gothic",
- "median_ecapa": 0.1498,
- "lines": 6,
- "generation_failures": 0,
- "threshold": 0.45,
- "passed": false,
- "verdict": "FAIL - 0.1498 is below 0.45. Working adapters reach 0.65-0.74; the five known-broken ones scored 0.027-0.404. Retrain before shipping: on 2026-08-07 all five failures recovered on a rerun, two of them to ~0.67.",
- "provenance": {
-  "script": "verify_adapter_identity.py",
-  "written": "2026-09-06T07:55:22",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "2abe4fdf341ceb8d3a01f14a28daafd48222ecff",
-   "branch": "main",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "1ddf50dfa1e750f0784d13e5decda7db4c79d766eb35d2bafb72552450638549"
-  },
-  "args": {
-   "adapter": "lora_models/velvety_mezzo_30s_f_gothic",
-   "dataset": "ab_test_runtime/guarded_holdout/velvety_mezzo_30s_f_gothic",
-   "lines": 12,
-   "min_ecapa": 0.45,
-   "seed": 1234,
-   "out": "ab_test_runtime/experiments/guarded__velvety_mezzo_30s_f_gothic__shipped.json"
-  },
-  "seed": 1234
- }
+  "adapter": "lora_models/velvety_mezzo_30s_f_gothic",
+  "median_ecapa": 0.1498,
+  "lines": 6,
+  "generation_failures": 0,
+  "threshold": 0.45,
+  "passed": false,
+  "verdict": "FAIL - 0.1498 is below 0.45. Working adapters reach 0.65-0.74; the five known-broken ones scored 0.027-0.404. Retrain before shipping: on 2026-08-07 all five failures recovered on a rerun, two of them to ~0.67.",
+  "provenance": {
+    "script": "verify_adapter_identity.py",
+    "written": "2026-09-06T07:55:22",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "9ba9d82f6d9f9a39b360fc7cca4ad8722f39fd27",
+      "branch": "main",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "ada97593a0a892786f8cea8ee546267695788db61f73c15c429482a3ef06ec10",
+      "rewritten_from": {
+        "commit": "2abe4fdf341ceb8d3a01f14a28daafd48222ecff",
+        "harness_sha256": "1ddf50dfa1e750f0784d13e5decda7db4c79d766eb35d2bafb72552450638549",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "adapter": "lora_models/velvety_mezzo_30s_f_gothic",
+      "dataset": "ab_test_runtime/guarded_holdout/velvety_mezzo_30s_f_gothic",
+      "lines": 12,
+      "min_ecapa": 0.45,
+      "seed": 1234,
+      "out": "ab_test_runtime/experiments/guarded__velvety_mezzo_30s_f_gothic__shipped.json"
+    },
+    "seed": 1234
+  }
 }

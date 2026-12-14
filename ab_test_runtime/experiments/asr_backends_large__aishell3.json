@@ -1,62 +1,67 @@
 {
- "build": "ab_test_runtime/aishell3_eval/build.json",
- "limit": 50,
- "language": "zh",
- "whisper_cpp_model": "ggml-large-v3.bin",
- "backends": [
-  "whisper_cpp"
- ],
- "results": {
-  "whisper_cpp": {
-   "n": 50,
-   "failures": [],
-   "failed": 0,
-   "clips_without_timestamps": 0,
-   "wer_mean": 0.1415,
-   "wer_median": 0.0769,
-   "rtf": 0.379,
-   "seconds_total": 63.3
-  }
- },
- "alignment": {
-  "whisper_cpp": {
-   "scored": 10,
-   "predicted_segments": 11,
-   "expected_segments": 10,
-   "median_error_s": 0.826,
-   "p90_error_s": 0.926,
-   "worst_error_s": 0.935,
-   "within_tolerance_pct": 20.0,
-   "tolerance_s": 0.3
-  }
- },
- "alignment_truth_clips": 10,
- "provenance": {
-  "script": "asr_backends.py",
-  "written": "2026-08-19T01:13:23",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
-   "branch": "agent/pause-status-isolation-20260817",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69"
-  },
-  "args": {
-   "build": "ab_test_runtime/aishell3_eval/build.json",
-   "backends": [
+  "build": "ab_test_runtime/aishell3_eval/build.json",
+  "limit": 50,
+  "language": "zh",
+  "whisper_cpp_model": "ggml-large-v3.bin",
+  "backends": [
     "whisper_cpp"
-   ],
-   "limit": 50,
-   "row_offset": 0,
-   "align_clips": 10,
-   "score_readings": false,
-   "keep_hypotheses": false,
-   "whisper_cpp_bin": "whisper.cpp/build/bin/whisper-cli",
-   "whisper_cpp_model": "whisper.cpp/models/ggml-large-v3.bin",
-   "lang": "zh",
-   "out": "ab_test_runtime/experiments/asr_backends_large__aishell3.json"
+  ],
+  "results": {
+    "whisper_cpp": {
+      "n": 50,
+      "failures": [],
+      "failed": 0,
+      "clips_without_timestamps": 0,
+      "wer_mean": 0.1415,
+      "wer_median": 0.0769,
+      "rtf": 0.379,
+      "seconds_total": 63.3
+    }
+  },
+  "alignment": {
+    "whisper_cpp": {
+      "scored": 10,
+      "predicted_segments": 11,
+      "expected_segments": 10,
+      "median_error_s": 0.826,
+      "p90_error_s": 0.926,
+      "worst_error_s": 0.935,
+      "within_tolerance_pct": 20.0,
+      "tolerance_s": 0.3
+    }
+  },
+  "alignment_truth_clips": 10,
+  "provenance": {
+    "script": "asr_backends.py",
+    "written": "2026-08-19T01:13:23",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "973d144dacf54fe34c20bb14c6defd5a47345e1f",
+      "branch": "agent/pause-status-isolation-20260817",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "36bc9ebdedd9588474ae24bfabc40bec896af77ace3d3e35fc5f53854d040114",
+      "rewritten_from": {
+        "commit": "6a3f669839e1aa6293b023ab3535b5c22499dd2e",
+        "harness_sha256": "711497b46b79691b8e5f9fdeb7a0ce7c7b6901c210ddc61eac1d58d139df7a69",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "build": "ab_test_runtime/aishell3_eval/build.json",
+      "backends": [
+        "whisper_cpp"
+      ],
+      "limit": 50,
+      "row_offset": 0,
+      "align_clips": 10,
+      "score_readings": false,
+      "keep_hypotheses": false,
+      "whisper_cpp_bin": "whisper.cpp/build/bin/whisper-cli",
+      "whisper_cpp_model": "whisper.cpp/models/ggml-large-v3.bin",
+      "lang": "zh",
+      "out": "ab_test_runtime/experiments/asr_backends_large__aishell3.json"
+    }
   }
- }
 }

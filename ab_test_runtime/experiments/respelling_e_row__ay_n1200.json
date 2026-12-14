@@ -8,12 +8,17 @@
     "written": "2026-08-18T03:56:19",
     "host": "mitch-linux",
     "git": {
-      "commit": "449fd3e51299f14113c18f147cfd54a8a8cbd103",
+      "commit": "fe1e4dfabcf2038f954eb36fbd7537e33acb7130",
       "branch": "agent/pause-status-isolation-20260817",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "a4f44a46714cac15b8183f7f7092c4dbb14d7cf407ba243e5f3328cec60ab842"
+      "harness_sha256": "771d289d6942607a6d8fe5e9744ec1508d9d5e7d53cfa4af99ba743ed88f0a3d",
+      "rewritten_from": {
+        "commit": "449fd3e51299f14113c18f147cfd54a8a8cbd103",
+        "harness_sha256": "a4f44a46714cac15b8183f7f7092c4dbb14d7cf407ba243e5f3328cec60ab842",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "candidates": "ab_test_runtime/experiments/lexicon_attributed.json",

@@ -1,62 +1,67 @@
 {
- "build": "ab_test_runtime/kokoro_ja_asr_eval/build.json",
- "limit": 50,
- "language": "ja",
- "whisper_cpp_model": "ggml-base.bin",
- "backends": [
-  "silero_whisper_cpp"
- ],
- "results": {
-  "silero_whisper_cpp": {
-   "n": 50,
-   "failures": [],
-   "failed": 0,
-   "clips_without_timestamps": 0,
-   "wer_mean": 0.2871,
-   "wer_median": 0.262,
-   "rtf": 0.421,
-   "seconds_total": 107.0
-  }
- },
- "alignment": {
-  "silero_whisper_cpp": {
-   "scored": 50,
-   "predicted_segments": 93,
-   "expected_segments": 50,
-   "median_error_s": 0.272,
-   "p90_error_s": 0.419,
-   "worst_error_s": 0.516,
-   "within_tolerance_pct": 58.0,
-   "tolerance_s": 0.3
-  }
- },
- "alignment_truth_clips": 50,
- "provenance": {
-  "script": "asr_backends.py",
-  "written": "2026-08-19T12:13:08",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "c509cd2e40eaefac7ee0c9b74638e04e7c7a0950",
-   "branch": "agent/pause-status-isolation-20260817",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "e880e5a5d67cff894c4acd3677a2c430cbe4db29a61d69a66fd346a4b7dd154f"
-  },
-  "args": {
-   "build": "ab_test_runtime/kokoro_ja_asr_eval/build.json",
-   "backends": [
+  "build": "ab_test_runtime/kokoro_ja_asr_eval/build.json",
+  "limit": 50,
+  "language": "ja",
+  "whisper_cpp_model": "ggml-base.bin",
+  "backends": [
     "silero_whisper_cpp"
-   ],
-   "limit": 50,
-   "row_offset": 0,
-   "align_clips": 50,
-   "score_readings": false,
-   "keep_hypotheses": false,
-   "whisper_cpp_bin": "whisper.cpp/build/bin/whisper-cli",
-   "whisper_cpp_model": "whisper.cpp/models/ggml-base.bin",
-   "lang": "ja",
-   "out": "ab_test_runtime/experiments/asr_silero_whisper_ja_confirmation.json"
+  ],
+  "results": {
+    "silero_whisper_cpp": {
+      "n": 50,
+      "failures": [],
+      "failed": 0,
+      "clips_without_timestamps": 0,
+      "wer_mean": 0.2871,
+      "wer_median": 0.262,
+      "rtf": 0.421,
+      "seconds_total": 107.0
+    }
+  },
+  "alignment": {
+    "silero_whisper_cpp": {
+      "scored": 50,
+      "predicted_segments": 93,
+      "expected_segments": 50,
+      "median_error_s": 0.272,
+      "p90_error_s": 0.419,
+      "worst_error_s": 0.516,
+      "within_tolerance_pct": 58.0,
+      "tolerance_s": 0.3
+    }
+  },
+  "alignment_truth_clips": 50,
+  "provenance": {
+    "script": "asr_backends.py",
+    "written": "2026-08-19T12:13:08",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "5a045783cc446f532431da62dced2999bc1a054a",
+      "branch": "agent/pause-status-isolation-20260817",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "67c36fda2b415fa32e2ce5461f15cb625ab967d225c3d3b31d94e96beb712343",
+      "rewritten_from": {
+        "commit": "c509cd2e40eaefac7ee0c9b74638e04e7c7a0950",
+        "harness_sha256": "e880e5a5d67cff894c4acd3677a2c430cbe4db29a61d69a66fd346a4b7dd154f",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "build": "ab_test_runtime/kokoro_ja_asr_eval/build.json",
+      "backends": [
+        "silero_whisper_cpp"
+      ],
+      "limit": 50,
+      "row_offset": 0,
+      "align_clips": 50,
+      "score_readings": false,
+      "keep_hypotheses": false,
+      "whisper_cpp_bin": "whisper.cpp/build/bin/whisper-cli",
+      "whisper_cpp_model": "whisper.cpp/models/ggml-base.bin",
+      "lang": "ja",
+      "out": "ab_test_runtime/experiments/asr_silero_whisper_ja_confirmation.json"
+    }
   }
- }
 }

@@ -188,12 +188,17 @@
         "written": "2026-09-30T00:23:59",
         "host": "instance-d2ijtkhu-main",
         "git": {
-          "commit": "c3870a68d5c606e885458521ee386154f66fcc4c",
+          "commit": "c8dea06862d8a774a411077b157ae956d43987ae",
           "branch": "results/thunder-20260929",
           "dirty": false,
           "modified_tracked_files": null,
           "untracked_harness_files": null,
-          "harness_sha256": "1266119d0eee156f5be17fe2924dd103e83f0c54d26aa545c27098bf8009f9b4"
+          "harness_sha256": "59f201de54e7028a9bf1e8c0d9cfda12272ca8002f2810f11e64307a4ed88665",
+          "rewritten_from": {
+            "commit": "c3870a68d5c606e885458521ee386154f66fcc4c",
+            "harness_sha256": "1266119d0eee156f5be17fe2924dd103e83f0c54d26aa545c27098bf8009f9b4",
+            "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+          }
         },
         "args": {
           "inputs": "chapter",
@@ -257,12 +262,17 @@
         "written": "2026-09-30T00:24:09",
         "host": "instance-ux8f6tfp-main",
         "git": {
-          "commit": "c3870a68d5c606e885458521ee386154f66fcc4c",
+          "commit": "c8dea06862d8a774a411077b157ae956d43987ae",
           "branch": "results/thunder-20260929",
           "dirty": false,
           "modified_tracked_files": null,
           "untracked_harness_files": null,
-          "harness_sha256": "1266119d0eee156f5be17fe2924dd103e83f0c54d26aa545c27098bf8009f9b4"
+          "harness_sha256": "59f201de54e7028a9bf1e8c0d9cfda12272ca8002f2810f11e64307a4ed88665",
+          "rewritten_from": {
+            "commit": "c3870a68d5c606e885458521ee386154f66fcc4c",
+            "harness_sha256": "1266119d0eee156f5be17fe2924dd103e83f0c54d26aa545c27098bf8009f9b4",
+            "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+          }
         },
         "args": {
           "inputs": "voices",

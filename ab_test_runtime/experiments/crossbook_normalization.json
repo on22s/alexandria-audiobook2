@@ -5,12 +5,17 @@
     "written": "2026-08-05T04:21:36",
     "host": "mitch-linux",
     "git": {
-      "commit": "67709e57ba333bb6c449cd87a8c808a220880d83",
+      "commit": "b1fb901aea08c6907d9d63f5378df04ca94cb48e",
       "branch": "HEAD",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "52f9f56b7e334832803c4cd2f16c995e63d5ac3634173ccb997125595b7ce184"
+      "harness_sha256": "36db48600963ea35d24acab215548a9257e4e42fc692c56c89068b51b505854b",
+      "rewritten_from": {
+        "commit": "67709e57ba333bb6c449cd87a8c808a220880d83",
+        "harness_sha256": "52f9f56b7e334832803c4cd2f16c995e63d5ac3634173ccb997125595b7ce184",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "source": "app/experiments/crossbook_normalization_fixture.json",

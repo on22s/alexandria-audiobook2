@@ -467,12 +467,17 @@
     "written": "2026-09-13T09:53:37",
     "host": "mitch-linux",
     "git": {
-      "commit": "88436803d8be3bce38740af66101c9f7f928fd14",
+      "commit": "e972c63a3f6aa2cfc9d3caaa0885a0905949a6f6",
       "branch": "exp/private-narrator-time-split",
       "dirty": false,
       "modified_tracked_files": null,
       "untracked_harness_files": null,
-      "harness_sha256": "9be6c44eb75e2b14b3ec5d3945204a7209af04068c0af5e47740463153b0eff6"
+      "harness_sha256": "408b08d70d045d9351097c2ef3dec0e6b26682a2f865017c6c74153598b4631c",
+      "rewritten_from": {
+        "commit": "88436803d8be3bce38740af66101c9f7f928fd14",
+        "harness_sha256": "9be6c44eb75e2b14b3ec5d3945204a7209af04068c0af5e47740463153b0eff6",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
     },
     "args": {
       "generated": "ab_test_runtime/experiments/time_split__warm_baritone_30s_m_1_generate.json",

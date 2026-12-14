@@ -1,85 +1,90 @@
 {
- "status": "complete",
- "provenance": {
-  "script": "reference_spread.py",
-  "written": "2026-08-21T18:40:10",
-  "host": "mitch-linux",
-  "git": {
-   "commit": "f118e4682a3510e72ade6efe33afee959d9dd994",
-   "branch": "main",
-   "dirty": false,
-   "modified_tracked_files": null,
-   "untracked_harness_files": null,
-   "harness_sha256": "609d60f25dead98c62464bc05e5a65d897f4530c855371ba226c7e4ef9d82713"
+  "status": "complete",
+  "provenance": {
+    "script": "reference_spread.py",
+    "written": "2026-08-21T18:40:10",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "757534f80b9ed047f545ba2af0dfc318d6b6af0f",
+      "branch": "main",
+      "dirty": false,
+      "modified_tracked_files": null,
+      "untracked_harness_files": null,
+      "harness_sha256": "fb71bdae73785d6f5fdd7366ad2709647bf23220e81a4935e4da72b2195e7344",
+      "rewritten_from": {
+        "commit": "f118e4682a3510e72ade6efe33afee959d9dd994",
+        "harness_sha256": "609d60f25dead98c62464bc05e5a65d897f4530c855371ba226c7e4ef9d82713",
+        "map_sha256": "001566eb8b571ca86e5fc34fa3b07ea2791e099198d1cad69adcc1ef81ff4c16"
+      }
+    },
+    "args": {
+      "build": "ab_test_runtime/ljspeech_eval/build.json",
+      "out_dir": "ab_test_runtime/reference_spread",
+      "arms": 4,
+      "target_seconds": 13.0,
+      "corpus_clips": 60,
+      "candidates": 40,
+      "audio_root": [
+        "/home/fakemitch/pinokio/api/alexandria-audiobook2.git"
+      ],
+      "out": "ab_test_runtime/experiments/reference_spread__en.json"
+    }
   },
-  "args": {
-   "build": "ab_test_runtime/ljspeech_eval/build.json",
-   "out_dir": "ab_test_runtime/reference_spread",
-   "arms": 4,
-   "target_seconds": 13.0,
-   "corpus_clips": 60,
-   "candidates": 40,
-   "audio_root": [
-    "/home/fakemitch/pinokio/api/alexandria-audiobook2.git"
-   ],
-   "out": "ab_test_runtime/experiments/reference_spread__en.json"
-  }
- },
- "scope": "references for one speaker spanning distance from that speaker's own f0/vocal-tract centre; duration kept inside one band, not held equal",
- "corpus_centre": {
-  "f0_median": 212.6,
-  "vtl_cm": 14.53
- },
- "candidates_measured": 40,
- "requested_arms": 4,
- "arms": [
-  {
-   "arm": 0,
-   "build": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/build_spread0.json",
-   "ref_sample": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/ref_spread0.wav",
-   "distance": 0.00516,
-   "seconds": 10.516,
-   "measures": {
+  "scope": "references for one speaker spanning distance from that speaker's own f0/vocal-tract centre; duration kept inside one band, not held equal",
+  "corpus_centre": {
     "f0_median": 212.6,
-    "f0_spread": 128.9,
-    "vtl_cm": 14.68
-   }
+    "vtl_cm": 14.53
   },
-  {
-   "arm": 1,
-   "build": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/build_spread1.json",
-   "ref_sample": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/ref_spread1.wav",
-   "distance": 0.02781,
-   "seconds": 14.626,
-   "measures": {
-    "f0_median": 201.8,
-    "f0_spread": 135.0,
-    "vtl_cm": 14.6
-   }
-  },
-  {
-   "arm": 2,
-   "build": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/build_spread2.json",
-   "ref_sample": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/ref_spread2.wav",
-   "distance": 0.06903,
-   "seconds": 12.977,
-   "measures": {
-    "f0_median": 187.2,
-    "f0_spread": 109.7,
-    "vtl_cm": 14.26
-   }
-  },
-  {
-   "arm": 3,
-   "build": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/build_spread3.json",
-   "ref_sample": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/ref_spread3.wav",
-   "distance": 0.10617,
-   "seconds": 11.584,
-   "measures": {
-    "f0_median": 245.6,
-    "f0_spread": 140.6,
-    "vtl_cm": 15.36
-   }
-  }
- ]
+  "candidates_measured": 40,
+  "requested_arms": 4,
+  "arms": [
+    {
+      "arm": 0,
+      "build": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/build_spread0.json",
+      "ref_sample": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/ref_spread0.wav",
+      "distance": 0.00516,
+      "seconds": 10.516,
+      "measures": {
+        "f0_median": 212.6,
+        "f0_spread": 128.9,
+        "vtl_cm": 14.68
+      }
+    },
+    {
+      "arm": 1,
+      "build": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/build_spread1.json",
+      "ref_sample": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/ref_spread1.wav",
+      "distance": 0.02781,
+      "seconds": 14.626,
+      "measures": {
+        "f0_median": 201.8,
+        "f0_spread": 135.0,
+        "vtl_cm": 14.6
+      }
+    },
+    {
+      "arm": 2,
+      "build": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/build_spread2.json",
+      "ref_sample": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/ref_spread2.wav",
+      "distance": 0.06903,
+      "seconds": 12.977,
+      "measures": {
+        "f0_median": 187.2,
+        "f0_spread": 109.7,
+        "vtl_cm": 14.26
+      }
+    },
+    {
+      "arm": 3,
+      "build": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/build_spread3.json",
+      "ref_sample": "/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/reference_spread/ref_spread3.wav",
+      "distance": 0.10617,
+      "seconds": 11.584,
+      "measures": {
+        "f0_median": 245.6,
+        "f0_spread": 140.6,
+        "vtl_cm": 15.36
+      }
+    }
+  ]
 }
