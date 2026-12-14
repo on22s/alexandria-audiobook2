@@ -5571,14 +5571,18 @@ def _is_system_mask_candidate(text, index):
     """True when `text[index]` counts as a quote mark as written, or once a mark beside it is masked.
 
     Masking `'` in `''Dash` makes the next `'` an opener, so a single mark is
-    also judged with each combination of its neighbouring marks masked.
+    also judged with each combination of its neighbouring marks masked. Main
+    decides a single mark from at most two characters before it and the
+    elision word after it, so a short slice around it is enough.
     """
     if _is_system_quote_mark(text, index):
         return True
     if text[index] not in ("‘", "’", "'"):
         return False
-    beside = [p for p in (index - 1, index + 1) if 0 <= p < len(text) and text[p] in _SYSTEM_PAIR_MARKS]
-    return any(_is_system_quote_mark(_get_system_masked_source(text, combo), index)
+    low = max(0, index - 4)
+    piece = text[low:index + 16]
+    beside = [p for p in (index - 1 - low, index + 1 - low) if 0 <= p < len(piece) and piece[p] in _SYSTEM_PAIR_MARKS]
+    return any(_is_system_quote_mark(_get_system_masked_source(piece, combo), index - low)
                for size in range(1, len(beside) + 1) for combo in itertools.combinations(beside, size))
 
 
@@ -5609,8 +5613,8 @@ def _is_system_single_reading_consistent(text, mixed_siblings, start=0, end=None
     """True when every single quote mark is an end of a `get_single_quoted_speech_spans` span.
 
     A mark inside a span is judged by the same rule on the span's content. A
-    mark counts as main counts it in the whole text, so a `‘` that main reads
-    as no quote mark (`‘‘wait’`) does not start counting inside the span.
+    mark counts when main counts it in the whole text, or would once a quote
+    mark beside it is masked (`‘'HP` holds two candidates, not one).
     """
     end = len(text) if end is None else end
     piece = text[start:end]
@@ -5624,7 +5628,7 @@ def _is_system_single_reading_consistent(text, mixed_siblings, start=0, end=None
         while span is not None and span[-1] < index:
             span = next(following, None)
         if (char in ("‘", "’", "'") and index not in ends and not (span is not None and span[0] < index)
-                and _is_system_single_quote_mark(text, start + index)):
+                and _is_system_mask_candidate(text, start + index)):
             return False
     return all(_is_system_single_reading_consistent(text, mixed_siblings, start + span[0] + 1, start + span[-1])
                for span in spans)
@@ -5824,6 +5828,16 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
                 low -= 1
             while high < len(source) and not source[high].isspace() and not source[high].isalnum():
                 high += 1
+            # A run of marks or symbols with no word beside it on its line
+            # belongs to the row, and main reads the row's marks against it:
+            # a `«` that ends the text reads as a closer, one before `…` not.
+            line_start = source.rfind("\n", 0, low) + 1
+            line_end = source.find("\n", high)
+            line_end = len(source) if line_end < 0 else line_end
+            if not any(char.isalnum() for char in source[line_start:low]):
+                low = line_end - len(source[line_start:line_end].lstrip())
+            if not any(char.isalnum() for char in source[high:line_end]):
+                high = line_start + len(source[line_start:line_end].rstrip())
         window = source[low:high]
         # Only this row's own marks may be masked: the smallest set that makes
         # main's reading of the window consistent.
