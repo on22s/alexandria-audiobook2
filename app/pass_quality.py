@@ -5288,24 +5288,73 @@ def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles
 
 # What the worker records for a chunk its quote marks settled. Every other
 # completed chunk went to the model, or to a hand recovery, and records
-# something else.
-_QUOTE_MARK_RESOLUTIONS = frozenset({
-    "quote_presegmented", "quote_presegmented_repaired",
-    "quote_presegmented_continuation", "quote_forced",
+# something else. The worker returns these same labels
+# (`three_pass_generate._decide_quote_regions`), so one definition names the set.
+QUOTE_PRESEGMENTED = "quote_presegmented"
+QUOTE_PRESEGMENTED_REPAIRED = "quote_presegmented_repaired"
+QUOTE_PRESEGMENTED_CONTINUATION = "quote_presegmented_continuation"
+QUOTE_FORCED = "quote_forced"
+STEP1_QUOTE_MARK_RESOLUTIONS = frozenset({
+    QUOTE_PRESEGMENTED, QUOTE_PRESEGMENTED_REPAIRED,
+    QUOTE_PRESEGMENTED_CONTINUATION, QUOTE_FORCED,
 })
 
 
-def _is_resolution_consistent(resolution, quote_settled):
+def _is_resolution_consistent(resolution, expected_resolution):
     """True when a saved resolution agrees with the recomputed quote decision.
 
-    Recovery only ever refuses on a disagreement: the label never picks a
-    check, so editing it can make recovery stricter but never looser."""
+    `expected_resolution` is the label the quote marks settle this chunk with,
+    or None when the model decides. Recovery only ever refuses on a
+    disagreement: the label never picks a check, so editing it can make
+    recovery stricter but never looser."""
     if not isinstance(resolution, str) or resolution == "fail":
         return False
-    return (resolution in _QUOTE_MARK_RESOLUTIONS) is quote_settled
+    if expected_resolution is None:
+        return resolution not in STEP1_QUOTE_MARK_RESOLUTIONS
+    return resolution == expected_resolution
 
 
-def is_segment_quality_accepted(quality, *, allow_near_miss=False, allow_missing_run=False):
+def _get_expected_resolutions(quote_resolutions, chunks_done):
+    """-> one validated expected resolution per completed chunk, or None when no valid decision was given."""
+    if (not isinstance(quote_resolutions, (list, tuple)) or len(quote_resolutions) < chunks_done
+            or any(value is not None and (not isinstance(value, str)
+                                           or value not in STEP1_QUOTE_MARK_RESOLUTIONS)
+                   for value in quote_resolutions[:chunks_done])):
+        return None
+    return list(quote_resolutions[:chunks_done])
+
+
+def _are_resolutions_consistent(resolutions, expected):
+    """True when each saved resolution agrees with its expected quote decision.
+
+    A missing list (checked only on exact rows) is allowed for old checkpoints;
+    any other short, failed or disagreeing label refuses."""
+    if resolutions is None:
+        return True
+    if not isinstance(resolutions, list) or len(resolutions) < len(expected):
+        return False
+    return all(_is_resolution_consistent(resolution, expected_resolution)
+               for resolution, expected_resolution in zip(
+                   resolutions[:len(expected)], expected, strict=True))
+
+
+def _are_exact_resolutions_consistent(resolutions, expected):
+    """Labels on exact rows can only refuse; a quote label an older analysis
+    recorded where the new decision leaves the chunk to the model is kept."""
+    if resolutions is None:
+        return True
+    if not isinstance(resolutions, list) or len(resolutions) < len(expected):
+        return False
+    for resolution, expected_resolution in zip(resolutions[:len(expected)], expected, strict=True):
+        if not isinstance(resolution, str) or resolution == "fail":
+            return False
+        if expected_resolution is not None and not _is_resolution_consistent(
+                resolution, expected_resolution):
+            return False
+    return True
+
+
+def is_segment_quality_accepted(quality, *, allow_near_miss=False):
     """Single acceptance decision for a Step-1 quality report across worker and recovery (Rule 15)."""
     if not isinstance(quality, dict):
         return False
@@ -5313,10 +5362,6 @@ def is_segment_quality_accepted(quality, *, allow_near_miss=False, allow_missing
         return True
     if allow_near_miss and is_segment_near_miss(quality):
         return True
-    if allow_missing_run:
-        codes = {finding.get("code") for finding in quality.get("findings") or []}
-        if codes == {"missing_source_run"}:
-            return True
     return False
 
 
@@ -5568,7 +5613,7 @@ def _get_chunk_end_fences(anchors, chunk_count, row_count):
 def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, *,
                                        auto_quote_roles=False, bracket_roles=None,
                                        model_system=False, segment_controls=None,
-                                       quote_settled=None, resolutions=None,
+                                       quote_resolutions=None, resolutions=None,
                                        segment_chunk_counts=None):
     if chunks_done < 0 or chunks_done > len(admitted_chunks):
         return False
@@ -5577,15 +5622,15 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     if not segmented:
         return False
     # The checkpoint never chooses its own check: which chunks the quote marks
-    # settled is recomputed from the source and the run's saved controls.
-    if (not isinstance(quote_settled, (list, tuple)) or len(quote_settled) < chunks_done
-            or any(type(value) is not bool for value in quote_settled[:chunks_done])):
+    # settled, and with which label, is recomputed from the source and the
+    # run's saved controls (`three_pass_generate.get_step1_quote_resolutions`).
+    expected = _get_expected_resolutions(quote_resolutions, chunks_done)
+    if expected is None:
         return False
-    settled = list(quote_settled[:chunks_done])
+    settled = [value is not None for value in expected]
     # The worker records one resolution per completed chunk. A missing, short
     # or edited list cannot loosen anything; it refuses.
-    if (not isinstance(resolutions, list) or len(resolutions) < chunks_done
-            or not all(map(_is_resolution_consistent, resolutions[:chunks_done], settled))):
+    if not isinstance(resolutions, list) or not _are_resolutions_consistent(resolutions, expected):
         return False
 
     segmentation = _get_control_value(segment_controls, "segmentation", "auto")
@@ -5630,11 +5675,17 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         return False
     # A reply that drops printed speaker labels is measured against other
     # source text (`_get_label_rewritten_source`): no band, every end is tried.
-    labelled = any(row.get("source_label") for row in segmented)
+    # Decided from the source, never a row's own `source_label` flag: a
+    # tampered checkpoint must not turn the band off.
+    labelled = {
+        index for index, analysis in enumerate(analyses)
+        if any(region.get("source_label") for region in analysis.get("regions") or ())
+    }
     seen = {}
 
     def get_model_chunk_ends(index, cursor, max_end):
-        low, high = (0, math.inf) if labelled else _get_gate_token_band(len(chunk_tokens[index]))
+        low, high = ((0, math.inf) if index in labelled
+                     else _get_gate_token_band(len(chunk_tokens[index])))
         first_end, last_end = fences[index]
         first = max(cursor + 1, first_end, bisect.bisect_left(cum_tokens, cum_tokens[cursor] + low))
         last = min(max_end, last_end, bisect.bisect_right(cum_tokens, cum_tokens[cursor] + high) - 1)
@@ -5668,18 +5719,18 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
 
 def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                  bracket_roles=None, model_system=False,
-                                 segment_controls=None, quote_settled=None,
+                                 segment_controls=None, quote_resolutions=None,
                                  resolutions=None, segment_chunk_counts=None):
     """A valid saved prefix covers exactly the committed chunks, no more.
 
     With `segment_controls`, a chunk the Step 1 gate accepted from the model
     may differ from its source as far as that gate allows (#3250).
-    `quote_settled` says, per chunk, whether the quote marks settled it
-    without the model; the caller recomputes it from the source
-    (`three_pass_generate.get_quote_settled_chunks`) and never reads it from
-    the checkpoint. The checkpoint's own `resolutions` can only refuse: each
-    must agree with that decision. Without `quote_settled` only the exact
-    comparison applies."""
+    `quote_resolutions` gives, per chunk, the quote-mark resolution the source
+    and saved controls settle it with, or None when the model decides; the
+    caller recomputes it (`three_pass_generate.get_step1_quote_resolutions`)
+    and never reads it from the checkpoint. The checkpoint's own `resolutions`
+    can only refuse: each must agree with that decision. Without
+    `quote_resolutions` only the exact comparison applies."""
     if not isinstance(segmented, list) or type(chunks_done) is not int:
         return False
     if segment_chunk_counts is not None:
@@ -5697,13 +5748,16 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     if _matches_exact_completed_prefix(
             segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system):
-        return True
+        # Exact rows need no gate, but a label present in the checkpoint can
+        # still refuse when it disagrees with the recomputed quote decision.
+        expected = _get_expected_resolutions(quote_resolutions, chunks_done)
+        return expected is None or _are_exact_resolutions_consistent(resolutions, expected)
     if segment_controls is None:
         return False
     return _matches_accepted_completed_prefix(
         segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
         bracket_roles=bracket_roles, model_system=model_system,
-        segment_controls=segment_controls, quote_settled=quote_settled,
+        segment_controls=segment_controls, quote_resolutions=quote_resolutions,
         resolutions=resolutions, segment_chunk_counts=segment_chunk_counts)
 
 

@@ -85,7 +85,8 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           validate_instruct, index_head_check, coerce_index,
                           DELIVERY_DIRECTIONS,
                           analyze_outer_quote_regions, split_outer_quote_regions,
-                          QUOTE_MARKS)
+                          QUOTE_MARKS, QUOTE_PRESEGMENTED, QUOTE_PRESEGMENTED_REPAIRED,
+                          QUOTE_PRESEGMENTED_CONTINUATION, QUOTE_FORCED)
 from review_script import normalize_text
 from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
@@ -2047,9 +2048,9 @@ def get_step1_quote_decisions(chunks, controls, quote_analyses=None, *, count=No
         for chunk, analysis in pairs]
 
 
-def get_quote_settled_chunks(chunks, controls, count=None):
-    """-> one bool per chunk: True when its quote marks settled Step 1 without the model."""
-    return [regions is not None for regions, _, _ in get_step1_quote_decisions(chunks, controls, count=count)]
+def get_step1_quote_resolutions(chunks, controls, count=None):
+    """-> one per chunk: the Step 1 resolution its quote marks settle, or None when the model decides."""
+    return [resolution for _, resolution, _ in get_step1_quote_decisions(chunks, controls, count=count)]
 
 
 def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted_must_be_narrator,
@@ -2107,7 +2108,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
                 unquoted_must_be_narrator=unquoted_must_be_narrator)
             if not quality["passed"]:
                 _report_quote_gate_not_met(quality)
-            return regions, "quote_forced", "single_quote_split_unvouched"
+            return regions, QUOTE_FORCED, "single_quote_split_unvouched"
     if mode == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis, title_context=title_context)
     regions = analysis["regions"]
@@ -2117,7 +2118,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
             and not analysis.get("initial_depth") and not analysis.get("final_depth")
             and not has_quote_boundaries(analysis)):
         if validate_segment_quality(chunk, regions, quote_analysis=analysis)["passed"]:
-            return regions, "quote_presegmented", "html_markup"
+            return regions, QUOTE_PRESEGMENTED, "html_markup"
     if has_quote_boundaries(analysis):
         quality = validate_segment_quality(
             chunk, regions, quote_analysis=analysis,
@@ -2132,10 +2133,10 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
             # quote needed a role other than its default (#2735).
             reason = ("auto_quote_roles_agree" if spans else "auto_quote_roles_skipped_no_auto_quote_spans"
                       if policy else "segment_gate_passed")
-            return regions, ("quote_presegmented_repaired" if analysis["repairs"]
-                             else "quote_presegmented_continuation"
+            return regions, (QUOTE_PRESEGMENTED_REPAIRED if analysis["repairs"]
+                             else QUOTE_PRESEGMENTED_CONTINUATION
                              if (analysis.get("initial_depth") or analysis.get("final_depth"))
-                             else "quote_presegmented"), reason
+                             else QUOTE_PRESEGMENTED), reason
         if mode == "quotes":
             _report_quote_gate_not_met(quality)
         reason = "segment_gate_failed"
@@ -2144,9 +2145,9 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
     if mode != "quotes":
         return None, None, reason
     if regions:
-        return regions, "quote_forced", reason
+        return regions, QUOTE_FORCED, reason
     return [{"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR",
-             "text": chunk.strip()}], "quote_forced", reason
+             "text": chunk.strip()}], QUOTE_FORCED, reason
 
 
 # Progress lines the Script tab's activity row and core._compute_eta both
@@ -2880,7 +2881,7 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
                 segmented, chunks, count,
                 auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles"),
                 model_system=is_model_system_allowed(controls), segment_controls=controls,
-                quote_settled=get_quote_settled_chunks(chunks, controls, count),
+                quote_resolutions=get_step1_quote_resolutions(chunks, controls, count),
                 resolutions=resolutions, segment_chunk_counts=chunk_counts):
             raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut

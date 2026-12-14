@@ -87,7 +87,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_receipt_checkpoint_fingerprint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
-                                  get_quote_settled_chunks, is_spec_literal_source_preserving,
+                                  get_step1_quote_resolutions, is_spec_literal_source_preserving,
                                   iter_chunk_quote_analyses, get_saved_plan_fields,
                                   get_segment_auto_quote_policy, get_inert_parser_fields,
                                   get_segment_chunk_digests,
@@ -4932,7 +4932,7 @@ def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=F
             chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec),
             bracket_roles=spec["params"].get("bracket_roles"), model_system=is_model_system_allowed(spec["params"]),
             segment_controls=segment_controls,
-            quote_settled=get_quote_settled_chunks(chunk_texts, segment_controls, chunks_done),
+            quote_resolutions=get_step1_quote_resolutions(chunk_texts, segment_controls, chunks_done),
             resolutions=checkpoint.get('resolutions'),
             segment_chunk_counts=checkpoint.get('segment_chunk_counts')):
         _refuse_recovery_evidence(field='checkpoint.segmented')
@@ -6034,9 +6034,11 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     auto_quote_roles=policy if view and view.get("auto_quote_spans") else False,
                     quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted))
             # A dropped run of words (#1921) triggers retries during generation;
-            # a pasted recovery reply with only that finding is accepted as before.
+            # recovery refuses those rows too (#3250), so a paste must pass the
+            # same gate the next recovery check applies. The gate report is
+            # returned so the user can fix the paste on the same page.
             for report in reports:
-                if not is_segment_quality_accepted(report, allow_missing_run=True):
+                if not is_segment_quality_accepted(report):
                     return {"accepted": False, "report": report}
             if pass_fallback and is_marks_split_unvouched(marks):
                 # Skip may not guess where the quote decision abstains, with
