@@ -919,7 +919,7 @@ def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots
         val_lower = slot['raw_value'].lower()
 
         # Shape 2: connect(ion|ing) to host <closed status word> (#3158, N3).
-        if not slot['had_colon'] and _HOST_STATUS_PREFIX_RE.match(ssh_prefix):
+        if _HOST_STATUS_PREFIX_RE.match(ssh_prefix):
             if val_lower in _HOST_STATUS_WORDS and _HOST_STATUS_FOLLOW.match(line, after_pos) is not None:
                 return slot['raw_value']
             if val_lower == 'timed' and not slot['suffix'] and _TIMED_OUT_FOLLOW.match(line, after_pos) is not None:
