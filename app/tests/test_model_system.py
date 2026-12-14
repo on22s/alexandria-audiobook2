@@ -2037,6 +2037,17 @@ class ModelSystemTests(unittest.TestCase):
                     self.assertEqual(judge(lead + "«Skill an» ’", clean, mode),
                                      judge(lead + "„ «Skill an» ’", "„ " + clean, mode))
         self.assertTrue(judge(lead + "„ «Skill an» ’", "„ Skill an ’", "auto"))
+        # A resumed checkpoint walks the saved rows the same way.
+        for auto in (False, True):
+            for kept in (False, True):
+                with self.subTest(checkpoint=auto, kept=kept):
+                    clean = "«Skill an» ’" if kept else "Skill an ’"
+                    saved = [get_rows(*rows, ("SYSTEM", text)) for text in (clean, "„ " + clean)]
+                    self.assertEqual(
+                        is_completed_prefix_matching(saved[0], [lead + "«Skill an» ’"], 1,
+                                                     auto_quote_roles=auto, model_system=True),
+                        is_completed_prefix_matching(saved[1], [lead + "„ «Skill an» ’"], 1,
+                                                     auto_quote_roles=auto, model_system=True))
 
     def test_system_reading_is_main_strict_walk_and_span_scan(self):
         # The predicate is built from main's walkers with default arguments

@@ -5567,20 +5567,17 @@ _SYSTEM_MASK_TIE_LIMIT = 8
 
 
 def _is_system_quote_mark(text, index):
-    """True when main's walkers can read `text[index]` as a quote mark as written.
+    """True when main's walkers can read the single mark `text[index]` as a quote mark as written.
 
-    A double mark unless the strict `_paired_quote_intervals` walk skips it
-    as an inch mark. A `‘` or `'` that `_is_single_quote_opener` reads as an
-    opener. A `’` or `'` that `_record_single_quote_closer` accepts, so it
-    closes a span whenever one is open there. Only an opener must pair
+    A `‘` or `'` that `_is_single_quote_opener` reads as an opener. A `’` or
+    `'` that `_record_single_quote_closer` accepts, so it closes a span
+    whenever one is open there. Only an opener must pair
     (`is_system_reading_consistent`): a closer that closes no span, such as
     `mornin’` or `Knights’`, is neutral to main. A closer with no `‘` or `'`
     before it can close nothing under any mask, since masking adds no opener,
     so the `’` of a dialect sign costs the search nothing.
     """
     char = text[index]
-    if char in _SYSTEM_DOUBLE_MARKS:
-        return not ((char in _SELF_PAIRED or char == "“") and _is_inch_mark(text, index, char))
     if char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, index):
         return True
     return (char in ("’", "'") and (text.find("‘", 0, index) >= 0 or text.find("'", 0, index) >= 0)
@@ -5974,8 +5971,7 @@ def _get_system_hidden_marks(source, masked):
     """-> the offsets of the SYSTEM marks `masked` hides in `source`; none when their lengths differ."""
     if source == masked or len(source) != len(masked):
         return frozenset()
-    return frozenset(pos for pos, (raw, seen) in enumerate(zip(source, masked))
-                     if raw != seen and raw in _SYSTEM_PAIR_MARKS)
+    return frozenset(pos for pos, (raw, seen) in enumerate(zip(source, masked)) if raw != seen)
 
 
 def _get_system_masked_source(source, positions):
