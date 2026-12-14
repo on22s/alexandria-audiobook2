@@ -478,6 +478,8 @@ class ReanchorProvenanceTests(unittest.TestCase):
             for p in (self.rewritten / "ab_test_runtime/experiments").glob("*.json")
         }
         self.assertEqual(before_bytes, after_check_bytes)
+        record_path = self.rewritten / HISTORY_REWRITE_REL
+        self.assertFalse(record_path.exists())
 
         # First run succeeds.
         with contextlib.redirect_stdout(io.StringIO()):
@@ -499,6 +501,16 @@ class ReanchorProvenanceTests(unittest.TestCase):
             for p in (self.rewritten / "ab_test_runtime/experiments").glob("*.json")
         }
         self.assertEqual(first_bytes, second_bytes)
+
+        # A record edited after the run fails --check, and a write run restores it.
+        record_bytes = record_path.read_bytes()
+        record_doc = json.loads(record_bytes)
+        record_doc["ancestry_mappings"] = []
+        record_path.write_text(json.dumps(record_doc, indent=2) + "\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertNotEqual(0, reanchor_main(cli_args + ["--check"]))
+            self.assertEqual(0, reanchor_main(cli_args))
+        self.assertEqual(record_bytes, record_path.read_bytes())
 
         # Revert one verifying block: --check must fail non-zero without writing.
         target = self.rewritten / "ab_test_runtime/experiments/clean_verified.json"
@@ -780,6 +792,8 @@ class ReanchorProvenanceTests(unittest.TestCase):
             "map_digest": lambda g: g["rewritten_from"].__setitem__("map_sha256", "1" * 64),
             "commit": lambda g: g.__setitem__("commit", commit_map[self.c1]),
             "harness": lambda g: g.__setitem__("harness_sha256", "2" * 64),
+            "unmapped commit": lambda g: g.__setitem__("commit", "e" * 40),
+            "proof": lambda g: g["harness_commit_proof"].__setitem__("trees", []),
         }
         for name, edit in edits.items():
             with self.subTest(edit=name):
@@ -957,6 +971,9 @@ class HistoryCheckReanchorTests(unittest.TestCase):
             for name, block in refused.items():
                 with self.subTest(name):
                     self.assertFalse(legacy_audit._git_commit_is_in_history(block))
+            both = self._anc_block(absent, record_parent, map_sha)
+            both["rewritten_from"] = {"commit": absent, "harness_sha256": "2" * 64, "map_sha256": map_sha}
+            self.assertFalse(legacy_audit._git_commit_is_in_history(both))
             mismatched = self._anc_block(absent, record_parent, map_sha)
             mismatched["ancestry_rewritten_to"]["from_commit"] = unlisted
             self.assertFalse(legacy_audit._git_commit_is_in_history(mismatched))
