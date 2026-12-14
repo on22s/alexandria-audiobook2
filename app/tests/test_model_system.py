@@ -2153,6 +2153,9 @@ class ModelSystemTests(unittest.TestCase):
                                  ("Title ‘Dragon’s Bane ‘’ granted by the Guards’ vote", True),
                                  ("Quest key ‘‘Dash ’ome 'o'clock' …’", True),
                                  ("Quest ‘a ‘b’", False),
+                                 # Top-level empty `''` pops with no failed range and no span,
+                                 # so its opener at 6 is uncovered.
+                                 ("Skill '' done", False),
                                  ("Quest ‘'Tis done’ now", True), ("Quest ‘'HP+10\" ’ x3", True),
                                  ("Quest ‘’Tis done’ now", True), ("Quest “a «b» c” now", True),
                                  ("Quest “a now", False), ("Quest a” now", False), ("Quest ‘a now", False),
@@ -2210,11 +2213,12 @@ class ModelSystemTests(unittest.TestCase):
                                   side_effect=lambda t, c, m, e=expected[-1]: tuple(sorted(e))):
                     self.assertEqual(expected, search(text))
         # Seed discovery reports only counted single openers outside spans, not
-        # neutral word-final apostrophes (#3130 round 16).
-        seed_text = "Sign: mornin’ doin’ goin’ “Hero."
-        seed_cands = [i for i, char in enumerate(seed_text) if char in pass_quality._SYSTEM_PAIR_MARKS]
-        self.assertEqual((seed_text.index("“"),),
-                         pass_quality._get_system_stray_seeds(seed_text, seed_cands, True))
+        # neutral word-final apostrophes or elisions (#3130 round 16).
+        for seed_text in ("Sign: mornin’ doin’ goin’ “Hero.", "Sign: players' 'em “Hero."):
+            seed_cands = [i for i, char in enumerate(seed_text) if char in pass_quality._SYSTEM_PAIR_MARKS]
+            with self.subTest(seed_text=seed_text):
+                self.assertEqual((seed_text.index("“"),),
+                                 pass_quality._get_system_stray_seeds(seed_text, seed_cands, True))
         self.assertTrue(pass_quality.is_system_reading_consistent("Notice mornin’ sign"))
         # No set of the candidates fits: nothing is masked.
         self.assertEqual([set()], search("Quest “a” ” now", [6]))
