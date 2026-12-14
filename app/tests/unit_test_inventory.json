@@ -15165,6 +15165,17 @@
     , "tests.test_readaloud_sync_followups.TerminalAcronymTests.test_split_reaches_the_packaged_smil"
     , "tests.test_readaloud_sync_followups.ZeroLengthTokenBuildTests.test_book_builds_with_zero_length_words"
   ]
+  , "test_reanchor_provenance": [
+    "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_check_harness_provenance_accepts_valid_rewritten_from_and_rejects_malformed"
+    , "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_legacy_audit_accepts_ancestry_rewritten_to_and_validates_gold_rewritten_from"
+    , "tests.test_reanchor_provenance.HistoryCheckReanchorTests.test_pdnc_context_result_rejects_malformed_gold_rewritten_from"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_gold_fixture_with_own_provenance_reanchors_before_artifact_gold_hash"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_malformed_reanchor_metadata_fails_closed"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_parse_commit_map_rejects_malformed_line_and_writes_atomically"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_reanchor_verifying_blocks_preserves_unverifiable_and_inconsistent"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_running_twice_changes_nothing_and_check_mode_catches_missed_block"
+    , "tests.test_reanchor_provenance.ReanchorProvenanceTests.test_unchanged_gold_fixture_is_kept_without_rewritten_from"
+  ]
   , "test_reasoning_budget": [
     "tests.test_reasoning_budget.NullContentTest.test_a_null_content_response_does_not_raise"
     , "tests.test_reasoning_budget.NullContentTest.test_null_content_classifies_as_escalate_then_overflow"
