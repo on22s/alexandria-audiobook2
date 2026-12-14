@@ -943,6 +943,61 @@ class ReanchorProvenanceTests(unittest.TestCase):
         target.write_bytes(good)
 
 
+    def test_block_written_after_the_rewrite_is_judged_on_the_worktree(self):
+        from experiments.manifest import HARNESS_DIGEST_SCHEME
+        from experiments.provenance import get_harness_commit_proof, get_harness_sha256_at_commit
+        from tools.audit.reanchor_provenance import reanchor_worktree
+
+        first = reanchor_worktree(
+            self.archive, self.rewritten, self.map_path, self.rewritten, check=False
+        )["provenance_blocks"]
+        new_head = _commit_reanchored_tree(self.rewritten)
+        self.assertNotIn(new_head, set(self.commit_map) | set(self.commit_map.values()))
+        artifact = self.rewritten / "ab_test_runtime/experiments/written_after_rewrite.json"
+
+        def write_and_check(harness, timestamp):
+            artifact.write_text(json.dumps({"provenance": {
+                "script": "goal_evidence_audit.py",
+                "git": {
+                    "commit": new_head,
+                    "dirty": False,
+                    "source_state": "clean",
+                    "harness_sha256": harness,
+                    "harness_sha256_scheme": HARNESS_DIGEST_SCHEME,
+                    "harness_commit_proof": get_harness_commit_proof(str(self.rewritten), new_head),
+                },
+            }}, indent=2) + "\n", encoding="utf-8", newline="\n")
+            _commit_all(self.rewritten, "artifact written after the rewrite", timestamp)
+            written = artifact.read_bytes()
+            check = reanchor_worktree(
+                self.archive, self.rewritten, self.map_path, self.rewritten, check=True
+            )
+            # A write run must leave it alone too.
+            write = reanchor_worktree(
+                self.archive, self.rewritten, self.map_path, self.rewritten, check=False
+            )
+            self.assertEqual(written, artifact.read_bytes())
+            self.assertEqual(0, write["files_modified"])
+            return check
+
+        # It verifies on the rewritten tree, so it is neither inconsistent nor missed.
+        good = write_and_check(
+            get_harness_sha256_at_commit(str(self.rewritten), new_head, scheme=HARNESS_DIGEST_SCHEME),
+            1800000001,
+        )
+        blocks = good["provenance_blocks"]
+        self.assertFalse(good["needs_update"])
+        self.assertEqual(1, blocks["written_after_rewrite"])
+        self.assertEqual(first["kept_inconsistent"], blocks["kept_inconsistent"])
+        self.assertEqual(first["kept_unverifiable"], blocks["kept_unverifiable"])
+        self.assertEqual(first["reanchored"], blocks["already_reanchored"])
+
+        # One whose harness does not match its commit is still inconsistent.
+        bad = write_and_check("0" * 64, 1800000002)
+        blocks = bad["provenance_blocks"]
+        self.assertEqual(0, blocks["written_after_rewrite"])
+        self.assertEqual(first["kept_inconsistent"] + 1, blocks["kept_inconsistent"])
+
 class HistoryCheckReanchorTests(unittest.TestCase):
     """Direct tests of provenance.py and audit_legacy_attribution.py re-anchor support."""
 

@@ -32,6 +32,11 @@ that its commit is the commit-map target of an archive commit holding the
 recorded pre-rewrite harness. Any other `rewritten_from` block the archive no
 longer confirms is counted as `rewritten_from_unconfirmed`.
 
+A block whose commit exists only in the rewritten history was written after the
+rewrite (the regenerated goal evidence audit is the first). The archive cannot
+judge it, so it is judged on the work tree, never modified, and counted as
+`written_after_rewrite` when it verifies.
+
 Writes go through `utils.atomic_json_write`. `--check` modifies nothing and
 exits non-zero if any verifiable record is not yet re-anchored, or if any
 `rewritten_from` block cannot be confirmed.
@@ -430,6 +435,7 @@ def _reanchor_git_block(
     commit_map,
     rewritten_to_archive,
     resolve_archive,
+    resolve_rewritten,
     archive_head_ancestors,
     rewritten_head_ancestors,
     vouched_ancestry_pairs,
@@ -527,6 +533,25 @@ def _reanchor_git_block(
         # its bytes, and report it so --check fails.
         stats["rewritten_from_unconfirmed"] += 1
         return False, True
+
+    if (
+        has_harness
+        and resolve_archive(git.get("commit")) is None
+        and resolve_rewritten(git.get("commit")) is not None
+    ):
+        # Written after the rewrite: its commit exists only in the rewritten
+        # history, so the archive cannot judge it. Judge it on the work tree
+        # and leave it alone.
+        status, _detail = prov_mod.check_harness_provenance(
+            block, repo=str(worktree), harness_path=harness_path
+        )
+        if status == "verified":
+            stats["written_after_rewrite"] += 1
+        elif status == "inconsistent":
+            stats["kept_inconsistent"] += 1
+        else:
+            stats["kept_unverifiable"] += 1
+        return False, False
 
     if has_harness:
         orig_status, target = _expected_reanchored_block(
@@ -714,6 +739,7 @@ def reanchor_worktree(
     rewritten_head_ancestors = set(
         _git_output(worktree, "rev-list", "HEAD").decode("ascii").splitlines()
     )
+    resolve_rewritten = _build_commit_resolver(rewritten_head_ancestors)
 
     tracked = [
         item.decode("utf-8", "surrogateescape")
@@ -761,6 +787,7 @@ def reanchor_worktree(
         "reanchored_unrecheckable": 0,
         "rewritten_from_unconfirmed": 0,
         "unchanged_verified": 0,
+        "written_after_rewrite": 0,
         "missed_in_check": 0,
         "kept_unverifiable": 0,
         "kept_inconsistent": 0,
@@ -804,6 +831,7 @@ def reanchor_worktree(
                     commit_map,
                     rewritten_to_archive,
                     resolve_archive,
+                    resolve_rewritten,
                     archive_head_ancestors,
                     rewritten_head_ancestors,
                     vouched_ancestry_pairs,
