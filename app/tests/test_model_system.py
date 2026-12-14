@@ -1611,14 +1611,14 @@ class ModelSystemTests(unittest.TestCase):
             ("«Notice « “„Quest »Skill Hero«”” acquired", " Notice   “„Quest »Skill Hero«”” acquired",
              ("llm", "lexical", "auto")),
             ("Quest „“ring ring“ now", "Quest „ ring ring“ now", ("llm", "lexical", "auto")),
-            ("Quest „“ ring ring“ now", "Quest „  ring ring“ now", ("llm", "lexical", "auto")),
+            ("Quest „“ ring ring“ now", "Quest „“ ring ring  now", ("llm", "lexical", "auto")),
             ("Quest „the »key “ now", "Quest „the  key “ now", ("llm", "lexical", "auto")),
             ('Quest »wait "Find 「wait gold Skill"« acquired', 'Quest »wait "Find  wait gold Skill"« acquired',
              ("llm", "lexical", "auto")),
             ("Skill “„ring “ring mark“ Hero” done", "Skill “„ring  ring mark“ Hero” done",
              ("llm", "lexical", "auto")),
-            ("Quest ‘Find “the’ key” now", "Quest  Find “the  key” now", ("llm", "lexical", "auto")),
-            ("Skill ‘‘wait wait’ done", "Skill  ‘wait wait’ done", ("auto",)),
+            ("Quest ‘Find “the’ key” now", None, ("llm", "lexical", "auto")),
+            ("Skill ‘‘wait wait’ done", None, ("auto",)),
             ("Notice ’'key Dash ring the' now", "Notice  'key Dash ring the' now", ("auto",)),
         )
         for message, masked, modes in cases:
@@ -1678,30 +1678,189 @@ class ModelSystemTests(unittest.TestCase):
                 self.assertFalse(tp.validate_segment_for_params(cross_line, short, params)["passed"])
                 self.assertFalse(tp.validate_segment_for_params(cross_line, narr_short, params)["passed"])
 
-    def test_long_single_quote_stray_message_runs_in_linear_time(self):
-        # Single-quote set-aside must stay linear on a 9,000-character message
-        # with 1,500 stray marks (#3130 round 12).
-        for message, masked, modes in (
-                ("Skill " + "‘Dash " * 1500 + "‘Hero’ acquired.",
-                 "Skill " + " Dash " * 1500 + "‘Hero’ acquired.", ("auto",)),
-                ("Skill ‘Hero’ " + "'em " * 1500 + "acquired.",
-                 "Skill ‘Hero’ " + " em " * 1500 + "acquired.", ("auto",))):
+    def test_empty_and_blank_pairs_keep_quote_region_unmasked(self):
+        # Main's `_paired_quote_intervals` pairs empty and whitespace-only pairs.
+        # SYSTEM pairing uses the same function, so nothing is masked and flips
+        # stay refused across all three modes (#3130 round 13, finding 1).
+        import pass_quality
+        messages = (
+            "Title: 「 」",
+            "Name: “ ”",
+            "Quest Level up « »",
+            "Quest «» now",
+            "Quest „“ now",
+            "Quest “” now",
+            'Quest "" now',
+            "Quest ＂＂ now",
+        )
+        for message in messages:
             source = f"Bob nodded.\n\n{message}"
             faithful = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
             flip = get_rows(("SPOKEN", "Bob nodded."), ("SYSTEM", message))
-            start = time.monotonic()
+            for mode in ("llm", "lexical", "auto"):
+                params = support.get_params(mode, model_system=True)
+                policy = tp.get_segment_auto_quote_policy(params)
+                analysis = next(tp.iter_chunk_quote_analyses(
+                    [source], auto_quote_roles=policy, bracket_roles=params.bracket_roles))
+                with self.subTest(message=message, mode=mode):
+                    view = get_system_quote_analysis(source, faithful, analysis, auto_quote_roles=policy)
+                    self.assertIsNone(view.get("system_masked_source"))
+                    self.assertEqual({}, pass_quality._get_system_literal_marks(source, faithful))
+                    self.assertTrue(tp.validate_segment_for_params(source, faithful, params, analysis)["passed"])
+                    self.assertFalse(tp.validate_segment_for_params(source, flip, params, analysis)["passed"])
+
+    def test_guillemet_stray_in_single_pair_elisions_and_generator_shapes(self):
+        # Round 13 finding 2: stray guillemet inside `»…«` inside a single pair
+        # (2a), elision apostrophe after a single opener (2b), and the two
+        # score12 generator cases keep all paired marks unmasked and refuse flips.
+        import pass_quality
+
+        def judge(source, rows, mode, *, on=True):
+            params = support.get_params(mode, **({"model_system": True} if on else {}))
+            policy = tp.get_segment_auto_quote_policy(params)
+            analysis = next(tp.iter_chunk_quote_analyses(
+                [source], auto_quote_roles=policy, bracket_roles=params.bracket_roles))
+            return tp.validate_segment_for_params(source, get_rows(*rows), params, analysis)["passed"]
+
+        # 2a: stray `»` inside `»…«` inside `‘…’` (alone and with a later speech turn).
+        msg_2a = "Skill gold ‘»Go!» Go!«’ done"
+        src_2a = f"Bob nodded.\n\n{msg_2a}"
+        faith_2a = [("NARRATOR", "Bob nodded."), ("SYSTEM", msg_2a)]
+        flip_2a = [("SPOKEN", "Bob nodded."), ("SYSTEM", msg_2a)]
+        view_2a = get_system_quote_analysis(src_2a, get_rows(*faith_2a),
+                                            pass_quality.analyze_outer_quote_regions(src_2a))
+        with self.subTest(case="2a-mask"):
+            self.assertEqual("Bob nodded.\n\nSkill gold ‘»Go!  Go!«’ done", view_2a.get("system_masked_source"))
+        for mode in ("llm", "lexical", "auto"):
+            with self.subTest(case="2a-alone", mode=mode):
+                self.assertTrue(judge(src_2a, faith_2a, mode))
+                self.assertFalse(judge(src_2a, flip_2a, mode))
+
+        msg_2a_turn = "Skill level gold ‘»Run!» Run!«’. done!"
+        src_2a_turn = f"Bob nodded.\n\n{msg_2a_turn}\n\n“Run!” Mara said."
+        faith_2a_turn = [("NARRATOR", "Bob nodded."), ("SYSTEM", msg_2a_turn),
+                         ("SPOKEN", "Run!"), ("NARRATOR", "Mara said.")]
+        flip_a_2a_turn = [("SPOKEN", "Bob nodded."), ("SYSTEM", msg_2a_turn),
+                          ("SPOKEN", "Run!"), ("NARRATOR", "Mara said.")]
+        flip_b_2a_turn = [("NARRATOR", "Bob nodded."), ("SYSTEM", msg_2a_turn),
+                          ("NARRATOR", "Run!"), ("NARRATOR", "Mara said.")]
+        for mode in ("llm", "lexical", "auto"):
+            with self.subTest(case="2a-turn", mode=mode):
+                self.assertTrue(judge(src_2a_turn, faith_2a_turn, mode))
+                self.assertFalse(judge(src_2a_turn, flip_a_2a_turn, mode))
+                self.assertFalse(judge(src_2a_turn, flip_b_2a_turn, mode))
+
+        # 2b: elision apostrophe directly after a single opener (never masked).
+        for msg_2b in ("Quest ‘’Tis done’ now", "Notice ''Tis done' now", "Skill ''em' Quest acquired."):
+            src_2b = f"Bob nodded.\n\n{msg_2b}"
+            faith_2b = [("NARRATOR", "Bob nodded."), ("SYSTEM", msg_2b)]
+            flip_2b = [("SPOKEN", "Bob nodded."), ("SYSTEM", msg_2b)]
+            flip_2b_off = [("SPOKEN", "Bob nodded."), ("NARRATOR", msg_2b)]
+            for mode in ("llm", "lexical", "auto"):
+                params = support.get_params(mode, model_system=True)
+                policy = tp.get_segment_auto_quote_policy(params)
+                analysis = next(tp.iter_chunk_quote_analyses(
+                    [src_2b], auto_quote_roles=policy, bracket_roles=params.bracket_roles))
+                with self.subTest(case="2b", message=msg_2b, mode=mode):
+                    view = get_system_quote_analysis(src_2b, get_rows(*faith_2b), analysis, auto_quote_roles=policy)
+                    self.assertIsNone(view.get("system_masked_source"))
+                    self.assertTrue(judge(src_2b, faith_2b, mode))
+                    self.assertEqual(judge(src_2b, flip_2b_off, mode, on=False), judge(src_2b, flip_2b, mode))
+                    if mode == "auto":
+                        self.assertFalse(judge(src_2b, flip_2b, mode))
+
+        # Score12 generator case 1 (long tail layout) and case 2 (German + non-German strays).
+        msg_tail = (
+            'Notice x2 the "Run! wait? ＂’twas Hero… 「key \'em」 key. '
+            '『now, ring』.”『＂,"! level 「『don\'t Quest "level level"』 now,＂ 」 key'
+        )
+        src_tail = f"{msg_tail}\n\nBob nodded."
+        faith_tail = [("SYSTEM", msg_tail), ("NARRATOR", "Bob nodded.")]
+        flip_tail = [("SYSTEM", msg_tail), ("SPOKEN", "Bob nodded.")]
+        for mode in ("llm", "lexical", "auto"):
+            with self.subTest(case="gen-tail", mode=mode):
+                self.assertTrue(judge(src_tail, faith_tail, mode))
+                self.assertFalse(judge(src_tail, flip_tail, mode))
+
+        msg_german = "Quest „'em ’twas “＂Hero… Hero…＂」”＂ Run!“ 'ring“ key.', done!"
+        src_german = f"Bob nodded.\n\n{msg_german}\n\n“Run!” Mara said."
+        faith_german = [("NARRATOR", "Bob nodded."), ("SYSTEM", msg_german),
+                        ("SPOKEN", "Run!"), ("NARRATOR", "Mara said.")]
+        flip_a_german = [("SPOKEN", "Bob nodded."), ("SYSTEM", msg_german),
+                         ("SPOKEN", "Run!"), ("NARRATOR", "Mara said.")]
+        flip_b_german = [("NARRATOR", "Bob nodded."), ("SYSTEM", msg_german),
+                         ("NARRATOR", "Run!"), ("NARRATOR", "Mara said.")]
+        for mode in ("llm", "lexical", "auto"):
+            with self.subTest(case="gen-german", mode=mode):
+                self.assertTrue(judge(src_german, faith_german, mode))
+                self.assertFalse(judge(src_german, flip_a_german, mode))
+                self.assertFalse(judge(src_german, flip_b_german, mode))
+
+        # Additional edge shapes pinned from round 13 generators and mutants:
+        # closer-shaped guillemet stray without enclosing single quote, nested
+        # single quote with stray `’`, German opener-shaped stray `”`, and
+        # German deeper closer before a second English pair.
+        for msg_extra, expected_extra in (
+                ("Quest »Go!» Go!« now", "Quest »Go!  Go!« now"),
+                ("Notice Run! Quest ‘x2 x2 'don't x2’', ring’ now",
+                 "Notice Run! Quest ‘x2 x2 'don't x2 ', ring’ now"),
+                ('Quest Dash „＂Run! "gate" ‘Hero…’!＂ ”Run!”!',
+                 'Quest Dash „＂Run! "gate" ‘Hero…’!＂  Run!”!'),
+                ("Quest Find „the »key“ “ok” now", "Quest Find „the  key“ “ok” now")):
+            src_extra = f"Bob nodded.\n\n{msg_extra}"
+            faith_extra = [("NARRATOR", "Bob nodded."), ("SYSTEM", msg_extra)]
+            flip_extra = [("SPOKEN", "Bob nodded."), ("SYSTEM", msg_extra)]
+            view_extra = get_system_quote_analysis(
+                src_extra, get_rows(*faith_extra), pass_quality.analyze_outer_quote_regions(src_extra))
+            with self.subTest(case="extra", message=msg_extra):
+                self.assertEqual(f"Bob nodded.\n\n{expected_extra}", view_extra.get("system_masked_source"))
+                self.assertTrue(judge(src_extra, faith_extra, "auto"))
+                flip_extra_off = [("SPOKEN", "Bob nodded."), ("NARRATOR", msg_extra)]
+                if not judge(src_extra, flip_extra_off, "auto", on=False):
+                    self.assertFalse(judge(src_extra, flip_extra, "auto"))
+
+    def test_long_single_quote_stray_message_runs_in_linear_time(self):
+        # Single-quote and German-stray pairing must stay linear (ratio check on
+        # 1,500 vs 3,000 marks rather than a fixed wall-clock bound on the whole
+        # gate, #3130 round 13 nit 4 & nit 5), and elision apostrophes stay unmasked.
+        import pass_quality
+
+        def time_call(fn):
+            start = time.perf_counter()
+            fn()
+            return time.perf_counter() - start
+
+        # Direct ratio checks on the pairing functions (1,500 vs 3,000 marks).
+        s_1500 = "Skill " + "‘Dash " * 1500 + "‘Hero’ acquired."
+        s_3000 = "Skill " + "‘Dash " * 3000 + "‘Hero’ acquired."
+        t_s1 = time_call(lambda: pass_quality._get_system_single_pairs(s_1500))
+        t_s2 = time_call(lambda: pass_quality._get_system_single_pairs(s_3000))
+        self.assertLessEqual(t_s2, max(t_s1 * 3.0, 0.05),
+                             f"Single-quote pairing grew superlinearly: 1500={t_s1:.4f}s 3000={t_s2:.4f}s")
+
+        g_1500 = "Quest " + "„ " * 1500 + "„key“ now"
+        g_3000 = "Quest " + "„ " * 3000 + "„key“ now"
+        t_g1 = time_call(lambda: pass_quality._get_system_double_pairs(g_1500))
+        t_g2 = time_call(lambda: pass_quality._get_system_double_pairs(g_3000))
+        self.assertLessEqual(t_g2, max(t_g1 * 3.0, 0.05),
+                             f"German-stray double pairing grew superlinearly: 1500={t_g1:.4f}s 3000={t_g2:.4f}s")
+
+        for message, masked, modes in (
+                (s_1500, "Skill " + " Dash " * 1500 + "‘Hero’ acquired.", ("auto",)),
+                ("Skill ‘Hero’ " + "'em " * 1500 + "acquired.", None, ("auto",))):
+            source = f"Bob nodded.\n\n{message}"
+            faithful = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", message))
+            flip = get_rows(("SPOKEN", "Bob nodded."), ("SYSTEM", message))
             for mode in ("llm", "auto"):
                 params = support.get_params(mode, model_system=True)
-                analysis = next(tp.iter_chunk_quote_analyses(
-                    [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
-                view = get_system_quote_analysis(
-                    source, faithful, analysis, auto_quote_roles=tp.get_segment_auto_quote_policy(params))
-                self.assertEqual(f"Bob nodded.\n\n{masked}", view["system_masked_source"])
+                policy = tp.get_segment_auto_quote_policy(params)
+                analysis = next(tp.iter_chunk_quote_analyses([source], auto_quote_roles=policy))
+                view = get_system_quote_analysis(source, faithful, analysis, auto_quote_roles=policy)
+                expected = None if masked is None else f"Bob nodded.\n\n{masked}"
+                self.assertEqual(expected, view.get("system_masked_source"))
                 self.assertTrue(tp.validate_segment_for_params(source, faithful, params, analysis)["passed"])
                 if mode in modes:
                     self.assertFalse(tp.validate_segment_for_params(source, flip, params, analysis)["passed"])
-            elapsed = time.monotonic() - start
-            self.assertLess(elapsed, 2.0, f"Single-quote set-aside took {elapsed:.2f}s on {len(message)} chars")
 
     def test_label_prefixed_cjk_message_keeps_its_label_in_a_system_row(self):
         # A row that keeps the printed name is read against the chunk as written.
