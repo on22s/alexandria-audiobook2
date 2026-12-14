@@ -5615,25 +5615,6 @@ def is_system_reading_consistent(text, *, mixed_siblings=True):
             and _is_system_single_reading_consistent(text, mixed_siblings))
 
 
-def _get_system_stray_seeds(text, candidates, mixed_siblings):
-    """-> the candidates main's own walks report as unpaired, in offset order.
-
-    The ends of each `unpaired` stretch of the double walk and every single
-    opener inside a failed range of the single scan.
-    """
-    unpaired = []
-    _paired_quote_intervals(text, 0, len(text), unpaired=unpaired)
-    reported = {pos for begin, end in unpaired for pos in (begin, end - 1)}
-    failed_ranges = _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[1]
-    if failed_ranges:
-        for index in candidates:
-            if (text[index] in _SINGLE_QUOTE_OPEN_CLOSE
-                    and any(begin <= index < end for begin, end in failed_ranges)
-                    and _is_single_quote_opener(text, index)):
-                reported.add(index)
-    return tuple(index for index in candidates if index in reported)
-
-
 def _get_system_forced_marks(text, candidates):
     """-> the candidates every consistent mask holds, in offset order.
 
@@ -5670,12 +5651,11 @@ def get_system_stray_marks(text, candidates, *, mixed_siblings=True):
     Sizes are tried in increasing order. Each set is listed, lowest offsets
     first: the gate reads the chunk once per set (`_SYSTEM_MASK_TIE_LIMIT`).
     The marks every consistent set holds (`_get_system_forced_marks`) are
-    masked before the search, so they cost no combinations. The set main's
-    own walks report as unpaired is checked first: when it is consistent it
-    bounds the size. `[set()]` when no set of candidates fits: the
-    inconsistency is not in these marks, so none is masked. None when the
-    search would read more than `_SYSTEM_MASK_SEARCH_BUDGET` characters or
-    find more than `_SYSTEM_MASK_TIE_LIMIT` sets: the marks are unverifiable.
+    masked before the search, so they cost no combinations. `[set()]` when
+    no set of candidates fits: the inconsistency is not in these marks, so
+    none is masked. None when the search would read more than
+    `_SYSTEM_MASK_SEARCH_BUDGET` characters or find more than
+    `_SYSTEM_MASK_TIE_LIMIT` sets: the marks are unverifiable.
     """
     candidates = tuple(sorted(candidates))
     spent = 0
@@ -5692,27 +5672,13 @@ def get_system_stray_marks(text, candidates, *, mixed_siblings=True):
     spent += len(text)
     forced = _get_system_forced_marks(text, candidates)
     rest = tuple(index for index in candidates if index not in forced)
-    largest = len(rest)
-    # The double walk with an `unpaired` list restarts once per stretch, so
-    # charge one read of the text per double mark before running it.
-    seed_cost = len(text) * (2 + sum(1 for index in candidates if text[index] in _SYSTEM_DOUBLE_MARKS))
-    seeds = None
-    if spent + seed_cost + len(text) <= _SYSTEM_MASK_SEARCH_BUDGET:
-        spent += seed_cost
-        seeds = _get_system_stray_seeds(text, candidates, mixed_siblings)
-        if seeds and set(forced) <= set(seeds) and is_consistent(seeds):
-            seeds = tuple(index for index in seeds if index not in forced)
-            largest = len(seeds)
-        else:
-            seeds = None
     found = []
-    for size in range(0 if forced else 1, largest + 1):
+    for size in range(0 if forced else 1, len(rest) + 1):
         for combo in itertools.combinations(rest, size):
-            if combo != seeds:
-                if spent + len(text) > _SYSTEM_MASK_SEARCH_BUDGET:
-                    return None
-                if not is_consistent(forced + combo):
-                    continue
+            if spent + len(text) > _SYSTEM_MASK_SEARCH_BUDGET:
+                return None
+            if not is_consistent(forced + combo):
+                continue
             found.append(set(forced + combo))
             if len(found) > _SYSTEM_MASK_TIE_LIMIT:
                 return None
@@ -5761,6 +5727,33 @@ def _get_folded_word_offsets(text):
     # tokens() composes the whole text. Composing per base character can
     # leave a pair such as conjoining jamo apart, but in the same word.
     return "".join(folded), starts, ends
+
+
+def _is_system_mark_paired_outside(source, position, low, high):
+    """True when main's double walk pairs the mark at `position` outside a SYSTEM window (#3130).
+
+    The walk is `_paired_quote_intervals`, strict, over the paragraph that
+    holds the window, with the window's own marks (`low` to `high`) left out.
+    It runs again inside the pair that holds `position`, so a nested pair
+    counts too. A mark it pairs belongs to another quotation on the line
+    (`" Run! " „Skill …`), and the window must not take it. A mark it leaves
+    unpaired may be the row's dropped outer mark.
+    """
+    start = 0
+    for blank in _BLANK_LINE.finditer(source, 0, low):
+        start = blank.end()
+    blank = _BLANK_LINE.search(source, high)
+    end = len(source) if blank is None else blank.start()
+    window = range(low, high)
+    while True:
+        for left, right in _paired_quote_intervals(source, start, end, unpaired=[], content_marks=window):
+            if position in (left, right):
+                return True
+            if left < position < right:
+                start, end = left + 1, right
+                break
+        else:
+            return False
 
 
 def _get_system_literal_marks(source, entries, *, first=None, mixed_siblings=True):
@@ -5878,7 +5871,8 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
             # An inline whole-quoted row may put a space after its opener
             # (`« „Quest „Old Mill“ done»`, `『 „Skill ...』`) or before its
             # closer. When one edge took a dropped outer mark, cross spaces on
-            # the same line to the mark that pairs with it (#3130 round 17).
+            # the same line to a mark that pairs with it, unless main's double
+            # walk gives that mark to another quotation (#3130 rounds 17, 18).
             left_added = source[low:left_before]
             right_added = source[right_before:high]
             openers = {o for c in right_added for o in _SYSTEM_DOUBLE_CLOSER_OPENERS.get(c, ())}
@@ -5886,18 +5880,16 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
                 probe = low
                 while probe > line_start and source[probe - 1].isspace():
                     probe -= 1
-                if probe > line_start and source[probe - 1] in openers and (
-                        probe - 1 == line_start or source[probe - 2].isspace()
-                        or source[probe - 1] not in _SYSTEM_DOUBLE_CLOSER_OPENERS):
+                if (probe > line_start and source[probe - 1] in openers
+                        and not _is_system_mark_paired_outside(source, probe - 1, low, high)):
                     low = probe - 1
             closers = {c for o in left_added for c in _SYSTEM_DOUBLE_OPENER_CLOSERS.get(o, ())}
             if closers and high < line_end and source[high].isspace():
                 probe = high
                 while probe < line_end and source[probe].isspace():
                     probe += 1
-                if probe < line_end and source[probe] in closers and (
-                        probe + 1 == line_end or source[probe + 1].isspace()
-                        or source[probe] not in _SYSTEM_DOUBLE_OPENER_CLOSERS):
+                if (probe < line_end and source[probe] in closers
+                        and not _is_system_mark_paired_outside(source, probe, low, high)):
                     high = probe + 1
         window = source[low:high]
         # Only this row's own marks may be masked: the smallest set that makes
