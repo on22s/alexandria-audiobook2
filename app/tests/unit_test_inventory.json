@@ -11952,6 +11952,7 @@
     , "tests.test_model_system.ModelSystemTests.test_paste_after_literal_mark_preserves_auto_term"
     , "tests.test_model_system.ModelSystemTests.test_paste_after_system_opener_keeps_angle_speech"
     , "tests.test_model_system.ModelSystemTests.test_paste_and_retry_use_the_admitted_choice"
+    , "tests.test_model_system.ModelSystemTests.test_paste_must_pass_under_every_smallest_system_mask"
     , "tests.test_model_system.ModelSystemTests.test_paste_without_admitted_records_keeps_auto_policy_without_literal_marks"
     , "tests.test_model_system.ModelSystemTests.test_prefix_preserves_line_break_after_spaced_system_symbol"
     , "tests.test_model_system.ModelSystemTests.test_quoted_system_drops_outer_marks_and_keeps_brackets"
