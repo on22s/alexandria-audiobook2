@@ -1961,7 +1961,10 @@ class ModelSystemTests(unittest.TestCase):
                                  ("Quest ‘’Tis done’ now", True), ("Quest “a «b» c” now", True),
                                  ("Quest “a now", False), ("Quest a” now", False), ("Quest ‘a now", False),
                                  ("Quest «\" »", False), ("Quest “a «b c” now", False), ("Quest ‘a ’ b’ now", False),
-                                 ("Quest ‘a b' c’ now", False)):
+                                 ("Quest ‘a b' c’ now", False),
+                                 # The walk pairs `„…“` here, but read alone the
+                                 # inside of `「…“` is unbalanced.
+                                 ("Skill „Hero… “level” x2“  「ring」“  x3", False)):
             with self.subTest(text=text):
                 self.assertEqual(consistent, pass_quality.is_system_reading_consistent(text))
 
@@ -1980,7 +1983,7 @@ class ModelSystemTests(unittest.TestCase):
         cases = (("Quest “a” now", set()), ("Quest »Go!» Go!« now", {6}), ('Quest "Find the “key””', {6, 20}),
                  ("Quest „“ ring ring“ now", {7}), ('Quest " “Find the key” » ” now', {6, 21, 23}),
                  ("Skill ''Dash done", {6, 7}), ("Skill ‘‘wait wait’ done", {6}),
-                 ("Quest ‘'HP+10\"'’ \"’Twas\" x3", {6, 15}))
+                 ("Quest ‘'HP+10\"'’ \"’Twas\" x3", {6, 15}), ("Skill „Hero… “level” x2“ “「ring」“『 x3", {23, 25, 33}))
         for text, expected in cases:
             with self.subTest(text=text):
                 self.assertEqual(expected, search(text))
