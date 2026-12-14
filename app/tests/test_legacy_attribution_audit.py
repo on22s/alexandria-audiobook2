@@ -56,6 +56,11 @@ class LegacyAttributionAuditTests(unittest.TestCase):
         name = next(row['artifact'] for row in structural['artifacts']
                     if row['classification'] == 'provisional')
         doc = json.loads(Path(audit.EXPERIMENTS, name).read_text())
+        # The fixture repositories below have no history_rewrite.json record,
+        # so rewrite metadata from the committed artifact would fail closed
+        # and hide the ancestry answer this test is about.
+        doc['meta']['git'].pop('rewritten_from', None)
+        doc['meta']['git'].pop('ancestry_rewritten_to', None)
         with tempfile.TemporaryDirectory() as tmp:
             original = Path(tmp, 'original')
             clone = Path(tmp, 'clone')
