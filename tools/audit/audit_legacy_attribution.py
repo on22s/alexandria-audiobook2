@@ -14,6 +14,11 @@ sys.path.insert(0, REPO)
 sys.path.insert(0, os.path.join(REPO, "app"))
 from tools.audit.audit_experiment_artifacts import tracked_state  # noqa: E402
 from experiments.manifest import ExperimentRecord  # noqa: E402
+from experiments.provenance import (  # noqa: E402
+    is_valid_ancestry_rewritten_to,
+    is_valid_gold_rewritten_from,
+    is_valid_rewritten_from,
+)
 from experiments.scoring import alias_groups, same_speaker  # noqa: E402
 
 STRUCTURAL = os.path.join(
@@ -75,6 +80,38 @@ def _commit_is_in_history(commit):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.returncode == 0 if result.returncode in (0, 1) else None
+
+
+def _git_commit_is_in_history(git):
+    """Check whether a git provenance block's commit is an ancestor of HEAD.
+
+    Accepts re-anchored blocks (`rewritten_from` on verified blocks whose
+    `commit` was updated, and `ancestry_rewritten_to` on unverifiable dirty
+    blocks whose `commit` was kept untouched). Fails closed if re-anchor
+    metadata is malformed.
+    """
+    if not isinstance(git, dict):
+        return False
+    if "rewritten_from" in git and not is_valid_rewritten_from(git["rewritten_from"]):
+        return False
+    commit = git.get("commit")
+    in_history = _commit_is_in_history(commit)
+    if in_history is True:
+        return True
+    if "ancestry_rewritten_to" in git:
+        ancestry = git["ancestry_rewritten_to"]
+        if not is_valid_ancestry_rewritten_to(ancestry, commit):
+            return False
+        return _commit_is_in_history(ancestry["commit"])
+    return in_history
+
+
+def _gold_hash_matches(raw_sha256, meta):
+    """Compare a gold fixture digest against recorded meta, validating re-anchor state."""
+    if "gold_rewritten_from" in meta and not is_valid_gold_rewritten_from(
+            meta["gold_rewritten_from"]):
+        return False
+    return raw_sha256 == meta.get("gold_sha256")
 
 
 def is_path_within_repo(path):
@@ -345,7 +382,7 @@ def _current_gold(meta, rows):
         correctness_changed += rescored != bool(row.get("correct"))
     result.update({
         "available": True,
-        "hash_changed": _sha256(raw) != meta.get("gold_sha256"),
+        "hash_changed": not _gold_hash_matches(_sha256(raw), meta),
         "line_count_changed": len(entries) != meta.get("gold_lines"),
         "missing_rows": missing,
         "expected_changed_rows": expected_changed,
@@ -378,7 +415,7 @@ def inspect_artifact(name):
     problems = list(record.validate())
     if record.summary() != doc.get("summary"):
         problems.append("saved summary differs from row recomputation")
-    in_history = _commit_is_in_history((meta.get("git") or {}).get("commit"))
+    in_history = _git_commit_is_in_history(meta.get("git") or {})
     # An unrelated local object and an object absent from a fresh clone both
     # lack verified ancestry. Their shared audit record must not depend on
     # unreachable objects retained in one checkout's object database.

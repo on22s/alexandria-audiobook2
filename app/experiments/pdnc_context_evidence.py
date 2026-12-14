@@ -83,6 +83,10 @@ def get_completed_context_result(path, bundle_path, phase, intervention, limit):
         raise ValueError("context result declares another book sample")
     with open(bundle_path, "rb") as handle:
         raw = handle.read()
+    from experiments.provenance import is_valid_gold_rewritten_from
+    if ("gold_rewritten_from" in meta
+            and not is_valid_gold_rewritten_from(meta["gold_rewritten_from"])):
+        raise ValueError("context result has malformed gold_rewritten_from metadata")
     if meta.get("gold_sha256") != hashlib.sha256(raw).hexdigest():
         raise ValueError("context result does not match its input bundle")
     bundle = json.loads(raw)
