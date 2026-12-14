@@ -610,6 +610,8 @@ class DiagnosticLogs(unittest.TestCase):
              'Connection closed by invalid user <redacted> <redacted> port 22'),
             ('Connection closed by invalid user zq7user from 10.0.7.7 port 22',
              'Connection closed by invalid user <redacted> from <redacted> port 22'),
+            ('Connection closed by invalid user zq7user from atlas port 22',
+             'Connection closed by invalid user <redacted> from <redacted> port 22'),
             ('Connection closed by invalid user zq7user,10.0.7.7 port 22',
              'Connection closed by invalid user <redacted>,<redacted> port 22'),
             ('Connection closed by invalid user zq7user host: atlas',
@@ -777,7 +779,9 @@ class DiagnosticLogs(unittest.TestCase):
              'open \u201ca.mp3\u201d and b.mp3'),
             (f'open \u2018{home_zq7}/My \u2018Q\u2019 Dir/a.mp3\u2019', 'open \u2018a.mp3\u2019'),
             (f'open \u201c{home_zq7}/My \u201d Dir/a.mp3\u201d', 'open \u201ca.mp3\u201d'),
+            (f'open \u201c{home_zq7}/My \u201d and /Other/b.mp3\u201d', 'open \u201cb.mp3\u201d'),
             (f'open \u201c{home_zq7}/My \u201d Dir/a.mp3', 'open \u201ca.mp3'),
+            ('\u2018O\u2019Brien and \u2018/srv/Zq7 Dir/a.mp3\u2019', '\u2018a.mp3\u2019'),
             (f'Cannot read \u2018{home_zq7}/Bob\u2019s Mix/Kids\u2019 Songs/a.mp3', 'Cannot read \u2018a.mp3'),
             (f"Cannot read \u2018{home_zq7}/Kids\u2019 Songs/Zoe's Dir/a.mp3", 'Cannot read \u2018a.mp3'),
             (f"Cannot read \u2018{home_zq7a}/Zq7bs\u2019 w/Zq7c'w/f.mp3 port 22", 'Cannot read \u2018f.mp3 port 22'),
@@ -1229,7 +1233,10 @@ class RouteRedactionTests(unittest.TestCase):
                       f'on {ssh_alias} and {ssh_alias.upper()} in /srv/Zq7 Dir/lms')
         timeout_stderr = f"SSH to '{ssh_alias}' failed: timed out; retry {ssh_alias}"
         oversized_tail = 'TAIL_BEYOND_BOUND_MARKER'
-        oversized_stderr = 'Permission denied ' + ('x' * (system._OPTIMIZE_STDERR_MAX_CHARS + 200)) + oversized_tail
+        oversized_stderr = (
+            'Permission denied in /srv/' + ('d/' * 1800) + 'a.mp3 '
+            + ('retry ' * 85) + oversized_tail
+        )
         cases = [
             (settings._SettingsFailure(ssh_stderr, 'ssh_exit_255'), 'ssh_exit_255', 255, 'Permission denied'),
             (settings._SettingsFailure(ssh_stderr, 'remote_server_start_failed'),

@@ -753,26 +753,23 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     if (quote == '\u2019' and quote_depth == 1
                             and match.start() > 0
                             and (line[match.start() - 1].isalnum() or line[match.start() - 1] == '_')):
-                        if end < len(line) and line[end].isalpha():
+                        if next_lquote < end:
+                            found = line.find('\u2018', end)
+                            next_lquote = len(line) if found < 0 else found
+                        if next_rquote < end:
+                            found = line.find('\u2019', end)
+                            next_rquote = len(line) if found < 0 else found
+                        if next_rquote < next_lquote:
                             possessive = True
                         else:
-                            if next_lquote < end:
-                                found = line.find('\u2018', end)
-                                next_lquote = len(line) if found < 0 else found
-                            if next_rquote < end:
-                                found = line.find('\u2019', end)
-                                next_rquote = len(line) if found < 0 else found
-                            if next_rquote < next_lquote:
+                            if next_slash < end:
+                                found = line.find('/', end)
+                                next_slash = len(line) if found < 0 else found
+                            if next_bslash < end:
+                                found = line.find('\\', end)
+                                next_bslash = len(line) if found < 0 else found
+                            if min(next_slash, next_bslash) < next_lquote:
                                 possessive = True
-                            else:
-                                if next_slash < end:
-                                    found = line.find('/', end)
-                                    next_slash = len(line) if found < 0 else found
-                                if next_bslash < end:
-                                    found = line.find('\\', end)
-                                    next_bslash = len(line) if found < 0 else found
-                                if min(next_slash, next_bslash) < next_lquote:
-                                    possessive = True
                     if not possessive:
                         quote_depth -= 1
                         if quote_depth == 0:
