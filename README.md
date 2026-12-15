@@ -1242,7 +1242,7 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 <!-- api-reference-start -->
 ### Routes
 
-361 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
+362 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -1432,6 +1432,7 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 | `GET` | `/api/audio/estimate` | get audio estimate |
 | `GET` | `/api/chunks/status` | get chunk status snapshot |
 | `GET` | `/api/chunks/quality` | get editor quality |
+| `POST` | `/api/chunks/quality/dismiss-pronunciation-losses` | dismiss pronunciation losses |
 | `GET` | `/api/chunks/{index}/gap_suggestion` | get gap suggestion endpoint |
 | `POST` | `/api/chunks/{index}/gap_suggestion` | apply gap suggestion endpoint |
 | `POST` | `/api/chunks/restore` | Re-insert a previously deleted chunk at a specific index. |

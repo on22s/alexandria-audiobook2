@@ -9718,8 +9718,27 @@
         }
 
         function buildHtmlChoice(chunk) {
+            if (chunk.html_choices?.length) {
+                return chunk.html_choices.map(choice => {
+                    const source = t('core.editor.html-source', 'Source entry {entry}', {entry: choice.source_index + 1});
+                    return `<div class="small chunk-html-choice"><strong>${escapeHtml(source)}</strong> ${escapeHtml(getHtmlReading(choice))}</div>`;
+                }).join('');
+            }
             const choice = chunk.html_choice;
             if (!choice) { return ''; }
+            const pick = getHtmlReading(choice);
+            const speaker = choice.role === 'system' ? 'SYSTEM' : choice.speaker || '';
+            const story = choice.role === 'system'
+                ? t('core.editor.html-system', 'Story text (System)')
+                : t('core.editor.html-speech', 'Story text (choose speaker)');
+            return `<div class="small chunk-html-choice">
+                <strong>${escapeHtml(t('core.editor.html-question', 'HTML or story text?'))}</strong> ${escapeHtml(pick)}
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-speaker="NARRATOR" onclick="onHtmlChoice(this)">${escapeHtml(t('core.editor.html-narrate', 'HTML (Narrator)'))}</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-speaker="${escapeHtml(speaker)}" onclick="onHtmlChoice(this)">${escapeHtml(story)}</button>
+            </div>`;
+        }
+
+        function getHtmlReading(choice) {
             const isStory = choice.model === 'story';
             let pick;
             if (choice.origin === 'model') {
@@ -9735,15 +9754,7 @@
                 pick = isStory ? t('core.editor.html-saved-story', 'Saved as story text.')
                     : t('core.editor.html-saved-markup', 'Saved as HTML.');
             }
-            const speaker = choice.role === 'system' ? 'SYSTEM' : choice.speaker || '';
-            const story = choice.role === 'system'
-                ? t('core.editor.html-system', 'Story text (System)')
-                : t('core.editor.html-speech', 'Story text (choose speaker)');
-            return `<div class="small chunk-html-choice">
-                <strong>${escapeHtml(t('core.editor.html-question', 'HTML or story text?'))}</strong> ${escapeHtml(pick)}
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-speaker="NARRATOR" onclick="onHtmlChoice(this)">${escapeHtml(t('core.editor.html-narrate', 'HTML (Narrator)'))}</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-speaker="${escapeHtml(speaker)}" onclick="onHtmlChoice(this)">${escapeHtml(story)}</button>
-            </div>`;
+            return pick;
         }
 
         function onHtmlChoice(button) {
