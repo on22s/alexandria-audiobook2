@@ -42,10 +42,12 @@ from core import (
 from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
-from voice_storage import _lock_voice_library, translate_voice_storage_errors
+from voice_storage import (_lock_voice_library, translate_library_storage_errors,
+                           translate_book_storage_errors, translate_voice_storage_errors)
 from routers.voices import _apply_book_voice_update, _refuse_reserved_delivery_version, _voice_asset_summary
 from delivery_clips import is_delivery_version_id
-from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
+from book_state_transaction import (ensure_book_state, get_book_fault_response,
+                                    get_book_snapshot, get_book_snapshot_token)
 from utils import atomic_json_write, file_lock, is_generic_speaker, safe_load_json, secure_filename
 
 
@@ -569,7 +571,7 @@ def _save_voice_library_sync(request):
 @router.post("/api/voice_library/save")
 async def voice_library_save(request: LibrarySaveRequest):
     """Save selected current-book characters into a cast (NARRATOR -> shared by default)."""
-    with translate_voice_storage_errors(book=True):
+    with translate_book_storage_errors():
         return await asyncio.to_thread(_save_voice_library_sync, request)
 
 
@@ -577,7 +579,7 @@ async def voice_library_save(request: LibrarySaveRequest):
 async def voice_library_match(request: CastCreateRequest):
     """Fuzzy-match the current book's characters against a cast (+shared pool).
     Returns proposals for the user to confirm before applying. `name` = cast name."""
-    with translate_voice_storage_errors(book=True):
+    with translate_book_storage_errors():
         return await asyncio.to_thread(_build_cast_match_response, request)
 
 
@@ -602,7 +604,7 @@ async def voice_library_match_bulk(request: CastMatchBulkRequest):
     """Fuzzy-match the union of characters across several saved books against a
     cast (+shared pool). Same proposal shape as /api/voice_library/match, but
     `line_count` is the sum across all selected books."""
-    with translate_voice_storage_errors(book=True):
+    with translate_book_storage_errors():
         return await asyncio.to_thread(_build_bulk_cast_match_response, request)
 
 
@@ -650,12 +652,12 @@ def _remember_labels_with_warning(cast_name, mapping, applied):
     if not applied:
         return []
     try:
-        with translate_voice_storage_errors(library=True):
+        with translate_library_storage_errors("record the applied cast labels"):
             _remember_applied_labels(cast_name, mapping, applied)
     except AppError as error:
         if error.message_key == "error.voice.library_busy":
             return [get_cast_label_persistence_warning(cast_name)]
-        # The lock helper already logs both busy and unavailable errors.
+        # The library helper already logs both busy and unavailable errors.
         if error.message_key != "error.voice.library_unavailable":
             logger.warning("Applied cast '%s' but could not record the labels: %s", cast_name, error.detail)
         if error.message_key in ("error.voice.disk_full", "error.voice.library_unavailable"):
@@ -673,7 +675,7 @@ async def voice_library_apply(request: LibraryApplyRequest):
     # Offload to a worker thread so file_lock's wait loop can't block the event loop.
     # Hold the lock across the read-modify-write so this can't race a batch
     # review's concurrent speaker-rename remap of the same file.
-    with translate_voice_storage_errors(book=True):
+    with translate_book_storage_errors():
         applied = await asyncio.to_thread(
             _apply_cast_to_current_book, cast_name, request.mapping, request.book_token)
     warnings = await asyncio.to_thread(_remember_labels_with_warning, cast_name, request.mapping, applied)
@@ -703,12 +705,14 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
                 continue
             seen.add(name)
             try:
-                with translate_voice_storage_errors(book=True):
+                with translate_book_storage_errors():
                     applied = _apply_cast_to_saved_book(name, cast_name, request.mapping)
             except HTTPException as error:
                 result = {"name": name, "applied": [], "count": 0, "error": error.detail}
-                if isinstance(error, AppError) and isinstance(error.__cause__, OSError):
+                if isinstance(error, AppError) and get_book_fault_response(error.__cause__) is not None:
                     result.update(status_code=error.status_code, message_key=error.message_key)
+                    if error.message_values:
+                        result["message_values"] = error.message_values
                     storage_error = error
                 results.append(result)
                 continue
@@ -716,7 +720,9 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
             results.append({"name": name, "applied": applied, "count": len(applied)})
         applied_union = sorted({c for r in results for c in r["applied"]})
         # A uniform storage failure can be retried as one request. Keep mixed outcomes per book.
-        if storage_error and all(r.get("message_key") == storage_error.message_key for r in results):
+        if storage_error and all(
+                r.get("message_key") == storage_error.message_key and r["error"] == storage_error.detail
+                and r["status_code"] == storage_error.status_code for r in results):
             raise storage_error
         warnings = _remember_labels_with_warning(cast_name, request.mapping, applied_union)
         if warnings:

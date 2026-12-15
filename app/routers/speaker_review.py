@@ -14,7 +14,8 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 import core
-from book_state_transaction import ensure_book_state, get_book_fault_response
+from book_state_transaction import ensure_book_state
+from voice_storage import raise_book_fault
 from config_settings import load_app_config
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from lmstudio_settings import get_active_llm_config
@@ -554,11 +555,7 @@ async def _dispatch(function, *args):
     try:
         return await asyncio.to_thread(function, *args)
     except (TimeoutError, ValueError, OSError, RecursionError) as exc:
-        fault = get_book_fault_response(exc)
-        if fault is not None:
-            raise HTTPException(status_code=fault.status_code, detail=fault.detail) from exc
-        if isinstance(exc, TimeoutError):
-            raise HTTPException(status_code=409, detail='Book or review is busy; retry after the current operation') from exc
+        raise_book_fault(exc)
         # Input validation errors are our own bounded messages; I/O paths stay private.
         detail = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) else 'Review input is unavailable or invalid'
         raise HTTPException(status_code=409, detail=detail) from exc

@@ -1,4 +1,5 @@
 """Route-level contention, safe refusals and successful retries with private stores."""
+import asyncio
 from contextlib import contextmanager
 import errno
 import json
@@ -7,12 +8,14 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import book_state_transaction as books
 import core
 import utils
 import voice_storage
+from routers import editor, scripts_library, speaker_review
 from routers import lora, pronunciation_panel as panel, script, voice_design, voice_library, voices
 from tests import test_voice_library_transactions as transactions
 from tests.test_delivery_clip_design import DESCRIPTION, SAMPLE, design_book
@@ -59,6 +62,122 @@ MAPPING = {'cast': 'series', 'mapping': {'Hero': 'hero'}}
 
 
 class BusyStoreTests(unittest.TestCase):
+    def test_cast_admissions_report_damaged_journals_without_mutation(self):
+        with library_client() as (root, client):
+            url = '/api/voice_library/'
+            token = client.post(url + 'match', json={'name': 'series'}).json()['book_token']
+            stores = [root / 'library.json', root / 'voices.json', root / 'scripts/one.voice_config.json']
+            before = [path.read_bytes() for path in stores]
+            for route, payload in (
+                    ('apply', {**MAPPING, 'book_token': token}),
+                    ('save', {'cast': 'series', 'characters': ['Hero']}),
+                    ('match', {'name': 'series'}),
+                    ('match_bulk', {'name': 'series', 'script_names': ['one']}),
+                    ('apply_bulk', {**MAPPING, 'script_names': ['one', 'two']})):
+                with self.subTest(route=route):
+                    journal = (root / 'scripts' if route.endswith('_bulk') else root) / books.JOURNAL
+                    journal.write_text('{broken')
+                    response = client.post(url + route, json=payload)
+                    self.assertEqual('{broken', journal.read_text())
+                    journal.unlink()
+                    self.assertEqual(before, [path.read_bytes() for path in stores])
+                    self.assert_book_fault(response, 500, books.BookTransactionError.DETAIL)
+
+    def test_bulk_storage_refusal_keeps_first_assignment_and_learns_its_label(self):
+        for failure, status, detail in (('lock', 409, books.BOOK_STORAGE_FAILURE_DETAIL),
+                                        ('journal', 500, books.BookTransactionError.DETAIL)):
+            with self.subTest(failure=failure), library_client() as (root, client):
+                scripts = root / 'scripts'
+                second = scripts / 'two.voice_config.json'
+                before = second.read_bytes()
+                apply = voice_library._apply_cast_to_saved_book
+
+                def deny_lock(path, *args, scripts=scripts, **kwargs):
+                    if path == str(scripts / 'two.json.lock'):
+                        raise PermissionError(errno.EACCES, 'denied', path)
+                    return open(path, *args, **kwargs)
+
+                def apply_book(name, *args, failure=failure, scripts=scripts, apply=apply):
+                    if name == 'two' and failure == 'journal':
+                        (scripts / books.JOURNAL).write_text('{broken')
+                    return apply(name, *args)
+
+                with patch.object(utils, 'open', deny_lock, create=True), \
+                        patch.object(voice_library, '_apply_cast_to_saved_book', apply_book):
+                    response = client.post('/api/voice_library/apply_bulk',
+                                           json={**MAPPING, 'script_names': ['one', 'two']})
+                first_config = json.loads((scripts / 'one.voice_config.json').read_bytes())
+                self.assertEqual('old', first_config['Hero']['voice'])
+                self.assertEqual(before, second.read_bytes())
+                self.assertEqual(200, response.status_code, response.text)
+                first, failed = response.json()['results']
+                self.assertEqual(['Hero'], first['applied'])
+                self.assertEqual({'name': 'two', 'count': 0, 'applied': [], 'error': detail,
+                                  'status_code': status, 'message_key': 'safety.generation.book_recovery_detail',
+                                  'message_values': {'detail': detail}}, failed)
+                self.assertNotIn(str(root), response.text)
+                cast = json.loads((root / 'library.json').read_bytes())['casts']['series']
+                self.assertEqual(['Hero'], cast['members']['hero']['known_as'])
+
+    def test_bulk_different_recovery_faults_do_not_collapse_into_one(self):
+        for fault, detail in ((books.BookTransactionError('private'), books.BookTransactionError.DETAIL),
+                              (books.BookJournalMigrationRequired('private'), books.BOOK_JOURNAL_MIGRATION_DETAIL)):
+            with self.subTest(fault=type(fault)), library_client() as (_, client):
+                faults = [PermissionError(errno.EACCES, 'denied'), fault]
+                with patch.object(voice_library, '_apply_cast_to_saved_book', side_effect=faults):
+                    response = client.post('/api/voice_library/apply_bulk',
+                                           json={**MAPPING, 'script_names': ['one', 'two']})
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual([books.BOOK_STORAGE_FAILURE_DETAIL, detail],
+                                 [row['error'] for row in response.json()['results']])
+
+    def test_label_read_denial_warns_but_validation_refusal_propagates(self):
+        with library_client() as (root, client):
+            library = root / 'library.json'
+            before = library.read_bytes()
+            remember = voice_library._remember_applied_labels
+
+            def deny_label_read(*args):
+                denial = PermissionError(errno.EACCES, 'denied', str(library))
+                with patch.object(core, 'open', side_effect=denial, create=True):
+                    return remember(*args)
+
+            with patch.object(voice_library, '_remember_applied_labels', side_effect=HTTPException(409, 'invalid')):
+                with self.assertRaises(HTTPException):
+                    voice_library._remember_labels_with_warning('series', MAPPING['mapping'], ['Hero'])
+            with patch.object(voice_library, '_remember_applied_labels', deny_label_read):
+                response = client.post('/api/voice_library/apply_bulk',
+                                       json={**MAPPING, 'script_names': ['one']})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual(before, library.read_bytes())
+            self.assertEqual(['Hero'], response.json()['results'][0]['applied'])
+            self.assertIn(LIBRARY_UNAVAILABLE['detail'], response.json()['warnings'][0])
+            self.assertNotIn(str(root), response.text)
+
+    def test_label_io_failure_warns_after_commit_but_other_errors_propagate(self):
+        with library_client() as (root, client):
+            library = root / 'library.json'
+            before = library.read_bytes()
+            replace = os.replace
+
+            def deny_label_write(source, target, *args, **kwargs):
+                if Path(target) == library:
+                    raise PermissionError(errno.EACCES, 'denied', str(library))
+                return replace(source, target, *args, **kwargs)
+
+            with patch.object(voice_library, '_remember_applied_labels', side_effect=ValueError('bad label')):
+                with self.assertRaisesRegex(ValueError, 'bad label'):
+                    voice_library._remember_labels_with_warning('series', MAPPING['mapping'], ['Hero'])
+            token = client.post('/api/voice_library/match', json={'name': 'series'}).json()['book_token']
+            with patch.object(os, 'replace', deny_label_write):
+                response = client.post('/api/voice_library/apply', json={**MAPPING, 'book_token': token})
+            self.assertEqual('old', json.loads((root / 'voices.json').read_bytes())['Hero']['voice'])
+            self.assertEqual(before, library.read_bytes())
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual(['Hero'], response.json()['applied'])
+            self.assertIn(LIBRARY_UNAVAILABLE['detail'], response.json()['warnings'][0])
+            self.assertNotIn(str(root), response.text)
+
     def assert_book_fault(self, response, status, detail):
         self.assertEqual(status, response.status_code, response.text)
         self.assertIn('application/json', response.headers['content-type'])
@@ -485,3 +604,56 @@ class BusyStoreTests(unittest.TestCase):
             result = preview()
             self.assertEqual(200, result.status_code, result.text)
             self.assertTrue(voice_design._load_preview_receipt(Path(result.json()['audio_url']).name))
+
+
+class BookFaultRouteTests(unittest.TestCase):
+    def assert_fault(self, operation, status, detail):
+        with self.assertRaises(HTTPException) as raised:
+            operation()
+        error = raised.exception
+        self.assertEqual((status, detail), (error.status_code, error.detail))
+        self.assertIsInstance(error, core.AppError)
+        if detail == books.BOOK_STATE_BUSY_DETAIL:
+            self.assertEqual(books.BOOK_STATE_BUSY_KEY, error.message_key)
+        else:
+            self.assertEqual('safety.generation.book_recovery_detail', error.message_key)
+            self.assertEqual({'detail': detail}, error.message_values)
+
+    def test_editor_selection(self):
+        with patch('script_selection_binding.require_published_selection',
+                   side_effect=PermissionError('private')):
+            self.assert_fault(editor._ensure_editor_selection, 409, books.BOOK_STORAGE_FAILURE_DETAIL)
+
+    def test_chunk_edit(self):
+        with patch.object(editor, 'ensure_book_state', side_effect=books.BookTransactionError('private')):
+            self.assert_fault(lambda: editor._apply_chunk_edit(self.fail), 500, books.BookTransactionError.DETAIL)
+
+    def test_markup_preview(self):
+        request = editor.NarrationMarkupSelection(expected_book_token='0' * 64, expected_uid='chunk')
+        with patch('narration_markup_edit.get_saved_narration_markup_preview', side_effect=TimeoutError('private')):
+            self.assert_fault(lambda: asyncio.run(editor.preview_narration_markup(0, request)),
+                              409, books.BOOK_STATE_BUSY_DETAIL)
+
+    def test_idle_audio_cancel(self):
+        with patch.object(editor, 'process_state', {}), \
+                patch.object(editor, 'ensure_startup_recovery', side_effect=TimeoutError('private')):
+            self.assert_fault(editor._apply_audio_cancel, 409, books.BOOK_STATE_BUSY_DETAIL)
+
+    def test_saved_mutation_admission(self):
+        def admit():
+            with scripts_library._saved_mutation_admission():
+                self.fail('admitted a damaged journal')
+
+        with patch.object(scripts_library, 'ensure_book_state', side_effect=books.BookTransactionError('private')):
+            self.assert_fault(admit, 500, books.BookTransactionError.DETAIL)
+
+    def test_saved_publication_preserves_wrapped_exchange_fault(self):
+        refusal = ValueError('rollback')
+        refusal.__cause__ = books.BookExchangeDiverged('private')
+        self.assert_fault(lambda: scripts_library._raise_publication_book_fault(refusal),
+                          409, books.BOOK_EXCHANGE_DIVERGED_DETAIL)
+
+    def test_speaker_review_dispatch(self):
+        with patch.object(speaker_review, '_options', side_effect=books.BookJournalMigrationRequired('private')):
+            self.assert_fault(lambda: asyncio.run(speaker_review.options()),
+                              409, books.BOOK_JOURNAL_MIGRATION_DETAIL)
