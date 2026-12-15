@@ -59,7 +59,7 @@
 #     survived across hash seeds because the test iterates an unordered set.
 #   - mutmut 2.4.5 aborts its spawn worker on SIGINT and can then deadlock in
 #     results_queue.get(). The wrapper therefore runs mutmut in its own process
-#     group and kills that group on INT/TERM rather than forwarding the signal.
+#     group and kills that group on INT/TERM/HUP rather than forwarding the signal.
 set -euo pipefail
 
 # CLEAR INHERITED GIT STATE BEFORE THE FIRST git CALL.
@@ -276,6 +276,19 @@ while IFS= read -r -d '' f; do
         fork-adoption-evidence/*|reports/*|.github/*|.githooks/*| \
         .claude/*|tools/listening_lab/*) continue ;;
     esac
+    # Both test -e and git ls-files --deleted can mistake a permission
+    # error for a deletion. Confirm ENOENT before skipping a tracked path.
+    if [ ! -e "$ROOT/$f" ] && [ ! -L "$ROOT/$f" ]; then
+        "$PY" -c '
+import os, sys
+try:
+    os.lstat(sys.argv[1])
+except FileNotFoundError:
+    sys.exit(0)
+sys.exit(1)
+' "$ROOT/$f" || die "cannot copy tracked file: $f"
+        continue
+    fi
     dir=$(dirname "$f")
     [ "$dir" = . ] || mkdir -p "$REPO/$dir"
     cp -a "$ROOT/$f" "$REPO/$f" || die "cannot copy tracked file: $f"

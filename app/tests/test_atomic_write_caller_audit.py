@@ -80,10 +80,13 @@ class AtomicWriteCallerAuditTests(unittest.TestCase):
             with patch.object(voice_library_router, "VOICE_LIBRARY_PATH", str(path)), \
                     patch.object(core, "VOICE_LIBRARY_PATH", str(path)), \
                     replace_patch, move_patch as move:
-                with self.assertRaises(OSError) as caught:
+                with self.assertRaises(core.AppError) as caught:
                     asyncio.run(voice_library_router.voice_library_create_cast(
                         voice_library_router.CastCreateRequest(name="Test Cast")))
-            self.assertEqual(errno.EXDEV, caught.exception.errno)
+            self.assertEqual(503, caught.exception.status_code)
+            self.assertEqual("error.voice.library_unavailable", caught.exception.message_key)
+            self.assertIsInstance(caught.exception.__cause__, OSError)
+            self.assertEqual(errno.EXDEV, caught.exception.__cause__.errno)
             move.assert_not_called()
             self.assertEqual(original, path.read_bytes())
 

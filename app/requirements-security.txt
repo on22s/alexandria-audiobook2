@@ -3,3 +3,4 @@
 # requirements.txt. Pin the exact version so a new release cannot silently
 # change which findings are reported; bump it together with any nosec review.
 bandit==1.8.6
+stevedore==5.8.0
