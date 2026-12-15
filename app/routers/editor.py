@@ -6,7 +6,8 @@ from validation_reporting import get_log_safe_value
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
 from book_state_transaction import (ensure_book_state, reuse_book_state,
-    get_book_fault_response, get_book_operation_identity, get_book_operation_token)
+    get_book_operation_identity, get_book_operation_token)
+from voice_storage import raise_book_fault
 from chunk_status_journal import get_chunk_state_file_version, get_chunk_status_journal_path
 from task_ownership import ensure_startup_recovery
 from windows_subprocess_owner import WindowsOwnerCleanupError
@@ -785,12 +786,11 @@ def _ensure_editor_selection():
     try:
         require_published_selection(os.path.dirname(SCRIPT_PATH))
     except (ValueError, OSError, RecursionError) as error:
-        fault = get_book_fault_response(error)
-        detail = fault.detail if fault else str(error)
+        raise_book_fault(error)
+        detail = str(error)
         if isinstance(error, MalformedSelectionState):
             detail = f"{detail}. {SELECTION_STATE_RESTORE_ADVICE} before retrying."
-        raise HTTPException(status_code=fault.status_code if fault else 409,
-                            detail=detail) from error
+        raise HTTPException(status_code=409, detail=detail) from error
 
 
 CHUNK_SNAPSHOT_CONFLICT_DETAIL = (
@@ -1237,10 +1237,8 @@ def _apply_chunk_edit(operation, *args, recover=True):
             with ensure_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25,
                                    recover=recover, guard=guard):
                 return operation(*args)
-    except (TimeoutError, OSError, ValueError) as error:
-        fault = get_book_fault_response(error)
-        if fault is not None:
-            raise HTTPException(status_code=fault.status_code, detail=fault.detail) from error
+    except (ValueError, OSError, RecursionError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 @router.post("/api/chunks/restore")
@@ -1405,10 +1403,9 @@ async def preview_narration_markup(index: int, request: NarrationMarkupSelection
     try:
         return await asyncio.to_thread(get_saved_narration_markup_preview,
             project_manager, index, request.expected_book_token, request.expected_uid)
-    except (TimeoutError, ValueError, OSError) as error:
-        fault = get_book_fault_response(error)
-        raise HTTPException(status_code=fault.status_code if fault else 409,
-                            detail=fault.detail if fault else str(error)) from error
+    except (ValueError, OSError, RecursionError) as error:
+        raise_book_fault(error)
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.post("/api/chunks/{index}/narration-markup/apply")
@@ -3759,10 +3756,9 @@ def _apply_audio_cancel():
                             required_status="generating", status="pending")
                         if updated is not None:
                             reset_count += 1
-    except (TimeoutError, OSError, ValueError) as error:
-        fault = get_book_fault_response(error)
-        raise HTTPException(status_code=fault.status_code if fault else 409,
-                            detail=fault.detail if fault else "Task admission is busy; retry cancellation") from error
+    except (ValueError, OSError, RecursionError) as error:
+        raise_book_fault(error)
+        raise HTTPException(status_code=409, detail="Task admission is busy; retry cancellation") from error
     return {"status": "not_running", "reset_chunks": reset_count}
 
 ## ── Saved Scripts ──────────────────────────────────────────────
