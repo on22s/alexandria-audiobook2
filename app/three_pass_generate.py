@@ -3467,11 +3467,11 @@ def _resolution_counts(resolutions):
         "context_rescued": sum(r.startswith("context_rescue") for r in resolutions),
         "split_recombined": sum(r in ("adaptive_split", "recombination_near_miss")
                                 for r in resolutions),
-        "quote_repairs": sum(r == "quote_presegmented_repaired"
+        "quote_repairs": sum(r == QUOTE_PRESEGMENTED_REPAIRED
                              for r in resolutions),
-        "quote_continuations": sum(r in ("quote_presegmented_continuation", "quote_continuation_fallback")
+        "quote_continuations": sum(r in (QUOTE_PRESEGMENTED_CONTINUATION, "quote_continuation_fallback")
                                    for r in resolutions),
-        "quote_forced": sum(r == "quote_forced" for r in resolutions),
+        "quote_forced": sum(r == QUOTE_FORCED for r in resolutions),
     }
 
 

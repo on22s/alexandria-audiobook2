@@ -64,8 +64,8 @@ from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
 from llm_provider import get_run_fingerprint_identity
 from narrator_prompt import get_valid_narrator_name, is_narrator_attested
 from bracket_roles import (BRACKET_ROLES, BRACKET_ROLES_KEY, BRACKET_SHAPES, MODEL_SYSTEM_KEY,
-                           get_book_bracket_roles, get_bracket_gate_rows,
-                           get_bracket_paragraphs, get_bracket_role_rows, get_bracket_roles,
+                           get_book_bracket_roles, get_bracket_paragraphs,
+                           get_bracket_role_rows, get_bracket_roles,
                            get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
                            is_model_system_allowed, is_segment_type_allowed)
 from script_preflight import audit_unicode_text
@@ -117,13 +117,14 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, get_system_mask_views,
+from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut,
+                          get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
                           index_head_check,
                           is_completed_prefix_matching as _completed_prefix_matches,
                           is_segment_quality_accepted,
                           validate_attribution,
-                          validate_instruct, validate_segment_quality)
+                          validate_instruct)
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
 from utils import file_lock, is_nonverbal_text, is_path_inside
@@ -5990,13 +5991,15 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                                     'inside a quotation, so a skipped or pasted split cannot be checked. '
                                     'Use Start over to generate the script again. The checkpoint was preserved.',
                                key='safety.generation.recovery_quote_depth_unknown')
-            quoted = failed.get("quoted_must_be_spoken", True)
-            unquoted = failed.get("unquoted_must_be_narrator", True)
             chunk_analysis = marks = None
-            policy = get_spec_auto_quote_policy(spec)
-            controls = (spec or {}).get("params") or {}
-            bracket_roles = get_bracket_roles(controls.get("bracket_roles"))
-            model_system = is_model_system_allowed(controls)
+            segment_controls = get_spec_segment_controls(spec)
+            # Older workers could save the failed unit's quote controls without a
+            # receipt; keep them, as the failed unit's own gate did.
+            segment_controls["quoted_must_be_spoken"] = failed.get("quoted_must_be_spoken", True)
+            segment_controls["unquoted_must_be_narrator"] = failed.get("unquoted_must_be_narrator", True)
+            policy = segment_controls["auto_quote_roles"]
+            bracket_roles = get_bracket_roles(segment_controls.get("bracket_roles"))
+            model_system = is_model_system_allowed(segment_controls)
             if admitted_records:
                 analyses = iter_chunk_quote_analyses(
                     [record["text"] for record in admitted_records], auto_quote_roles=policy or False,
@@ -6012,34 +6015,37 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                            for r in marks["regions"] if r.get("text", "").strip()]
             # The run's bracket choice (#2808), read and applied as generation
             # does: the gate reads its view, and the saved rows carry the role.
+            system_analysis = chunk_analysis
             if model_system and isinstance(entries, list):
-                chunk_analysis = get_system_quote_analysis(
+                system_analysis = get_system_quote_analysis(
                     failed["source"], entries, chunk_analysis or analyze_outer_quote_regions(
                         failed["source"], auto_quote_roles=policy or False), auto_quote_roles=policy or False)
-            # Each smallest SYSTEM mask is one reading of the chunk, with its
-            # own bracket view; the reply must pass under each (#3130).
-            reports = []
-            for number, view in enumerate(get_system_mask_views(chunk_analysis)):
-                paragraphs = (get_bracket_paragraphs(
-                    failed["source"], view or analyze_outer_quote_regions(failed["source"]), bracket_roles)
-                    if bracket_roles and isinstance(entries, list) else [])
-                if not number:
-                    bracket_paragraphs = paragraphs
-                # Step 1's analysis carries the opening depth and limits unpaired
-                # stretches to Auto, with the same book-end handling (#2713, #2815).
-                reports.append(validate_segment_quality(
-                    failed["source"], get_bracket_gate_rows(failed["source"], entries, paragraphs)
-                    if paragraphs else entries, source_cut=source_cut, model_system=model_system,
-                    quote_analysis=view,
-                    auto_quote_roles=policy if view and view.get("auto_quote_spans") else False,
-                    quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted))
-            # A dropped run of words (#1921) triggers retries during generation;
-            # recovery refuses those rows too (#3250), so a paste must pass the
-            # same gate the next recovery check applies. The gate report is
-            # returned so the user can fix the paste on the same page.
-            for report in reports:
-                if not is_segment_quality_accepted(report):
-                    return {"accepted": False, "report": report}
+            paragraph_view = next(iter(get_system_mask_views(system_analysis)), None)
+            bracket_paragraphs = (get_bracket_paragraphs(
+                failed["source"], paragraph_view or analyze_outer_quote_regions(failed["source"]), bracket_roles)
+                if bracket_roles and isinstance(entries, list) else [])
+            # One gate for paste and recovery (Rule 15): the run's own controls,
+            # including literal source preservation, bracket roles, the SYSTEM
+            # readings and lexical quote classification. A dropped run of words
+            # (#1921) triggers retries during generation; recovery refuses those
+            # rows too (#3250), so a paste must pass the same gate the next
+            # recovery check applies. The gate report is returned so the user
+            # can fix the paste on the same page. An older checkpoint without
+            # admitted records keeps its analysis-free quote gate.
+            gate_analysis = chunk_analysis
+            gate_controls = segment_controls
+            if gate_analysis is None:
+                if model_system:
+                    gate_analysis = system_analysis
+                elif segment_controls.get("segmentation") == "lexical":
+                    gate_analysis = analyze_outer_quote_regions(
+                        failed["source"], auto_quote_roles=policy or False)
+                else:
+                    gate_controls = dict(segment_controls, auto_quote_roles=False)
+            report = get_segment_chunk_quality(
+                failed["source"], entries, gate_analysis, gate_controls, source_cut=source_cut)
+            if not is_segment_quality_accepted(report):
+                return {"accepted": False, "report": report}
             if pass_fallback and is_marks_split_unvouched(marks):
                 # Skip may not guess where the quote decision abstains, with
                 # or without the quote controls (#2700).

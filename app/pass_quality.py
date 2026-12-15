@@ -35,7 +35,8 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
 
-from bracket_roles import SYSTEM_SPEAKER, is_model_system_row, is_segment_type_allowed
+from bracket_roles import (SYSTEM_SPEAKER, is_model_system_allowed, is_model_system_row,
+                           is_segment_type_allowed)
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
@@ -5327,31 +5328,13 @@ def _get_expected_resolutions(quote_resolutions, chunks_done):
 def _are_resolutions_consistent(resolutions, expected):
     """True when each saved resolution agrees with its expected quote decision.
 
-    A missing list (checked only on exact rows) is allowed for old checkpoints;
-    any other short, failed or disagreeing label refuses."""
-    if resolutions is None:
-        return True
+    The gate path requires a complete list; a short, failed or disagreeing
+    label refuses."""
     if not isinstance(resolutions, list) or len(resolutions) < len(expected):
         return False
     return all(_is_resolution_consistent(resolution, expected_resolution)
                for resolution, expected_resolution in zip(
                    resolutions[:len(expected)], expected, strict=True))
-
-
-def _are_exact_resolutions_consistent(resolutions, expected):
-    """Labels on exact rows can only refuse; a quote label an older analysis
-    recorded where the new decision leaves the chunk to the model is kept."""
-    if resolutions is None:
-        return True
-    if not isinstance(resolutions, list) or len(resolutions) < len(expected):
-        return False
-    for resolution, expected_resolution in zip(resolutions[:len(expected)], expected, strict=True):
-        if not isinstance(resolution, str) or resolution == "fail":
-            return False
-        if expected_resolution is not None and not _is_resolution_consistent(
-                resolution, expected_resolution):
-            return False
-    return True
 
 
 def is_segment_quality_accepted(quality, *, allow_near_miss=False):
@@ -5507,6 +5490,27 @@ def _get_control_value(controls, key, default):
     return getattr(controls, key, default)
 
 
+def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *, source_cut=None):
+    """One chunk's Step 1 gate from explicit run controls (Rule 15).
+
+    Recovery and manual recovery both call this, reaching the same
+    `validate_segment_for_controls` gate the Step 1 worker applies. Lexical
+    mode classifies the quote analysis first; literal mode audits source words.
+    """
+    segmentation = _get_control_value(controls, "segmentation", "auto")
+    if segmentation == "lexical":
+        quote_analysis = classify_lexical_quote_regions(source_text, quote_analysis)
+    return validate_segment_for_controls(
+        source_text, entries, quote_analysis=quote_analysis,
+        auto_quote_roles=_get_control_value(controls, "auto_quote_roles", False),
+        bracket_roles=_get_control_value(controls, "bracket_roles", None),
+        model_system=is_model_system_allowed(controls),
+        quoted_must_be_spoken=_get_control_value(controls, "quoted_must_be_spoken", True),
+        unquoted_must_be_narrator=_get_control_value(controls, "unquoted_must_be_narrator", True),
+        literal_source_preserving=bool(_get_control_value(controls, "literal_source_preserving", False)),
+        source_cut=source_cut)
+
+
 def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settled,
                                     auto_quote_roles=False, bracket_roles=None, model_system=False,
                                     segmentation="auto", quoted_must_be_spoken=True,
@@ -5524,15 +5528,16 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
         return _get_exact_chunk_end(
             chunk_rows, 0, chunk, analysis,
             auto_quote_roles=auto_quote_roles, model_system=model_system) == len(chunk_rows)
-    chunk_analysis = (classify_lexical_quote_regions(chunk, analysis)
-                      if segmentation == "lexical" else analysis)
-    quality = validate_segment_for_controls(
-        chunk, chunk_rows, quote_analysis=chunk_analysis,
-        auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles,
-        model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
-        unquoted_must_be_narrator=unquoted_must_be_narrator,
-        literal_source_preserving=literal_source_preserving)
-    return is_segment_quality_accepted(quality)
+    controls = {
+        "segmentation": segmentation,
+        "auto_quote_roles": auto_quote_roles,
+        "bracket_roles": bracket_roles,
+        "model_system": model_system,
+        "quoted_must_be_spoken": quoted_must_be_spoken,
+        "unquoted_must_be_narrator": unquoted_must_be_narrator,
+        "literal_source_preserving": literal_source_preserving,
+    }
+    return is_segment_quality_accepted(get_segment_chunk_quality(chunk, chunk_rows, analysis, controls))
 
 
 def _get_gate_token_band(source_tokens):
@@ -5728,8 +5733,9 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     `quote_resolutions` gives, per chunk, the quote-mark resolution the source
     and saved controls settle it with, or None when the model decides; the
     caller recomputes it (`three_pass_generate.get_step1_quote_resolutions`)
-    and never reads it from the checkpoint. The checkpoint's own `resolutions`
-    can only refuse: each must agree with that decision. Without
+    and never reads it from the checkpoint. On the gate path the checkpoint's
+    own `resolutions` can only refuse: each must agree with that decision.
+    Exact rows are the quote marks' own split and ignore the labels. Without
     `quote_resolutions` only the exact comparison applies."""
     if not isinstance(segmented, list) or type(chunks_done) is not int:
         return False
@@ -5748,10 +5754,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     if _matches_exact_completed_prefix(
             segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system):
-        # Exact rows need no gate, but a label present in the checkpoint can
-        # still refuse when it disagrees with the recomputed quote decision.
-        expected = _get_expected_resolutions(quote_resolutions, chunks_done)
-        return expected is None or _are_exact_resolutions_consistent(resolutions, expected)
+        return True
     if segment_controls is None:
         return False
     return _matches_accepted_completed_prefix(
