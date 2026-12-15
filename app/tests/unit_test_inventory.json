@@ -10192,6 +10192,14 @@
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_padded_closer_leaves_both_measurements_in_speech"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_source_map_counts_each_outer_speech_once"
   ]
+  , "test_issue_3269_retry_direction": [
+    "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_context_bleed_alone_calls_for_removal"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_log_never_quotes_source_even_with_mixed_findings"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_only_a_short_final_reply_gets_the_bonus"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_ratio_uses_the_findings_own_maximum"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_short_reply_keeps_its_wording_unless_context_leaked"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_two_step_extra_text_gets_no_bonus"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
