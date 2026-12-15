@@ -451,6 +451,43 @@ function isEditorReviewSnapshotCurrent() {
         && !isEditorEditPending();
 }
 
+function renderMissingDeliveryClips(list, review) {
+    for (const point of review.delivery_clip_missing || []) {
+        const item = document.createElement('div');
+        item.className = 'editor-quality-row';
+        const values = {speaker: point.speaker, clip: point.clip || t('delivery.reason.unknown_clip', 'unknown delivery clip'),
+            line: point.from_index + 1, uid: point.from_uid};
+        if (!point.from_uid || !Number.isSafeInteger(point.from_index) || !review.delivery_book_token || !review.delivery_chunks_revision) {
+            item.textContent = t('editor.review.queue.delivery-unavailable', '{speaker} · {clip} · missing line {line}. Cannot clear without a verified line ID.', values);
+        } else {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn btn-sm btn-outline-danger';
+            button.textContent = t('editor.review.queue.delivery-clear', 'Clear {clip} for {speaker} · missing line {line} · UID {uid}', values);
+            button.addEventListener('click', async () => {
+                if (!button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
+                const message = t('editor.review.queue.delivery-confirm', 'Clear {clip} for {speaker} from missing line {line} (UID {uid})? Restoring the line will no longer restore this assignment.', values);
+                if (!await showConfirm(message, {danger: true})) { return; }
+                if (!button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
+                button.disabled = true;
+                try {
+                    await API.post('/api/voices/' + encodeURIComponent(point.speaker) + '/delivery_lines', {
+                        book_token: review.delivery_book_token, expected_chunks_revision: review.delivery_chunks_revision,
+                        lines: [{from_index: point.from_index, from_uid: point.from_uid, clip: null}]
+                    });
+                } catch (error) {
+                    showActionError(t('editor.review.queue.delivery-failed', 'Could not confirm delivery clip removal.'), error,
+                        t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
+                } finally {
+                    if (review.book_token === chunkSnapshotBookToken) { await refreshEditorReview(); }
+                }
+            });
+            item.appendChild(button);
+        }
+        list.appendChild(item);
+    }
+}
+
 function renderEditorQualityInbox(resetLimit = false) {
     if (resetLimit) { editorReviewLimit = 50; }
     const status = document.getElementById('editor-quality-status');
@@ -502,12 +539,15 @@ function renderEditorQualityInbox(resetLimit = false) {
     const chunkNames = new Map(cachedChunks.map(chunk => [chunk.uid, chunk.speaker || chunk.type || 'Unknown speaker']));
     const chunksByUid = new Map(cachedChunks.map(chunk => [chunk.uid, chunk]));
     const signature = JSON.stringify([editorReviewData.book_token, editorReviewData.revision, filter,
+        editorReviewData.delivery_clip_missing, editorReviewData.delivery_book_token, editorReviewData.delivery_chunks_revision,
         shown.map(row => [row.id, row.uid, row.issues, row.speech, chunkNames.get(row.uid), chunksByUid.get(row.uid)?.audio_revision,
             chunksByUid.get(row.uid)?.take])]);
     if (signature === editorReviewListSignature) { list.querySelectorAll('button').forEach(button => { button.disabled = false; }); return; }
     editorReviewListSignature = signature;
     list.removeAttribute('data-i18n');
     list.replaceChildren();
+    renderMissingDeliveryClips(list, editorReviewData);
+    if (!matches.length && list.children.length) { return; }
     if (!matches.length) { setUiMessage(list, 'editor.review.queue.empty', 'No saved findings in this view. This does not establish that all lines are correct or checked.'); return; }
     for (const row of shown) {
         const item = document.createElement('div'); item.className = 'editor-quality-row';

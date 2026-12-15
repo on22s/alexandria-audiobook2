@@ -1,4 +1,9 @@
 {
+  "core.editor.html-source": "Entrada de origen {entry}",
+  "editor.review.queue.delivery-clear": "Quitar {clip} de {speaker} · línea ausente {line} · UID {uid}",
+  "editor.review.queue.delivery-confirm": "¿Quitar {clip} de {speaker} de la línea ausente {line} (UID {uid})? Si restauras la línea, ya no se recuperará esta asignación.",
+  "editor.review.queue.delivery-failed": "No se pudo confirmar que se quitó el clip de actuación.",
+  "editor.review.queue.delivery-unavailable": "{speaker} · {clip} · línea ausente {line}. No se puede quitar sin un ID de línea verificado.",
   "setup.strategy.tp-bracket-model-system.help": "Usa la voz SYSTEM para ventanas de juego, pantallas de estado y anuncios, con o sin corchetes. Se enviarán todos los fragmentos de este libro al modelo salvo si eliges Solo comillas.",
   "setup.strategy.tp-bracket-model-system.label": "Permitir que el modelo del paso 1 marque cualquier línea como SYSTEM",
   "setup.strategy.tp-bracket-roles.label": "Párrafos entre corchetes",

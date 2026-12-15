@@ -1,4 +1,9 @@
 {
+  "core.editor.html-source": "元の項目 {entry}",
+  "editor.review.queue.delivery-clear": "{speaker} の {clip} を解除 · 存在しない行 {line} · UID {uid}",
+  "editor.review.queue.delivery-confirm": "存在しない行 {line}（UID {uid}）から {speaker} の {clip} を解除しますか？行を復元しても、この割り当ては戻りません。",
+  "editor.review.queue.delivery-failed": "演技クリップの解除を確認できませんでした。",
+  "editor.review.queue.delivery-unavailable": "{speaker} · {clip} · 存在しない行 {line}。行 ID を確認できないため解除できません。",
   "setup.strategy.tp-bracket-model-system.help": "括弧の有無にかかわらず、ゲームウィンドウ、ステータス画面、アナウンスに SYSTEM の声を使います。「引用符のみ」を選ばない限り、この本のすべてのチャンクがモデルに送られます。",
   "setup.strategy.tp-bracket-model-system.label": "ステップ 1 のモデルがどの行にも SYSTEM を指定できるようにする",
   "setup.strategy.tp-bracket-roles.label": "括弧だけの段落",

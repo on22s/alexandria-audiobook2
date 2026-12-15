@@ -1377,6 +1377,82 @@ class HtmlContextTests(unittest.TestCase):
                           {"model": "story", "role": "speech", "speaker": "DANA"}],
                          [v.get("html_choice") for v in views])
 
+    def test_editor_keeps_the_surviving_reading_across_delete_reload_and_undo(self):
+        from project import ProjectManager
+        rows = [{"text": "<input disabled>", "speaker": speaker,
+                 "html_choice": {"model": model, "role": "system"}}
+                for speaker, model in (("NARRATOR", "html"), ("SYSTEM", "story"))]
+        for removed in (0, 1):
+            with self.subTest(removed=removed), tempfile.TemporaryDirectory() as root:
+                manager = ProjectManager(root)
+                atomic_json_write(rows, manager.script_path)
+                with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(
+                        editor, "project_manager", manager):
+                    chunks = manager.load_chunks()
+                    uid = chunks[removed]["uid"]
+                    token = books.get_book_operation_token(root)
+                    deleted, _, undo = editor._apply_chunk_edit(
+                        editor.apply_chunk_deletion, removed, token, uid, recover=False)
+                    saved = ProjectManager(root).load_chunks()
+                    self.assertEqual([chunks[1 - removed]["uid"]], [row["uid"] for row in saved])
+                    views = editor._get_editor_chunk_views(saved, token)
+                    self.assertEqual(rows[1 - removed]["html_choice"]["model"],
+                                     views[0].get("html_choice", {}).get("model"))
+                    restored = editor._apply_chunk_edit(editor.apply_chunk_restore,
+                        editor.ChunkRestoreRequest(chunk=deleted, at_index=removed, undo_token=undo))
+                    self.assertEqual(["html", "story"], [row["html_choice"]["model"]
+                        for row in editor._get_editor_chunk_views(restored, token)])
+                    editor._apply_chunk_edit(editor.apply_chunk_update, removed, {"text": "Edited."}, token, uid)
+                    views = editor._get_editor_chunk_views(manager.load_chunks(), token)
+                    self.assertNotIn("html_choice", views[removed])
+                    self.assertEqual(rows[1 - removed]["html_choice"]["model"],
+                                     views[1 - removed]["html_choice"]["model"])
+
+    def test_editor_text_edits_preserve_the_other_uid_without_flagging_a_replacement(self):
+        from project import ProjectManager
+        rows = [{"text": "<input disabled>", "speaker": speaker,
+                 "html_choice": {"model": model, "role": "system"}}
+                for speaker, model in (("NARRATOR", "html"), ("SYSTEM", "story"))]
+        rows.extend([{"text": "Other.", "speaker": "MARA"}, {"text": "Else.", "speaker": "DANA"},
+                     {"text": "<audio muted>", "speaker": "NARRATOR",
+                      "html_choice": {"model": "html", "role": "speech"}}])
+        with tempfile.TemporaryDirectory() as root:
+            manager = ProjectManager(root)
+            atomic_json_write(rows, manager.script_path)
+            with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(
+                    editor, "project_manager", manager):
+                chunks = manager.load_chunks()
+                token = books.get_book_operation_token(root)
+                def edit(index, text):
+                    editor._apply_chunk_edit(editor.apply_chunk_update, index, {"text": text},
+                                             token, chunks[index]["uid"])
+                    return editor._get_editor_chunk_views(manager.load_chunks(), token)
+                changed = edit(0, "Different.")
+                self.assertNotIn("html_choice", changed[0])
+                self.assertEqual("story", changed[1].get("html_choice", {}).get("model"))
+                edit(1, "Changed too.")
+                edit(4, "Gone.")
+                self.assertNotIn("html_choice", edit(2, chunks[4]["text"])[2])
+                edit(2, chunks[0]["text"])
+                moved = edit(3, chunks[1]["text"])
+                self.assertFalse(any("html_choice" in view for view in moved))
+
+    def test_editor_lists_each_grouped_reading_without_a_whole_row_choice(self):
+        from project import group_into_chunks
+        rows = [{"text": "First.", "speaker": "MARA", "html_choice": {"model": "story", "role": "speech"}},
+                {"text": "Prose.", "speaker": "MARA"},
+                {"text": "Last.", "speaker": "MARA", "html_choice": {"model": "html", "role": "system"}}]
+        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+            atomic_json_write(rows, editor.SCRIPT_PATH)
+            for mapped in (True, False):
+                chunks = group_into_chunks(rows, include_source_indices=mapped)
+                view, = editor._get_editor_chunk_views(chunks, "book")
+                self.assertNotIn("html_choice", view)
+                self.assertEqual([(0, "story"), (2, "html")],
+                                 [(flag["source_index"], flag["model"]) for flag in view.get("html_choices", [])])
+                stale = dict(chunks[0], source_entry_indices=[1], html_choices=[{"model": "html"}])
+                self.assertNotIn("html_choices", editor._get_editor_chunk_views([stale], "book")[0])
+
     def test_editor_keeps_picks_separate_on_repeated_lines(self):
         from project import group_into_chunks
         line = "<input disabled>"

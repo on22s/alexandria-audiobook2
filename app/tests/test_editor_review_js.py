@@ -73,6 +73,47 @@ assert.strictEqual(panel.dataset.empty, 'true');
 assert(!status.textContent.includes('Ada: 2'));
 ''')
 
+    def test_missing_delivery_controls_confirm_and_clear_only_the_selected_uid(self):
+        self.run_js(r'''
+const snapshot = facts(), writes = [], questions = [];
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.delivery_clip_orphans = {'A & B': 2};
+snapshot.delivery_clip_missing = [
+    {speaker:'A & B', from_uid:'gone', from_index:1, clip:'whisper'},
+    {speaker:'A & B', from_uid:null, from_index:5, clip:'shout'}
+];
+snapshot.delivery_book_token = 'c'.repeat(64);
+snapshot.delivery_chunks_revision = 'd'.repeat(64);
+context.API.get = async () => snapshot;
+context.API.post = async (url, data) => {
+    writes.push([url, JSON.parse(JSON.stringify(data))]);
+    snapshot.delivery_clip_missing.shift();
+    snapshot.delivery_clip_orphans = {'A & B': 1};
+};
+const list = document.getElementById('editor-quality-list');
+await context.refreshEditorReview();
+const buttons = () => list.querySelectorAll('button');
+assert.strictEqual(buttons().length, 1);
+assert(buttons()[0].textContent.includes('gone') && buttons()[0].textContent.includes('whisper'));
+assert(list.children.some(item => item.textContent.includes('shout')));
+context.showConfirm = async message => { questions.push(message); return false; };
+buttons()[0].fire('click'); await tick();
+assert(questions[0].includes('gone') && questions[0].includes('A & B'));
+assert.strictEqual(writes.length, 0);
+context.showConfirm = async () => { context.isEditorEditPending = () => true; return true; };
+buttons()[0].fire('click'); await tick();
+assert.strictEqual(writes.length, 0);
+context.isEditorEditPending = () => false;
+context.showConfirm = async () => true;
+buttons()[0].fire('click'); await tick();
+assert.deepStrictEqual(writes, [['/api/voices/A%20%26%20B/delivery_lines', {
+    book_token:snapshot.delivery_book_token, expected_chunks_revision:snapshot.delivery_chunks_revision,
+    lines:[{from_index:1, from_uid:'gone', clip:null}]
+}]]);
+assert.strictEqual(buttons().length, 0);
+assert(list.children.some(item => item.textContent.includes('shout')));
+''')
+
     def test_editor_reloads_when_a_voice_write_finishes_after_navigation(self):
         self.run_js(r'''
 let reloads = 0, release;

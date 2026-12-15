@@ -1,4 +1,9 @@
 {
+  "core.editor.html-source": "源条目 {entry}",
+  "editor.review.queue.delivery-clear": "清除 {speaker} 的 {clip} · 缺失行 {line} · UID {uid}",
+  "editor.review.queue.delivery-confirm": "要从缺失行 {line}（UID {uid}）清除 {speaker} 的 {clip} 吗？恢复该行时将不再恢复此分配。",
+  "editor.review.queue.delivery-failed": "无法确认是否已清除演绎片段分配。",
+  "editor.review.queue.delivery-unavailable": "{speaker} · {clip} · 缺失行 {line}。没有经过验证的行 ID，无法清除。",
   "setup.strategy.tp-bracket-model-system.help": "无论有无括号，游戏窗口、状态画面和公告都可以使用 SYSTEM 声音。除非选择“仅引号”，否则本书的所有文本块都会发送给模型。",
   "setup.strategy.tp-bracket-model-system.label": "允许第 1 步的模型将任意行标为 SYSTEM",
   "setup.strategy.tp-bracket-roles.label": "仅含括号的段落",

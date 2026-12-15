@@ -743,6 +743,51 @@ class VoiceRouteTests(unittest.TestCase):
             self.assertEqual("error.voice.delivery_clip_unreadable", response.json()["message_key"])
             self.assertEqual(original, config.read_bytes())
 
+    def test_review_can_clear_a_deleted_assignment_but_not_an_undone_deletion(self):
+        from routers import editor
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager), ExitStack() as stack:
+            config = Path(manager.voice_config_path)
+            config.write_text(json.dumps(bind_clips({"ALICE": alice()})))
+            client, token = self.client(stack)
+            stack.enter_context(patch.object(editor, "project_manager", manager))
+            stack.enter_context(patch.object(editor, "SCRIPT_PATH", manager.script_path))
+            app = FastAPI()
+            app.include_router(editor.router)
+            review = stack.enter_context(TestClient(app))
+            book = review.get("/api/chunks/status").json()["book_token"]
+            url = "/api/voices/ALICE/delivery_lines"
+            def save(*items):
+                result = client.post(url, json={"book_token": token, "lines": items})
+                self.assertEqual(200, result.status_code, result.text)
+            def quality():
+                response = review.get("/api/chunks/quality", params={"expected_book_token": book})
+                self.assertEqual(200, response.status_code, response.text)
+                return response.json()
+            save(line(1, uid="u1"))
+            deleted = review.delete("/api/chunks/1", params={"expected_book_token": book, "expected_uid": "u1"})
+            self.assertEqual(200, deleted.status_code, deleted.text)
+            data = quality()
+            self.assertEqual({"ALICE": 1}, data["delivery_clip_orphans"])
+            self.assertEqual([{"speaker": "ALICE", **line(1, uid="u1")}], data.get("delivery_clip_missing"))
+            self.assertEqual(token, data["delivery_book_token"])
+            clear = {"book_token": data["delivery_book_token"], "lines": [line(1, None, "u1")],
+                     "expected_chunks_revision": data["delivery_chunks_revision"]}
+            undo = deleted.json()
+            result = review.post("/api/chunks/restore", json={"at_index": 1, "chunk": undo["deleted"],
+                                                              "undo_token": undo["undo_token"]})
+            self.assertEqual(200, result.status_code, result.text)
+            original = config.read_bytes()
+            self.assertEqual(409, client.post(url, json=clear).status_code)
+            self.assertEqual(original, config.read_bytes())
+            deleted = review.delete("/api/chunks/1", params={"expected_book_token": book, "expected_uid": "u1"})
+            self.assertEqual(200, deleted.status_code, deleted.text)
+            save(line(1, "shout", "u2"))
+            clear["expected_chunks_revision"] = quality()["delivery_chunks_revision"]
+            response = client.post(url, json=clear)
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual([line(1, "shout", "u2")], json.loads(config.read_text())["ALICE"]["delivery_lines"])
+            self.assertEqual([], quality()["delivery_clip_missing"])
+
     def test_clear_by_uid_removes_only_the_named_orphan_and_frees_capacity(self):
         points = [line(1, uid="u1"), line(1, uid="gone")]
         points.extend(line(i, uid=f"x{i}") for i in range(2, MAX_DELIVERY_LINES))

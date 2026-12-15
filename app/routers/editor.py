@@ -6,7 +6,7 @@ from validation_reporting import get_log_safe_value
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
 from book_state_transaction import (ensure_book_state, reuse_book_state,
-    get_book_operation_identity, get_book_operation_token)
+    get_book_operation_identity, get_book_operation_token, get_book_snapshot, get_book_snapshot_token)
 from voice_storage import raise_book_fault
 from chunk_status_journal import get_chunk_state_file_version, get_chunk_status_journal_path
 from task_ownership import ensure_startup_recovery
@@ -79,7 +79,8 @@ from generation_checkpoint_shards import get_generation_checkpoint_artifacts
 from editor_poll_snapshot import EditorPollSnapshots, get_snapshot_digest
 from editor_review_facts import get_editor_review_facts
 from speech_verification_receipt import get_speech_verification_chunk_view
-from utils import safe_load_json, is_path_inside, is_windows_reserved_device_name
+from take_retention import admit_take_history_edit
+from utils import file_lock, safe_load_json, is_path_inside, is_windows_reserved_device_name
 from project import (GENERATION_INPUTS_CHANGED, CHAPTER_EXPORT_DIR, CHAPTER_TEMPLATE_FIELDS, NARRATOR_GENERATION_FIELDS,
                      DEFAULT_CHAPTER_TEMPLATE, get_chapter_export_rows, get_chapter_selection, get_index_selection,
                      get_chunk_generation_requests, get_playback_pause_plan, group_into_chunks,
@@ -93,7 +94,7 @@ from tts import (GeneratedAudioError, UnsupportedVoiceBackendError, get_tts_fail
 from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
 from delivery_clips import (DELIVERY_VIEW_FIELDS, get_delivery_clip_problems,
                             get_delivery_clip_refused_lines, get_delivery_clip_views,
-                            get_orphaned_delivery_lines)
+                            get_orphaned_delivery_assignments)
 import voice_drift
 
 
@@ -584,9 +585,9 @@ def _get_editor_delivery_clip_views(chunks):
 
 
 def _get_editor_delivery_clip_orphans(chunks):
-    """{voice: count} of clip assignments whose line is gone; never silent."""
+    """List missing assignments without exposing the rest of the voice config."""
     try:
-        return get_orphaned_delivery_lines(project_manager.get_voice_config_for_update(), chunks)
+        return get_orphaned_delivery_assignments(project_manager.get_voice_config_for_update(), chunks)
     except (ValueError, OSError, RecursionError):
         # Voice data is optional for reviewing lines.
         return {}
@@ -698,30 +699,35 @@ def _get_script_html_choices(path, version):
     # source indices instead of guessing how the Editor text was spelled.
     choices = {}
     for group in group_into_chunks(script, include_source_indices=True):
-        indices = group["source_entry_indices"]
-        text = group["text"]
-        entry = script[indices[0]] if len(indices) == 1 else {}
-        choice = entry.get("html_choice")
-        flag = None
-        if (isinstance(choice, dict) and choice.get("model") in ("html", "story")
-                and choice.get("role") in ("system", "speech")):
+        indices = tuple(group["source_entry_indices"])
+        flags = []
+        for index in indices:
+            entry = script[index]
+            choice = entry.get("html_choice")
+            if (not isinstance(choice, dict) or choice.get("model") not in ("html", "story")
+                    or choice.get("role") not in ("system", "speech")):
+                continue
             flag = {"model": choice["model"], "role": choice["role"]}
             if choice.get("origin") in ("model", "marks", "paste"):
                 flag["origin"] = choice["origin"]
             if choice["model"] == "story" and isinstance(entry.get("speaker"), str):
                 flag["speaker"] = entry["speaker"]
-        choices.setdefault(text, []).append(flag)
-    return {text: flags for text, flags in choices.items() if any(flags)}
+            if len(indices) > 1:
+                flag["source_index"] = index
+            flags.append(flag)
+        choices.setdefault(group["text"], []).append((indices, flags))
+    return {text: groups for text, groups in choices.items() if any(flags for _, flags in groups)}
 
 
-def _get_editor_html_choices(chunks):
-    # Project grouping keeps short tag lines separate. Never switch the
-    # speaker of surrounding prose or guess which duplicate was deleted.
+def _get_active_html_choices():
     try:
         version = get_chunk_state_file_version(SCRIPT_PATH)
     except ValueError:
         return {}
-    choices = _get_script_html_choices(SCRIPT_PATH, version) if version else {}
+    return _get_script_html_choices(SCRIPT_PATH, version) if version else {}
+
+
+def _get_editor_html_choices(chunks, choices):
     if not choices:
         return {}
     positions = {}
@@ -729,18 +735,67 @@ def _get_editor_html_choices(chunks):
         text = chunk.get("text")
         if isinstance(text, str) and text in choices:
             positions.setdefault(text, []).append(index)
-    return {index: flag for text, flags in choices.items() if len(positions.get(text, ())) == len(flags)
-            for index, flag in zip(positions[text], flags, strict=True) if flag}
+    result = {}
+    for text, rows in positions.items():
+        groups = choices[text]
+        # Only legacy rows with all occurrences intact can use script order.
+        if not any("source_entry_indices" in chunks[i] for i in rows):
+            if len(rows) == len(groups):
+                result.update(zip(rows, groups, strict=True))
+            continue
+        by_source = dict(groups)
+        for i in rows:
+            indices = chunks[i].get("source_entry_indices")
+            if isinstance(indices, list) and all(type(n) is int for n in indices):
+                key = tuple(indices)
+                if key in by_source:
+                    result[i] = (key, by_source[key])
+    return result
+
+
+def _ensure_editor_html_sources(index, expected_uid, *, new_text=None, deleting=False):
+    """Bind legacy choices to their rows before a deletion or text edit loses order."""
+    choices = _get_active_html_choices()
+    if not choices:
+        return
+    manager = project_manager
+    with admit_take_history_edit(manager.root_dir), manager._chunks_lock, file_lock(manager.chunks_path):
+        chunks = manager._get_structure_edit_rows_locked(index, expected_uid)
+        if not 0 <= index < len(chunks) or (deleting and len(chunks) <= 1):
+            return
+        matches = _get_editor_html_choices(chunks, choices)
+        changed = False
+        for i, chunk in enumerate(chunks):
+            if "source_entry_indices" in chunk:
+                continue
+            if i in matches:
+                chunk["source_entry_indices"] = list(matches[i][0])
+            elif (isinstance(chunk.get("text"), str) and chunk["text"] in choices
+                  or (i == index and new_text in choices)):
+                # An ambiguous or newly typed occurrence must not acquire a
+                # reading later just because the counts happen to match again.
+                chunk["source_entry_indices"] = []
+            else:
+                continue
+            changed = True
+        if changed:
+            manager._save_chunks_locked(chunks)
 
 
 def _get_editor_chunk_views(chunks, book_token):
     views = []
-    choices = _get_editor_html_choices(chunks)
+    choices = _get_editor_html_choices(chunks, _get_active_html_choices())
     for index, chunk in enumerate(chunks):
         view = get_speech_verification_chunk_view(chunk, book_token, project_manager.get_chunk_audio_path)
         view.pop('html_choice', None)
+        view.pop('html_choices', None)
         if index in choices:
-            view['html_choice'] = dict(choices[index])
+            indices, flags = choices[index]
+            if flags and len(indices) == 1:
+                view['html_choice'] = dict(flags[0])
+            elif flags:
+                # A speaker change would affect the other entries in this group.
+                view['html_choices'] = [dict(flag) for flag in flags]
         view.pop('_retained_take', None)
         view.pop('clone_ignores_delivery', None)
         for field in DELIVERY_VIEW_FIELDS:
@@ -995,7 +1050,8 @@ def _get_editor_quality_sync(expected_book_token):
         identity = get_editor_book_identity(root)
         if get_snapshot_digest(identity) != expected_book_token:
             raise HTTPException(status_code=409, detail="The selected book changed. Refresh Editor before reviewing its lines.")
-        view = _capture_editor_view(_ensure_editor_chunks(), expected_book_token)
+        saved = _ensure_editor_chunks()
+        view = _capture_editor_view(saved, expected_book_token)
         outlier_error = None
         try:
             voices = get_outlier_voice_config(project_manager.root_dir)
@@ -1004,12 +1060,20 @@ def _get_editor_quality_sync(expected_book_token):
             outlier_error = str(exc)
         rows = get_editor_review_facts(view.chunks, project_manager.get_chunk_audio_path,
                                       expected_book_token, voice_config=voices)
-        delivery_clip_orphans = _get_editor_delivery_clip_orphans(view.chunks)
+        orphans = _get_editor_delivery_clip_orphans(saved)
+        delivery = {}
+        if orphans:
+            # Voice writes check the script snapshot and the unadorned saved rows.
+            snapshot = get_book_snapshot(root, include_voices=False, allow_missing_script=True)
+            delivery = {"delivery_book_token": get_book_snapshot_token(snapshot),
+                        "delivery_chunks_revision": get_snapshot_digest(saved)}
     chunks = view.cast.ensure_chunk_views(view.chunks)
     snapshot = view.polls.ensure_snapshot(chunks, identity, None)
     return {'book_token': snapshot['book_token'], 'revision': snapshot['revision'],
             'outlier_labels': OUTLIER_LABELS, 'outlier_error': outlier_error, 'rows': rows,
-            'delivery_clip_orphans': delivery_clip_orphans}
+            'delivery_clip_orphans': {name: len(points) for name, points in orphans.items()},
+            'delivery_clip_missing': [{'speaker': name, **point}
+                                      for name, points in orphans.items() for point in points], **delivery}
 
 
 _DELETED_CHUNK_UNDO_TTL_SECONDS = 1800
@@ -1108,6 +1172,8 @@ def _refuse_unusable_delivery_clips(chunks, selected, voices=None):
 def apply_chunk_update(index, updates, expected_book_token, expected_uid):
     with reuse_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25):
         chunks = check_chunk_identity(index, expected_book_token, expected_uid)
+        if "text" in updates and (chunks is None or chunks[index].get("text") != updates["text"]):
+            _ensure_editor_html_sources(index, expected_uid, new_text=updates["text"])
         saved = project_manager.update_chunk(index, updates)
         if saved and 'speaker' in updates:
             voices = _get_editor_delivery_voices(chunks)
@@ -1160,6 +1226,7 @@ def apply_chunk_deletion(index, expected_book_token=None, expected_uid=None):
     root = os.path.dirname(SCRIPT_PATH)
     with reuse_book_state(root, timeout=0.25, recover=False):
         check_chunk_identity(index, expected_book_token)
+        _ensure_editor_html_sources(index, expected_uid, deleting=True)
         result = project_manager.delete_chunk(index, expected_uid=expected_uid, include_before_revision=True)
         if result is None:
             return None
