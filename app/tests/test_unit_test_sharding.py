@@ -467,6 +467,88 @@ def passing_report(index, count, ran, **changes):
 
 
 class ShardReportCheckTests(unittest.TestCase):
+    def write_timed_shards(self, root, seconds, first=10):
+        inventory = {}
+        for index, timings in enumerate(({"test_known": 100, "test_a": first}, {"test_b": seconds}), 1):
+            report = passing_report(index, 2, len(timings))
+            result = report["gates"][0]["result"]
+            result["test_ids"] = [f"tests.{name}.Case.test_one" for name in timings]
+            result["module_duration_seconds"] = timings
+            for name, identifier in zip(timings, result["test_ids"], strict=True):
+                inventory[name] = [identifier]
+            folder = root / str(index) / "app"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "release-report.json").write_text(json.dumps(report), encoding="utf-8")
+        (root / "inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+
+    def test_only_missing_weights_over_thirty_seconds_warn_once(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(sharding, "get_module_durations", return_value={"test_known": 1}):
+            root = Path(directory)
+            for first, seconds, expected in ((10, 20, None), (10, 20.001, {"test_a": 10, "test_b": 20}),
+                                             (0.002, 30, {"test_a": 0.1, "test_b": 30}), (10, None, None)):
+                self.write_timed_shards(root, seconds, first)
+                with patch.object(sys, "stdout", io.StringIO()) as output, \
+                        patch.object(sys, "stderr", io.StringIO()) as errors:
+                    self.assertEqual(0, checker.main([directory, "--shards", "2",
+                                                      "--inventory", str(root / "inventory.json")]))
+                warnings = [line for line in output.getvalue().splitlines() if line.startswith("::warning::")]
+                if expected:
+                    self.assertEqual(1, len(warnings))
+                    pasted = json.loads(warnings[0][warnings[0].index("{"):])
+                    self.assertEqual(expected, pasted)
+                    self.assertEqual({"test_known": 100, **pasted}, time_unit_suite.get_report_weights(root))
+                else:
+                    self.assertFalse(warnings)
+                if seconds is None:
+                    self.assertTrue(errors.getvalue().startswith("::notice::Skipping weight comparison"))
+
+    def test_report_seconds_reject_duplicate_modules_and_invalid_ranges(self):
+        one = passing_report(1, 2, 1)
+        two = passing_report(2, 2, 1)
+        one["gates"][0]["result"]["module_duration_seconds"] = {"test_a": 1}
+        for module, seconds in (("test_a", 2), ("test_b", -1), ("test_b", math.inf), ("test_b", math.nan)):
+            with self.subTest(module=module, seconds=seconds):
+                two["gates"][0]["result"]["module_duration_seconds"] = {module: seconds}
+                with self.assertRaisesRegex(ValueError, "Invalid or duplicate module timing"):
+                    checker.get_report_seconds([one, two])
+
+    def test_refresh_from_reports_requires_a_complete_valid_set(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / "weights.json"
+            args = ["--from-reports", directory, "--out", str(out)]
+            self.write_timed_shards(root, 0.002)
+            self.assertEqual(0, time_unit_suite.main(args))
+            saved = out.read_text(encoding="utf-8")
+            self.assertEqual({"test_known": 100, "test_a": 10, "test_b": 0.1}, json.loads(saved))
+            path = root / "2" / "app" / "release-report.json"
+            original = path.read_text(encoding="utf-8")
+            report = json.loads(original)
+            result = report["gates"][0]["result"]
+            result["test_ids"].append("tests.test_c.Case.test_one")
+            result["tests_ran"] += 1
+            for label, invalid in (
+                ("missing timing", report),
+                ("failed shard", {**json.loads(original), "status": "failed"}),
+                ("gates not iterable", {**report, "gates": 5}),
+                ("gate not an object", {**report, "gates": ["unit_tests"]}),
+            ):
+                with self.subTest(label=label), patch.object(sys, "stderr", io.StringIO()) as errors:
+                    path.write_text(json.dumps(invalid), encoding="utf-8")
+                    with self.assertRaises(SystemExit) as caught:
+                        time_unit_suite.main(args)
+                    self.assertEqual(2, caught.exception.code)
+                    self.assertIn("error:", errors.getvalue())
+                    self.assertEqual(saved, out.read_text(encoding="utf-8"))
+            self.write_timed_shards(root, None)
+            with self.assertRaises(SystemExit):
+                time_unit_suite.main(args)
+            (root / "2" / "app" / "release-report.json").unlink()
+            with self.assertRaises(SystemExit):
+                time_unit_suite.main(args)
+            self.assertEqual(saved, out.read_text(encoding="utf-8"))
+
     def test_fixture_reuse_does_not_discover_imported_test_classes_twice(self):
         from tests import (test_saved_book_publication, test_speaker_repair_publication,
                            test_stage4_checkpoint_runner, test_stage4_parallel_wavs)

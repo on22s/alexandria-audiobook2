@@ -233,6 +233,11 @@ mkdir -p "$SAFE/dataset_temp" "$SAFE/voices_fake"
 printf 'secret\n' > "$SAFE/dataset_temp/secret.txt"
 printf 'secret\n' > "$SAFE/voices_fake/voice.wav"
 printf 'edited\n' >> "$SAFE/app/tracked.txt"
+touch "$SAFE/app/deleted.txt"
+ln -s missing-target "$SAFE/app/dangling"
+git -C "$SAFE" add app/deleted.txt app/dangling
+git -C "$SAFE" -c core.hooksPath=/dev/null commit -qm "track deletion and dangling link"
+rm "$SAFE/app/deleted.txt"
 
 log=$T/tracked.log
 if ! wrapper_env AA2_MUTATION_KEEP=1 bash "$SAFE/tools/mutation_check.sh" tiny test_tiny > "$log" 2>&1; then
@@ -246,9 +251,28 @@ for path in app/.env app/config.json app/dataset_temp app/voices_fake \
     checks=$((checks + 1))
 done
 grep -q 'edited' "$scratch/repo/app/tracked.txt" || fail "tracked local edit was not copied"
+[ ! -e "$scratch/repo/app/deleted.txt" ] || fail "deleted file reappeared in scratch"
+[ -L "$scratch/repo/app/dangling" ] || fail "dangling symlink was dropped"
 [ -d "$scratch/repo/.git" ] || fail "scratch has no Git index"
 rm -rf "$scratch"
 note "untracked data is excluded; tracked working-tree edit is copied"
+
+mkdir "$SAFE/app/locked"
+touch "$SAFE/app/locked/tracked.txt"
+git -C "$SAFE" add app/locked/tracked.txt
+chmod 000 "$SAFE/app/locked"
+if [ ! -e "$SAFE/app/locked/tracked.txt" ]; then
+    rc=0
+    run_wrapper "$SAFE" "$log" || rc=$?
+    chmod 755 "$SAFE/app/locked"
+    [ "$rc" -ne 0 ] && grep -q 'cannot copy tracked file: app/locked/tracked.txt' "$log" || \
+        fail "inaccessible tracked file did not stop the copy"
+    checks=$((checks + 1))
+    note "inaccessible tracked file stops the copy"
+else
+    chmod 755 "$SAFE/app/locked"
+    note "SKIP: current user can search directories with mode 000"
+fi
 
 # --- 3. A fake interpreter for deterministic signal tests. --------------------
 FAKE=$T/fake-python
