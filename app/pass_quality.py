@@ -5593,6 +5593,7 @@ def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system):
         saved = rows[cursor:cursor + len(regions)]
         if not regions or len(saved) != len(regions) or any(
                 not isinstance(row, dict) or (row.get("type"), row.get("text")) != (region["type"], region["text"])
+                or row.get("source_label") != region.get("source_label")
                 for row, region in zip(saved, regions, strict=True)):
             return None
         end = cursor + len(regions)

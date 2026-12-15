@@ -222,6 +222,10 @@ class AutoQuoteGateTests(unittest.TestCase):
                                 ("“…!”", False), ("“…? Later”", True), ("“....?”", True)):
             with self.subTest(quote=quote):
                 self.assert_resume([quote], [1], narrated(quote), accepted)
+        chunk = "He waited. ‘ …? Later’ she said."
+        rows = narrated("He waited.", "‘ …? Later’ she said.")
+        self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+        self.assert_resume([chunk], [2], rows, True)
 
     def test_literal_pause_keeps_its_role_after_model_punctuation_edits(self):
         lead = "Mr. Hale didn’t look up from the long ledger on his desk -- not once."
@@ -277,6 +281,11 @@ class AutoQuoteGateTests(unittest.TestCase):
             reply = [rows[0], dict(rows[1], type=role), rows[2]]
             report = worker.validate_segment_for_params(chunk, reply, self.params, analysis)
             self.assertEqual(role == "SPOKEN", report["passed"], report["findings"])
+            self.assert_resume([chunk], [3], reply, role == "SPOKEN")
+        for label in ({}, {"source_label": "Lina"}):
+            with self.subTest(label=label):
+                changed = {"type": "SPOKEN", "text": "…？", **label}
+                self.assert_resume([chunk], [3], [rows[0], changed, rows[2]], False)
 
     def test_literal_nested_speech_and_pause_stay_presegmented(self):
         for gap, body in (("", "…"), ("\n\n", "…！")):
