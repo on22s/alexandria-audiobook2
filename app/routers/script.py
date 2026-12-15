@@ -4485,6 +4485,9 @@ def build_recovery_detail(checkpoint):
     chunk's source, and the exact pass-1 prompt so it can be copied."""
     failed = checkpoint["failed"]
     attempts = failed.get("attempts") or []
+    if failed.get("pass") == "segment":
+        # Provider exceptions can contain local paths. Keep the category and HTTP status.
+        attempts = [{**attempt, "error": None} for attempt in attempts]
     last = attempts[-1] if attempts else {}
     llm = get_active_llm_config(load_app_config(CONFIG_PATH))
     if failed.get("pass") in ("attribute", "instruct"):
