@@ -1,0 +1,6 @@
+Direct runtime requirements outside the PyPI audit
+* torch, torchaudio and pytorch-triton use platform builds from torch.js, including ROCm wheels.
+* llama_cpp (llama-cpp-python) uses a local HIP build. The PyPI wheel does not represent it.
+* en_core_web_sm is a spaCy model wheel from GitHub releases, outside the PyPI advisory service.
+* requirements-preparer.txt and requirements-diarization.txt install into the separate preparer_env.
+* requirements-mlx.txt installs into the separate mlx_env.

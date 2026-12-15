@@ -13341,6 +13341,9 @@
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_signal_probe_failure_preserves_errno_and_closes_descriptor"
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_signal_uses_handle_and_records_verified_identity"
   ]
+  , "test_pip_audit": [
+    "tests.test_pip_audit.PipAuditTests.test_direct_installer_pins_are_audited_or_explicitly_excluded"
+  ]
   , "test_pipeline_repeat_scoring": [
     "tests.test_pipeline_repeat_scoring.PipelineRepeatScoringTests.test_duplicate_gold_ids_fail_loudly_and_empty_population_is_explicit"
     , "tests.test_pipeline_repeat_scoring.PipelineRepeatScoringTests.test_edited_or_unsafe_gold_pointer_preserves_saved_scores"
