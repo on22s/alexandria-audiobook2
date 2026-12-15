@@ -10,7 +10,9 @@ class BracketHtmlTests(unittest.TestCase):
     def test_damaged_known_attributes_are_neither_messages_nor_dialogue(self):
         roles = {"angle": "speech"}
         for tag in ('<p class="unterminated>', '<p title="x"class="y">', '<p class=a=b>',
-                    "<P id='unfinished>", "<div lang=en=us>"):
+                    "<P id='unfinished>", "<div lang=en=us>", '<p class="a" class="b">',
+                    "<p class=a class=b>", "<input required required>", "<P CLASS='a' class='b'>",
+                    '<p title="a>b" title="b">'):
             with self.subTest(tag=tag):
                 self.assertIsNone(get_html_tag(tag))
                 self.assertIsNone(_get_whole_bracket_shape(tag))
@@ -19,7 +21,8 @@ class BracketHtmlTests(unittest.TestCase):
                 self.assertEqual(["Wait."], [r["text"] for r in analysis["regions"] if r["type"] == "SPOKEN"])
                 self.assertEqual(["<Max HP=120>"], [source[a:b] for a, b, _, _ in
                                                    get_bracket_paragraphs(source, analysis, roles)])
-        for text in ("<Max HP=120>", "<p HP=a=b>", "<menu open>", "<p class=x>", "<input required required>"):
+        for text in ("<Max HP=120>", "<p HP=a=b>", "<menu open>", "<p class=x>", "<p hp=a hp=b>",
+                     "<input required required hp=10>", "<input required disabled>"):
             self.assertEqual("angle", _get_whole_bracket_shape(text))
         for tag in ("<img controls>", "<audio loading=lazy>", "<template for=x>",
                     "<template shadowrootslotassignment=manual>"):
@@ -30,15 +33,46 @@ class BracketHtmlTests(unittest.TestCase):
             roles = {"angle": role}
             for line in ("<Menu> <Map>", "<BR><HR>", "<Menu>\t<Map> <Search>"):
                 with self.subTest(line=line, role=role):
-                    source = "  " + line + "\n\n<p><br></p>"
+                    source = "  " + line + "\n\nText.\n\n<p><br></p>"
                     analysis = next(iter_chunk_quote_analyses([source], bracket_roles=roles))
                     self.assertEqual([1], analysis["html_hints"])
                     self.assertEqual([(2, 2 + len(line), "angle", "hint_" + role)],
                                      get_bracket_paragraphs(source, analysis, roles))
+            for line in ("<p><br></p>", "<Menu> </Map>", "<Menu/> <Map/>", "<p class=x> <br>",
+                         "<!-- x --> <br>"):
+                with self.subTest(line=line, role=role):
+                    analysis = next(iter_chunk_quote_analyses([line], bracket_roles=roles))
+                    self.assertEqual({0: "markup"}, analysis["html_lines"])
+                    self.assertEqual([], get_bracket_paragraphs(line, analysis, roles))
             split = list(iter_chunk_quote_analyses(["<Menu>", "<Map>"], bracket_roles=roles))
             self.assertEqual([[1], [1]], [a["html_hints"] for a in split])
             valued = ['<Menu>', '<a href="x">']
             self.assertEqual([{0: "markup"}] * 2, get_html_lines(valued))
+
+        for chunks in (
+                ["<table>", "<tr><td>", "Cell one.", "<tr><td>", "Cell two.", "</table>"],
+                ["<ul>", "<li><p>", "Item one.", "</ul>"],
+                ["<body><div>", "Text here.", "</div></body>"],
+                ["<body><div>", "Text here.", "</div>", "</body>"],
+                ["<table>", "<tr><td>", "Cell.", "</td></tr>", "</table>"],
+                ["Hi.", "<div><p>", "Some text.", "</p></div>", "Bye."],
+                ["<Menu> <Map>", '<a href="x">'], ["<!DOCTYPE html>", "<Menu> <Map>"],
+                ["<Menu> <Map>", "<p><br></p>"],
+                ["<div><form>", "Name.", "<input>", "Text.", "</form>"],
+                ["<form>", "Name.", "<input><br>", "Text.", "</form>"],
+                ["<div><div>", "Text.", "</div>", "More.", "</div>"],
+                ["<ul><li>", "Item.", "</ul>", "After.", "</li>"]):
+            with self.subTest(chunks=chunks):
+                expected = [{0: "markup"} if line.startswith("<") else {} for line in chunks]
+                if chunks[-1] == "</li>":
+                    expected[-1] = {0: "story"}
+                self.assertEqual(expected, get_html_lines(chunks))
+                source = "\n\n".join(chunks)
+                roles = {"angle": "speech"}
+                analysis = next(iter_chunk_quote_analyses([source], bracket_roles=roles))
+                self.assertEqual([], analysis["html_hints"])
+                self.assertEqual(["</li>"] if chunks[-1] == "</li>" else [],
+                                 [source[a:b] for a, b, _, _ in get_bracket_paragraphs(source, analysis, roles)])
 
     def test_optional_groups_need_their_own_parent(self):
         for parent, child in (("table", "thead"), ("table", "tbody"), ("table", "tfoot"),
@@ -55,6 +89,9 @@ class BracketHtmlTests(unittest.TestCase):
             self.assertEqual([{0: expected}] * 2, get_html_lines(chunks)[1:3])
         chunks = ["<div>", "<tbody>", "<tr>", "<td>", "</div>"]
         self.assertEqual([{0: "borderline"}] * 3, get_html_lines(chunks)[1:4])
+        for line in ("<tr><td>", "<tbody><tr>", "<Menu> <Map>"):
+            with self.subTest(line=line):
+                self.assertEqual([{}, {0: "borderline"}, {}], get_html_lines(["Before.", line, "After."]))
         for row, expected in (("<tr>", "markup"), ("Text.", "story")):
             chunks = ["<table>", "<tbody>", row, "First.", "<td>", "Last.", "</table>"]
             self.assertEqual({0: expected}, get_html_lines(chunks)[4])

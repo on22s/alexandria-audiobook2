@@ -167,16 +167,21 @@ _PARENTS = {**_OPTIONAL_PARENTS, "input": {"form"},
 
 class _TagParser(HTMLParser):
     tag = None
+    duplicate = False
 
     def handle_starttag(self, tag, attrs):
-        if tag not in _TAG_ATTRIBUTES or len(dict(attrs)) != len(attrs):
+        if tag not in _TAG_ATTRIBUTES:
             return
         for name, _ in attrs:
             custom = any(name.startswith(prefix) and len(name) > len(prefix)
                          for prefix in ("data-", "xmlns:"))
             if name not in _TAG_ATTRIBUTES[tag] and name not in _GLOBAL_ATTRIBUTES and not custom:
                 return
-        self.tag = tag, dict(attrs)
+        values = dict(attrs)
+        if len(values) != len(attrs):
+            self.duplicate = True
+            return
+        self.tag = tag, values
 
     def handle_endtag(self, tag):
         if tag in _TAG_ATTRIBUTES:
@@ -191,25 +196,28 @@ def get_html_tag(text):
         return "!", {}
     if not (_START.fullmatch(text) or _END.fullmatch(text)):
         return None
-    return _parse_tag(text)
+    return _parse_tag(text).tag
 
 
 def _parse_tag(text):
     parser = _TagParser()
     parser.feed(text)
     parser.close()
-    return parser.tag
+    return parser
 
 
 def is_damaged_html_tag(text):
     """Recognize broken attribute syntax without accepting unknown story attributes."""
-    if "=" not in text or not re.fullmatch(r"<[A-Za-z][A-Za-z0-9]*\s+[^<>\n]*>", text):
+    if not text.startswith("<") or "\n" in text:
         return False
     if _START.fullmatch(text):
+        return _parse_tag(text).duplicate
+    if "=" not in text or not re.fullmatch(r"<[A-Za-z][A-Za-z0-9]*\s+[^<>\n]*>", text):
         return False
     # HTMLParser tolerates missing separators and extra equals signs. A
     # dangling delimiter needs closing before it can check the attribute names.
-    if _parse_tag(text):
+    parser = _parse_tag(text)
+    if parser.tag or parser.duplicate:
         return True
     return any(text.count(quote) % 2 and get_html_tag(text[:-1] + quote + ">")
                for quote in ('"', "'"))
@@ -225,6 +233,7 @@ def get_html_lines(chunks):
     if not any("<" in chunk for chunk in chunks):
         return results
     lines = []
+    explicit = set()
     for index, chunk in enumerate(chunks):
         for match in re.finditer(r"[^\n]+", chunk):
             text = match[0].strip()
@@ -241,7 +250,13 @@ def get_html_lines(chunks):
                         bare_names = all(not attrs and name != "!" and not name.startswith("/")
                                          and not token.endswith("/>")
                                          for token, (name, attrs) in zip(tokens, tags, strict=True))
-                        tag = ("?" if bare_names else "!"), {}
+                        # Pair each token separately. They share one decision at the
+                        # original line offset, even when a name occurs twice.
+                        if not bare_names:
+                            explicit.update(range(len(lines), len(lines) + len(tags)))
+                        lines.extend((index, start, token, parsed)
+                                     for token, parsed in zip(tokens, tags, strict=True))
+                        continue
             lines.append((index, start, text, tag))
 
     # Link optional children to the opening that can actually close them.
@@ -268,14 +283,14 @@ def get_html_lines(chunks):
                         del openings[child][position]
                         pairs.add(position)
                         pending.append(position)
-        elif name not in ("!", "?"):
+        elif name != "!":
             parents[i] = max((next(reversed(openings[p])) for p in _PARENTS.get(name, ())
                               if openings.get(p)), default=None)
             if name in _OPTIONAL_PARENTS and (parents[i] is None or parents[i] in unsupported):
                 unsupported.add(i)
             if name not in _VOID and not text.endswith("/>"):
                 openings.setdefault(name, OrderedDict())[i] = None
-                if name in _OPTIONAL_PARENTS and parents[i] is not None:
+                if parents[i] is not None:
                     children.setdefault(parents[i], []).append((name, i))
 
     # Resolve bare names after both neighbours have their own decisions.
@@ -292,17 +307,14 @@ def get_html_lines(chunks):
         adjacent = [lines[j][3] for j in (i - 1, i + 1)
                     if 0 <= j < len(lines) and lines[j][3]]
         neighbours = [n for n, _ in adjacent]
-        if (name == "!" or i in pairs or parents.get(i) in pairs
+        if (i in explicit or name == "!" or i in pairs or parents.get(i) in pairs
                 or (name in ("audio", "video") and attrs.get("src"))):
             result = "markup"
-        elif name == "?":
-            result = "borderline"
         elif not neighbours:
             result = "story"
         elif parents.get(i) == i - 1 or parents.get(i + 1) == i:
-            parent = i - 1 if parents.get(i) == i - 1 else i
             # An adjacent row cannot vouch for a section missing its table.
-            result = "borderline" if parent in unsupported else "markup"
+            result = "borderline" if i in unsupported else "markup"
         elif (name.startswith("/") or all(n.startswith("/") for n in neighbours)
               or name in _PARENTS or (attrs and all(v is None for v in attrs.values()))):
             result = "borderline"
@@ -311,9 +323,10 @@ def get_html_lines(chunks):
             result = "borderline"
         else:
             result = "markup"
-        if result == "markup" and (name == "!" or any(v is not None for v in attrs.values())):
+        if result == "markup" and (i in explicit or name == "!" or any(v is not None for v in attrs.values())):
             evidence.add(i)
-        results[index][start] = result
+        if results[index].get(start) != "markup":
+            results[index][start] = result
     for i, index, start in bare:
         if i - 1 in evidence or i + 1 in evidence:
             results[index][start] = "markup"

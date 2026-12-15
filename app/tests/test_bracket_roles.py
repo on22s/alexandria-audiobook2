@@ -1107,9 +1107,10 @@ class HtmlContextTests(unittest.TestCase):
             with self.subTest(tag):
                 text = f"He stopped.\n\n{tag}\n\nNothing happened."
                 self.assertEqual(["system"], [p[3] for p in _paragraphs(text, self.ROLES)])
-        for tag in ("<input selected>", "<menu open>", "<Max HP=120>", "<input required required>"):
+        for tag in ("<input selected>", "<menu open>", "<Max HP=120>"):
             text = f"<form>\n\n{tag}\n\n</form>"
             self.assertEqual([tag], [text[p[0]:p[1]] for p in _paragraphs(text, self.ROLES)])
+        self.assertEqual([], _paragraphs("<form>\n\n<input required required>\n\n</form>", self.ROLES))
         self.assertFalse(_paragraphs('“Wait.\n\n<input disabled>\n\nLeave,” Mara said.', self.ROLES))
 
     def test_omitted_end_tags_keep_every_tag_with_the_narrator(self):
