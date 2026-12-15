@@ -3454,6 +3454,7 @@ def _get_auto_pause_singles(text, singles):
 
 def _get_pause_across_cut(left, right):
     """Return the two halves only when the closest marks enclose a pause."""
+    # Fast path for a missing neighbour at either end of the book.
     if not left or not right:
         return "", ""
     for opener, closer in (*_PAIRED, ("‘", "’")):
@@ -5529,10 +5530,13 @@ def validate_segment_for_controls(
     return quality
 
 
-def _get_pause_mismatch(source, rows, pauses, model_system):
-    """Check only the pause marks. Literal rows can drop surrounding quote marks."""
-    def visible(text):
-        return (c for c in text if not c.isspace() and c not in _PAIRED_QUOTE_CHARS and c not in "‘’")
+def _get_pause_mismatch(source, rows, pauses, model_system, regions):
+    """Locate folded marks in order without aligning the surrounding prose."""
+    def folded(text):
+        return "".join(_fold_segment_text(text).split())
+
+    def spoken(row):
+        return row.get("type") == "SPOKEN" or is_model_system_row(row, model_system)
 
     # A cut fixes the half at the first or last row, regardless of edits
     # (such as a removed speaker label) in the rest of the chunk.
@@ -5541,22 +5545,37 @@ def _get_pause_mismatch(source, rows, pauses, model_system):
             index = 0 if start < 0 else len(rows) - 1
             row = rows[index] if rows else None
             if (not isinstance(row, dict) or not isinstance(row.get("text"), str)
-                    or (row.get("type") != "SPOKEN" and not is_model_system_row(row, model_system))
-                    or row["text"].strip() != source[start + 1:end].strip()):
+                    or not spoken(row) or folded(row["text"]) != folded(source[start + 1:end])):
                 return max(index, 0)
+
     closed = [(a, b) for a, b, _ in pauses if a >= 0 and b < len(source)]
-    if closed:
-        output = ((c, i, row) for i, row in enumerate(rows) if isinstance(row, dict)
-                  and isinstance(row.get("text"), str) for c in visible(row["text"]))
-        pos = 0
-        for start, end in closed:
-            for _ in visible(source[pos:start]):
-                next(output, None)
-            for mark in visible(source[start + 1:end]):
-                char, index, row = next(output, (None, max(0, len(rows) - 1), {}))
-                if char != mark or (row.get("type") != "SPOKEN" and not is_model_system_row(row, model_system)):
+    if not closed:
+        return None
+    # A newline cannot occur in the folded marks. Keep row boundaries so a
+    # match never borrows part of a pause from the next row.
+    output = "\n".join(folded(row["text"]) if isinstance(row, dict) and isinstance(row.get("text"), str)
+                       else "" for row in rows)
+    label_source = _get_label_rewritten_source(rows, regions)
+    rewritten = folded(label_source) if label_source is not None else None
+    pos = label_pos = index = offset = 0
+    for start, end in closed:
+        marks = folded(source[start + 1:end])
+        # Skip identical marks in other text, including unquoted ellipses.
+        # The offsets belong to the original chunk even when labels disappear.
+        for _ in range(1 + folded(source[pos:start]).count(marks)):
+            if rewritten is not None:
+                found = rewritten.find(marks, label_pos)
+                if found < 0:
                     return index
-            pos = end + 1
+                label_pos = found + len(marks)
+            found = output.find(marks, offset)
+            if found < 0:
+                return max(0, len(rows) - 1)
+            index += output.count("\n", offset, found)
+            offset = found + len(marks)
+        if not spoken(rows[index]):
+            return index
+        pos = end + 1
     return None
 
 
@@ -5577,7 +5596,7 @@ def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system):
                 for row, region in zip(saved, regions, strict=True)):
             return None
         end = cursor + len(regions)
-    if _get_pause_mismatch(chunk, rows[cursor:end], pauses, model_system) is not None:
+    if _get_pause_mismatch(chunk, rows[cursor:end], pauses, model_system, analysis["regions"]) is not None:
         return None
     return end
 
@@ -6724,7 +6743,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             quoted_must_be_spoken=quoted_must_be_spoken,
             unquoted_must_be_narrator=unquoted_must_be_narrator)
         if not quote_findings and pauses:
-            mismatch = _get_pause_mismatch(gate_source, entries, pauses, model_system)
+            mismatch = _get_pause_mismatch(gate_source, entries, pauses, model_system, analysis["regions"])
             if mismatch is not None:
                 quote_gate = "ran"
                 quote_findings = [{"code": "quote_region_misclassified", "entry_number": mismatch + 1,
