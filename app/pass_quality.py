@@ -35,7 +35,7 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
 
-from bracket_roles import (SYSTEM_SPEAKER, is_model_system_allowed, is_model_system_row,
+from bracket_roles import (SYSTEM_SPEAKER, is_bracket_system_row, is_model_system_allowed, is_model_system_row,
                            is_segment_type_allowed)
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
@@ -3745,6 +3745,10 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             return stopped(failed_at)
         if current is None:
             return stopped(start)
+        # A saved bracket SYSTEM row is narration when model SYSTEM is off.
+        # It cannot use a free quote role to drop the pair around a message.
+        if role is None and not model_system and is_bracket_system_row(entries[current[2]]) and current[0] != source[start]:
+            return stopped(start)
         role = role or current[1]
         if role == "SPOKEN" and previous_row == current[2] and not current_is_system():
             return stopped(start)
@@ -5769,15 +5773,10 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             return False
     # A bracketed paragraph voiced by the book's choice (#2808) is narration
     # to the quote marks this walk compares against.
-    from bracket_roles import get_source_typed_rows, is_bracket_system_row
+    from bracket_roles import get_source_typed_rows
     segmented = get_source_typed_rows(segmented)
     if model_system:
         segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
-    elif (auto_quote_roles is True and "system" not in (bracket_roles or {}).values()
-          and any(is_bracket_system_row(row) for row in segmented)):
-        # Saved SYSTEM rows use NARRATOR storage. A free default must not
-        # admit them when neither the model nor a bracket choice can issue one.
-        return False
     if _matches_exact_completed_prefix(
             segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system):
