@@ -266,16 +266,166 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assertEqual([] if role == "SPOKEN" else [("quote_region_misclassified", 2)],
                                      [(f["code"], f["entry_number"]) for f in report["findings"]])
 
-    def test_pause_may_move_past_a_tag_but_cannot_borrow_an_ellipsis(self):
+    def test_pause_cannot_move_past_a_tag_or_borrow_an_ellipsis(self):
         chunk = "He stopped… “…?” he said."
-        for rows in ([*narrated("He stopped…"), {"type": "SPOKEN", "text": "…"}, *narrated("he said.")],
-                     [*narrated("He stopped.", "he said."), {"type": "SPOKEN", "text": "...？"}]):
-            self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+        rows = [*narrated("He stopped…"), {"type": "SPOKEN", "text": "…"}, *narrated("he said.")]
+        self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+        moved = [*narrated("He stopped.", "he said."), {"type": "SPOKEN", "text": "...？"}]
+        self.assertFalse(worker.validate_segment_for_params(chunk, moved, self.params)["passed"])
         for changed in (narrated("…?"), [*narrated("?"), {"type": "SPOKEN", "text": "…"}]):
             rows = [*narrated("He stopped…"), *changed, *narrated("he said.")]
             report = worker.validate_segment_for_params(chunk, rows, self.params)
             self.assertIn(("quote_region_misclassified", 2),
                           [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_pause_boundaries_live_and_on_resume(self):
+        def speech(text):
+            return {"type": "SPOKEN", "text": text}
+
+        def narrator(text):
+            return {"type": "NARRATOR", "text": text}
+
+        def twins(rows, pause, resumes):
+            yield rows, True, resumes
+            yield [*rows[:pause], dict(rows[pause], type="NARRATOR"), *rows[pause + 1:]], False, False
+
+        lead, tag = narrator("Tom looked over."), narrator("he said.")
+        pause = speech("…")
+        cases = [
+            ("He said. “…!” “Did you?”", [
+                *twins([narrator("He said."), speech("… Did you?")], 1, False),
+                ([narrator("He said."), speech("…? Did you!")], False, False),
+            ]),
+            ("He said. “…!” “…?”", [
+                *twins([narrator("He said."), speech("…! …?")], 1, True),
+                ([narrator("He said."), speech("…? …!")], False, False),
+            ]),
+            ("He said.\n\n…\n\n…\n\n“…”", twins([*narrated("He said.", "…", "…"), pause], 3, True)),
+            ("Intro.\n\nMara…「…？」\n\nShe left.", [
+                ([narrator("Intro."), dict(speech("?"), source_label="Mara…"), narrator("She left.")], False, False),
+            ]),
+            ("Tom looked over. “…” “I see.” he said.", [
+                *twins([lead, speech("… I see."), tag], 1, True),
+                ([lead, speech("I … see."), tag], False, False),
+                ([lead, speech("I see.…"), tag], False, False),
+            ]),
+            ("Tom looked over. “I see.” “……” he said.", twins([lead, speech("I see. ……"), tag], 1, True)),
+            ("トムは見た。「……」「わかった」と彼は言った。", [
+                *twins([narrator("トムは見た。"), speech("……わかった"), narrator("と彼は言った。")], 1, False),
+                ([narrator("トムは見た。"), speech("「……」「わかった」"), narrator("と彼は言った。")], False, True),
+                ([narrator("トムは見た。"), narrator("「……」「わかった」"), narrator("と彼は言った。")], False, False),
+            ]),
+            ("Tom looked over.\n\n“…”\n\n“Fine,” he said.", twins([lead, speech("… Fine,"), tag], 1, True)),
+            ("Tom looked over. “…” “I see.” “…” he said.", [
+                *twins([lead, speech("… I see. …"), tag], 1, True),
+                ([lead, speech("… I see."), tag], False, False),
+            ]),
+            ("Tom looked over. “…” “…” he said.", [
+                *twins([lead, speech("… …"), tag], 1, True),
+                ([lead, pause, tag], False, False),
+            ]),
+            ("Tom looked over. “…” he said. “…” she said.", [
+                ([lead, speech("… …"), tag, narrator("she said.")], False, False),
+                ([lead, narrator("… …"), tag, narrator("she said.")], False, False),
+            ]),
+            ("Tom looked up.\n\n…\n\n“…” he said.",
+             twins([*narrated("Tom looked up.", "…"), pause, tag], 2, True)),
+            ("Tom looked up.\n\n……\n\n「……？」と彼は言った。",
+             twins([*narrated("Tom looked up.", "……"), speech("……？"), narrator("と彼は言った。")], 2, True)),
+            ("He paused… then spoke. “…” she said.",
+             twins([*narrated("He paused", "…", "then spoke."), pause, narrator("she said.")], 3, False)),
+            ("“…” he said.\n\n…\n\nTom left.", twins([pause, tag, *narrated("…", "Tom left.")], 0, True)),
+            ("Tom looked over. “…Wait.” he said. “…” she said.",
+             twins([lead, pause, speech("Wait."), tag, pause, narrator("she said.")], 4, False)),
+            ("Tom looked over. “Wait…” he said. “…” she said.",
+             twins([lead, speech("Wait"), pause, tag, pause, narrator("she said.")], 4, False)),
+            ("He paused… “…?” he said.", twins([narrator("He paused."), speech("…?"), tag], 1, False)),
+            ("Tom looked over. “…!” he said.", [
+                ([lead, speech("…?"), tag], False, False),
+                ([lead, pause, narrator("!"), tag], False, False),
+                *twins([lead, pause, speech("!"), tag], 2, False),
+            ]),
+            ("Tom looked over. “…?” he asked.", [
+                *twins([lead, pause, speech("?"), narrator("he asked.")], 2, False),
+                ([lead, speech("…!"), narrator("he asked.")], False, False),
+            ]),
+            ("Tom looked over. “..” he said.", twins([lead, speech(".."), tag], 1, True)),
+            ("Tom looked over. “…” he said.", [
+                case for marks in ("…", "……", "...", ". . .", "..", "‥", "・・・", "⋯", "。。。", "．．", "･･･", "｡｡｡")
+                for case in twins([lead, speech(marks), tag], 1, marks == "…")
+            ]),
+        ]
+        original = "Mr. Hale didn’t look up from the long ledger on his desk -- not once."
+        for before, after in (("", ""), ("…", "..."), ("Mr.", "Mr"), ("’", "'"), (" -- ", " — ")):
+            rows = [narrator(original.replace(before, after)), speech("…?".replace(before, after)), narrator("he asked.")]
+            cases.append((original + " “…?” he asked.", twins(rows, 1, before == after)))
+        for quote, reply in (("“……”", "…"), ("“……”", "..."), ("“……?”", "…?"),
+                             ("「……？」", "…？"), ("「……？」", "……?"), ("「…？」", "…?"),
+                             ("“…?”", "…？"), ("“…!”", "…！"), ("“…!?”", "…?!"), ("“…?”", "…")):
+            start, end = ("トムは見た。", "と彼は言った。") if quote == "「…？」" else ("Tom looked over.", "he said.")
+            cases.append((f"{start} {quote} {end}", twins([narrator(start), speech(reply), narrator(end)], 1, False)))
+        for marks in ("！…", "!…", "…-"):
+            cases.append((f"Tom looked over. “{marks}” he said.", twins([lead, speech(marks), tag], 1, True)))
+        for marks in ("…? Later", "…A", "....?"):
+            cases.append((f"“{marks}”", [(narrated(f"“{marks}”"), False, True)]))
+        cases.append(("‘ …? Later’", [(narrated("‘ …? Later’"), True, True)]))
+        for later in ("Go,", "Go…,"):
+            rows = [narrator("He paused, then spoke."), pause, tag, speech(later), narrator("she said.")]
+            cases.append(("He paused… then spoke. “…” he said. “Go,” she said.", twins(rows, 1, False)))
+        labelled = "Intro.\n\nMara「…？」\n\nShe left."
+        saved = next(pq.iter_chunk_quote_analyses([labelled]))["regions"]
+        cases.append((labelled, [
+            *twins(saved, 1, True),
+            ([*saved[:2], narrator("She stayed.")], False, False),
+            ([*saved[:2], narrator("")], False, False),
+            ([speech("Intro."), *saved[1:]], False, False),
+            (saved[:-1], False, False),
+        ]))
+        cases.append(("Tom looked over. “…?” he asked.", [
+            ([lead, {"type": "SYSTEM", "text": "…?"}, narrator("he asked.")], False, False),
+        ]))
+        def check(chunks, replies, prefix=None, missing=None):
+            which = int(prefix is not None)
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[which]
+            for rows, live, resume in replies:
+                with self.subTest(chunks=chunks, rows=rows):
+                    report = worker.validate_segment_for_params(chunks[which], rows, self.params, analysis)
+                    self.assertEqual(live, report["passed"], report["findings"])
+                    if not live and missing is not None:
+                        self.assertIn(("quote_region_misclassified", missing + 1),
+                                      [(f["code"], f.get("entry_number")) for f in report["findings"]])
+                    counts = [len(prefix), len(rows)] if prefix else [len(rows)]
+                    self.assert_resume(chunks, counts, (prefix or []) + rows, resume)
+
+        for chunk, replies in cases:
+            check([chunk], replies)
+        check(["“…” he said. Then", "she left."], [(narrated("… he said. Then"), True, True)])
+        for start in ("He said ", "(", "He stopped—"):
+            check([start + "‘…", "?’)" if start == "(" else "?’"], twins([narrator(start.strip()), pause], 1, True))
+        check(["He said “Go.” ‘…", "?’ He left."], twins([narrator("He said"), speech("Go."), pause], 2, True))
+        split = ["He looked up. “…", "?” “Stay,” he said."]
+        check(split, twins([narrator("He looked up."), speech("...")], 1, False))
+        check(split, [
+            *twins([speech("?"), speech("Stay,"), tag], 0, True),
+            ([speech("Stay,"), tag], False, False),
+        ], [narrator("He looked up."), pause])
+
+        for chunks, which, rows, missing in (
+                (["She waited. “…” “…” Then she left."], 0,
+                 [*narrated("She waited."), speech("…"), speech("…"), *narrated("Then she left.")], 2),
+                (["He waited. “…!” she said. ‘…", "?’ He left."], 0,
+                 [*narrated("He waited."), speech("…!"), *narrated("she said."), speech("…")], 1),
+                (["He waited. “…!” ‘…", "?’ He left."], 0,
+                 [narrator("He waited."), speech("…!"), pause], 1),
+                (["He left. ‘?", "…’ “…!” she said."], 1,
+                 [pause, speech("…!"), narrator("she said.")], 1),
+                (["He left. ‘?", "…’ He waited. “…!” she said."], 1,
+                 [speech("…"), *narrated("He waited."), speech("…!"), *narrated("she said.")], 2)):
+            prefix = [narrator("He left."), speech("?")] if which else None
+            check(chunks, [
+                *twins(rows, missing, True),
+                (rows[:missing] + rows[missing + 1:], False, False),
+            ], prefix, missing)
 
     def test_missing_pause_names_the_row_before_the_tag(self):
         chunk = "Tom looked over. “……” he said. “…?” she asked."
@@ -289,6 +439,12 @@ class AutoQuoteGateTests(unittest.TestCase):
                     report = worker.validate_segment_for_params(chunk, reply, self.params)
                     self.assertIn(("quote_region_misclassified", index + 1),
                                   [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+        for original, expected in (("Tom stopped.", 1), ("Tom stopped…", 2)):
+            chunk = original + " “…” he said."
+            report = worker.validate_segment_for_params(chunk, narrated("Tom stopped…", "he said."), self.params)
+            self.assertIn(("quote_region_misclassified", expected),
+                          [(f["code"], f.get("entry_number")) for f in report["findings"]])
 
     def test_labelled_pause_resume_requires_all_original_rows(self):
         chunk = "Intro.\n\nMara「…？」\n\nShe left."

@@ -10,7 +10,7 @@ import json
 import math
 import re
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict, deque
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -5530,11 +5530,16 @@ def validate_segment_for_controls(
     return quality
 
 
+# Keep the original string for token offsets. NFKC can also change words.
+_REPLY_ELLIPSIS = re.compile(r"(?:[.…．]{2,}|[.．](?:\s+[.．])+|[…‥⋯]+|[・･。｡]{3,})")
+_REPLY_PAUSE = re.compile(r"[?!？！]{0,2}" + _REPLY_ELLIPSIS.pattern + r"[?!？！]{0,2}")
+
+
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     """Check the spoken marks at each quoted pause, ignoring punctuation edits in prose."""
     def folded(text):
         compact = "".join(_fold_segment_text(text).split())
-        return re.sub(r"\.{2,}", "…", unicodedata.normalize("NFKC", compact))
+        return _REPLY_ELLIPSIS.sub("…", unicodedata.normalize("NFKC", compact))
 
     def spoken(row):
         return row.get("type") == "SPOKEN" or is_model_system_row(row, model_system)
@@ -5553,52 +5558,68 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     if not closed:
         return None
 
-    # A narrator's ellipsis can disappear without moving a quoted pause.
-    # Count only rows of marks, including a printed label retained in the
-    # text of a saved row. A later word like "Go…" cannot fill a gap.
-    labels = {r["source_label"] for r in regions if r.get("source_label")}
-
-    def is_pause_row(text, marks):
-        if "…" not in marks:
-            return False
-        if not tokens(marks):
-            return True
-        for label in labels:
-            if text.startswith(label):
-                body = folded(text[len(label):])
-                if "…" in body and not tokens(body):
-                    return True
-        return False
-
+    # Use the token gate's word offsets. Marks within a row share its
+    # role, but can fall on different sides of its words. Restore printed
+    # labels for counting only when the gate compares label-free rows.
     texts = [row["text"] if isinstance(row, dict) and isinstance(row.get("text"), str) else "" for row in rows]
-    output = [folded(text) for text in texts]
+    if _get_label_rewritten_source(rows, regions) is not None:
+        labels = {r["source_label"] for r in regions if r.get("source_label")}
+        for i, row in enumerate(rows):
+            label = row.get("source_label") if isinstance(row, dict) else None
+            if isinstance(label, str) and label in labels:
+                texts[i] = _REPLY_ELLIPSIS.sub(" ", label) + " " + texts[i]
+    offsets = list(itertools.accumulate((len(tokens(text)) for text in texts), initial=0))
     first = int(pauses[0][0] < 0)
     stop = len(rows) - int(pauses[-1][1] == len(source))
-    candidates = [i for i in range(first, stop) if is_pause_row(texts[i], output[i])]
+    marks = defaultdict(deque)
+    for index in range(first, stop):
+        words = offsets[index]
+        pos = 0
+        for match in _REPLY_PAUSE.finditer(texts[index]):
+            words += len(tokens(texts[index][pos:match.start()]))
+            marks[words].append((index, match.group()))
+            pos = match.end()
 
-    if len(candidates) < len(closed):
-        # Tags may move past spoken pauses. Use word positions only to
-        # locate a gap for the retry when there are too few pause rows.
-        offsets = list(itertools.accumulate((len(tokens(text)) for text in texts), initial=0))
-        cursor = first
-        pos = words = 0
-        for number, (start, end) in enumerate(closed):
-            words += len(tokens(source[pos:start]))
-            index = min(len(rows), max(cursor, bisect.bisect_left(offsets, words)))
-            if number == len(candidates) or candidates[number] > index:
-                if index > cursor and output[index - 1].endswith("…") and "…" not in folded(source[pos:start]):
-                    return index - 1
-                return max(0, min(len(rows) - 1, index))
-            cursor = candidates[number] + 1
-            pos = end + 1
+    # Several marks can share a word boundary. An earlier unquoted
+    # ellipsis may disappear, so skip it only when a spare mark remains.
+    boundaries = []
+    pos = words = 0
+    for start, end in closed:
+        gap = source[pos:start]
+        words += len(tokens(gap))
+        preceding = 0
+        limit = len(gap)
+        for match in reversed(list(_REPLY_ELLIPSIS.finditer(gap))):
+            if tokens(gap[match.end():limit]):
+                break
+            preceding += 1
+            limit = match.start()
+        boundaries.append((words, preceding, start, end))
+        pos = end + 1
 
-    for (start, end), index in zip(closed, candidates, strict=False):
+    remaining = Counter(boundary[0] for boundary in boundaries)
+    cursor = first
+    output = [folded(text) for text in texts]
+    for words, preceding, start, end in boundaries:
+        candidates = marks[words]
+        for _ in range(min(preceding, len(candidates) - remaining[words])):
+            candidates.popleft()
+        remaining[words] -= 1
+        if not candidates:
+            index = max(cursor, bisect.bisect_left(offsets, words))
+            if index < len(offsets) and offsets[index] > words:
+                index -= 1
+            return max(0, min(len(rows) - 1, index))
+        index, mark = candidates.popleft()
+        cursor = index + 1
         if not spoken(rows[index]):
+            if preceding and offsets[index] < words and index + 1 < len(rows):
+                return index + 1
             return index
         # Allow missing or reordered marks. Reject a question changed
         # to an exclamation or handed to the narrator in its own row.
         expected = set(folded(source[start + 1:end])) & {"?", "!"}
-        actual = set(output[index]) & {"?", "!"}
+        actual = set(folded(mark)) & {"?", "!"}
         if expected and actual and expected.isdisjoint(actual):
             return index
         if expected - actual:
