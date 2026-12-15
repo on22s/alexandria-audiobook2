@@ -132,6 +132,44 @@ class EpubStructureTests(unittest.TestCase):
                         targets.append((first, second))
                     self.assertEqual(targets[0], targets[1])
 
+    def test_html_two_bodies_in_head_refuse_partial_coverage(self):
+        # Only the first nested body gets a target. The second must not lose its audio silently.
+        for head in ('head', 'HEAD', 'Head'):
+            doc = (f'<html xmlns="{X}"><{head}><title>T</title><body><p>Para one.</p></body>'
+                   f'<body><p>Para two.</p></body></{head}></html>')
+            raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
+            chunks = extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
+            self.assertEqual(['Zq', 'Para one.', 'Para two.'], chunks)
+            for aligned in (False, True):
+                with self.subTest(head=head, aligned=aligned):
+                    with self.assertRaisesRegex(ValueError, r'Script entries outside spine coverage .*mapped of 2'):
+                        _build(raw, chunks[1:], qwen=aligned)
+
+    def test_html_block_inside_body_head_refuses_missing_text(self):
+        # Import keeps this paragraph. Treating it as metadata leaves its audio without a target.
+        for head in ('head', 'HEAD', 'Head'):
+            meta = f'<{head}><p>Meta.</p></{head}>'
+            for block, text in ((f'<h1>{meta}<div>Text.</div></h1>', 'Text.'),
+                                (f'<blockquote>{meta}<span>Q.</span></blockquote>', 'Q.')):
+                raw = make_epub(block + '<p>Para.</p>', media_type='text/html', toc_links=[('ch1.xhtml', 'Zq')])
+                chunks = extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
+                self.assertEqual(['Zq', 'Meta.', text, 'Para.'], chunks)
+                for aligned in (False, True):
+                    with self.subTest(block=block, aligned=aligned):
+                        with self.assertRaisesRegex(ValueError, "No unambiguous synchronization .*spoken 'meta'"):
+                            _build(raw, chunks[1:], qwen=aligned)
+
+    def test_empty_block_in_head_preserves_heading_target_by_media_type(self):
+        for head in ('head', 'HEAD', 'Head'):
+            body = f'<h1><{head}><p/></{head}><div>Text.</div></h1><p>Para.</p>'
+            for media in ('text/html', 'application/xhtml+xml'):
+                raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Zq')])
+                target = 'h1' if media == 'text/html' or head == 'head' else 'div'
+                for aligned in (False, True):
+                    with self.subTest(head=head, media=media, aligned=aligned):
+                        rows, _ = _clips(_build(raw, ['Text.', 'Para.'], qwen=aligned)[0])
+                        self.assertEqual([(target, 'Text.'), ('p', 'Para.')], [row[:2] for row in rows])
+
     def test_html_loose_text_before_either_body_case_refuses_in_both_modes(self):
         for body in ('body', 'BODY'):
             doc = (f'<html xmlns="{X}"><head><title>T</title></head>Loose.'
@@ -139,7 +177,9 @@ class EpubStructureTests(unittest.TestCase):
             raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
             for aligned in (False, True):
                 with self.subTest(body=body, aligned=aligned):
-                    with self.assertRaisesRegex(ValueError, r"No unambiguous synchronization for spine text: 'Para\.'"):
+                    # Loose text before the body has no target. The first difference names its spoken word.
+                    error = r"No unambiguous synchronization for spine text: 'Para\.'.*EPUB 'para', spoken 'loose'"
+                    with self.assertRaisesRegex(ValueError, error):
                         _build(raw, ['Loose.', 'Para.'], qwen=aligned)
 
     def test_html_ruby_fallback_label_uses_base_instead_of_spoken_reading(self):

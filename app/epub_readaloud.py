@@ -740,7 +740,7 @@ def _has_block_descendant(node, excluded=_XHTML_EXCLUDE):
     # subtrees are outside the visible flow.
     for child in node:
         tag = _flow_name(child.tag, excluded)
-        if child.tag == _XHTML_HEAD or _is_hidden_element(child, excluded):
+        if _is_head_element(child.tag, excluded) or _is_hidden_element(child, excluded):
             continue
         if tag in _BLOCK or _has_block_descendant(child, excluded):
             return True
@@ -821,9 +821,10 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
             direct = _EXCLUDE if legacy_bodyless_root else policy
             if el is root and not saw_body and _has_direct_text(el, direct):
                 _emit(el, policy)
-                head = el.find(_XHTML_HEAD)
+                head = next((child for child in el if _is_head_element(child.tag, policy)), None)
                 if segments and head is not None and not _is_hidden_element(head, policy):
-                    title = head.find(f'{{{XHTML_NS}}}title')
+                    title = next((child for child in head if _namespace(child.tag) == XHTML_NS
+                                  and _flow_name(child.tag, policy) == 'title'), None)
                     if title is not None and not _is_hidden_element(title, policy):
                         segments[-1]["bodyless_title"] = _visible_text(title, policy)
                 return
