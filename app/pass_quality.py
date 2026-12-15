@@ -148,7 +148,7 @@ def _contains_paired_quote(text, start=0, end=None):
     return False
 
 
-def _is_single_quote_opener(text, index):
+def _is_single_quote_opener(text, index, *, allow_padding=False):
     """True when the mark at `index` can open single-quoted speech.
 
     The caller has already looked the mark up in `_SINGLE_QUOTE_OPEN_CLOSE`.
@@ -163,7 +163,7 @@ def _is_single_quote_opener(text, index):
                      or previous in "\u2018\u2019'\u201a"):
         return False
     following = text[index + 1] if index + 1 < len(text) else ""
-    if not following or following.isspace():
+    if not following or (not allow_padding and following.isspace()):
         return False
     if char == "'" and _STRAIGHT_SINGLE_ELISION.match(text, index + 1):
         return False
@@ -2819,9 +2819,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # Auto still checks independent speech tags. Only a guessed role
         # at one of these openers becomes the model's choice.
         result["source_label_hints"] = sorted(label_hints)
+    auto_singles = (_get_auto_pause_singles(text, _all_single_spans)
+                    if auto_quote_roles is True else _all_single_spans)
     if (auto_quote_roles and not unverified_dash
             and not result.get("uncertain_single_quoted_speech") and not nested_single
-            and (_all_single_spans or repairs or any(r["type"] == "SPOKEN" for r in regions))):
+            and (auto_singles or repairs or any(r["type"] == "SPOKEN" for r in regions))):
         if not initial_depth and not depth and not repairs and not result.get("unverified_quote_split"):
             abstentions = []
             hint_options = {"label_hints": label_hints} if "source_label_hints" in result else {}
@@ -2835,7 +2837,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # A printed cue is removed from the spoken row (#2981).
                 # The positional Auto gate cannot consume it as narration.
                 hint_options["straight_roles"] = False
-            result.update(_get_auto_quote_reading(text, _all_single_spans, auto_quote_roles, previous_tail,
+            result.update(_get_auto_quote_reading(text, auto_singles, auto_quote_roles, previous_tail,
                                                   next_head, abstention_sink=abstentions,
                                                   **hint_options))
             if abstentions:
@@ -2848,6 +2850,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if stretches:
                 # The marks Auto cannot pair are left to the model (#2815).
                 result["auto_quote_unpaired_ranges"] = stretches
+    if auto_quote_roles is True and (previous_tail or next_head):
+        result.update(_get_split_pause_reading(previous_tail, text, next_head, mixed_siblings))
     if dialogue_dashes:
         result["dialogue_dashes"] = dialogue_dashes
     if dash_title:
@@ -3436,6 +3440,64 @@ def _has_ambiguous_low_high_pair(text, paired, german_closes):
     return False
 
 
+def _get_auto_pause_singles(text, singles):
+    # The single-quote scanner excludes a space after the opener. Accept
+    # padding only for a pause, without changing its apostrophe rules.
+    if "‘" not in text:
+        return singles
+    padded = [(m.start(), m.start(1), m.end(1), m.end() - 1)
+              for m in re.finditer(r"‘(?=\s)([^‘’]*)’", text)
+              if _is_single_quote_opener(text, m.start(), allow_padding=True)
+              and _AUTO_ELLIPSIS_BODY.fullmatch(m[1])]
+    return singles + padded
+
+
+def _get_pause_across_cut(left, right):
+    """Return the two halves only when the closest marks enclose a pause."""
+    if not left or not right or left[-1].isalnum() or right[0].isalnum():
+        return "", ""
+    for opener, closer in (*_PAIRED, ("‘", "’")):
+        start = left.rfind(opener)
+        if start < 0 or (opener == "‘" and not _is_single_quote_opener(left, start, allow_padding=True)):
+            continue
+        end = right.find(closer)
+        if end <= 0:
+            continue
+        first, second = left[start + 1:], right[:end]
+        if first.strip() and second.strip() and _AUTO_ELLIPSIS_BODY.fullmatch(first + second):
+            return left[start:], right[:end + 1]
+    return "", ""
+
+
+def _get_split_pause_reading(before, text, after, mixed_siblings):
+    """Pair the complete outer quote, then keep only this chunk's offsets (#3305)."""
+    prefix, _ = _get_pause_across_cut(before, text)
+    _, suffix = _get_pause_across_cut(text, after)
+    if not prefix and not suffix:
+        return {}
+    whole = prefix + text + suffix
+    singles = get_single_quoted_speech_spans(whole, mixed_siblings=mixed_siblings)
+    reading = _get_auto_quote_reading(whole, _get_auto_pause_singles(whole, singles), True, "", "")
+    spans = reading.get("auto_quote_spans")
+    if not spans or (prefix and spans[0][0] != 0) or (suffix and spans[-1][1] != len(whole) - 1):
+        return {}
+    # A missing delimiter lies just outside the chunk. The row walk
+    # consumes [open + 1, close), so neither half loses a mark.
+    offset = len(prefix)
+    reading["auto_quote_spans"] = [(max(-1, a - offset), min(len(text), b - offset), role)
+                                   for a, b, role in spans]
+    reading["auto_quote_defaults"] = tuple((a - offset, b - offset, role)
+                                           for a, b, role in reading.get("auto_quote_defaults", ())
+                                           if offset <= a and b < offset + len(text))
+    if "auto_quote_continuations" in reading:
+        reading["auto_quote_continuations"] = tuple(i - offset for i in reading["auto_quote_continuations"])
+    if prefix:
+        # The chunk starts inside a quote. Never certify a local split
+        # (or forecast its leading text as narration) on that reading.
+        reading["auto_quote_unverified"] = True
+    return reading
+
+
 def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                             label_hints=(), straight_roles=True, content_marks=()):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
@@ -3599,6 +3661,11 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                         changed = True
                     if default_sink is not None:
                         default_sink.append((start, end, role))
+        # A single curly quote can have no decided role. Even a standalone
+        # pause needs a span so exact resume checks its role, too (#3305).
+        if auto_quote_roles is True and text[start] != "'" and _AUTO_ELLIPSIS_BODY.fullmatch(body):
+            role = "SPOKEN"
+            changed = True
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     return result if changed else []
@@ -3781,9 +3848,10 @@ _AUTO_WRITTEN_LEAD = re.compile(
 _AUTO_HINT_LETTER = re.compile(r"[A-Z][+\-−]{0,2}")
 _AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
 _AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
-# Keep the existing dot and spacing variants of a lone ellipsis. The three
-# additional pauses have a specific mark on one side only (#3292).
-_AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?:…[?!]|—…)\s*")
+# Keep the older spaced dots (including two dots) for a lone ellipsis.
+# With other punctuation require an ellipsis or three dots (#3292, #3305).
+_AUTO_ELLIPSIS_BODY = re.compile(
+    r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*[—–?!？！-]?(?:…+|\.{3})(?:[?!？！]{1,2}|[—–-])?\s*")
 # These marks and a dash or bracket can introduce a continued utterance.
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint

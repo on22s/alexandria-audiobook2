@@ -18,6 +18,16 @@ PAUSES = ("…", "…?", "…!", "—…")
 # The gate matches the raw quote body, so spaces inside the marks must still bind (« …? » in French).
 PADDED_PAUSES = ("…? ", " —…", "\u00a0…!\u00a0")
 
+# #3305. Keep the controls in the same model-routed context as the pauses.
+PAUSE_CASES = (
+    *((f"“{body}”", True) for body in (
+        "...?", "...!", "—...", "……?", "…?!", "?…", "—…?", "…—", "–…", "-…", " …？！ ", "…？", "…！")),
+    *((quote, True) for quote in ("「…？」", "「…！」", "『…？』", "『…！』", "‘…’", "‘…?’", "‘ …? ’")),
+    *((f"“{body}”", False) for body in (".", "?", "!", "?!", "…A", "2…", "…? Later", "half-way…")),
+)
+SPLIT_PAUSES = (("“…", "?”"), ("“—", "…”"), ("“.", "..!”"), ("「…", "！」"), ("‘…", "?’"),
+                ('"...', '?"'), ("『…", "？』"))
+
 
 def narrated(*paragraphs):
     return [{"type": "NARRATOR", "text": text} for text in paragraphs]
@@ -113,6 +123,81 @@ class AutoQuoteGateTests(unittest.TestCase):
                         rows + [{"type": "SPOKEN", "text": body.strip()}], [chunk], 1, auto_quote_roles=True, **controls))
                     self.assertFalse(pq.is_completed_prefix_matching(
                         rows + narrated(quote), [chunk], 1, auto_quote_roles=True, **controls))
+
+    def test_pause_routing_keeps_speech_only_for_complete_pauses(self):
+        for body, role in (("...?", "SPOKEN"), ("…?!", "SPOKEN"), ("–…", "SPOKEN"),
+                           ("…？", "SPOKEN"), ("Wait…?!", None), ("half-way…", None)):
+            with self.subTest(body=body):
+                chunk = f'The words "{body}" faded.\n\n{HINT}'
+                analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+                self.assertIn((chunk.index('"'), chunk.rindex('"'), role),
+                              pq.get_auto_quote_reply_spans(chunk, analysis, True))
+        for chunks in (["‘…", "?’"], ["‘…", "? Later’"], ["‘…", "2?’"], ["‘?", "!’"], ["‘…", "?”"]):
+            with self.subTest(chunks=chunks):
+                for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(chunks)):
+                    spans = pq.get_auto_quote_reply_spans(chunk, analysis, True)
+                    self.assertEqual(["SPOKEN"] if chunks[1] == "?’" else [], [s[2] for s in spans or ()])
+
+    def test_live_pause_shapes_and_near_misses(self):
+        for quote, pause in PAUSE_CASES:
+            with self.subTest(quote=quote):
+                chunk = "\n\n".join((MOTTO, HINT, quote))
+                rows = narrated(MOTTO, HINT)
+                report = worker.validate_segment_for_params(chunk, rows + narrated(quote), self.params)
+                self.assertEqual([] if not pause else [("quote_region_misclassified", 3)],
+                                 [(f["code"], f["entry_number"]) for f in report["findings"]])
+                if pause:
+                    spoken = rows + [{"type": "SPOKEN", "text": quote[1:-1].strip()}]
+                    report = worker.validate_segment_for_params(chunk, spoken, self.params)
+                    self.assertTrue(report["passed"], report["findings"])
+
+    def test_resume_pause_shapes_and_near_misses(self):
+        for quote, pause in PAUSE_CASES:
+            for prefix in ((MOTTO, HINT), ()) if pause else ((MOTTO, HINT),):
+                chunks = ["\n\n".join((*prefix, quote))]
+                rows = narrated(*prefix)
+                with self.subTest(quote=quote, prefix=prefix):
+                    self.assert_resume(chunks, [len(rows) + 1], rows + narrated(quote), not pause)
+                    if pause:
+                        self.assert_resume(chunks, [len(rows) + 1],
+                                           rows + [{"type": "SPOKEN", "text": quote[1:-1].strip()}], True)
+
+    def assert_resume(self, chunks, counts, rows, accepted):
+        expected = [decision[1] for decision in worker.get_step1_quote_decisions(chunks, self.params)]
+        for controls in ({}, dict(segment_controls=self.params, quote_resolutions=expected,
+                                  resolutions=[r or "clean" for r in expected], segment_chunk_counts=counts)):
+            with self.subTest(counts=controls.get("segment_chunk_counts")):
+                self.assertEqual(accepted, pq.is_completed_prefix_matching(
+                    rows, chunks, len(counts), auto_quote_roles=True, **controls))
+
+    def test_live_split_pause_requires_both_halves_spoken(self):
+        for left, right in SPLIT_PAUSES:
+            chunks = [left, right]
+            for chunk, body, analysis in zip(chunks, (left[1:], right[:-1]), pq.iter_chunk_quote_analyses(chunks)):
+                with self.subTest(chunks=chunks, chunk=chunk):
+                    spoken = [{"type": "SPOKEN", "text": body}]
+                    report = worker.validate_segment_for_params(chunk, spoken, self.params, analysis)
+                    self.assertTrue(report["passed"], report["findings"])
+                    for text in (body, chunk):
+                        report = worker.validate_segment_for_params(chunk, narrated(text), self.params, analysis)
+                        self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
+
+    def test_resume_split_pause_checks_each_chunk_and_its_neighbours(self):
+        for left, right in SPLIT_PAUSES:
+            for context in (False, True):
+                chunks = [HINT + "\n\n" + left, right + "\n\n" + TAG] if context else [left, right]
+                first = narrated(HINT) if context else []
+                last = TAIL if context else []
+                counts = [len(first) + 1, len(last) + 1]
+                head = [{"type": "SPOKEN", "text": left[1:]}]
+                tail = [{"type": "SPOKEN", "text": right[:-1]}]
+                with self.subTest(chunks=chunks):
+                    self.assert_resume(chunks, counts, first + head + tail + last, True)
+                    self.assert_resume(chunks, counts[:1], first + narrated(left), False)
+                    self.assert_resume(chunks, counts, first + head + narrated(right) + last, False)
+                    if context:
+                        bad_tag = narrated("“Wait here,”", "Mara said.")
+                        self.assert_resume(chunks, counts, first + head + tail + bad_tag, False)
 
     def assert_saved_system(self, phrase, message, accepted):
         # The model also narrated an unrelated default in this same chunk.
