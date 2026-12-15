@@ -231,7 +231,7 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         self.assertEqual(['top', None], [row['fragment'] for row in targets])
         self.assertEqual(['navigation_document'], sorted({row['reason'] for row in targets}))
 
-    def test_unknown_navigation_encoding_is_recorded_as_malformed(self):
+    def test_only_unknown_codecs_and_readable_charsets_recover_strict_utf8_navigation(self):
         # #2370: ET.fromstring raises LookupError or, for a codec expat cannot
         # stream, ValueError('multi-byte encodings are not supported'); neither
         # is ET.ParseError, and the navigation readers caught only
@@ -255,13 +255,13 @@ class EpubNavigationDocumentTests(unittest.TestCase):
                             '<nav epub:type="toc"><a href="one.xhtml">A Cold Morning</a></nav>'
                             '</body></html>')
                 text, report = extract(navigation_epub(nav_body=nav_body))
-                if name == 'shift_jis':
-                    # ASCII bytes are valid Shift_JIS, and the EPUB 3 nav now
-                    # reads it through the shared decode (#2451). The EPUB 2
-                    # NCX below keeps its malformed outcome.
+                if name in ('shift_jis', 'unknown'):
+                    # ASCII needs no recovery warning. Both formats can use
+                    # the parser copy even when Expat cannot stream the codec.
                     self.assertEqual('A Cold Morning\n\nStory begins.\n\nStory ends.', text)
                     self.assertIn('selected_epub3_navigation',
                                   [row.get('reason') for row in report['rows']])
+                    self.assertNotIn('recovered_utf8', str(report))
                 else:
                     # Without a table of contents the chapter labels are not inserted.
                     self.assertEqual('Story begins.\n\nStory ends.', text)
@@ -271,6 +271,11 @@ class EpubNavigationDocumentTests(unittest.TestCase):
                 epub2_text, epub2_report = extract(navigation_epub(
                     version='2.0', nav_in_spine=False, include_ncx=True,
                     nav_properties=None, ncx_declaration=bogus))
+                if name in ('unknown', 'shift_jis'):
+                    self.assertEqual(CHAPTERS, epub2_text)
+                    self.assertNotIn('recovered_utf8', str(epub2_report))
+                    self.assertIn('selected_epub2_navigation', [row.get('reason') for row in epub2_report['rows']])
+                    continue
                 self.assertEqual('Story begins.\n\nStory ends.', epub2_text)
                 self.assertIn('missing_or_malformed_navigation',
                               [row.get('reason') for row in epub2_report['rows']])
