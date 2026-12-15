@@ -1405,6 +1405,17 @@ def record_attempt_context(observer, attempt, phase, split_part=None):
 NEAR_MISS_RECALL_THRESHOLD = 0.75
 
 
+def _has_extra_text(findings):
+    for finding in findings:
+        if finding.get("code") == "context_bleed":
+            return True
+        if finding.get("code") == "output_source_ratio":
+            value, maximum = finding.get("value"), finding.get("maximum")
+            if isinstance(value, (int, float)) and isinstance(maximum, (int, float)) and value > maximum:
+                return True
+    return False
+
+
 def _is_near_miss_recall(metrics):
     """True if source coverage was close to (but under) chunk_quality.py's
     0.90 pass threshold - distinguishes an almost-complete, imprecise
@@ -1457,9 +1468,12 @@ def _build_retry_feedback_message(quality, for_log=False):
 
     `for_log` renders the same message for the task log, which users post
     (#2744): source text is named by position or fingerprint, never quoted.
-    The retry prompt itself is unchanged.
+    Extra text takes precedence even if the response also dropped a span.
     """
     findings = quality.get("findings", [])
+    if _has_extra_text(findings):
+        return ("Remove any text that is not in the source chunk. "
+                "Convert the entire chunk in order, using only the chunk's own text.")
     truncation_codes = {"low_source_token_recall", "low_ordered_trigram_recall",
                         "output_source_ratio"}
     codes = {finding.get("code") for finding in findings}
@@ -2414,6 +2428,13 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, params,
                 "unresolved": [], "review": identities["review"]}
 
     local_attempts = []
+    last_findings = []
+
+    def validate_entries(entries):
+        nonlocal last_findings
+        quality = validate_chunk_quality(chunk, entries, literal_source_preserving=params.literal_source_preserving)
+        last_findings = quality.get("findings", [])
+        return quality
 
     def observe(attempt):
         local_attempts.append(attempt)
@@ -2445,7 +2466,7 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, params,
             log_name="llm_responses.log",
             label=f"CHUNK {chunk_num}/{total_chunks} stage2",
             max_retries=retries,
-            validate_entries=lambda entries: validate_chunk_quality(chunk, entries, literal_source_preserving=params.literal_source_preserving),
+            validate_entries=validate_entries,
             transform_entries=prepare_entries,
             attempt_observer=observe,
             codec=codec)
@@ -2458,7 +2479,7 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, params,
             log_name="llm_responses.log",
             label=f"CHUNK {chunk_num}/{total_chunks}",
             max_retries=retries,
-            validate_entries=lambda entries: validate_chunk_quality(chunk, entries, literal_source_preserving=params.literal_source_preserving),
+            validate_entries=validate_entries,
             transform_entries=prepare_entries,
             attempt_observer=observe,
             codec=codec,
@@ -2480,8 +2501,8 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, params,
     # looped instead; and it can never trigger an early split, since
     # retry_decider is only wired up when `retries` is truthy above, and
     # this call always passes max_retries=0.
-    if not entries and local_attempts and _is_near_miss_recall(
-            local_attempts[-1].get("quality_metrics")):
+    if (not entries and local_attempts and not _has_extra_text(last_findings)
+            and _is_near_miss_recall(local_attempts[-1].get("quality_metrics"))):
         print(f"  CHUNK {chunk_num}/{total_chunks} near-miss on final attempt; "
               "granting one bonus retry")
         entries = call(0)
