@@ -106,3 +106,23 @@ class BracketHtmlTests(unittest.TestCase):
         # An earlier, unrelated item still has its own explicit end.
         chunks = ["<li>", "A", "<ul>", "<li>", "B", "</ul>", "Text.", "</li>"]
         self.assertEqual(["markup"] * 5, [m[0] for m in get_html_lines(chunks) if m])
+
+    def test_a_damaged_tag_beside_another_tag_never_speaks(self):
+        # L1: one damaged tag on a line of tags keeps its values out of speech.
+        for role in ("speech", "system"):
+            for line in ('<p class="a" class="b"> <br>', '<p class="x> <br>',
+                         '<br> <p class="x>', '<p title="x"class="y"><br>'):
+                with self.subTest(line=line, role=role):
+                    source = "She looked.\n\n" + line + "\n\n“Go,” he said."
+                    analysis = next(iter_chunk_quote_analyses([source], bracket_roles={"angle": role}))
+                    self.assertEqual(["Go,"], [r["text"] for r in analysis["regions"] if r["type"] == "SPOKEN"])
+
+    def test_closers_pair_the_latest_opening_and_inline_text_stays_story(self):
+        # N2: a closer pairs the latest open element of its name.
+        self.assertEqual([{0: "borderline", 7: "markup", 17: "markup"}],
+                         get_html_lines(["<div>\n\n<div>\n\nA\n\n</div>\n\nB"]))
+        # N1: a run's own opening takes the closer, as when its tags sit on separate lines.
+        self.assertEqual([{0: "story", 14: "markup", 42: "markup"}],
+                         get_html_lines(["<div>\n\nText.\n\n<div><span class=x>\n\nMore.\n\n</div>\n\nEnd."]))
+        # N3: text between tags on one line is story, not markup.
+        self.assertEqual([{}], get_html_lines(["Story one.\n\n<b>Bold</b>\n\nStory two."]))

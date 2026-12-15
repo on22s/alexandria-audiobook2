@@ -210,6 +210,12 @@ def is_damaged_html_tag(text):
     """Recognize broken attribute syntax without accepting unknown story attributes."""
     if not text.startswith("<") or "\n" in text:
         return False
+    tokens = re.findall(r"<[^<>]+>", text)
+    if len(tokens) > 1 and "".join(text.split()) == "".join("".join(tokens).split()):
+        # A line of several tags is damaged when one tag is damaged and the
+        # rest are tags, so its attribute values never become speech.
+        return (any(is_damaged_html_tag(token) for token in tokens)
+                and all(get_html_tag(token) or is_damaged_html_tag(token) for token in tokens))
     if _START.fullmatch(text):
         return _parse_tag(text).duplicate
     if "=" not in text or not re.fullmatch(r"<[A-Za-z][A-Za-z0-9]*\s+[^<>\n]*>", text):
