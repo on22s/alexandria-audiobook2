@@ -21,9 +21,10 @@ PADDED_PAUSES = ("…? ", " —…", "\u00a0…!\u00a0")
 # #3305. Keep the controls in the same model-routed context as the pauses.
 PAUSE_CASES = (
     *((f"“{body}”", True) for body in (
-        "...?", "...!", "—...", "……?", "…?!", "?…", "—…?", "…—", "–…", "-…", " …？！ ", "…？", "…！")),
+        "...?", "...!", "—...", "……?", "…?!", "?…", "—…?", "…—", "–…", "-…", " …？！ ", "…？", "…！", "？…", "…–")),
     *((quote, True) for quote in ("「…？」", "「…！」", "『…？』", "『…！』", "‘…’", "‘…?’", "‘ …? ’")),
-    *((f"“{body}”", False) for body in (".", "?", "!", "?!", "…A", "2…", "…? Later", "half-way…")),
+    ("'…?'", False),
+    *((f"“{body}”", False) for body in (".", "?", "!", "?!", "..?", "…?!?", "Help!", "…A", "2…", "…? Later", "half-way…")),
 )
 SPLIT_PAUSES = (("“…", "?”"), ("“—", "…”"), ("“.", "..!”"), ("「…", "！」"), ("‘…", "?’"),
                 ('"...', '?"'), ("『…", "？』"))
@@ -138,6 +139,80 @@ class AutoQuoteGateTests(unittest.TestCase):
                     spans = pq.get_auto_quote_reply_spans(chunk, analysis, True)
                     self.assertEqual(["SPOKEN"] if chunks[1] == "?’" else [], [s[2] for s in spans or ()])
 
+    def test_single_pause_needs_a_real_opener_and_one_paragraph(self):
+        for chunk, expected in (("‘ …? ’", ["SPOKEN"]), ("‘ \n… ’", ["SPOKEN"]),
+                                ("rock‘ …? ’", []), ("‘ \n\n…\n\n’", []), ("‘ …\n \n’", [])):
+            with self.subTest(chunk=chunk):
+                analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+                self.assertEqual(expected, [s[2] for s in analysis.get("auto_quote_spans", ())])
+
+    def test_pause_rules_apply_only_to_current_auto(self):
+        for policy in (True, pq.LEGACY_AUTO_QUOTE_ROLES):
+            literal = next(pq.iter_chunk_quote_analyses(["“…?!”"], auto_quote_roles=policy))
+            self.assertEqual(policy is True, bool(literal.get("auto_quote_pauses")))
+            self.assertEqual(policy is not True, pq.is_completed_prefix_matching(
+                narrated("…?!"), ["“…?!”"], 1, auto_quote_roles=policy))
+            for chunks, older in ((["‘…", "?’"], [[], []]), (["‘ …? ’"], [[]]), (["‘…?’"], [[None]])):
+                with self.subTest(policy=policy, chunks=chunks):
+                    analyses = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy)
+                    self.assertEqual([["SPOKEN"]] * len(chunks) if policy is True else older,
+                                     [[s[2] for s in a.get("auto_quote_spans", ())] for a in analyses])
+
+    def test_single_cut_needs_two_marked_halves_and_no_words(self):
+        for chunks in (["‘…", "?’"], ["‘ ", "…?’"], ["‘…?", " ’"], ["‘…?", "’"],
+                       ["He said ‘yes", "…’ and left."], ["‘Go…", "?’ she said."],
+                       ["rock‘…", "?’"], ["‘Go home.", "Then rest,’ she said. The door shut."]):
+            with self.subTest(chunks=chunks):
+                analyses = list(pq.iter_chunk_quote_analyses(chunks))
+                if chunks[0] == "‘…":
+                    self.assertTrue(analyses[1].get("auto_quote_unverified"))
+                    self.assertEqual([[(0, 2, "SPOKEN")], [(-1, 1, "SPOKEN")]],
+                                     [a.get("auto_quote_spans") for a in analyses])
+                    self.assertFalse(any(a.get("auto_quote_defaults") for a in analyses))
+                else:
+                    self.assertFalse(any(a.get("auto_quote_spans") or a.get("auto_quote_pauses") for a in analyses))
+                if chunks[0] == "‘Go home.":
+                    self.assertEqual([[], []], [a["regions"] for a in analyses])
+                    self.assertEqual([(None, "no_quote_boundaries")] * 2,
+                                     [d[1:] for d in worker.get_step1_quote_decisions(chunks, self.params)])
+
+    def test_single_cut_keeps_existing_defaults_only(self):
+        chunks = ["‘…", "?’\n\n" + HINT]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        start, end = chunks[1].index("“"), chunks[1].index("”")
+        self.assertEqual(((start, end, "SPOKEN"),), analysis.get("auto_quote_defaults"))
+        self.assertEqual([(-1, 1, "SPOKEN"), (start, end, None)],
+                         pq.get_auto_quote_reply_spans(chunks[1], analysis, True))
+        for role in ("SPOKEN", "NARRATOR"):
+            rows = [{"type": role, "text": "?"}, *narrated(HINT)]
+            report = worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)
+            self.assertEqual(role == "SPOKEN", report["passed"], report["findings"])
+            self.assert_resume(chunks, [1, 2], [{"type": "SPOKEN", "text": "…"}, *rows], role == "SPOKEN")
+
+    def test_cut_must_pair_the_restored_single_quote(self):
+        for chunks, slot, expected in ((["‘…", "?’ " + TAG], 1, [(-1, 1, "SPOKEN")]),
+                                       (["‘…", "?’s " + TAG], 1, []),
+                                       ([TAG + " ‘Let us say ‘…", "?’"], 0, [])):
+            with self.subTest(chunks=chunks):
+                analysis = list(pq.iter_chunk_quote_analyses(chunks))[slot]
+                self.assertEqual(expected, analysis.get("auto_quote_pauses", []))
+
+    def test_literal_nested_speech_and_pause_stay_presegmented(self):
+        for gap, body in (("", "…"), ("\n\n", "…！")):
+            chunk = f"「『青い空』を読め」と彼は言った。{gap}「{body}」"
+            rows = [{"type": "SPOKEN", "text": "青い空を読め"}, *narrated("と彼は言った。"),
+                    {"type": "SPOKEN", "text": body}]
+            with self.subTest(body=body):
+                decision, = worker.get_step1_quote_decisions([chunk], self.params)
+                self.assertEqual((rows, "quote_presegmented", "auto_quote_roles_skipped_no_auto_quote_spans"),
+                                 decision)
+                self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+                self.assert_resume([chunk], [3], rows, True)
+                self.assert_resume([chunk], [3], rows[:-1] + narrated(body), False)
+                marked = [{"type": "SPOKEN", "text": "『青い空』を読め"}, *rows[1:]]
+                self.assertFalse(worker.validate_segment_for_params(chunk, marked, self.params)["passed"])
+                self.assert_resume([chunk], [3], marked[:-1] + narrated(body), False)
+
     def test_live_pause_shapes_and_near_misses(self):
         for quote, pause in PAUSE_CASES:
             with self.subTest(quote=quote):
@@ -183,6 +258,29 @@ class AutoQuoteGateTests(unittest.TestCase):
                         report = worker.validate_segment_for_params(chunk, narrated(text), self.params, analysis)
                         self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
 
+    def test_split_pause_keeps_neighbouring_quotes_under_the_live_gate(self):
+        speech = "Oh! Mr Vane, you will never guess what has happened!"
+        for lead, quote, tail in (("Nobody in our house could ever say", "“sorry”", "and mean it."),
+                                  ("She wrote the word", "“sorry”", "twice."),
+                                  ("She heard the", f'"{speech}"', "which burst from the doorway.")):
+            line = f"{lead} {quote} {tail}"
+            for before in (False, True):
+                chunks = [line + "\n\n“…", "?”"] if before else ["“…", "?”\n\n" + line]
+                slot = 0 if before else 1
+                analysis = list(pq.iter_chunk_quote_analyses(chunks))[slot]
+                for pause, spoken in (("SPOKEN", True), ("SPOKEN", False), ("NARRATOR", True)):
+                    with self.subTest(line=line, before=before, pause=pause, spoken=spoken):
+                        edge = [{"type": pause, "text": "…" if before else "?"}]
+                        middle = [*narrated(lead), {"type": "SPOKEN", "text": quote[1:-1]}, *narrated(tail)]
+                        rows = middle if spoken else narrated(line)
+                        rows = rows + edge if before else edge + rows
+                        report = worker.validate_segment_for_params(chunks[slot], rows, self.params, analysis)
+                        self.assertEqual(spoken and pause == "SPOKEN", report["passed"], report["findings"])
+                        if spoken:
+                            left = rows if before else [{"type": "SPOKEN", "text": "…"}]
+                            right = [{"type": "SPOKEN", "text": "?"}] if before else rows
+                            self.assert_resume(chunks, [len(left), len(right)], left + right, pause == "SPOKEN")
+
     def test_resume_split_pause_checks_each_chunk_and_its_neighbours(self):
         for left, right in SPLIT_PAUSES:
             for context in (False, True):
@@ -198,7 +296,12 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assert_resume(chunks, counts, first + head + narrated(right) + last, False)
                     if context:
                         bad_tag = narrated("“Wait here,”", "Mara said.")
-                        self.assert_resume(chunks, counts, first + head + tail + bad_tag, False)
+                        # As on main, exact saved words do not reclassify the
+                        # neighbouring tag. The live mechanical gate still does.
+                        self.assert_resume(chunks, counts, first + head + tail + bad_tag, True)
+                        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+                        report = worker.validate_segment_for_params(chunks[1], tail + bad_tag, self.params, analysis)
+                        self.assertFalse(report["passed"])
 
     def assert_saved_system(self, phrase, message, accepted):
         # The model also narrated an unrelated default in this same chunk.

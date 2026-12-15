@@ -10222,6 +10222,8 @@
   , "test_issue_3214_auto_quote_gate": [
     "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_a_single_period_or_words_with_an_ellipsis_are_not_a_lone_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_a_written_lead_cannot_turn_a_pause_guess_into_a_routing_hint"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_cut_must_pair_the_restored_single_quote"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_literal_nested_speech_and_pause_stay_presegmented"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_live_and_saved_rows_agree_on_guesses_and_tagged_speech"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_live_gate_requires_a_spoken_pause_beside_a_narrated_guess"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_live_pause_shapes_and_near_misses"
@@ -10229,6 +10231,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_mixed_prefix_uses_the_same_defaults_with_or_without_saved_counts"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_only_the_chunk_with_a_hint_calls_the_model_and_keeps_its_answer"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_pause_routing_keeps_speech_only_for_complete_pauses"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_pause_rules_apply_only_to_current_auto"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_punctuation_does_not_bind_a_guess_or_free_a_rule"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_resume_pause_shapes_and_near_misses"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_resume_requires_a_spoken_pause_beside_a_narrated_guess"
@@ -10238,6 +10241,10 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_saved_system_narrator_guess_without_marks_resumes_with_system_off"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_saved_system_narrator_rule_without_marks_resumes_with_system_off"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_saved_system_needs_marks_for_a_newly_freed_speech_guess_with_system_off"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_single_cut_keeps_existing_defaults_only"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_single_cut_needs_two_marked_halves_and_no_words"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_single_pause_needs_a_real_opener_and_one_paragraph"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_keeps_neighbouring_quotes_under_the_live_gate"
   ]
   , "test_issue_3250_3098_step1_recovery": [
     "tests.test_issue_3250_3098_step1_recovery.CliCompletionBoundaryTests.test_active_cli_publication_locks_and_journals_its_extras"
