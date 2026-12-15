@@ -12,6 +12,7 @@ import random
 import re
 import signal
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -44,16 +45,45 @@ def _call_with_deadline(call, label, timeout=5.0):
     dies with the process.
     """
     if hasattr(signal, "setitimer"):
-        def expire(_signum, _frame):
-            raise AssertionError(f"{label} did not return within {timeout:g}s")
+        class DeadlineExpired(KeyboardInterrupt):
+            """Escape subtests and inner calls without swallowing their alarms."""
 
-        previous = signal.signal(signal.SIGALRM, expire)
-        signal.setitimer(signal.ITIMER_REAL, timeout)
+        # A scanner can be nested inside another deadline. Keep the earlier
+        # alarm first and charge the elapsed time to the enclosing runner.
+        previous = signal.getsignal(signal.SIGALRM)
+        remaining, interval = signal.setitimer(signal.ITIMER_REAL, 0)
+        started = time.monotonic()
+        deadline = started + timeout
+        outer = started + remaining if remaining else None
+
+        def arm():
+            due = min(deadline, outer) if outer is not None else deadline
+            signal.setitimer(signal.ITIMER_REAL, max(due - time.monotonic(), 1e-6))
+
+        def expire(signum, frame):
+            nonlocal outer
+            if outer is not None and outer <= deadline:
+                outer = outer + interval if interval else None
+                arm()
+                if callable(previous):
+                    previous(signum, frame)
+                elif previous == signal.SIG_DFL:
+                    signal.signal(signum, previous)
+                    signal.raise_signal(signum)
+                return
+            raise DeadlineExpired
+
+        signal.signal(signal.SIGALRM, expire)
         try:
+            arm()
             return call()
+        except DeadlineExpired:
+            raise AssertionError(f"{label} did not return within {timeout:g}s") from None
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous)
+            if outer is not None:
+                signal.setitimer(signal.ITIMER_REAL, max(outer - time.monotonic(), 1e-6), interval)
 
     outcome = {}
 
@@ -71,6 +101,51 @@ def _call_with_deadline(call, label, timeout=5.0):
     if "error" in outcome:
         raise outcome["error"]
     return outcome["value"]
+
+
+class _ScannerTestCase(unittest.TestCase):
+    # Bound older scans too, including calls made indirectly by the map.
+    # Keep the shorter per-call guards on individual large inputs.
+    def _callTestMethod(self, method):
+        invoke = super()._callTestMethod
+        _call_with_deadline(lambda: invoke(method), self.id(), timeout=15)
+
+
+class ScannerDeadlineTests(unittest.TestCase):
+    def test_a_longer_scan_deadline_cannot_postpone_the_outer_alarm(self):
+        release = threading.Event()
+        try:
+            with self.assertRaisesRegex(AssertionError, "outer runner did not return"):
+                _call_with_deadline(
+                    lambda: _call_with_deadline(lambda: release.wait(2), "inner scan", timeout=1),
+                    "outer runner", timeout=0.05)
+        finally:
+            release.set()
+
+    def test_stalled_scan_fails_and_restores_the_enclosing_deadline(self):
+        release = threading.Event()
+
+        def check_nested_calls():
+            if hasattr(signal, "setitimer"):
+                handler = signal.getsignal(signal.SIGALRM)
+                before, interval = signal.getitimer(signal.ITIMER_REAL)
+            with patch.object(dialogue_spans, "_paired_spans", side_effect=lambda text: release.wait(5)):
+                try:
+                    with self.assertRaisesRegex(AssertionError, "stalled scan did not return"):
+                        _call_with_deadline(lambda: spoken_spans('"Hello."', "paired_quotes"),
+                                            "stalled scan", timeout=0.05)
+                finally:
+                    release.set()
+            self.assertEqual([(1, 7)], _call_with_deadline(
+                lambda: spoken_spans('"Hello."', "paired_quotes"), "normal return"))
+            if hasattr(signal, "setitimer"):
+                self.assertIs(handler, signal.getsignal(signal.SIGALRM))
+                after, restored_interval = signal.getitimer(signal.ITIMER_REAL)
+                self.assertGreater(after, 0)
+                self.assertLess(after, before)
+                self.assertEqual(interval, restored_interval)
+
+        _call_with_deadline(check_nested_calls, "outer runner", timeout=10)
 
 
 # Outputs a #94/#671-class scanner regression changes while the current code is
@@ -210,11 +285,10 @@ def _owns_intentional_difference(text):
 _NON_WHITESPACE = re.compile(r"\S")
 
 
-class ConventionTest(unittest.TestCase):
+class ConventionTest(_ScannerTestCase):
     def test_one_character_utterances_are_counted_and_located_for_each_quote_style(self):
-        for opener, closer in [('"', '"'), ('“', '”'), ('「', '」'), ('『', '』'),
-                               ('„', '“'), ('＂', '＂')]:
-            with self.subTest(opener=opener):
+        for opener, closer in dialogue_spans.PAIRED:
+            with self.subTest(opener=opener, closer=closer):
                 words = list('AIえあ!?')
                 text = '\n'.join(opener + word + closer for word in words)
                 self.assertEqual('paired_quotes', detect_convention(text))
@@ -254,7 +328,7 @@ class ConventionTest(unittest.TestCase):
         self.assertIsNone(detect_convention("Plain narration with no speech at all. " * 20))
 
 
-class SpanTest(unittest.TestCase):
+class SpanTest(_ScannerTestCase):
     # The convention is passed explicitly in these: detection needs five
     # markers before it will name one, deliberately, so a three-line fixture
     # has no convention to find. The unit under test here is the span maths.
@@ -328,9 +402,7 @@ class SpanTest(unittest.TestCase):
     def test_a_real_closer_after_a_digit_beats_a_later_inch_mark(self):
         # A later inch mark of the same character, with no opener between,
         # must not turn the real closer after a digit into one (#2314 review).
-        pairs = [('"', '"'), ("“", "”"), ("„", "“"), ("„", "”"),
-                 ("「", "」"), ("『", "』"), ("＂", "＂"), ("«", "»"), ("»", "«")]
-        for opener, closer in pairs:
+        for opener, closer in dialogue_spans.PAIRED:
             with self.subTest(opener=opener, closer=closer):
                 source = (f'{opener}I am 12{closer} she said. '
                           f'The board was 6{closer} wide.')
@@ -466,9 +538,7 @@ class SpanTest(unittest.TestCase):
         # paragraph's later real inch mark kept the closer and swallowed the
         # narration. A link counts only when the second number is itself
         # followed by the mark (#2318).
-        pairs = [('"', '"'), ('“', '”'), ('„', '“'), ('„', '”'), ('「', '」'),
-                 ('『', '』'), ('＂', '＂'), ('«', '»'), ('»', '«')]
-        for opener, closer in pairs:
+        for opener, closer in dialogue_spans.PAIRED:
             for link in ('and', 'by', 'to', 'x'):
                 source = (f'{opener}We leave at 5{closer} {link} 3 of them '
                           f'nodded. The shelf was 12{closer} deep.')
@@ -530,11 +600,9 @@ class SpanTest(unittest.TestCase):
         # between. The unit branch needs the same confirmation the link branch
         # has: a mark, or a linked number a mark follows, inside the clause
         # (#2318).
-        pairs = [('"', '"'), ('“', '”'), ('„', '“'), ('„', '”'), ('「', '」'),
-                 ('『', '』'), ('＂', '＂'), ('«', '»'), ('»', '«')]
         continuations = ['in the cellar', 'after midnight', 'open',
                          'above the door', 'across the yard']
-        for opener, closer in pairs:
+        for opener, closer in dialogue_spans.PAIRED:
             for unit in sorted(dialogue_spans._MEASURE_UNITS):
                 for continuation in continuations:
                     source = (f'{opener}Room 12{closer} {unit} '
@@ -1899,7 +1967,6 @@ class SpanTest(unittest.TestCase):
             _call_with_deadline(lambda: spoken_spans(_STRAIGHT_PAIR_SCAN_SOURCE, "paired_quotes"),
                                 "straight pair scan guard"),
         )
-        import time
         for mark in ('"', '＂'):
             with self.subTest(mark=mark):
                 source = "\n\n".join(mark + "line" for _ in range(8000))
@@ -1987,7 +2054,6 @@ class SpanTest(unittest.TestCase):
             _call_with_deadline(lambda: spoken_spans(_SHARED_MARK_SCAN_SOURCE, "paired_quotes"),
                                 "shared mark scan guard"),
         )
-        import time
         source = "\n\n".join("„Speech " + str(i) + " here“ said he." for i in range(20000))
         started = time.monotonic()
         spans = _call_with_deadline(lambda: spoken_spans(source, "paired_quotes"),
@@ -2254,7 +2320,7 @@ class SpanTest(unittest.TestCase):
         self.assertEqual([], spoken_spans(text, "paired_quotes"))
 
 
-class UnclosedOpenerTest(unittest.TestCase):
+class UnclosedOpenerTest(_ScannerTestCase):
     """#2360: an unclosed opener with no paragraph body is not speech."""
 
     OPENERS = ("“", "「", "『", "„")
@@ -2462,7 +2528,7 @@ class UnclosedOpenerTest(unittest.TestCase):
             self.assertEqual(expected, actual, f"text #{index}: {text!r}")
 
 
-class MarkEntriesTest(unittest.TestCase):
+class MarkEntriesTest(_ScannerTestCase):
     SOURCE = ('Petra looked over. “Is there some problem, Subaru?”\n\n'
               'He said nothing for a moment, thinking it over carefully.\n\n'
               '“Feel like a dad,” he admitted at last.\n')
@@ -2503,7 +2569,7 @@ class MarkEntriesTest(unittest.TestCase):
         self.assertEqual({"speaker", "text"}, set(entries[0]))
 
 
-class MixedQuoteStyleTest(unittest.TestCase):
+class MixedQuoteStyleTest(_ScannerTestCase):
     """Straight quotes can only be paired by position, so they need a guard.
 
     seriesa18 mixes “ ” with " ". One unmatched straight mark shifts every
@@ -2530,7 +2596,7 @@ class MixedQuoteStyleTest(unittest.TestCase):
                          [text[a:b] for a, b in spans])
 
 
-class PrintedSpeakerLabelTest(unittest.TestCase):
+class PrintedSpeakerLabelTest(_ScannerTestCase):
 
     def test_roster_confirmed_unicode_labels_keep_inventory_and_repeat_guards(self):
         from dialogue_spans import apply_dialogue_map
@@ -2645,7 +2711,7 @@ class PrintedSpeakerLabelTest(unittest.TestCase):
         self.assertEqual([], changes)
 
 
-class FullEntrySourceMappingTests(unittest.TestCase):
+class FullEntrySourceMappingTests(_ScannerTestCase):
     def test_long_shared_prefix_uses_full_text_for_speaker_and_raw_span(self):
         import copy
         prefix = "This is the same long opening of a different passage. " * 4
@@ -2675,7 +2741,7 @@ class FullEntrySourceMappingTests(unittest.TestCase):
         self.assertNotIn("source_speaker", marked[0])
 
 
-class ConventionValidationTests(unittest.TestCase):
+class ConventionValidationTests(_ScannerTestCase):
     def test_unknown_explicit_convention_is_rejected(self):
         text = 'ANNA: Hello there.\n— Dash speech.\n“Quoted speech.”'
         for convention in ('dash', 'quote', '', 'LABEL_LINES', 7, []):
@@ -2695,7 +2761,7 @@ class ConventionValidationTests(unittest.TestCase):
         self.assertEqual([], spoken_spans('Plain narration.', None))
 
 
-class SourceNarrationTest(unittest.TestCase):
+class SourceNarrationTest(_ScannerTestCase):
     """#1534: narration the model typed as speech must not keep a character voice."""
 
     def test_narration_given_a_character_is_returned_to_the_narrator(self):
@@ -2800,7 +2866,7 @@ class SourceNarrationTest(unittest.TestCase):
             self.assertIs(expected, get_review_source_narration(row))
 
 
-class DashDialogueTagTests(unittest.TestCase):
+class DashDialogueTagTests(_ScannerTestCase):
     """#2329: split narrator tags out of dash dialogue only on tag evidence."""
 
     def test_issue_rows_split_narrator_tags_out_of_spoken_spans(self):
@@ -5362,7 +5428,7 @@ class DashDialogueTagTests(unittest.TestCase):
                     [(row["type"], row["text"]) for row in analysis["regions"]],
                     [("SPOKEN", line.split("—", 1)[1].strip())])
 
-class QuoteConventionTableAndRegexTests(unittest.TestCase):
+class QuoteConventionTableAndRegexTests(_ScannerTestCase):
     """Cover every paired, secondary, unclosed and dash/label convention."""
 
     def test_every_paired_convention_detects_and_returns_exact_offsets(self):
@@ -5621,9 +5687,8 @@ class QuoteConventionTableAndRegexTests(unittest.TestCase):
         self.assertEqual(0, offsets[0])
         self.assertEqual(len(raw) - 1, offsets[-1])
         # Every paired opener can introduce a printed speaker label; ordinary letters like X cannot.
-        for opener, closer in (('"', '"'), ("“", "”"), ("„", "“"), ("「", "」"),
-                               ("『", "』"), ("＂", "＂"), ("«", "»"), ("»", "«")):
-            with self.subTest(opener=opener):
+        for opener, closer in dialogue_spans.PAIRED:
+            with self.subTest(opener=opener, closer=closer):
                 source = "\n".join(f"Alice {opener}Line {i}.{closer}" for i in range(4))
                 self.assertEqual(4, len(speaker_labels(source, speaker_names=["ALICE"])))
         non_opener = "\n".join(f"Alice XLine {i}." for i in range(4))
@@ -5649,7 +5714,7 @@ class QuoteConventionTableAndRegexTests(unittest.TestCase):
         self.assertEqual(("»", "«"), dialogue_spans.get_guillemet_direction("»only reverse"))
 
 
-class ScannerBoundaryAndMeasurementTests(unittest.TestCase):
+class ScannerBoundaryAndMeasurementTests(_ScannerTestCase):
     """Edge offsets, paragraph boundaries, shared-mark disambiguation and unit words."""
 
     def test_scanner_boundary_matrix_exact_spans(self):
@@ -5901,7 +5966,7 @@ class ScannerBoundaryAndMeasurementTests(unittest.TestCase):
                 self.assertEqual(expected, dialogue_spans.is_measurement_continuation(text, 1))
 
 
-class SourceSpanFragmentVerificationTests(unittest.TestCase):
+class SourceSpanFragmentVerificationTests(_ScannerTestCase):
     """Verify every guard and boundary in get_source_span_fragments."""
 
     def test_valid_partitions_at_zero_and_eof_and_with_whitespace_and_quotes(self):
@@ -5969,7 +6034,7 @@ class SourceSpanFragmentVerificationTests(unittest.TestCase):
                                  src, src, [0, len(src)], frags)
 
 
-class OutputContractThresholdAndNullDefaultTests(unittest.TestCase):
+class OutputContractThresholdAndNullDefaultTests(_ScannerTestCase):
     """Pin report keys/counters, label thresholds, and None/empty defaults."""
 
     def test_apply_dialogue_map_full_result_dict_for_unmarked_dash_and_paired_scripts(self):
@@ -6017,7 +6082,7 @@ class OutputContractThresholdAndNullDefaultTests(unittest.TestCase):
         # whole (a wrapped or replaced literal changes it) and the parenthetical
         # pins the counts/kinds; the trailing sentence can be reworded freely.
         self.assertEqual(1, len(logs.output))
-        self.assertTrue(logs.output[0].startswith("WARNING:dialogue_spans:Dialogue map: "))
+        self.assertRegex(logs.output[0], r"^WARNING:dialogue_spans:Dialogue map: ")
         self.assertIn("(1 interior_dash_turn, 1 other_convention)", logs.output[0])
 
         paired_source = (
@@ -6164,7 +6229,7 @@ class OutputContractThresholdAndNullDefaultTests(unittest.TestCase):
         self.assertFalse(touch_other[2]["spoken"])
 
 
-class AhoCorasickMatchPositionsTests(unittest.TestCase):
+class AhoCorasickMatchPositionsTests(_ScannerTestCase):
     """Exercise failure links, dictionary suffix outputs and repeated needles."""
 
     def test_suffix_failure_links_and_repeated_needles_exact_positions(self):
@@ -6198,7 +6263,7 @@ def _spoken_texts(source):
     return [source[a:b] for a, b in spoken_spans(source, "paired_quotes")]
 
 
-class QuoteLineBreakRegionTests(unittest.TestCase):
+class QuoteLineBreakRegionTests(_ScannerTestCase):
     """#2507: OCR quote damage is repaired only where the old pairing visibly fails.
 
     The repair reads a group of paragraphs differently only when the old
@@ -6211,8 +6276,8 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
 
     def test_an_unclosed_distinct_opener_does_not_take_the_next_lines_closer(self):
         for prefix in self.PREFIXES:
-            for opener, closer in (("«", "»"), ("„", "“"), ("„", "”"), ("「", "」"),
-                                   ("“", "”"), ("»", "«")):
+            for opener, closer in [pair for pair in dialogue_spans.PAIRED
+                                   if pair[0] != pair[1]]:
                 for nl in self.LINE_BREAKS:
                     source = (f"{prefix}{opener}Hello{nl}Then she said "
                               f"{opener}Goodbye{closer} and left.")
@@ -6678,7 +6743,6 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
         self.assertEqual(["real"], _spoken_texts("“first\nthen “real”"))
 
     def test_region_repairs_stay_linear(self):
-        import time
         for shape, unit, tail in (
             ("straight_unpaired_per_line", '"para.\n', 'x"'),
             ("straight_issue_lines", '“He said hello" she replied.\n"Wait," he said.\n', ""),
