@@ -35,7 +35,7 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
 
-from bracket_roles import (SYSTEM_SPEAKER, is_model_system_allowed, is_model_system_row,
+from bracket_roles import (SYSTEM_SPEAKER, is_bracket_system_row, is_model_system_allowed, is_model_system_row,
                            is_segment_type_allowed)
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
@@ -3674,7 +3674,8 @@ def _get_system_pieces(text):
     return pieces
 
 
-def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, model_system=False, hidden=()):
+def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, model_system=False, hidden=(),
+                          freed_speech=()):
     """-> (end, stop): `_get_auto_quote_rows_end`'s end index, and where the walk stopped (#2792).
 
     `stop` is None when the rows cover the source. Otherwise it is
@@ -3744,6 +3745,11 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         if not consume(pos, start, "NARRATOR"):
             return stopped(failed_at)
         if current is None:
+            return stopped(start)
+        # A saved bracket SYSTEM row is narration when model SYSTEM is off.
+        # Only a speech guess freed by the gate could newly lose its marks (#3214).
+        if ((start, end) in freed_speech and not model_system
+                and is_bracket_system_row(entries[current[2]]) and current[0] != source[start]):
             return stopped(start)
         role = role or current[1]
         if role == "SPOKEN" and previous_row == current[2] and not current_is_system():
@@ -3815,12 +3821,11 @@ def _is_auto_quote_hint(text, start, end):
 
 
 def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
-    """-> the `auto_quote_spans` of `text` that a model's reply must match (#2791).
+    """-> Auto spans for routing and repair (#2791).
 
-    Under the current policy a role a rule decided binds the reply. A role no
-    rule decided (`auto_quote_defaults`) is the quote mark's guess: where it
-    is only a hint, the span is left to the model, as None. Older policies
-    keep every role.
+    The current policy leaves hint-shaped guesses open as None and keeps
+    rule decisions and other guesses. Older policies keep every role.
+    Step 1 validation and resume use `_get_auto_quote_gate_spans` instead.
     """
     spans = analysis.get("auto_quote_spans")
     if auto_quote_roles is not True or not spans:
@@ -3830,6 +3835,25 @@ def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
     if not hints:
         return spans
     return [(start, end, None if (start, end) in hints else role) for start, end, role in spans]
+
+
+_AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+")
+
+
+def _get_auto_quote_gate_spans(text, analysis, auto_quote_roles):
+    """-> Step 1 spans and the speech guesses freed only by this gate (#3214).
+
+    The reply decides guesses except a lone ellipsis, a character's pause
+    (#2791). Rule decisions and older plans retain their roles. Track which
+    spans changed so saved SYSTEM rows keep the original hint policy.
+    """
+    spans = get_auto_quote_reply_spans(text, analysis, auto_quote_roles)
+    if auto_quote_roles is not True or not spans or not analysis.get("auto_quote_defaults"):
+        return spans, ()
+    defaults = {(start, end) for start, end, _ in analysis["auto_quote_defaults"]
+                if not _AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end)}
+    freed = {(start, end) for start, end, role in spans if role == "SPOKEN" and (start, end) in defaults}
+    return [(start, end, None if (start, end) in defaults else role) for start, end, role in spans], freed
 
 
 def matches_auto_quote_roles(source, entries, spans, continuations=()):
@@ -5420,12 +5444,12 @@ def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=Fals
     if model_system:
         analysis = get_system_quote_analysis(
             chunk, rows, analysis, auto_quote_roles=auto_quote_roles, first=cursor)
-    spans = (get_auto_quote_reply_spans(analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
-             if auto_quote_roles or model_system else None)
+    spans, freed = (_get_auto_quote_gate_spans(analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
+                    if auto_quote_roles or model_system else (None, ()))
     if spans:
         end, _ = _walk_auto_quote_rows(
             chunk, rows, spans, cursor, analysis.get("auto_quote_continuations", ()),
-            model_system=model_system,
+            model_system=model_system, freed_speech=freed,
             hidden=_get_system_hidden_marks(chunk, analysis.get("system_masked_source", chunk)))
         if end is not None:
             return end
@@ -5449,7 +5473,8 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 # reading. Locate the saved rows before asking for spans.
                 analysis = get_system_quote_analysis(
                     chunk, segmented, analysis, auto_quote_roles=auto_quote_roles, first=start)
-            spans = get_auto_quote_reply_spans(analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
+            spans, freed = _get_auto_quote_gate_spans(
+                analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
             if not spans and not model_system:
                 continue
             if not model_system and ordinary_start < index:
@@ -5460,6 +5485,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
             if spans:
                 end, _ = _walk_auto_quote_rows(
                     chunk, segmented, spans, start, analysis.get("auto_quote_continuations", ()), model_system=model_system,
+                    freed_speech=freed,
                     hidden=_get_system_hidden_marks(chunk, analysis.get("system_masked_source", chunk)))
                 if end is None and not analysis.get("auto_quote_strict_unbalanced"):
                     return False
@@ -5763,7 +5789,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             return False
     # A bracketed paragraph voiced by the book's choice (#2808) is narration
     # to the quote marks this walk compares against.
-    from bracket_roles import get_source_typed_rows, is_bracket_system_row
+    from bracket_roles import get_source_typed_rows
     segmented = get_source_typed_rows(segmented)
     if model_system:
         segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
@@ -6507,7 +6533,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     analysis = quote_analysis
     if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles):
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
-        spans = get_auto_quote_reply_spans(gate_source, analysis, auto_quote_roles)
+        spans, freed = _get_auto_quote_gate_spans(gate_source, analysis, auto_quote_roles)
         if is_attached_auto_quote_policy(auto_quote_roles):
             quote_analysis = analysis
     else:
@@ -6518,6 +6544,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         continuations = analysis.get("auto_quote_continuations", ())
         quote_findings = []
         end, stop = _walk_auto_quote_rows(source_text, entries, spans, 0, continuations, model_system=model_system,
+                                          freed_speech=freed,
                                           hidden=_get_system_hidden_marks(source_text, gate_source))
         if end != len(entries):
             # #2759: number the row the rejection evidence (#2758) names, so the
