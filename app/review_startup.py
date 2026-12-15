@@ -652,13 +652,47 @@ def _get_user_repeats(value):
     return ()
 
 
-# These four non-ASCII code points are the only ones that match an ASCII
-# character under re.I, so the ASCII fast path stays exact when none is present.
-_NON_ASCII_FOLDS_TO_ASCII = frozenset(('\u0130', '\u0131', '\u017f', '\u212a'))
-_ASCII_LOWER_TABLE = str.maketrans(
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-    'abcdefghijklmnopqrstuvwxyz',
-)
+def _ignorecase_class_key(ch):
+    lowered = ch.lower()
+    if len(lowered) != 1:
+        # U+0130's full lowercase expands to 'i' plus a combining dot. Its simple
+        # lowercase is the single-character member matching it under re.I.
+        simple_lower = next(
+            (part for part in lowered if re.fullmatch(re.escape(ch), part, re.I)),
+            None,
+        )
+        if simple_lower is None:
+            raise ValueError(f'no single-character lowercase for {ch!r}')
+        lowered = simple_lower
+    return lowered.upper()
+
+
+def _build_ignorecase_fold_table():
+    """Map each character in a multi-character re.I class to its least code point.
+
+    Public str case mappings define CPython's single-character re.I equivalence:
+    simple lowercase, then characters with the same uppercase. Surrogates and
+    uncased characters are singletons and stay out of the table.
+    """
+    groups = {}
+    for ordinal in range(0x110000):
+        if 0xD800 <= ordinal <= 0xDFFF:
+            continue
+        ch = chr(ordinal)
+        if (ch.lower() == ch and ch.upper() == ch and ch.title() == ch
+                and ch.casefold() == ch):
+            continue
+        groups.setdefault(_ignorecase_class_key(ch), []).append(ch)
+    table = {}
+    for members in groups.values():
+        representative = min(members)
+        for ch in members:
+            if ch != representative:
+                table[ord(ch)] = ord(representative)
+    return table
+
+
+_IGNORECASE_FOLD_TABLE = _build_ignorecase_fold_table()
 
 
 def _is_token_edge(ch):
@@ -668,65 +702,43 @@ def _is_token_edge(ch):
 def redact_known_tokens(text, tokens, replacement='<redacted>'):
     """Replace whole-token occurrences of known private identifiers, longest first."""
     ordered = sorted({item for item in tokens if item}, key=lambda item: (-len(item), item))
-    fast_ok = _NON_ASCII_FOLDS_TO_ASCII.isdisjoint(text)
-    lower_text = text.translate(_ASCII_LOWER_TABLE) if fast_ok else None
-    text_is_ascii = text.isascii()
-    replacement_lower = replacement.translate(_ASCII_LOWER_TABLE)
-    replacement_fast_ok = _NON_ASCII_FOLDS_TO_ASCII.isdisjoint(replacement)
-    replacement_is_ascii = replacement.isascii()
+    folded_text = text.translate(_IGNORECASE_FOLD_TABLE)
+    folded_replacement = replacement.translate(_IGNORECASE_FOLD_TABLE)
     for token in ordered:
-        if fast_ok and token.isascii():
-            token_lower = token.translate(_ASCII_LOWER_TABLE)
-            if token_lower not in lower_text:
-                continue
-            # Exact ASCII fast path for re.I: find matches in lower_text, check
-            # the [\w-] edges, and splice once, like non-overlapping re.sub.
-            pieces = []
-            lower_pieces = []
-            pos = 0
-            start = 0
-            text_len = len(text)
-            width = len(token_lower)
-            found = False
-            while True:
-                index = lower_text.find(token_lower, start)
-                if index < 0:
-                    break
-                end = index + width
-                before_ok = index == 0 or not _is_token_edge(text[index - 1])
-                after_ok = end == text_len or not _is_token_edge(text[end])
-                if before_ok and after_ok:
-                    pieces.append(text[pos:index])
-                    pieces.append(replacement)
-                    lower_pieces.append(lower_text[pos:index])
-                    lower_pieces.append(replacement_lower)
-                    pos = end
-                    start = end
-                    found = True
-                else:
-                    start = index + 1
-            if found:
-                pieces.append(text[pos:])
-                lower_pieces.append(lower_text[pos:])
-                text = ''.join(pieces)
-                if replacement_fast_ok:
-                    lower_text = ''.join(lower_pieces)
-                else:
-                    fast_ok = False
-                    lower_text = None
-                if not replacement_is_ascii:
-                    text_is_ascii = False
+        folded_token = token.translate(_IGNORECASE_FOLD_TABLE)
+        if folded_token not in folded_text:
             continue
-        if (not token.isascii() and text_is_ascii
-                and any(not ch.isascii() and ch not in _NON_ASCII_FOLDS_TO_ASCII for ch in token)):
-            continue
-        new_text = re.sub(r'(?<![\w-])' + re.escape(token) + r'(?![\w-])',
-                          lambda _match: replacement, text, flags=re.I)
-        if new_text != text:
-            text = new_text
-            text_is_ascii = text.isascii()
-            fast_ok = _NON_ASCII_FOLDS_TO_ASCII.isdisjoint(text)
-            lower_text = text.translate(_ASCII_LOWER_TABLE) if fast_ok else None
+        # One exact re.I path: find matches in the same-length folded text, check
+        # the [\w-] edges on the original text, and splice once like re.sub.
+        pieces = []
+        folded_pieces = []
+        pos = 0
+        start = 0
+        text_len = len(text)
+        width = len(folded_token)
+        found = False
+        while True:
+            index = folded_text.find(folded_token, start)
+            if index < 0:
+                break
+            end = index + width
+            before_ok = index == 0 or not _is_token_edge(text[index - 1])
+            after_ok = end == text_len or not _is_token_edge(text[end])
+            if before_ok and after_ok:
+                pieces.append(text[pos:index])
+                pieces.append(replacement)
+                folded_pieces.append(folded_text[pos:index])
+                folded_pieces.append(folded_replacement)
+                pos = end
+                start = end
+                found = True
+            else:
+                start = index + 1
+        if found:
+            pieces.append(text[pos:])
+            folded_pieces.append(folded_text[pos:])
+            text = ''.join(pieces)
+            folded_text = ''.join(folded_pieces)
     return text
 
 
@@ -945,8 +957,9 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
             return plain_marker
 
         line = _PORT_ADDRESS_RE.sub(_replace_port_address, line)
-    # Keep a `port` taken as a host name out of Pass 2d names, so replacing it
-    # cannot hide the port guard from Shape 2 restore checks.
+    # Keep `port` out of Pass 2d host names so the `port` field label stays
+    # readable when a user is named `port`. The port guard is already decided
+    # before Pass 2d.
     extra_hosts = {name for name in extra_hosts if name.lower() != 'port'}
     return line, extra_hosts, ssh_restorable_slots
 
@@ -961,15 +974,12 @@ def _get_host_status_restorable_slots(lines, slots, slot_re):
                 continue
             slot_id = _decode_slot_id(bits)
             slot = slots[slot_id]
-            if (not slot['is_bare'] or slot['kind'] != 'ssh'
-                    or not _HOST_STATUS_PREFIX_RE.match(slot['ssh_prefix'])):
-                continue
             val_lower = slot['raw_value'].lower()
             after_pos = match.end()
-            if val_lower in _HOST_STATUS_WORDS and _HOST_STATUS_FOLLOW.match(line, after_pos) is not None:
+            if (val_lower in _HOST_STATUS_WORDS
+                    and _HOST_STATUS_FOLLOW.match(line, after_pos) is not None):
                 restorable.add(slot_id)
-            if (val_lower == 'timed' and not slot['suffix']
-                    and _TIMED_OUT_FOLLOW.match(line, after_pos) is not None):
+            if val_lower == 'timed' and _TIMED_OUT_FOLLOW.match(line, after_pos) is not None:
                 restorable.add(slot_id)
     return restorable
 

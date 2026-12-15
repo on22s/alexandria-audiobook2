@@ -831,7 +831,8 @@ class DiagnosticLogs(unittest.TestCase):
                          review_startup.redact_known_tokens('caf\u00e9 longtoken', ['longtoken', 'redacted']))
         self.assertEqual('\u017f x x',
                          review_startup.redact_known_tokens('abc', ['abc', 's'], '\u017f x'))
-        line = 'caf\u00e9 ' + ''.join('user=u%d.x ' % index for index in range(4000))
+        line = ('I\u015f\u0131k caf\u00e9 '
+                + ''.join('user=\u00fc%d.x ' % index for index in range(4000)))
         reference = 'word ' * 20000
         ref_samples = []
         for _ in range(3):
@@ -846,6 +847,48 @@ class DiagnosticLogs(unittest.TestCase):
             elapsed, ref_time * 40,
             f'known_tokens_distinct took {elapsed:.3f}s vs linear reference {ref_time:.3f}s',
         )
+
+    def test_fold_map_kelvin_dotless_and_numeric_edges(self):
+        # L1c: Kelvin sign and dotless i fold with k and i, so repeats stay hidden.
+        self.assertEqual('<redacted>\nretry <redacted>',
+                         get_path_free_text('host=kvm.lan\nretry \u212avm.lan'))
+        self.assertEqual('<redacted>\nretry <redacted>',
+                         get_path_free_text('host=dbi.lan\nretry DB\u0131.lan'))
+        # N1c: ½ is alphanumeric but not a digit, so it blocks a match inside the name like main.
+        self.assertEqual('<redacted>\nretry \u00bdvx.lan',
+                         get_path_free_text('host=vx.lan\nretry \u00bdvx.lan'))
+
+    def test_ignorecase_fold_table_agrees_with_re_ignorecase(self):
+        table = review_startup._IGNORECASE_FOLD_TABLE
+
+        def fold(value):
+            return value.translate(table)
+
+        for left, right in (('\u0130', 'i'), ('\u0131', 'I'), ('\u017f', 's'),
+                            ('\u212a', 'k'), ('\u03c2', '\u03c3'),
+                            ('\u00b5', '\u03bc'), ('\u1e9e', '\u00df'),
+                            ('\u0345', '\u03b9')):
+            self.assertEqual(fold(left), fold(right), f'{left!r} {right!r}')
+        for ordinal, representative in table.items():
+            self.assertIsNotNone(
+                re.fullmatch(re.escape(chr(ordinal)), chr(representative), re.I),
+                f'{ordinal:#x} -> {representative:#x}',
+            )
+            self.assertNotIn(representative, table)
+        partners = ('i', 'I', 's', 'S', 'k', 'K', '\u0130', '\u0131',
+                    '\u017f', '\u212a', '\u03c3', '\u03c2', '\u03bc',
+                    '\u00b5', '\u00df', '\u1e9e')
+        state = 0x9E3779B9
+        for _ in range(1000):
+            state = (state * 1103515245 + 12345) & 0x7FFFFFFF
+            ordinal = state % 0x110000
+            if 0xD800 <= ordinal <= 0xDFFF:
+                continue
+            char = chr(ordinal)
+            for partner in partners:
+                matches = re.fullmatch(re.escape(char), partner, re.I) is not None
+                self.assertEqual(fold(char) == fold(partner), matches,
+                                 f'{ordinal:#x} {partner!r}')
 
     def test_additive_redaction_returns_new_names_without_mutating_inputs(self):
         # L2 (Rule 17): the additive pass returns new hosts/restorable ids instead of mutating inputs.
