@@ -4515,6 +4515,9 @@ def build_recovery_detail(checkpoint):
         if segment:
             # Provider exceptions can contain local paths. Keep the category and HTTP status.
             row["error"] = None
+            # A provider can put arbitrary reply text in the finish reason.
+            if row["finish_reason"] not in ("stop", "length", "tool_calls", "content_filter", "function_call"):
+                del row["finish_reason"]
             if rules := get_recovery_quote_rules(attempt):
                 row["quote_rules"] = rules
         attempts.append(row)

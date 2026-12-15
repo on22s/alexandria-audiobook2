@@ -16690,6 +16690,7 @@
     , "tests.test_review_checkpoint_summary.ReviewCheckpointSummaryTests.test_actual_listing_preserves_summary_fields_sort_order_and_live_status"
     , "tests.test_review_checkpoint_summary.ReviewCheckpointSummaryTests.test_actual_listing_skips_malformed_summary_fields_without_changing_files"
     , "tests.test_review_checkpoint_summary.ReviewCheckpointSummaryTests.test_busy_book_refuses_listing_until_release"
+    , "tests.test_review_checkpoint_summary.ReviewCheckpointSummaryTests.test_damaged_journal_returns_path_free_book_error_on_listing"
     , "tests.test_review_checkpoint_summary.ReviewCheckpointSummaryTests.test_missing_and_null_optional_fields_keep_existing_empty_summary"
     , "tests.test_review_checkpoint_summary.ReviewCheckpointSummaryTests.test_unexpected_stat_error_is_not_silently_swallowed"
     , "tests.test_review_checkpoint_summary.ReviewCheckpointSummaryTests.test_unusable_checkpoint_shapes_still_return_no_summary"
@@ -18352,10 +18353,12 @@
   , "test_script_recovery_integration": [
     "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_32_real_poller_observer_terminal_orders"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_failed_cancel_keeps_timer_and_manual_worker_polling_until_stop"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_last_error_keeps_provider_status_and_chunk_quote_rule"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_listener_case_detects_reservation_mutation"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_named_and_three_way_registered_listener_schedules"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_nickname_completion_shows_only_matching_reasons_on_start_and_reattach"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_pairs_each_rule_with_its_code_and_explains_the_stop"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_uses_only_own_rule_arrays_and_keeps_recovery_actions"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_persona_survives_script_selection_change"
   ]
   , "test_script_recovery_matrix": [
@@ -18435,6 +18438,7 @@
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_pending_owner_blocks_recovery_even_if_legacy_flag_was_cleared"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_process_death_recovery_is_idempotent_through_real_reader"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_retry_recovers_interrupted_pair_before_dispatching_owned_worker"
+    , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_segment_recovery_omits_unrecognized_provider_finish_reasons"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_stale_inject_and_skip_decisions_cannot_apply_to_changed_checkpoint"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_success_publishes_matching_pair_and_keeps_inputs"
     , "tests.test_script_recovery_transaction.StartOverAdmissionTests.test_admitted_start_over_starts_same_claim_and_removes_owned_progress"

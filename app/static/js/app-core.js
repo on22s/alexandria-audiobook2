@@ -4573,10 +4573,18 @@
             }
             window._scriptRecoveryDetail = detail;
             const last = detail.last_error || {};
-            const failureCodes = record => (record.failure_codes || []).map(code => {
-                const rules = record.quote_rules?.[code];
-                return rules?.length ? `${code} (${rules.join(', ')})` : code;
-            }).join(', ');
+            const formatFailureCodes = (record, category) => {
+                const codes = Array.isArray(record.failure_codes) ? record.failure_codes : [];
+                const labels = codes.map(code => {
+                    const rules = record.quote_rules && Object.hasOwn(record.quote_rules, code)
+                        ? record.quote_rules[code] : null;
+                    return Array.isArray(rules) && rules.length ? `${code} (${rules.join(', ')})` : code;
+                });
+                if (category && !codes.includes(category)) {
+                    labels.unshift(category);
+                }
+                return labels.join(', ');
+            };
             const stopMessage = (() => {
                 switch (detail.stop_reason) {
                     case 'deterministic_repeat': return t('script.recovery.stop-repeat', 'At temperature zero, another retry would repeat the same request.');
@@ -4595,7 +4603,7 @@
                     <td>${escapeHtml(String(a.attempt ?? ''))}</td>
                     <td>${escapeHtml(a.outcome || '')}</td>
                     <td>${a.http_status != null ? escapeHtml(String(a.http_status)) : '—'}</td>
-                    <td>${escapeHtml(a.error_category || failureCodes(a))}</td>
+                    <td>${escapeHtml(a.error_category || formatFailureCodes(a))}</td>
                     <td>${a.finish_reason ? escapeHtml(a.finish_reason) : ''}${a.completion_tokens != null ? ' · ' + escapeHtml(t('script.recovery.tokens-unit', '{count} tok', {count: a.completion_tokens})) : ''}</td>
                     <td>${a.next_retry_seconds != null ? escapeHtml(t('script.recovery.seconds-unit', '{count} s', {count: a.next_retry_seconds})) : '—'}</td>
                     <td class="text-truncate" style="max-width: 24em;" title="${escapeHtml(a.error || '')}">${escapeHtml(a.error || '')}</td>
@@ -4618,7 +4626,7 @@
                         <summary>${t('script.recovery.technical', 'Technical details')}</summary>
                     <strong><i class="fas fa-triangle-exclamation me-1"></i>${escapeHtml(t('script.recovery.stopped-at', 'Generation stopped at {pass} · {where}', {pass: detail.failed_pass || t('script.recovery.pass-segment', 'segment'), where}))}</strong>
                     <span class="small text-muted">${escapeHtml(t('script.recovery.profile-line', '{done} chunks accepted · retries {limit}, backoff {seconds}s ×{multiplier} ±{jitter}%, on exhaustion: {mode}', {done: String(detail.chunks_done), limit: String(profile.api_retry_limit ?? t('script.recovery.default', 'default')), seconds: String(profile.retry_initial_delay_seconds), multiplier: String(profile.retry_multiplier), jitter: Math.round((profile.retry_jitter || 0) * 100), mode: profile.on_api_exhaustion || 'fail'}))}</span>
-                    <div class="small mb-2">${escapeHtml(t('script.recovery.last-error', 'Last error: {category}', {category: last.category || failureCodes(detail) || detail.reason || t('script.recovery.unknown', 'unknown')}))}${last.http_status != null ? ' ' + escapeHtml(t('script.recovery.http', '(HTTP {status})', {status: String(last.http_status)})) : ''}${last.error ? ` — ${escapeHtml(last.error)}` : ''}${isAttribute && detail.roster ? `<br>${escapeHtml(t('script.recovery.roster', 'Roster: {names}', {names: detail.roster.join(', ')}))}` : ''}</div>
+                    <div class="small mb-2">${escapeHtml(t('script.recovery.last-error', 'Last error: {category}', {category: formatFailureCodes(detail, last.category) || detail.reason || t('script.recovery.unknown', 'unknown')}))}${last.http_status != null ? ' ' + escapeHtml(t('script.recovery.http', '(HTTP {status})', {status: String(last.http_status)})) : ''}${last.error ? ` — ${escapeHtml(last.error)}` : ''}${isAttribute && detail.roster ? `<br>${escapeHtml(t('script.recovery.roster', 'Roster: {names}', {names: detail.roster.join(', ')}))}` : ''}</div>
                     ${stopMessage ? `<div class="small mb-2">${escapeHtml(stopMessage)}</div>` : ''}
                     <div class="table-responsive mb-2">
                         <table class="table table-sm small mb-0">

@@ -22,6 +22,19 @@ CHECKPOINT = {"completed_batches": 2, "total_batches": 4,
 
 
 class ReviewCheckpointSummaryTests(unittest.TestCase):
+    def test_damaged_journal_returns_path_free_book_error_on_listing(self):
+        import book_state_transaction as books
+        app = FastAPI()
+        app.include_router(editor.router)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(editor, 'DATA_DIR', tmp), \
+                TestClient(app, raise_server_exceptions=False) as client:
+            Path(tmp, books.JOURNAL).write_text('{invalid', encoding='utf-8')
+            response = client.get('/api/review/checkpoints')
+            self.assertEqual(500, response.status_code, response.text)
+            self.assertNotIn(tmp, response.text)
+            self.assertIn('application/json', response.headers['content-type'], response.text)
+            self.assertEqual(books.BookTransactionError.DETAIL, response.json()['detail'])
+
     def test_busy_book_refuses_listing_until_release(self):
         import book_state_transaction as books
         app = FastAPI()

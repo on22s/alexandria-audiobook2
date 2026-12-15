@@ -123,6 +123,35 @@ context.renderScriptRecovery({...detail(), failure_codes:[code]});
 assert(el('script-recovery-panel').innerHTML.includes('Last error: ' + code + '</div>'));
 """)
 
+    def test_last_error_keeps_provider_status_and_chunk_quote_rule(self):
+        self.run_js(r"""
+const code = 'quote_region_misclassified';
+const failure = {...detail(), failure_codes:['api_error', code],
+                 quote_rules:{[code]:['quoted_must_be_spoken']}};
+for (const category of ['api_error', 'rate_limited']) {
+    context.renderScriptRecovery({...failure, last_error:{category, http_status:429}});
+    const last = el('script-recovery-panel').innerHTML.split('Last error: ')[1].split('</div>')[0];
+    assert(last.includes(category) && last.includes('(HTTP 429)'), last);
+    assert.strictEqual(last.split('api_error').length, 2, last);
+    assert(last.includes(code + ' (quoted_must_be_spoken)'), last);
+}
+""")
+
+    def test_panel_uses_only_own_rule_arrays_and_keeps_recovery_actions(self):
+        self.run_js(r"""
+const code = 'quote_region_misclassified';
+const rules = Object.create({inherited:['unexpected']});
+rules[code] = ['quoted_must_be_spoken'];
+rules.invalid = 'unexpected';
+const row = {failure_codes:[code, 'constructor', 'inherited', 'invalid'], quote_rules:rules};
+context.renderScriptRecovery({...detail(), ...row, attempts:[row]});
+const html = el('script-recovery-panel').innerHTML;
+const expected = code + ' (quoted_must_be_spoken), constructor, inherited, invalid';
+assert(html.includes('Last error: ' + expected + '</div>'), html);
+assert(html.includes('<td>' + expected + '</td>'), html);
+assert(html.includes('id="script-recovery-retry"') && html.includes('id="script-recovery-inject"'));
+""")
+
     def test_failed_cancel_keeps_timer_and_manual_worker_polling_until_stop(self):
         self.run_js(r"""
 coreSlice('function syncSnapshotButton(', 'async function copyManualPrompt(');
@@ -146,7 +175,10 @@ context.fetch = async (url, options) => {
     if (url === '/api/generate_script/cancel') { cancels++; throw Error('disconnected'); }
     if (url === '/api/manual_llm/pending') {
         prompts++;
-        return {ok:true, json:async () => ({pending:{id:'one', sequence:1, messages:[{content:'Ready'}]}})};
+        const pending = prompts === 1
+            ? {id:'old', sequence:1, messages:[{content:'Stale'}]}
+            : {id:'one', sequence:2, messages:[{content:'Ready'}]};
+        return {ok:true, json:async () => ({pending})};
     }
     assert(['/api/status/eta','/api/status/script'].includes(url));
     if (lost) { return new Promise(() => {}); }
@@ -184,7 +216,11 @@ worker.manual_request = {id:'one'};
 await tick();
 await context.updateEtaStatus();
 assert.match(el('sys-eta-val').textContent, /5m 40s/);
-assert(!panel.hidden && prompts === 1);
+assert(panel.hidden && prompts === 1);
+assert.strictEqual(el('manual-llm-prompt').textContent, '');
+await tick();
+await settle();
+assert(!panel.hidden && prompts === 2);
 assert.match(el('manual-llm-prompt').textContent, /Ready/);
 worker = {running:false, logs:[], status:'cancelled'};
 await tick();
