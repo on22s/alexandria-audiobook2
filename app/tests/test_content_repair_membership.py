@@ -38,19 +38,26 @@ class ContentRepairMembershipTests(unittest.TestCase):
         with TestClient(app) as client:
             for removals,directions in INVALID:
                 with self.subTest(removals=removals,directions=directions),tempfile.TemporaryDirectory() as tmp:
-                    root=Path(tmp);script=root/'book.json';original=json.dumps(ROWS).encode();script.write_bytes(original)
-                    with patch.object(scripts_library,'SCRIPTS_DIR',str(root)):
+                    root=Path(tmp)/'scripts'
+                    root.mkdir()
+                    script=root/'book.json';original=json.dumps(ROWS).encode();script.write_bytes(original)
+                    with patch.object(scripts_library,'DATA_DIR',tmp), \
+                         patch.object(scripts_library,'SCRIPTS_DIR',str(root)):
                         response=client.post('/api/scripts/book/repair/content/apply',json={
                             'expected_sha256':hashlib.sha256(original).hexdigest(),
                             'front_matter_removals':removals,'direction_changes':directions})
                     self.assertEqual(409,response.status_code,response.text)
+                    self.assertTrue((Path(tmp)/'.active_book_transaction.json.lock').is_file())
                     self.assertEqual(original,script.read_bytes());self.assertEqual(['.active_book_transaction.json.lock','book.json','book.json.lock'],sorted(p.name for p in root.iterdir()))
 
     def test_exact_preview_selections_apply_and_preserve_unselected_rows_and_original_backup(self):
         app=FastAPI();app.include_router(scripts_library.router)
         with tempfile.TemporaryDirectory() as tmp,TestClient(app) as client:
-            root=Path(tmp);script=root/'book.json';original=json.dumps(ROWS).encode();script.write_bytes(original)
-            with patch.object(scripts_library,'SCRIPTS_DIR',str(root)):
+            root=Path(tmp)/'scripts'
+            root.mkdir()
+            script=root/'book.json';original=json.dumps(ROWS).encode();script.write_bytes(original)
+            with patch.object(scripts_library,'DATA_DIR',tmp), \
+                 patch.object(scripts_library,'SCRIPTS_DIR',str(root)):
                 preview=client.get('/api/scripts/book/repair/content/preview').json()
                 self.assertEqual([1],[r['entry_number'] for r in preview['front_matter']])
                 self.assertEqual([1,2],[r['entry_number'] for r in preview['direction_normalizations']])
@@ -58,6 +65,7 @@ class ContentRepairMembershipTests(unittest.TestCase):
                     'expected_sha256':preview['sha256'],'front_matter_removals':[removal(1)],
                     'direction_changes':[direction(2,preview['direction_normalizations'][1]['suggested'])]})
             self.assertEqual(200,response.status_code,response.text)
+            self.assertTrue((Path(tmp)/'.active_book_transaction.json.lock').is_file())
             self.assertEqual([{**ROWS[1],'instruct':'Calm.'}]+ROWS[2:],json.loads(script.read_bytes()))
             self.assertEqual(original,(root/response.json()['backup']).read_bytes())
 

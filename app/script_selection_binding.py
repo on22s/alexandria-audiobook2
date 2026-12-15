@@ -6,6 +6,7 @@ not infer a binding from an existing unbound script.
 """
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -262,7 +263,7 @@ class SavedSourceResolutionError(ValueError):
         self.message = message
 
 
-def _validate_saved_book_member(data_dir, candidate_path, *, saved_books_root=None):
+def validate_saved_book_member(data_dir, candidate_path, *, saved_books_root=None):
     """Confine a saved script path to a direct plain child of the book library."""
     from direct_path_admission import is_plain_path
     from routers.scripts_library import _is_saved_book_filename
@@ -384,7 +385,7 @@ def resolve_saved_book_origin(
             _digest(expected_script_sha256)
         except ValueError as error:
             raise SavedSourceResolutionError('damaged_binding', 'Invalid expected script digest.') from error
-    data_root, library, library_rel, current_name = _validate_saved_book_member(
+    data_root, library, library_rel, current_name = validate_saved_book_member(
         data_dir, saved_script_path, saved_books_root=saved_books_root)
     seen = set()
     hops = []
@@ -477,7 +478,7 @@ def resolve_saved_book_origin(
             return {'source_path': resolved_source, 'source_sha256': digest,
                     'source_path_sha256': binding['source_path_sha256'],
                     'hop0_script_sha256': hop0_script_sha256, 'hops': hops}
-        _, _, _, next_name = _validate_saved_book_member(
+        _, _, _, next_name = validate_saved_book_member(
             data_dir, source_path, saved_books_root=library)
         next_path = library / next_name
         if os.path.normcase(str(next_path)) in seen:
@@ -531,6 +532,8 @@ def _read_active_selection_binding(data_dir, saved_script_path, *, required=Fals
     checks the book token and published Editor script the route requires
     before it rebinds.
     """
+    if isinstance(saved_script_path, os.PathLike):
+        saved_script_path = os.fspath(saved_script_path)
     if not isinstance(saved_script_path, str) or not saved_script_path:
         raise SavedSourceResolutionError('damaged_binding', 'Loaded saved script path is invalid.')
     from project_scope_files import capture_scope_file
@@ -555,8 +558,9 @@ def _read_active_selection_binding(data_dir, saved_script_path, *, required=Fals
                  Path(abs_path).as_posix()}
     if not any(_path_digest(spelling) == binding['source_path_sha256']
                for spelling in spellings):
-        raise SavedSourceResolutionError(
-            'damaged_binding', 'Active script binding does not match the loaded saved script.')
+        message = 'Active script binding names a different saved script.'
+        logging.getLogger(__name__).debug(message)
+        raise SavedSourceResolutionError('damaged_binding', message)
     return binding
 
 
@@ -589,7 +593,9 @@ def get_active_reattachment_digest(data_dir, saved_script_path, *, cancel_check=
     The upload route checks these same active-book requirements under its
     publication locks. The returned digest still needs to match the saved
     chain's hop-0 script, as the route requires. Every read is bounded and
-    accepts the caller's cancellation check.
+    accepts the caller's cancellation check. Retained export can still locate
+    the EPUB through a valid saved chain when this check fails. If both checks
+    fail, the saved chain's refusal takes precedence because it prevents lookup.
     """
     from book_state_transaction import get_book_operation_token
 
