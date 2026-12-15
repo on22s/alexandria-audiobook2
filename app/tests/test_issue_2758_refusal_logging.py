@@ -558,8 +558,8 @@ class EvidenceRefusalTests(RefusalLogCase):
             self.assert_refusal(
                 lambda: script._get_verified_checkpoint_cut({"chunks_done": 1}, [], spec),
                 "chunk_digests.1", "2" * 12, "3" * 12, refusal="evidence",
-                detail="The failed batch evidence is malformed; the checkpoint was preserved. "
-                       "Start a new run.")
+                detail="Saved progress could not be verified for resume; the checkpoint was preserved. "
+                       "Start over discards the saved progress and starts a new run.")
 
     def test_a_repeated_refusal_is_logged_once_in_the_script_log(self):
         for _ in range(2):
@@ -571,7 +571,8 @@ class EvidenceRefusalTests(RefusalLogCase):
 
 DETAILS = {
     "identity": IDENTITY_DETAIL,
-    "evidence": "The failed batch evidence is malformed; the checkpoint was preserved. Start a new run.",
+    "evidence": ("Saved progress could not be verified for resume; the checkpoint was preserved. "
+                 "Start over discards the saved progress and starts a new run."),
     "proof": "The failed batch source could not be verified; the checkpoint was preserved. Start a new run.",
     "destination": ("The failed batch does not map to unique saved rows; the checkpoint was preserved. "
                     "Start a new run."),

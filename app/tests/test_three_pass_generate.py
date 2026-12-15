@@ -418,9 +418,13 @@ class PassHelperTests(unittest.TestCase):
             tp.split_outer_quote_regions(source))
 
     def test_repaired_quote_resolution_is_counted(self):
-        counts = tp._resolution_counts(
-            ["quote_presegmented", "quote_presegmented_repaired"])
+        counts = tp._resolution_counts([
+            "quote_presegmented", "quote_presegmented_repaired",
+            "quote_presegmented_continuation", "quote_continuation_fallback",
+            "quote_forced", "quote_forced"])
         self.assertEqual(1, counts["quote_repairs"])
+        self.assertEqual(2, counts["quote_continuations"])
+        self.assertEqual(2, counts["quote_forced"])
 
     def test_oversized_quoted_paragraph_carries_quote_state(self):
         source = 'Narrator “' + ('spoken words ' * 30) + 'finished.” Tail.'
