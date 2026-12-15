@@ -1499,6 +1499,12 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         elif self._positions.get(tag):
             self._close_from(self._positions[tag][-1])
 
+    def unknown_decl(self, data):
+        # HTMLParser reports CDATA as a declaration. In an HTML graphic
+        # its payload is literal text, with the usual visibility and spacing.
+        if self._positions.get('svg') and data.startswith('CDATA['):
+            self.handle_data(data[6:])
+
     def handle_data(self, data):
         if self._aria_depth is None:
             if not self._xhtml:
@@ -2886,8 +2892,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     self-closing start-tag detection and the subtree cut; each caller keeps
     only its own extra work::
 
-    * ``project_foreign`` - alignment needs neutral foreign names even
-      on its ordinary hidden-only walk. Keep its original prolog and head.
+    * ``project_foreign`` - prepare for EbookLib alignment. Keep leading body
+      text and neutralize foreign names even on the hidden-only walk.
     * ``skip_tags`` - extraction applies :func:`is_xhtml_skipped_tag`.
       It reads CDATA as literal text.
     * ``literal_entities`` - keep internal entity references literal in
@@ -2895,8 +2901,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     * ``omit_hidden`` - omit subtrees whose element matches
       :func:`is_hidden_xml_element`.
     * ``omit_processing_instructions`` - extraction drops non-spoken PIs.
-    * ``empty_cdata`` - empty actual CDATA sections when projecting retained
-      XHTML into the character coordinates used by the HTML text extractor.
+    * ``empty_cdata`` - omit CDATA outside SVG for HTML title offsets.
     * ``doctype_hazard(name, system_id, public_id, has_internal_subset)`` -
       when it returns True, extraction discards the whole non-spoken prolog
       at the root element, because Expat does not report the DOCTYPE's
@@ -2984,6 +2989,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     ruby = None
     ruby_offset = 0
     body_depth = 0
+    html_svg_depth = 0
+    body_lead = None
     non_spoken = set()
     seen_root = False
     xhtml_root = False
@@ -3057,7 +3064,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         if skip_set and not ignored_depth:
             candidate.extend(view[cursor:parser.CurrentByteIndex])
             cursor = parser.CurrentByteIndex + len(b'<![CDATA[')
-        elif not ignored_depth:
+        elif not ignored_depth and not html_svg_depth:
             # Keep the delimiters: joining the surrounding character data
             # could manufacture a forbidden literal "]]>" in valid XML.
             candidate.extend(view[cursor:parser.CurrentByteIndex + len(b'<![CDATA[')])
@@ -3070,18 +3077,18 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             candidate.extend(escape(data[cursor:end].decode('utf-8'), quote=False).encode('utf-8'))
             cursor = end + len(b']]>')
             omitted = True
-        elif not ignored_depth:
+        elif not ignored_depth and not html_svg_depth:
             cursor = parser.CurrentByteIndex
             parser.CharacterDataHandler = character_data
             omitted = True
 
     def start_element(name, attrs):
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
-        nonlocal head_depth, head_title_depth, body_depth
+        nonlocal head_depth, head_title_depth, body_depth, html_svg_depth
         nonlocal omitted, saw_hidden, seen_root, xhtml_root, pending_ignored
         nonlocal saw_visible_element, ignored_head, head_invisible_depth
         nonlocal saw_body, head_body_start, keep_depth, head_hidden
-        nonlocal keep_self_closing, ruby, ruby_offset
+        nonlocal keep_self_closing, ruby, ruby_offset, body_lead
         start = parser.CurrentByteIndex
         if start < 0:
             raise ValueError('invalid XML: element position unavailable')
@@ -3113,6 +3120,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             head_depth += 1
         elif local == 'title' and head_depth:
             head_title_depth += 1
+        if empty_cdata and name.lower() == 'svg':
+            html_svg_depth += 1
         if exact_local == 'body':
             body_depth += 1
         skipped_name = is_xhtml_skipped_tag(
@@ -3199,6 +3208,13 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                 candidate.extend(replacement)
                 cursor = start + 1 + len(name.encode('utf-8'))
                 omitted = True
+            body_lead = None
+            if project_foreign and exact_local == 'body' and namespace in ('', _XHTML_NS):
+                end, empty = _xml_start_tag_end(data, start)
+                if not empty:
+                    candidate.extend(view[cursor:end])
+                    cursor = end
+                    body_lead = len(candidate)
             saw_visible_element = True
             if exact_local == 'body':
                 saw_body = True
@@ -3220,9 +3236,9 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
 
     def end_element(name):
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
-        nonlocal head_depth, head_title_depth, body_depth
+        nonlocal head_depth, head_title_depth, body_depth, html_svg_depth
         nonlocal pending_ignored, ignored_head, head_invisible_depth, keep_depth
-        nonlocal kept_output, ruby, omitted
+        nonlocal kept_output, ruby, omitted, body_lead
         local = name.rpartition(':')[2].lower()
         if ruby is not None and not ignored_depth:
             if ruby.end_tag(local):
@@ -3240,8 +3256,11 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             cursor = end + 2 + len(name.encode('utf-8'))
         if len(ns_stack) in non_spoken:
             non_spoken.remove(len(ns_stack))
+        if empty_cdata and name.lower() == 'svg':
+            html_svg_depth -= 1
         if name.rpartition(':')[2] == 'body':
             body_depth -= 1
+            body_lead = None
         if len(ns_stack) > 1:
             ns_stack.pop()
         if local == 'title' and head_title_depth:
@@ -3297,7 +3316,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             relocated.clear()
 
     def character_data(text):
-        nonlocal hidden_text_removed, visible_text_remains, dropped_text_line
+        nonlocal hidden_text_removed, visible_text_remains, dropped_text_line, body_lead
         nonlocal cursor, omitted
         if not ignored_depth and ruby is not None:
             ruby.add(text)
@@ -3309,6 +3328,12 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             omitted = True
         if not text.strip():
             return
+        if body_lead is not None and not ignored_depth:
+            # EbookLib copies body children and tails but discards body.text.
+            # Give leading prose an inline predecessor in the alignment copy.
+            candidate[body_lead:body_lead] = b'<span></span>'
+            body_lead = None
+            omitted = True
         dropped = False
         if ignored_depth:
             if in_hidden and not non_spoken and not head_title_depth:
@@ -3379,9 +3404,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
 
 
 def get_xhtml_text_cut(content, *, omit_hidden=True, omit_head=True,
-                       keep_subtree_at=None, on_element=None, relocate_element=None):
+                       keep_subtree_at=None, on_element=None, relocate_element=None,
+                       project_foreign=False):
     """Project a whole chapter or its head body for the HTML tokenizers."""
-    return cut_xml_subtrees(content, skip_tags=HTML_SKIPPED_TAGS,
+    return cut_xml_subtrees(content, skip_tags=HTML_SKIPPED_TAGS, project_foreign=project_foreign,
                             omit_processing_instructions=True,
                             doctype_hazard=is_extraction_doctype_hazard,
                             omit_hidden=omit_hidden, omit_xhtml_head=omit_head,
@@ -3434,11 +3460,11 @@ def strip_hidden_xml(content):
         if _needs_xhtml_text_projection(content):
             # Project literal text before ebooklib's HTML tokenizer can
             # discard CDATA or expose part of the internal subset.
-            cut = get_xhtml_text_cut(content)
+            cut = get_xhtml_text_cut(content, project_foreign=True)
             if cut.head_body_start is not None:
                 # Decoration outside the head need not carry any spoken words.
                 if _ensure_head_body_decision(content, cut.visible):
-                    return get_xhtml_text_cut(content, keep_subtree_at=cut.head_body_start)
+                    return get_xhtml_text_cut(content, keep_subtree_at=cut.head_body_start, project_foreign=True)
             return cut
         return cut_xml_subtrees(content, project_foreign=True)
     except (UnicodeEncodeError, UnicodeDecodeError, ValueError, TypeError,

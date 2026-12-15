@@ -15,6 +15,7 @@ from epub_readaloud import (_read_archive_member_bounded, get_epub_language_from
                             get_spine_documents, get_xhtml_segments, validate_epub_readaloud)
 from routers.script import extract_epub_text
 from tests.test_epub_head_metadata import _export, _make_epub_to, _report_rows
+from tests.test_epub_hidden_attribute import make_epub
 from tests.test_epub_navigation_document import navigation_epub
 from tests.test_epub_readaloud import _put_member
 from tests.test_epub_readaloud_multibody import XHTML_NS as X
@@ -39,6 +40,90 @@ def _load_aligned_text(raw):
 
 
 class EpubStructureTests(unittest.TestCase):
+    def _check_spine_flow(self, body, paragraphs, media='application/xhtml+xml'):
+        raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', paragraphs[0].split()[0])])
+        text = extract_epub_text('test.epub', archive_bytes=raw)
+        self.assertEqual(paragraphs, [' '.join(p.split()) for p in text.strip().split('\n\n')])
+        expected = ' '.join(text.split())
+        self.assertEqual(expected, ' '.join(_load_aligned_text(raw).split()))
+        _, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(expected, ' '.join(full.split()))
+        self.assertEqual(len(paragraphs), len(segments))
+        chapters = []
+        for aligned in (False, True):
+            with self.subTest(aligned=aligned):
+                rows, chapter = _clips(_build(raw, paragraphs, qwen=aligned)[0])
+                self.assertEqual(len(paragraphs), len(rows))
+                self.assertTrue(all(start < end for _, _, start, end in rows))
+                chapters.append(chapter)
+        return chapters
+
+    def test_html_flow_names_follow_import_case_rules(self):
+        for body, paragraphs, tag in (
+                ('<p>A <SCRIPT>secret</SCRIPT>B.</p>', ['A B.'], 'SCRIPT'),
+                ('<p>A <STYLE>secret</STYLE>B.</p>', ['A B.'], 'STYLE'),
+                ('<p>Line one<BR/>Line two.</p>', ['Line one Line two.'], 'BR'),
+                ('<p><RUBY>Base<RT>read</RT></RUBY> end.</p>', ['Base end.'], 'RT'),
+                ('<DIV><P>First.</P><P>Second.</P></DIV>', ['First.', 'Second.'], 'DIV')):
+            with self.subTest(body=body):
+                for chapter in self._check_spine_flow(body, paragraphs, 'text/html'):
+                    self.assertIsNotNone(chapter.find('.//{*}' + tag))
+
+    def test_html_svg_cdata_is_visible_literal_text(self):
+        for tag in ('svg', 'SVG'):
+            for label in ('A', 'A & B < C'):
+                with self.subTest(tag=tag, label=label):
+                    body = f'<p>See <{tag}><text><![CDATA[{label}]]></text><text>B</text></{tag}>.</p>'
+                    for chapter in self._check_spine_flow(body, [f'See {label} B.'], 'text/html'):
+                        self.assertEqual(label, chapter.findtext('.//{*}text'))
+
+    def test_html_svg_cdata_keeps_a_joined_navigation_title(self):
+        body = '<p>See <SVG><text><![CDATA[A]]></text><text>B</text></SVG>.</p>'
+        raw = make_epub(body, media_type='text/html', toc_links=[('ch1.xhtml', 'Intro')])
+        text = extract_epub_text('test.epub', archive_bytes=raw)
+        self.assertEqual('Intro\n\nSee A B.', text)
+        for aligned in (False, True):
+            with self.subTest(aligned=aligned):
+                rows, _ = _clips(_build(raw, [' '.join(text.split())], qwen=aligned)[0])
+                self.assertEqual(['See A B .'], [row[1] for row in rows])
+                self.assertEqual('00:00:00.250' if aligned else '00:00:00.000', rows[0][2])
+
+    def test_standalone_svg_namespace_child_stays_one_graphic(self):
+        svg = 'http://www.w3.org/2000/svg'
+        for tag in ('svg', 'SVG', 'g'):
+            with self.subTest(tag=tag):
+                body = f'<p><{tag} xmlns="{svg}"><text>One.</text><text>Two.</text></{tag}></p>'
+                for chapter in self._check_spine_flow(body, ['One. Two.']):
+                    self.assertEqual(1, len(chapter.findall(f'.//{{{svg}}}{tag}')))
+                    self.assertEqual(['One.', 'Two.'], [el.text for el in chapter.iter(f'{{{svg}}}text')])
+
+    def test_xhtml_leading_body_text_survives_alignment(self):
+        for lead in ('Lead more.', 'Lead <script>x</script> more.', '<![CDATA[Lead]]> more.',
+                     '<span hidden="">secret</span>Lead more.'):
+            with self.subTest(lead=lead):
+                for chapter in self._check_spine_flow(lead + '<p>Para.</p>', ['Lead more.', 'Para.']):
+                    self.assertEqual(1, ''.join(chapter.itertext()).count('Lead'))
+
+    def test_toc_items_start_with_labels_before_and_after_ncx_fallback(self):
+        sub = '<ol><li><span>Sub</span><ol><li><a href="gone.xhtml">H</a></li></ol></li></ol>'
+        dead = '<a href="gone.xhtml">G</a>'
+        for content, ncx, words in (
+                ('L1<a href="two.xhtml">T2</a>', False, ['L1', 'T2']),
+                ('L1<ol><li><a href="two.xhtml">T2</a> Z3 </li></ol>', False, ['L1', 'T2', 'Z3']),
+                (f'{dead} Note{sub}', True, ['Note', 'Sub']),
+                (f'{dead}{sub}<span>After</span>', True, ['Sub', 'After'])):
+            book = self._toc_book(f'<ol><li>{content}</li></ol>', include_ncx=ncx)
+            text = extract_epub_text('test.epub', archive_bytes=book)
+            expected = words + (['A Cold Morning', 'The Bridge'] if ncx else [])
+            for aligned in (False, True):
+                with self.subTest(content=content, aligned=aligned):
+                    toc = self._export_nav(book, text, aligned).find('.//{*}nav')
+                    self.assertEqual(expected, [part.strip() for part in toc.itertext() if part.strip()])
+                    for li in toc.iter(f'{{{X}}}li'):
+                        self.assertFalse((li.text or '').strip())
+                        self.assertGreater(len(li), 0)
+                        self.assertIn(li[0].tag, (f'{{{X}}}a', f'{{{X}}}span'))
+
     def test_script_copy_recovers_from_package_navigation_refusal(self):
         # CI can import the package before the CLI tests load their own copy.
         from tests.test_alignment_regressions import load_script
@@ -1185,8 +1270,7 @@ class EpubStructureTests(unittest.TestCase):
                     self.assertEqual([*labels, 'A Cold Morning', 'The Bridge'],
                                      [''.join(li.itertext()) for li in items])
 
-        # An item that keeps text or a label beside its sublist is not lifted, so no label
-        # is lost. Its shape is unchanged from round 5 (leftover issue: raw li text).
+        # Repair may lift subitems, but every independent label stays in source order.
         sub = f'<ol><li><span>Sub</span><ol>{dead}</ol></li></ol>'
         for case, body, words in (
                 ('tail_text', f'<ol><li><a href="gone.xhtml">G</a> Note{sub}</li></ol>', ['Note', 'Sub']),
