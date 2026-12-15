@@ -10221,6 +10221,7 @@
   ]
   , "test_issue_3214_auto_quote_gate": [
     "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_a_single_period_or_words_with_an_ellipsis_are_not_a_lone_pause"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_a_written_lead_cannot_turn_a_pause_guess_into_a_routing_hint"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_live_and_saved_rows_agree_on_guesses_and_tagged_speech"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_live_gate_requires_a_spoken_pause_beside_a_narrated_guess"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_mixed_prefix_uses_the_same_defaults_with_or_without_saved_counts"
