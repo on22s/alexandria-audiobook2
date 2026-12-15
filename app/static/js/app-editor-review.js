@@ -451,9 +451,19 @@ function isEditorReviewSnapshotCurrent() {
         && !isEditorEditPending();
 }
 
-function createEditorQualityRow() {
+const pronunciationLossMessages = {
+    no_unique_match: loss => t('editor.review.queue.pronunciation-unmatched', 'Pronunciation rules for old line {line} (UID {uid}) could not move. There was no unique match.', loss),
+    verification_failed: loss => t('editor.review.queue.pronunciation-unverified', 'Pronunciation rules for old line {line} (UID {uid}) could not move. The saved line could not be verified.', loss)
+};
+
+function createEditorQualityItem() {
     const item = document.createElement('div');
     item.className = 'editor-quality-row';
+    return item;
+}
+
+function createEditorQualityRow() {
+    const item = createEditorQualityItem();
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn btn-outline-secondary btn-sm';
@@ -562,11 +572,8 @@ function renderEditorQualityInbox(resetLimit = false) {
     list.removeAttribute('data-i18n');
     list.replaceChildren();
     for (const loss of losses) {
-        const item = document.createElement('div');
-        item.className = 'editor-quality-row';
-        item.textContent = loss.reason === 'no_unique_match'
-            ? t('editor.review.queue.pronunciation-unmatched', 'Pronunciation rules for old line {line} (UID {uid}) could not move. There was no unique match.', loss)
-            : t('editor.review.queue.pronunciation-unverified', 'Pronunciation rules for old line {line} (UID {uid}) could not move. The saved line could not be verified.', loss);
+        const item = createEditorQualityItem();
+        item.textContent = pronunciationLossMessages[loss.reason](loss);
         list.appendChild(item);
     }
     renderMissingDeliveryClips(list, editorReviewData);
