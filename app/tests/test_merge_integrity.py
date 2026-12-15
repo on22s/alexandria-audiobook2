@@ -729,12 +729,40 @@ class MergeIntegrityAdmission(unittest.TestCase):
         merge_integrity._get_cached_diff.cache_clear()
         with patch.object(merge_integrity, 'word_diff', counting_diff):
             fallback = api.get('/api/editor/integrity').json()
+            self.assertEqual(fallback, api.get('/api/editor/integrity').json())
         self.assertEqual(2, len(diff_calls), diff_calls)
         self.assertEqual('differences', fallback['status'], fallback)
         self.assertEqual(1, len(fallback['hunks']), fallback)
         self.assertIs(True, fallback['resolved_strip_front_matter'])
         self.assertIn('no front-matter preparation choice', fallback['preparation_note'])
         self.assertEqual(409, api.post('/api/merge', json={}).status_code)
+        source.write_text('Replaced after ranking.')
+        self.assertEqual('unavailable', api.get('/api/editor/integrity').json()['status'])
+
+    def test_distinct_preparations_with_equal_words_rank_once_and_keep_first(self):
+        import merge_integrity
+        api = self.library_client()
+        source = self.root / 'uploads' / 'plain.txt'
+        source.write_text('alpha beta')
+        self.write_saved_copy('legacy', source, meta={'book_id': 'legacy'})
+        self.load_saved(api, 'legacy')
+        for alternate in ('alpha, beta!', 'alpha   beta'):
+            with self.subTest(alternate=alternate), \
+                    patch.object(merge_integrity, 'get_prepared_source',
+                                 side_effect=lambda text, strip, alt=alternate: alt if strip else text), \
+                    patch.object(merge_integrity, 'word_diff', wraps=merge_integrity.word_diff) as diff:
+                self.change_rows('alpha gamma')
+                first = api.get('/api/editor/integrity').json()
+                self.assertEqual('differences', first['status'])
+                self.assertIs(False, first['resolved_strip_front_matter'])
+                self.assertIn('preparation_note', first)
+                self.assertEqual(first, api.get('/api/editor/integrity').json())
+                self.assertEqual(['alpha beta', alternate], [c.args[0] for c in diff.call_args_list])
+                self.change_rows('alpha beta')
+                verified = api.get('/api/editor/integrity').json()
+                self.assertEqual('verified', verified['status'])
+                self.assertNotEqual(first['snapshot'], verified['snapshot'])
+                self.assertEqual(4, diff.call_count)
 
     def test_unrecorded_book_without_front_matter_collapses_identical_preparations(self):
         import merge_integrity
@@ -801,44 +829,66 @@ class MergeIntegrityAdmission(unittest.TestCase):
         meta = json.loads((self.root / 'scripts' / 'plain_resaved.meta.json').read_text())
         self.assertIs(False, meta['strip_front_matter'])
 
-    def test_save_as_preserves_inherited_preparation_and_refusal(self):
+        import merge_integrity
+        self.load_saved(api, 'plain_resaved')
+        with patch.object(merge_integrity, 'get_prepared_source',
+                          wraps=merge_integrity.get_prepared_source) as prepare:
+            reloaded = api.get('/api/editor/integrity').json()
+        self.assertEqual('differences', reloaded['status'], reloaded)
+        prepare.assert_called_once_with('alpha beta gamma delta', False)
+
+    def test_save_as_preserves_inherited_strip(self):
+        self.check_inherited_preparation('strip', True)
+
+    def test_save_as_preserves_inherited_keep(self):
+        self.check_inherited_preparation('keep', False)
+
+    def test_save_as_preserves_inherited_refusal(self):
+        self.check_inherited_preparation('invalid', 'not-a-boolean')
+
+    def check_inherited_preparation(self, name, choice):
         api = self.library_client()
         source = self.root / 'uploads' / 'plain.txt'
-        source.write_text('alpha beta')
-        for name, choice in (('invalid', 'not-a-boolean'), ('recorded', True)):
-            with self.subTest(choice=choice):
-                parent = self.write_saved_copy(
-                    f'{name}_parent', source,
-                    meta={'book_id': name, 'strip_front_matter': choice})
-                self.write_saved_copy(name, parent, meta={'book_id': name})
-                self.load_saved(api, name)
-                self.change_rows('alpha beta')
-                recorded = choice is True
-                expected_status = 'verified' if recorded else 'unavailable'
-                before = api.get('/api/editor/integrity').json()
-                self.assertEqual(expected_status, before['status'], before)
+        source.write_text(self.WN_FRONT + self.WN_STORY)
+        comparison = self.WN_STORY if choice is True else source.read_text()
+        parent = self.write_saved_copy(
+            f'{name}_parent', source,
+            meta={'book_id': name, 'strip_front_matter': choice})
+        self.write_saved_copy(name, parent, meta={'book_id': name})
+        self.load_saved(api, name)
+        self.change_rows(comparison)
+        recorded = type(choice) is bool
+        expected_status = 'verified' if recorded else 'unavailable'
+        before = api.get('/api/editor/integrity').json()
+        self.assertEqual(expected_status, before['status'], before)
 
-                copy_name = f'{name}_copy'
-                response = api.post('/api/scripts/save', json={'name': copy_name})
-                self.assertEqual(200, response.status_code, response.text)
-                meta = json.loads((self.root / 'scripts' / f'{copy_name}.meta.json').read_text())
-                self.load_saved(api, copy_name)
-                self.change_rows('alpha beta')
-                after = api.get('/api/editor/integrity').json()
-                self.assertEqual(expected_status, after['status'], after)
-                merge = api.post('/api/merge', json={})
-                if recorded:
-                    self.assertIs(True, before['resolved_strip_front_matter'])
-                    self.assertIs(True, after['resolved_strip_front_matter'])
-                    self.assertIs(True, meta['strip_front_matter'])
-                    self.assertEqual(200, merge.status_code, merge.text)
-                else:
-                    self.assertNotIn('strip_front_matter', meta)
-                    self.assertEqual(before['reason'], after['reason'])
-                    self.assertEqual(409, merge.status_code, merge.text)
-                    self.assertEqual([], self.scheduled)
+        copy_name = f'{name}_copy'
+        response = api.post('/api/scripts/save', json={'name': copy_name})
+        self.assertEqual(200, response.status_code, response.text)
+        meta = json.loads((self.root / 'scripts' / f'{copy_name}.meta.json').read_text())
+        self.load_saved(api, copy_name)
+        self.change_rows(comparison)
+        after = api.get('/api/editor/integrity').json()
+        self.assertEqual(expected_status, after['status'], after)
+        merge = api.post('/api/merge', json={})
+        if recorded:
+            self.assertIs(choice, before['resolved_strip_front_matter'])
+            self.assertIs(choice, after['resolved_strip_front_matter'])
+            self.assertIs(choice, meta['strip_front_matter'])
+            self.assertEqual(200, merge.status_code, merge.text)
+        else:
+            self.assertNotIn('strip_front_matter', meta)
+            self.assertEqual(before['reason'], after['reason'])
+            self.assertEqual(409, merge.status_code, merge.text)
+            self.assertEqual([], self.scheduled)
 
     def test_save_as_ignores_preparation_from_replaced_source(self):
+        self.check_replaced_source(b'Temporary replacement with no front matter.')
+
+    def test_save_as_ignores_distinct_preparations_from_replaced_source(self):
+        self.check_replaced_source((self.WN_FRONT + '\n' + self.WN_STORY).encode())
+
+    def check_replaced_source(self, replacement):
         import generation_completion
 
         api = self.library_client()
@@ -852,7 +902,7 @@ class MergeIntegrityAdmission(unittest.TestCase):
 
         def read_replacement(path, *, owning_root=None):
             self.assertEqual(source, Path(path))
-            source.write_bytes(b'Temporary replacement with no front matter.')
+            source.write_bytes(replacement)
             try:
                 return real_read(path, owning_root=owning_root)
             finally:
@@ -873,7 +923,7 @@ class MergeIntegrityAdmission(unittest.TestCase):
         self.assertNotIn('strip_front_matter', meta)
         self.assertEqual(200, api.post('/api/merge', json={}).status_code)
 
-    def test_prepared_source_cache_evicts_variants_when_switching_books(self):
+    def test_prepared_source_cache_evicts_variants_when_switching_text(self):
         from merge_integrity import get_prepared_source
 
         get_prepared_source.cache_clear()

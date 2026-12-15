@@ -276,6 +276,66 @@ class SavedBookSourceReselectionTests(SelectionFixture):
         self.assertTrue(self.state()['script_selection_pending'])
         self.assertEqual(1, len(self.stale_chunks()))
 
+    def test_ordinary_upload_outside_library_logs_at_info(self):
+        self.seed_saved_rendered_book()
+        self.assertEqual(200, self.upload().status_code)
+        with self.assertLogs('book_state_transaction', level='INFO') as logs:
+            response = self.upload(OTHER_TEXT, name='different.epub')
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertTrue(self.state().get('script_selection_pending'))
+        self.assertEqual(['INFO'], [r.levelname for r in logs.records
+                                    if 'outside_library' in r.getMessage()])
+
+    def test_missing_saved_binding_warns_once_per_saved_book(self):
+        from book_state_transaction import _saved_book_origin_digest_locked
+        digest = hashlib.sha256(self.script_bytes).hexdigest()
+        with self.assertLogs('book_state_transaction', level='INFO') as logs:
+            for index, name in enumerate(('First', 'First', 'Second', 'First')):
+                saved = self.library / (name + '.json')
+                saved.write_bytes(self.script_bytes)
+                self.assertIsNone(_saved_book_origin_digest_locked(
+                    str(self.root), str(self.library), str(saved), digest, str(index) * 64))
+        self.assertEqual(['WARNING', 'WARNING'], [r.levelname for r in logs.records
+                                                  if 'missing_binding' in r.getMessage()])
+
+    def test_aliased_saved_script_refusal_warns(self):
+        from book_state_transaction import _saved_book_origin_digest_locked
+        from direct_path_admission import is_plain_path
+        saved = self.library / 'Alias.json'
+        saved.write_bytes(self.script_bytes)
+        with patch('direct_path_admission.is_plain_path',
+                   side_effect=lambda path: Path(path) != saved and is_plain_path(path)), \
+                self.assertLogs('book_state_transaction', level='WARNING') as logs:
+            self.assertIsNone(_saved_book_origin_digest_locked(
+                str(self.root), str(self.library), str(saved),
+                hashlib.sha256(self.script_bytes).hexdigest(), 'a' * 64))
+        self.assertIn('outside_library', logs.output[0])
+
+    def test_lost_intermediate_with_different_digest_logs_missing_source(self):
+        self.seed_saved_rendered_book()
+        parent = self.library / 'Parent.json'
+        parent.write_bytes(self.script_bytes)
+        self.write_binding(self.library / 'Synthetic Saved.selection_binding.json',
+                           hashlib.sha256(parent.read_bytes()).hexdigest(), parent)
+        parent.unlink()
+        with self.assertLogs('book_state_transaction', level='INFO') as logs:
+            response = self.upload()
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertTrue(self.state().get('script_selection_pending'))
+        self.assertTrue(any('missing_source' in line for line in logs.output))
+
+    def test_self_consistent_rewritten_saved_binding_is_trusted(self):
+        from script_selection_binding import resolve_saved_book_origin, validate_saved_book_member
+        self.seed_saved_rendered_book()
+        saved = self.library / 'Synthetic Saved.json'
+        self.assertEqual(saved.name, validate_saved_book_member(self.root, saved)[3])
+        replacement = self.uploads / 'replacement.txt'
+        replacement.write_text(OTHER_TEXT)
+        self.write_binding(self.library / 'Synthetic Saved.selection_binding.json',
+                           hashlib.sha256(replacement.read_bytes()).hexdigest(), replacement)
+        origin = resolve_saved_book_origin(self.root, saved)
+        self.assertEqual(str(replacement), origin['source_path'])
+
     def test_saved_binding_pointing_outside_the_library_logs_at_warning(self):
         """A saved book whose binding leaves the library is security-relevant."""
         self.seed_saved_rendered_book()

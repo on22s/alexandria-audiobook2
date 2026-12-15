@@ -32,11 +32,15 @@ class ContentDirectionBoundsTests(unittest.TestCase):
             for value in ('x'*401, 'Calm.\x00', 'Quiet.\x1b[31m', 'Soft.\x7f'):
                 with self.subTest(value=repr(value)), tempfile.TemporaryDirectory() as tmp:
                     rows, selection = self.apply(value)
-                    root = Path(tmp); script = root/'book.json'; raw = json.dumps(rows).encode(); script.write_bytes(raw)
-                    with patch.object(scripts_library, 'SCRIPTS_DIR', str(root)):
+                    root = Path(tmp)/'scripts'
+                    root.mkdir()
+                    script = root/'book.json'; raw = json.dumps(rows).encode(); script.write_bytes(raw)
+                    with patch.object(scripts_library, 'DATA_DIR', tmp), \
+                         patch.object(scripts_library, 'SCRIPTS_DIR', str(root)):
                         response = client.post('/api/scripts/book/repair/content/apply', json={
                             'expected_sha256':hashlib.sha256(raw).hexdigest(), 'direction_changes':[selection]})
                     self.assertEqual(409, response.status_code, response.text)
+                    self.assertTrue((Path(tmp)/'.active_book_transaction.json.lock').is_file())
                     self.assertEqual(raw, script.read_bytes())
                     self.assertEqual(['.active_book_transaction.json.lock','book.json','book.json.lock'], sorted(p.name for p in root.iterdir()))
 
@@ -48,10 +52,14 @@ class ContentDirectionBoundsTests(unittest.TestCase):
                 if value == 'Calm. Gently.':
                     rows[0]['instruct'] = '\tCalm.\r\nGently.\t'
                     selection['expected_instruct'] = rows[0]['instruct']
-                raw = json.dumps(rows).encode(); root=Path(tmp); script=root/'book.json'; script.write_bytes(raw)
-                with patch.object(scripts_library, 'SCRIPTS_DIR', str(root)):
+                raw = json.dumps(rows).encode(); root=Path(tmp)/'scripts'
+                root.mkdir()
+                script=root/'book.json'; script.write_bytes(raw)
+                with patch.object(scripts_library, 'DATA_DIR', tmp), \
+                     patch.object(scripts_library, 'SCRIPTS_DIR', str(root)):
                     response = client.post('/api/scripts/book/repair/content/apply', json={
                         'expected_sha256':hashlib.sha256(raw).hexdigest(), 'direction_changes':[selection]})
                 self.assertEqual(200, response.status_code, response.text)
+                self.assertTrue((Path(tmp)/'.active_book_transaction.json.lock').is_file())
                 self.assertEqual(value, json.loads(script.read_bytes())[0]['instruct'])
                 self.assertEqual(raw, (root/response.json()['backup']).read_bytes())
