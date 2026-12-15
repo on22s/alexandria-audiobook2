@@ -672,7 +672,7 @@ def _is_token_edge(ch):
 
 
 def _build_ignorecase_fold_rules():
-    """Build the re.I fold table and the pattern map for split classes.
+    """Build the edge-preserving fold table, split patterns and literal search map.
 
     Public str case mappings define CPython's single-character re.I equivalence:
     simple lowercase, then characters with the same uppercase. Each equivalence
@@ -690,6 +690,7 @@ def _build_ignorecase_fold_rules():
         groups.setdefault(_get_ignorecase_class_key(ch), []).append(ch)
     table = {}
     pattern_chars = {}
+    search_table = {}
     for members in groups.values():
         by_edge = {}
         for ch in members:
@@ -712,7 +713,10 @@ def _build_ignorecase_fold_rules():
             fragment = '[' + ''.join(re.escape(ch) for ch in ordered) + ']'
             for representative in folded:
                 pattern_chars[representative] = fragment
-    return table, pattern_chars
+            # Literal searches can merge both edge values. Regex lookarounds
+            # still need the two distinct representatives on the folded text.
+            search_table[ord(ordered[1])] = ord(ordered[0])
+    return table, pattern_chars, search_table
 
 
 @functools.lru_cache(maxsize=1)
@@ -726,12 +730,6 @@ def _get_ignorecase_fold_table():
 
 def _get_ignorecase_pattern_chars():
     return _get_ignorecase_fold_rules()[1]
-
-
-def __getattr__(name):
-    if name == '_IGNORECASE_FOLD_TABLE':
-        return _get_ignorecase_fold_table()
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def _get_ignorecase_token_pattern(folded_token, pattern_chars):
@@ -749,46 +747,45 @@ def redact_known_tokens(text, tokens, replacement='<redacted>'):
     ordered = sorted({item for item in tokens if item}, key=lambda item: (-len(item), item))
     if not ordered or not text:
         return text
-    table, pattern_chars = _get_ignorecase_fold_rules()
+    table, pattern_chars, search_table = _get_ignorecase_fold_rules()
     folded_text = text.translate(table)
-    folded_replacement = None
+    search_text = folded_text.translate(search_table)
+    folded_replacement = search_replacement = None
     for token in ordered:
         folded_token = token.translate(table)
-        has_alias = any(ch in folded_token for ch in pattern_chars)
-        first = folded_text.find(folded_token)
-        if first < 0 and not has_alias:
+        search_token = folded_token.translate(search_table)
+        first = search_text.find(search_token)
+        if first < 0:
             continue
-        # One regex scan in C checks both edges on the folded text. Folded
-        # representatives keep [\w-] membership, so those edges equal the
-        # original text's edges; splice the replacement into both texts.
+        last = search_text.rfind(search_token)
         pattern = _get_ignorecase_token_pattern(folded_token, pattern_chars)
-        offset = 0
-        if has_alias:
-            window = folded_text
-        else:
-            last = folded_text.rfind(folded_token)
-            offset = first - 1 if first else 0
-            window = folded_text[offset:last + len(folded_token) + 1]
         pieces = []
         folded_pieces = []
+        search_pieces = []
         pos = 0
         found = False
-        for match in pattern.finditer(window):
+        # All three texts share offsets. The lookbehind can see before first,
+        # and the extra character lets the lookahead check the last right edge.
+        for match in pattern.finditer(folded_text, first, last + len(folded_token) + 1):
             if folded_replacement is None:
                 folded_replacement = replacement.translate(table)
-            start = match.start() + offset
-            end = match.end() + offset
+                search_replacement = folded_replacement.translate(search_table)
+            start, end = match.span()
             pieces.append(text[pos:start])
             pieces.append(replacement)
             folded_pieces.append(folded_text[pos:start])
             folded_pieces.append(folded_replacement)
+            search_pieces.append(search_text[pos:start])
+            search_pieces.append(search_replacement)
             pos = end
             found = True
         if found:
             pieces.append(text[pos:])
             folded_pieces.append(folded_text[pos:])
+            search_pieces.append(search_text[pos:])
             text = ''.join(pieces)
             folded_text = ''.join(folded_pieces)
+            search_text = ''.join(search_pieces)
     return text
 
 

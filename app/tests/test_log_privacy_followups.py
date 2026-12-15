@@ -849,6 +849,27 @@ class DiagnosticLogs(unittest.TestCase):
             f'known_tokens_distinct took {elapsed:.3f}s vs linear reference {ref_time:.3f}s',
         )
 
+        # The host pass already hid these names. None should need a regex scan.
+        tokens = [f'\u03b9{i}.lan' for i in range(7000)]
+        hosts = ''.join(f'host={token} ' for token in tokens)
+        with self.subTest(case='s9_alias_many_absent'):
+            started = time.perf_counter()
+            result = get_path_free_text(hosts)
+            elapsed = time.perf_counter() - started
+            self.assertEqual(result, '<redacted> ' * len(tokens))
+            self.assertLessEqual(elapsed, ref_time * 40)
+
+        # Only the combining spelling occurs. Check both edges and keep the
+        # cost of finding this one token independent of full regex scans.
+        with self.subTest(case='iota_only_as_combining_mark'):
+            prefix = 'x ' * 50000
+            line = prefix + 'a\u03450.lan \u03450.lan \u03450.lanZ'
+            started = time.perf_counter()
+            result = review_startup.redact_known_tokens(line, tokens)
+            elapsed = time.perf_counter() - started
+            self.assertEqual(result, prefix + 'a\u03450.lan <redacted> \u03450.lanZ')
+            self.assertLessEqual(elapsed, ref_time * 40)
+
     def test_fold_map_kelvin_dotless_and_numeric_edges(self):
         # L1c: Kelvin sign and dotless i fold with k and i, so repeats stay hidden.
         self.assertEqual('<redacted>\nretry <redacted>',
@@ -871,6 +892,17 @@ class DiagnosticLogs(unittest.TestCase):
                          review_startup.redact_known_tokens('\u03b9\u03b9.lan', ['\u0345\u03b9.lan']))
         self.assertEqual('<redacted>',
                          review_startup.redact_known_tokens('\u0345\u03b9.lan', ['\u03b9\u03b9.lan']))
+
+        # A later token must still find the combining spelling on either
+        # side of a splice and inside the replacement itself.
+        for text, replacement, expected in (
+            ('\u0345 longtoken', '*', '* *'),
+            ('longtoken \u0345', '*', '* *'),
+            ('longtoken', '\u0345 x', '\u0345 x x'),
+        ):
+            self.assertEqual(expected, review_startup.redact_known_tokens(
+                text, ['longtoken', '\u03b9'], replacement,
+            ))
 
     def test_ignorecase_fold_table_agrees_with_re_ignorecase(self):
         # L1d: check the whole cased map, not a sample. Pattern-class
