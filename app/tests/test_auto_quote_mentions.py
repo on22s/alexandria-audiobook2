@@ -44,15 +44,16 @@ class AutoQuoteMentionTests(unittest.TestCase):
             self.assertTrue(pq.is_completed_prefix_matching(rows, [text], 1, auto_quote_roles=True))
             self.assert_saved(text, rows, rows)
 
-    def test_mentions_between_speeches_leave_the_speeches_bound(self):
-        for text, expected in (
-                ('«A,» he said. “B” is a word, «C,» Ma said.',
-                 [spoken("A,"), narrator("he said. “B” is a word,"), spoken("C,"), narrator("Ma said.")]),
-                ('Er las „Faust“ gestern. „Gut“, sagte sie.',
-                 [narrator('Er las „Faust“ gestern.'), spoken("Gut"), narrator(", sagte sie.")])):
-            with self.subTest(text):
-                self.assert_hint(text, expected)
-                self.assertFalse(pq.validate_segment_quality(text, [narrator(text)], auto_quote_roles=True)["passed"])
+    def test_mentions_keep_tagged_speech_bound_but_allow_a_second_guess(self):
+        text = '«A,» he said. “B” is a word, «C,» Ma said.'
+        self.assert_hint(text, [spoken("A,"), narrator("he said. “B” is a word,"), spoken("C,"), narrator("Ma said.")])
+        self.assertFalse(pq.validate_segment_quality(text, [narrator(text)], auto_quote_roles=True)["passed"])
+
+        text = 'Er las „Faust“ gestern. „Gut“, sagte sie.'
+        self.assert_hint(text, [narrator('Er las „Faust“ gestern.'), spoken("Gut"), narrator(", sagte sie.")])
+        analysis = pq.analyze_outer_quote_regions(text)
+        self.assertIn((text.index("„Gut"), text.rindex("“"), "SPOKEN"), analysis["auto_quote_defaults"])
+        self.assert_saved(text, [narrator(text)], [narrator(text)])
 
     def test_mid_sentence_mentions_in_any_script_can_go_either_way(self):
         for text in ('她看见“出口”的牌子。', '彼は「出口」や『青い空』を見た。', '그는 “푸른 하늘”을 읽었다.',
@@ -85,7 +86,10 @@ class AutoQuoteMentionTests(unittest.TestCase):
                 lead = '彼は「出口」を見た。'
                 text = lead + line
                 self.assert_saved(text, [narrator(lead), spoken(line)], [narrator(lead), spoken("行こう。")])
-                self.assert_saved(text, [narrator(text)], [])
+                analysis = pq.analyze_outer_quote_regions(text)
+                self.assertIn((len(lead), len(text) - 1, "SPOKEN"), analysis["auto_quote_defaults"])
+                self.assert_saved(text, [narrator(text)], [narrator(text)])
+                self.assert_saved(text + "と言った。", [narrator(text + "と言った。")], [])
 
     def test_pass_one_repairs_mixed_rows_with_shared_pairs(self):
         lead = "太郎は言った。"
@@ -266,7 +270,8 @@ class AutoQuoteMentionTests(unittest.TestCase):
         analysis = pq.analyze_outer_quote_regions(text)
         self.assertEqual([None, "SPOKEN"], [r for _, _, r in pq.get_auto_quote_reply_spans(text, analysis, True)])
         self.assert_hint(text, [narrator('It was called “Dawn.” Then came'), spoken("Run!")])
-        self.assert_saved(text, [narrator(text)], [])
+        self.assertIn((text.index("“Run"), len(text) - 1, "SPOKEN"), analysis["auto_quote_defaults"])
+        self.assert_saved(text, [narrator(text)], [narrator(text)])
 
     def test_inner_closer_does_not_end_the_pass_one_split(self):
         # Inspect repair before the independent gate checks nested punctuation.
