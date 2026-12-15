@@ -12,7 +12,7 @@ class BracketHtmlTests(unittest.TestCase):
         for tag in ('<p class="unterminated>', '<p title="x"class="y">', '<p class=a=b>',
                     "<P id='unfinished>", "<div lang=en=us>", '<p class="a" class="b">',
                     "<p class=a class=b>", "<input required required>", "<P CLASS='a' class='b'>",
-                    '<p title="a>b" title="b">'):
+                    '<p title="a>b" title="b">', '<p class="a"class="b">'):
             with self.subTest(tag=tag):
                 self.assertIsNone(get_html_tag(tag))
                 self.assertIsNone(_get_whole_bracket_shape(tag))
@@ -39,7 +39,7 @@ class BracketHtmlTests(unittest.TestCase):
                     self.assertEqual([(2, 2 + len(line), "angle", "hint_" + role)],
                                      get_bracket_paragraphs(source, analysis, roles))
             for line in ("<p><br></p>", "<Menu> </Map>", "<Menu/> <Map/>", "<p class=x> <br>",
-                         "<!-- x --> <br>"):
+                         "<input required> <br>", "<!-- x --> <br>"):
                 with self.subTest(line=line, role=role):
                     analysis = next(iter_chunk_quote_analyses([line], bracket_roles=roles))
                     self.assertEqual({0: "markup"}, analysis["html_lines"])
@@ -58,6 +58,7 @@ class BracketHtmlTests(unittest.TestCase):
                 ["Hi.", "<div><p>", "Some text.", "</p></div>", "Bye."],
                 ["<Menu> <Map>", '<a href="x">'], ["<!DOCTYPE html>", "<Menu> <Map>"],
                 ["<Menu> <Map>", "<p><br></p>"],
+                ["<!-- x --> <br>", "<Menu>"], ["<p class=x> <br>", "<Menu>"],
                 ["<div><form>", "Name.", "<input>", "Text.", "</form>"],
                 ["<form>", "Name.", "<input><br>", "Text.", "</form>"],
                 ["<div><div>", "Text.", "</div>", "More.", "</div>"],
