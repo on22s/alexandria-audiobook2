@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import bracket_roles
 import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
@@ -63,6 +64,59 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assertEqual(3, report["findings"][0]["entry_number"])
         self.assertIn((start, end, "SPOKEN"), pq.get_auto_quote_reply_spans(chunk, analysis, True))
 
+    def test_live_gate_requires_a_spoken_pause_beside_a_narrated_guess(self):
+        chunk = "\n\n".join((MOTTO, HINT, "“…”"))
+        rows = narrated(MOTTO, HINT)
+        spoken = worker.validate_segment_for_params(chunk, rows + [{"type": "SPOKEN", "text": "…"}], self.params)
+        self.assertTrue(spoken["passed"], spoken["findings"])
+        rejected = worker.validate_segment_for_params(chunk, rows + narrated("“…”"), self.params)
+        self.assertEqual(["quote_region_misclassified"], [f["code"] for f in rejected["findings"]])
+        self.assertEqual(3, rejected["findings"][0]["entry_number"])
+
+    def test_a_single_period_or_words_with_an_ellipsis_are_not_a_lone_pause(self):
+        for quote in ("“.”", "“Wait…”", "“...Later”"):
+            with self.subTest(quote=quote):
+                chunk = "\n\n".join((quote, HINT, TAG))
+                report = worker.validate_segment_for_params(chunk, narrated(quote, HINT) + TAIL, self.params)
+                self.assertTrue(report["passed"], report["findings"])
+
+    def test_resume_requires_a_spoken_pause_beside_a_narrated_guess(self):
+        chunk = "\n\n".join((MOTTO, HINT, "“…”"))
+        rows = narrated(MOTTO, HINT)
+        self.assertTrue(pq.is_completed_prefix_matching(
+            rows + [{"type": "SPOKEN", "text": "…"}], [chunk], 1, auto_quote_roles=True))
+        self.assertFalse(pq.is_completed_prefix_matching(
+            rows + narrated("“…”"), [chunk], 1, auto_quote_roles=True))
+
+    def assert_saved_system(self, phrase, message, accepted):
+        # The model also narrated an unrelated default in this same chunk.
+        hint = "She wrote “A” twice."
+        chunk = "\n\n".join((phrase, MOTTO, hint, TAG))
+        opening, closing = ("“", "”") if "“" in phrase else ("‘", "’")
+        before, rest = phrase.split(opening)
+        after = rest.split(closing)[1]
+        reply = narrated(before.strip()) + [{"type": "SYSTEM", "text": message}]
+        reply += narrated(after.strip(), MOTTO, hint) + TAIL
+        saved = bracket_roles.get_model_system_rows(reply)
+        self.assertEqual(accepted, pq.is_completed_prefix_matching(saved, [chunk], 1, auto_quote_roles=True))
+
+    def test_saved_system_hint_without_marks_resumes_with_system_off(self):
+        self.assert_saved_system(HINT, "sorry", True)
+
+    def test_saved_system_hint_with_marks_resumes_with_system_off(self):
+        self.assert_saved_system(HINT, "“sorry”", True)
+
+    def test_saved_system_narrator_rule_without_marks_resumes_with_system_off(self):
+        self.assert_saved_system("The sign read “Closed” in red.", "Closed", True)
+
+    def test_saved_system_narrator_guess_without_marks_resumes_with_system_off(self):
+        self.assert_saved_system("He copied, ‘never close’ in blue.", "never close", True)
+
+    def test_saved_system_needs_marks_for_a_newly_freed_speech_guess_with_system_off(self):
+        phrase = "He copied the old motto “We never close.” in blue."
+        self.assert_saved_system(phrase, "We never close.", False)
+        self.assert_saved_system(phrase, "“We never close.”", True)
+
     def test_punctuation_does_not_bind_a_guess_or_free_a_rule(self):
         for phrase, default in (
                 ("He swung the blade, “cleaving the air” in one stroke.", True),
@@ -76,6 +130,14 @@ class AutoQuoteGateTests(unittest.TestCase):
                 span = (phrase.index("“"), phrase.index("”"), "SPOKEN")
                 self.assertEqual(default, span in analysis["auto_quote_defaults"])
                 self.assertIn(span, pq.get_auto_quote_reply_spans(chunk, analysis, True))
+                if default:
+                    # Without the hint Auto saves the guess and never calls the model (#2928).
+                    client = Mock()
+                    plain = "\n\n".join((phrase, TAG))
+                    rows = worker.segment_chunk_adaptively(client, "stub", plain, self.params)
+                    client.chat.completions.create.assert_not_called()
+                    self.assertIn({"type": "SPOKEN", "text": phrase[span[0] + 1:span[1]]}, rows)
+
                 report = worker.validate_segment_for_params(chunk, narrated(phrase, HINT) + TAIL,
                                                             self.params, analysis)
                 self.assertEqual([] if default else ["quote_region_misclassified"],

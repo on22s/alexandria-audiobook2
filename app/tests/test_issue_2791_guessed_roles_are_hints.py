@@ -1,4 +1,4 @@
-"""#2791: Auto hint shapes guide routing. Only rule decisions bind a current reply (#3214)."""
+"""#2791: Auto hint shapes guide routing. Rule decisions and lone pauses bind a current reply (#3214)."""
 import io
 import json
 import unittest
@@ -158,24 +158,21 @@ class RecoveryPolicyTests(unittest.TestCase):
 
 
 class LoneEllipsisTests(unittest.TestCase):
-    """Routing guesses speech for a lone ellipsis. The reply can choose either role."""
+    """A lone “…” reply is the character's pause, a speech turn. Its guess
+    binds: a lone quote opens its paragraph, and an ellipsis is a clause mark."""
 
     QUESTION = [{"type": "NARRATOR", "text": "Players could pick the “Extreme” mode."},
                 {"type": "SPOKEN", "text": "Where were you?"}, {"type": "NARRATOR", "text": "Mara asked."}]
 
-    def test_an_ellipsis_routes_as_speech_but_allows_either_reply(self):
+    def test_an_ellipsis_guess_binds_as_speech(self):
         paragraphs = ("“…”", "“...”", "“. . .”", "“……”", "“ … ”", "She waited. “…”", "She only managed “…” then.")
         for paragraph in paragraphs:
             with self.subTest(paragraph):
                 text = f"Players could pick the “Extreme” mode.\n\n“Where were you?” Mara asked.\n\n{paragraph}"
                 body = paragraph.split("“")[1].split("”")[0]
-                analysis = analyze(text)
-                self.assertEqual("SPOKEN", guessed(text, analysis).get(body))
-                start = text.index("“" + body)
-                self.assertIn((start, start + len(body) + 1, "SPOKEN"),
-                              pq.get_auto_quote_reply_spans(text, analysis, POLICY))
+                self.assertEqual("SPOKEN", guessed(text, analyze(text)).get(body))
                 narrated = validate(text, self.QUESTION + [{"type": "NARRATOR", "text": paragraph}])
-                self.assertTrue(narrated["passed"], narrated["findings"])
+                self.assertEqual(["quote_region_misclassified"], [f["code"] for f in narrated["findings"]])
                 before, after = paragraph.split("“" + body + "”")
                 rows = [{"type": "NARRATOR", "text": before.strip()}, {"type": "SPOKEN", "text": body.strip()},
                         {"type": "NARRATOR", "text": after.strip()}]
