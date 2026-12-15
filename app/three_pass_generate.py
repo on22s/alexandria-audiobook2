@@ -37,7 +37,7 @@ from llm_request_budget import get_prompt_token_estimate
 
 from qwen_align import is_scene_quote_policy
 from judge_reason_log import record_judge_run
-from generate_script import (call_llm_for_entries, split_into_chunks,
+from generate_script import (call_llm_for_entries, get_chunk_rejection_evidence, split_into_chunks,
                              split_into_chunk_records,
                              get_preprocessed_source, LLMGenParams,
                              split_failed_chunk, is_trigram_only_near_miss,
@@ -1737,7 +1737,7 @@ def _is_row_mark_paragraph_final_closer(chunk, row, index, predicate=None):
 
 def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                   label, max_retries, near_miss_sink, validate=None,
-                  attempt_observer=None, retry_decider=None, quote_analysis=None):
+                  attempt_observer=None, retry_decider=None, quote_analysis=None, piece_start=0):
     """Shared body for every pass-1 segment call (plain and context-rescue):
     the segment repair transform, the segment fidelity gate (optionally wrapped),
     and trigram-only near-miss capture. Callers build sys_prompt/user_prompt so
@@ -1861,6 +1861,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
     return call_llm_for_entries(
         client, model_name, sys_prompt, user_prompt, bounded_params,
         log_name="llm_responses.log", label=label, max_retries=max_retries,
+        segment_piece=(piece_start, piece_start + len(chunk)),
         # Same deterministic structural repair (unicode-homoglyph fixups) the
         # single-pass path runs before its gate, so pass 1 doesn't waste a retry
         # on issues single-pass silently repairs. build_deterministic_repair is
@@ -1875,7 +1876,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
 
 def segment_chunk(client, model_name, chunk, params, max_retries=4,
                   near_miss_sink=None, failure_sink=None, attempt_sink=None,
-                  quote_analysis=None, attempt_observer=None):
+                  quote_analysis=None, attempt_observer=None, piece_start=0):
     """Pass 1 single attempt-budget over one chunk -> [{type,text}], via the
     segment fidelity gate. Captures a trigram-only near-miss into near_miss_sink
     (same mechanism call_llm_for_entries uses for single-pass). Returns [] on
@@ -1901,7 +1902,7 @@ def segment_chunk(client, model_name, chunk, params, max_retries=4,
     entries = _call_segment(
         client, model_name, chunk, sys_prompt, user_prompt, params, "SEGMENT",
         max_retries, near_miss_sink, attempt_observer=observe,
-        retry_decider=decide, quote_analysis=quote_analysis,
+        retry_decider=decide, quote_analysis=quote_analysis, piece_start=piece_start,
         validate=lambda candidate: _validate_segment_with_context(
             chunk, candidate, params, quote_analysis, quote_analysis.get("previous_quote_tail"), ""))
     if not entries and failure_sink is not None and attempts:
@@ -2248,7 +2249,8 @@ class RunProgress:
 def segment_chunk_adaptively(client, model_name, chunk, params,
                              resolution_sink=None, failure_sink=None,
                              attempt_sink=None, quote_analysis=None,
-                             quote_decision=None, attempt_observer=None):
+                             quote_decision=None, attempt_observer=None,
+                             piece_start=0, blocker_sink=None):
     """Pass 1 with the full safety net: full-chunk attempt, then a
     natural-boundary split whose halves each recurse, and exhaustion-only
     trigram-only near-miss acceptance. Mirrors process_chunk_adaptively but for
@@ -2269,9 +2271,22 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
             _record_resolution(resolution_sink, resolution)
             return regions
     near_miss = []
-    local_failures = []
+    # A recovered branch contributes history, but none of its rejections
+    # blocked the chunk. Only propagate evidence when recovery also fails.
+    def exhausted(blockers):
+        recovered = _resolved_near_miss(near_miss, resolution_sink)
+        if not recovered:
+            if failure_sink is not None:
+                failure_sink[:] = [get_blocking_codes(blockers)]
+            if blocker_sink is not None:
+                blocker_sink.extend(blockers)
+        return recovered
+
+    if attempt_sink is None:
+        attempt_sink = []
+    first_attempt = len(attempt_sink)
     entries = segment_chunk(client, model_name, chunk, params,
-                            near_miss_sink=near_miss, failure_sink=local_failures,
+                            near_miss_sink=near_miss, piece_start=piece_start,
                             attempt_sink=attempt_sink, quote_analysis=quote_analysis,
                             attempt_observer=attempt_observer)
     if entries:
@@ -2295,11 +2310,9 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         return _resolved_near_miss(near_miss, resolution_sink)
     parts = split_failed_chunk(chunk)
     if not parts:
-        if failure_sink is not None:
-            failure_sink[:] = local_failures
-        return _resolved_near_miss(near_miss, resolution_sink)
+        return exhausted(attempt_sink[-1:] if len(attempt_sink) > first_attempt else [])
     print(f"  Adaptive split (segment): -> {len(parts[0])} + {len(parts[1])} chars")
-    combined, any_failed = [], False
+    combined, any_failed, blockers = [], False, []
     # Splitting cannot prove a reading the whole chunk could not vouch
     # for. Both halves still get their own model attempts.
     analyses = iter_chunk_quote_analyses(
@@ -2310,18 +2323,20 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         allow_open_end=bool(quote_analysis.get("final_depth")),
         unverified_parent=is_marks_split_unvouched(quote_analysis),
         previous_tail=quote_analysis.get("previous_quote_tail", ""))
-    for part, part_analysis in zip(parts, analyses, strict=True):
+    # split_failed_chunk strips the separator and both outside edges.
+    # Anchor each half to its own edge, even for identical paragraphs.
+    starts = (len(chunk) - len(chunk.lstrip()), len(chunk.rstrip()) - len(parts[1]))
+    for part, part_analysis, start in zip(parts, analyses, starts, strict=True):
         part_entries = segment_chunk_adaptively(
             client, model_name, part, params, attempt_sink=attempt_sink,
+            piece_start=piece_start + start, blocker_sink=blockers,
             quote_analysis=part_analysis, attempt_observer=attempt_observer)
         if not part_entries:
             any_failed = True
             continue
         combined.extend(part_entries)
     if any_failed:
-        if failure_sink is not None:
-            failure_sink[:] = local_failures
-        return _resolved_near_miss(near_miss, resolution_sink)
+        return exhausted(blockers)
     combined_analysis = (classify_lexical_quote_regions(chunk, quote_analysis)
                          if params.segmentation == "lexical" else quote_analysis)
     combined_quality = validate_segment_for_params(
@@ -2347,9 +2362,29 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         # trigram-seam brittleness from real content loss / duplication.
         print(f"  Adaptive split (segment) recombination REJECTED: codes={sorted(codes)} "
               f"metrics={m}")
-        return _resolved_near_miss(near_miss, resolution_sink)
+        return exhausted([{"failure_codes": sorted(codes), "stop_reason": "recombination_rejected",
+                           "rejection_evidence": get_chunk_rejection_evidence(combined_quality, piece_start)}])
     _record_resolution(resolution_sink, "adaptive_split")
     return combined
+
+
+def get_blocking_codes(blockers):
+    return {code for item in blockers for code in item.get("failure_codes", ()) if code} or {"segment_exhausted"}
+
+
+def get_segment_stop_reason(blocker):
+    reason = blocker.get("stop_reason")
+    if reason == "adaptive_split":
+        return "split_exhausted"
+    if reason:
+        return reason
+    if blocker.get("outcome") == "api_error":
+        return "api_error"
+    if "reasoning_overflow" in blocker.get("failure_codes", ()):
+        return "reasoning_overflow"
+    if blocker.get("finish_reason") == "length":
+        return "token_budget_exhausted"
+    return "retries_exhausted"
 
 
 def should_rescue_with_context(failure_codes):
@@ -3495,7 +3530,11 @@ def _write_manifest(output_path, fingerprint, resolutions, passes, status,
         "passes": passes,
         "legacy_resume": legacy_resume,
         "progress": progress or {},
-        "diagnostic_failures": diagnostic_failures or [],
+        # Step 1 replies and evidence belong only in the local checkpoint.
+        "diagnostic_failures": [
+            {key: item[key] for key in ("pass", "chunk", "source_sha256", "source_characters",
+                                        "source_preview", "failure_codes", "reason") if key in item}
+            if item.get("pass") == "segment" else item for item in diagnostic_failures or []],
         "telemetry": telemetry or {},
         "model_binding": model_binding,
         "delivery_review": delivery_review or {"count": 0, "entries": []},
@@ -4409,6 +4448,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     for i in range(chunks_done, len(chunks)):
         sink = []
         failures = []
+        blockers = []
         attempts_before = len(attempts)
         source_cut = source_cuts[i]
         by_marks = not needs_model[i]
@@ -4424,6 +4464,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         seg = []
         if source_cut:
             failures.append({source_cut["code"]})
+            blockers.append({"failure_codes": [source_cut["code"]], "stop_reason": "source_cut"})
         elif params.pass1_format == "compact" and not by_marks:
             # #744: one compact attempt on a chunk the quote marks did not
             # settle; anything it can't do falls back to the full ordinary path
@@ -4439,7 +4480,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                       "using full-text Pass 1")
         if not seg and not source_cut:
             seg = segment_chunk_adaptively(client, model_name, chunks[i], params,
-                                           resolution_sink=sink, failure_sink=failures,
+                                           resolution_sink=sink, failure_sink=failures, blocker_sink=blockers,
                                            attempt_sink=attempts,
                                            quote_analysis=quote_analyses[i],
                                            quote_decision=quote_decisions[i],
@@ -4474,16 +4515,31 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                             quote_analysis=quote_analyses[i],
                                             attempt_observer=lambda attempt: record_attempt(
                                                 "segment_context_rescue", attempt))
+            if not seg and len(attempts) > observed_attempts:
+                blockers = [attempts[-1]]
             # Rescue observers already updated the reasoning allowance live.
             observed_attempts = len(attempts)
         resolutions.append(sink[-1] if sink else ("clean" if seg else "fail"))
         if not seg:
+            if not blockers:
+                blockers = [{"failure_codes": sorted(failures[0]) if failures else [],
+                             "stop_reason": "split_exhausted"}]
+            codes = sorted(get_blocking_codes(blockers))
+            details = {
+                "failure_codes": codes,
+                "stop_reason": get_segment_stop_reason(blockers[-1]),
+                "rejection_evidence": [item for blocker in blockers
+                                       for item in blocker.get("rejection_evidence", ())],
+                "attempts_omitted": max(0, len(attempts) - attempts_before - 20),
+                "attempts": [{**attempt, "pass": attempt_passes.get(
+                    id(attempt), attempt.get("pass", "segment"))}
+                    for attempt in attempts[max(attempts_before, len(attempts) - 20):]]}
             if collect_all_failures:
                 if diagnostic_segment_resume is None:
                     diagnostic_segment_resume = {
                         "chunks_done": i, "segmented_entries": len(segmented)}
-                diagnostic_failures.append(build_segment_failure_record(
-                    i + 1, chunks[i], failures[0] if failures else []))
+                diagnostic_failures.append({**build_segment_failure_record(i + 1, chunks[i], codes),
+                                            "source": chunks[i], **details})
                 if segment_chunk_counts is not None:
                     segment_chunk_counts.append(0)
                 chunks_done = i + 1
@@ -4502,12 +4558,13 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                    and quote_analyses[i].get("auto_quote_spans") else {}),
                 "quoted_must_be_spoken": params.quoted_must_be_spoken,
                 "unquoted_must_be_narrator": params.unquoted_must_be_narrator,
-                "failure_codes": sorted(failures[0]) if failures else [],
-                "attempts": [{**attempt, "pass": attempt_passes.get(
-                    id(attempt), attempt.get("pass", "segment"))}
-                    for attempt in attempts[attempts_before:][-20:]]})
+                **details})
             emit_manifest("failed", failed_pass="segment", failed_chunk=i + 1)
-            raise RuntimeError(f"pass 1 (segment) failed on chunk {i + 1}/{len(chunks)}")
+            raise RuntimeError(f"pass 1 (segment) failed on chunk {i + 1}/{len(chunks)}: {', '.join(codes)}")
+        # The run-wide counters need only the original attempt metadata.
+        for attempt in attempts[attempts_before:]:
+            attempt.pop("rejected_reply", None)
+            attempt.pop("rejection_evidence", None)
         if params.bracket_roles:
             # The book's bracket choice (#2808), after the chunk's rows are
             # final, the same way for model and quote-mark chunks.

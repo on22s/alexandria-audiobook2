@@ -167,7 +167,7 @@ class SegmentAllowanceLiveTest(unittest.TestCase):
 
         def fake_call(client, model_name, chunk, sys_prompt, user_prompt, params,
                       label, max_retries, near_miss_sink, validate=None,
-                      attempt_observer=None, retry_decider=None, quote_analysis=None):
+                      attempt_observer=None, retry_decider=None, quote_analysis=None, piece_start=0):
             seen.append(params.reasoning_allowance)
             first = len(seen) == 1
             if attempt_observer:
