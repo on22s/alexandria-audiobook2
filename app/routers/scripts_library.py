@@ -12,7 +12,7 @@ import contextlib
 from pathlib import Path
 from book_state_transaction import (ensure_book_state, apply_book_state_locked,
                                     get_book_operation_token, get_book_snapshot,
-                                    get_book_fault_response, BookTransactionError,
+                                    BookTransactionError,
                                     BookJournalMigrationRequired,
                                     BookJournalPublicationUncertain, BookExchangeDiverged)
 from publication_source import (get_publication_source_path, get_publication_source_capture,
@@ -64,7 +64,7 @@ from sound_design_registry import (ACTIVE_CUES, get_saved_sound_design_path,
                                    MAX_REGISTRY_BYTES)
 from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES, MAX_SCRIPT_BYTES
 from collection_overview import MAX_OVERVIEW_BOOKS
-from voice_storage import translate_voice_storage_errors
+from voice_storage import raise_book_fault, translate_voice_storage_errors
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, DATE_ORDER_CHOICES
 from bracket_roles import BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, get_book_bracket_roles, is_model_system_allowed
 from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditions_path,
@@ -131,13 +131,6 @@ def _validate_sound_destination(root, relative, *, limit):
             'Sound-design destination requires inspection; existing book files were preserved.')) from None
 
 
-def _raise_book_fault(error, fallback):
-    """One path-free mapping for book faults at admission or publication."""
-    fault = get_book_fault_response(error)
-    raise HTTPException(status_code=fault.status_code if fault else 409,
-                        detail=fault.detail if fault else fallback) from error
-
-
 def _raise_publication_book_fault(error):
     """Map a dedicated journal outcome, preserving storage/contention contracts."""
     journal_error = error
@@ -146,8 +139,7 @@ def _raise_publication_book_fault(error):
         journal_error = error.__cause__
     if isinstance(journal_error, (BookTransactionError, BookJournalMigrationRequired,
                                   BookJournalPublicationUncertain, BookExchangeDiverged)):
-        fault = get_book_fault_response(journal_error)
-        raise HTTPException(status_code=fault.status_code, detail=fault.detail) from error
+        raise_book_fault(journal_error)
     raise error
 
 
@@ -160,8 +152,9 @@ def _saved_mutation_admission():
                 admission.enter_context(ensure_book_state(DATA_DIR, timeout=0.25))
                 admission.enter_context(ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR, timeout=0.25))
                 admission.enter_context(_gpu_lock)
-        except (TimeoutError, OSError, ValueError) as error:
-            _raise_book_fault(error, 'Book is busy; try again.')
+        except (ValueError, OSError, RecursionError) as error:
+            raise_book_fault(error)
+            raise HTTPException(status_code=409, detail='Book is busy; try again.') from error
         yield
 
 

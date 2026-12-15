@@ -61,10 +61,12 @@ def check_nosec_convention(path, valid_ids):
     marked = 0
     with tokenize.open(path) as handle:
         source_text = handle.read()
-    lines = source_text.splitlines()
+    reasons = set()
     for token in tokenize.generate_tokens(io.StringIO(source_text).readline):
         if token.type != tokenize.COMMENT:
             continue
+        if bandit_gate.is_nosec_reason(token):
+            reasons.add(token.start[0])
         comment = token.string
         if not bandit_gate.NOSEC_ANY_CASE.search(comment):
             continue
@@ -79,7 +81,7 @@ def check_nosec_convention(path, valid_ids):
             violations.append(
                 f"{path.name}:{line_number} unknown bandit id: {test_id}")
             continue
-        if line_number <= 1 or not lines[line_number - 2].strip().startswith("# "):
+        if line_number - 1 not in reasons:
             violations.append(
                 f"{path.name}:{line_number} missing reason comment on line above")
             continue
@@ -367,6 +369,33 @@ class BanditGateTests(unittest.TestCase):
         )
         self.assertEqual(1, len(errored_only))
         self.assertIn("could not scan app/a.py", errored_only[0])
+
+    def test_stevedore_is_pinned_with_bandit(self):
+        requirements = (ROOT / "app" / "requirements-security.txt").read_text(encoding="utf-8")
+        self.assertRegex(requirements, r"(?m)^stevedore==\d+\.\d+\.\d+$")
+
+    def test_nosec_requires_a_separate_reason_for_each_single_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "example.py"
+            ids = {"B314", "B602"}
+            for prefix, directive in (
+                ("# bounded input", "# nosec B314 B602"),
+                ("# bounded input", "# nosec B314,B602"),
+                ("# bounded input\n# nosec B602", "# nosec B314"),
+                ("#   ", "# nosec B314"),
+                ("#reason", "# nosec B314"),
+                ("# #", "# nosec B314"),
+                ("# -", "# nosec B314"),
+                ("x = 2  # unrelated", "# nosec B314"),
+                ('s = """\n# inside a string', '# nosec B314'),
+            ):
+                with self.subTest(prefix=prefix, directive=directive):
+                    code = '"""' if prefix.startswith("s =") else "x = 1"
+                    path.write_text(f"{prefix}\n{code}  {directive}\n", encoding="utf-8")
+                    problems = bandit_gate.get_nosec_problems([path.name], path.parent, ids)
+                    self.assertEqual(1, len(problems))
+                    self.assertIn(f"example.py:{len(prefix.splitlines()) + 1} ", problems[0])
+                    self.assertEqual(1, len(check_nosec_convention(path, ids)[1]))
 
     def test_gate_rejects_unknown_nosec_id_and_non_conforming_comments(self):
         with tempfile.TemporaryDirectory() as temporary:
