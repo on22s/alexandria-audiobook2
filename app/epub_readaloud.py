@@ -121,6 +121,7 @@ _MODIFIED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 _BLOCK = HTML_BLOCKS
 _CONTAINER = HTML_CONTAINERS | {"body"}
+_FLOW_BLOCKS = _BLOCK | _CONTAINER
 _EXCLUDE = {"script", "style"}
 _XHTML_HEAD = f"{{{XHTML_NS}}}head"
 _EXCLUDE_METADATA = _EXCLUDE | {_XHTML_HEAD}
@@ -134,6 +135,11 @@ def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
 
+def _flow_name(tag, excluded):
+    """HTMLParser folds names. Keep XML names and the retained tree intact."""
+    return get_foreign_tag_name(_local(tag), html=excluded is _EXCLUDE_METADATA)
+
+
 def _get_excluded_tags(media_type):
     return (_XHTML_EXCLUDE if html_hidden_handling_applies(media_type, xml_well_formed=True)
             else _EXCLUDE_METADATA)
@@ -145,11 +151,17 @@ def _get_flow_exclusions(element, excluded):
     return excluded
 
 
+def _is_head_element(tag, excluded):
+    return _namespace(tag) == XHTML_NS and _flow_name(tag, excluded) == 'head'
+
+
 def _is_excluded_tag(tag, excluded_tags):
+    if excluded_tags is not _EXCLUDE and _is_head_element(tag, excluded_tags):
+        return True
     if excluded_tags is _XHTML_EXCLUDE or excluded_tags is _XHTML_BODY_EXCLUDE:
-        return tag == _XHTML_HEAD or is_xhtml_skipped_tag(
+        return is_xhtml_skipped_tag(
             _local(tag), _namespace(tag), in_body=excluded_tags is _XHTML_BODY_EXCLUDE)
-    return tag in excluded_tags or _local(tag) in excluded_tags
+    return tag in excluded_tags or _flow_name(tag, excluded_tags) in excluded_tags
 
 
 # --- URI <-> archive-path boundary -------------------------------------
@@ -433,6 +445,8 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
 
 
 def _is_xhtml_break(tag, excluded_tags):
+    if excluded_tags is _EXCLUDE_METADATA:
+        return _flow_name(tag, excluded_tags) == 'br'
     return (excluded_tags in (_XHTML_EXCLUDE, _XHTML_BODY_EXCLUDE)
             and _namespace(tag) in ('', XHTML_NS)
             and _local(tag).lower() == 'br')
@@ -455,8 +469,8 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE):
         yield from pieces(element.text)
         for child in element:
             if not (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)):
-                tag = _local(child.tag)
-                block = tag in _BLOCK or tag in _CONTAINER
+                tag = _flow_name(child.tag, excluded)
+                block = tag in _FLOW_BLOCKS
                 if block or _is_xhtml_break(child.tag, excluded):
                     yield " "
                 if tag == RUBY_TAG:
@@ -541,7 +555,7 @@ def _get_extraction_toc_targets(toc):
 
 
 def _get_extracted_segment_texts(raw, path, root, segments):
-    """Project the same retained elements into the importer's CDATA-free text."""
+    """Project retained elements into the HTML importer's text, keeping SVG CDATA."""
     markup = decode_epub_markup(raw, resource=path)
     if '<![CDATA[' not in markup:
         return {}
@@ -626,7 +640,7 @@ def _collect_ruby_element(ruby, excluded_tags):
     collector = RubyCollector()
 
     def _walk(node):
-        tag = _local(node.tag)
+        tag = _flow_name(node.tag, excluded_tags)
         if _is_excluded_tag(node.tag, excluded_tags) or _is_hidden_element(node, excluded_tags):
             return
         if node is not ruby:
@@ -650,14 +664,14 @@ def _visible_text(node, excluded_tags=_EXCLUDE):
 def _get_visible_label_text(segment, media_type):
     """Return source visible text for a chapter label, keeping ruby bases over readings."""
     element = segment["element"]
-    if not any(_local(node.tag) == RUBY_READING_TAG for node in element.iter()):
-        return segment["text"]
     excluded = (_XHTML_BODY_EXCLUDE if segment.get("in_body")
                 else _get_excluded_tags(media_type))
+    if not any(_flow_name(node.tag, excluded) == RUBY_READING_TAG for node in element.iter()):
+        return segment["text"]
     clone = copy.deepcopy(element)
     for parent in reversed(list(clone.iter())):
         for child in list(parent):
-            if _local(child.tag) == RUBY_READING_TAG:
+            if _flow_name(child.tag, excluded) == RUBY_READING_TAG:
                 _remove_keeping_tail(parent, child)
     return _visible_text(clone, excluded)
 
@@ -695,7 +709,7 @@ def _get_fallback_chapter_label(segments, media_type, chapter_title):
 def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
     """Text outside BLOCK/CONTAINER descendants (tails of blocks included)."""
     excluded_tags = _get_flow_exclusions(node, excluded_tags)
-    if not is_root and (_local(node.tag) in _BLOCK or _local(node.tag) in _CONTAINER):
+    if not is_root and _flow_name(node.tag, excluded_tags) in _FLOW_BLOCKS:
         return ""
     out = []
     if node.text:
@@ -705,7 +719,7 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
             if child.tail:
                 out.append(child.tail)
             continue
-        if _local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER:
+        if _flow_name(child.tag, excluded_tags) in _FLOW_BLOCKS:
             if child.tail:
                 out.append(child.tail)
             continue
@@ -725,8 +739,8 @@ def _has_block_descendant(node, excluded=_XHTML_EXCLUDE):
     # deciding whether a block is a segment root). Metadata and hidden
     # subtrees are outside the visible flow.
     for child in node:
-        tag = _local(child.tag)
-        if child.tag == _XHTML_HEAD or _is_hidden_element(child, excluded):
+        tag = _flow_name(child.tag, excluded)
+        if _is_head_element(child.tag, excluded) or _is_hidden_element(child, excluded):
             continue
         if tag in _BLOCK or _has_block_descendant(child, excluded):
             return True
@@ -766,11 +780,14 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
     stack = [(root, False, False)]
     while stack:
         element, hidden_ancestor, in_head = stack.pop()
-        tag = _local(element.tag)
-        if element.tag != _XHTML_HEAD and _is_excluded_tag(element.tag, excluded):
+        # The legacy fallback inside head accepts only a literal body.
+        # Folding BODY there would promote a metadata title to narration.
+        tag = _local(element.tag) if in_head else _flow_name(element.tag, excluded)
+        is_head = _is_head_element(element.tag, excluded)
+        if not is_head and _is_excluded_tag(element.tag, excluded):
             continue
         element_hidden = hidden_ancestor or _is_hidden_element(element, excluded)
-        in_head = in_head or element.tag == _XHTML_HEAD
+        in_head = in_head or is_head
         if tag == 'body':
             saw_body = True
             if not element_hidden:
@@ -795,7 +812,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
 
     def _process(el, policy):
         policy = _get_flow_exclusions(el, policy)
-        tag = _local(el.tag)
+        tag = _flow_name(el.tag, policy)
         if _is_excluded_tag(el.tag, policy) or _is_hidden_element(el, policy):
             return
         if tag == 'html':
@@ -804,16 +821,17 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
             direct = _EXCLUDE if legacy_bodyless_root else policy
             if el is root and not saw_body and _has_direct_text(el, direct):
                 _emit(el, policy)
-                head = el.find(_XHTML_HEAD)
+                head = next((child for child in el if _is_head_element(child.tag, policy)), None)
                 if segments and head is not None and not _is_hidden_element(head, policy):
-                    title = head.find(f'{{{XHTML_NS}}}title')
+                    title = next((child for child in head if _namespace(child.tag) == XHTML_NS
+                                  and _flow_name(child.tag, policy) == 'title'), None)
                     if title is not None and not _is_hidden_element(title, policy):
                         segments[-1]["bodyless_title"] = _visible_text(title, policy)
                 return
             for child in el:
                 _process(child, policy)
             return
-        if tag in _BLOCK or tag in _CONTAINER:
+        if tag in _FLOW_BLOCKS:
             if _has_direct_text(el, policy):
                 _emit(el, policy)
                 return
@@ -833,9 +851,9 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
 def _has_mixed_flow(element, excluded):
     """Only split direct runs beside blocks in containers that accept prose."""
     if (_namespace(element.tag) != XHTML_NS
-            or _local(element.tag) not in _SPAN_WRAP_PARENT_TAGS):
+            or _flow_name(element.tag, excluded) not in _SPAN_WRAP_PARENT_TAGS):
         return False
-    return (any(_local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER
+    return (any(_flow_name(child.tag, excluded) in _FLOW_BLOCKS
                 for child in element)
             and _has_direct_text(element, excluded))
 
@@ -851,9 +869,9 @@ def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE):
     else:
         projected.text = root.text
     for child in root:
-        tag = _local(child.tag)
-        if (tag in _BLOCK or tag in _CONTAINER or _has_block_descendant(child, excluded)
-                or (_local(root.tag) == 'html' and
+        tag = _flow_name(child.tag, excluded)
+        if (tag in _FLOW_BLOCKS or _has_block_descendant(child, excluded)
+                or (_flow_name(root.tag, excluded) == 'html' and
                     (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)))):
             run = None
             if child.tail and child.tail.strip():
@@ -1040,7 +1058,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             el, policy = pending.pop()
             policy = _get_flow_exclusions(el, policy)
             if (_is_hidden_element(el, policy)
-                    or _is_excluded_tag(el.tag, policy) and el.tag != _XHTML_HEAD):
+                    or _is_excluded_tag(el.tag, policy) and not _is_head_element(el.tag, policy)):
                 continue
             if ((policy is _XHTML_BODY_EXCLUDE or policy is _EXCLUDE_METADATA)
                     and _has_mixed_flow(el, policy)):
@@ -2196,7 +2214,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
         if node.text:
             add_text(node.text, in_ruby)
         for child in node:
-            tag = _local(child.tag)
+            tag = _flow_name(child.tag, excluded)
             if _is_excluded_tag(child.tag, excluded) or not isinstance(child.tag, str):
                 events.append(("atom", child))
             elif _is_hidden_element(child, excluded):
@@ -2205,7 +2223,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
                 # the span output matches origin/main on the tree with the
                 # hidden subtrees physically removed (only the tail stays).
                 pass
-            elif tag in _BLOCK or tag in _CONTAINER:
+            elif tag in _FLOW_BLOCKS:
                 raise ValueError(
                     "Sentence spans are unsupported inside a coarsened "
                     "container with nested blocks; refusing to guess.")
@@ -2420,7 +2438,7 @@ _SPAN_WRAP_PARENT_TAGS = {'body', 'div', 'section', 'article', 'main', 'header',
                           'aside', 'blockquote', 'figure', 'nav', 'fieldset'}
 
 
-def _apply_span_group_wrappers(root, segments, mapping, assigned):
+def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTML_EXCLUDE):
     """Collapse each chunk span group into one row on a new wrapper div.
 
     CPU (chunk-timed) mode only (#1844): the group's blocks are
@@ -2461,7 +2479,7 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned):
 
     def _split_off(container, member_ids, at_start):
         """Move the group's blocks at one end of ``container`` into a copy."""
-        if _local(container.tag) not in _SPAN_SPLIT_TAGS or container not in parents:
+        if _flow_name(container.tag, excluded) not in _SPAN_SPLIT_TAGS or container not in parents:
             return container
         kids = list(container)
         held = [i for i, kid in enumerate(kids) if id(kid) in member_ids]
@@ -2527,9 +2545,9 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned):
         reason = None
         if parent is None or -1 in positions or positions != sorted(positions):
             reason = "the blocks share no container in reading order"
-        elif _local(parent.tag) not in _SPAN_WRAP_PARENT_TAGS:
+        elif _flow_name(parent.tag, excluded) not in _SPAN_WRAP_PARENT_TAGS:
             reason = f"their shared container <{_local(parent.tag)}> cannot hold a wrapper"
-        elif any(_local(top.tag) in _SPAN_WRAP_REFUSED_TAGS for top in tops):
+        elif any(_flow_name(top.tag, excluded) in _SPAN_WRAP_REFUSED_TAGS for top in tops):
             reason = "a block is a list item or table part"
         elif wrapped != member_ids:
             foreign = [node for child in children[positions[0]:positions[-1] + 1]
@@ -2755,7 +2773,8 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
     # sentence spans would duplicate the graphic and its internal references.
     if (len(ranges) == 1 or (
             len(element) == 1
-            and get_foreign_tag_name(_local(element[0].tag), html=excluded is _EXCLUDE_METADATA) == 'svg'
+            and (_flow_name(element[0].tag, excluded) == 'svg'
+                 or _namespace(element[0].tag) == 'http://www.w3.org/2000/svg')
             and not (element.text or '').strip() and not (element[0].tail or '').strip())):
         frame_start, frame_end = spans_out[0][2], spans_out[-1][3]
         return [{"fragment": None, "text": segment["text"],
@@ -3383,6 +3402,9 @@ def _needs_toc_list_repair(toc):
     if len(direct) != 1 or any(_local(el.tag) == 'ul' for el in lists):
         return True
     for parent in toc.iter():
+        if _local(parent.tag) == 'li' and (
+                (parent.text or '').strip() or not len(parent) or _local(parent[0].tag) not in ('a', 'span')):
+            return True
         if parent is not toc and any(_local(child.tag) == 'ol' for child in parent):
             if _local(parent.tag) not in ('ol', 'li') or len(parent.findall('{*}ol')) > 1:
                 return True
@@ -3633,6 +3655,7 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
                             li = ET.SubElement(ordered, f'{{{XHTML_NS}}}li')
                             href = _nav_links_href(path, None, nav_dir)
                             ET.SubElement(li, f'{{{XHTML_NS}}}a', href=href).text = title
+                        _repair_toc_list(nav)
                     else:
                         _remove_keeping_tail(parent, nav)
                         if not len(parent) and not (parent.text or '').strip():
@@ -3975,7 +3998,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                     segment["element"].set('id', cand)
                     row["fragment"] = cand
         else:
-            mapping = _apply_span_group_wrappers(root, segments, mapping, assigned)
+            mapping = _apply_span_group_wrappers(root, segments, mapping, assigned, _get_excluded_tags(mtype))
             for position, row in enumerate(mapping, 1):
                 if row.get("fragment") is not None and row.get("span_group") is not None:
                     continue
