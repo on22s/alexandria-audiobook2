@@ -109,6 +109,39 @@ class EpubStructureTests(unittest.TestCase):
                     rows, _ = _clips(_build(raw, chunks, qwen=aligned)[0])
                     self.assertEqual([('P', chunk) for chunk in chunks], [row[:2] for row in rows])
 
+    def test_html_head_case_keeps_nested_body_targets_without_metadata(self):
+        raw = navigation_epub(chapter_media_type='text/html')
+        for content in ('<body><p>Para one.</p><p>Para two.</p></body>',
+                        '<BODY/><body>Para one.<P>Para two.</P></body>'):
+            # Only a literal body inside head can supply the chapter. Its loose lead needs a target too.
+            for aligned in (False, True):
+                with self.subTest(content=content, aligned=aligned):
+                    targets = []
+                    for head in ('head', 'HEAD'):
+                        doc = f'<html xmlns="{X}"><{head}><title>Metadata</title>{content}</{head}></html>'
+                        book = _put_member(raw, 'one.xhtml', doc.encode())
+                        chunks = extract_epub_text('test.epub', archive_bytes=book).split('\n\n')
+                        self.assertEqual(['A Cold Morning', 'Para one.', 'Para two.', 'The Bridge', 'Story ends.'],
+                                         chunks)
+                        built, _ = _build(book, chunks, qwen=aligned)
+                        first, _ = _clips(built, 'one.smil', 'one.xhtml')
+                        second, _ = _clips(built, 'two.smil', 'two.xhtml')
+                        self.assertEqual([('p', 'Para one.'), ('p', 'Para two.')],
+                                         [(tag.lower(), text) for tag, text, _, _ in first])
+                        self.assertEqual([('p', 'Story ends.')], [row[:2] for row in second])
+                        targets.append((first, second))
+                    self.assertEqual(targets[0], targets[1])
+
+    def test_html_loose_text_before_either_body_case_refuses_in_both_modes(self):
+        for body in ('body', 'BODY'):
+            doc = (f'<html xmlns="{X}"><head><title>T</title></head>Loose.'
+                   f'<{body}><p>Para.</p></{body}></html>')
+            raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
+            for aligned in (False, True):
+                with self.subTest(body=body, aligned=aligned):
+                    with self.assertRaisesRegex(ValueError, r"No unambiguous synchronization for spine text: 'Para\.'"):
+                        _build(raw, ['Loose.', 'Para.'], qwen=aligned)
+
     def test_html_ruby_fallback_label_uses_base_instead_of_spoken_reading(self):
         raw = make_epub('<p><RUBY>山<RT>やま</RT></RUBY> path.</p>', media_type='text/html',
                         toc_links=[('gone.xhtml', 'Lost')])
@@ -168,6 +201,7 @@ class EpubStructureTests(unittest.TestCase):
                     self.assertEqual(1, ''.join(chapter.itertext()).count('Lead'))
 
     def test_alignment_only_inserts_a_span_for_visible_xhtml_body_leads(self):
+        # Only this markup check catches the lead_ignored, lead_body_end and lead_ns mutations.
         for content, expected in (
                 ('<body>Lead</body>', '<body><span></span>Lead</body>'),
                 ('<body><span hidden="">secret</span><p>Para.</p></body>', '<body><p>Para.</p></body>'),

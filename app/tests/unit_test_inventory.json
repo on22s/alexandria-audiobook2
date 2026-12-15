@@ -7481,6 +7481,8 @@
     , "tests.test_epub_structure.EpubStructureTests.test_html_block_case_keeps_clip_targets_and_refusals"
     , "tests.test_epub_structure.EpubStructureTests.test_html_body_case_targets_paragraphs_without_metadata"
     , "tests.test_epub_structure.EpubStructureTests.test_html_flow_names_follow_import_case_rules"
+    , "tests.test_epub_structure.EpubStructureTests.test_html_head_case_keeps_nested_body_targets_without_metadata"
+    , "tests.test_epub_structure.EpubStructureTests.test_html_loose_text_before_either_body_case_refuses_in_both_modes"
     , "tests.test_epub_structure.EpubStructureTests.test_html_ruby_fallback_label_uses_base_instead_of_spoken_reading"
     , "tests.test_epub_structure.EpubStructureTests.test_html_svg_cdata_is_visible_literal_text"
     , "tests.test_epub_structure.EpubStructureTests.test_html_svg_cdata_keeps_a_joined_navigation_title"

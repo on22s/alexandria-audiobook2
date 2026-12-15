@@ -151,13 +151,17 @@ def _get_flow_exclusions(element, excluded):
     return excluded
 
 
+def _is_head_element(tag, excluded):
+    return _namespace(tag) == XHTML_NS and _flow_name(tag, excluded) == 'head'
+
+
 def _is_excluded_tag(tag, excluded_tags):
+    if excluded_tags is not _EXCLUDE and _is_head_element(tag, excluded_tags):
+        return True
     if excluded_tags is _XHTML_EXCLUDE or excluded_tags is _XHTML_BODY_EXCLUDE:
-        return tag == _XHTML_HEAD or is_xhtml_skipped_tag(
+        return is_xhtml_skipped_tag(
             _local(tag), _namespace(tag), in_body=excluded_tags is _XHTML_BODY_EXCLUDE)
-    name = _flow_name(tag, excluded_tags)
-    return (tag in excluded_tags or name in excluded_tags
-            or (excluded_tags is _EXCLUDE_METADATA and name == 'head' and _namespace(tag) == XHTML_NS))
+    return tag in excluded_tags or _flow_name(tag, excluded_tags) in excluded_tags
 
 
 # --- URI <-> archive-path boundary -------------------------------------
@@ -779,10 +783,11 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
         # The legacy fallback inside head accepts only a literal body.
         # Folding BODY there would promote a metadata title to narration.
         tag = _local(element.tag) if in_head else _flow_name(element.tag, excluded)
-        if element.tag != _XHTML_HEAD and _is_excluded_tag(element.tag, excluded):
+        is_head = _is_head_element(element.tag, excluded)
+        if not is_head and _is_excluded_tag(element.tag, excluded):
             continue
         element_hidden = hidden_ancestor or _is_hidden_element(element, excluded)
-        in_head = in_head or element.tag == _XHTML_HEAD
+        in_head = in_head or is_head
         if tag == 'body':
             saw_body = True
             if not element_hidden:
@@ -1052,7 +1057,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             el, policy = pending.pop()
             policy = _get_flow_exclusions(el, policy)
             if (_is_hidden_element(el, policy)
-                    or _is_excluded_tag(el.tag, policy) and el.tag != _XHTML_HEAD):
+                    or _is_excluded_tag(el.tag, policy) and not _is_head_element(el.tag, policy)):
                 continue
             if ((policy is _XHTML_BODY_EXCLUDE or policy is _EXCLUDE_METADATA)
                     and _has_mixed_flow(el, policy)):
