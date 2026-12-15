@@ -1748,17 +1748,31 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
     # Include per-line JSON overhead while keeping both requests and retries
     # bounded, so short lines fit without letting a weak model expand forever.
     source_words = max(1, len(chunk.split()))
-    completion_ceiling = resolve_completion_ceiling(
-        source_words, params, reasoning_allowance=params.reasoning_allowance,
-        source_text=chunk)
-    completion_ceiling = min(params.request_output_ceiling or completion_ceiling,
-                             completion_ceiling)
-    bounded_params = replace(
-        params, max_tokens=min(params.max_tokens, completion_ceiling),
-        hard_max_tokens=min(params.hard_max_tokens, completion_ceiling),
-        request_output_ceiling=completion_ceiling,
-        temperature=(params.segment_temperature
-                     if params.segment_temperature is not None else params.temperature))
+
+    def get_bounded_params(allowance):
+        ceiling = resolve_completion_ceiling(
+            source_words, params, reasoning_allowance=allowance, source_text=chunk)
+        ceiling = min(params.request_output_ceiling or ceiling, ceiling)
+        return replace(
+            params, max_tokens=min(params.max_tokens, ceiling),
+            hard_max_tokens=min(params.hard_max_tokens, ceiling),
+            request_output_ceiling=ceiling, reasoning_allowance=allowance,
+            temperature=(params.segment_temperature
+                         if params.segment_temperature is not None else params.temperature))
+
+    bounded_params = get_bounded_params(params.reasoning_allowance)
+
+    def get_reasoning_retry_params(tokens):
+        # The run observer has already counted this reply. Standalone segment
+        # calls without a run observer can still learn from their first trace.
+        allowance = params.reasoning_allowance
+        if not allowance:
+            observed = ReasoningAllowance()
+            observed.observe(tokens, truncated=True)
+            allowance = observed.current()
+        if allowance > bounded_params.reasoning_allowance:
+            return get_bounded_params(allowance)
+
     def repair(entries):
         repaired = build_deterministic_repair(
             entries, chunk, merge_empty_into_pause=False)
@@ -1862,6 +1876,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         client, model_name, sys_prompt, user_prompt, bounded_params,
         log_name="llm_responses.log", label=label, max_retries=max_retries,
         segment_piece=(piece_start, piece_start + len(chunk)),
+        reasoning_retry_params=get_reasoning_retry_params if label == "SEGMENT" else None,
         # Same deterministic structural repair (unicode-homoglyph fixups) the
         # single-pass path runs before its gate, so pass 1 doesn't waste a retry
         # on issues single-pass silently repairs. build_deterministic_repair is
@@ -2246,6 +2261,63 @@ class RunProgress:
                 f"[eta_seconds={int(round(remaining))} fraction={fraction:.3f}]")
 
 
+def _restore_split_dividers(part, rows):
+    """Restore only standalone scene breaks omitted between verbatim rows."""
+    from speech_policy import SCENE_BREAK_MARKER, get_scene_break_text
+
+    restored = []
+    cursor = 0
+    for row in rows:
+        text = row["text"]
+        at = part.find(text, cursor)
+        if at < 0:
+            return rows
+        gap = part[cursor:at]
+        if gap.strip():
+            if not gap.startswith("\n") or not gap.endswith("\n"):
+                return rows
+            for line in gap.splitlines():
+                if line.strip():
+                    if get_scene_break_text(line).strip() != SCENE_BREAK_MARKER:
+                        return rows
+                    restored.append({"type": "NARRATOR", "text": line.strip()})
+        restored.append(row)
+        cursor = at + len(text)
+    return restored if not part[cursor:].strip() else rows
+
+
+def _repair_split_join(parts, pieces, analysis, findings):
+    """Reconcile slice-local decisions only where the parent can verify them."""
+    repaired = []
+    crossings = {f["entry_number"] for f in findings if f["code"] == "crosses_quote_boundary"}
+    pairs = {(a, b) for a, b, _ in analysis.get("outer_quote_pairs", ())}
+    row_start = 0
+    for part, (start, reading, rows) in zip(parts, pieces, strict=True):
+        first = row_start + 1
+        row_start += len(rows)
+        if analysis.get("auto_quote_spans") and not reading.get("auto_quote_spans"):
+            repaired.extend(_restore_split_dividers(part, rows))
+            continue
+        # An unpaired mark elsewhere can leave the parent with the ordinary
+        # region gate. A child may have merged a default speech with the tag
+        # that follows it. Split only a unique, exact pair inside this child.
+        for index, row in enumerate(rows, first):
+            if index in crossings and row["type"] == "NARRATOR":
+                for a, b, role in reading.get("auto_quote_defaults", ()):
+                    if role != "SPOKEN" or (start + a, start + b) not in pairs:
+                        continue
+                    body = part[a + 1:b].strip()
+                    if not row["text"].startswith(body + " ") or part.count(body) != 1:
+                        continue
+                    tail = row["text"][len(body):].strip()
+                    if tail and part[b + 1:].lstrip().startswith(tail):
+                        repaired.append({**row, "type": "SPOKEN", "text": body})
+                        row = {**row, "text": tail}
+                        break
+            repaired.append(row)
+    return repaired
+
+
 def segment_chunk_adaptively(client, model_name, chunk, params,
                              resolution_sink=None, failure_sink=None,
                              attempt_sink=None, quote_analysis=None,
@@ -2312,7 +2384,7 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
     if not parts:
         return exhausted(attempt_sink[-1:] if len(attempt_sink) > first_attempt else [])
     print(f"  Adaptive split (segment): -> {len(parts[0])} + {len(parts[1])} chars")
-    combined, any_failed, blockers = [], False, []
+    pieces, blockers = [], []
     # Splitting cannot prove a reading the whole chunk could not vouch
     # for. Both halves still get their own model attempts.
     analyses = iter_chunk_quote_analyses(
@@ -2331,22 +2403,27 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
             client, model_name, part, params, attempt_sink=attempt_sink,
             piece_start=piece_start + start, blocker_sink=blockers,
             quote_analysis=part_analysis, attempt_observer=attempt_observer)
-        if not part_entries:
-            any_failed = True
-            continue
-        combined.extend(part_entries)
-    if any_failed:
+        if part_entries:
+            pieces.append((start, part_analysis, part_entries))
+    if len(pieces) != len(parts):
         return exhausted(blockers)
+    combined = [row for _, _, rows in pieces for row in rows]
     combined_analysis = (classify_lexical_quote_regions(chunk, quote_analysis)
                          if params.segmentation == "lexical" else quote_analysis)
     combined_quality = validate_segment_for_params(
         chunk, combined, params, quote_analysis=combined_analysis)
+    if (not combined_quality["passed"] and get_segment_auto_quote_policy(params) is True
+            and all(f["code"] in {"quote_region_misclassified", "crosses_quote_boundary"}
+                    for f in combined_quality["findings"])):
+        repaired = _repair_split_join(parts, pieces, combined_analysis, combined_quality["findings"])
+        if repaired != combined:
+            quality = validate_segment_for_params(chunk, repaired, params, quote_analysis=combined_analysis)
+            if quality["passed"]:
+                combined, combined_quality = repaired, quality
     if not combined_quality["passed"]:
         codes = {f.get("code") for f in combined_quality["findings"]}
         m = combined_quality["metrics"]
-        # Both halves already passed their own segment gate (we only reach here
-        # when any_failed is False), so the recombined whole has adequate content
-        # coverage. A whole-chunk trigram dip when trigram is the ONLY defect is a
+        # Both halves passed their own segment gate. A whole-chunk trigram dip when trigram is the ONLY defect is a
         # split-seam artifact, not lost content - accept it if it still clears the
         # trigram-only near-miss floor rather than discarding two good halves.
         # Recall / ratio / cyrillic / duplicate defects are NOT waived (real).
@@ -2363,6 +2440,9 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         print(f"  Adaptive split (segment) recombination REJECTED: codes={sorted(codes)} "
               f"metrics={m}")
         return exhausted([{"failure_codes": sorted(codes), "stop_reason": "recombination_rejected",
+                           "split_seam": {"left_end": piece_start + starts[0] + len(parts[0]),
+                                          "right_start": piece_start + starts[1],
+                                          "failure_codes": sorted(codes)},
                            "rejection_evidence": get_chunk_rejection_evidence(combined_quality, piece_start)}])
     _record_resolution(resolution_sink, "adaptive_split")
     return combined
@@ -4534,6 +4614,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 "attempts": [{**attempt, "pass": attempt_passes.get(
                     id(attempt), attempt.get("pass", "segment"))}
                     for attempt in attempts[max(attempts_before, len(attempts) - 20):]]}
+            seams = [b["split_seam"] for b in blockers if "split_seam" in b]
+            if seams:
+                details["split_seams"] = seams
             if collect_all_failures:
                 if diagnostic_segment_resume is None:
                     diagnostic_segment_resume = {
