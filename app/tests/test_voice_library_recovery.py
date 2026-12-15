@@ -18,6 +18,7 @@ class VoiceLibraryRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             library = Path(tmp) / 'library.json'
             api = FastAPI()
+            api.add_exception_handler(core.AppError, core.handle_app_error)
             api.include_router(routes.router)
             with patch.object(core, 'VOICE_LIBRARY_PATH', str(library)), \
                  patch.object(routes, 'VOICE_LIBRARY_PATH', str(library)), \
@@ -45,7 +46,8 @@ class VoiceLibraryRecoveryTests(unittest.TestCase):
             library.write_bytes(original)
             with patch('core.open', side_effect=PermissionError('read refused')):
                 response = client.post('/api/voice_library/casts', json={'name': 'New cast'})
-            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual(503, response.status_code, response.text)
+            self.assertEqual('error.voice.library_unavailable', response.json()['message_key'])
             self.assertEqual(original, library.read_bytes())
 
     def test_missing_and_legacy_valid_libraries_remain_writable(self):
