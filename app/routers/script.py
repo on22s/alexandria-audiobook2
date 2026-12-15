@@ -48,7 +48,8 @@ from review_startup import (ReviewStartupTrace, CURRENT as REVIEW_STARTUP, read_
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, create_model
 
 from speaker_identity import get_normalized_speaker_label, get_saveable_alias_graph
-from speech_policy import SCENE_BREAK_MARKER, get_scene_break_text
+from scene_breaks import is_scene_break_ornament
+from speech_policy import SCENE_BREAK_MARKER
 from alias_registry_apply import (alias_registry_admission, get_alias_reasons,
                                   get_nickname_book_key, save_alias_reasons)
 from diagnostics import redact_text
@@ -732,16 +733,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         return bool(set(attributes.get('class', '').split())
                     & cls.FOOTNOTE_CLASS_TOKENS)
 
-    @staticmethod
-    def _is_scene_break_ornament(text):
-        """Whether the text is the book's own scene-break rendering.
-
-        The speech splitter folds ornaments to a pause marker even when
-        punctuation surrounds them. Require a marker and no words or numbers
-        so an ornament embedded in prose leaves the rule's pause intact.
-        """
-        folded = get_scene_break_text(text or '')
-        return SCENE_BREAK_MARKER in folded and is_nonverbal_text(folded)
+    _is_scene_break_ornament = staticmethod(is_scene_break_ornament)
 
     @classmethod
     def _has_trailing_scene_break_ornament(cls, text):
