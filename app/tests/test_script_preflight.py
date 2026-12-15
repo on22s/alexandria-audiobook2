@@ -3318,6 +3318,38 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 ("'Go,' she said, 'home.' She ran. " + single, 2)):
             self._assert_exact_capacity(source, ["go", "home"], capacity)
 
+    def test_only_a_trusted_reply_resolves_an_interrupted_possessive(self):
+        # The apostrophe in Smiths' could end the speech. The later closer
+        # needs a reporting tag and a real reply. A quote glued to the next
+        # word is parsed but cannot supply that evidence (#3093).
+        line = "Please go to the Smiths' house."
+        start = "“Please,” he said, 'go to the Smiths' house,' she said, "
+        for reply, copies in (('"Wait."', 2), ('"Wait."x', 1), ('“Wait."', 1)):
+            with self.subTest(reply=reply):
+                source = start + reply + "\n\n" + line
+                self._assert_capacity(source, line, copies, copies)
+                self._assert_capacity(source, line, copies + 1, copies)
+
+    def test_the_attribution_window_ends_at_the_reply_opener(self):
+        # At 160 characters the opening mark still fits but the first
+        # letter of the reply does not. One more space puts both outside.
+        body = "Go to the Smiths' house"
+        line = body + " now."
+        for distance, copies in ((160, 2), (161, 1)):
+            with self.subTest(distance=distance):
+                tag = " she said,".ljust(distance - 1)
+                source = f"'{body},'{tag}“now.”\n\n{line}"
+                self._assert_capacity(source, line, copies, copies)
+                self._assert_capacity(source, line, copies + 1, copies)
+
+    def test_german_closer_keeps_the_start_of_an_interrupted_english_copy(self):
+        # Reading the high mark after "here" as a second English opener
+        # cuts off the first half of the interrupted line (#3093).
+        line = "She said Stay here and then left quickly."
+        source = f'“She said „Stay here“ and then left,” he said, “quickly.”\n\n{line}'
+        self._assert_capacity(source, line, 2, 2)
+        self._assert_capacity(source, line, 3, 2)
+
     def test_a_later_closer_and_tag_support_an_interrupted_copy(self):
         for start in ("Go to the Smiths' house", "The dogs’ bones are here",
                       "I was goin' home", "Visit St. James' school"):

@@ -151,6 +151,8 @@ class EuropeanDialogueTests(unittest.TestCase):
         self.assertTrue(ds.split_dash_line(line, 1, len(line))[1])
 
     def test_dash_tag_comma_waits_for_next_dash(self):
+        self.check_line("– Ja – sagte er, lachend – komm mit.",
+                        [("SPOKEN", "Ja"), ("NARRATOR", "sagte er, lachend"), ("SPOKEN", "komm mit.")])
         self.check_line("— Sì — rispose Luca, ridendo, e si alzò.\xa0—\u202fVieni.",
                         [("SPOKEN", "Sì"), ("NARRATOR", "rispose Luca, ridendo, e si alzò."),
                          ("SPOKEN", "Vieni.")])
@@ -261,6 +263,43 @@ class EuropeanDialogueTests(unittest.TestCase):
                     self.assertEqual("quote_presegmented", decision)
                 else:
                     self.assertEqual("auto_quote_role_undecided", why)
+
+    def test_padded_title_guard_needs_one_top_level_title_after_speech(self):
+        from three_pass_generate import quote_regions_decision
+
+        title = "Il a lu « Le livre », dit Luc."
+        for text, reason in (
+                ("— " + title + "\n« Salut ! »", "auto_quote_role_undecided"),
+                ("“Elle demanda :\n— " + title + "”", "no_quote_boundaries"),
+                ("— Lis« Le livre », dit Luc.", "auto_quote_role_undecided"),
+                # A weak dash needs both the book convention and weak-dash
+                # evidence. The chunk reader has no book convention.
+                ("-- " + title, "auto_quote_role_undecided")):
+            with self.subTest(text=text):
+                analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
+                self.assertFalse(analysis.get("unverified_dash"))
+                self.assertEqual((None, None, reason),
+                                 quote_regions_decision("auto", text, analysis, with_reason=True))
+
+    def test_a_wrap_without_a_tag_split_keeps_the_automatic_decision(self):
+        from three_pass_generate import quote_regions_decision
+
+        text = "— Vorrei\ntornare a casa."
+        analysis = pq.analyze_outer_quote_regions(text)
+        self.assertFalse(analysis.get("unverified_quote_split"))
+        self.assertEqual("quote_presegmented", quote_regions_decision("auto", text, analysis)[1])
+
+    def test_unverified_prefixes_exclude_verified_and_empty_openings(self):
+        text = "— Ah — dit Luc.\n— Non — peut-être.\n— — Elle sort."
+        self.assertEqual(["Ah", "Non"], ds.dash_line_opening_prefixes(text))
+        self.assertEqual(["Non"], ds.dash_line_unverified_prefixes(text))
+
+    def test_only_a_single_manner_adverb_can_precede_the_inverted_tag(self):
+        self.check_line("— Да, тихо сказал он.", [("SPOKEN", "Да,"), ("NARRATOR", "тихо сказал он.")])
+        line = "— Да, очень тихо сказал он."
+        parts, ambiguous = ds.split_dash_line(line, 1, len(line))
+        self.assertTrue(ambiguous)
+        self.assertEqual([("SPOKEN", line[2:])], [(kind, line[a:b]) for kind, a, b in parts])
 
     def test_a_dash_joining_two_words_does_not_close_a_comma_tag(self):
         from three_pass_generate import quote_regions_decision
