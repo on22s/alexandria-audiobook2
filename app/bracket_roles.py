@@ -18,7 +18,7 @@ sentence or a quotation keep today's handling. The brackets stay in the text.
 import re
 
 from dialogue_spans import BLANK_LINE
-from bracket_html import get_html_lines
+from bracket_html import get_html_lines, is_damaged_html_tag
 
 BRACKET_SHAPES = {
     "square": (("[", "]"), ("［", "］")),
@@ -116,6 +116,8 @@ def get_book_bracket_roles(state):
 
 def _get_whole_bracket_shape(paragraph):
     """-> the one shape a paragraph is made of, or None."""
+    if is_damaged_html_tag(paragraph.strip()):
+        return None
     spans = sorted((match.start(), match.end(), shape)
                    for shape, pattern in _SPAN_PATTERNS for match in pattern.finditer(paragraph))
     kept, last = [], -1

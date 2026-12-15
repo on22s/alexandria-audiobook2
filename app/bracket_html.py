@@ -1,5 +1,6 @@
 """Distinguish literal angle messages from HTML in the surrounding book."""
 import re
+from collections import OrderedDict
 from html.parser import HTMLParser
 
 # WHATWG HTML attribute index (https://html.spec.whatwg.org/multipage/indices.html#attributes-3).
@@ -152,13 +153,15 @@ _DECLARATION = re.compile(
 _START = re.compile(r"""<[A-Za-z][A-Za-z0-9]*(?:\s+[\w:-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*/?>""")
 _END = re.compile(r"</[A-Za-z][A-Za-z0-9]*\s*>")
 _VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
-# HTML optional end tags, including the older ruby elements in books.
-_OPTIONAL_END = frozenset("""
-    li dt dd p rb rt rtc rp optgroup option colgroup thead tbody tfoot tr td th
-""".split())
-_PARENTS = {"input": {"form"}, "option": {"select", "optgroup", "datalist"}, "td": {"tr"}, "th": {"tr"},
-            "tr": {"table", "tbody", "thead", "tfoot"}, "li": {"ul", "ol", "menu"},
-            "dt": {"dl"}, "dd": {"dl"},
+# Optional ends with a required parent, including older ruby elements.
+_OPTIONAL_PARENTS = {
+    "li": {"ul", "ol", "menu"}, "dt": {"dl"}, "dd": {"dl"},
+    "optgroup": {"select"}, "option": {"select", "optgroup", "datalist"},
+    "colgroup": {"table"}, "thead": {"table"}, "tbody": {"table"}, "tfoot": {"table"},
+    "tr": {"table", "tbody", "thead", "tfoot"}, "td": {"tr"}, "th": {"tr"},
+    "rb": {"ruby"}, "rtc": {"ruby"}, "rt": {"ruby", "rtc"}, "rp": {"ruby", "rtc"},
+}
+_PARENTS = {**_OPTIONAL_PARENTS, "input": {"form"},
             "source": {"audio", "video", "picture"}, "track": {"audio", "video"}}
 
 
@@ -188,10 +191,28 @@ def get_html_tag(text):
         return "!", {}
     if not (_START.fullmatch(text) or _END.fullmatch(text)):
         return None
+    return _parse_tag(text)
+
+
+def _parse_tag(text):
     parser = _TagParser()
     parser.feed(text)
     parser.close()
     return parser.tag
+
+
+def is_damaged_html_tag(text):
+    """Recognize broken attribute syntax without accepting unknown story attributes."""
+    if "=" not in text or not re.fullmatch(r"<[A-Za-z][A-Za-z0-9]*\s+[^<>\n]*>", text):
+        return False
+    if _START.fullmatch(text):
+        return False
+    # HTMLParser tolerates missing separators and extra equals signs. A
+    # dangling delimiter needs closing before it can check the attribute names.
+    if _parse_tag(text):
+        return True
+    return any(text.count(quote) % 2 and get_html_tag(text[:-1] + quote + ">")
+               for quote in ('"', "'"))
 
 
 def get_html_lines(chunks):
@@ -214,50 +235,58 @@ def get_html_lines(chunks):
             # Several complete tags on the same line are neighbours too.
             if not tag and text.startswith("<") and text.count("<") > 1:
                 tokens = re.findall(r"<[^<>]+>", text)
-                if ("".join(text.split()) == "".join("".join(tokens).split())
-                        and all(get_html_tag(token) for token in tokens)):
-                    tag = "!", {}
+                if "".join(text.split()) == "".join("".join(tokens).split()):
+                    tags = [get_html_tag(token) for token in tokens]
+                    if all(tags):
+                        bare_names = all(not attrs and name != "!" and not name.startswith("/")
+                                         and not token.endswith("/>")
+                                         for token, (name, attrs) in zip(tokens, tags, strict=True))
+                        tag = ("?" if bare_names else "!"), {}
             lines.append((index, start, text, tag))
 
-    # Keep the open positions by tag as well as in document order. Repeated
-    # unmatched closers and long lists of unclosed items stay linear.
-    pairs, stack, parents, openings = set(), [], {}, {}
+    # Link optional children to the opening that can actually close them.
+    # An intervening </div> must neither close a list item nor lose it
+    # before </ul>. Ordered keys allow exact removal even for crossed tags.
+    pairs, parents, openings, children = set(), {}, {}, {}
+    unsupported = set()
     for i, (_, _, text, tag) in enumerate(lines):
         if not tag:
             continue
         name, attrs = tag
         if name.startswith("/"):
-            if openings.get(name[1:]):
-                opened = openings[name[1:]].pop()
-                pairs.update((opened, i))
-                # </ul> can close <li>, but cannot certify an unrelated
-                # <dialog>. Keep required ends available for a later
-                # explicit match even if the tags cross.
-                # Check parents before their children. A row without a
-                # table cannot certify a distant cell when a div closes.
-                omitted = []
-                while stack and stack[-1][1] >= opened:
-                    child, position = stack.pop()
-                    if position != opened and child in _OPTIONAL_END:
-                        omitted.append((child, position))
-                for child, position in reversed(omitted):
-                    if child in _PARENTS and parents[position] not in pairs:
-                        continue
-                    openings[child].pop()
-                    pairs.add(position)
-        elif name != "!":
-            parents[i] = max((openings[p][-1] for p in _PARENTS.get(name, ())
+            if not openings.get(name[1:]):
+                continue
+            opened, _ = openings[name[1:]].popitem()
+            pairs.update((opened, i))
+            # A paragraph can end at any enclosing closer.
+            while openings.get("p") and next(reversed(openings["p"])) > opened:
+                pairs.add(openings["p"].popitem()[0])
+            pending = [opened]
+            while pending:
+                for child, position in children.pop(pending.pop(), ()):
+                    if position not in pairs:
+                        del openings[child][position]
+                        pairs.add(position)
+                        pending.append(position)
+        elif name not in ("!", "?"):
+            parents[i] = max((next(reversed(openings[p])) for p in _PARENTS.get(name, ())
                               if openings.get(p)), default=None)
+            if name in _OPTIONAL_PARENTS and (parents[i] is None or parents[i] in unsupported):
+                unsupported.add(i)
             if name not in _VOID and not text.endswith("/>"):
-                stack.append((name, i))
-                openings.setdefault(name, []).append(i)
+                openings.setdefault(name, OrderedDict())[i] = None
+                if name in _OPTIONAL_PARENTS and parents[i] is not None:
+                    children.setdefault(parents[i], []).append((name, i))
 
     # Resolve bare names after both neighbours have their own decisions.
     # Only declarations and trusted tags with assigned values can vouch
     # for a bare name. A borderline input cannot certify a nearby menu.
     bare, evidence = [], set()
-    for i, (index, start, _text, tag) in enumerate(lines):
+    for i, (index, start, text, tag) in enumerate(lines):
         if not tag:
+            if is_damaged_html_tag(text):
+                # Mask attribute quotes, but give no HTML evidence to neighbours.
+                results[index][start] = None
             continue
         name, attrs = tag
         adjacent = [lines[j][3] for j in (i - 1, i + 1)
@@ -266,10 +295,14 @@ def get_html_lines(chunks):
         if (name == "!" or i in pairs or parents.get(i) in pairs
                 or (name in ("audio", "video") and attrs.get("src"))):
             result = "markup"
+        elif name == "?":
+            result = "borderline"
         elif not neighbours:
             result = "story"
         elif parents.get(i) == i - 1 or parents.get(i + 1) == i:
-            result = "markup"
+            parent = i - 1 if parents.get(i) == i - 1 else i
+            # An adjacent row cannot vouch for a section missing its table.
+            result = "borderline" if parent in unsupported else "markup"
         elif (name.startswith("/") or all(n.startswith("/") for n in neighbours)
               or name in _PARENTS or (attrs and all(v is None for v in attrs.values()))):
             result = "borderline"

@@ -2787,6 +2787,13 @@
     , "tests.test_bounded_media_io.BoundedMediaIOTests.test_reopen_rejects_arbitrary_urls_writers_and_options"
     , "tests.test_bounded_media_io.BoundedMediaIOTests.test_write_seek_and_truncate_refuse_before_growing_and_latch"
   ]
+  , "test_bracket_html": [
+    "tests.test_bracket_html.BracketHtmlTests.test_a_row_cannot_certify_a_section_outside_a_table"
+    , "tests.test_bracket_html.BracketHtmlTests.test_bare_runs_prompt_once_per_line_but_sequences_stay_markup"
+    , "tests.test_bracket_html.BracketHtmlTests.test_crossed_items_expire_with_the_list"
+    , "tests.test_bracket_html.BracketHtmlTests.test_damaged_known_attributes_are_neither_messages_nor_dialogue"
+    , "tests.test_bracket_html.BracketHtmlTests.test_optional_groups_need_their_own_parent"
+  ]
   , "test_bracket_roles": [
     "tests.test_bracket_roles.BatchSizingTests.test_sizing_counts_each_book_with_its_own_choice"
     , "tests.test_bracket_roles.BatchTests.test_each_book_runs_with_its_own_choice"
