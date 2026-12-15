@@ -4,6 +4,7 @@ import asyncio
 import errno
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import lru_cache
 import threading
 import hashlib
 import io
@@ -6432,6 +6433,12 @@ def _selection_source_digest(path, data_dir):
         return _source_digest(path)
 
 
+@lru_cache(maxsize=128)
+def _warn_missing_saved_binding(path_digest, script_digest):
+    """Warn once per recent saved copy. Never cache the admission decision."""
+    logger.warning('Saved book origin not used (missing_binding); starting a new book')
+
+
 def _saved_book_origin_digest_locked(data_dir, saved_books_root, previous_path,
                                      previous_digest, new_digest):
     """Verified origin digest of the saved book the active script was loaded from.
@@ -6454,19 +6461,22 @@ def _saved_book_origin_digest_locked(data_dir, saved_books_root, previous_path,
     as ``changed_source``.
 
     Callers hold the book/state/chunks locks; the resolver takes none. Every
-    refusal falls back to the normal new-book path and is logged with its code.
+    refusal falls back to the normal new-book path. Repeated missing-binding
+    warnings are suppressed for the same saved copy.
     """
     if (not isinstance(saved_books_root, str) or not saved_books_root
             or not isinstance(previous_path, str) or not previous_path):
         return None
     from script_selection_binding import (SavedSourceResolutionError,
-                                          _validate_saved_book_member,
+                                          validate_saved_book_member,
                                           resolve_saved_book_reattachment)
     try:
-        _validate_saved_book_member(data_dir, previous_path,
-                                    saved_books_root=saved_books_root)
+        validate_saved_book_member(data_dir, previous_path,
+                                   saved_books_root=saved_books_root)
     except SavedSourceResolutionError:
-        previous_is_saved_book = False
+        # An alias can fail admission even when the selection names a saved
+        # script. Ordinary uploads select extracted prose, never script JSON.
+        previous_is_saved_book = Path(previous_path).suffix.lower() == '.json'
     else:
         previous_is_saved_book = True
     try:
@@ -6477,6 +6487,10 @@ def _saved_book_origin_digest_locked(data_dir, saved_books_root, previous_path,
             data_dir, previous_path, saved_books_root=saved_books_root,
             expected_script_sha256=previous_digest)
     except SavedSourceResolutionError as error:
+        if error.code == 'missing_binding':
+            _warn_missing_saved_binding(hashlib.sha256(os.fsencode(previous_path)).digest(),
+                                        previous_digest)
+            return None
         # An ordinary upload source is not a saved book, so its outside_library
         # refusal is expected. Every other refusal means a saved binding could
         # not be trusted, which is security-relevant and belongs at WARNING.
@@ -6486,6 +6500,9 @@ def _saved_book_origin_digest_locked(data_dir, saved_books_root, previous_path,
                    error.code)
         return None
     if origin['source_sha256'] != new_digest:
+        if origin['source_path'] is None:
+            # Only a path hash remains. The lost file could be a parent script.
+            logger.info('Saved book origin not used (missing_source); incoming bytes differ')
         return None
     return origin['source_sha256']
 
