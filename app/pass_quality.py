@@ -3506,7 +3506,12 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
     else:
         # No Auto partition here. Leave the mechanical gate in charge of
         # every other quote, including labels and unverified ranges.
-        reading["auto_quote_pauses"] = sorted([*analysis.get("auto_quote_pauses", ()), *edges])
+        # Carried depth can suppress the local scan. The restored pairs
+        # also certify complete pauses on this side of the cut.
+        local = {(a - len(prefix), b - len(prefix), "SPOKEN") for a, b in outer
+                 if len(prefix) <= a and b < len(prefix) + len(text) and whole[a] != "'"
+                 and _AUTO_ELLIPSIS_BODY.fullmatch(whole, a + 1, b)}
+        reading["auto_quote_pauses"] = sorted(local.union(analysis.get("auto_quote_pauses", ()), edges))
     return reading
 
 
@@ -3612,8 +3617,18 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     outer = _get_outer_quote_intervals(paired, single_spans)
     if outer is None:
         return None
+    # Padded single pauses were invisible to the ordinary quote scanner.
+    # Preserve its context and decide whether it needed a partition before
+    # adding these spans. Only an existing partition can free guesses.
+    added = [(a, b, "SPOKEN") for a, b in outer
+             if auto_quote_roles is True and text[a] == "‘" and text[a + 1].isspace()]
+    if added:
+        padded = {a for a, _, _ in added}
+        outer = [(a, b) for a, b in outer if a not in padded]
     result = []
+    defaults = []
     changed = False
+    forced = False
     window = _AUTO_BOUND_CONTEXT if auto_quote_roles in _AUTO_BOUND_POLICIES else _AUTO_CONTEXT
     prefix_window = 2 * window if auto_quote_roles in (*_AUTO_ORDERED_POLICIES, ASIDE_SPAN_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, TIME_AUTO_QUOTE_ROLES, EVENT_AUTO_QUOTE_ROLES) else window
     for i, (start, end) in enumerate(outer):
@@ -3681,14 +3696,21 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                     # the literal split. A hint still needs a model decision.
                     if auto_quote_roles is True and _is_auto_quote_hint(text, start, end):
                         changed = True
-                    if default_sink is not None:
-                        default_sink.append((start, end, role))
+                    defaults.append((start, end, role))
         # A single curly pause can have no decided role (#3305).
         if auto_quote_roles is True and text[start] != "'" and _AUTO_ELLIPSIS_BODY.fullmatch(body):
+            if single:
+                changed |= role != "NARRATOR"
+                forced = True
             role = "SPOKEN"
-        changed |= role != ("NARRATOR" if single else "SPOKEN")
+        else:
+            changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
-    return result if changed else []
+    if changed and default_sink is not None:
+        default_sink.extend(defaults)
+    if added:
+        return sorted(result + added)
+    return result if changed or forced else []
 
 
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
@@ -5530,13 +5552,14 @@ def validate_segment_for_controls(
     return quality
 
 
-# Keep the original string for token offsets. NFKC can also change words.
-_REPLY_ELLIPSIS = re.compile(r"(?:[.…．]{2,}|[.．](?:\s+[.．])+|[…‥⋯]+|[・･。｡]{3,})")
-_REPLY_PAUSE = re.compile(r"[?!？！]{0,2}" + _REPLY_ELLIPSIS.pattern + r"[?!？！]{0,2}")
+# A continuous string of ellipsis glyphs is one spelling. Spaces separate
+# complete glyphs, but periods (even spaced ones) make just one dot run.
+# Separate rows or intervening punctuation can also establish two turns.
+_REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
+_REPLY_PAUSE = re.compile(r"(?:[?!？！]{1,2}[\s—–-]*)?…(?:[\s—–-]*[?!？！]{1,2})?")
 
 
-def _get_pause_row_marks(rows, regions, first, stop):
-    """Index reply ellipses by the number of words before each mark."""
+def _get_pause_row_texts(rows, regions):
     # Count printed labels once, even when a save joins a name to the
     # first word. Only marks in the reply body can supply a pause.
     texts = [row["text"] if isinstance(row, dict) and isinstance(row.get("text"), str) else "" for row in rows]
@@ -5555,22 +5578,61 @@ def _get_pause_row_marks(rows, regions, first, stop):
                 if isinstance(label, str) and label in labels:
                     label_words[i] = len(tokens(label))
 
+    return [_REPLY_ELLIPSIS.sub("…", text) for text in texts], label_words
+
+
+def _get_pause_row_marks(texts, label_words):
     # Use the token gate's word offsets, including words inside a row.
     sizes = (label_words[i] + len(tokens(text)) for i, text in enumerate(texts))
     offsets = list(itertools.accumulate(sizes, initial=0))
     marks = defaultdict(deque)
-    for index in range(first, stop):
+    for index, text in enumerate(texts):
         words = offsets[index] + label_words[index]
         pos = 0
-        for match in _REPLY_PAUSE.finditer(texts[index]):
-            words += len(tokens(texts[index][pos:match.start()]))
+        for match in _REPLY_PAUSE.finditer(text):
+            words += len(tokens(text[pos:match.start()]))
             marks[words].append((index, match.group()))
             pos = match.end()
-    return texts, offsets, marks
+    return offsets, marks
+
+
+def _get_pause_word_roles(regions):
+    """Index source word roles and the marks attached to worded speech."""
+    roles = []
+    heads, tails = {}, {}
+    for region in regions:
+        roles.extend(["LABEL"] * len(tokens(region.get("source_label") or "")))
+        start = len(roles)
+        text = region["text"]
+        roles.extend([region["type"]] * len(tokens(text)))
+        if region["type"] == "SPOKEN" and len(roles) > start:
+            text = _REPLY_ELLIPSIS.sub("…", text)
+            marks = list(_REPLY_PAUSE.finditer(text))
+            if marks and not tokens(text[:marks[0].start()]):
+                heads[start] = marks[0].group()
+            if marks and not tokens(text[marks[-1].end():]):
+                tails[len(roles)] = marks[-1].group()
+    narration = list(itertools.accumulate((role == "NARRATOR" for role in roles), initial=0))
+    return narration, heads, tails
+
+
+def _get_pause_windows(source, required, pos):
+    """Group ordered source marks by word offset. None denotes an optional mark."""
+    windows = defaultdict(list)
+    words = 0
+    for start, end in required:
+        for match in _REPLY_ELLIPSIS.finditer(source, pos, start):
+            words += len(tokens(source[pos:match.start()]))
+            windows[words].append(None)
+            pos = match.end()
+        words += len(tokens(source[pos:max(0, start)]))
+        windows[words].append(source[start + 1:end])
+        pos = end + 1
+    return windows
 
 
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):
-    """Check the spoken marks at each quoted pause, ignoring punctuation edits in prose."""
+    """Consume each reply mark once, in source order at its word position."""
     def folded(text):
         compact = "".join(_fold_segment_text(text).split())
         return _REPLY_ELLIPSIS.sub("…", unicodedata.normalize("NFKC", compact))
@@ -5578,88 +5640,100 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     def spoken(row):
         return row.get("type") == "SPOKEN" or is_model_system_row(row, model_system)
 
-    # A cut fixes the half at the first or last row, regardless of edits
-    # (such as a removed speaker label) in the rest of the chunk.
-    for start, end, _ in pauses:
-        if start < 0 or end == len(source):
-            index = 0 if start < 0 else len(rows) - 1
-            row = rows[index] if rows else None
-            if (not isinstance(row, dict) or not isinstance(row.get("text"), str)
-                    or not spoken(row) or folded(row["text"]) != folded(source[start + 1:end])):
-                return max(index, 0)
+    def punctuation(text):
+        return set(unicodedata.normalize("NFKC", text)) & {"?", "!"}
 
-    closed = [(a, b) for a, b, _ in pauses if a >= 0 and b < len(source)]
-    if not closed:
+    texts, label_words = _get_pause_row_texts(rows, regions)
+    # A cut fixes the literal prefix or suffix. Keep its ellipsis in the
+    # ordered walk, so it cannot double as a neighbour's mark. Consume
+    # punctuation-only halves here, before inspecting the row's other marks.
+    required = []
+    first = 0
+    for start, end, _ in pauses:
+        if start >= 0 and end < len(source):
+            required.append((start, end))
+            continue
+        leading = start < 0
+        index = 0 if leading else len(rows) - 1
+        if not rows or not isinstance(rows[index], dict) or not spoken(rows[index]):
+            return max(index, 0)
+        text = remove_silent_word_characters(texts[index]).strip()
+        half = folded(source[start + 1:end])
+        part = text[:len(half)] if leading else text[-len(half):]
+        if folded(part) != half:
+            return index
+        if "…" in half:
+            required.append((start, end))
+        else:
+            texts[index] = text[len(half):] if leading else text[:-len(half)]
+            if leading:
+                first = end + 1
+    if not required:
         return None
 
-    first = int(pauses[0][0] < 0)
-    stop = len(rows) - int(pauses[-1][1] == len(source))
-    texts, offsets, marks = _get_pause_row_marks(rows, regions, first, stop)
-
-    # Several marks can share a word boundary. An earlier unquoted
-    # ellipsis may disappear, so skip it only when a spare mark remains.
-    boundaries = []
-    pos = words = 0
-    for start, end in closed:
-        gap = source[pos:start]
-        words += len(tokens(gap))
-        preceding = 0
-        limit = len(gap)
-        for match in reversed(list(_REPLY_ELLIPSIS.finditer(gap))):
-            if tokens(gap[match.end():limit]):
-                break
-            preceding += 1
-            limit = match.start()
-        boundaries.append((words, preceding, start, end))
-        pos = end + 1
-
-    remaining = Counter(boundary[0] for boundary in boundaries)
-    cursor = first
-    output = [folded(text) for text in texts]
-    speech = [r["text"] for r in regions if r["type"] == "SPOKEN"]
-    previous = None
-    for words, preceding, start, end in boundaries:
-        # Between pauses, an extra spoken copy cannot hide a narrated
-        # mark at the previous boundary. Allow the source's own marks.
-        if previous is not None and previous != words and marks[previous]:
-            gap = source[pos:start]
-            first_mark = _REPLY_ELLIPSIS.search(gap)
-            if not first_mark or tokens(gap[:first_mark.start()]):
-                for extra, _ in marks[previous]:
-                    if not spoken(rows[extra]) and not tokens(texts[extra]):
-                        return extra
-        previous, pos = words, end + 1
+    offsets, marks = _get_pause_row_marks(texts, label_words)
+    narration, heads, tails = _get_pause_word_roles(regions)
+    windows = _get_pause_windows(source, required, first)
+    cursor = int(first and not texts[0].strip())
+    for words, window in windows.items():
+        if not any(window):
+            continue
         candidates = marks[words]
-        for _ in range(min(preceding, len(candidates) - remaining[words])):
-            candidates.popleft()
-        remaining[words] -= 1
-        if not candidates:
-            index = max(cursor, bisect.bisect_left(offsets, words))
-            if index < len(offsets) and offsets[index] > words:
-                index -= 1
-            return max(0, min(len(rows) - 1, index))
-        index, mark = candidates.popleft()
-        if not spoken(rows[index]):
-            if preceding and offsets[index] < words and index + 1 < len(rows):
-                return index + 1
-            return index
-        # A saved row can also cover words. Apply the live region check
-        # so a pair of pauses cannot turn the intervening tag into speech.
-        if (index >= cursor and rows[index].get("type") == "SPOKEN" and tokens(texts[index])
-                and not _region_contains_entry(speech, texts[index])):
-            return index
-        cursor = index + 1
-        # Allow missing or reordered marks. Reject a question changed
-        # to an exclamation or handed to the narrator in its own row.
-        expected = set(folded(source[start + 1:end])) & {"?", "!"}
-        actual = set(folded(mark)) & {"?", "!"}
-        if expected and actual and expected.isdisjoint(actual):
-            return index
-        if expected - actual:
-            for adjacent in (index - 1, index + 1):
-                if (0 <= adjacent < len(rows) and output[adjacent] and set(output[adjacent]) <= expected
-                        and not spoken(rows[adjacent])):
-                    return adjacent
+        count = len(window) - window.count(None)
+        # Reserve a neighbouring quote's own ellipsis. If a single mark
+        # could still be part of that worded row, it cannot prove a pause.
+        for before, attached in ((True, tails.get(words)), (False, heads.get(words))):
+            if not attached or not candidates:
+                continue
+            if before and window[0] is None:
+                window = window[1:]
+            index, mark = candidates[0 if before else -1]
+            same_row = offsets[index] < words if before else offsets[index + 1] > words
+            expected, actual = punctuation(attached), punctuation(mark)
+            if expected and actual and expected.isdisjoint(actual):
+                continue
+            if spoken(rows[index]) and (same_row or len(candidates) > count):
+                if before:
+                    candidates.popleft()
+                    cursor = index + 1
+                else:
+                    candidates.pop()
+
+        for body in window:
+            if body is None:
+                # Optional narration can disappear. It cannot spend the
+                # next speaker's mark or a previous pause a second time.
+                if candidates and not spoken(rows[candidates[0][0]]):
+                    index, _ = candidates.popleft()
+                    cursor = index + 1
+                continue
+            if not candidates:
+                index = max(cursor, bisect.bisect_left(offsets, words))
+                if index < len(offsets) and offsets[index] > words:
+                    index -= 1
+                return max(0, min(len(rows) - 1, index))
+            index, mark = candidates.popleft()
+            if not spoken(rows[index]):
+                return index
+            # A later quote with the same words cannot license this row.
+            if rows[index].get("type") == "SPOKEN":
+                start, stop = offsets[index], offsets[index + 1]
+                if stop > start and (stop >= len(narration) or narration[stop] != narration[start]):
+                    return index
+            cursor = index + 1
+            expected, actual = punctuation(body), punctuation(mark)
+            if expected and actual and expected.isdisjoint(actual):
+                return index
+            if expected - actual:
+                for adjacent in (index - 1, index + 1):
+                    if 0 <= adjacent < len(rows) and not spoken(rows[adjacent]):
+                        other = folded(texts[adjacent])
+                        if other and set(other) <= expected:
+                            return adjacent
+        if words != next(reversed(windows)) and window[-1] is not None and candidates:
+            for extra, _ in candidates:
+                if not spoken(rows[extra]) and not tokens(texts[extra]):
+                    return extra
     return None
 
 

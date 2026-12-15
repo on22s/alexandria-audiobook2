@@ -438,6 +438,120 @@ class AutoQuoteGateTests(unittest.TestCase):
                 (rows[:missing] + rows[missing + 1:], False, False),
             ], prefix, missing)
 
+    def assert_pause_reply(self, chunk, rows, accepted, *, exact=None, counted=None, system=True,
+                           before=None, after=None, entry=None):
+        chunks = ([before[0]] if before else []) + [chunk] + ([after] if after else [])
+        self.params.model_system = system
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[int(bool(before))]
+        with self.subTest(chunks=chunks, rows=rows, system=system, path="live"):
+            report = worker.validate_segment_for_params(chunk, rows, self.params, analysis)
+            self.assertEqual(accepted, report["passed"], report["findings"])
+            if entry is not None:
+                self.assertIn(("quote_region_misclassified", entry),
+                              [(f["code"], f.get("entry_number")) for f in report["findings"]])
+        saved = (before[1] if before else []) + rows
+        counts = ([len(before[1])] if before else []) + [len(rows)]
+        decisions = [d[1] for d in worker.get_step1_quote_decisions(chunks, self.params)]
+        controls = dict(segment_controls=self.params, quote_resolutions=decisions,
+                        resolutions=[d or "clean" for d in decisions], segment_chunk_counts=counts)
+        for path, expected, options in (("exact", exact, {}), ("counted", counted, controls)):
+            with self.subTest(chunks=chunks, rows=rows, system=system, path=path):
+                self.assertEqual(accepted if expected is None else expected, pq.is_completed_prefix_matching(
+                    saved, chunks, len(counts), auto_quote_roles=True, model_system=system, **options))
+
+    def test_padded_pause_preserves_the_neighbouring_command(self):
+        chunk = "Tom looked over. ‘ …? ’ “Stop now!”"
+        for system in (False, True):
+            for role in ("SPOKEN", "NARRATOR"):
+                rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "…?"},
+                        {"type": role, "text": "Stop now!"}]
+                self.assert_pause_reply(chunk, rows, role == "SPOKEN", system=system)
+
+    def test_marks_at_one_position_belong_to_their_turns(self):
+        for lead, first, pause, tag, chunk in (
+                ("Tom looked over.", "Wait…", "…", "he said.", "Tom looked over. “Wait…” “…” he said."),
+                ("トムは見た。", "待って……", "……？", "と彼は言った。", "トムは見た。「待って……」「……？」と彼は言った。")):
+            start = [*narrated(lead), {"type": "SPOKEN", "text": first}]
+            self.assert_pause_reply(chunk, start + narrated(tag), False)
+            self.assert_pause_reply(chunk, start + narrated(pause, tag), False)
+            self.assert_pause_reply(chunk, [*start, {"type": "SPOKEN", "text": pause}, *narrated(tag)], True)
+        chunk = "He paused… “…!” “…? Wait.”"
+        for lead in ("He paused.", "He paused…"):
+            rows = [*narrated(lead), {"type": "SPOKEN", "text": "…!"}, {"type": "SPOKEN", "text": "…? Wait."}]
+            self.assert_pause_reply(chunk, rows, True, exact=lead.endswith("…"))
+            self.assert_pause_reply(chunk, rows[:1] + rows[2:], False)
+
+    def test_one_dot_run_cannot_supply_two_pauses(self):
+        chunk = "Tom looked over. “…” “…” he said."
+        for marks in (".. . .", ". . ..", ".. ..", "……", "…...", "...…", "… …"):
+            rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": marks}, *narrated("he said.")]
+            self.assert_pause_reply(chunk, rows, marks == "… …")
+        self.assert_pause_reply(chunk, [*narrated("Tom looked over."), {"type": "SPOKEN", "text": ".."},
+                                        {"type": "SPOKEN", "text": ".."}, *narrated("he said.")], True, exact=False)
+
+    def test_pause_row_cannot_borrow_later_spoken_words(self):
+        chunk = "Tom looked over. “…!” he said. “…?” she said. “he said.”"
+        lead = narrated("Tom looked over.")
+        end = [*narrated("she said."), {"type": "SPOKEN", "text": "he said."}]
+        for system in (False, True):
+            self.assert_pause_reply(chunk, [*lead, {"type": "SPOKEN", "text": "…! he said. …?"}, *end],
+                                    False, system=system)
+            self.assert_pause_reply(chunk, [*lead, {"type": "SPOKEN", "text": "…!"}, *narrated("he said."),
+                                            {"type": "SPOKEN", "text": "…?"}, *end], True, system=system)
+
+    def test_closed_and_split_pauses_each_need_their_own_marks(self):
+        half = {"type": "SPOKEN", "text": "…"}
+        closed = {"type": "SPOKEN", "text": "…!"}
+        for opener, closer in (*pq._PAIRED, ("‘", "’")):
+            for leading in (False, True):
+                if leading:
+                    chunk = f"…{closer} “…!” she said."
+                    before = (f"He left. {opener}?", [*narrated("He left."), {"type": "SPOKEN", "text": "?"}])
+                    after = None
+                else:
+                    chunk = f"He waited. “…!” {opener}…"
+                    before, after = None, f"?{closer} He left."
+                for marks, accepted in (([closed, half], True), ([half], False), ([closed], False),
+                                        ([*narrated("…!"), half], False), ([closed, *narrated("…")], False),
+                                        ([dict(half, text="… …!" if leading else "…! …")], True)):
+                    rows = marks[::-1] + narrated("she said.") if leading else narrated("He waited.") + marks
+                    self.assert_pause_reply(chunk, rows, accepted, system=False, before=before, after=after)
+
+        # A split half competes for a worded neighbour's mark too.
+        for separate in (False, True):
+            turn = dict(half, text="Wait… …" if separate else "Wait…")
+            self.assert_pause_reply("Tom looked over. “Wait…” “…", [*narrated("Tom looked over."), turn],
+                                    separate, system=False, after="?” he said.")
+            turn = dict(half, text="… … Wait." if separate else "… Wait.")
+            self.assert_pause_reply("…” “… Wait.” he said.", [turn, *narrated("he said.")], separate,
+                                    system=False, before=("He left. “?", [*narrated("He left."), dict(half, text="?")]))
+
+    def test_pause_punctuation_and_neighbouring_rows(self):
+        lead, tag = narrated("Tom looked over."), narrated("he said.")
+        pause = {"type": "SPOKEN", "text": "…"}
+        chunk = "Tom looked over. “…?” he said."
+        for mark in ("… !", "…-!", "… ?", "…-?"):
+            self.assert_pause_reply(chunk, [*lead, dict(pause, text=mark), *tag], mark.endswith("?"), exact=False)
+        for text in ("?", "\u2060"):
+            self.assert_pause_reply(chunk, [*lead, pause, *narrated(text), *tag], text != "?", exact=False)
+        for mark in ("…?!", "…!"):
+            self.assert_pause_reply("Tom looked over. “…?” ? he said.",
+                                    [*lead, dict(pause, text=mark), *narrated("?"), *tag], mark == "…?!", exact=False)
+        for middle in ([], narrated("…")):
+            self.assert_pause_reply("Tom looked over. “…” “…” he said.",
+                                    [*lead, pause, *middle, pause, *tag], not middle)
+        for role in ("SPOKEN", "NARRATOR"):
+            self.assert_pause_reply("…’. “…!” she said.", [dict(pause, type=role), *narrated("."),
+                                    dict(pause, text="…!"), *narrated("she said.")], role == "SPOKEN",
+                                    system=False, before=("He left. ‘?", [*narrated("He left."), dict(pause, text="?")]))
+
+    def test_retry_names_the_narrated_mark_or_the_missing_row(self):
+        chunk = "He looked over… “…” he said."
+        self.assert_pause_reply(chunk, narrated("He looked over… …", "he said."), False, entry=1)
+        self.assert_pause_reply(chunk, narrated("He looked over…", "he said."), False, entry=2)
+        self.assert_pause_reply(chunk, [*narrated("He looked over…"), {"type": "SPOKEN", "text": "…"},
+                                        *narrated("he said.")], True)
+
     def test_missing_pause_names_the_row_before_the_tag(self):
         chunk = "Tom looked over. “……” he said. “…?” she asked."
         rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "…"}, *narrated("he said."),
