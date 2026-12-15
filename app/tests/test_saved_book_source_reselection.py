@@ -298,6 +298,27 @@ class SavedBookSourceReselectionTests(SelectionFixture):
         self.assertEqual(['WARNING', 'WARNING'], [r.levelname for r in logs.records
                                                   if 'missing_binding' in r.getMessage()])
 
+    def test_missing_binding_warns_again_when_saved_bytes_change(self):
+        from book_state_transaction import _saved_book_origin_digest_locked
+        saved = self.library / 'Revised.json'
+        for content in (self.script_bytes, self.script_bytes + b'\n'):
+            saved.write_bytes(content)
+            digest = hashlib.sha256(content).hexdigest()
+            with self.assertLogs('book_state_transaction', level='WARNING') as logs:
+                for incoming in ('a', 'b'):
+                    self.assertIsNone(_saved_book_origin_digest_locked(
+                        str(self.root), str(self.library), str(saved), digest, incoming * 64))
+            self.assertEqual(1, len(logs.records))
+            self.assertIn('missing_binding', logs.output[0])
+
+    def test_different_upload_does_not_report_an_intact_saved_source_missing(self):
+        source = self.seed_saved_rendered_book()
+        with self.assertNoLogs('book_state_transaction', level='INFO'):
+            response = self.upload('A different story.', name='different.epub')
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertTrue(self.state().get('script_selection_pending'))
+        self.assertTrue(source.is_file())
+
     def test_aliased_saved_script_refusal_warns(self):
         from book_state_transaction import _saved_book_origin_digest_locked
         from direct_path_admission import is_plain_path
