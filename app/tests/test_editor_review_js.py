@@ -73,6 +73,71 @@ assert.strictEqual(panel.dataset.empty, 'true');
 assert(!status.textContent.includes('Ada: 2'));
 ''')
 
+    def test_missing_clip_guards_and_pending_clear_survive_redraw(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.delivery_clip_orphans = {Ada: 1};
+const point = {speaker:'Ada', from_uid:'gone', from_index:2, clip:'quiet'};
+snapshot.delivery_clip_missing = [point];
+context.API.get = async () => snapshot;
+const buttons = () => list.querySelectorAll('button');
+for (const invalid of [{delivery_book_token:null}, {delivery_chunks_revision:null},
+        {delivery_clip_missing:[{...point, from_index:1.5}]}]) {
+    context.API.get = async () => ({...snapshot, delivery_book_token:'c'.repeat(64),
+        delivery_chunks_revision:'d'.repeat(64), ...invalid});
+    await context.refreshEditorReview();
+    assert.strictEqual(buttons().length, 0);
+    assert(list.children.some(item => item.textContent.includes('Cannot clear')));
+}
+snapshot.delivery_book_token = 'c'.repeat(64);
+snapshot.delivery_chunks_revision = 'd'.repeat(64);
+context.API.get = async () => snapshot;
+await context.refreshEditorReview();
+assert(!list.textContent.includes('No saved findings'));
+let questions = 0, posts = 0, release;
+context.showConfirm = async () => { questions++; return true; };
+context.API.post = async () => { posts++; await new Promise(resolve => { release = resolve; }); };
+context.isEditorEditPending = () => true;
+buttons()[0].fire('click'); await tick();
+assert.strictEqual(questions, 0);
+context.isEditorEditPending = () => false;
+buttons()[0].fire('click'); await tick();
+assert.strictEqual(posts, 1);
+assert(buttons()[0].disabled);
+context.renderEditorQualityInbox();
+assert(buttons()[0].disabled);
+buttons()[0].fire('click'); await tick();
+assert.strictEqual(posts, 1);
+release(); await tick();
+assert(!buttons()[0].disabled);
+''')
+
+    def test_publication_warnings_open_review_and_clear_on_refresh(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+const details = el('editor-review-details', 'details');
+details.open = false;
+snapshot.pronunciation_rule_losses = [
+    {uid:'old-a', line:3, reason:'no_unique_match'},
+    {uid:'old-b', line:7, reason:'verification_failed'}
+];
+context.API.get = async () => snapshot;
+await context.refreshEditorReview();
+assert.strictEqual(details.open, true);
+assert.strictEqual(list.children.length, 2);
+assert(list.children[0].textContent.includes('old-a') && list.children[0].textContent.includes('3'));
+assert(list.children[0].textContent.includes('unique match'));
+assert(list.children[1].textContent.includes('old-b') && list.children[1].textContent.includes('verified'));
+assert.strictEqual(list.querySelectorAll('button').length, 0);
+assert(!list.textContent.includes('No saved findings'));
+snapshot.pronunciation_rule_losses = [];
+await context.refreshEditorReview();
+assert.strictEqual(list.children.length, 0);
+assert(list.textContent.includes('No saved findings'));
+''')
+
     def test_missing_delivery_controls_confirm_and_clear_only_the_selected_uid(self):
         self.run_js(r'''
 const snapshot = facts(), writes = [], questions = [];

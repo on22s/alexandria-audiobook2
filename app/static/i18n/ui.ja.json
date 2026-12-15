@@ -6721,6 +6721,8 @@
   "delivery.reason.unknown_clip": "不明な演技クリップです",
   "delivery.reason.voice_invalid": "音声タイムラインの形式が正しくありません",
   "delivery.refused-line": "チャンク {index}（{voice}：{reason}）",
+  "editor.review.queue.pronunciation-unmatched": "旧スクリプトの行 {line}（UID {uid}）の発音ルールを引き継げませんでした。対応する行を一意に特定できませんでした。",
+  "editor.review.queue.pronunciation-unverified": "旧スクリプトの行 {line}（UID {uid}）の発音ルールを引き継げませんでした。保存済みの行を検証できませんでした。",
   "editor.review.queue.delivery-orphans": "存在しない行に割り当てられた演技クリップ：{counts}。",
   "error.book.busy": "書籍を処理中です。しばらくしてから再試行してください。",
   "error.voice.delivery_clip_invalid_file": "有効な音声データが入った演技クリップを選択してください。",

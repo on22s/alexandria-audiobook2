@@ -18,6 +18,7 @@ MAX_BINDING_BYTES = 4096
 MAX_SOURCE_BINDING_HOPS = 8
 MAX_SELECTION_STATE_BYTES = 4 * 1024**2
 BINDING_NAME = 'annotated_script.selection_binding.json'
+RULE_LOSSES_NAME = 'annotated_script.pronunciation_losses.json'
 STALE_SOURCE_MESSAGE = 'Selected source changed during generation; preserving prior output'
 SELECTION_STATE_RESTORE_ADVICE = "Restore the active book's 'state.json' from a matching backup"
 
@@ -34,11 +35,13 @@ class PublicationProof(int):
     it never re-reads a mutable output/companion path after publication.
     """
 
-    def __new__(cls, moved, *, output_raw_sha256, output_entries_sha256, companions):
+    def __new__(cls, moved, *, output_raw_sha256, output_entries_sha256, companions,
+                pronunciation_rule_losses=()):
         proof = int.__new__(cls, moved)
         proof.output_raw_sha256 = output_raw_sha256
         proof.output_entries_sha256 = output_entries_sha256
         proof.companions = dict(companions)
+        proof.pronunciation_rule_losses = list(pronunciation_rule_losses)
         return proof
 
 
@@ -993,6 +996,33 @@ def _get_bound_generation_base(data_dir, state, source_path, source_sha256):
         return None
 
 
+def get_publication_rule_losses(data_dir, token):
+    """Read only warnings for this book and script under the book lock."""
+    from project_scope_files import capture_scope_file, MAX_SCRIPT_BYTES
+
+    try:
+        _, raw = capture_scope_file(data_dir, RULE_LOSSES_NAME, include_bytes=True)
+        if raw is None:
+            return []
+        report = json.loads(raw)
+        if not isinstance(report, dict) or report.get('book_token') != token:
+            return []
+        script, _ = capture_scope_file(data_dir, 'annotated_script.json', limit=MAX_SCRIPT_BYTES)
+        if not script['exists'] or script['sha256'] != report.get('script_sha256'):
+            return []
+        losses = report.get('pronunciation_rule_losses')
+        if isinstance(losses, list) and all(
+                isinstance(item, dict) and set(item) == {'line', 'uid', 'reason'}
+                and type(item['line']) is int and item['line'] > 0
+                and isinstance(item['uid'], str) and item['uid']
+                and item['reason'] in ('no_unique_match', 'verification_failed') for item in losses):
+            return losses
+    except (OSError, ValueError, RecursionError):
+        pass
+    logging.getLogger(__name__).warning('Cannot verify saved publication pronunciation warnings.')
+    return []
+
+
 def _apply_active_publication_locked(data_dir, replacements, old_script, *,
                                      before_replace=None, extra_removals=None):
     """Publish a script and its planned snapshot in one recoverable book transaction."""
@@ -1005,25 +1035,35 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
         if os.path.lexists(old) and (old.is_symlink() or not old.is_file()):
             raise ValueError('Existing chunk artifact requires inspection')
     removals = [chunks.name, journal.name]
+    losses = []
     if old_script is not None and (chunks.exists() or journal.exists()):
         from project import ProjectManager
-        from publication_chunks import get_publication_chunks
+        from publication_chunks import get_publication_plan
         manager = ProjectManager(str(data_dir), create_audio_dir=False)
         rows = manager._get_saved_chunks_locked()
         voices = replacements.get('voice_config.json')
-        planned = get_publication_chunks(
+        token = get_book_operation_token(data_dir)
+        planned, losses = get_publication_plan(
             manager, rows, _validated_script_entries(old_script),
             _validated_script_entries(replacements['annotated_script.json']),
-            get_book_operation_token(data_dir), json.loads(voices) if voices is not None else None)
+            token, json.loads(voices) if voices is not None else None)
         if planned is not None:
             replacements = {**replacements, chunks.name: json.dumps(
                 planned, ensure_ascii=False, indent=2, allow_nan=False).encode()}
             removals = [journal.name]
+    if losses:
+        report = {'book_token': token,
+                  'script_sha256': hashlib.sha256(replacements['annotated_script.json']).hexdigest(),
+                  'pronunciation_rule_losses': losses}
+        replacements = {**replacements, RULE_LOSSES_NAME: json.dumps(report, ensure_ascii=False).encode()}
+    elif os.path.lexists(Path(data_dir) / RULE_LOSSES_NAME):
+        removals.append(RULE_LOSSES_NAME)
     if extra_removals:
         for name in extra_removals:
             if name not in replacements and name not in removals:
                 removals.append(name)
     apply_book_state_locked(data_dir, replacements, removals, before_replace=before_replace)
+    return {'pronunciation_rule_losses': losses}
 
 
 def publish_active_cli_generation(data_dir, script_bytes, source_path, source_sha256, *,
@@ -1066,7 +1106,7 @@ def publish_active_cli_generation(data_dir, script_bytes, source_path, source_sh
                 if name in replacements:
                     raise ValueError(f'Active CLI publication cannot overwrite {name}')
                 replacements[name] = payload
-        _apply_active_publication_locked(
+        return _apply_active_publication_locked(
             data_dir, replacements, old_script,
             before_replace=before_replace, extra_removals=extra_removals)
 
@@ -1127,12 +1167,12 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
                                                          remap_voice_config, expected_voice_sha256)
             if moved:
                 replacements[voice.name] = voice_committed
-        _apply_active_publication_locked(data_dir, replacements, old_script if binding else None)
+        result = _apply_active_publication_locked(data_dir, replacements, old_script if binding else None)
         companions = {'aliases': _committed_identity(alias_capture or registry, alias_committed),
                       'voice': _committed_identity(voice if capture_voice else None, voice_committed)}
         raw_sha, entries_sha = _output_proof_values(new_script)
         return PublicationProof(moved, output_raw_sha256=raw_sha,
-                                output_entries_sha256=entries_sha, companions=companions)
+                                output_entries_sha256=entries_sha, companions=companions, **result)
 
 
 def updated_saved_binding(raw, old_script, new_script):
@@ -1371,4 +1411,4 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
             replacements[manifest_path.name] = json.dumps(
                 get_completed_three_pass_manifest(manifest, expected_run_id, script_bytes),
                 ensure_ascii=False, indent=2, allow_nan=False).encode()
-        _apply_active_publication_locked(data_dir, replacements, old_script, before_replace=before_replace)
+        return _apply_active_publication_locked(data_dir, replacements, old_script, before_replace=before_replace)

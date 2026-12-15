@@ -137,6 +137,76 @@ class PublicationTests(unittest.TestCase):
                 for row in old:
                     self.assertEqual(b'synthetic audio', (self.root / row['audio_path']).read_bytes())
 
+    def get_editor_losses(self):
+        from routers import editor
+        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
+                editor, 'project_manager', ProjectManager(str(self.root))):
+            return editor._get_editor_quality_sync(self.token).get('pronunciation_rule_losses')
+
+    def test_lost_rules_reach_the_publisher_and_editor_without_source_text(self):
+        for mode in ('app', 'review', 'cli'):
+            with self.subTest(mode=mode):
+                old = self.seed(LINES)
+                entries = [{**LINES[0], 'text': 'A different sentence.'}, LINES[1]]
+                expected = [dict(line=1, uid=old[0]['uid'], reason='no_unique_match')]
+                with self.assertLogs('publication_chunks', 'WARNING') as messages:
+                    if mode == 'app':
+                        result = binding.publish_generated_script(str(self.root), self.token, str(self.source),
+                            self.digest, encode(entries), expected_run_id='f'*32)
+                    elif mode == 'review':
+                        result = binding.publish_controlled_script_edit(
+                            str(self.root), self.script.read_bytes(), encode(entries))
+                        self.assertEqual(0, result)
+                    else:
+                        result = binding.publish_active_cli_generation(str(self.root), encode(entries),
+                            str(self.source), self.digest, expected_token=self.token, before_replace=None)
+                for text in (LINES[0]['text'], entries[0]['text'], 'Ahn'):
+                    self.assertNotIn(text, str(messages.output))
+                losses = (getattr(result, 'pronunciation_rule_losses', None) if mode == 'review'
+                          else (result or {}).get('pronunciation_rule_losses'))
+                self.assertEqual(expected, losses)
+                self.assertEqual(expected, self.get_editor_losses())
+                rows = self.manager.load_chunks()
+                self.assert_fresh(rows[0], old)
+                self.assertEqual(old[1], rows[1])
+                current = self.script.read_bytes()
+                self.script.write_bytes(encode(LINES))
+                self.assertEqual([], self.get_editor_losses())
+                self.script.write_bytes(current)
+                state = self.root / 'state.json'
+                saved = state.read_bytes()
+                state.write_bytes(encode({**json.loads(saved), 'book_generation': 'two'}))
+                from book_state_transaction import get_book_operation_token
+                with patch.object(self, 'token', get_book_operation_token(self.root)):
+                    self.assertEqual([], self.get_editor_losses())
+                state.write_bytes(saved)
+                self.assertEqual(expected, self.get_editor_losses())
+                binding.publish_controlled_script_edit(str(self.root), current, current)
+                self.assertEqual([], self.get_editor_losses())
+
+    def test_no_retained_rows_still_report_ambiguous_and_unverified_old_uids(self):
+        entries = [LINES[0], *LINES]
+        old = self.seed(entries)
+        (self.root / old[2]['audio_path']).unlink()
+        new = self.publish('review', entries)
+        for row in new:
+            self.assert_fresh(row, old)
+        self.assertEqual([dict(line=i + 1, uid=row['uid'],
+                              reason='no_unique_match' if i < 2 else 'verification_failed')
+                          for i, row in enumerate(old)], self.get_editor_losses())
+
+    def test_failed_publication_preserves_the_previous_warning(self):
+        old = self.seed(LINES)
+        self.publish('review', LINES[1:])
+        expected = [dict(line=1, uid=old[0]['uid'], reason='no_unique_match')]
+        self.assertEqual(expected, self.get_editor_losses())
+        def interrupt():
+            raise ValueError('refuse publication')
+        with self.assertRaisesRegex(ValueError, 'refuse publication'):
+            binding.publish_active_cli_generation(str(self.root), encode(LINES[1:]),
+                str(self.source), self.digest, expected_token=self.token, before_replace=interrupt)
+        self.assertEqual(expected, self.get_editor_losses())
+
     def test_changed_line_only_starts_fresh(self):
         for mode in MODES:
             for change in (dict(text='The bridge was open.'), dict(speaker='Carl'), dict(instruct='Firmly.'),

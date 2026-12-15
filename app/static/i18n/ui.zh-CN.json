@@ -6721,6 +6721,8 @@
   "delivery.reason.unknown_clip": "未知的演绎片段",
   "delivery.reason.voice_invalid": "声音时间线格式有误",
   "delivery.refused-line": "分块 {index}（{voice}：{reason}）",
+  "editor.review.queue.pronunciation-unmatched": "无法沿用原第 {line} 行（UID {uid}）的发音规则。未找到唯一匹配的行。",
+  "editor.review.queue.pronunciation-unverified": "无法沿用原第 {line} 行（UID {uid}）的发音规则。无法验证已保存的行。",
   "editor.review.queue.delivery-orphans": "分配给已不存在的行的演绎片段：{counts}。",
   "error.book.busy": "本书正在处理中，请稍后重试。",
   "error.voice.delivery_clip_invalid_file": "请选择包含有效音频的演绎片段。",

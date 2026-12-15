@@ -1377,6 +1377,49 @@ class HtmlContextTests(unittest.TestCase):
                           {"model": "story", "role": "speech", "speaker": "DANA"}],
                          [v.get("html_choice") for v in views])
 
+    def test_markup_changes_only_its_own_duplicate_reading(self):
+        from narration_markup_edit import apply_saved_narration_markup, get_saved_narration_markup_preview
+        from project import ProjectManager
+        rows = [{"text": "<br>[[pause:200ms]]", "speaker": speaker,
+                 "html_choice": {"model": model, "role": "system"}}
+                for speaker, model in (("NARRATOR", "html"), ("SYSTEM", "story"))]
+        with tempfile.TemporaryDirectory() as root:
+            manager = ProjectManager(root)
+            atomic_json_write(rows, manager.script_path)
+            with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(
+                    editor, "project_manager", manager):
+                chunks = manager.load_chunks()
+                uid = chunks[0]["uid"]
+                token = books.get_book_operation_token(root)
+                preview = get_saved_narration_markup_preview(manager, 0, token, uid)
+                args = (manager, 0, token, uid, preview["binding"], "apply")
+                result = editor._apply_chunk_edit(apply_saved_narration_markup, *args, recover=False)
+                self.assertEqual("applied", result["status"])
+                saved = ProjectManager(root).load_chunks()
+                self.assertEqual(preview["spoken_text"], saved[0]["text"])
+                views = editor._get_editor_chunk_views(saved, token)
+                self.assertNotIn("html_choice", views[0])
+                self.assertEqual("story", views[1].get("html_choice", {}).get("model"))
+                self.assertEqual("already_applied", apply_saved_narration_markup(*args)["status"])
+
+    def test_unbound_survivor_and_mixed_rows_never_guess_a_reading(self):
+        from project import ProjectManager
+        rows = [{"text": "<input disabled>", "speaker": speaker,
+                 "html_choice": {"model": model, "role": "system"}}
+                for speaker, model in (("NARRATOR", "html"), ("SYSTEM", "story"))]
+        with tempfile.TemporaryDirectory() as root:
+            manager = ProjectManager(root)
+            atomic_json_write(rows, manager.script_path)
+            with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(
+                    editor, "project_manager", manager):
+                first, second = manager.load_chunks()
+                self.assertNotIn("source_entry_indices", second)
+                self.assertNotIn("html_choice", editor._get_editor_chunk_views([second], "book")[0])
+                mixed = [dict(second, source_entry_indices=[1]), first]
+                views = editor._get_editor_chunk_views(mixed, "book")
+                self.assertEqual("story", views[0]["html_choice"]["model"])
+                self.assertNotIn("html_choice", views[1])
+
     def test_editor_keeps_the_surviving_reading_across_delete_reload_and_undo(self):
         from project import ProjectManager
         rows = [{"text": "<input disabled>", "speaker": speaker,

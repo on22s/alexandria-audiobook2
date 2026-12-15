@@ -743,6 +743,39 @@ class VoiceRouteTests(unittest.TestCase):
             self.assertEqual("error.voice.delivery_clip_unreadable", response.json()["message_key"])
             self.assertEqual(original, config.read_bytes())
 
+    def test_two_missing_assignments_clear_one_and_keep_the_live_line(self):
+        from routers import editor
+        with delivery_book({}, ["ALICE"] * 5) as (_, manager), ExitStack() as stack:
+            config = Path(manager.voice_config_path)
+            config.write_text(json.dumps(bind_clips({"ALICE": alice()})))
+            client, token = self.client(stack)
+            stack.enter_context(patch.object(editor, "project_manager", manager))
+            stack.enter_context(patch.object(editor, "SCRIPT_PATH", manager.script_path))
+            app = FastAPI()
+            app.include_router(editor.router)
+            review = stack.enter_context(TestClient(app))
+            book = review.get("/api/chunks/status").json()["book_token"]
+            url = "/api/voices/ALICE/delivery_lines"
+            result = client.post(url, json={"book_token": token,
+                "lines": [line(1, uid="u1"), line(3, "shout", uid="u3")]})
+            self.assertEqual(200, result.status_code, result.text)
+            for index in (3, 1):
+                result = review.delete(f"/api/chunks/{index}", params={
+                    "expected_book_token": book, "expected_uid": f"u{index}"})
+                self.assertEqual(200, result.status_code, result.text)
+            live = line(1, "shout", uid="u2")
+            result = client.post(url, json={"book_token": token, "lines": [live]})
+            self.assertEqual(200, result.status_code, result.text)
+            data = review.get("/api/chunks/quality", params={"expected_book_token": book}).json()
+            self.assertEqual({"ALICE": 2}, data["delivery_clip_orphans"])
+            self.assertEqual(["u1", "u3"], sorted(p["from_uid"] for p in data.get("delivery_clip_missing", [])))
+            clear = {"book_token": data["delivery_book_token"], "lines": [line(1, None, "u1")],
+                     "expected_chunks_revision": data["delivery_chunks_revision"]}
+            result = client.post(url, json=clear)
+            self.assertEqual(200, result.status_code, result.text)
+            self.assertCountEqual([live, line(3, "shout", uid="u3")],
+                                  json.loads(config.read_text())["ALICE"]["delivery_lines"])
+
     def test_review_can_clear_a_deleted_assignment_but_not_an_undone_deletion(self):
         from routers import editor
         with delivery_book({}, ["ALICE"] * 3) as (root, manager), ExitStack() as stack:

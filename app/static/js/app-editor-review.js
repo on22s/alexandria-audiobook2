@@ -460,6 +460,8 @@ function createEditorQualityRow() {
     return {item, button};
 }
 
+const pendingDeliveryClears = new Set();
+
 function renderMissingDeliveryClips(list, review) {
     for (const point of review.delivery_clip_missing || []) {
         const {item, button} = createEditorQualityRow();
@@ -468,12 +470,15 @@ function renderMissingDeliveryClips(list, review) {
         if (!point.from_uid || !Number.isSafeInteger(point.from_index) || !review.delivery_book_token || !review.delivery_chunks_revision) {
             item.textContent = t('editor.review.queue.delivery-unavailable', '{speaker} · {clip} · missing line {line}. Cannot clear without a verified line ID.', values);
         } else {
+            button.value = JSON.stringify([review.book_token, point.speaker, point.from_uid]);
+            button.disabled = pendingDeliveryClears.has(button.value);
             button.textContent = t('editor.review.queue.delivery-clear', 'Clear {clip} for {speaker} · missing line {line} · UID {uid}', values);
             button.addEventListener('click', async () => {
-                if (!button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
+                if (button.disabled || !button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
                 const message = t('editor.review.queue.delivery-confirm', 'Clear {clip} for {speaker} from missing line {line} (UID {uid})? Restoring the line will no longer restore this assignment.', values);
                 if (!await showConfirm(message, {danger: true})) { return; }
-                if (!button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
+                if (button.disabled || !button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
+                pendingDeliveryClears.add(button.value);
                 button.disabled = true;
                 try {
                     await API.post('/api/voices/' + encodeURIComponent(point.speaker) + '/delivery_lines', {
@@ -484,6 +489,7 @@ function renderMissingDeliveryClips(list, review) {
                     showActionError(t('editor.review.queue.delivery-failed', 'Could not confirm delivery clip removal.'), error,
                         t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
                 } finally {
+                    pendingDeliveryClears.delete(button.value);
                     if (review.book_token === chunkSnapshotBookToken) { await refreshEditorReview(); }
                 }
             });
@@ -517,7 +523,8 @@ function renderEditorQualityInbox(resetLimit = false) {
     const rows = editorReviewData.rows.map(row => ({...row, issues: [...row.issues,
         ...(row.audio === 'present' && (!row.speech || row.speech === 'not_checked') && !row.issues.includes('speech_historical') ? ['speech_not_checked'] : [])]}));
     const orphans = Object.entries(editorReviewData.delivery_clip_orphans || {});
-    const actionable = rows.some(row => row.issues.length) || !!editorReviewData.outlier_error || orphans.length > 0;
+    const losses = editorReviewData.pronunciation_rule_losses || [];
+    const actionable = losses.length > 0 || rows.some(row => row.issues.length) || !!editorReviewData.outlier_error || orphans.length > 0;
     if (phoneStatus) { phoneStatus.textContent = t('editor.phone.summary', '{count} lines need review. Unrendered or unchecked lines are not approved.', {count: rows.filter(row => row.issues.length).length}); }
     if (panel) { panel.dataset.empty = String(!actionable); }
     if (details) {
@@ -543,14 +550,25 @@ function renderEditorQualityInbox(resetLimit = false) {
     more.hidden = shown.length === matches.length;
     const chunkNames = new Map(cachedChunks.map(chunk => [chunk.uid, chunk.speaker || chunk.type || 'Unknown speaker']));
     const chunksByUid = new Map(cachedChunks.map(chunk => [chunk.uid, chunk]));
-    const signature = JSON.stringify([editorReviewData.book_token, editorReviewData.revision, filter,
+    const signature = JSON.stringify([editorReviewData.book_token, editorReviewData.revision, filter, losses,
         editorReviewData.delivery_clip_missing, editorReviewData.delivery_book_token, editorReviewData.delivery_chunks_revision,
         shown.map(row => [row.id, row.uid, row.issues, row.speech, chunkNames.get(row.uid), chunksByUid.get(row.uid)?.audio_revision,
             chunksByUid.get(row.uid)?.take])]);
-    if (signature === editorReviewListSignature) { list.querySelectorAll('button').forEach(button => { button.disabled = false; }); return; }
+    if (signature === editorReviewListSignature) {
+        list.querySelectorAll('button').forEach(button => { button.disabled = pendingDeliveryClears.has(button.value); });
+        return;
+    }
     editorReviewListSignature = signature;
     list.removeAttribute('data-i18n');
     list.replaceChildren();
+    for (const loss of losses) {
+        const item = document.createElement('div');
+        item.className = 'editor-quality-row';
+        item.textContent = loss.reason === 'no_unique_match'
+            ? t('editor.review.queue.pronunciation-unmatched', 'Pronunciation rules for old line {line} (UID {uid}) could not move. There was no unique match.', loss)
+            : t('editor.review.queue.pronunciation-unverified', 'Pronunciation rules for old line {line} (UID {uid}) could not move. The saved line could not be verified.', loss);
+        list.appendChild(item);
+    }
     renderMissingDeliveryClips(list, editorReviewData);
     if (!matches.length && list.children.length) { return; }
     if (!matches.length) { setUiMessage(list, 'editor.review.queue.empty', 'No saved findings in this view. This does not establish that all lines are correct or checked.'); return; }

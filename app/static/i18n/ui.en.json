@@ -1517,6 +1517,8 @@
   "editor.review.queue.issue-count": "{count} {label}",
   "editor.review.queue.no-controls": "Take comparison controls are unavailable. Reload the page.",
   "editor.review.queue.not-recorded": "not recorded",
+  "editor.review.queue.pronunciation-unmatched": "Pronunciation rules for old line {line} (UID {uid}) could not move. There was no unique match.",
+  "editor.review.queue.pronunciation-unverified": "Pronunciation rules for old line {line} (UID {uid}) could not move. The saved line could not be verified.",
   "editor.review.queue.stale": "Saved review facts are unavailable or out of date. Refresh review; any displayed findings are from an earlier reading.",
   "editor.review.queue.summary": "{lines} lines needing review ({saved} with saved findings; others lack current evidence) · {issues}. Voice checks: {unmeasured} unmeasured, {unavailable} unavailable. Acoustic checks: {outlier_unmeasured} unmeasured, {outlier_unavailable} incomplete/unavailable. Audio file presence does not certify sound quality.",
   "editor.review.queue.takes": "Review retained takes",
