@@ -5535,6 +5535,40 @@ _REPLY_ELLIPSIS = re.compile(r"(?:[.…．]{2,}|[.．](?:\s+[.．])+|[…‥⋯]
 _REPLY_PAUSE = re.compile(r"[?!？！]{0,2}" + _REPLY_ELLIPSIS.pattern + r"[?!？！]{0,2}")
 
 
+def _get_pause_row_marks(rows, regions, first, stop):
+    """Index reply ellipses by the number of words before each mark."""
+    # Count printed labels once, even when a save joins a name to the
+    # first word. Only marks in the reply body can supply a pause.
+    texts = [row["text"] if isinstance(row, dict) and isinstance(row.get("text"), str) else "" for row in rows]
+    label_words = [0] * len(rows)
+    labels = {r["source_label"] for r in regions if r.get("source_label")}
+    if labels:
+        retained = {r["source_label"] + r["text"]: r for r in regions if r.get("source_label")}
+        rewrite = _get_label_rewritten_source(rows, regions) is not None
+        for i, row in enumerate(rows):
+            if texts[i] in retained:
+                region = retained[texts[i]]
+                texts[i] = region["text"]
+                label_words[i] = len(tokens(region["source_label"]))
+            elif rewrite and isinstance(row, dict):
+                label = row.get("source_label")
+                if isinstance(label, str) and label in labels:
+                    label_words[i] = len(tokens(label))
+
+    # Use the token gate's word offsets, including words inside a row.
+    sizes = (label_words[i] + len(tokens(text)) for i, text in enumerate(texts))
+    offsets = list(itertools.accumulate(sizes, initial=0))
+    marks = defaultdict(deque)
+    for index in range(first, stop):
+        words = offsets[index] + label_words[index]
+        pos = 0
+        for match in _REPLY_PAUSE.finditer(texts[index]):
+            words += len(tokens(texts[index][pos:match.start()]))
+            marks[words].append((index, match.group()))
+            pos = match.end()
+    return texts, offsets, marks
+
+
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     """Check the spoken marks at each quoted pause, ignoring punctuation edits in prose."""
     def folded(text):
@@ -5558,27 +5592,9 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     if not closed:
         return None
 
-    # Use the token gate's word offsets. Marks within a row share its
-    # role, but can fall on different sides of its words. Restore printed
-    # labels for counting only when the gate compares label-free rows.
-    texts = [row["text"] if isinstance(row, dict) and isinstance(row.get("text"), str) else "" for row in rows]
-    if _get_label_rewritten_source(rows, regions) is not None:
-        labels = {r["source_label"] for r in regions if r.get("source_label")}
-        for i, row in enumerate(rows):
-            label = row.get("source_label") if isinstance(row, dict) else None
-            if isinstance(label, str) and label in labels:
-                texts[i] = _REPLY_ELLIPSIS.sub(" ", label) + " " + texts[i]
-    offsets = list(itertools.accumulate((len(tokens(text)) for text in texts), initial=0))
     first = int(pauses[0][0] < 0)
     stop = len(rows) - int(pauses[-1][1] == len(source))
-    marks = defaultdict(deque)
-    for index in range(first, stop):
-        words = offsets[index]
-        pos = 0
-        for match in _REPLY_PAUSE.finditer(texts[index]):
-            words += len(tokens(texts[index][pos:match.start()]))
-            marks[words].append((index, match.group()))
-            pos = match.end()
+    texts, offsets, marks = _get_pause_row_marks(rows, regions, first, stop)
 
     # Several marks can share a word boundary. An earlier unquoted
     # ellipsis may disappear, so skip it only when a spare mark remains.
@@ -5600,7 +5616,19 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     remaining = Counter(boundary[0] for boundary in boundaries)
     cursor = first
     output = [folded(text) for text in texts]
+    speech = [r["text"] for r in regions if r["type"] == "SPOKEN"]
+    previous = None
     for words, preceding, start, end in boundaries:
+        # Between pauses, an extra spoken copy cannot hide a narrated
+        # mark at the previous boundary. Allow the source's own marks.
+        if previous is not None and previous != words and marks[previous]:
+            gap = source[pos:start]
+            first_mark = _REPLY_ELLIPSIS.search(gap)
+            if not first_mark or tokens(gap[:first_mark.start()]):
+                for extra, _ in marks[previous]:
+                    if not spoken(rows[extra]) and not tokens(texts[extra]):
+                        return extra
+        previous, pos = words, end + 1
         candidates = marks[words]
         for _ in range(min(preceding, len(candidates) - remaining[words])):
             candidates.popleft()
@@ -5611,11 +5639,16 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                 index -= 1
             return max(0, min(len(rows) - 1, index))
         index, mark = candidates.popleft()
-        cursor = index + 1
         if not spoken(rows[index]):
             if preceding and offsets[index] < words and index + 1 < len(rows):
                 return index + 1
             return index
+        # A saved row can also cover words. Apply the live region check
+        # so a pair of pauses cannot turn the intervening tag into speech.
+        if (index >= cursor and rows[index].get("type") == "SPOKEN" and tokens(texts[index])
+                and not _region_contains_entry(speech, texts[index])):
+            return index
+        cursor = index + 1
         # Allow missing or reordered marks. Reject a question changed
         # to an exclamation or handed to the narrator in its own row.
         expected = set(folded(source[start + 1:end])) & {"?", "!"}

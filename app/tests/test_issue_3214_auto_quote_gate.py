@@ -325,6 +325,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ([lead, pause, tag], False, False),
             ]),
             ("Tom looked over. “…” he said. “…” she said.", [
+                ([lead, speech("… he said. …"), narrator("she said.")], False, False),
+                ([lead, pause, narrator("…"), tag, pause, narrator("she said.")], False, False),
                 ([lead, speech("… …"), tag, narrator("she said.")], False, False),
                 ([lead, narrator("… …"), tag, narrator("she said.")], False, False),
             ]),
@@ -364,6 +366,15 @@ class AutoQuoteGateTests(unittest.TestCase):
                              ("“…?”", "…？"), ("“…!”", "…！"), ("“…!?”", "…?!"), ("“…?”", "…")):
             start, end = ("トムは見た。", "と彼は言った。") if quote == "「…？」" else ("Tom looked over.", "he said.")
             cases.append((f"{start} {quote} {end}", twins([narrator(start), speech(reply), narrator(end)], 1, False)))
+        cases.append(("Tom looked over. “…” … he said. “…” she said.",
+                      twins([lead, pause, narrator("…"), tag, pause, narrator("she said.")], 4, True)))
+        for meta in ({}, {"source_label": "Mara"}):
+            cases.append(("Intro.\n\nMara「Wait!」\n\nShe left. “…?”",
+                          [([narrator("Intro."), dict(speech("MaraWait!"), **meta),
+                             narrator("She left."), speech("…?")], False, True)]))
+            cases.append(("Intro.\n\nMara「…？」\n\nShe left.",
+                          [([narrator("Intro."), dict(speech("Mara…？"), **meta),
+                             narrator("She left.")], False, True)]))
         for marks in ("！…", "!…", "…-"):
             cases.append((f"Tom looked over. “{marks}” he said.", twins([lead, speech(marks), tag], 1, True)))
         for marks in ("…? Later", "…A", "....?"):
@@ -439,6 +450,13 @@ class AutoQuoteGateTests(unittest.TestCase):
                     report = worker.validate_segment_for_params(chunk, reply, self.params)
                     self.assertIn(("quote_region_misclassified", index + 1),
                                   [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+        # Both rows match the last narration region. Only the first lost a pause.
+        chunk = "He waited. “…” She left. He waited. She left."
+        rows = narrated("He waited. She left.", "He waited. She left.")
+        report = worker.validate_segment_for_params(chunk, rows, self.params)
+        self.assertIn(("quote_region_misclassified", 1),
+                      [(f["code"], f.get("entry_number")) for f in report["findings"]])
 
         for original, expected in (("Tom stopped.", 1), ("Tom stopped…", 2)):
             chunk = original + " “…” he said."
