@@ -33,6 +33,7 @@ from core import (
 )
 from utils import secure_filename
 from diagnostics import redact_text
+from review_startup import get_safe_file_name
 from preparer_numeric_settings import (validate_preparer_numeric_booleans,
                                        validate_preparer_numeric_settings)
 from preparer_enrichment_settings import validate_preparer_enrichment_settings
@@ -640,7 +641,7 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
         state = process_state["batch_preparer"]
         state["running"] = True
         state["logs"] = [f"Starting batch of {len(request.tasks)} tasks..."]
-        state["tasks"] = [{"audio": t.audio_filename, "status": "pending"} for t in request.tasks]
+        state["tasks"] = [{"audio": get_safe_file_name(t.audio_filename), "status": "pending"} for t in request.tasks]
         state["current_task_idx"] = -1
 
         existing_outputs = set()
@@ -672,19 +673,25 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
             state["current_task_idx"] = i
             state["tasks"][i]["status"] = "running"
 
+            safe_audio_label = get_safe_file_name(task.audio_filename)
             audio_filename = secure_filename(task.audio_filename)
             audio_path = os.path.join(UPLOADS_DIR, audio_filename) if audio_filename else None
             if not audio_path or not os.path.exists(audio_path):
-                state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — audio not found: {task.audio_filename}")
+                state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — audio not found: {safe_audio_label}")
                 state["tasks"][i]["status"] = "failed"
                 continue
 
-            state["logs"].append(f"--- [{i+1}/{len(request.tasks)}] {task.audio_filename} ---")
+            state["logs"].append(f"--- [{i+1}/{len(request.tasks)}] {safe_audio_label} ---")
 
             # Sanitize output filename to prevent path traversal
+            safe_output_label = (
+                "(empty)" if not (task.output_filename or "").strip()
+                else get_safe_file_name(task.output_filename)
+            )
             safe_output = secure_filename(task.output_filename)
             if not safe_output:
-                state["logs"].append(f"[{i+1}] Skipping — invalid output filename: {task.output_filename}")
+                state["logs"].append(
+                    f"[{i+1}] Skipping — invalid output filename: {safe_output_label}")
                 state["tasks"][i]["status"] = "failed"
                 continue
 
@@ -694,7 +701,8 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
             counter = 1
             while _get_preparer_name_key(candidate) in existing_outputs:
                 if counter > 1000:
-                    state["logs"].append(f"[{i+1}] Skipping — too many filename collisions for: {safe_output}")
+                    state["logs"].append(
+                        f"[{i+1}] Skipping — too many filename collisions for: {safe_output_label}")
                     state["tasks"][i]["status"] = "failed"
                     candidate = None
                     break
@@ -728,10 +736,10 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 break
             elif rc == 0:
                 state["tasks"][i]["status"] = "done"
-                state["logs"].append(f"[{i+1}] Done: {task.audio_filename}")
+                state["logs"].append(f"[{i+1}] Done: {safe_audio_label}")
             else:
                 state["tasks"][i]["status"] = "failed"
-                state["logs"].append(f"[{i+1}] Failed (exit {rc}): {task.audio_filename}")
+                state["logs"].append(f"[{i+1}] Failed (exit {rc}): {safe_audio_label}")
 
         state["running"] = False
         state["logs"].append("Batch processing finished.")
