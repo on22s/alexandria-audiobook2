@@ -10,7 +10,8 @@ import uuid
 from typing import Literal
 from chunk_status_journal import is_active_script_output
 from generation_checkpoint_shards import (GenerationCheckpointShards,
-    load_generation_shard_checkpoint, remove_generation_shard_checkpoint)
+    get_generation_checkpoint_artifacts, load_generation_shard_checkpoint,
+    remove_generation_shard_checkpoint)
 import os
 import sys
 import json
@@ -267,17 +268,34 @@ def publish_completed_generation(output_path, entries, manifest, input_path, inp
         data_dir = get_runtime_data_dir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if is_active_script_output(data_dir, output_path):
         from script_selection_binding import publish_active_cli_generation
+        script_bytes = json.dumps(entries, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
+        completed_manifest = get_completed_quality_manifest(
+            manifest, input_sha256, hashlib.sha256(script_bytes).hexdigest())
+        quality_rel = os.path.basename(get_generation_quality_path(output_path))
+        checkpoint_path = os.path.join(data_dir, os.path.basename(get_generation_checkpoint_path(output_path)))
+        checkpoint_removals = [
+            os.path.basename(path)
+            for path in get_generation_checkpoint_artifacts(checkpoint_path)
+        ]
+        manifest_bytes = json.dumps(
+            completed_manifest, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
         publish_active_cli_generation(
-            data_dir, json.dumps(entries, ensure_ascii=False, indent=2, allow_nan=False).encode(),
-            input_path, input_sha256, expected_token=expected_token,
-            before_replace=lambda: require_unchanged_source(input_path, input_sha256))
-    else:
-        atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)
-    save_generation_quality_manifest(output_path, {
-        **manifest, 'status': 'complete',
-        'completion_artifact': {'version': 1, 'input_sha256': input_sha256,
-                                'output_sha256': get_file_sha256(output_path)},
-    })
+            data_dir, script_bytes, input_path, input_sha256, expected_token=expected_token,
+            before_replace=lambda: require_unchanged_source(input_path, input_sha256),
+            extra_replacements={quality_rel: manifest_bytes},
+            extra_removals=checkpoint_removals,
+            extra_locks=[checkpoint_path])
+        return
+    atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)
+    save_generation_quality_manifest(output_path, get_completed_quality_manifest(
+        manifest, input_sha256, get_file_sha256(output_path)))
+
+
+def get_completed_quality_manifest(manifest, input_sha256, output_sha256):
+    """-> a copy of a verified quality manifest, completed for one published output."""
+    return {**manifest, 'status': 'complete',
+            'completion_artifact': {'version': 1, 'input_sha256': input_sha256,
+                                    'output_sha256': output_sha256}}
 
 
 def passes_final_generation_gate(whole_quality, preflight, unresolved_repairs=None):

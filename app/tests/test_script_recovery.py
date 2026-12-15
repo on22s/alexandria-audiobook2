@@ -22,6 +22,7 @@ from generate_script import LLMGenParams
 from pass_quality import split_outer_quote_regions
 from routers import script as script_module
 from three_pass_generate import (get_prepared_source, get_segment_chunk_records,
+                                 get_step1_quote_resolutions,
                                  three_pass_checkpoint_path, three_pass_fingerprint,
                                  three_pass_manifest_path, validate_three_pass_checkpoint)
 from utils import atomic_json_write
@@ -114,11 +115,16 @@ def _write_fingerprinted_attribute_run(tmp, source_text, entries, roster=('HOLME
     segmented = ([{'type': 'NARRATOR', 'text': 'Prelude.'}] + list(entries)
                  + [{'type': 'NARRATOR', 'text': remainder}])
     done = receipt['chunk_count']
+    chunk_texts = [row['text'] for row in script_module._get_admitted_chunk_records(prepared, receipt['spec'])]
+    resolutions = [
+        label or 'clean' for label in get_step1_quote_resolutions(
+            chunk_texts, script_module.get_spec_segment_controls(receipt['spec']), done)
+    ]
     atomic_json_write({
         'fingerprint': fingerprint, 'run_id': receipt['run_id'],
         'run_spec_sha256': receipt['sha256'],
         'status': 'failed', 'failed_pass': 'attribute',
-        'chunks': [{'index': index + 1, 'resolution': 'clean'} for index in range(done)],
+        'chunks': [{'index': index + 1, 'resolution': resolutions[index]} for index in range(done)],
         'counts': {}, 'passes': {}, 'diagnostic_failures': [],
         'progress': {'chunks_total': done, 'chunks_attempted': done,
                      'chunks_completed': done, 'source_words': len(stripped.split()),
@@ -133,7 +139,7 @@ def _write_fingerprinted_attribute_run(tmp, source_text, entries, roster=('HOLME
             script_module.run_spec_receipt.get_checkpoint_spec_digest(receipt),
         'segmented': segmented,
         'named': [{'text': 'Prelude.', 'speaker': 'NARRATOR'}] + [None] * (len(segmented) - 1),
-        'annotated': [], 'resolutions': ['clean'] * done, 'elapsed_s': {}, 'diagnostic_failures': [],
+        'annotated': [], 'resolutions': resolutions, 'elapsed_s': {}, 'diagnostic_failures': [],
         'failed': {'pass': 'attribute',
                    'indices': (failed_indices if failed_indices is not None
                                else list(range(1, len(entries) + 1))),
@@ -207,9 +213,18 @@ def _write_fingerprinted_pass_run(tmp, pass_name):
     _write_run_receipt(tmp, source_text)
     receipt = script_module.run_spec_receipt.load_receipt(tmp)
     fingerprint = receipt['fingerprint']
+    if pass_name == 'segment':
+        resolutions = ['fail']
+    else:
+        prepared, _ = get_prepared_source(book, False, owning_root=tmp)
+        chunk_texts = [row['text'] for row in script_module._get_admitted_chunk_records(prepared, receipt['spec'])]
+        resolutions = [
+            label or 'clean' for label in get_step1_quote_resolutions(
+                chunk_texts, script_module.get_spec_segment_controls(receipt['spec']), 1)
+        ]
     atomic_json_write({'fingerprint': fingerprint, 'run_id': receipt['run_id'],
                        'run_spec_sha256': receipt['sha256'], 'status': 'failed',
-                       'failed_pass': pass_name, 'chunks': [{'index': 1, 'resolution': 'fail'}],
+                       'failed_pass': pass_name, 'chunks': [{'index': 1, 'resolution': resolutions[0]}],
                        'progress': {'chunks_total':
                                     _fixture_chunk_total(source_text),
                                     'chunks_attempted': 0 if pass_name == 'segment' else 1,
@@ -222,7 +237,7 @@ def _write_fingerprinted_pass_run(tmp, pass_name):
                            script_module.run_spec_receipt.get_checkpoint_spec_digest(receipt),
                        'chunks_done': 0 if pass_name == 'segment' else 1,
                        'segmented': segmented, 'named': named, 'annotated': annotated,
-                       'resolutions': ['fail'], 'elapsed_s': {}, 'diagnostic_failures': [],
+                       'resolutions': resolutions, 'elapsed_s': {}, 'diagnostic_failures': [],
                        'failed': failed}, three_pass_checkpoint_path(script_path))
     return script_path
 

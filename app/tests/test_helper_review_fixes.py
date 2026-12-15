@@ -210,6 +210,8 @@ class HelperReviewTests(unittest.TestCase):
                                                  return_value=1))
                 stack.enter_context(patch.object(review_script, 'get_current_status',
                                                  return_value={'loaded': False}))
+                stack.enter_context(patch.object(review_script, 'get_vram_usage',
+                                                 return_value=(50, 100)))
                 stack.enter_context(patch.object(review_script, 'review_batch',
                                                  side_effect=review))
                 review_script.main()

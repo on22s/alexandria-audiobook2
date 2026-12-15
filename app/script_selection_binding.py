@@ -987,7 +987,8 @@ def _get_bound_generation_base(data_dir, state, source_path, source_sha256):
         return None
 
 
-def _apply_active_publication_locked(data_dir, replacements, old_script, *, before_replace=None):
+def _apply_active_publication_locked(data_dir, replacements, old_script, *,
+                                     before_replace=None, extra_removals=None):
     """Publish a script and its planned snapshot in one recoverable book transaction."""
     from book_state_transaction import apply_book_state_locked, get_book_operation_token
     from chunk_status_journal import get_chunk_status_journal_path
@@ -1012,19 +1013,40 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *, befo
             replacements = {**replacements, chunks.name: json.dumps(
                 planned, ensure_ascii=False, indent=2, allow_nan=False).encode()}
             removals = [journal.name]
+    if extra_removals:
+        for name in extra_removals:
+            if name not in replacements and name not in removals:
+                removals.append(name)
     apply_book_state_locked(data_dir, replacements, removals, before_replace=before_replace)
 
 
 def publish_active_cli_generation(data_dir, script_bytes, source_path, source_sha256, *,
-                                  expected_token, before_replace):
+                                  expected_token, before_replace,
+                                  extra_replacements=None, extra_removals=None,
+                                  extra_locks=None):
     """Direct CLI output can replace the active script without an app-owned run."""
+    import contextlib
     from book_state_transaction import get_book_operation_token, reuse_book_state
     from utils import file_lock
 
     root = Path(data_dir)
-    with (reuse_book_state(data_dir), file_lock(str(root / 'state.json')),
-          file_lock(str(root / 'annotated_script.json')), file_lock(str(root / 'chunks.json')),
-          file_lock(str(root / BINDING_NAME)), file_lock(str(root / 'voice_config.json'))):
+    base_locks = [
+        str(root / 'state.json'),
+        str(root / 'annotated_script.json'),
+        str(root / 'chunks.json'),
+        str(root / BINDING_NAME),
+        str(root / 'voice_config.json'),
+    ]
+    seen_locks = {os.path.abspath(path) for path in base_locks}
+    extra_lock_paths = []
+    for candidate in list(extra_locks or ()) + [str(root / name) for name in (extra_replacements or {})]:
+        resolved = os.path.abspath(candidate)
+        if resolved not in seen_locks:
+            seen_locks.add(resolved)
+            extra_lock_paths.append(candidate)
+    with (reuse_book_state(data_dir), contextlib.ExitStack() as locks):
+        for path in base_locks + extra_lock_paths:
+            locks.enter_context(file_lock(path))
         state = _read_selection_state(data_dir, required=False)
         if get_book_operation_token(data_dir, state=state) != expected_token:
             raise ValueError('Book selection changed during script generation')
@@ -1033,7 +1055,14 @@ def publish_active_cli_generation(data_dir, script_bytes, source_path, source_sh
         if old_script is not None:
             replacements[BINDING_NAME] = _binding_for_controlled_edit_locked(
                 data_dir, old_script, script_bytes)
-        _apply_active_publication_locked(data_dir, replacements, old_script, before_replace=before_replace)
+        if extra_replacements:
+            for name, payload in extra_replacements.items():
+                if name in replacements:
+                    raise ValueError(f'Active CLI publication cannot overwrite {name}')
+                replacements[name] = payload
+        _apply_active_publication_locked(
+            data_dir, replacements, old_script,
+            before_replace=before_replace, extra_removals=extra_removals)
 
 
 def publish_controlled_script_edit(data_dir, old_script, new_script, *,
@@ -1229,6 +1258,15 @@ def check_script_selection_binding(raw, book_token, source_sha256, current_scrip
     return {'edited_after_publication': edited}
 
 
+def get_completed_three_pass_manifest(manifest, run_id, script_bytes):
+    """-> a copy of a publishing three-pass manifest, completed for `script_bytes`.
+
+    App publication and active CLI publication both build it here (Rule 15)."""
+    return {**manifest, 'status': 'complete',
+            'completion': {**manifest['completion'], 'status': 'complete'},
+            'publication': {'run_id': run_id, 'script_sha256': hashlib.sha256(script_bytes).hexdigest()}}
+
+
 def publish_generated_script(data_dir, expected_token, expected_source_path,
                              expected_source_sha256, script_bytes, *, expected_run_id,
                              complete_manifest=False, before_replace=None):
@@ -1324,12 +1362,7 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
                 raise ValueError('Generation completion evidence is invalid; edits were preserved') from error
             if blocker:
                 raise ValueError(f'Generation completion evidence is invalid: {blocker}; edits were preserved')
-            manifest['status'] = 'complete'
-            manifest['completion']['status'] = 'complete'
-            manifest['publication'] = {
-                'run_id': expected_run_id,
-                'script_sha256': hashlib.sha256(script_bytes).hexdigest(),
-            }
             replacements[manifest_path.name] = json.dumps(
-                manifest, ensure_ascii=False, indent=2, allow_nan=False).encode()
+                get_completed_three_pass_manifest(manifest, expected_run_id, script_bytes),
+                ensure_ascii=False, indent=2, allow_nan=False).encode()
         _apply_active_publication_locked(data_dir, replacements, old_script, before_replace=before_replace)
