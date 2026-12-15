@@ -5773,6 +5773,11 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     segmented = get_source_typed_rows(segmented)
     if model_system:
         segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
+    elif (auto_quote_roles is True and "system" not in (bracket_roles or {}).values()
+          and any(is_bracket_system_row(row) for row in segmented)):
+        # Saved SYSTEM rows use NARRATOR storage. A free default must not
+        # admit them when neither the model nor a bracket choice can issue one.
+        return False
     if _matches_exact_completed_prefix(
             segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system):

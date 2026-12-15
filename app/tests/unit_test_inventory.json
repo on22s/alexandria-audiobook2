@@ -1398,7 +1398,7 @@
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_japanese_naming_variants_and_voice_compounds_are_hints"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_japanese_speech_tags_and_an_explicit_voice_stay_bound"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_korean_speech_after_haneun_stays_bound"
-    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_mentions_between_speeches_leave_the_speeches_bound"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_mentions_keep_tagged_speech_bound_but_allow_a_second_guess"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_mid_sentence_mentions_in_any_script_can_go_either_way"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_nested_pair_is_content_in_adopted_single_speech"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_noun_linking_particle_binds_only_the_first_quote"
