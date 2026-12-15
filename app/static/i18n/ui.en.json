@@ -3592,7 +3592,7 @@
   "safety.generation.cancel_owner_changed": "This task is not the current script generation; check its activity before cancelling.",
   "safety.generation.recovery_changed": "Recovery checkpoint changed before start.",
   "safety.generation.recovery_destination_refusal": "The failed batch does not map to unique saved rows; the checkpoint was preserved. Start a new run.",
-  "safety.generation.recovery_evidence_refusal": "The failed batch evidence is malformed; the checkpoint was preserved. Start a new run.",
+  "safety.generation.recovery_evidence_refusal": "Saved progress could not be verified for resume; the checkpoint was preserved. Start over discards the saved progress and starts a new run.",
   "safety.generation.recovery_identity_refusal": "The recovery artifacts do not belong to the same saved run; the checkpoint was preserved. Start a new run.",
   "safety.generation.recovery_manifest_changed": "Recovery manifest changed; reload recovery.",
   "safety.generation.recovery_manifest_mismatch": "Saved progress and its manifest disagree; the checkpoint was preserved.",

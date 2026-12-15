@@ -10,6 +10,7 @@ from script_recovery_facts import three_pass_checkpoint_path, three_pass_manifes
 from script_recovery_guard import (RECOVERY_CAST_INVALIDATED_DETAIL, SCRIPT_PATH_NAME,
                                    is_script_recovery_cast_invalidated)
 import hashlib
+import itertools
 import json
 import math
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_delta_checkpoint
@@ -41,9 +42,8 @@ from generate_script import (call_llm_for_entries, split_into_chunks,
                              get_preprocessed_source, LLMGenParams,
                              split_failed_chunk, is_trigram_only_near_miss,
                              ensure_run_request_params, validate_generation_output_path)
-from chunk_quality import is_segment_near_miss
 from dialogue_spans import PAIRED, apply_dialogue_map, is_inch_mark
-from bracket_roles import (MODEL_SYSTEM_KEY, SYSTEM_SPEAKER, get_bracket_gate_rows, get_bracket_paragraphs,
+from bracket_roles import (MODEL_SYSTEM_KEY, SYSTEM_SPEAKER, get_bracket_paragraphs,
                            get_bracket_role_rows, get_bracket_roles, is_bracket_system_row,
                            get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
                            is_model_system_allowed, is_model_system_row)
@@ -72,7 +72,8 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_paragraph_initial_opener,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, get_auto_quote_reply_spans, matches_auto_quote_roles,
-                          get_system_mask_views, get_system_quote_analysis,
+                          get_system_quote_analysis,
+                          is_segment_quality_accepted, validate_segment_for_controls,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
                           ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES,
                           CLAUSE_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, BOUND_AUTO_QUOTE_ROLES,
@@ -84,7 +85,8 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           validate_instruct, index_head_check, coerce_index,
                           DELIVERY_DIRECTIONS,
                           analyze_outer_quote_regions, split_outer_quote_regions,
-                          QUOTE_MARKS)
+                          QUOTE_MARKS, QUOTE_PRESEGMENTED, QUOTE_PRESEGMENTED_REPAIRED,
+                          QUOTE_PRESEGMENTED_CONTINUATION, QUOTE_FORCED)
 from review_script import normalize_text
 from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
@@ -1702,43 +1704,15 @@ def get_segment_request_prompts(params, *, chunk=None, quote_analysis=None):
 
 
 def validate_segment_for_params(source_text, entries, params, quote_analysis=None):
-    """Run pass 1's fidelity gate with the current quote controls.
-
-    With the book's bracket choice set (#2808), the gate reads a view where a
-    Speech paragraph's SPOKEN rows are narration, as the quote marks expect.
-    Every model reply passes through here, so every model path gets it."""
-    gate_entries = entries
-    if getattr(params, "bracket_roles", None) and isinstance(entries, list):
-        quote_analysis = get_segment_analysis(source_text, params, quote_analysis)
-        if is_model_system_allowed(params):
-            quote_analysis = get_system_quote_analysis(
-                source_text, entries, quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params))
-            views = get_system_mask_views(quote_analysis)
-            if len(views) > 1:
-                # Each smallest SYSTEM mask has its own bracket view (#3130).
-                reports = [validate_segment_for_params(source_text, entries, params, view) for view in views]
-                return next((report for report in reports if not report["passed"]), reports[0])
-        gate_entries = get_bracket_gate_rows(source_text, entries, get_bracket_paragraphs(
-            source_text, quote_analysis, params.bracket_roles))
-    quality = validate_segment_quality(
-        source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params),
+    """Run pass 1's shared fidelity gate with the current quote controls (Rule 15)."""
+    return validate_segment_for_controls(
+        source_text, entries, quote_analysis=quote_analysis,
+        auto_quote_roles=get_segment_auto_quote_policy(params),
+        bracket_roles=getattr(params, "bracket_roles", None),
         model_system=is_model_system_allowed(params),
         quoted_must_be_spoken=params.quoted_must_be_spoken,
-        unquoted_must_be_narrator=params.unquoted_must_be_narrator)
-    if getattr(params, "literal_source_preserving", False):
-        from literal_fidelity import audit_literal_words
-        from pass_quality import get_segment_finding_evidence
-        literal = audit_literal_words(source_text, entries)
-        quality["literal_source_fidelity"] = literal
-        if not literal["passed"]:
-            finding = {"code": "literal_source_word_mismatch",
-                       "message": "Segmentation changed ordered source words.",
-                       "details": literal}
-            quality["findings"].append(finding)
-            quality["rejection_evidence"] = [*quality.get("rejection_evidence", []),
-                                             get_segment_finding_evidence(source_text, entries, finding)]
-            quality["passed"] = False
-    return quality
+        unquoted_must_be_narrator=params.unquoted_must_be_narrator,
+        literal_source_preserving=bool(getattr(params, "literal_source_preserving", False)))
 
 
 def _is_row_mark_paragraph_final_closer(chunk, row, index, predicate=None):
@@ -2051,6 +2025,34 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
     return (entries, resolution, reason) if with_reason else (entries, resolution)
 
 
+def get_step1_quote_decisions(chunks, controls, quote_analyses=None, *, count=None):
+    """-> (regions, resolution, reason) per chunk: what the quote marks settle before any model call.
+
+    The pass-1 loop and checkpoint recovery both ask here (Rule 15), so recovery
+    learns which chunks the marks settled from the source and the run's saved
+    controls, never from the checkpoint's own `resolutions` (#3250). `controls`
+    is the run's params or a mapping of them. `count` limits the answer to the
+    first chunks; the quote analysis still reads the whole plan."""
+    def read(key):
+        return controls.get(key) if isinstance(controls, Mapping) else getattr(controls, key)
+
+    if quote_analyses is None:
+        quote_analyses = iter_chunk_quote_analyses(
+            chunks, auto_quote_roles=get_segment_auto_quote_policy(controls),
+            bracket_roles=(controls.get("bracket_roles") if isinstance(controls, Mapping)
+                           else getattr(controls, "bracket_roles", None)))
+    pairs = itertools.islice(zip(chunks, quote_analyses), count)
+    return [quote_regions_decision(
+        read("segmentation"), chunk, analysis, read("quoted_must_be_spoken"), read("unquoted_must_be_narrator"),
+        auto_quote_roles=read("auto_quote_roles"), with_reason=True, model_system=is_model_system_allowed(controls))
+        for chunk, analysis in pairs]
+
+
+def get_step1_quote_resolutions(chunks, controls, count=None):
+    """-> one per chunk: the Step 1 resolution its quote marks settle, or None when the model decides."""
+    return [resolution for _, resolution, _ in get_step1_quote_decisions(chunks, controls, count=count)]
+
+
 def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted_must_be_narrator,
                           *, title_context, auto_quote_roles):
     if mode == "llm":
@@ -2106,7 +2108,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
                 unquoted_must_be_narrator=unquoted_must_be_narrator)
             if not quality["passed"]:
                 _report_quote_gate_not_met(quality)
-            return regions, "quote_forced", "single_quote_split_unvouched"
+            return regions, QUOTE_FORCED, "single_quote_split_unvouched"
     if mode == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis, title_context=title_context)
     regions = analysis["regions"]
@@ -2116,7 +2118,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
             and not analysis.get("initial_depth") and not analysis.get("final_depth")
             and not has_quote_boundaries(analysis)):
         if validate_segment_quality(chunk, regions, quote_analysis=analysis)["passed"]:
-            return regions, "quote_presegmented", "html_markup"
+            return regions, QUOTE_PRESEGMENTED, "html_markup"
     if has_quote_boundaries(analysis):
         quality = validate_segment_quality(
             chunk, regions, quote_analysis=analysis,
@@ -2131,10 +2133,10 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
             # quote needed a role other than its default (#2735).
             reason = ("auto_quote_roles_agree" if spans else "auto_quote_roles_skipped_no_auto_quote_spans"
                       if policy else "segment_gate_passed")
-            return regions, ("quote_presegmented_repaired" if analysis["repairs"]
-                             else "quote_presegmented_continuation"
+            return regions, (QUOTE_PRESEGMENTED_REPAIRED if analysis["repairs"]
+                             else QUOTE_PRESEGMENTED_CONTINUATION
                              if (analysis.get("initial_depth") or analysis.get("final_depth"))
-                             else "quote_presegmented"), reason
+                             else QUOTE_PRESEGMENTED), reason
         if mode == "quotes":
             _report_quote_gate_not_met(quality)
         reason = "segment_gate_failed"
@@ -2143,9 +2145,9 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
     if mode != "quotes":
         return None, None, reason
     if regions:
-        return regions, "quote_forced", reason
+        return regions, QUOTE_FORCED, reason
     return [{"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR",
-             "text": chunk.strip()}], "quote_forced", reason
+             "text": chunk.strip()}], QUOTE_FORCED, reason
 
 
 # Progress lines the Script tab's activity row and core._compute_eta both
@@ -2333,7 +2335,7 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         # split-seam artifact, not lost content - accept it if it still clears the
         # trigram-only near-miss floor rather than discarding two good halves.
         # Recall / ratio / cyrillic / duplicate defects are NOT waived (real).
-        if is_segment_near_miss(combined_quality):
+        if is_segment_quality_accepted(combined_quality, allow_near_miss=True):
             if _has_missing_run(combined_quality):
                 print(get_missing_run_warning(combined_quality), flush=True)
             print(f"  Adaptive split (segment) recombination accepted: both halves "
@@ -2579,6 +2581,14 @@ _RANK_BOUNDARY_POLICIES = {
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
+
+
+def is_spec_literal_source_preserving(spec):
+    """True when the admitted run asked for literal source-preserving Step 1.
+
+    The run's options carry the choice, not its params: the worker and
+    recovery both read it here (Rule 15)."""
+    return bool((spec.get("options") or {}).get("literal_source_preserving", False))
 
 
 def get_source_cut_plan(spec):
@@ -2853,19 +2863,27 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
     """Check the accepted source prefix an interrupted native worker will reuse."""
     count = checkpoint['chunks_done']
     segmented = checkpoint['segmented']
+    resolutions = checkpoint.get('resolutions')
+    chunk_counts = checkpoint.get('segment_chunk_counts')
     if any(failure.get('pass') == 'segment' for failure in checkpoint.get('diagnostic_failures', [])):
         resume = checkpoint.get('diagnostic_segment_resume') or {}
         count = resume.get('chunks_done', 0)
         segmented = segmented[:resume.get('segmented_entries', 0)]
+        resolutions = resolutions[:count] if isinstance(resolutions, list) else resolutions
+        chunk_counts = chunk_counts[:count] if isinstance(chunk_counts, list) else chunk_counts
     cut = get_checkpoint_segment_cut(
         records, count, checkpoint['stage'],
         quoted_must_be_spoken=controls['quoted_must_be_spoken'],
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
-    if cut and not is_completed_prefix_matching(
-            segmented, [r['text'] for r in records], count,
-            auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles"),
-            model_system=is_model_system_allowed(controls)):
-        raise ValueError('Saved segmentation does not match the interrupted source prefix.')
+    if cut:
+        chunks = [r['text'] for r in records]
+        if not is_completed_prefix_matching(
+                segmented, chunks, count,
+                auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles"),
+                model_system=is_model_system_allowed(controls), segment_controls=controls,
+                quote_resolutions=get_step1_quote_resolutions(chunks, controls, count),
+                resolutions=resolutions, segment_chunk_counts=chunk_counts):
+            raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut
 
 
@@ -3449,11 +3467,11 @@ def _resolution_counts(resolutions):
         "context_rescued": sum(r.startswith("context_rescue") for r in resolutions),
         "split_recombined": sum(r in ("adaptive_split", "recombination_near_miss")
                                 for r in resolutions),
-        "quote_repairs": sum(r == "quote_presegmented_repaired"
+        "quote_repairs": sum(r == QUOTE_PRESEGMENTED_REPAIRED
                              for r in resolutions),
-        "quote_continuations": sum(r in ("quote_presegmented_continuation", "quote_continuation_fallback")
+        "quote_continuations": sum(r in (QUOTE_PRESEGMENTED_CONTINUATION, "quote_continuation_fallback")
                                    for r in resolutions),
-        "quote_forced": sum(r == "quote_forced" for r in resolutions),
+        "quote_forced": sum(r == QUOTE_FORCED for r in resolutions),
     }
 
 
@@ -3693,6 +3711,13 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
     resolutions = data.get("resolutions", [])
     require(isinstance(resolutions, list) and len(resolutions) <= data["chunks_done"] + 1
             and all(isinstance(value, str) for value in resolutions), "resolutions")
+    segment_chunk_counts = data.get("segment_chunk_counts")
+    if segment_chunk_counts is not None:
+        require(isinstance(segment_chunk_counts, list)
+                and len(segment_chunk_counts) == data["chunks_done"]
+                and all(is_cursor(value) for value in segment_chunk_counts)
+                and sum(segment_chunk_counts) == len(segmented),
+                "segment_chunk_counts")
     elapsed = data.get("elapsed_s", {})
     require(isinstance(elapsed, dict) and all(
         isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -3912,7 +3937,8 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                                 elapsed_s=None, diagnostic_failures=None,
                                 failed=None, model_binding=None,
                                 diagnostic_segment_resume=None, checkpoint_writer=None,
-                                pass2_keep_scope=None, checkpoint_spec_digest=None):
+                                pass2_keep_scope=None, checkpoint_spec_digest=None,
+                                segment_chunk_counts=None):
     """`failed` (only on a pass-1 fail-fast) carries what the recovery panel
     needs to show and to validate a hand-supplied segmentation: the failed
     chunk's number, its exact source text, how many chunks there are, and the
@@ -3927,6 +3953,8 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                         "model_binding": model_binding,
                         "diagnostic_segment_resume": diagnostic_segment_resume,
                         "pass2_keep_scope": pass2_keep_scope}
+    if segment_chunk_counts is not None:
+        data["segment_chunk_counts"] = segment_chunk_counts
     if checkpoint_spec_digest is not None:
         data[CHECKPOINT_DIGEST] = checkpoint_spec_digest
     path = three_pass_checkpoint_path(output_path)
@@ -4132,6 +4160,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     resumed_binding = (state or {}).get("model_binding")
     segmented = state["segmented"] if state else []
     chunks_done = state["chunks_done"] if state else 0
+    segment_chunk_counts = (list(state["segment_chunk_counts"])
+                            if state and isinstance(state.get("segment_chunk_counts"), list)
+                            else ([] if chunks_done == 0 else None))
     if state:
         # Say so: a run that silently picks up mid-book reads as "it skipped
         # the start" to someone who cancelled and pressed Generate again (#597).
@@ -4209,6 +4240,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # Repairing missing source changes downstream batch context and indices.
         named, annotated = [], []
         resolutions = resolutions[:chunks_done]
+        if segment_chunk_counts is not None:
+            segment_chunk_counts = segment_chunk_counts[:chunks_done]
         diagnostic_failures = []
     if state and run_spec_receipt is None and state['stage'] in ('segment', 'attribute', 'instruct'):
         try:
@@ -4264,7 +4297,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                          diagnostic_segment_resume=diagnostic_segment_resume,
                                          checkpoint_writer=checkpoint_writer,
                                          pass2_keep_scope=keep_scope,
-                                         checkpoint_spec_digest=checkpoint_spec_digest)
+                                         checkpoint_spec_digest=checkpoint_spec_digest,
+                                         segment_chunk_counts=segment_chunk_counts)
     passes = {}
     narration_resets = None            # set once the dialogue map has run (#1534)
 
@@ -4341,11 +4375,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # room for reasoning at all.
     observed_attempts = 0
     progress = RunProgress(planned_calls) if planned_calls else None
-    quote_decisions = [quote_regions_decision(
-        params.segmentation, chunk, analysis,
-        params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-        auto_quote_roles=params.auto_quote_roles, with_reason=True, model_system=is_model_system_allowed(params))
-                       for chunk, analysis in zip(chunks, quote_analyses)]
+    quote_decisions = get_step1_quote_decisions(chunks, params, quote_analyses)
     # The reason each chunk was or was not sent goes to the log (#2729).
     quote_reasons = [reason for _, _, reason in quote_decisions]
     quote_decisions = [(regions, resolution) for regions, resolution, _ in quote_decisions]
@@ -4454,6 +4484,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         "chunks_done": i, "segmented_entries": len(segmented)}
                 diagnostic_failures.append(build_segment_failure_record(
                     i + 1, chunks[i], failures[0] if failures else []))
+                if segment_chunk_counts is not None:
+                    segment_chunk_counts.append(0)
                 chunks_done = i + 1
                 elapsed_s["segment"] = seg_base + time.time() - seg_start
                 save("segment_incomplete")
@@ -4492,6 +4524,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         if is_model_system_allowed(params):
             seg = get_model_system_rows(seg)
         segmented.extend(seg)
+        if segment_chunk_counts is not None:
+            segment_chunk_counts.append(len(seg))
         chunks_done = i + 1
         elapsed_s["segment"] = seg_base + time.time() - seg_start
         save("segment")
@@ -5762,8 +5796,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 params.context_length is None or native_params.context_length < params.context_length):
             raise RunRefusal('context_below_admission',
                              'The loaded context cannot serve the admitted chunk plan; saved progress was preserved.')
-        params.literal_source_preserving = admitted_spec['options'].get(
-            'literal_source_preserving', False)
+        params.literal_source_preserving = is_spec_literal_source_preserving(admitted_spec)
         params.literal_input_sha256 = input_source_sha256
         params.literal_strip_front_matter = admitted_spec['options'].get('strip_front_matter')
         model_name = admitted_spec['model_name']
@@ -5924,7 +5957,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         from book_state_transaction import finish_book_worker_handoff
         finish_book_worker_handoff(data_dir, active_run_id)
     run_id = active_run_id if active_run_id is not None else uuid.uuid4().hex
-    defer_publication = active_run_id is not None or args.batch_backup_output
+    defer_publication = active_run_id is not None or chunks_path is not None or args.batch_backup_output
 
     def record_generation_run_info(resume, plan):
         from review_startup import record_run_info
@@ -6041,15 +6074,21 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         # to. Pin the text writer's newline so a native-CRLF platform cannot
         # emit different bytes than the digest that was validated.
         if chunks_path is not None:
-            from script_selection_binding import publish_active_cli_generation
-            publish_active_cli_generation(data_dir, script_bytes, args.input_file, publish_source_sha256,
-                                          expected_token=cli_token, before_replace=require_source_unchanged)
+            from script_selection_binding import get_completed_three_pass_manifest, publish_active_cli_generation
+            manifest_rel = os.path.basename(three_pass_manifest_path(output_path))
+            manifest_bytes = json.dumps(
+                get_completed_three_pass_manifest(manifest, run_id, script_bytes),
+                ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+            publish_active_cli_generation(
+                data_dir, script_bytes, args.input_file, publish_source_sha256,
+                expected_token=cli_token, before_replace=require_source_unchanged,
+                extra_replacements={manifest_rel: manifest_bytes})
         else:
             atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
                               newline="\n", before_replace=require_source_unchanged)
-        if args.batch_backup_output:
-            manifest["status"] = manifest["completion"]["status"] = "complete"
-            atomic_json_write(manifest, three_pass_manifest_path(output_path), allow_nonatomic_fallback=False)
+            if args.batch_backup_output:
+                manifest["status"] = manifest["completion"]["status"] = "complete"
+                atomic_json_write(manifest, three_pass_manifest_path(output_path), allow_nonatomic_fallback=False)
     print(f"Wrote {len(entries)} entries to {get_safe_file_name(output_path)}")
 
 
