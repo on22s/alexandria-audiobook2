@@ -51,6 +51,71 @@ let completed=false;process.on('beforeExit',()=>assert(completed,'scenario must 
 
 
 class EditorReviewJsTests(unittest.TestCase):
+    def test_dismissal_confirms_the_displayed_warnings_and_refreshes_review(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
+snapshot.pronunciation_losses_revision = 'f'.repeat(64);
+context.API.get = async () => snapshot;
+const posts = [];
+context.API.post = async (url, body) => {
+    posts.push([url, body.expected_book_token, body.expected_revision]);
+    snapshot.pronunciation_rule_losses = [];
+    return {dismissed:true};
+};
+await context.refreshEditorReview();
+const button = list.querySelector('button');
+assert(button && button.textContent.includes('Dismiss'));
+context.showConfirm = async () => false;
+button.fire('click'); await tick();
+assert.strictEqual(posts.length, 0);
+context.showConfirm = async () => true;
+button.fire('click'); await tick();
+assert.deepStrictEqual(posts, [['/api/chunks/quality/dismiss-pronunciation-losses', snapshot.book_token, 'f'.repeat(64)]]);
+assert(list.textContent.includes('No saved findings'));
+''')
+
+    def test_pending_clear_does_not_block_the_same_uid_for_another_speaker_or_book(self):
+        self.run_js(r'''
+const list = document.getElementById('editor-quality-list');
+const points = ['Ada', 'Ben'].map(speaker => ({speaker, from_uid:'gone', from_index:1, clip:'quiet'}));
+context.API.get = async () => ({...facts(), delivery_clip_missing:points, delivery_clip_orphans:{Ada:1,Ben:1},
+    delivery_book_token:'c'.repeat(64), delivery_chunks_revision:'d'.repeat(64)});
+const buttons = () => list.querySelectorAll('button');
+context.showConfirm = async () => true;
+let release;
+context.API.post = async () => new Promise(resolve => { release = resolve; });
+await context.refreshEditorReview();
+assert(buttons()[0].textContent.includes('Ada'));
+buttons()[0].fire('click'); await tick();
+context.renderEditorQualityInbox();
+assert(buttons()[0].disabled);
+assert(!buttons()[1].disabled);
+context.chunkSnapshotBookToken = 'e'.repeat(64);
+await context.refreshEditorReview();
+assert(!buttons()[0].disabled);
+release(); await tick();
+''')
+
+    def test_unavailable_and_unknown_pronunciation_warnings_open_review_safely(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+const details = el('editor-review-details', 'details');
+context.API.get = async () => snapshot;
+for (const reason of ['unavailable', 'unknown', '__proto__', 'constructor']) {
+    details.open = false;
+    snapshot.pronunciation_rule_losses = [{reason}, {reason:'no_prior_binding', line:2, uid:'old-b'}];
+    await context.refreshEditorReview();
+    assert.strictEqual(details.open, true);
+    assert.strictEqual(list.children.length, 2);
+    assert(list.children[0].textContent.includes('unavailable'));
+    assert(list.children[1].textContent.includes('old-b') && list.children[1].textContent.includes('2'));
+    assert(list.children[1].textContent.includes('previous script'));
+}
+''')
+
     def test_orphans_alone_open_the_editor_review_and_clear_on_refresh(self):
         self.run_js(r'''
 const snapshot = facts();
@@ -71,6 +136,112 @@ snapshot.delivery_clip_orphans = {};
 await context.refreshEditorReview();
 assert.strictEqual(panel.dataset.empty, 'true');
 assert(!status.textContent.includes('Ada: 2'));
+''')
+
+    def test_missing_clip_guards_and_pending_clear_survive_redraw(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.delivery_clip_orphans = {Ada: 1};
+const point = {speaker:'Ada', from_uid:'gone', from_index:2, clip:'quiet'};
+snapshot.delivery_clip_missing = [point];
+context.API.get = async () => snapshot;
+const buttons = () => list.querySelectorAll('button');
+for (const invalid of [{delivery_book_token:null}, {delivery_chunks_revision:null},
+        {delivery_clip_missing:[{...point, from_index:1.5}]}]) {
+    context.API.get = async () => ({...snapshot, delivery_book_token:'c'.repeat(64),
+        delivery_chunks_revision:'d'.repeat(64), ...invalid});
+    await context.refreshEditorReview();
+    assert.strictEqual(buttons().length, 0);
+    assert(list.children.some(item => item.textContent.includes('Cannot clear')));
+}
+snapshot.delivery_book_token = 'c'.repeat(64);
+snapshot.delivery_chunks_revision = 'd'.repeat(64);
+context.API.get = async () => snapshot;
+await context.refreshEditorReview();
+assert(!list.textContent.includes('No saved findings'));
+let questions = 0, posts = 0, release;
+context.showConfirm = async () => { questions++; return true; };
+context.API.post = async () => { posts++; await new Promise(resolve => { release = resolve; }); };
+context.isEditorEditPending = () => true;
+buttons()[0].fire('click'); await tick();
+assert.strictEqual(questions, 0);
+context.isEditorEditPending = () => false;
+buttons()[0].fire('click'); await tick();
+assert.strictEqual(posts, 1);
+assert(buttons()[0].disabled);
+context.renderEditorQualityInbox();
+assert(buttons()[0].disabled);
+buttons()[0].fire('click'); await tick();
+assert.strictEqual(posts, 1);
+release(); await tick();
+assert(!buttons()[0].disabled);
+''')
+
+    def test_publication_warnings_open_review_and_clear_on_refresh(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+const details = el('editor-review-details', 'details');
+details.open = false;
+snapshot.pronunciation_rule_losses = [
+    {uid:'old-a', line:3, reason:'no_unique_match'},
+    {uid:'old-b', line:7, reason:'verification_failed'}
+];
+context.API.get = async () => snapshot;
+await context.refreshEditorReview();
+assert.strictEqual(details.open, true);
+assert.strictEqual(list.children.length, 2);
+assert(list.children[0].textContent.includes('old-a') && list.children[0].textContent.includes('3'));
+assert(list.children[0].textContent.includes('unique match'));
+assert(list.children[1].textContent.includes('old-b') && list.children[1].textContent.includes('verified'));
+assert.strictEqual(list.querySelectorAll('button').length, 0);
+assert(!list.textContent.includes('No saved findings'));
+snapshot.pronunciation_rule_losses = [];
+await context.refreshEditorReview();
+assert.strictEqual(list.children.length, 0);
+assert(list.textContent.includes('No saved findings'));
+''')
+
+    def test_missing_delivery_controls_confirm_and_clear_only_the_selected_uid(self):
+        self.run_js(r'''
+const snapshot = facts(), writes = [], questions = [];
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.delivery_clip_orphans = {'A & B': 2};
+snapshot.delivery_clip_missing = [
+    {speaker:'A & B', from_uid:'gone', from_index:1, clip:'whisper'},
+    {speaker:'A & B', from_uid:null, from_index:5, clip:'shout'}
+];
+snapshot.delivery_book_token = 'c'.repeat(64);
+snapshot.delivery_chunks_revision = 'd'.repeat(64);
+context.API.get = async () => snapshot;
+context.API.post = async (url, data) => {
+    writes.push([url, JSON.parse(JSON.stringify(data))]);
+    snapshot.delivery_clip_missing.shift();
+    snapshot.delivery_clip_orphans = {'A & B': 1};
+};
+const list = document.getElementById('editor-quality-list');
+await context.refreshEditorReview();
+const buttons = () => list.querySelectorAll('button');
+assert.strictEqual(buttons().length, 1);
+assert(buttons()[0].textContent.includes('gone') && buttons()[0].textContent.includes('whisper'));
+assert(list.children.some(item => item.textContent.includes('shout')));
+context.showConfirm = async message => { questions.push(message); return false; };
+buttons()[0].fire('click'); await tick();
+assert(questions[0].includes('gone') && questions[0].includes('A & B'));
+assert.strictEqual(writes.length, 0);
+context.showConfirm = async () => { context.isEditorEditPending = () => true; return true; };
+buttons()[0].fire('click'); await tick();
+assert.strictEqual(writes.length, 0);
+context.isEditorEditPending = () => false;
+context.showConfirm = async () => true;
+buttons()[0].fire('click'); await tick();
+assert.deepStrictEqual(writes, [['/api/voices/A%20%26%20B/delivery_lines', {
+    book_token:snapshot.delivery_book_token, expected_chunks_revision:snapshot.delivery_chunks_revision,
+    lines:[{from_index:1, from_uid:'gone', clip:null}]
+}]]);
+assert.strictEqual(buttons().length, 0);
+assert(list.children.some(item => item.textContent.includes('shout')));
 ''')
 
     def test_editor_reloads_when_a_voice_write_finishes_after_navigation(self):

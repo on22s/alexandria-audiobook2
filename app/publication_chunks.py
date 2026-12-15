@@ -91,7 +91,7 @@ def _get_script_inputs(group):
     return {key: value for key, value in group.items() if key not in ('source_entry_indices', 'pause_after')}
 
 
-def get_publication_chunks(manager, rows, before, after, token, new_voices):
+def get_publication_plan(manager, rows, before, after, token, new_voices):
     """Keep entire journal-applied rows only for unique unchanged groups.
 
     The caller has verified the prior script's binding to this token and source.
@@ -105,6 +105,7 @@ def get_publication_chunks(manager, rows, before, after, token, new_voices):
     originals = {_key(group): group for group in previous}
     saved = {_key(row): (index, row) for index, row in enumerate(rows)}
     result, retained = [], {}
+    matched = set()
     for index, group in enumerate(groups):
         fresh = {**group, 'id': index, 'uid': _new_chunk_uid(), 'status': 'pending', 'audio_path': None}
         fresh.pop('source_entry_indices')
@@ -114,6 +115,7 @@ def get_publication_chunks(manager, rows, before, after, token, new_voices):
             continue
         old = originals[key]
         old_index, row = saved[key]
+        matched.add(old_index)
         if (get_recovery_digest(_get_script_inputs(old)) != get_recovery_digest(_get_script_inputs(group))
                 or any(row.get(field) != old.get(field)
                        for field in ('instruct', 'spoken', *NARRATOR_GENERATION_FIELDS, CHUNK_POLICY_KEY))
@@ -159,12 +161,17 @@ def get_publication_chunks(manager, rows, before, after, token, new_voices):
         for index in rejected:
             _, result[index] = retained.pop(index)
     kept = {row['uid'] for row in result}
-    if any(row.get('pronunciation_rules') and row['uid'] not in kept for row in rows):
+    losses = [
+        {'line': i + 1, 'uid': row['uid'],
+         'reason': 'verification_failed' if i in matched else 'no_unique_match'}
+        for i, row in enumerate(rows) if row.get('pronunciation_rules') and row['uid'] not in kept
+    ]
+    if losses:
         logging.getLogger(__name__).warning(
             'Some pronunciation rules could not be verified for unchanged lines. '
             'Review their occurrences in the new script.')
     if not retained:
-        return None
+        return None, losses
     log_review_characters(review)
     get_retained_book_bytes(result)
-    return result
+    return result, losses
