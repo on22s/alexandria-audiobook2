@@ -15,6 +15,8 @@ HINT = "Nobody in our house could ever say “sorry” and mean it."
 TAG = "“Wait here,” Mara said."
 TAIL = [{"type": "SPOKEN", "text": "Wait here,"}, {"type": "NARRATOR", "text": "Mara said."}]
 PAUSES = ("…", "…?", "…!", "—…")
+# The gate matches the raw quote body, so spaces inside the marks must still bind (« …? » in French).
+PADDED_PAUSES = ("…? ", " —…", "\u00a0…!\u00a0")
 
 
 def narrated(*paragraphs):
@@ -67,11 +69,11 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_live_gate_requires_a_spoken_pause_beside_a_narrated_guess(self):
         rows = narrated(MOTTO, HINT)
-        for body in PAUSES:
+        for body in (*PAUSES, *PADDED_PAUSES):
             with self.subTest(body=body):
                 quote = f"“{body}”"
                 chunk = "\n\n".join((MOTTO, HINT, quote))
-                spoken = rows + [{"type": "SPOKEN", "text": body}]
+                spoken = rows + [{"type": "SPOKEN", "text": body.strip()}]
                 report = worker.validate_segment_for_params(chunk, spoken, self.params)
                 self.assertTrue(report["passed"], report["findings"])
                 rejected = worker.validate_segment_for_params(chunk, rows + narrated(quote), self.params)
@@ -99,7 +101,7 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_resume_requires_a_spoken_pause_beside_a_narrated_guess(self):
         rows = narrated(MOTTO, HINT)
-        for body in PAUSES:
+        for body in (*PAUSES, *PADDED_PAUSES):
             quote = f"“{body}”"
             chunk = "\n\n".join((MOTTO, HINT, quote))
             resolution = worker.get_step1_quote_decisions([chunk], self.params)[0][1]
@@ -108,7 +110,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                                       resolutions=["clean"], segment_chunk_counts=[3])):
                 with self.subTest(body=body, saved_counts=bool(controls)):
                     self.assertTrue(pq.is_completed_prefix_matching(
-                        rows + [{"type": "SPOKEN", "text": body}], [chunk], 1, auto_quote_roles=True, **controls))
+                        rows + [{"type": "SPOKEN", "text": body.strip()}], [chunk], 1, auto_quote_roles=True, **controls))
                     self.assertFalse(pq.is_completed_prefix_matching(
                         rows + narrated(quote), [chunk], 1, auto_quote_roles=True, **controls))
 
