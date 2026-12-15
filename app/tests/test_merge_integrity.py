@@ -759,9 +759,14 @@ class MergeIntegrityAdmission(unittest.TestCase):
             self.assertIs(True, first['resolved_strip_front_matter'])
             original, = first['hunks']
             expected = original.copy()
+            totals = dict(first['totals'])
+            self.assertTrue(totals)
             original.clear()
             first['hunks'].clear()
-            self.assertEqual([expected], report()['hunks'])
+            first['totals'].clear()
+            second = report()
+            self.assertEqual([expected], second['hunks'])
+            self.assertEqual(totals, second['totals'])
             self.assertEqual(2, diff.call_count)
 
     def test_distinct_preparations_with_equal_words_rank_once_and_keep_first(self):
