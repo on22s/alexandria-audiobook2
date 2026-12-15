@@ -3781,6 +3781,9 @@ _AUTO_WRITTEN_LEAD = re.compile(
 _AUTO_HINT_LETTER = re.compile(r"[A-Z][+\-−]{0,2}")
 _AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
 _AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
+# Keep the existing dot and spacing variants of a lone ellipsis. The three
+# additional pauses have a specific mark on one side only (#3292).
+_AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?:…[?!]|—…)\s*")
 # These marks and a dash or bracket can introduce a continued utterance.
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
@@ -3801,6 +3804,8 @@ def _is_auto_quote_hint(text, start, end):
     before = text[text.rfind("\n", 0, start) + 1:start]
     after = text[end + 1:len(text) if line_end < 0 else line_end]
     body = text[start + 1:end].strip()
+    if _AUTO_ELLIPSIS_BODY.fullmatch(body):
+        return False
     if _AUTO_WRITTEN_LEAD.search(before):
         return True
     if (_AUTO_HINT_LETTER.fullmatch(body) and (before.strip() or after.strip())
@@ -3837,14 +3842,11 @@ def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
     return [(start, end, None if (start, end) in hints else role) for start, end, role in spans]
 
 
-_AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+")
-
-
 def _get_auto_quote_gate_spans(text, analysis, auto_quote_roles):
     """-> Step 1 spans and the speech guesses freed only by this gate (#3214).
 
-    The reply decides guesses except a lone ellipsis, a character's pause
-    (#2791). Rule decisions and older plans retain their roles. Track which
+    The reply decides guesses except a character's pause (#2791, #3292).
+    Rule decisions and older plans retain their roles. Track which
     spans changed so saved SYSTEM rows keep the original hint policy.
     """
     spans = get_auto_quote_reply_spans(text, analysis, auto_quote_roles)
