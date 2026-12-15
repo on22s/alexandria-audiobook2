@@ -459,6 +459,71 @@ class AutoQuoteGateTests(unittest.TestCase):
                 self.assertEqual(accepted if expected is None else expected, pq.is_completed_prefix_matching(
                     saved, chunks, len(counts), auto_quote_roles=True, model_system=system, **options))
 
+    def test_adjacent_ascii_groups_keep_their_source_turns(self):
+        for first, second in (("Wait...", "...?"), ("...", "...?"), ("..", ".."), ("Wait..", "...")):
+            chunk = f"Tom looked over. “{first}” “{second}” he said."
+            for text in (first, f"{first} {second}"):
+                rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": text}, *narrated("he said.")]
+                self.assert_pause_reply(chunk, rows, text != first)
+
+    def test_sentence_boundary_separates_a_pause_from_worded_speech(self):
+        for suffix, after in (("?” he said.", None), ("", "?” he said.")):
+            chunk = "Tom looked over. “Wait…” “…" + suffix
+            for text in ("Wait…", "Wait. …", "Wait. ...", "Wait! …", "Wait。…"):
+                turn = {"type": "SPOKEN", "text": text + ("?" if suffix and text != "Wait…" else "")}
+                rows = [*narrated("Tom looked over."), turn]
+                if suffix:
+                    rows.extend(narrated("he said."))
+                self.assert_pause_reply(chunk, rows, text != "Wait…", exact=False, after=after)
+
+        # A punctuation edit on the worded row cannot consume the
+        # following row's independently retained pause.
+        for mark, edit in (("?", "!"), ("!", "?")):
+            chunk = f"Tom looked over. “Wait…{mark}” “…{mark}” he said."
+            turn = {"type": "SPOKEN", "text": "Wait…" + edit}
+            for ending in (mark, edit):
+                rows = [*narrated("Tom looked over."), turn, {"type": "SPOKEN", "text": "…" + ending},
+                        *narrated("he said.")]
+                self.assert_pause_reply(chunk, rows, ending == mark, exact=False)
+
+    def test_single_cut_keeps_exact_speech_and_checks_system_spelling(self):
+        left, right = "He waited. ‘…", "?’ She left."
+        lead, tail = narrated("He waited."), narrated("She left.")
+        prefix = (left, [*lead, {"type": "SPOKEN", "text": "‘…"}])
+        # Main accepts the exact SYSTEM spelling on resume. The live
+        # text gate rejects the opening half even with the opener intact.
+        for role in ("SPOKEN", "SYSTEM", "NARRATOR"):
+            for first, second in (("‘…", "?’"), ("…", "?")):
+                exact = role == "SPOKEN" or (role == "SYSTEM" and first == "‘…")
+                self.assert_pause_reply(left, [*lead, {"type": role, "text": first}],
+                                        role == "SPOKEN", exact=exact, counted=exact, after=right)
+                self.assert_pause_reply(right, [{"type": role, "text": second}, *tail],
+                                        exact, before=prefix)
+
+        # A middle chunk can preserve either, both or neither delimiter.
+        for first in ("?", "?’"):
+            for last in ("…", "‘…"):
+                rows = [{"type": "SPOKEN", "text": first}, *narrated("She left."), {"type": "SPOKEN", "text": last}]
+                self.assert_pause_reply("?’ She left. ‘…", rows, True, before=prefix, after="?’ He waited.")
+
+    def test_changed_tail_can_still_hide_a_missing_pause(self):
+        # #3342 accepts a changed exclamation on the only remaining mark.
+        rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait…!"}, *narrated("he said.")]
+        self.assert_pause_reply("Tom looked over. “Wait…?” “…!” he said.", rows, True, exact=False)
+
+    def test_conflicting_mark_still_attaches_to_first_ellipsis(self):
+        # #3343 accepts a conflicting exclamation between two marks in one row.
+        rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait… !…"}, *narrated("he said.")]
+        self.assert_pause_reply("Tom looked over. “Wait…” “…?” he said.", rows, True, exact=False)
+
+    def test_merged_single_pauses_at_a_cut_still_fail(self):
+        # #3344 refuses a merged spoken row beside another curly single pause.
+        self.assert_pause_reply("He waited. ‘…!’ ‘…", [*narrated("He waited."), {"type": "SPOKEN", "text": "…! …"}],
+                                False, system=False, after="?’ He left.")
+        before = ("He left. ‘?", [*narrated("He left."), {"type": "SPOKEN", "text": "?"}])
+        self.assert_pause_reply("…’ ‘…!’ she said.", [{"type": "SPOKEN", "text": "… …!"}, *narrated("she said.")],
+                                False, system=False, before=before)
+
     def test_padded_pause_preserves_the_neighbouring_command(self):
         chunk = "Tom looked over. ‘ …? ’ “Stop now!”"
         for system in (False, True):

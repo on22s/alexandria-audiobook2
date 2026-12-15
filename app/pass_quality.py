@@ -5353,8 +5353,13 @@ def _get_system_checkpoint_end(rows, cursor, source, analysis):
 
 def _get_ordinary_checkpoint_end(rows, cursor, source, *, system_analysis=None):
     """Locate the existing exact-word boundary before a role-checked chunk."""
-    original = source
-    model_system = system_analysis is not None
+    end = _get_checkpoint_word_end(rows, cursor, source, system_analysis is not None)
+    if end is None and system_analysis is not None:
+        return _get_system_checkpoint_end(rows, cursor, source, system_analysis)
+    return end
+
+
+def _get_checkpoint_word_end(rows, cursor, source, model_system):
     if model_system:
         source = _fold_segment_text(source)
     for get_words, target in _iter_checkpoint_word_variants(source):
@@ -5369,7 +5374,7 @@ def _get_ordinary_checkpoint_end(rows, cursor, source, *, system_analysis=None):
             consumed += len(words)
             if consumed == len(target):
                 return pos + 1
-    return _get_system_checkpoint_end(rows, cursor, original, system_analysis) if model_system else None
+    return None
 
 
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
@@ -5552,11 +5557,11 @@ def validate_segment_for_controls(
     return quality
 
 
-# A continuous string of ellipsis glyphs is one spelling. Spaces separate
-# complete glyphs, but periods (even spaced ones) make just one dot run.
-# Separate rows or intervening punctuation can also establish two turns.
+# Keep a run intact until its word position identifies the source turns.
+# One ellipsis can itself contain spaced periods or several glyphs.
 _REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
-_REPLY_PAUSE = re.compile(r"(?:[?!？！]{1,2}[\s—–-]*)?…(?:[\s—–-]*[?!？！]{1,2})?")
+_REPLY_PAUSE = re.compile(
+    r"(?:[?!？！]{1,2}[\s—–-]*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 
 
 def _get_pause_row_texts(rows, regions):
@@ -5578,10 +5583,29 @@ def _get_pause_row_texts(rows, regions):
                 if isinstance(label, str) and label in labels:
                     label_words[i] = len(tokens(label))
 
-    return [_REPLY_ELLIPSIS.sub("…", text) for text in texts], label_words
+    return texts, label_words
 
 
-def _get_pause_row_marks(texts, label_words):
+def _get_pause_groups(match, window, tail, head):
+    """Separate complete dot groups, keeping affixes on their original ends."""
+    dots = match["dots"]
+    groups = dots.split()
+    if len(groups) < 2 or not all(set(group) <= {".", "．"} for group in groups):
+        return [match.group()]
+    # Two dots count as a group only when the source itself supplies that
+    # spelling at this position. Four dots cannot stand for two “…” turns.
+    if any(len(group) < 3 for group in groups):
+        ordered = [body for body in (tail, *window, head) if body]
+        if len(groups) != len(ordered) or any(
+                len(group) < 2 or (len(group) == 2 and body.strip() != "..")
+                for group, body in zip(groups, ordered, strict=True)):
+            return [match.group()]
+    groups[0] = match.string[match.start():match.start("dots")] + groups[0]
+    groups[-1] += match.string[match.end("dots"):match.end()]
+    return groups
+
+
+def _get_pause_row_marks(texts, label_words, windows, heads, tails):
     # Use the token gate's word offsets, including words inside a row.
     sizes = (label_words[i] + len(tokens(text)) for i, text in enumerate(texts))
     offsets = list(itertools.accumulate(sizes, initial=0))
@@ -5590,8 +5614,20 @@ def _get_pause_row_marks(texts, label_words):
         words = offsets[index] + label_words[index]
         pos = 0
         for match in _REPLY_PAUSE.finditer(text):
-            words += len(tokens(text[pos:match.start()]))
-            marks[words].append((index, match.group()))
+            gap = text[pos:match.start()]
+            words += len(tokens(gap))
+            boundary = gap.rstrip().endswith((".", "．", "。", "!", "！", "?", "？"))
+            # A terminal stop can be inside the matched run ("Wait. ...")
+            # or its prefix ("Wait! …"). Keep the next mark's own suffix.
+            stop = re.match(r"(?:[.．]\s+(?=[.．]{3})|[?!？！]{1,2}\s+)", match.group())
+            if stop and gap and gap[-1].isalnum():
+                separate = _REPLY_PAUSE.match(text, match.start() + stop.end())
+                if separate:
+                    boundary = True
+                    match = separate
+            for group in _get_pause_groups(match, windows.get(words, ()), tails.get(words), heads.get(words)):
+                marks[words].append((index, group, boundary))
+                boundary = False
             pos = match.end()
     return offsets, marks
 
@@ -5606,7 +5642,6 @@ def _get_pause_word_roles(regions):
         text = region["text"]
         roles.extend([region["type"]] * len(tokens(text)))
         if region["type"] == "SPOKEN" and len(roles) > start:
-            text = _REPLY_ELLIPSIS.sub("…", text)
             marks = list(_REPLY_PAUSE.finditer(text))
             if marks and not tokens(text[:marks[0].start()]):
                 heads[start] = marks[0].group()
@@ -5659,7 +5694,8 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
             return max(index, 0)
         text = remove_silent_word_characters(texts[index]).strip()
         half = folded(source[start + 1:end])
-        part = text[:len(half)] if leading else text[-len(half):]
+        normalized = _REPLY_ELLIPSIS.sub("…", text)
+        part = normalized[:len(half)] if leading else normalized[-len(half):]
         if folded(part) != half:
             return index
         if "…" in half:
@@ -5671,9 +5707,9 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     if not required:
         return None
 
-    offsets, marks = _get_pause_row_marks(texts, label_words)
     narration, heads, tails = _get_pause_word_roles(regions)
     windows = _get_pause_windows(source, required, first)
+    offsets, marks = _get_pause_row_marks(texts, label_words, windows, heads, tails)
     cursor = int(first and not texts[0].strip())
     for words, window in windows.items():
         if not any(window):
@@ -5687,10 +5723,15 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                 continue
             if before and window[0] is None:
                 window = window[1:]
-            index, mark = candidates[0 if before else -1]
+            index, mark, boundary = candidates[0 if before else -1]
+            if before and boundary:
+                continue
             same_row = offsets[index] < words if before else offsets[index + 1] > words
             expected, actual = punctuation(attached), punctuation(mark)
-            if expected and actual and expected.isdisjoint(actual):
+            # A changed tail still belongs to its words if the reply
+            # supplies independent marks for every following pause.
+            separate = same_row and len(candidates) > count
+            if not separate and expected and actual and expected.isdisjoint(actual):
                 continue
             if spoken(rows[index]) and (same_row or len(candidates) > count):
                 if before:
@@ -5704,7 +5745,7 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                 # Optional narration can disappear. It cannot spend the
                 # next speaker's mark or a previous pause a second time.
                 if candidates and not spoken(rows[candidates[0][0]]):
-                    index, _ = candidates.popleft()
+                    index, _, _ = candidates.popleft()
                     cursor = index + 1
                 continue
             if not candidates:
@@ -5712,7 +5753,7 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                 if index < len(offsets) and offsets[index] > words:
                     index -= 1
                 return max(0, min(len(rows) - 1, index))
-            index, mark = candidates.popleft()
+            index, mark, _ = candidates.popleft()
             if not spoken(rows[index]):
                 return index
             # A later quote with the same words cannot license this row.
@@ -5731,20 +5772,39 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                         if other and set(other) <= expected:
                             return adjacent
         if words != next(reversed(windows)) and window[-1] is not None and candidates:
-            for extra, _ in candidates:
+            for extra, _, _ in candidates:
                 if not spoken(rows[extra]) and not tokens(texts[extra]):
                     return extra
     return None
 
 
+def _get_spoken_cut_end(rows, cursor, chunk, pauses, model_system):
+    """Only speech may omit a curly single delimiter at a cut."""
+    edges = []
+    if pauses[0][0] < 0 and chunk[pauses[0][1]] == "’":
+        edges.append((pauses[0][1], 0))
+    if pauses[-1][1] == len(chunk) and chunk[pauses[-1][0]] == "‘":
+        edges.append((pauses[-1][0], -1))
+    # A middle chunk can retain either delimiter independently.
+    for size in range(1, len(edges) + 1):
+        for omitted in itertools.combinations(edges, size):
+            variant = chunk
+            for pos, _ in omitted:
+                variant = variant[:pos] + " " + variant[pos + 1:]
+            end = _get_checkpoint_word_end(rows, cursor, variant, model_system)
+            if end is not None:
+                saved = rows[cursor:end]
+                if all(saved[index].get("type") == "SPOKEN" for _, index in omitted):
+                    return end
+    return None
+
+
 def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system):
     pauses = analysis["auto_quote_pauses"]
-    # Ordinary checkpoint words strip paired marks but keep apostrophes.
-    if pauses[0][0] < 0 and chunk[pauses[0][1]] == "’":
-        chunk = chunk[:pauses[0][1]] + " " + chunk[pauses[0][1] + 1:]
-    if pauses[-1][1] == len(chunk) and chunk[pauses[-1][0]] == "‘":
-        chunk = chunk[:pauses[-1][0]] + " " + chunk[pauses[-1][0] + 1:]
+    # Test the original spelling first, including SYSTEM punctuation.
     end = _get_ordinary_checkpoint_end(rows, cursor, chunk, system_analysis=analysis if model_system else None)
+    if end is None:
+        end = _get_spoken_cut_end(rows, cursor, chunk, pauses, model_system)
     if end is None:
         # A nested literal split can drop inner marks without adding a space.
         regions = analysis["regions"]
