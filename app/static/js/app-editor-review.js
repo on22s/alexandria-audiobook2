@@ -451,18 +451,23 @@ function isEditorReviewSnapshotCurrent() {
         && !isEditorEditPending();
 }
 
+function createEditorQualityRow() {
+    const item = document.createElement('div');
+    item.className = 'editor-quality-row';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-outline-secondary btn-sm';
+    return {item, button};
+}
+
 function renderMissingDeliveryClips(list, review) {
     for (const point of review.delivery_clip_missing || []) {
-        const item = document.createElement('div');
-        item.className = 'editor-quality-row';
+        const {item, button} = createEditorQualityRow();
         const values = {speaker: point.speaker, clip: point.clip || t('delivery.reason.unknown_clip', 'unknown delivery clip'),
             line: point.from_index + 1, uid: point.from_uid};
         if (!point.from_uid || !Number.isSafeInteger(point.from_index) || !review.delivery_book_token || !review.delivery_chunks_revision) {
             item.textContent = t('editor.review.queue.delivery-unavailable', '{speaker} · {clip} · missing line {line}. Cannot clear without a verified line ID.', values);
         } else {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'btn btn-sm btn-outline-danger';
             button.textContent = t('editor.review.queue.delivery-clear', 'Clear {clip} for {speaker} · missing line {line} · UID {uid}', values);
             button.addEventListener('click', async () => {
                 if (!button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
@@ -550,8 +555,7 @@ function renderEditorQualityInbox(resetLimit = false) {
     if (!matches.length && list.children.length) { return; }
     if (!matches.length) { setUiMessage(list, 'editor.review.queue.empty', 'No saved findings in this view. This does not establish that all lines are correct or checked.'); return; }
     for (const row of shown) {
-        const item = document.createElement('div'); item.className = 'editor-quality-row';
-        const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-outline-secondary btn-sm';
+        const {item, button} = createEditorQualityRow();
         button.textContent = t('editor.review.queue.inspect', 'Inspect line {line} · {speaker}', {line: row.id + 1, speaker: chunkNames.get(row.uid)});
         const book = editorReviewData.book_token;
         const revision = editorReviewData.revision;
