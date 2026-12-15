@@ -5531,9 +5531,10 @@ def validate_segment_for_controls(
 
 
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):
-    """Locate folded marks in order without aligning the surrounding prose."""
+    """Check the spoken marks at each quoted pause, ignoring punctuation edits in prose."""
     def folded(text):
-        return "".join(_fold_segment_text(text).split())
+        compact = "".join(_fold_segment_text(text).split())
+        return re.sub(r"\.{2,}", "…", unicodedata.normalize("NFKC", compact))
 
     def spoken(row):
         return row.get("type") == "SPOKEN" or is_model_system_row(row, model_system)
@@ -5551,31 +5552,60 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     closed = [(a, b) for a, b, _ in pauses if a >= 0 and b < len(source)]
     if not closed:
         return None
-    # A newline cannot occur in the folded marks. Keep row boundaries so a
-    # match never borrows part of a pause from the next row.
-    output = "\n".join(folded(row["text"]) if isinstance(row, dict) and isinstance(row.get("text"), str)
-                       else "" for row in rows)
-    label_source = _get_label_rewritten_source(rows, regions)
-    rewritten = folded(label_source) if label_source is not None else None
-    pos = label_pos = index = offset = 0
-    for start, end in closed:
-        marks = folded(source[start + 1:end])
-        # Skip identical marks in other text, including unquoted ellipses.
-        # The offsets belong to the original chunk even when labels disappear.
-        for _ in range(1 + folded(source[pos:start]).count(marks)):
-            if rewritten is not None:
-                found = rewritten.find(marks, label_pos)
-                if found < 0:
-                    return index
-                label_pos = found + len(marks)
-            found = output.find(marks, offset)
-            if found < 0:
-                return max(0, len(rows) - 1)
-            index += output.count("\n", offset, found)
-            offset = found + len(marks)
+
+    # A narrator's ellipsis can disappear without moving a quoted pause.
+    # Count only rows of marks, including a printed label retained in the
+    # text of a saved row. A later word like "Go…" cannot fill a gap.
+    labels = {r["source_label"] for r in regions if r.get("source_label")}
+
+    def is_pause_row(text, marks):
+        if "…" not in marks:
+            return False
+        if not tokens(marks):
+            return True
+        for label in labels:
+            if text.startswith(label):
+                body = folded(text[len(label):])
+                if "…" in body and not tokens(body):
+                    return True
+        return False
+
+    texts = [row["text"] if isinstance(row, dict) and isinstance(row.get("text"), str) else "" for row in rows]
+    output = [folded(text) for text in texts]
+    first = int(pauses[0][0] < 0)
+    stop = len(rows) - int(pauses[-1][1] == len(source))
+    candidates = [i for i in range(first, stop) if is_pause_row(texts[i], output[i])]
+
+    if len(candidates) < len(closed):
+        # Tags may move past spoken pauses. Use word positions only to
+        # locate a gap for the retry when there are too few pause rows.
+        offsets = list(itertools.accumulate((len(tokens(text)) for text in texts), initial=0))
+        cursor = first
+        pos = words = 0
+        for number, (start, end) in enumerate(closed):
+            words += len(tokens(source[pos:start]))
+            index = min(len(rows), max(cursor, bisect.bisect_left(offsets, words)))
+            if number == len(candidates) or candidates[number] > index:
+                if index > cursor and output[index - 1].endswith("…") and "…" not in folded(source[pos:start]):
+                    return index - 1
+                return max(0, min(len(rows) - 1, index))
+            cursor = candidates[number] + 1
+            pos = end + 1
+
+    for (start, end), index in zip(closed, candidates, strict=False):
         if not spoken(rows[index]):
             return index
-        pos = end + 1
+        # Allow missing or reordered marks. Reject a question changed
+        # to an exclamation or handed to the narrator in its own row.
+        expected = set(folded(source[start + 1:end])) & {"?", "!"}
+        actual = set(output[index]) & {"?", "!"}
+        if expected and actual and expected.isdisjoint(actual):
+            return index
+        if expected - actual:
+            for adjacent in (index - 1, index + 1):
+                if (0 <= adjacent < len(rows) and output[adjacent] and set(output[adjacent]) <= expected
+                        and not spoken(rows[adjacent])):
+                    return adjacent
     return None
 
 

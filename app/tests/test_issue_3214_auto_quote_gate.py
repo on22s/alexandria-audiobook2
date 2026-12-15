@@ -239,6 +239,103 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assertEqual([] if role == "SPOKEN" else [("quote_region_misclassified", 2)],
                                      [(f["code"], f["entry_number"]) for f in report["findings"]])
 
+    def test_literal_pause_accepts_equivalent_marks_only_as_speech(self):
+        for quote, reply in (("“……”", "…"), ("“……”", "..."), ("“……?”", "…?"),
+                             ("「……？」", "…？"), ("「……？」", "……?"), ("「…？」", "…?"),
+                             ("“…?”", "…？"), ("“…!”", "…！"), ("“…!?”", "…?!"), ("“…?”", "…"),
+                             ("“…”", "… …"), ("“. . .”", "…"), ("“…”", ". . ."), ("“...”", "…"),
+                             ("“…”", "．．．"), ("“…”", "…..."), ("“…”", "！…"), ("“…”", "…!"),
+                             ("“—…”", "…"), ("“?…”", "…"), ("“…”", "—…"), ("「…！」", "...!")):
+            lead, tag = ("トムは見た。", "と彼は言った。") if quote == "「…？」" else ("Tom looked over.", "he said.")
+            chunk = f"{lead} {quote} {tag}"
+            for role in ("SPOKEN", "NARRATOR"):
+                with self.subTest(quote=quote, reply=reply, role=role):
+                    rows = [*narrated(lead), {"type": role, "text": reply}, *narrated(tag)]
+                    report = worker.validate_segment_for_params(chunk, rows, self.params)
+                    self.assertEqual([] if role == "SPOKEN" else [("quote_region_misclassified", 2)],
+                                     [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_narration_ellipsis_cannot_shift_a_quoted_pause(self):
+        for before, after in (("…", ","), ("…", "..."), (",", "…"), ("…", "…")):
+            chunk = f"He paused{before} then spoke. “…” he said. “Go,” she said."
+            for role, later in (("SPOKEN", "Go,"), ("NARRATOR", "Go,"), ("NARRATOR", "Go…,")):
+                with self.subTest(before=before, after=after, role=role, later=later):
+                    rows = [*narrated(f"He paused{after} then spoke."), {"type": role, "text": "…"},
+                            *narrated("he said."), {"type": "SPOKEN", "text": later}, *narrated("she said.")]
+                    report = worker.validate_segment_for_params(chunk, rows, self.params)
+                    self.assertEqual([] if role == "SPOKEN" else [("quote_region_misclassified", 2)],
+                                     [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_pause_may_move_past_a_tag_but_cannot_borrow_an_ellipsis(self):
+        chunk = "He stopped… “…?” he said."
+        for rows in ([*narrated("He stopped…"), {"type": "SPOKEN", "text": "…"}, *narrated("he said.")],
+                     [*narrated("He stopped.", "he said."), {"type": "SPOKEN", "text": "...？"}]):
+            self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+        for changed in (narrated("…?"), [*narrated("?"), {"type": "SPOKEN", "text": "…"}]):
+            rows = [*narrated("He stopped…"), *changed, *narrated("he said.")]
+            report = worker.validate_segment_for_params(chunk, rows, self.params)
+            self.assertIn(("quote_region_misclassified", 2),
+                          [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_missing_pause_names_the_row_before_the_tag(self):
+        chunk = "Tom looked over. “……” he said. “…?” she asked."
+        rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "…"}, *narrated("he said."),
+                {"type": "SPOKEN", "text": "…?"}, *narrated("she asked.")]
+        self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+        for index in (1, 3):
+            for replacement in ([], [{"type": "SPOKEN", "text": "."}], narrated("...")):
+                with self.subTest(index=index, replacement=replacement):
+                    reply = rows[:index] + replacement + rows[index + 1:]
+                    report = worker.validate_segment_for_params(chunk, reply, self.params)
+                    self.assertIn(("quote_region_misclassified", index + 1),
+                                  [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_labelled_pause_resume_requires_all_original_rows(self):
+        chunk = "Intro.\n\nMara「…？」\n\nShe left."
+        rows = next(pq.iter_chunk_quote_analyses([chunk]))["regions"]
+        self.assert_resume([chunk], [3], rows, True)
+        for changed in ([*rows[:2], *narrated("She stayed.")], [*rows[:2], *narrated("")],
+                        [dict(rows[0], type="SPOKEN"), *rows[1:]], rows[:-1]):
+            with self.subTest(changed=changed):
+                self.assert_resume([chunk], [len(changed)], changed, False)
+
+    def test_label_marks_and_truncated_replies_do_not_supply_a_pause(self):
+        for label in ("Mara", "Mara…"):
+            chunk = f"Intro.\n\n{label}「…？」\n\nShe left."
+            rows = next(pq.iter_chunk_quote_analyses([chunk]))["regions"]
+            with self.subTest(label=label):
+                self.assert_resume([chunk], [3], rows, True)
+                retained = [rows[0], {"type": "SPOKEN", "text": label + "…？"}, rows[2]]
+                self.assert_resume([chunk], [3], retained, True)
+                self.assert_resume([chunk], [3], [rows[0], dict(rows[1], type="NARRATOR"), rows[2]], False)
+                report = worker.validate_segment_for_params(chunk, rows[:1], self.params)
+                self.assertIn("quote_region_misclassified", [f["code"] for f in report["findings"]])
+
+    def test_system_pause_resume_requires_opt_in(self):
+        chunk = "Tom looked over. “…?” he asked."
+        rows = [*narrated("Tom looked over."), {"type": "SYSTEM", "text": "…?"}, *narrated("he asked.")]
+        self.assert_resume([chunk], [3], rows, False)
+        self.assertTrue(pq.is_completed_prefix_matching(rows, [chunk], 1, auto_quote_roles=True, model_system=True))
+
+    def test_bare_first_chunk_keeps_ordinary_resume(self):
+        chunks = ["“…” he said. Then", "she left."]
+        first = next(pq.iter_chunk_quote_analyses(chunks))
+        self.assertNotIn("auto_quote_pauses", first)
+        self.assertTrue(pq.is_completed_prefix_matching(
+            narrated("… he said. Then she left."), chunks, 2, auto_quote_roles=True))
+        self.assert_resume([chunks[0]], [1], narrated("… he said. Then"), False)
+
+    def test_split_pause_folds_width_and_doubled_dots(self):
+        chunks = ["He looked up. 「……", "？」 She left."]
+        left, right = pq.iter_chunk_quote_analyses(chunks)
+        for role in ("SPOKEN", "NARRATOR"):
+            for chunk, analysis, rows in (
+                    (chunks[0], left, [*narrated("He looked up."), {"type": role, "text": "..."}]),
+                    (chunks[1], right, [{"type": role, "text": "?"}, *narrated("She left.")])):
+                with self.subTest(chunk=chunk, role=role):
+                    report = worker.validate_segment_for_params(chunk, rows, self.params, analysis)
+                    self.assertEqual(role == "SPOKEN", report["passed"], report["findings"])
+
     def test_split_pause_accepts_folded_marks_but_needs_the_actual_half(self):
         chunks = ["He looked up. “…", "?” “Stay,” he said."]
         left, right = pq.iter_chunk_quote_analyses(chunks)
