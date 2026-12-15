@@ -207,4 +207,4 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
         transform_entries=lambda rows: get_compact_entries(rows, units, analyze_unit, params=params),
         validate_entries=lambda entries: TPG.validate_segment_for_params(
             chunk, entries, params, quote_analysis=quote_analysis if use_analysis else None),
-        attempt_observer=observe) or []
+        attempt_observer=observe, segment_piece=(0, len(chunk))) or []
