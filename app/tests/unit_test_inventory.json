@@ -10246,6 +10246,14 @@
     , "tests.test_issue_3250_3098_step1_recovery.Step1SystemBracketHolderGateTests.test_refused_chunk_with_sixteen_system_bracket_holders_calls_gate_at_most_twice"
     , "tests.test_issue_3250_3098_step1_recovery.Step1SystemBracketHolderGateTests.test_tampered_checkpoint_with_system_bracket_paragraph_and_dropped_run_is_refused"
   ]
+  , "test_issue_3269_retry_direction": [
+    "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_context_bleed_alone_calls_for_removal"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_log_never_quotes_source_even_with_mixed_findings"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_only_a_short_final_reply_gets_the_bonus"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_ratio_uses_the_findings_own_maximum"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_short_reply_keeps_its_wording_unless_context_leaked"
+    , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_two_step_extra_text_gets_no_bonus"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
