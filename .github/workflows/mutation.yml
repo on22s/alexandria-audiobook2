@@ -9,7 +9,7 @@ name: mutation
 #
 # The report (report.txt, results.txt, survivors.diff, run.log) is uploaded as
 # an artifact. tools/mutation_check.sh can be run locally with the same
-# arguments; it copies app/ to a scratch tree, so the checkout is never mutated
+# arguments; it copies selected tracked files to scratch, so the checkout is never mutated
 # in place.
 on:
   workflow_dispatch:
@@ -116,6 +116,7 @@ jobs:
         run: tools/mutation_check_selftest.sh
 
       - name: Run mutation check
+        id: mutation
         env:
           AA2_MUTATION_PYTHON: python
           AA2_MUTATION_REPORT_DIR: ${{ runner.temp }}/mutation-report
@@ -129,9 +130,8 @@ jobs:
           tools/mutation_check.sh "$MODULE" $TESTS
 
       - name: Upload mutation report
-        # Skip when input validation failed: there is no report, and the
-        # "no files found" artifact error would only hide the real message.
-        if: always() && steps.validate.outcome == 'success'
+        # Install, validation and self-test failures produce no report.
+        if: always() && (steps.mutation.outcome == 'success' || steps.mutation.outcome == 'failure')
         uses: actions/upload-artifact@v6
         with:
           name: mutation-report-${{ github.run_id }}

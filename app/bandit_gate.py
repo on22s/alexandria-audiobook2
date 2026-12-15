@@ -163,8 +163,15 @@ def get_scanned_counts(report):
     return len(scanned), app_files, len(scanned) - app_files
 
 
+def is_nosec_reason(token):
+    """Require a standalone comment with a letter or digit and no suppression."""
+    return (token.string.startswith("# ") and any(char.isalnum() for char in token.string[2:])
+            and not token.line[:token.start[1]].strip()
+            and not NOSEC_ANY_CASE.search(token.string))
+
+
 def get_nosec_problems(targets, root=ROOT, valid_ids=None):
-    """Reject any nosec comment that is not exactly ``# nosec <known_id>``."""
+    """Require one known ID and a reason comment immediately above each suppression."""
     if valid_ids is None:
         valid_ids = get_known_test_ids()
     problems = []
@@ -179,6 +186,7 @@ def get_nosec_problems(targets, root=ROOT, valid_ids=None):
                 tokenize.TokenError):
             # Unreadable/unparsable files are Bandit's errors array, not ours.
             continue
+        reasons = {token.start[0] for token in comments if is_nosec_reason(token)}
         for token in comments:
             comment = token.string
             if not NOSEC_ANY_CASE.search(comment):
@@ -198,6 +206,8 @@ def get_nosec_problems(targets, root=ROOT, valid_ids=None):
                     "nosec): {comment}".format(
                         target=target, line=token.start[0],
                         test_id=test_id, comment=comment))
+            elif token.start[0] - 1 not in reasons:
+                problems.append(f"{target}:{token.start[0]} missing reason comment on line above")
     return problems
 
 

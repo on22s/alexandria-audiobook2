@@ -24,6 +24,8 @@ import re
 import sys
 from pathlib import Path
 
+import unit_test_sharding
+from time_unit_suite import get_weights
 from unit_test_sharding import parse_shard_spec
 
 INVENTORY_PATH = Path(__file__).parent / "tests" / "unit_test_inventory.json"
@@ -128,6 +130,40 @@ def load_ci_reports(directory, shard_count, run_id, run_attempt, commit_sha):
     return reports
 
 
+def load_reports(directory):
+    paths = sorted(Path(directory).rglob("release-report.json"))
+    return [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+
+
+def get_report_seconds(reports):
+    """Read measured seconds before rounding. A module runs on exactly one shard."""
+    totals = {}
+    for report in reports:
+        result = get_unit_gate(report)["result"]
+        durations = result.get("module_duration_seconds")
+        if not isinstance(durations, dict) or not durations:
+            raise ValueError(f"Missing module timings for shard {report['shard']}")
+        for module, seconds in durations.items():
+            if (not module or module in totals or type(seconds) not in (int, float)
+                    or not 0 <= seconds <= sys.float_info.max):
+                raise ValueError(f"Invalid or duplicate module timing for {module!r}")
+            totals[module] = seconds
+    return totals
+
+
+def warn_unweighted_modules(reports):
+    try:
+        weights = unit_test_sharding.get_module_durations()
+        measured = get_report_seconds(reports)
+    except (OSError, ValueError, OverflowError) as error:
+        print(f"::notice::Skipping weight comparison: {error}", file=sys.stderr)
+        return
+    missing = {name: value for name, value in measured.items() if name not in weights}
+    if sum(missing.values()) > 30:
+        print("::warning::Unweighted modules exceeded 30 seconds. Add to module_durations.json: "
+              + json.dumps(get_weights(missing), sort_keys=True))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("directory")
@@ -146,8 +182,7 @@ def main(argv=None):
         if args.run_id is not None:
             reports = load_ci_reports(args.directory, args.shards, *context)
         else:
-            paths = sorted(Path(args.directory).rglob("release-report.json"))
-            reports = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+            reports = load_reports(args.directory)
     except (OSError, ValueError) as error:
         print(f"SHARD CHECK FAILED: {error}", file=sys.stderr)
         return 1
@@ -159,6 +194,7 @@ def main(argv=None):
         print(f"SHARD CHECK FAILED: {error}", file=sys.stderr)
     if errors:
         return 1
+    warn_unweighted_modules(reports)
     print(f"All {args.shards} shards passed and together ran {expected} tests, matching the inventory.")
     return 0
 
