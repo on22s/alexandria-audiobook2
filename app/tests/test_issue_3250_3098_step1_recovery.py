@@ -144,17 +144,43 @@ def _adaptive_split_recomb_near_miss(chunk):
     return _exact_regions(chunk)
 
 
+_SYSTEM_BRACKET_PARA = "[Status: the northern gate stands open until the harbor bell rings.]"
+_SYSTEM_BRACKET_SOURCE = "\n\n".join([
+    "Mira carried the brass lantern slowly along the harbor road before the evening bell rang, "
+    "and she checked the iron gate twice while the cold wind moved across the dark water.",
+    _SYSTEM_BRACKET_PARA,
+    "The keeper marked the tide table and checked the lantern oil before the wind turned cold. "
+    "He walked along the stone quay, counted the moored skiffs, and locked the wooden shed beside the pier.",
+    "The harbor clerk locked the wooden shed and walked along the quay toward the upper town, "
+    "watching the gray clouds gather over the northern ridge while the tide rose.",
+])
+_SYSTEM_BRACKET_STATE = {"three_pass_bracket_roles": {"square": "system"}, "model_system": True}
+
+
+def _system_bracket_one_word_rows(chunk):
+    """Paragraph rows for a System bracket chunk, with one narration word changed."""
+    rows = []
+    for part in (part.strip() for part in chunk.split("\n\n")):
+        if not part:
+            continue
+        rows.append({"type": "NARRATOR",
+                     "text": part if part.startswith("[") else part.replace("slowly", "gently", 1)})
+    return rows
+
+
 class _Step1CancelHarness:
     """Drive real admission -> three_pass_generate.main(client_factory=...) -> cancel -> recovery."""
 
-    def __init__(self, source_text, *, config_overrides=None, chunk_size=550, request=None):
+    def __init__(self, source_text, *, config_overrides=None, chunk_size=550, request=None,
+                 state_extra=None):
         self.request = request
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.source = self.root / "book.txt"
         self.source.write_text(source_text, encoding="utf-8")
         self.script_path = self.root / "annotated_script.json"
-        atomic_json_write({"input_file_path": str(self.source)}, self.root / "state.json")
+        atomic_json_write({"input_file_path": str(self.source), **(state_extra or {})},
+                          self.root / "state.json")
         self.config = {
             "llm_mode": "local",
             "llm": {
@@ -331,6 +357,27 @@ class Step1CancelledRecoveryTests(unittest.TestCase):
                 response = script.ensure_script_recovery_response()
                 self.assertTrue(response["recoverable"])
                 self.assertEqual("incomplete", response["status"])
+
+    def test_cancelled_step1_with_system_bracket_paragraph_and_changed_narration_word_resumes(self):
+        # Proves: with model_system on and the square bracket shape set to
+        # system, a cancelled run whose reply changed one narration word in a
+        # chunk holding a whole System bracket paragraph is offered resume. The
+        # worker gated the paragraph row as the NARRATOR the marks split made;
+        # recovery must not refuse it by retyping the saved row to SYSTEM and
+        # applying the exact-text check (M1).
+        harness = _Step1CancelHarness(
+            _SYSTEM_BRACKET_SOURCE, chunk_size=550, state_extra=_SYSTEM_BRACKET_STATE)
+        self.addCleanup(harness.close)
+        receipt, checkpoint, cancelled = harness.run_and_cancel(
+            _system_bracket_one_word_rows, cancel_after_chunks=1)
+        self.assertGreaterEqual(receipt["chunk_count"], 2)
+        self.assertTrue(cancelled)
+        self.assertEqual(1, checkpoint["chunks_done"])
+        self.assertEqual(["clean"], checkpoint["resolutions"])
+        self.assertTrue(any(row.get("bracket_role") == "system" for row in checkpoint["segmented"]))
+        response = script.ensure_script_recovery_response()
+        self.assertTrue(response["recoverable"])
+        self.assertEqual("incomplete", response["status"])
 
     def test_prefixed_multichunk_checkpoint_without_segment_chunk_counts_still_resumes(self):
         three_chunk_book = CHUNK1_QUOTED + "\n\n" + PARA_A + " " + PARA_B + "\n\n" + CHUNK2
@@ -1044,9 +1091,17 @@ class ManualRecoveryAgreementTests(unittest.TestCase):
         # apply_manual_recovery accepts is offered by
         # ensure_script_recovery_response, and one it refuses leaves the failed
         # chunk waiting with the gate report while recovery still offers the
-        # failed unit (no dead end). In literal mode a changed word is refused
-        # with literal_source_word_mismatch (#3250 L1).
-        source = "\n\n".join(_ledger_paragraph(index) for index in range(3))
+        # failed unit (no dead end). The target chunk holds a whole bracket
+        # paragraph and a single-quoted term, so model_system, bracket_speech
+        # and bracket_system reach their own gate branches; literal mode
+        # refuses a changed word with literal_source_word_mismatch (#3250 L1).
+        body = (
+            "In watch 0 line the keeper carried the brass lantern slowly along the narrow harbor road, "
+            "passed the old warehouse known as ‘Harbor Star’, and checked the iron gate before the evening bell rang. "
+            "He walked back along the stone quay, counted the moored skiffs, and watched the cold wind move across the dark water."
+        )
+        bracket_para = "[Status: the harbor lantern still burns at the northern gate.]"
+        source = "\n\n".join([body, bracket_para, _ledger_paragraph(1), _ledger_paragraph(2)])
         controls = (
             ("default", {}, {}),
             ("quoted_off", {"three_pass_quoted_must_be_spoken": False}, {}),
@@ -1059,54 +1114,113 @@ class ManualRecoveryAgreementTests(unittest.TestCase):
                                     "model_system": True}),
             ("literal", {}, {}),
         )
-        cases = (
-            ("exact", lambda chunk: [{"type": "NARRATOR", "text": chunk}], True),
-            ("one word changed",
-             lambda chunk: [{"type": "NARRATOR", "text": chunk.replace("slowly", "gently", 1)}], True),
-            ("dropped six-word run",
-             lambda chunk: [{"type": "NARRATOR", "text": _drop_words(chunk, 20, 26)}], False),
-        )
+        names = {name for name, _, _ in controls}
+        accepting = {
+            "exact": names,
+            "one word changed": {"quoted_off", "unquoted_off", "llm", "lexical"},
+            "dropped six-word run": set(),
+            "system typed bracket paragraph": {"model_system", "bracket_system"},
+            "speech typed bracket paragraph": {
+                "quoted_off", "unquoted_off", "llm", "lexical", "bracket_speech"},
+        }
+
+        def build_rows(chunk, label):
+            rows = []
+            for part in (part.strip() for part in chunk.split("\n\n")):
+                if not part:
+                    continue
+                if part.startswith("[") and part.endswith("]"):
+                    kind = {"system typed bracket paragraph": "SYSTEM",
+                            "speech typed bracket paragraph": "SPOKEN"}.get(label, "NARRATOR")
+                    rows.append({"type": kind, "text": part})
+                elif label == "one word changed":
+                    rows.append({"type": "NARRATOR", "text": part.replace("keeper", "gardener", 1)})
+                elif label == "dropped six-word run":
+                    words = part.split()
+                    rows.append({"type": "NARRATOR", "text": " ".join(words[:2] + words[8:])})
+                else:
+                    rows.append({"type": "NARRATOR", "text": part})
+            return rows
+
         for name, overrides, state_extra in controls:
             request = (script.GenerateScriptRequest(literal_source_preserving=True)
                        if name == "literal" else None)
-            for label, make, expected in cases:
+            for label in accepting:
+                expected = name in accepting[label]
                 with self.subTest(control=name, case=label):
                     harness, checkpoint_path, token, checkpoint = self._failed_step1_in_control(
                         source, "watch 0 line", overrides=overrides, state_extra=state_extra,
                         request=request, chunk_size=600)
                     try:
                         chunk = checkpoint["failed"]["source"]
-                        rows = make(chunk)
+                        self.assertIn(bracket_para, chunk)
+                        self.assertIn("‘Harbor Star’", chunk)
+                        rows = build_rows(chunk, label)
                         if label == "one word changed":
-                            self.assertNotEqual(chunk, rows[0]["text"])
+                            changed = " ".join(row["text"] for row in rows)
+                            self.assertNotEqual(chunk, changed)
                             self.assertEqual(1, sum(a != b for a, b in zip(
-                                chunk.split(), rows[0]["text"].split(), strict=True)))
-                        accepted = expected and not (name == "literal" and label == "one word changed")
+                                chunk.split(), changed.split(), strict=True)))
                         result = script.apply_manual_recovery(
                             rows, "manual", expected_checkpoint_token=token)
-                        self.assertIs(accepted, result["accepted"], result)
+                        self.assertIs(expected, result["accepted"], result)
                         response = script.ensure_script_recovery_response()
                         self.assertTrue(response["recoverable"])
                         saved = json.loads(Path(checkpoint_path).read_text())
-                        if accepted:
+                        if expected:
                             self.assertEqual("incomplete", response["status"])
                             self.assertIsNone(response.get("failed_pass"))
                             self.assertEqual(1, saved["chunks_done"])
-                            self.assertEqual([len(rows)], saved["segment_chunk_counts"])
+                            self.assertEqual([len(saved["segmented"])], saved["segment_chunk_counts"])
                             self.assertEqual(["manual"], saved["resolutions"])
                         else:
                             self.assertEqual((0, "segment_failed"),
                                              (saved["chunks_done"], saved["stage"]))
                             codes = {finding["code"] for finding in result["report"]["findings"]}
-                            if name == "literal" and label == "one word changed":
-                                self.assertIn("literal_source_word_mismatch", codes)
-                            else:
+                            if label == "dropped six-word run":
                                 self.assertIn("missing_source_run", codes)
+                            elif name == "literal" and label == "one word changed":
+                                self.assertIn("literal_source_word_mismatch", codes)
+                            elif label == "system typed bracket paragraph":
+                                self.assertIn("invalid_type", codes)
+                            else:
+                                self.assertIn("quote_region_misclassified", codes)
                             self.assertEqual("failed", response["status"])
                             self.assertEqual(("segment", 1),
                                              (response.get("failed_pass"), response.get("failed_chunk")))
                     finally:
                         harness.close()
+
+    def test_manual_paste_with_system_bracket_paragraph_and_changed_narration_word_is_offered(self):
+        # Proves: a paste with one narration word changed in a chunk holding a
+        # whole System bracket paragraph is accepted by manual recovery and
+        # then offered by recovery, the same verdict the worker's own gate
+        # gave the reply (M1).
+        harness, checkpoint_path, token, checkpoint = self._failed_step1_in_control(
+            _SYSTEM_BRACKET_SOURCE, "harbor road", state_extra=_SYSTEM_BRACKET_STATE,
+            chunk_size=600)
+        try:
+            chunk = checkpoint["failed"]["source"]
+            self.assertIn(_SYSTEM_BRACKET_PARA, chunk)
+            self.assertNotIn("“", chunk)
+            rows = _system_bracket_one_word_rows(chunk)
+            changed = " ".join(row["text"] for row in rows)
+            self.assertNotEqual(chunk, changed)
+            self.assertIn("gently", changed)
+            self.assertNotIn("slowly", changed)
+            self.assertEqual(1, sum(a != b for a, b in zip(
+                chunk.split(), changed.split(), strict=True)))
+            result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
+            self.assertTrue(result["accepted"], result)
+            response = script.ensure_script_recovery_response()
+            self.assertTrue(response["recoverable"])
+            self.assertEqual("incomplete", response["status"])
+            saved = json.loads(Path(checkpoint_path).read_text())
+            self.assertEqual(1, saved["chunks_done"])
+            self.assertEqual(["manual"], saved["resolutions"])
+            self.assertTrue(any(row.get("bracket_role") == "system" for row in saved["segmented"]))
+        finally:
+            harness.close()
 
     def test_manual_paste_in_lexical_mode_uses_lexical_classification(self):
         # Proves: in lexical mode manual recovery classifies a model chunk's
@@ -1141,6 +1255,128 @@ class ManualRecoveryAgreementTests(unittest.TestCase):
             self.assertEqual(["manual"], saved["resolutions"])
         finally:
             harness.close()
+
+
+class ManualRecoveryLegacyGateTests(unittest.TestCase):
+    """Round 5 L1: each older-checkpoint branch of apply_manual_recovery's Step 1 gate."""
+
+    SOURCE = ('"Where is he?" asked Holmes. "Gone," said I. Sherlock Holmes frowned and '
+              'looked at the door for a long moment before he spoke again.')
+
+    def _legacy(self, source, *, generation=None, edit_checkpoint=None):
+        from tests import test_script_recovery as recovery
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        with patch.object(recovery, "SOURCE", source):
+            script_path = recovery._write_first_chunk_failed_run(str(root))
+        config_path = root / "config.json"
+        if generation:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            config["generation"].update(generation)
+            atomic_json_write(config, config_path)
+        if edit_checkpoint is not None:
+            checkpoint_path = Path(worker.three_pass_checkpoint_path(script_path))
+            checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+            edit_checkpoint(checkpoint)
+            atomic_json_write(checkpoint, checkpoint_path, allow_nonatomic_fallback=False)
+        return root, script_path
+
+    def _apply(self, root, script_path, rows, *, extra_patches=()):
+        with patch.object(script, "SCRIPT_PATH", script_path), \
+                patch.object(script, "DATA_DIR", str(root)), \
+                patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
+                patch.dict(script.process_state["script"], {"running": False}):
+            for item in extra_patches:
+                item.start()
+            try:
+                return script.apply_manual_recovery(rows, "manual")
+            finally:
+                for item in reversed(extra_patches):
+                    item.stop()
+
+    def test_older_lexical_checkpoint_uses_lexical_classification(self):
+        # Proves: an older checkpoint failed on chunk 1 in lexical mode is
+        # gated after lexical classification, so a paste it accepts advances
+        # instead of passing None to the classifier (S4C, no 500).
+        source = "The old warehouse by the quay was known as “the Lantern House” among the sailors."
+        rows = [
+            {"type": "NARRATOR", "text": "The old warehouse by the quay was known as"},
+            {"type": "NARRATOR", "text": "the Lantern House"},
+            {"type": "NARRATOR", "text": "among the sailors."},
+        ]
+        root, script_path = self._legacy(
+            source, generation={"three_pass_segmentation": "lexical"})
+        try:
+            result = self._apply(root, script_path, rows)
+        except (AttributeError, TypeError) as error:
+            self.fail(f"older lexical checkpoint gate raised {type(error).__name__}")
+        self.assertTrue(result["accepted"], result)
+        saved = json.loads(Path(worker.three_pass_checkpoint_path(script_path)).read_text(
+            encoding="utf-8"))
+        self.assertEqual((1, "segment"), (saved["chunks_done"], saved["stage"]))
+
+    def test_older_auto_checkpoint_turns_auto_quote_roles_off(self):
+        # Proves: an older checkpoint failed on chunk 1 in Auto mode is gated
+        # without Auto quote roles even when the run's controls carry the Auto
+        # policy, so a quote-marks paste it accepts advances (S4D).
+        source = ("The old warehouse down the lane was known as “the Lantern House” "
+                  "among the sailors before it closed.")
+        rows = [
+            {"type": "NARRATOR", "text": "The old warehouse down the lane was known as"},
+            {"type": "SPOKEN", "text": "the Lantern House"},
+            {"type": "NARRATOR", "text": "among the sailors before it closed."},
+        ]
+        root, script_path = self._legacy(source)
+        result = self._apply(root, script_path, rows, extra_patches=[
+            patch.object(script, "get_spec_auto_quote_policy", return_value=True)])
+        self.assertTrue(result["accepted"], result)
+
+    def test_receiptless_failed_unit_unquoted_control_is_used(self):
+        # Proves: a receipt-less checkpoint whose failed unit records
+        # unquoted_must_be_narrator: false keeps that control in its gate, so
+        # a pasted row with unquoted text as SPOKEN advances (S4H).
+        source = self.SOURCE
+        root, script_path = self._legacy(
+            source,
+            edit_checkpoint=lambda cp: cp["failed"].update(unquoted_must_be_narrator=False))
+        result = self._apply(root, script_path, [{"type": "SPOKEN", "text": source}])
+        self.assertTrue(result["accepted"], result)
+        saved = json.loads(Path(worker.three_pass_checkpoint_path(script_path)).read_text(
+            encoding="utf-8"))
+        self.assertEqual((1, "segment"), (saved["chunks_done"], saved["stage"]))
+        self.assertEqual(["SPOKEN"], [row["type"] for row in saved["segmented"]])
+
+    def test_failed_chunk_with_unresolved_source_cut_refuses_paste_with_cut_finding(self):
+        # Proves: a failed chunk whose saved boundary has an unresolved source
+        # cut refuses a pasted split with the cut finding and leaves the
+        # checkpoint unchanged, through the shared gate (S4E/P4F).
+        from tests.test_recovery_validation_matrix import (
+            AdmittedSegmentCutTests, _Harness, _config, _factory, _payloads)
+        source = (AdmittedSegmentCutTests.PREFIX
+                  + "stopped. The badge read the Rev. Green. They dashed past the Rev.")
+        book = source + " Green."
+        harness = _Harness({}, config=_config(custom_chunk=len(source), force_segment_llm=True),
+                           source_text=book)
+        self.addCleanup(harness.close)
+        canonical = script.three_pass_run_spec.canonical_spec
+        with patch.object(script.three_pass_run_spec, "canonical_spec",
+                          side_effect=lambda **kwargs: canonical(
+                              **dict(kwargs, relocate_source_cuts=False))):
+            command, _, _, receipt = harness.admit()
+        self.assertNotIn("relocate_source_cuts", receipt["spec"])
+        self.assertNotEqual(0, harness.worker(command, _factory(_payloads(), fail=("segment",))))
+        checkpoint_path = Path(worker.three_pass_checkpoint_path(str(harness.script_path)))
+        checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        self.assertEqual(["unresolved_source_cut"], checkpoint["failed"]["failure_codes"])
+        before = checkpoint_path.read_bytes()
+        result = script.apply_manual_recovery(
+            split_outer_quote_regions(checkpoint["failed"]["source"]), "manual",
+            expected_checkpoint_token=script.get_script_recovery_token(checkpoint))
+        self.assertFalse(result["accepted"], result)
+        self.assertIn("unresolved_source_cut",
+                      {finding["code"] for finding in result["report"]["findings"]})
+        self.assertEqual(before, checkpoint_path.read_bytes())
 
 
 class LegacyPartitionTests(unittest.TestCase):

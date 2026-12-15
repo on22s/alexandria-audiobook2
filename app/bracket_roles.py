@@ -360,6 +360,29 @@ def is_bracket_system_row(entry):
     return isinstance(entry, dict) and entry.get(BRACKET_ROLE_FIELD) == "system"
 
 
+def get_system_bracket_holders(chunk, rows, quote_analysis, roles, *, auto_quote_roles=False):
+    """-> sorted row indices that each hold a whole System bracket paragraph.
+
+    Recomputed from the source with `get_bracket_paragraphs`, never from a
+    row's saved `bracket_role` marker. A row holds a paragraph when it is the
+    one row covering it (`get_bracket_role_rows`' `holder`).
+    """
+    if not roles or not isinstance(chunk, str) or not isinstance(rows, list):
+        return ()
+    paragraphs = [paragraph for paragraph in get_bracket_paragraphs(
+        chunk, quote_analysis, roles, auto_quote_roles=auto_quote_roles)
+        if paragraph[3] == "system"]
+    if not paragraphs:
+        return ()
+    spans = _locate_rows(chunk, rows)
+    holders = set()
+    for paragraph in paragraphs:
+        holder, _ = _get_paragraph_rows(chunk, spans, paragraph)
+        if holder is not None:
+            holders.add(holder)
+    return sorted(holders)
+
+
 def get_html_hint_lines(chunk, analysis, roles):
     """One-based target line numbers. Never put book text into a system prompt."""
     return [chunk.count("\n", 0, start) + 1
