@@ -233,6 +233,20 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual([NEUTRAL] * 3, [ref_at(resolved, twice, i)["ref_audio"] for i in (3, 0, 5)])
         self.assertEqual({"ALICE": 1}, get_orphaned_delivery_lines(ambiguous, twice))
 
+    def test_missing_assignments_normalize_saved_indices_and_hide_non_string_clips(self):
+        from routers import editor
+        for index, clip, expected_index in (("4", {"unexpected": "private"}, 4), (None, "quiet", 0)):
+            with self.subTest(index=index), delivery_book({}, ["ALICE"]) as (_, manager):
+                point = {"from_uid": "gone", "clip": clip}
+                if index is not None:
+                    point["from_index"] = index
+                Path(manager.voice_config_path).write_text(json.dumps({"ALICE": alice(delivery_lines=[point])}))
+                with patch.object(editor, "project_manager", manager), patch.object(editor, "SCRIPT_PATH", manager.script_path):
+                    from book_state_transaction import get_book_operation_token
+                    data = editor._get_editor_quality_sync(get_book_operation_token(manager.root_dir))
+                self.assertEqual([{"speaker": "ALICE", "from_uid": "gone", "from_index": expected_index,
+                                   "clip": clip if isinstance(clip, str) else None}], data.get("delivery_clip_missing"))
+
     def test_points_without_a_uid_keep_the_recorded_index(self):
         # A book without uids has no other anchor: the index fallback stays.
         book = [{key: value for key, value in row.items() if key != "uid"} for row in rows(4)]

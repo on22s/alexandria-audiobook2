@@ -1377,6 +1377,32 @@ class HtmlContextTests(unittest.TestCase):
                           {"model": "story", "role": "speech", "speaker": "DANA"}],
                          [v.get("html_choice") for v in views])
 
+    def test_markup_rewritten_as_a_flagged_occurrence_never_borrows_its_reading(self):
+        from narration_markup_edit import apply_saved_narration_markup, get_saved_narration_markup_preview
+        from project import ProjectManager
+        rows = [{"text": "Ready.[[pause:200ms]]", "speaker": "NARRATOR"},
+                {"text": "Ready.", "speaker": "SYSTEM", "html_choice": {"model": "story", "role": "system"}}]
+        for prior in (None, [0]):
+            with self.subTest(prior=prior), tempfile.TemporaryDirectory() as root:
+                manager = ProjectManager(root)
+                atomic_json_write(rows, manager.script_path)
+                with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(editor, "project_manager", manager):
+                    chunks = manager.load_chunks()
+                    if prior is not None:
+                        chunks[0]["source_entry_indices"] = prior
+                        manager.save_chunks(chunks)
+                    uid = chunks[0]["uid"]
+                    token = books.get_book_operation_token(root)
+                    preview = get_saved_narration_markup_preview(manager, 0, token, uid)
+                    editor._apply_chunk_edit(apply_saved_narration_markup, manager, 0, token, uid,
+                                             preview["binding"], "apply", recover=False)
+                    saved = ProjectManager(root).load_chunks()
+                    self.assertEqual(saved[1]["text"], saved[0]["text"])
+                    self.assertEqual(prior or [], saved[0].get("source_entry_indices"))
+                    views = editor._get_editor_chunk_views(saved, token)
+                    self.assertNotIn("html_choice", views[0])
+                    self.assertEqual("story", views[1].get("html_choice", {}).get("model"))
+
     def test_markup_changes_only_its_own_duplicate_reading(self):
         from narration_markup_edit import apply_saved_narration_markup, get_saved_narration_markup_preview
         from project import ProjectManager

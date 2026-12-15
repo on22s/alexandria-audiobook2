@@ -452,6 +452,7 @@ function isEditorReviewSnapshotCurrent() {
 }
 
 const pronunciationLossMessages = {
+    no_prior_binding: loss => t('editor.review.queue.pronunciation-unbound', 'Pronunciation rules for old line {line} (UID {uid}) could not move. The previous script could not be verified for this book.', loss),
     no_unique_match: loss => t('editor.review.queue.pronunciation-unmatched', 'Pronunciation rules for old line {line} (UID {uid}) could not move. There was no unique match.', loss),
     verification_failed: loss => t('editor.review.queue.pronunciation-unverified', 'Pronunciation rules for old line {line} (UID {uid}) could not move. The saved line could not be verified.', loss)
 };
@@ -470,42 +471,61 @@ function createEditorQualityRow() {
     return {item, button};
 }
 
-const pendingDeliveryClears = new Set();
+const pendingReviewActions = new Set();
+
+function createReviewAction(review, key, label, message, post, failure) {
+    const {item, button} = createEditorQualityRow();
+    button.value = JSON.stringify([review.book_token, ...key]);
+    button.disabled = pendingReviewActions.has(button.value);
+    button.textContent = label;
+    button.addEventListener('click', async () => {
+        if (button.disabled || !button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
+        if (!await showConfirm(message, {danger: true})) { return; }
+        if (button.disabled || !button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
+        pendingReviewActions.add(button.value);
+        button.disabled = true;
+        try {
+            await post();
+        } catch (error) {
+            showActionError(failure, error,
+                t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
+        } finally {
+            pendingReviewActions.delete(button.value);
+            if (review.book_token === chunkSnapshotBookToken) { await refreshEditorReview(); }
+        }
+    });
+    item.appendChild(button);
+    return item;
+}
+
+function renderPronunciationDismissal(list, review) {
+    const revision = review.pronunciation_losses_revision;
+    if (!revision || !review.pronunciation_rule_losses?.length) { return; }
+    list.appendChild(createReviewAction(review, [revision],
+        t('editor.review.queue.pronunciation-dismiss', 'Dismiss pronunciation warnings'),
+        t('editor.review.queue.pronunciation-confirm', 'Dismiss these warnings? This will not restore the lost pronunciation rules.'),
+        () => API.post('/api/chunks/quality/dismiss-pronunciation-losses', {
+            expected_book_token: review.book_token, expected_revision: revision
+        }), t('editor.review.queue.pronunciation-failed', 'Could not dismiss the pronunciation warnings.')));
+}
 
 function renderMissingDeliveryClips(list, review) {
     for (const point of review.delivery_clip_missing || []) {
-        const {item, button} = createEditorQualityRow();
         const values = {speaker: point.speaker, clip: point.clip || t('delivery.reason.unknown_clip', 'unknown delivery clip'),
             line: point.from_index + 1, uid: point.from_uid};
         if (!point.from_uid || !Number.isSafeInteger(point.from_index) || !review.delivery_book_token || !review.delivery_chunks_revision) {
+            const item = createEditorQualityItem();
             item.textContent = t('editor.review.queue.delivery-unavailable', '{speaker} · {clip} · missing line {line}. Cannot clear without a verified line ID.', values);
-        } else {
-            button.value = JSON.stringify([review.book_token, point.speaker, point.from_uid]);
-            button.disabled = pendingDeliveryClears.has(button.value);
-            button.textContent = t('editor.review.queue.delivery-clear', 'Clear {clip} for {speaker} · missing line {line} · UID {uid}', values);
-            button.addEventListener('click', async () => {
-                if (button.disabled || !button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
-                const message = t('editor.review.queue.delivery-confirm', 'Clear {clip} for {speaker} from missing line {line} (UID {uid})? Restoring the line will no longer restore this assignment.', values);
-                if (!await showConfirm(message, {danger: true})) { return; }
-                if (button.disabled || !button.isConnected || !isEditorReviewSnapshotCurrent()) { return; }
-                pendingDeliveryClears.add(button.value);
-                button.disabled = true;
-                try {
-                    await API.post('/api/voices/' + encodeURIComponent(point.speaker) + '/delivery_lines', {
-                        book_token: review.delivery_book_token, expected_chunks_revision: review.delivery_chunks_revision,
-                        lines: [{from_index: point.from_index, from_uid: point.from_uid, clip: null}]
-                    });
-                } catch (error) {
-                    showActionError(t('editor.review.queue.delivery-failed', 'Could not confirm delivery clip removal.'), error,
-                        t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
-                } finally {
-                    pendingDeliveryClears.delete(button.value);
-                    if (review.book_token === chunkSnapshotBookToken) { await refreshEditorReview(); }
-                }
-            });
-            item.appendChild(button);
+            list.appendChild(item);
+            continue;
         }
-        list.appendChild(item);
+        list.appendChild(createReviewAction(review, [point.speaker, point.from_uid],
+            t('editor.review.queue.delivery-clear', 'Clear {clip} for {speaker} · missing line {line} · UID {uid}', values),
+            t('editor.review.queue.delivery-confirm', 'Clear {clip} for {speaker} from missing line {line} (UID {uid})? Restoring the line will no longer restore this assignment.', values),
+            () => API.post('/api/voices/' + encodeURIComponent(point.speaker) + '/delivery_lines', {
+                book_token: review.delivery_book_token, expected_chunks_revision: review.delivery_chunks_revision,
+                lines: [{from_index: point.from_index, from_uid: point.from_uid, clip: null}]
+            }), t('editor.review.queue.delivery-failed', 'Could not confirm delivery clip removal.')));
     }
 }
 
@@ -560,12 +580,12 @@ function renderEditorQualityInbox(resetLimit = false) {
     more.hidden = shown.length === matches.length;
     const chunkNames = new Map(cachedChunks.map(chunk => [chunk.uid, chunk.speaker || chunk.type || 'Unknown speaker']));
     const chunksByUid = new Map(cachedChunks.map(chunk => [chunk.uid, chunk]));
-    const signature = JSON.stringify([editorReviewData.book_token, editorReviewData.revision, filter, losses,
+    const signature = JSON.stringify([editorReviewData.book_token, editorReviewData.revision, filter, losses, editorReviewData.pronunciation_losses_revision,
         editorReviewData.delivery_clip_missing, editorReviewData.delivery_book_token, editorReviewData.delivery_chunks_revision,
         shown.map(row => [row.id, row.uid, row.issues, row.speech, chunkNames.get(row.uid), chunksByUid.get(row.uid)?.audio_revision,
             chunksByUid.get(row.uid)?.take])]);
     if (signature === editorReviewListSignature) {
-        list.querySelectorAll('button').forEach(button => { button.disabled = pendingDeliveryClears.has(button.value); });
+        list.querySelectorAll('button').forEach(button => { button.disabled = pendingReviewActions.has(button.value); });
         return;
     }
     editorReviewListSignature = signature;
@@ -573,9 +593,12 @@ function renderEditorQualityInbox(resetLimit = false) {
     list.replaceChildren();
     for (const loss of losses) {
         const item = createEditorQualityItem();
-        item.textContent = pronunciationLossMessages[loss.reason](loss);
+        item.textContent = Object.hasOwn(pronunciationLossMessages, loss?.reason)
+            ? pronunciationLossMessages[loss.reason](loss)
+            : t('editor.review.queue.pronunciation-unavailable', 'The report of lost pronunciation rules is unavailable. Check the pronunciations in the new script.');
         list.appendChild(item);
     }
+    renderPronunciationDismissal(list, editorReviewData);
     renderMissingDeliveryClips(list, editorReviewData);
     if (!matches.length && list.children.length) { return; }
     if (!matches.length) { setUiMessage(list, 'editor.review.queue.empty', 'No saved findings in this view. This does not establish that all lines are correct or checked.'); return; }

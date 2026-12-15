@@ -182,7 +182,138 @@ class PublicationTests(unittest.TestCase):
                 state.write_bytes(saved)
                 self.assertEqual(expected, self.get_editor_losses())
                 binding.publish_controlled_script_edit(str(self.root), current, current)
-                self.assertEqual([], self.get_editor_losses())
+                self.assertEqual(expected, self.get_editor_losses())
+
+    def test_dismissal_requires_the_same_book_and_warning_list(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from routers import editor
+        self.seed(LINES)
+        self.publish('review', LINES[1:])
+        app = FastAPI()
+        app.include_router(editor.router)
+        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
+                editor, 'project_manager', self.manager), TestClient(app) as client:
+            def get_review():
+                return client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+
+            url = '/api/chunks/quality/dismiss-pronunciation-losses'
+            first = get_review()
+            self.assertTrue(first.get('pronunciation_losses_revision'))
+            request = dict(expected_book_token=self.token, expected_revision=first['pronunciation_losses_revision'])
+            state = self.root / 'state.json'
+            saved = state.read_bytes()
+            state.write_bytes(encode(dict(json.loads(saved), book_generation='two')))
+            self.assertEqual({'dismissed': False}, client.post(url, json=request).json())
+            state.write_bytes(saved)
+            self.publish('review', [*LINES[1:], dict(speaker='Alice', text='A new closing sentence.')])
+            self.assertEqual({'dismissed': False}, client.post(url, json=request).json())
+            self.assertEqual(first['pronunciation_rule_losses'], self.get_editor_losses())
+            self.publish('review', LINES[:1])
+            current = get_review()
+            self.assertEqual(2, len(current['pronunciation_rule_losses']))
+            self.assertEqual({'dismissed': False}, client.post(url, json=request).json())
+            self.assertEqual(current['pronunciation_rule_losses'], self.get_editor_losses())
+            request['expected_revision'] = current['pronunciation_losses_revision']
+            script = self.script.read_bytes()
+            chunks = Path(self.manager.chunks_path).read_bytes()
+            self.assertEqual({'dismissed': True}, client.post(url, json=request).json())
+            self.assertEqual(script, self.script.read_bytes())
+            self.assertEqual(chunks, Path(self.manager.chunks_path).read_bytes())
+            self.assertFalse((self.root / binding.RULE_LOSSES_NAME).exists())
+            self.publish('review', LINES[:1])
+            self.assertEqual([], self.get_editor_losses())
+
+    def test_generation_then_clean_review_keeps_the_unseen_warning(self):
+        old = self.seed(LINES)
+        changed = [dict(LINES[0], text='A different sentence.'), LINES[1]]
+        self.publish('app', changed)
+        expected = [dict(line=1, uid=old[0]['uid'], reason='no_unique_match')]
+        self.assertEqual(expected, self.get_editor_losses())
+        reviewed = changed + [dict(speaker='Alice', text='A closing sentence.', pause_after=250)]
+        rows = self.publish('review', reviewed)
+        self.assertFalse(rows[0].get('pronunciation_rules'))
+        self.assertEqual(old[1]['pronunciation_rules'], rows[1]['pronunciation_rules'])
+        self.assertEqual(expected, self.get_editor_losses())
+        self.publish('review', reviewed[:1])
+        expected.append(dict(line=2, uid=old[1]['uid'], reason='no_unique_match'))
+        self.assertEqual(expected, self.get_editor_losses())
+
+    def test_warning_merge_checks_old_script_and_book_and_deduplicates_uids(self):
+        for field in ('script_sha256', 'book_token', None):
+            with self.subTest(field=field):
+                old = self.seed(LINES)
+                self.publish('review', LINES[1:])
+                expected = [dict(line=1, uid=old[0]['uid'], reason='no_unique_match')]
+                self.assertEqual(expected, self.get_editor_losses())
+                path = self.root / binding.RULE_LOSSES_NAME
+                report = json.loads(path.read_bytes())
+                if field:
+                    report[field] = '0' * 64
+                else:
+                    report['pronunciation_rule_losses'] *= 2
+                path.write_bytes(encode(report))
+                self.publish('review', LINES[1:])
+                self.assertEqual([] if field else expected, self.get_editor_losses())
+                self.assertEqual(field is None, path.exists())
+
+    def test_resets_report_only_saved_rows_with_rules(self):
+        for mode in ('unbound', 'changed_source', 'pending'):
+            with self.subTest(mode=mode):
+                old = self.seed(LINES)
+                path = self.root / binding.BINDING_NAME
+                if mode == 'unbound':
+                    path.unlink()
+                    proof = binding.publish_controlled_script_edit(
+                        str(self.root), self.script.read_bytes(), encode(LINES[1:]))
+                    losses = getattr(proof, 'pronunciation_rule_losses', None)
+                else:
+                    if mode == 'changed_source':
+                        path.write_bytes(encode(dict(json.loads(path.read_bytes()), source_sha256='0' * 64)))
+                    else:
+                        state = self.root / 'state.json'
+                        state.write_bytes(encode(dict(json.loads(state.read_bytes()), script_selection_pending=True)))
+                        old[0].pop('pronunciation_rules')
+                        self.manager.save_chunks(old)
+                    result = binding.publish_generated_script(str(self.root), self.token, str(self.source),
+                        self.digest, encode(LINES), expected_run_id='f' * 32)
+                    losses = (result or {}).get('pronunciation_rule_losses')
+                expected = [dict(line=i + 1, uid=row['uid'], reason='no_prior_binding')
+                            for i, row in enumerate(old) if row.get('pronunciation_rules')]
+                self.assertEqual(expected, losses)
+                self.assertEqual(expected, self.get_editor_losses())
+                for row in self.manager.load_chunks():
+                    self.assert_fresh(row, old)
+
+    def test_unreadable_unbound_chunks_reset_with_an_unavailable_warning(self):
+        old = self.seed(LINES)
+        (self.root / binding.BINDING_NAME).unlink()
+        Path(self.manager.chunks_path).write_bytes(b'{')
+        rows = self.publish('review', LINES)
+        for row in rows:
+            self.assert_fresh(row, old)
+        self.assertEqual([dict(reason='unavailable')], self.get_editor_losses())
+
+    def test_damaged_warning_is_unavailable_and_does_not_expose_its_contents(self):
+        old = self.seed(LINES)
+        self.publish('review', LINES[1:])
+        loss = dict(line=1, uid=old[0]['uid'], reason='no_unique_match')
+        self.assertEqual([loss], self.get_editor_losses())
+        path = self.root / binding.RULE_LOSSES_NAME
+        report = json.loads(path.read_bytes())
+        for raw in (b'{', b'[]', b'{}', encode(dict(report, script_sha256=None)),
+                    encode(dict(report, pronunciation_rule_losses=None)),
+                    *(encode(dict(report, pronunciation_rule_losses=[bad])) for bad in (
+                        dict(loss, extra='private'), dict(loss, reason='unknown'), dict(loss, line=0),
+                        dict(loss, line=True), dict(loss, uid=''), dict(reason='no_unique_match')))):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                with self.assertLogs('script_selection_binding', 'WARNING') as messages:
+                    self.assertEqual([dict(reason='unavailable')], self.get_editor_losses())
+                self.assertNotIn('private', str(messages.output))
+                self.assertEqual(raw, path.read_bytes())
+        self.publish('review', LINES)
+        self.assertEqual([dict(reason='unavailable')], self.get_editor_losses())
 
     def test_no_retained_rows_still_report_ambiguous_and_unverified_old_uids(self):
         entries = [LINES[0], *LINES]
@@ -420,16 +551,16 @@ class PublicationTests(unittest.TestCase):
                 self.assertFalse(Path(single.get_generation_quality_path(str(self.script))).exists())
 
     def test_planned_rows_must_fit_the_retention_limit(self):
-        from publication_chunks import get_publication_chunks
+        from publication_chunks import get_publication_plan
         from take_retention import get_retained_take_bytes
         old = self.seed(LINES)
         # Admit the input normally, then exercise the output validator at its byte boundary.
         size = sum(get_retained_take_bytes(row) for row in old)
         with patch('take_retention.MAX_BOOK_RECEIPT_BYTES', size):
-            self.assertEqual(old, get_publication_chunks(self.manager, old, LINES, LINES, self.token, None))
+            self.assertEqual(old, get_publication_plan(self.manager, old, LINES, LINES, self.token, None)[0])
         with patch('take_retention.MAX_BOOK_RECEIPT_BYTES', size - 1):
             with self.assertRaisesRegex(ValueError, 'exceeds its book limit'):
-                get_publication_chunks(self.manager, old, LINES, LINES, self.token, None)
+                get_publication_plan(self.manager, old, LINES, LINES, self.token, None)
 
     def test_publication_rolls_back_snapshot_and_journal_with_script(self):
         old = self.seed(LINES)

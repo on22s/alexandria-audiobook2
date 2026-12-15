@@ -996,31 +996,55 @@ def _get_bound_generation_base(data_dir, state, source_path, source_sha256):
         return None
 
 
-def get_publication_rule_losses(data_dir, token):
-    """Read only warnings for this book and script under the book lock."""
+def get_publication_rule_report(data_dir, token):
+    """Return warnings and a dismissal revision only for a verified report under the book lock."""
     from project_scope_files import capture_scope_file, MAX_SCRIPT_BYTES
 
     try:
-        _, raw = capture_scope_file(data_dir, RULE_LOSSES_NAME, include_bytes=True)
+        proof, raw = capture_scope_file(data_dir, RULE_LOSSES_NAME, include_bytes=True)
         if raw is None:
-            return []
-        report = json.loads(raw)
-        if not isinstance(report, dict) or report.get('book_token') != token:
-            return []
+            return [], None
+        report = json.loads(raw, object_pairs_hook=_unique_pairs)
+        if not isinstance(report, dict) or set(report) != {'book_token', 'script_sha256', 'pronunciation_rule_losses'}:
+            raise ValueError('Invalid publication warning report')
+        if _digest(report['book_token']) != token:
+            return [], None
         script, _ = capture_scope_file(data_dir, 'annotated_script.json', limit=MAX_SCRIPT_BYTES)
-        if not script['exists'] or script['sha256'] != report.get('script_sha256'):
-            return []
-        losses = report.get('pronunciation_rule_losses')
+        if not script['exists'] or script['sha256'] != _digest(report['script_sha256']):
+            return [], None
+        losses = report['pronunciation_rule_losses']
         if isinstance(losses, list) and all(
-                isinstance(item, dict) and set(item) == {'line', 'uid', 'reason'}
-                and type(item['line']) is int and item['line'] > 0
-                and isinstance(item['uid'], str) and item['uid']
-                and item['reason'] in ('no_unique_match', 'verification_failed') for item in losses):
-            return losses
+                item == {'reason': 'unavailable'} or (
+                    isinstance(item, dict) and set(item) == {'line', 'uid', 'reason'}
+                    and type(item['line']) is int and item['line'] > 0
+                    and isinstance(item['uid'], str) and item['uid']
+                    and item['reason'] in ('no_unique_match', 'verification_failed', 'no_prior_binding'))
+                for item in losses):
+            return losses, proof['sha256']
     except (OSError, ValueError, RecursionError):
         pass
     logging.getLogger(__name__).warning('Cannot verify saved publication pronunciation warnings.')
-    return []
+    return [{'reason': 'unavailable'}], None
+
+
+def _get_unbound_rule_losses(manager):
+    """A reset cannot transfer rules, even when the new text matches."""
+    try:
+        rows = manager._get_saved_chunk_rows_locked()
+    except (OSError, ValueError, RecursionError):
+        # Unbound generation can replace a damaged snapshot. Never claim it had no rules.
+        logging.getLogger(__name__).warning('Cannot verify pronunciation rules before resetting saved lines.')
+        return [{'reason': 'unavailable'}]
+    losses = []
+    for i, row in enumerate(rows):
+        if not row.get('pronunciation_rules'):
+            continue
+        uid = row.get('uid')
+        if isinstance(uid, str) and uid:
+            losses.append({'line': i + 1, 'uid': uid, 'reason': 'no_prior_binding'})
+        else:
+            losses.append({'reason': 'unavailable'})
+    return losses
 
 
 def _apply_active_publication_locked(data_dir, replacements, old_script, *,
@@ -1035,26 +1059,33 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
         if os.path.lexists(old) and (old.is_symlink() or not old.is_file()):
             raise ValueError('Existing chunk artifact requires inspection')
     removals = [chunks.name, journal.name]
+    token = get_book_operation_token(data_dir)
+    # The transaction has not replaced the script yet. Verify the previous
+    # warnings against its current bytes, including on an unbound reset.
+    previous, _ = get_publication_rule_report(data_dir, token)
     losses = []
-    if old_script is not None and (chunks.exists() or journal.exists()):
+    if chunks.exists() or journal.exists():
         from project import ProjectManager
         from publication_chunks import get_publication_plan
         manager = ProjectManager(str(data_dir), create_audio_dir=False)
-        rows = manager._get_saved_chunks_locked()
-        voices = replacements.get('voice_config.json')
-        token = get_book_operation_token(data_dir)
-        planned, losses = get_publication_plan(
-            manager, rows, _validated_script_entries(old_script),
-            _validated_script_entries(replacements['annotated_script.json']),
-            token, json.loads(voices) if voices is not None else None)
-        if planned is not None:
-            replacements = {**replacements, chunks.name: json.dumps(
-                planned, ensure_ascii=False, indent=2, allow_nan=False).encode()}
-            removals = [journal.name]
-    if losses:
+        if old_script is None:
+            losses = _get_unbound_rule_losses(manager)
+        else:
+            rows = manager._get_saved_chunks_locked()
+            voices = replacements.get('voice_config.json')
+            planned, losses = get_publication_plan(
+                manager, rows, _validated_script_entries(old_script),
+                _validated_script_entries(replacements['annotated_script.json']),
+                token, json.loads(voices) if voices is not None else None)
+            if planned is not None:
+                replacements = {**replacements, chunks.name: json.dumps(
+                    planned, ensure_ascii=False, indent=2, allow_nan=False).encode()}
+                removals = [journal.name]
+    if previous or losses:
+        by_uid = {item.get('uid'): item for item in previous + losses}
         report = {'book_token': token,
                   'script_sha256': hashlib.sha256(replacements['annotated_script.json']).hexdigest(),
-                  'pronunciation_rule_losses': losses}
+                  'pronunciation_rule_losses': list(by_uid.values())}
         replacements = {**replacements, RULE_LOSSES_NAME: json.dumps(report, ensure_ascii=False).encode()}
     elif os.path.lexists(Path(data_dir) / RULE_LOSSES_NAME):
         removals.append(RULE_LOSSES_NAME)

@@ -964,7 +964,7 @@ async def get_editor_quality(expected_book_token: Annotated[str, Query(pattern=r
 
 
 def _get_editor_quality_sync(expected_book_token):
-    from script_selection_binding import get_publication_rule_losses
+    from script_selection_binding import get_publication_rule_report
     from chunk_outlier_check import OutlierCheckError, OUTLIER_LABELS, get_outlier_voice_config
     root = os.path.dirname(SCRIPT_PATH)
     with ensure_book_state(root):
@@ -981,7 +981,7 @@ def _get_editor_quality_sync(expected_book_token):
             outlier_error = str(exc)
         rows = get_editor_review_facts(view.chunks, project_manager.get_chunk_audio_path,
                                       expected_book_token, voice_config=voices)
-        losses = get_publication_rule_losses(root, expected_book_token)
+        losses, losses_revision = get_publication_rule_report(root, expected_book_token)
         orphans = _get_editor_delivery_clip_orphans(saved)
         delivery = {}
         if orphans:
@@ -994,9 +994,34 @@ def _get_editor_quality_sync(expected_book_token):
     return {'book_token': snapshot['book_token'], 'revision': snapshot['revision'],
             'outlier_labels': OUTLIER_LABELS, 'outlier_error': outlier_error, 'rows': rows,
             'pronunciation_rule_losses': losses,
+            'pronunciation_losses_revision': losses_revision,
             'delivery_clip_orphans': {name: len(points) for name, points in orphans.items()},
             'delivery_clip_missing': [{'speaker': name, **point}
                                       for name, points in orphans.items() for point in points], **delivery}
+
+
+class DismissPronunciationLossesRequest(BaseModel):
+    expected_book_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+def _dismiss_pronunciation_losses(request):
+    from book_state_transaction import apply_book_state_locked
+    from script_selection_binding import RULE_LOSSES_NAME, get_publication_rule_report
+    root = os.path.dirname(SCRIPT_PATH)
+    if get_book_operation_token(root) != request.expected_book_token:
+        return False
+    losses, losses_revision = get_publication_rule_report(root, request.expected_book_token)
+    if not losses or losses_revision != request.expected_revision:
+        return False
+    apply_book_state_locked(root, {}, [RULE_LOSSES_NAME])
+    return True
+
+
+@router.post("/api/chunks/quality/dismiss-pronunciation-losses")
+async def dismiss_pronunciation_losses(request: DismissPronunciationLossesRequest):
+    dismissed = await asyncio.to_thread(_apply_chunk_edit, _dismiss_pronunciation_losses, request)
+    return {"dismissed": dismissed}
 
 
 _DELETED_CHUNK_UNDO_TTL_SECONDS = 1800

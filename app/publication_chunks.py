@@ -91,10 +91,6 @@ def _get_script_inputs(group):
     return {key: value for key, value in group.items() if key not in ('source_entry_indices', 'pause_after')}
 
 
-def get_publication_chunks(manager, rows, before, after, token, new_voices):
-    return get_publication_plan(manager, rows, before, after, token, new_voices)[0]
-
-
 def get_publication_plan(manager, rows, before, after, token, new_voices):
     """Keep entire journal-applied rows only for unique unchanged groups.
 

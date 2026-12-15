@@ -51,6 +51,71 @@ let completed=false;process.on('beforeExit',()=>assert(completed,'scenario must 
 
 
 class EditorReviewJsTests(unittest.TestCase):
+    def test_dismissal_confirms_the_displayed_warnings_and_refreshes_review(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
+snapshot.pronunciation_losses_revision = 'f'.repeat(64);
+context.API.get = async () => snapshot;
+const posts = [];
+context.API.post = async (url, body) => {
+    posts.push([url, body.expected_book_token, body.expected_revision]);
+    snapshot.pronunciation_rule_losses = [];
+    return {dismissed:true};
+};
+await context.refreshEditorReview();
+const button = list.querySelector('button');
+assert(button && button.textContent.includes('Dismiss'));
+context.showConfirm = async () => false;
+button.fire('click'); await tick();
+assert.strictEqual(posts.length, 0);
+context.showConfirm = async () => true;
+button.fire('click'); await tick();
+assert.deepStrictEqual(posts, [['/api/chunks/quality/dismiss-pronunciation-losses', snapshot.book_token, 'f'.repeat(64)]]);
+assert(list.textContent.includes('No saved findings'));
+''')
+
+    def test_pending_clear_does_not_block_the_same_uid_for_another_speaker_or_book(self):
+        self.run_js(r'''
+const list = document.getElementById('editor-quality-list');
+const points = ['Ada', 'Ben'].map(speaker => ({speaker, from_uid:'gone', from_index:1, clip:'quiet'}));
+context.API.get = async () => ({...facts(), delivery_clip_missing:points, delivery_clip_orphans:{Ada:1,Ben:1},
+    delivery_book_token:'c'.repeat(64), delivery_chunks_revision:'d'.repeat(64)});
+const buttons = () => list.querySelectorAll('button');
+context.showConfirm = async () => true;
+let release;
+context.API.post = async () => new Promise(resolve => { release = resolve; });
+await context.refreshEditorReview();
+assert(buttons()[0].textContent.includes('Ada'));
+buttons()[0].fire('click'); await tick();
+context.renderEditorQualityInbox();
+assert(buttons()[0].disabled);
+assert(!buttons()[1].disabled);
+context.chunkSnapshotBookToken = 'e'.repeat(64);
+await context.refreshEditorReview();
+assert(!buttons()[0].disabled);
+release(); await tick();
+''')
+
+    def test_unavailable_and_unknown_pronunciation_warnings_open_review_safely(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+const details = el('editor-review-details', 'details');
+context.API.get = async () => snapshot;
+for (const reason of ['unavailable', 'unknown', '__proto__', 'constructor']) {
+    details.open = false;
+    snapshot.pronunciation_rule_losses = [{reason}, {reason:'no_prior_binding', line:2, uid:'old-b'}];
+    await context.refreshEditorReview();
+    assert.strictEqual(details.open, true);
+    assert.strictEqual(list.children.length, 2);
+    assert(list.children[0].textContent.includes('unavailable'));
+    assert(list.children[1].textContent.includes('old-b') && list.children[1].textContent.includes('2'));
+    assert(list.children[1].textContent.includes('previous script'));
+}
+''')
+
     def test_orphans_alone_open_the_editor_review_and_clear_on_refresh(self):
         self.run_js(r'''
 const snapshot = facts();
