@@ -776,7 +776,7 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
     stack = [(root, False, False)]
     while stack:
         element, hidden_ancestor, in_head = stack.pop()
-        tag = _flow_name(element.tag, excluded)
+        tag = _local(element.tag)
         if element.tag != _XHTML_HEAD and _is_excluded_tag(element.tag, excluded):
             continue
         element_hidden = hidden_ancestor or _is_hidden_element(element, excluded)
