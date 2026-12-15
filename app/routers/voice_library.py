@@ -109,9 +109,11 @@ def _mutate_voice_library(mutator, companion_paths=()):
         with _lock_voice_library(VOICE_LIBRARY_PATH), contextlib.ExitStack() as locks:
             for path in companion_paths:
                 locks.enter_context(file_lock(path))
-            lib = _load_voice_library(for_update=True)
+            with translate_library_storage_errors("read the voice library for update"):
+                lib = _load_voice_library(for_update=True)
             result = mutator(lib)
-            atomic_json_write(lib, VOICE_LIBRARY_PATH, allow_nonatomic_fallback=False)
+            with translate_library_storage_errors("publish the voice library"):
+                atomic_json_write(lib, VOICE_LIBRARY_PATH, allow_nonatomic_fallback=False)
             return result
     except TimeoutError as e:
         logger.warning(f"Could not acquire a companion lock to update the voice library: {e}")
@@ -722,7 +724,7 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
         # A uniform storage failure can be retried as one request. Keep mixed outcomes per book.
         if storage_error and all(
                 r.get("message_key") == storage_error.message_key and r["error"] == storage_error.detail
-                and r["status_code"] == storage_error.status_code for r in results):
+                for r in results):
             raise storage_error
         warnings = _remember_labels_with_warning(cast_name, request.mapping, applied_union)
         if warnings:
