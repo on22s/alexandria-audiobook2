@@ -1276,6 +1276,12 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
     def test_navigation_recovers_unknown_but_valid_declarations(self):
         self._check_navigation_reading('ISO-8859-1', 'Café Noël', 'utf-8')
         self._check_navigation_reading('x-unknown', 'Café Noël', 'utf-8')
+        for label in (b'', b'Chapter One'):
+            doc = b'<?xml version="1.0" encoding="x-unknown"?>' + _NCX.replace(b'Chapter One', label)
+            prepared, warnings = alignment.get_epub_navigation_import_bytes(doc, 'toc.ncx')
+            self.assertEqual([], warnings)
+            self.assertEqual('utf-8', alignment.get_epub_declared_encoding(prepared)[0].lower())
+            self.assertEqual(label.decode(), ET.fromstring(prepared).find('.//{*}text').text or '')
         for declaration, data in ((b'x-unknown', b'bad\x92'), (b'x unknown', b'Good'), (b'idna', b'Good')):
             doc = b'<?xml version="1.0" encoding="' + declaration + b'"?>' + _NCX.replace(b'Chapter One', data)
             self.assertEqual((doc, []), alignment.get_epub_navigation_import_bytes(doc, 'toc.ncx'))
@@ -1285,6 +1291,74 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             self._check_navigation_reading(name, '第一章', 'utf-8')
             self._check_navigation_reading(name, '终章' * 4, 'utf-8')
             self._check_navigation_reading(name, '第一章', 'gbk', recovered=False)
+
+    def test_navigation_reads_multibyte_declarations_in_both_formats(self):
+        for name in ('GB2312', 'Shift_JIS', 'EUC-JP', 'Big5', 'EUC-KR'):
+            self._check_navigation_reading(name, '第一章', 'utf-8')
+            self._check_navigation_reading(name, '第一章', name, recovered=False)
+        self._check_navigation_reading('Shift_JIS', '第一章 はじめに', 'utf-8')
+        self._check_navigation_reading('GB2312', '终章' * 4, 'utf-8')
+
+    def test_navigation_preserves_legacy_punctuation_and_recovers_latin_titles(self):
+        self._check_navigation_reading('windows-1251', 'С…', 'cp1251', recovered=False)
+        self._check_navigation_reading('windows-1251', 'И', 'utf-8')
+        self._check_navigation_reading('windows-1251', ' '.join(['Ünïcödé Tïtlé'] * 60), 'utf-8')
+        self._check_navigation_reading('windows-1251', 'Café Noël', 'utf-8')
+
+    def test_navigation_preserves_non_narrated_bytes_when_labels_agree(self):
+        for name, note in (('GBK', '终章'), ('GB18030', '终章'), ('windows-1251', 'Привет')):
+            with self.subTest(name=name):
+                doc = (f'<?xml version="1.0" encoding="{name}"?><!--{note}-->'.encode() + _NCX)
+                self.assertNotEqual(doc.decode(name), doc.decode())
+                self.assertEqual(doc, alignment.get_epub_navigation_export_bytes(doc, 'toc.ncx'))
+                prepared, warnings = alignment.get_epub_navigation_import_bytes(doc, 'toc.ncx')
+                self.assertEqual([], warnings)
+                if name == 'windows-1251':
+                    self.assertEqual(doc, prepared)
+                else:
+                    self.assertEqual('utf-8', alignment.get_epub_declared_encoding(prepared)[0].lower())
+                self.assertEqual('Chapter One', ET.fromstring(prepared).find('.//{*}text').text)
+
+    def test_navigation_keeps_genuine_legacy_prose_and_headings(self):
+        from routers.script import extract_epub_text
+        source = _make_source_epub()
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
+        for name, legacy, phrase in (
+                ('windows-1251', 'Глава первая. Москва и окрестности. ', 'Москва, СССР…'),
+                ('windows-1251', 'Глава первая. Москва и окрестности. ', '«Привет, СССР»'),
+                ('windows-1251', 'Глава первая. Москва и окрестности. ', 'С…'),
+                ('windows-1252', 'Un été à la plage où l’on dîne ', 'Gruß… Fuß…'),
+                ('windows-1252', 'Un été à la plage où l’on dîne ', 'PÅ\xa0vei')):
+            declaration = f'<?xml version="1.0" encoding="{name}"?>'.encode()
+            body = (f'<p>{legacy * 3}</p><p>{phrase}</p><div>{phrase}</div>'
+                    f'<h2>{phrase}</h2><p title="{phrase}" data-note="{phrase}"/>').encode(name)
+            info = (f'<docAuthor><text>{legacy * 3}</text></docAuthor>'
+                    f'<navInfo><text>{phrase}</text></navInfo>').encode(name)
+            for member, page in (('OEBPS/nav.xhtml', nav.replace(b'<ol>', body + b'<ol>')),
+                                 ('OEBPS/toc.ncx', _NCX.replace(b'<navMap>', info + b'<navMap>'))):
+                with self.subTest(phrase=phrase, member=member):
+                    doc = declaration + page
+                    raw = (self._epub2(source, doc) if member.endswith('ncx')
+                           else _put_member(source, member, doc))
+                    _, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                    self.assertNotIn('readaloud_warning', report)
+                    self.assertFalse([r for r in report['rows'] if r['kind'] == 'encoding_warning'])
+                    built, exported = build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3', script_entries=_script_entries())
+                    self.assertFalse(exported.get('encoding_warnings'))
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        if member.endswith('ncx'):
+                            self.assertEqual(doc, archive.read(member))
+                        else:
+                            self.assertEqual(5, archive.read(member).decode().count(phrase))
+        # Genuine Windows-1251 punctuation must not mask a real UTF-8
+        # run in a separate paragraph of the same document.
+        mixed = (b'<?xml version="1.0" encoding="windows-1251"?>'
+                 + nav.replace(b'<ol>', '<p>Москва, СССР…</p>'.encode('cp1251')
+                               + '<p>Привет</p><ol>'.encode()))
+        self._assert_navigation_refused(_put_member(source, 'OEBPS/nav.xhtml', mixed), 'OEBPS/nav.xhtml')
 
     def test_navigation_refuses_cross_script_single_byte_collision(self):
         source = _make_source_epub()
@@ -1303,6 +1377,12 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         from routers.script import extract_epub_text
         text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
         self.assertIn('Hello synthetic world.', text)
+        if reason == 'valid UTF-8':
+            expected = 'missing_or_malformed_navigation'  # The label itself is unsafe.
+        else:
+            expected = 'selected_epub2_navigation' if member.endswith('ncx') else 'selected_epub3_navigation'
+        self.assertIn((member, expected), [(row['resource'], row['reason']) for row in report['rows']
+                                          if row['kind'] == 'navigation_source'])
         with self.assertRaisesRegex(alignment.EpubMarkupRefusal, reason + '.*' + member) as caught:
             build_epub_readaloud(retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                                  audio_filename='audiobook.mp3', script_entries=_script_entries())
@@ -1345,7 +1425,12 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         label = 'Café Noël'.encode()
         with self.subTest(tag='p'):
             raw = self._nav_with_legacy_majority(b'<p>' + label + b'</p>')
-            self._assert_navigation_refused(raw, 'OEBPS/nav.xhtml')
+            self._assert_navigation_refused(raw, 'OEBPS/nav.xhtml', 'declares windows-1252 but contains a UTF-8 run')
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                doc = archive.read('OEBPS/nav.xhtml')
+            majority = doc.replace(label, label * 20)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'looks mostly UTF-8.*OEBPS/nav.xhtml'):
+                alignment.get_epub_navigation_export_bytes(majority, 'OEBPS/nav.xhtml')
         legacy = 'Un été à la plage où l’on dîne '.encode('cp1252') * 3
         for tag, tail in ((b'docTitle', b''), (b'navInfo', b''), (b'navInfo', b'<em>x\x92\x92\x92</em>')):
             with self.subTest(tag=tag, tail=tail):
