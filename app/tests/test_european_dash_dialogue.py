@@ -272,6 +272,9 @@ class EuropeanDialogueTests(unittest.TestCase):
                 ("— " + title + "\n« Salut ! »", "auto_quote_role_undecided"),
                 ("“Elle demanda :\n— " + title + "”", "no_quote_boundaries"),
                 ("— Lis« Le livre », dit Luc.", "auto_quote_role_undecided"),
+                # A stray » makes the counts unequal, so the title guard
+                # must not certify the dash line.
+                ("» Avant.\n— " + title, "auto_quote_unverified"),
                 # A weak dash needs both the book convention and weak-dash
                 # evidence. The chunk reader has no book convention.
                 ("-- " + title, "auto_quote_role_undecided")):

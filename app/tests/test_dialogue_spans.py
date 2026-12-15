@@ -6276,8 +6276,8 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
 
     def test_an_unclosed_distinct_opener_does_not_take_the_next_lines_closer(self):
         for prefix in self.PREFIXES:
-            for opener, closer in (("«", "»"), ("„", "“"), ("„", "”"), ("「", "」"),
-                                   ("“", "”"), ("»", "«")):
+            for opener, closer in [pair for pair in dialogue_spans.PAIRED
+                                   if pair[0] != pair[1]]:
                 for nl in self.LINE_BREAKS:
                     source = (f"{prefix}{opener}Hello{nl}Then she said "
                               f"{opener}Goodbye{closer} and left.")
