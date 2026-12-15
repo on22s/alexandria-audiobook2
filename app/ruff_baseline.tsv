@@ -119,7 +119,7 @@ app/dialogue_spans.py	B023	d18680a625645a66 d18680a625645a66 b442c301d477a471 c6
 app/docx_publication.py	B904	3bdf2dc749da3cb1	Preserve exception chains and existing error reporting.
 app/docx_publication.py	BLE001	d02f4d14bda0c3a6	publish_docx_upload - Close failure retained for the caller.
 app/epub_readaloud.py	B007	01c7fbbccc7e01c3 b407015d9d160eea 49c4c3f85a35a871 884c1aac3928946a cd5ca723bcea160e 8f107d1e5740b719 4893c2885d8ffbe8	Retain the existing loop unpacking.
-app/epub_readaloud.py	B023	17ef71a1af150b48 935054e34e03be59 1f6cefea3892a173 8d42c96e1c01a553 9d8e11539a8572fd	Keep loop closure binding pending a lifetime review.
+app/epub_readaloud.py	B023	17ef71a1af150b48 935054e34e03be59 1f6cefea3892a173 8d42c96e1c01a553 9d8e11539a8572fd	next_id uses counter and assigned only during synchronous sentence and fragment allocation for the current chapter.
 app/epub_readaloud.py	B905	e2a77637f409908e 823717b656b86007 4330db4be7ff8141 09840b6cb04533a3 110a63f42f1e8bf5	Preserve zip truncation until input lengths are checked.
 app/evaluation_reviews.py	B904	dea1ed892e1c8f48	Preserve exception chains and existing error reporting.
 app/experiments/_ecapa_batch.py	BLE001	1b927228b8847326 c2fbd13e0b2178d7	main - Boundary reports failure or records an unavailable result.
