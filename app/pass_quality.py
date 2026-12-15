@@ -5543,31 +5543,18 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
             chunk, chunk_rows, analysis, bracket_roles, auto_quote_roles=auto_quote_roles)
     else:
         holders = ()
-    if not holders:
-        return is_segment_quality_accepted(
-            get_segment_chunk_quality(chunk, chunk_rows, analysis, controls))
-
-    def has_accepted_typing(kinds):
-        rows = list(chunk_rows)
-        for index, kind in zip(holders, kinds, strict=True):
-            row = rows[index]
-            if row.get("type") != kind:
-                rows[index] = {**row, "type": kind}
-        return is_segment_quality_accepted(
-            get_segment_chunk_quality(chunk, rows, analysis, controls))
-
-    # The worker's gate read each of these rows as the reply typed it: the
-    # quote marks' NARRATOR, or the model's SYSTEM. Both typings pass here;
-    # no other row or type is offered.
-    if has_accepted_typing(("SYSTEM",) * len(holders)):
+    # The worker's gate read each holder row as the reply typed it: the quote
+    # marks' NARRATOR or the model's SYSTEM. The checkpoint does not record
+    # which, so retype the holder rows NARRATOR and gate once. Mixed typings
+    # were never a single reply, and the NARRATOR typing covers every holder
+    # input the worker accepted in the round 6 fuzz (#3250).
+    rows = list(chunk_rows)
+    for index in holders:
+        row = rows[index]
+        if row.get("type") != "NARRATOR":
+            rows[index] = {**row, "type": "NARRATOR"}
+    if is_segment_quality_accepted(get_segment_chunk_quality(chunk, rows, analysis, controls)):
         return True
-    if has_accepted_typing(("NARRATOR",) * len(holders)):
-        return True
-    if len(holders) > 1:
-        uniform = {("SYSTEM",) * len(holders), ("NARRATOR",) * len(holders)}
-        return any(has_accepted_typing(kinds)
-                   for kinds in itertools.product(("SYSTEM", "NARRATOR"), repeat=len(holders))
-                   if kinds not in uniform)
     return False
 
 

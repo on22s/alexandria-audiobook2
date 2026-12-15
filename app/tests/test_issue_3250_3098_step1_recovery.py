@@ -168,6 +168,36 @@ def _system_bracket_one_word_rows(chunk):
     return rows
 
 
+def _exact_paragraph_rows(chunk):
+    """One row per paragraph, with quoted speech split as the quote marks split it."""
+    rows = []
+    for part in (part.strip() for part in chunk.split("\n\n")):
+        if part:
+            rows.extend(_exact_regions(part))
+    return rows
+
+
+def _sixteen_system_bracket_holders_chunk():
+    """A chunk with 16 whole System bracket paragraphs and a dropped six-word tail run."""
+    names = ("Strength", "Agility", "Vitality", "Wisdom", "Luck", "Focus",
+             "Stamina", "Insight", "Resolve", "Charm", "Grit", "Speed")
+    paragraphs, rows = [], []
+    for index in range(16):
+        narration = (f"Mira read the next line of the window slowly while the lantern hissed beside "
+                     f"the cold stone wall of the old mill number {index}.")
+        bracket = f"[{names[index % len(names)]} increased by one point, level {index}.]"
+        paragraphs.extend((narration, bracket))
+        rows.extend((
+            {"type": "NARRATOR", "text": narration},
+            {"type": "NARRATOR", "text": bracket, "bracket_role": "system"},
+        ))
+    tail = "She closed the window and walked back toward the village before the evening bell rang twice."
+    paragraphs.append(tail)
+    words = tail.split()
+    rows.append({"type": "NARRATOR", "text": " ".join(words[:3] + words[9:])})
+    return "\n\n".join(paragraphs), rows
+
+
 class _Step1CancelHarness:
     """Drive real admission -> three_pass_generate.main(client_factory=...) -> cancel -> recovery."""
 
@@ -953,6 +983,177 @@ class Step1RecoveryBranchTests(unittest.TestCase):
             final = json.loads(checkpoint_path.read_text())
         self.assertEqual([1, 1, 1], final["segment_chunk_counts"])
         worker.validate_three_pass_checkpoint(final)
+
+
+class Step1SystemBracketHolderGateTests(unittest.TestCase):
+    """Round 6: the recovery gate path bounds holder typings and refuses holder-path misses."""
+
+    def _assert_refused_409(self, harness, checkpoint):
+        atomic_json_write(checkpoint, worker.three_pass_checkpoint_path(str(harness.script_path)),
+                          allow_nonatomic_fallback=False)
+        refusals = []
+        real_record = script.record_recovery_refusal
+
+        def spy(kind, field, expected=script._NOT_COMPARED, found=script._NOT_COMPARED):
+            refusals.append(field)
+            return real_record(kind, field, expected, found)
+
+        with patch.object(script, "record_recovery_refusal", side_effect=spy):
+            with self.assertRaises(HTTPException) as caught:
+                script.ensure_script_recovery_response()
+        self.assertEqual(409, caught.exception.status_code)
+        self.assertEqual(["checkpoint.segmented"], refusals)
+
+    def test_refused_chunk_with_sixteen_system_bracket_holders_calls_gate_at_most_twice(self):
+        # Proves: a refused chunk with 16 whole System bracket paragraphs
+        # reaches validate_segment_for_controls at most twice. Round 5 tried
+        # 2^16 SYSTEM/NARRATOR mixes under the book journal lock (M1).
+        import bracket_roles
+        import pass_quality
+        chunk, rows = _sixteen_system_bracket_holders_chunk()
+        roles = bracket_roles.get_bracket_roles({"square": "system"})
+        controls = {
+            "segmentation": "auto",
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "auto_quote_roles": False,
+            "bracket_roles": roles,
+            "model_system": True,
+            "literal_source_preserving": False,
+        }
+        chunks = [chunk, "The end came quietly after that night."]
+        analysis = next(pass_quality.iter_chunk_quote_analyses(
+            chunks, auto_quote_roles=False, bracket_roles=roles))
+        self.assertEqual(16, len(bracket_roles.get_system_bracket_holders(
+            chunk, rows, analysis, roles, auto_quote_roles=False)))
+        quote_resolutions = worker.get_step1_quote_resolutions(chunks, controls, 1)
+        calls = [0]
+        real_gate = pass_quality.validate_segment_for_controls
+
+        def counting_gate(*args, **kwargs):
+            calls[0] += 1
+            if calls[0] > 2:
+                raise AssertionError(
+                    f"validate_segment_for_controls called {calls[0]} times for one refused chunk")
+            return real_gate(*args, **kwargs)
+
+        with patch.object(pass_quality, "validate_segment_for_controls", side_effect=counting_gate):
+            offered = pass_quality.is_completed_prefix_matching(
+                rows, chunks, 1, auto_quote_roles=False, bracket_roles=roles, model_system=True,
+                segment_controls=controls, quote_resolutions=quote_resolutions,
+                resolutions=["near_miss"], segment_chunk_counts=[len(rows)])
+        self.assertFalse(offered)
+        self.assertLessEqual(calls[0], 2)
+
+    def test_cancelled_step1_near_miss_with_system_bracket_paragraph_is_refused(self):
+        # Proves: a cancelled run whose chunk holds one whole System bracket
+        # paragraph and a dropped six-word run (resolution near_miss) is
+        # refused with 409 checkpoint.segmented on the holder path, not offered.
+        first = "\n\n".join([
+            "Mira read the next line of the window slowly while the lantern hissed beside the cold stone wall "
+            "of the old mill, and she marked the hour before the evening bell rang across the quiet harbor.",
+            "[Strength increased by one point, level 0.]",
+            "She closed the shutters and walked toward the village square while the tide slipped away from the stone quay.",
+        ])
+        rest = "\n\n".join(
+            f"The road home was long and quiet, and the snow kept falling on the pines in hour {hour}."
+            for hour in range(10))
+
+        def responder(chunk):
+            rows = []
+            for part in (part.strip() for part in chunk.split("\n\n")):
+                if not part:
+                    continue
+                if part.startswith("She closed the shutters"):
+                    words = part.split()
+                    part = " ".join(words[:3] + words[9:])
+                rows.append({"type": "NARRATOR", "text": part})
+            return rows
+
+        harness = _Step1CancelHarness(first + "\n\n" + rest, chunk_size=max(500, len(first) + 40),
+                                      state_extra=_SYSTEM_BRACKET_STATE)
+        self.addCleanup(harness.close)
+        receipt, checkpoint, cancelled = harness.run_and_cancel(responder, cancel_after_chunks=1)
+        self.assertGreaterEqual(receipt["chunk_count"], 2)
+        self.assertTrue(cancelled)
+        self.assertEqual(1, checkpoint["chunks_done"])
+        self.assertEqual(["near_miss"], checkpoint["resolutions"])
+        self.assertTrue(any(row.get("bracket_role") == "system" for row in checkpoint["segmented"]))
+        self._assert_refused_409(harness, checkpoint)
+
+    def test_tampered_checkpoint_with_system_bracket_paragraph_and_dropped_run_is_refused(self):
+        # Proves: a tampered checkpoint whose chunk holds a whole System bracket
+        # paragraph and a dropped six-word narration run is refused with 409
+        # checkpoint.segmented on the holder path.
+        harness = _Step1CancelHarness(
+            _SYSTEM_BRACKET_SOURCE, chunk_size=550, state_extra=_SYSTEM_BRACKET_STATE)
+        self.addCleanup(harness.close)
+        _, checkpoint, cancelled = harness.run_and_cancel(
+            _system_bracket_one_word_rows, cancel_after_chunks=1)
+        self.assertTrue(cancelled)
+        self.assertTrue(any(row.get("bracket_role") == "system" for row in checkpoint["segmented"]))
+        tampered = json.loads(json.dumps(checkpoint))
+        narration = next(row for row in tampered["segmented"]
+                         if row.get("bracket_role") != "system" and len(row["text"].split()) >= 12)
+        words = narration["text"].split()
+        narration["text"] = " ".join(words[:2] + words[8:])
+        self._assert_refused_409(harness, tampered)
+
+    def test_checkpoint_with_system_bracket_holder_typed_spoken_is_refused_when_model_system_off(self):
+        # Proves: the holder retype runs only when model_system is on (S5C).
+        # With model_system off, a tampered SPOKEN row holding a whole System
+        # bracket paragraph in a quoted chunk is still refused, not retyped
+        # NARRATOR and accepted.
+        source = "\n\n".join([CHUNK1_QUOTED, _SYSTEM_BRACKET_PARA, PARA_B])
+        harness = _Step1CancelHarness(
+            source,
+            config_overrides={"three_pass_quoted_must_be_spoken": False},
+            chunk_size=600,
+            state_extra={"three_pass_bracket_roles": {"square": "system"}},
+        )
+        self.addCleanup(harness.close)
+        _, checkpoint, cancelled = harness.run_and_cancel(_exact_paragraph_rows, cancel_after_chunks=1)
+        self.assertTrue(cancelled)
+        holder = next(row for row in checkpoint["segmented"] if row.get("bracket_role") == "system")
+        holder["type"] = "SPOKEN"
+        narration = next(row for row in checkpoint["segmented"]
+                         if row.get("bracket_role") is None and row["type"] == "NARRATOR")
+        narration["text"] = narration["text"].replace("Mira stopped", "Mira paused", 1)
+        self.assertNotEqual(CHUNK1_QUOTED, narration["text"])
+        self._assert_refused_409(harness, checkpoint)
+
+    def test_cancelled_step1_with_split_system_bracket_paragraph_and_changed_narration_word_resumes(self):
+        # Proves: rows that together cover a whole System bracket paragraph are
+        # holder rows too. The worker gate accepted the split reply with one
+        # narration word changed; recovery must offer resume instead of
+        # retyping the split rows SYSTEM and refusing the changed word.
+        def responder(chunk):
+            rows = []
+            for part in (part.strip() for part in chunk.split("\n\n")):
+                if not part:
+                    continue
+                if part.startswith("[") and part.endswith("]"):
+                    words = part.split()
+                    middle = len(words) // 2
+                    rows.append({"type": "NARRATOR", "text": " ".join(words[:middle])})
+                    rows.append({"type": "NARRATOR", "text": " ".join(words[middle:])})
+                else:
+                    rows.append({"type": "NARRATOR", "text": part.replace("slowly", "gently", 1)})
+            return rows
+
+        harness = _Step1CancelHarness(
+            _SYSTEM_BRACKET_SOURCE, chunk_size=550, state_extra=_SYSTEM_BRACKET_STATE)
+        self.addCleanup(harness.close)
+        receipt, checkpoint, cancelled = harness.run_and_cancel(responder, cancel_after_chunks=1)
+        self.assertGreaterEqual(receipt["chunk_count"], 2)
+        self.assertTrue(cancelled)
+        self.assertEqual(1, checkpoint["chunks_done"])
+        self.assertEqual(["clean"], checkpoint["resolutions"])
+        self.assertEqual(2, sum(1 for row in checkpoint["segmented"]
+                                if row.get("bracket_role") == "system"))
+        response = script.ensure_script_recovery_response()
+        self.assertTrue(response["recoverable"])
+        self.assertEqual("incomplete", response["status"])
 
 
 class ManualRecoveryAgreementTests(unittest.TestCase):
