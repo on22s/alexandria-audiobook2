@@ -7,6 +7,7 @@ import os
 import posixpath
 import re
 import socket
+import subprocess
 import sys
 import time
 from contextlib import ExitStack, nullcontext, redirect_stdout
@@ -857,38 +858,74 @@ class DiagnosticLogs(unittest.TestCase):
         # N1c: ½ is alphanumeric but not a digit, so it blocks a match inside the name like main.
         self.assertEqual('<redacted>\nretry \u00bdvx.lan',
                          get_path_free_text('host=vx.lan\nretry \u00bdvx.lan'))
+        # N1d: folded Greek iota keeps its [\w-] edge, while U+0345 keeps its
+        # non-word edge, matching main in both directions.
+        self.assertEqual('<redacted>\nretry \u03b9x1.lan',
+                         get_path_free_text('host=x1.lan\nretry \u03b9x1.lan'))
+        self.assertEqual('<redacted>\nretry \u0399x1.lan',
+                         get_path_free_text('host=x1.lan\nretry \u0399x1.lan'))
+        self.assertEqual('<redacted>\nretry \u0345<redacted>',
+                         get_path_free_text('host=x1.lan\nretry \u0345x1.lan'))
+        # The split class is one token pattern class: iota and U+0345 match each other.
+        self.assertEqual('<redacted>',
+                         review_startup.redact_known_tokens('\u03b9\u03b9.lan', ['\u0345\u03b9.lan']))
+        self.assertEqual('<redacted>',
+                         review_startup.redact_known_tokens('\u0345\u03b9.lan', ['\u03b9\u03b9.lan']))
 
     def test_ignorecase_fold_table_agrees_with_re_ignorecase(self):
-        table = review_startup._IGNORECASE_FOLD_TABLE
+        # L1d: check the whole cased map, not a sample. Pattern-class
+        # canonicalisation is the single-character re.I equivalence the token
+        # pattern matches; the raw table keeps [\w-] edge membership instead.
+        table = review_startup._get_ignorecase_fold_table()
+        pattern_chars = review_startup._get_ignorecase_pattern_chars()
 
         def fold(value):
-            return value.translate(table)
+            folded = value.translate(table)
+            return ''.join(pattern_chars.get(ch, ch) for ch in folded)
 
-        for left, right in (('\u0130', 'i'), ('\u0131', 'I'), ('\u017f', 's'),
-                            ('\u212a', 'k'), ('\u03c2', '\u03c3'),
-                            ('\u00b5', '\u03bc'), ('\u1e9e', '\u00df'),
-                            ('\u0345', '\u03b9')):
-            self.assertEqual(fold(left), fold(right), f'{left!r} {right!r}')
-        for ordinal, representative in table.items():
-            self.assertIsNotNone(
-                re.fullmatch(re.escape(chr(ordinal)), chr(representative), re.I),
-                f'{ordinal:#x} -> {representative:#x}',
-            )
-            self.assertNotIn(representative, table)
-        partners = ('i', 'I', 's', 'S', 'k', 'K', '\u0130', '\u0131',
-                    '\u017f', '\u212a', '\u03c3', '\u03c2', '\u03bc',
-                    '\u00b5', '\u00df', '\u1e9e')
-        state = 0x9E3779B9
-        for _ in range(1000):
-            state = (state * 1103515245 + 12345) & 0x7FFFFFFF
-            ordinal = state % 0x110000
+        chars = set()
+        for ordinal in range(0x110000):
             if 0xD800 <= ordinal <= 0xDFFF:
                 continue
             char = chr(ordinal)
-            for partner in partners:
-                matches = re.fullmatch(re.escape(char), partner, re.I) is not None
-                self.assertEqual(fold(char) == fold(partner), matches,
-                                 f'{ordinal:#x} {partner!r}')
+            images = {char.lower(), char.upper(), char.title(), char.casefold()}
+            if images == {char}:
+                continue
+            chars.add(char)
+            for image in images:
+                if len(image) == 1:
+                    chars.add(image)
+        groups = {}
+        for char in chars:
+            groups.setdefault(fold(char), set()).add(char)
+            self.assertEqual(
+                re.fullmatch(r'[\w-]', char) is not None,
+                re.fullmatch(r'[\w-]', char.translate(table)) is not None,
+                f'{ord(char):#x} changed [\\w-] membership',
+            )
+        all_chars = ''.join(sorted(chars))
+        for char in sorted(chars):
+            matched = set(re.findall(re.escape(char), all_chars, re.I))
+            self.assertEqual(groups[fold(char)], matched, f'{ord(char):#x}')
+
+    def test_fold_table_is_built_lazily_and_empty_tokens_skip_folding(self):
+        # L2d/N3d: import does not build the table; an empty token list returns
+        # before folding; the first real lookup builds the table once.
+        script = (
+            'import review_startup as rs\n'
+            'print(rs._get_ignorecase_fold_rules.cache_info().currsize)\n'
+            "print(rs.redact_known_tokens('alpha', []))\n"
+            'print(rs._get_ignorecase_fold_rules.cache_info().currsize)\n'
+            "print(rs.redact_known_tokens('alpha', ['alpha']))\n"
+            'print(rs._get_ignorecase_fold_rules.cache_info().currsize)\n'
+        )
+        completed = subprocess.run(
+            [sys.executable, '-c', script],
+            cwd=Path(__file__).resolve().parent.parent,
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(['0', 'alpha', '0', '<redacted>', '1'],
+                         completed.stdout.splitlines())
 
     def test_additive_redaction_returns_new_names_without_mutating_inputs(self):
         # L2 (Rule 17): the additive pass returns new hosts/restorable ids instead of mutating inputs.

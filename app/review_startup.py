@@ -652,7 +652,7 @@ def _get_user_repeats(value):
     return ()
 
 
-def _ignorecase_class_key(ch):
+def _get_ignorecase_class_key(ch):
     lowered = ch.lower()
     if len(lowered) != 1:
         # U+0130's full lowercase expands to 'i' plus a combining dot. Its simple
@@ -667,12 +667,17 @@ def _ignorecase_class_key(ch):
     return lowered.upper()
 
 
-def _build_ignorecase_fold_table():
-    """Map each character in a multi-character re.I class to its least code point.
+def _is_token_edge(ch):
+    return ch.isalnum() or ch in '_-'
+
+
+def _build_ignorecase_fold_rules():
+    """Build the re.I fold table and the pattern map for split classes.
 
     Public str case mappings define CPython's single-character re.I equivalence:
-    simple lowercase, then characters with the same uppercase. Surrogates and
-    uncased characters are singletons and stay out of the table.
+    simple lowercase, then characters with the same uppercase. Each equivalence
+    class folds to one representative per [\\w-] edge value, so folded text keeps
+    the original edge test. Surrogates and uncased characters are singletons.
     """
     groups = {}
     for ordinal in range(0x110000):
@@ -682,58 +687,103 @@ def _build_ignorecase_fold_table():
         if (ch.lower() == ch and ch.upper() == ch and ch.title() == ch
                 and ch.casefold() == ch):
             continue
-        groups.setdefault(_ignorecase_class_key(ch), []).append(ch)
+        groups.setdefault(_get_ignorecase_class_key(ch), []).append(ch)
     table = {}
+    pattern_chars = {}
     for members in groups.values():
-        representative = min(members)
+        by_edge = {}
         for ch in members:
-            if ch != representative:
-                table[ord(ch)] = ord(representative)
-    return table
+            by_edge.setdefault(_is_token_edge(ch), []).append(ch)
+        folded = []
+        for subgroup in by_edge.values():
+            candidates = subgroup
+            if len(by_edge) > 1:
+                # The only class that mixes [\w-] membership is Greek iota:
+                # U+0345 is not a word character; U+0399, U+03B9 and U+1FBE are.
+                # Keep the lowercase letter as the word-character representative.
+                candidates = [ch for ch in subgroup if ch.islower()] or subgroup
+            representative = min(candidates)
+            folded.append(representative)
+            for ch in subgroup:
+                if ch != representative:
+                    table[ord(ch)] = ord(representative)
+        if len(folded) > 1:
+            ordered = sorted(folded, key=lambda ch: (not _is_token_edge(ch), ch))
+            fragment = '[' + ''.join(re.escape(ch) for ch in ordered) + ']'
+            for representative in folded:
+                pattern_chars[representative] = fragment
+    return table, pattern_chars
 
 
-_IGNORECASE_FOLD_TABLE = _build_ignorecase_fold_table()
+@functools.lru_cache(maxsize=1)
+def _get_ignorecase_fold_rules():
+    return _build_ignorecase_fold_rules()
 
 
-def _is_token_edge(ch):
-    return ch.isalnum() or ch in '_-'
+def _get_ignorecase_fold_table():
+    return _get_ignorecase_fold_rules()[0]
+
+
+def _get_ignorecase_pattern_chars():
+    return _get_ignorecase_fold_rules()[1]
+
+
+def __getattr__(name):
+    if name == '_IGNORECASE_FOLD_TABLE':
+        return _get_ignorecase_fold_table()
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
+
+def _get_ignorecase_token_pattern(folded_token, pattern_chars):
+    if any(ch in folded_token for ch in pattern_chars):
+        escaped = ''.join(
+            pattern_chars.get(ch, re.escape(ch)) for ch in folded_token
+        )
+    else:
+        escaped = re.escape(folded_token)
+    return re.compile(r'(?<![\w-])' + escaped + r'(?![\w-])')
 
 
 def redact_known_tokens(text, tokens, replacement='<redacted>'):
     """Replace whole-token occurrences of known private identifiers, longest first."""
     ordered = sorted({item for item in tokens if item}, key=lambda item: (-len(item), item))
-    folded_text = text.translate(_IGNORECASE_FOLD_TABLE)
-    folded_replacement = replacement.translate(_IGNORECASE_FOLD_TABLE)
+    if not ordered or not text:
+        return text
+    table, pattern_chars = _get_ignorecase_fold_rules()
+    folded_text = text.translate(table)
+    folded_replacement = None
     for token in ordered:
-        folded_token = token.translate(_IGNORECASE_FOLD_TABLE)
-        if folded_token not in folded_text:
+        folded_token = token.translate(table)
+        has_alias = any(ch in folded_token for ch in pattern_chars)
+        first = folded_text.find(folded_token)
+        if first < 0 and not has_alias:
             continue
-        # One exact re.I path: find matches in the same-length folded text, check
-        # the [\w-] edges on the original text, and splice once like re.sub.
+        # One regex scan in C checks both edges on the folded text. Folded
+        # representatives keep [\w-] membership, so those edges equal the
+        # original text's edges; splice the replacement into both texts.
+        pattern = _get_ignorecase_token_pattern(folded_token, pattern_chars)
+        offset = 0
+        if has_alias:
+            window = folded_text
+        else:
+            last = folded_text.rfind(folded_token)
+            offset = first - 1 if first else 0
+            window = folded_text[offset:last + len(folded_token) + 1]
         pieces = []
         folded_pieces = []
         pos = 0
-        start = 0
-        text_len = len(text)
-        width = len(folded_token)
         found = False
-        while True:
-            index = folded_text.find(folded_token, start)
-            if index < 0:
-                break
-            end = index + width
-            before_ok = index == 0 or not _is_token_edge(text[index - 1])
-            after_ok = end == text_len or not _is_token_edge(text[end])
-            if before_ok and after_ok:
-                pieces.append(text[pos:index])
-                pieces.append(replacement)
-                folded_pieces.append(folded_text[pos:index])
-                folded_pieces.append(folded_replacement)
-                pos = end
-                start = end
-                found = True
-            else:
-                start = index + 1
+        for match in pattern.finditer(window):
+            if folded_replacement is None:
+                folded_replacement = replacement.translate(table)
+            start = match.start() + offset
+            end = match.end() + offset
+            pieces.append(text[pos:start])
+            pieces.append(replacement)
+            folded_pieces.append(folded_text[pos:start])
+            folded_pieces.append(folded_replacement)
+            pos = end
+            found = True
         if found:
             pieces.append(text[pos:])
             folded_pieces.append(folded_text[pos:])
