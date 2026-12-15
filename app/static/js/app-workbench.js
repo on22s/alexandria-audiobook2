@@ -1625,7 +1625,8 @@
             const valEl = document.getElementById('sys-eta-val');
             _etaStatusPending = true;
             try {
-                const eta = await API.get('/api/status/eta');
+                // A lost response must release the single-flight guard for the next interval.
+                const eta = await API.get('/api/status/eta', {timeoutMs: 10000});
                 _etaStatusSnapshot = eta;
                 if (!eta.running && !eta.ownership_unconfirmed) {
                     if (wrap.style.display !== 'none') { wrap.style.display = 'none'; }

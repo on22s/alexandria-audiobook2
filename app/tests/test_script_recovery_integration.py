@@ -103,6 +103,98 @@ assert.deepStrictEqual(unhandled,[]);
                 RESULTS.append(json.loads(line[len('RESULT '):]))
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_panel_pairs_each_rule_with_its_code_and_explains_the_stop(self):
+        self.run_js(r"""
+const code = 'quote_region_misclassified';
+const rules = ['unquoted_must_be_narrator', 'quoted_must_be_spoken'];
+const row = rule => ({failure_codes:[code], quote_rules:{[code]:[rule]}});
+for (const [reason, message] of [['deterministic_repeat','same request'],
+                                 ['retries_exhausted','retry limit'],
+                                 ['split_exhausted','split further']]) {
+    context.renderScriptRecovery({...detail(), ...row(rules[0]), attempts:[row(rules[1])], stop_reason:reason});
+    const html = el('script-recovery-panel').innerHTML;
+    const last = html.split('Last error: ')[1].split('</div>')[0];
+    const attempts = html.split('<tbody>')[1].split('</tbody>')[0];
+    assert(last.includes(code + ' (' + rules[0] + ')') && !last.includes(rules[1]), last);
+    assert(attempts.includes(code + ' (' + rules[1] + ')') && !attempts.includes(rules[0]), attempts);
+    assert(html.includes(message), reason);
+}
+context.renderScriptRecovery({...detail(), failure_codes:[code]});
+assert(el('script-recovery-panel').innerHTML.includes('Last error: ' + code + '</div>'));
+""")
+
+    def test_failed_cancel_keeps_timer_and_manual_worker_polling_until_stop(self):
+        self.run_js(r"""
+coreSlice('function syncSnapshotButton(', 'async function copyManualPrompt(');
+coreSlice('window.cancelScript =', 'window.pauseResumeScript');
+coreSlice('const API = {', 'function getTaskLogUpdate(');
+wbSlice('function applySystemStatusText(', 'let _systemStatsPending');
+wbSlice('function formatDuration(', 'function pollLmStudioStatus()');
+context.currentTabName = 'script';
+context.getActionErrorMessage = () => 'unconfirmed';
+context.showToast = () => {};
+context.AbortController = AbortController;
+context.console.error = () => {};
+context.onScriptTaskTerminal = state => effects.events.push(state.status);
+const panel = el('manual-llm-panel');
+panel.hidden = true;
+el('manual-llm-reply').value = '';
+el('manual-llm-retained-replies').children = [];
+let worker = {running:true, logs:[], elapsed_seconds:300, label:'Script'};
+let lost = false, prompts = 0, cancels = 0;
+context.fetch = async (url, options) => {
+    if (url === '/api/generate_script/cancel') { cancels++; throw Error('disconnected'); }
+    if (url === '/api/manual_llm/pending') {
+        prompts++;
+        return {ok:true, json:async () => ({pending:{id:'one', sequence:1, messages:[{content:'Ready'}]}})};
+    }
+    assert(['/api/status/eta','/api/status/script'].includes(url));
+    if (lost) { return new Promise(() => {}); }
+    return {ok:true, json:async () => worker};
+};
+const deadlines = new Map();
+context.setTimeout = (fn, ms) => {
+    if (ms === 1000) { timers.push(fn); }
+    else { deadlines.set(fn, ms); }
+    return fn;
+};
+context.clearTimeout = fn => deadlines.delete(fn);
+context.pollScriptLogs('script', null, 0);
+await context.updateEtaStatus();
+await settle();
+assert(panel.hidden && prompts === 0);
+assert.match(el('sys-eta-val').textContent, /5m 0s/);
+worker.elapsed_seconds += 10;
+assert.strictEqual(await context.cancelScript(), false);
+await settle();
+assert.strictEqual(cancels, 1);
+assert(!el('btn-cancel-script').disabled);
+assert.match(el('script-cancellation-status').textContent, /not confirmed/);
+assert.match(el('sys-eta-val').textContent, /5m 10s/);
+lost = true;
+const reads = [tick(), context.updateEtaStatus()];
+await settle();
+assert.strictEqual(deadlines.size, 2);
+for (const [expire, ms] of deadlines) { assert(ms > 0 && ms <= 30000); expire(); }
+await Promise.all(reads);
+lost = false;
+assert(panel.hidden && prompts === 0);
+worker.elapsed_seconds += 30;
+worker.manual_request = {id:'one'};
+await tick();
+await context.updateEtaStatus();
+assert.match(el('sys-eta-val').textContent, /5m 40s/);
+assert(!panel.hidden && prompts === 1);
+assert.match(el('manual-llm-prompt').textContent, /Ready/);
+worker = {running:false, logs:[], status:'cancelled'};
+await tick();
+await context.updateEtaStatus();
+assert(panel.hidden && el('script-cancellation-status').hidden);
+assert.strictEqual(el('sys-eta').style.display, 'none');
+assert(effects.events.includes('cancelled'));
+assert.strictEqual(timers.length, 0);
+""")
+
     def test_nickname_completion_shows_only_matching_reasons_on_start_and_reattach(self):
         self.run_js(r'''
 coreSlice('async function findNicknames()', '// Cast list (#653)');
