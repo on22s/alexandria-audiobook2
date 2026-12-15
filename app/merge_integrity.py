@@ -235,10 +235,10 @@ def _get_source_preparation_details(state, *, data_dir=None):
         if data_dir is None:
             raise ValueError('The selected input is script JSON, not original source prose.')
         from script_selection_binding import (
-            SavedSourceResolutionError, _validate_saved_book_member,
+            SavedSourceResolutionError, validate_saved_book_member,
             resolve_saved_book_origin)
         try:
-            _validate_saved_book_member(data_dir, input_path)
+            validate_saved_book_member(data_dir, input_path)
             expected_sha = _active_saved_script_expected_sha256(data_dir, input_path, state)
             origin = resolve_saved_book_origin(
                 data_dir, input_path, expected_script_sha256=expected_sha,
@@ -302,8 +302,11 @@ def get_selected_source_words(source, source_sha256, strip_front_matter, proof):
 
 
 @lru_cache(maxsize=1)
-def _get_cached_diff(snapshot, source, entries_json):
-    return word_diff(source, json.loads(entries_json))
+def _get_cached_diff(snapshot, sources, entries_json):
+    """Keep only the winning diff for one verified comparison. First wins ties."""
+    entries = json.loads(entries_json)
+    return min(((index, word_diff(text, entries)) for index, text in enumerate(sources)),
+               key=lambda item: len(item[1]['hunks']))
 
 
 def _script_comparison_words(script_bytes):
@@ -332,14 +335,14 @@ def _collapse_identical_preparations(candidates):
     return collapsed
 
 
-def _choose_unrecorded_preparation(candidates, script_bytes, entries):
+def _choose_unrecorded_preparation(candidates, script_bytes, entries, snapshot):
     """Pick the preparation an unrecorded saved book was generated with.
 
     The script itself selects the preparation, exactly as Review's
     legacy-parent path proves a child against the variant it derives; an
-    edited comparison row must not choose the variant. When the script
-    matches neither (it was edited beyond preprocessing), the rows being
-    compared choose the preparation with fewer differences. Returns
+    edited comparison row must not override a unique match. When both
+    distinct texts match the script's words, or neither does, use the one
+    with fewer differing regions. A tie keeps the first preparation. Returns
     (choice, prepared_text, diff_or_None, ambiguous); ambiguous is False when
     both choices prepared identical text, because then the choice is
     unobservable and there is nothing to report or record.
@@ -353,12 +356,10 @@ def _choose_unrecorded_preparation(candidates, script_bytes, entries):
                    if get_comparison_words(candidate[1]) == script_words]
         if len(matches) == 1:
             return matches[0][0], matches[0][1], None, True
-    ranked = []
-    for index, (choice, text) in enumerate(candidates):
-        diff = word_diff(text, entries)
-        ranked.append((len(diff['hunks']), index, choice, text, diff))
-    best = min(ranked, key=lambda row: row[:2])
-    return best[2], best[3], best[4], True
+    index, diff = _get_cached_diff(
+        snapshot, tuple(text for _, text in candidates), _get_json(entries))
+    choice, text = candidates[index]
+    return choice, text, diff, True
 
 
 def get_source_integrity(state, script_bytes, entries, *, comparison='editor chunks', review_offset=None,
@@ -395,6 +396,7 @@ def get_source_integrity(state, script_bytes, entries, *, comparison='editor chu
     strip_front_matter = None
     preparation_unrecorded = False
     preparation_diff = None
+    script_sha256 = hashlib.sha256(script_bytes).hexdigest()
     try:
         details = _get_source_preparation_details(state, data_dir=data_dir)
         input_path = details['input_path']
@@ -441,15 +443,18 @@ def get_source_integrity(state, script_bytes, entries, *, comparison='editor chu
                     errors.append(error)
             if not candidates:
                 raise errors[0]
+            # The final confirmation also binds the winner, which is not known
+            # until ranking. The cache key includes both prepared texts and rows.
+            rank_snapshot = (_get_json(identity), source_sha256, script_sha256, comparison)
             strip_front_matter, source, preparation_diff, preparation_unrecorded = (
-                _choose_unrecorded_preparation(candidates, script_bytes, entries))
+                _choose_unrecorded_preparation(candidates, script_bytes, entries, rank_snapshot))
             scope = ('verified selected source word range' if '_source_scope' in state
                      else 'current source after generation preprocessing')
     except (OSError, ValueError, UnicodeError) as exc:
         reason = str(exc)
         source = None
     payload = {'identity': identity, 'source_sha256': source_sha256,
-               'script_sha256': hashlib.sha256(script_bytes).hexdigest(),
+               'script_sha256': script_sha256,
                'entries': entries, 'comparison': comparison}
     if saved_script:
         payload['resolved_strip_front_matter'] = strip_front_matter
@@ -468,7 +473,7 @@ def get_source_integrity(state, script_bytes, entries, *, comparison='editor chu
                   'hunks': [], 'totals': {}, 'chunks_total': 0}
     else:
         diff = (preparation_diff if preparation_diff is not None
-                else _get_cached_diff(snapshot, source, _get_json(entries)))
+                else _get_cached_diff(snapshot, (source,), _get_json(entries))[1])
         # The paged view reads the cached diff without copying its containers.
         # Legacy callers retain detached mutable reports as before.
         if review_offset is None:

@@ -504,8 +504,8 @@ def _saved_book_strip_front_matter(active_state, script_bytes, source_path):
         # A book saved before the choice was recorded derives it from the
         # script being saved, so re-saving records the preparation it matched.
         try:
-            from script_selection_binding import _validate_saved_book_member
-            _, _, _, member_name = _validate_saved_book_member(
+            from script_selection_binding import validate_saved_book_member
+            _, _, _, member_name = validate_saved_book_member(
                 DATA_DIR, source_path, saved_books_root=SCRIPTS_DIR)
             _, raw_meta = capture_scope_file(
                 SCRIPTS_DIR, f'{Path(member_name).stem}.meta.json',
