@@ -776,7 +776,9 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
     stack = [(root, False, False)]
     while stack:
         element, hidden_ancestor, in_head = stack.pop()
-        tag = _local(element.tag)
+        # The legacy fallback inside head accepts only a literal body.
+        # Folding BODY there would promote a metadata title to narration.
+        tag = _local(element.tag) if in_head else _flow_name(element.tag, excluded)
         if element.tag != _XHTML_HEAD and _is_excluded_tag(element.tag, excluded):
             continue
         element_hidden = hidden_ancestor or _is_hidden_element(element, excluded)
