@@ -1601,7 +1601,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                          log_name, label, max_retries=2, validate_entries=None,
                          transform_entries=None, attempt_observer=None,
                          retry_decider=None, near_miss_sink=None, codec=None,
-                         _resume_state=None, _schema_rejected_by=None, segment_piece=None):
+                         _resume_state=None, _schema_rejected_by=None, segment_piece=None,
+                         reasoning_retry_params=None):
     """Call the LLM and parse a JSON array of entries, with retries.
 
     Shared by process_chunk() (script generation) and review_batch() (review):
@@ -1633,6 +1634,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
     # Persists across attempts: a reasoning model gets exactly one larger
     # budget before the batch is failed (Rule 10 - one retry policy).
     reasoning_escalated = resume_state.get("reasoning_escalated", False)
+    learned_growth_used = resume_state.get("learned_growth_used", False)
     schema_rejected_by = (_schema_rejected_by if _schema_rejected_by is not None
                           else getattr(params, "schema_rejected_by", set()))
 
@@ -1648,6 +1650,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 "response_fingerprints": response_fingerprints,
                 "attempted_prompts": tuple(attempted_prompts),
                 "reasoning_escalated": reasoning_escalated,
+                "learned_growth_used": learned_growth_used,
                 "attempt_offset": attempt_offset + request_attempt,
                 "quality_attempt": attempt,
             }
@@ -1656,7 +1659,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             max_retries=max_retries, validate_entries=validate_entries,
             transform_entries=transform_entries, attempt_observer=attempt_observer,
             retry_decider=retry_decider, near_miss_sink=near_miss_sink, codec=codec,
-            _resume_state=state, _schema_rejected_by=schema_rejected_by, segment_piece=segment_piece)
+            _resume_state=state, _schema_rejected_by=schema_rejected_by, segment_piece=segment_piece,
+            reasoning_retry_params=reasoning_retry_params)
 
     def _serving_profile_changed():
         return (run_profile_index is not None
@@ -1987,11 +1991,19 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 if attempt < max_retries:
                     next_max = get_next_retry_max_tokens(
                         requested_max, "token_truncated", params.hard_max_tokens)
+                    retry_params = params
+                    if not learned_growth_used and reasoning_tokens and reasoning_retry_params:
+                        learned = reasoning_retry_params(reasoning_tokens)
+                        if learned is not None:
+                            retry_params = ensure_run_request_params(client, learned)
+                            next_max = retry_params.hard_max_tokens
+                            learned_growth_used = True
                     next_effective = get_effective_max_tokens(
-                        next_max, params.context_length, base_messages,
-                        params.hard_max_tokens, scale_to_context=False,
-                        max_input_tokens=params.max_input_tokens)
+                        next_max, retry_params.context_length, base_messages,
+                        retry_params.hard_max_tokens, scale_to_context=False,
+                        max_input_tokens=retry_params.max_input_tokens)
                     if next_effective > effective_max:
+                        params = retry_params
                         print(f"  Token budget: requested={requested_max}, effective={effective_max}, "
                               f"next_requested={next_max}, next_effective={next_effective}")
                         requested_max = next_max
