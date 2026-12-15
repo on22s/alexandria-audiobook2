@@ -18528,6 +18528,7 @@
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_earlier_chunk_sets_the_next_chunks_retry_ceiling"
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_first_truncation_after_quality_failure_uses_run_allowance"
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_missing_prose_still_refuses_and_records_chunk_relative_seams"
+    , "tests.test_segment_split_join.SegmentSplitJoinTests.test_operator_resume_before_any_truncation_keeps_learned_growth"
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_operator_resume_does_not_grant_a_second_learned_increase"
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_reasoning_retry_grows_once_on_the_same_chunk_and_obeys_limits"
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_refuse_two_speeches_or_preceding_narration_in_one_row"

@@ -98,7 +98,8 @@ class SegmentSplitJoinTests(unittest.TestCase):
     def test_divider_repair_requires_whole_lines_and_rejects_the_entire_bad_gap(self):
         rows = [narrator("Rain fell."), narrator("Snow fell.")]
         for part in ("■ Rain fell.\nSnow fell.", "Rain fell.\nSnow fell. ■",
-                     "Rain fell.\n■\nSnow fell.\n◆\nThe door shut."):
+                     "Rain fell.\n■\nSnow fell.\n◆\nThe door shut.",
+                     "Rain fell.\nBolt drew ◇ here.\nSnow fell."):
             with self.subTest(part=part):
                 self.assertEqual(rows, tp._restore_split_dividers(part, rows))
 
@@ -261,3 +262,13 @@ class SegmentSplitJoinTests(unittest.TestCase):
         pause.assert_called_once()
         self.assertEqual([512, 1912, 1912], [call["max_tokens"] for call in self.sent])
         self.assertEqual("token_budget_exhausted", self.checkpoint()["failed"]["stop_reason"])
+
+    def test_operator_resume_before_any_truncation_keeps_learned_growth(self):
+        replies = [TimeoutError("timeout"), (None, 700), ([narrator("Rain fell.")], 0)]
+        with patch.object(gs, "pause_for_operator", return_value=True) as pause, \
+                self.assertRaises(InterruptedError):
+            self.run_segment("Rain fell.", replies, mode="llm", context_length=16384,
+                             on_api_exhaustion="pause")
+        pause.assert_called_once()
+        self.assertEqual([512, 512, 1912], [call["max_tokens"] for call in self.sent])
+        self.assertEqual([narrator("Rain fell.")], self.checkpoint()["segmented"])
