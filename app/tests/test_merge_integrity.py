@@ -739,6 +739,36 @@ class MergeIntegrityAdmission(unittest.TestCase):
         source.write_text('Replaced after ranking.')
         self.assertEqual('unavailable', api.get('/api/editor/integrity').json()['status'])
 
+    def test_editing_a_ranked_report_cannot_change_the_cached_hunks(self):
+        import merge_integrity
+        self.library_client()
+        source = self.root / 'uploads' / 'wn_book.txt'
+        source.write_text(self.WN_FRONT + self.WN_STORY)
+        edited = self.WN_STORY.replace('valley', 'mountain')
+        stored = self.write_saved_copy('legacy', source, text=edited)
+        self.use_saved_book(stored)
+        rows = [{'text': edited}]
+
+        def report():
+            return merge_integrity.get_source_integrity(
+                self.state, stored.read_bytes(), rows, data_dir=self.temp.name)
+
+        # Use the mutable report directly. An HTTP round trip would copy it.
+        with patch.object(merge_integrity, 'word_diff', wraps=merge_integrity.word_diff) as diff:
+            first = report()
+            self.assertIs(True, first['resolved_strip_front_matter'])
+            original, = first['hunks']
+            expected = original.copy()
+            totals = dict(first['totals'])
+            self.assertTrue(totals)
+            original.clear()
+            first['hunks'].clear()
+            first['totals'].clear()
+            second = report()
+            self.assertEqual([expected], second['hunks'])
+            self.assertEqual(totals, second['totals'])
+            self.assertEqual(2, diff.call_count)
+
     def test_distinct_preparations_with_equal_words_rank_once_and_keep_first(self):
         import merge_integrity
         api = self.library_client()

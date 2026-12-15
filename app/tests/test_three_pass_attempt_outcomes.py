@@ -119,7 +119,7 @@ class ThreePassAttemptOutcomeTests(unittest.TestCase):
 
 
 class SegmentFailureEvidenceTests(unittest.TestCase):
-    def run_failure(self, source, replies, *, collect=False, **options):
+    def run_failure(self, source, replies, *, collect=False, usage=None, **options):
         replies = iter(replies)
         calls = []
 
@@ -127,7 +127,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
             calls.append(kwargs)
             text, finish = next(replies)
             return SimpleNamespace(choices=[SimpleNamespace(
-                message=SimpleNamespace(content=text), finish_reason=finish)], usage=None)
+                message=SimpleNamespace(content=text), finish_reason=finish)], usage=usage)
 
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         params = LLMGenParams(max_tokens=500, structured_output='off', api_retry_limit=0, **options)
@@ -143,6 +143,54 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.error = '' if collect else str(caught.exception)
         self.calls = calls
         return self.checkpoint['diagnostic_failures'][0] if collect else self.checkpoint['failed']
+
+    def test_truncated_reply_at_the_token_ceiling_stops_for_budget(self):
+        failed = self.run_failure('Rain fell.', [('[{"type":"NARRATOR","text":"Rain', 'length')],
+                                  temperature=0.2, hard_max_tokens=500)
+        self.assertEqual(['malformed_json'], failed['failure_codes'])
+        self.assertEqual('token_budget_exhausted', failed['stop_reason'])
+
+    def test_reasoning_overflow_takes_precedence_over_length_finish(self):
+        usage = SimpleNamespace(prompt_tokens=10, completion_tokens=500, total_tokens=510,
+                                completion_tokens_details=SimpleNamespace(reasoning_tokens=500))
+        # The first empty reply gets one larger budget before overflow is final.
+        failed = self.run_failure('Rain fell.', [('', 'length')] * 2, usage=usage, temperature=0.2)
+        self.assertEqual(2, len(self.calls))
+        self.assertEqual(['reasoning_overflow'], failed['failure_codes'])
+        self.assertEqual('reasoning_overflow', failed['stop_reason'])
+
+    def test_source_cut_stops_before_any_provider_attempt(self):
+        hold = {'code': 'unresolved_source_cut', 'message': 'Held by the cut plan.'}
+        with patch.object(tp, 'get_admitted_segment_cut', return_value=hold):
+            failed = self.run_failure('Rain fell.', [])
+        self.assertEqual([], self.calls)
+        self.assertEqual([], failed['attempts'])
+        self.assertEqual(['unresolved_source_cut'], failed['failure_codes'])
+        self.assertEqual('source_cut', failed['stop_reason'])
+
+    def test_failure_without_a_blocker_has_a_stop_reason_and_nonempty_code(self):
+        with patch.object(tp, 'segment_chunk_adaptively', return_value=[]):
+            failed = self.run_failure('Rain fell.', [])
+        self.assertEqual([], failed['attempts'])
+        self.assertEqual('split_exhausted', failed['stop_reason'])
+        self.assertEqual(['segment_exhausted'], failed['failure_codes'])
+        self.assertIn('segment_exhausted', self.error)
+
+    def test_failed_response_log_cannot_bypass_the_rejected_reply_limit(self):
+        reply = 'z' * 8192 + 'PRIVATE_TAIL'
+        with tempfile.TemporaryDirectory() as tmp:
+            # The sibling request log can be created, but the reply path is a directory.
+            path = Path(tmp) / 'reply.log'
+            path.mkdir()
+            with patch('generate_script.get_response_log_path', return_value=str(path)):
+                failed = self.run_failure('Rain fell.', [(reply, 'stop')], temperature=0)
+        attempt, = failed['attempts']
+        self.assertTrue(attempt['response_log_error'])
+        self.assertNotIn('request_log_error', attempt)
+        self.assertEqual(reply[:8192], attempt['rejected_reply'])
+        self.assertEqual(len(reply), attempt['reply_characters'])
+        self.assertNotIn('raw_response', attempt)
+        self.assertNotIn('PRIVATE_TAIL', json.dumps(self.checkpoint))
 
     def test_later_split_failure_replaces_truncated_parent_and_locates_reply(self):
         left = ' '.join(f'Lantern {i} glowed.' for i in range(28))
@@ -175,6 +223,31 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
                              (evidence['check'], evidence['rule'], evidence['offset']))
         self.assertIn(f'offset={offset} ', self.log)
         self.assertNotIn(bad, self.log + self.manifest + self.error)
+
+    def test_accepted_regex_salvage_clears_rejection_even_if_a_sibling_fails(self):
+        left, right = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star')]
+        good = json.dumps([{'type': 'NARRATOR', 'text': left}])
+        truncated = ('[]', 'length')
+        with patch('generate_script.get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
+            replies = [truncated] + [(good, 'stop')] * 5 + [truncated]
+            failed = self.run_failure(left + '\n\n' + right, replies,
+                                      temperature=0.2, hard_max_tokens=500)
+        accepted, = [a for a in failed['attempts'] if a['outcome'] == 'accepted']
+        self.assertTrue(accepted['parse_provenance']['salvage_used'])
+        self.assertEqual(['malformed_json'], accepted['recovery_codes'])
+        for key in ('rejected_reply', 'reply_characters', 'stop_reason'):
+            self.assertNotIn(key, accepted)
+        self.assertEqual('[]', failed['attempts'][-1]['rejected_reply'])
+
+    def test_regex_salvage_reports_unresolved_repair_instead_of_parse_failure(self):
+        # An unsupported Cyrillic letter in an otherwise Latin word.
+        bad = json.dumps([{'type': 'NARRATOR', 'text': 'Ra\u0436n fell.'}], ensure_ascii=False)
+        with patch('generate_script.get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
+            failed = self.run_failure('Rain fell.', [(bad, 'stop')] * 5, temperature=0.2)
+        last = failed['attempts'][-1]
+        self.assertTrue(last['parse_provenance']['salvage_used'])
+        self.assertEqual(['unresolved_deterministic_repairs'], last['failure_codes'])
+        self.assertEqual(last['failure_codes'], failed['failure_codes'])
 
     def test_opposite_rules_survive_regex_salvage(self):
         source = 'Mara waited. "Go now."'
@@ -223,6 +296,65 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertEqual(['segment_compact', 'segment'], [a['pass'] for a in failed['attempts']])
         self.assertNotIn('PRIVATE_', self.manifest + self.log)
         self.assertNotIn('attempts', json.loads(self.manifest)['diagnostic_failures'][0])
+
+    def test_near_miss_recovery_leaves_only_the_failed_sibling_blocking(self):
+        words = [f'word{i}' for i in range(100)]
+        left = ' '.join(words)
+        for i in range(0, len(words), 25):
+            words[i], words[i + 1] = words[i + 1], words[i]
+        near = (json.dumps([{'type': 'NARRATOR', 'text': ' '.join(words)}]), 'stop')
+        right = ' '.join(f'cloud{i}' for i in range(80))
+        bad = ('no array', 'stop')
+        failed = self.run_failure(left + '\n\n' + right, [bad, near, near, bad], temperature=0)
+        self.assertIn('accepted as trigram-only near-miss', self.log)
+        self.assertIn('low_ordered_trigram_recall', failed['attempts'][1]['failure_codes'])
+        self.assertEqual(['missing_json_array'], failed['failure_codes'])
+
+    def test_both_failed_halves_contribute_chunk_relative_evidence(self):
+        parts = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star')]
+        source = parts[0] + ' "Stop."\n\n' + parts[1] + ' "Wait."'
+        replies = [('no array', 'stop')]
+        for part, speech in zip(parts, ('Stop.', 'Wait.'), strict=True):
+            bad = json.dumps([{'type': 'NARRATOR', 'text': part}, {'type': 'NARRATOR', 'text': speech}])
+            replies.extend([(bad, 'stop')] * 2)
+        failed = self.run_failure(source, replies, temperature=0)
+        self.assertEqual([source.index('Stop.'), source.index('Wait.')],
+                         [item['offset'] for item in failed['rejection_evidence']])
+
+    def test_left_piece_starts_after_leading_whitespace(self):
+        # Exercise the splitter directly, before any book-level whitespace normalization.
+        left, right = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star')]
+        source = '  \t' + left + '\n\n' + right
+        client, _ = client_for(['no array'])
+        attempts = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            tp.segment_chunk_adaptively(client, 'fixture', source, LLMGenParams(temperature=0),
+                                        attempt_sink=attempts)
+        root, first, second = attempts
+        self.assertEqual(0, root['piece_start'])
+        self.assertEqual(source.index(left), first['piece_start'])
+        self.assertEqual(left, source[first['piece_start']:first['piece_end']])
+        self.assertEqual(right, source[second['piece_start']:second['piece_end']])
+
+    def test_nested_recombination_places_evidence_in_the_original_chunk(self):
+        parts = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star', 'Moon', 'Fire')]
+        source = '\n\n'.join(parts)
+        left, right = '\n\n'.join(parts[:2]), '\n\n'.join(parts[2:])
+        validate = tp.validate_segment_for_params
+
+        def reject_right_seam(text, entries, *args, **kwargs):
+            if text == right:
+                return {'passed': False, 'metrics': {}, 'findings': [{'code': 'output_source_ratio'}],
+                        'rejection_evidence': [{'check': 'output_source_ratio', 'offset': right.index('Fire')}]}
+            return validate(text, entries, *args, **kwargs)
+
+        good = [(json.dumps([{'type': 'NARRATOR', 'text': part}]), 'stop') for part in (left, *parts[2:])]
+        bad = ('no array', 'stop')
+        with patch.object(tp, 'validate_segment_for_params', side_effect=reject_right_seam):
+            failed = self.run_failure(source, [bad, good[0], bad, *good[1:]], temperature=0)
+        self.assertEqual('recombination_rejected', failed['stop_reason'])
+        evidence, = failed['rejection_evidence']
+        self.assertEqual(source.index('Fire'), evidence['offset'])
 
     def test_recombination_failure_has_its_own_code(self):
         parts = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star')]
