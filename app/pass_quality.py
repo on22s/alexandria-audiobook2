@@ -5543,11 +5543,9 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
             chunk, chunk_rows, analysis, bracket_roles, auto_quote_roles=auto_quote_roles)
     else:
         holders = ()
-    # The worker's gate read each holder row as the reply typed it: the quote
-    # marks' NARRATOR or the model's SYSTEM. The checkpoint does not record
-    # which, so retype the holder rows NARRATOR and gate once. Mixed typings
-    # were never a single reply, and the NARRATOR typing covers every holder
-    # input the worker accepted in the round 6 fuzz (#3250).
+    # For an exact System paragraph the book choice and a model SYSTEM
+    # label can produce identical saved rows. Gate once using the source's
+    # NARRATOR type there. Merged rows retain their model type (#3250).
     rows = list(chunk_rows)
     for index in holders:
         row = rows[index]

@@ -155,6 +155,26 @@ _SYSTEM_BRACKET_SOURCE = "\n\n".join([
     "watching the gray clouds gather over the northern ridge while the tide rose.",
 ])
 _SYSTEM_BRACKET_STATE = {"three_pass_bracket_roles": {"square": "system"}, "model_system": True}
+_MILL_INTRO = (
+    "Mira climbed the stone stairs of the old mill while the lantern swung beside her and the wind "
+    "pressed against the shutters of the narrow window."
+)
+_NOTICE_SOURCE = "\n\n".join([
+    _MILL_INTRO, "[Quest updated.]", "Notice: “The dungeon gate opens at dawn.”",
+    "She smiled at the map.", PARA_B, PARA_C,
+])
+_NOTICE_CONTROLS = {"three_pass_unquoted_must_be_narrator": False}
+
+
+def _merged_notice_rows(chunk):
+    """The comma forces the gate path. The bracket and the label share one SPOKEN row."""
+    return [
+        {"type": "NARRATOR", "text": _MILL_INTRO.replace("Mira climbed", "Mira, climbed")},
+        {"type": "SPOKEN", "text": "[Quest updated.] Notice:"},
+        {"type": "SPOKEN", "text": "The dungeon gate opens at dawn."},
+        {"type": "NARRATOR", "text": "She smiled at the map."},
+        *_exact_paragraph_rows(chunk.split("She smiled at the map.", 1)[1]),
+    ]
 
 
 def _system_bracket_one_word_rows(chunk):
@@ -1122,6 +1142,87 @@ class Step1SystemBracketHolderGateTests(unittest.TestCase):
         self.assertNotEqual(CHUNK1_QUOTED, narration["text"])
         self._assert_refused_409(harness, checkpoint)
 
+    def test_cancelled_step1_with_merged_spoken_notice_resumes(self):
+        # The worker keeps the label with the bracket. Recovery must gate it as speech.
+        harness = _Step1CancelHarness(
+            _NOTICE_SOURCE, config_overrides=_NOTICE_CONTROLS, chunk_size=500,
+            state_extra=_SYSTEM_BRACKET_STATE)
+        self.addCleanup(harness.close)
+        _, checkpoint, cancelled = harness.run_and_cancel(_merged_notice_rows)
+        self.assertTrue(cancelled)
+        self.assertEqual(1, checkpoint["chunks_done"])
+        self.assertEqual(["clean"], checkpoint["resolutions"])
+        self.assertEqual({"type": "SPOKEN", "text": "[Quest updated.] Notice:"},
+                         checkpoint["segmented"][1])
+        response = script.ensure_script_recovery_response()
+        self.assertTrue(response["recoverable"])
+        self.assertEqual("incomplete", response["status"])
+
+    def test_merged_system_row_still_requires_exact_narration_words(self):
+        # A merged SYSTEM row survives storage intact. Changing one word in
+        # another row must fail the same exact-word check as a model reply.
+        source = "\n\n".join([_MILL_INTRO, "She smiled at the map.", "[Quest updated.]", PARA_B, PARA_C])
+
+        def responder(chunk):
+            return [
+                {"type": "NARRATOR", "text": _MILL_INTRO},
+                {"type": "SYSTEM", "text": "She smiled at the map. [Quest updated.]"},
+                *_exact_paragraph_rows(chunk.split("[Quest updated.]", 1)[1]),
+            ]
+
+        harness = _Step1CancelHarness(source, chunk_size=500, state_extra=_SYSTEM_BRACKET_STATE)
+        self.addCleanup(harness.close)
+        _, checkpoint, cancelled = harness.run_and_cancel(responder)
+        self.assertTrue(cancelled)
+        self.assertEqual(["clean"], checkpoint["resolutions"])
+        self.assertEqual({"type": "NARRATOR", "bracket_role": "system",
+                          "text": "She smiled at the map. [Quest updated.]"}, checkpoint["segmented"][1])
+        self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
+        checkpoint["segmented"][0]["text"] = _MILL_INTRO.replace("old mill", "grey mill")
+        self._assert_refused_409(harness, checkpoint)
+
+    def test_model_system_override_of_speech_paragraph_requires_exact_narration_words(self):
+        # The book would store a Speech row. Only the model can have saved
+        # this exact paragraph as System, so its exact-word check still applies.
+        def responder(chunk):
+            rows = _exact_paragraph_rows(chunk)
+            for row in rows:
+                if row["text"] == _SYSTEM_BRACKET_PARA:
+                    row["type"] = "SYSTEM"
+            return rows
+
+        harness = _Step1CancelHarness(
+            _SYSTEM_BRACKET_SOURCE, chunk_size=550,
+            state_extra={"three_pass_bracket_roles": {"square": "speech"}, "model_system": True})
+        self.addCleanup(harness.close)
+        _, checkpoint, cancelled = harness.run_and_cancel(responder)
+        self.assertTrue(cancelled)
+        self.assertEqual(["clean"], checkpoint["resolutions"])
+        self.assertEqual({"type": "NARRATOR", "bracket_role": "system", "text": _SYSTEM_BRACKET_PARA},
+                         checkpoint["segmented"][1])
+        self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
+        narration = checkpoint["segmented"][0]
+        self.assertIn("slowly", narration["text"])
+        narration["text"] = narration["text"].replace("slowly", "gently", 1)
+        self._assert_refused_409(harness, checkpoint)
+
+    def test_exact_spoken_system_paragraph_is_narration_only_in_the_gate_view(self):
+        # An exact paragraph gets the source type even when supplied as SPOKEN.
+        import bracket_roles
+        import pass_quality
+        chunk = "\n\n".join([_MILL_INTRO, "[Quest updated.]", "“The gate opens at dawn.”"])
+        roles = bracket_roles.get_bracket_roles({"square": "system"})
+        analysis = next(pass_quality.iter_chunk_quote_analyses([chunk], bracket_roles=roles))
+        rows = _exact_paragraph_rows(chunk)
+        rows[1]["type"] = "SPOKEN"
+        with patch.object(pass_quality, "get_segment_chunk_quality",
+                          wraps=pass_quality.get_segment_chunk_quality) as gate:
+            self.assertTrue(pass_quality._matches_accepted_segment_chunk(
+                rows, chunk, analysis, quote_settled=False, bracket_roles=roles, model_system=True))
+        gate.assert_called_once()
+        self.assertEqual("NARRATOR", gate.call_args.args[1][1]["type"])
+        self.assertEqual("SPOKEN", rows[1]["type"])
+
     def test_cancelled_step1_with_split_system_bracket_paragraph_and_changed_narration_word_resumes(self):
         # Proves: rows that together cover a whole System bracket paragraph are
         # holder rows too. The worker gate accepted the split reply with one
@@ -1391,6 +1492,22 @@ class ManualRecoveryAgreementTests(unittest.TestCase):
                                              (response.get("failed_pass"), response.get("failed_chunk")))
                     finally:
                         harness.close()
+
+    def test_manual_paste_with_merged_spoken_notice_is_offered(self):
+        # The next recovery check must accept the merged row that the paste saved.
+        harness, checkpoint_path, token, checkpoint = self._failed_step1_in_control(
+            _NOTICE_SOURCE, "[Quest updated.]", overrides=_NOTICE_CONTROLS,
+            state_extra=_SYSTEM_BRACKET_STATE, chunk_size=500)
+        self.addCleanup(harness.close)
+        rows = _merged_notice_rows(checkpoint["failed"]["source"])
+        result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
+        self.assertTrue(result["accepted"], result)
+        saved = worker.load_generation_delta_checkpoint(checkpoint_path)
+        self.assertEqual(["manual"], saved["resolutions"])
+        self.assertEqual({"type": "SPOKEN", "text": "[Quest updated.] Notice:"}, saved["segmented"][1])
+        response = script.ensure_script_recovery_response()
+        self.assertTrue(response["recoverable"])
+        self.assertEqual("incomplete", response["status"])
 
     def test_manual_paste_with_system_bracket_paragraph_and_changed_narration_word_is_offered(self):
         # Proves: a paste with one narration word changed in a chunk holding a

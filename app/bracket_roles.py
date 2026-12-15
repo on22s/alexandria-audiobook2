@@ -361,12 +361,10 @@ def is_bracket_system_row(entry):
 
 
 def get_system_bracket_holders(chunk, rows, quote_analysis, roles, *, auto_quote_roles=False):
-    """-> sorted row indices that hold or together cover a whole System bracket paragraph.
+    """-> sorted indices of rows that cover a System bracket paragraph exactly.
 
-    Recomputed from the source with `get_bracket_paragraphs`, never from a
-    row's saved `bracket_role` marker. A row holds a paragraph when it is the
-    one row covering it (`get_bracket_role_rows`' `holder`); rows that
-    together cover it exactly are its `inside` rows.
+    The worker splits narration at the paragraph edges. A row that still
+    contains surrounding text must keep its model type during recovery.
     """
     if not roles or not isinstance(chunk, str) or not isinstance(rows, list):
         return ()
@@ -378,9 +376,7 @@ def get_system_bracket_holders(chunk, rows, quote_analysis, roles, *, auto_quote
     spans = _locate_rows(chunk, rows)
     holders = set()
     for paragraph in paragraphs:
-        holder, inside = _get_paragraph_rows(chunk, spans, paragraph)
-        if holder is not None:
-            holders.add(holder)
+        _, inside = _get_paragraph_rows(chunk, spans, paragraph)
         holders.update(inside)
     return sorted(holders)
 
