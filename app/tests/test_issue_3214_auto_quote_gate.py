@@ -134,7 +134,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                               pq.get_auto_quote_reply_spans(chunk, analysis, True))
         for chunks in (["‘…", "?’"], ["‘…", "? Later’"], ["‘…", "2?’"], ["‘?", "!’"], ["‘…", "?”"]):
             with self.subTest(chunks=chunks):
-                for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(chunks)):
+                for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(chunks), strict=True):
                     spans = pq.get_auto_quote_reply_spans(chunk, analysis, True)
                     self.assertEqual(["SPOKEN"] if chunks[1] == "?’" else [], [s[2] for s in spans or ()])
 
@@ -173,7 +173,8 @@ class AutoQuoteGateTests(unittest.TestCase):
     def test_live_split_pause_requires_both_halves_spoken(self):
         for left, right in SPLIT_PAUSES:
             chunks = [left, right]
-            for chunk, body, analysis in zip(chunks, (left[1:], right[:-1]), pq.iter_chunk_quote_analyses(chunks)):
+            analyses = pq.iter_chunk_quote_analyses(chunks)
+            for chunk, body, analysis in zip(chunks, (left[1:], right[:-1]), analyses, strict=True):
                 with self.subTest(chunks=chunks, chunk=chunk):
                     spoken = [{"type": "SPOKEN", "text": body}]
                     report = worker.validate_segment_for_params(chunk, spoken, self.params, analysis)

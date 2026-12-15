@@ -3663,9 +3663,11 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                         default_sink.append((start, end, role))
         # A single curly quote can have no decided role. Even a standalone
         # pause needs a span so exact resume checks its role, too (#3305).
-        if auto_quote_roles is True and text[start] != "'" and _AUTO_ELLIPSIS_BODY.fullmatch(body):
+        if auto_quote_roles is True and text[start] != "'" and (pause := _AUTO_ELLIPSIS_BODY.fullmatch(body)):
             role = "SPOKEN"
-            changed = True
+            # Older multi-chunk saves can join narration across a cut.
+            # A bare ellipsis alone did not require a row boundary there.
+            changed |= not pause["bare"] or not (before or after)
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     return result if changed else []
@@ -3851,7 +3853,8 @@ _AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
 # Keep the older spaced dots (including two dots) for a lone ellipsis.
 # With other punctuation require an ellipsis or three dots (#3292, #3305).
 _AUTO_ELLIPSIS_BODY = re.compile(
-    r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*[—–?!？！-]?(?:…+|\.{3})(?:[?!？！]{1,2}|[—–-])?\s*")
+    r"(?P<bare>(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+)|"
+    r"\s*[—–?!？！-]?(?:…+|\.{3})(?:[?!？！]{1,2}|[—–-])?\s*")
 # These marks and a dash or bracket can introduce a continued utterance.
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
