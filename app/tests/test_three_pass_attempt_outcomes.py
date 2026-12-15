@@ -109,3 +109,172 @@ class ThreePassAttemptOutcomeTests(unittest.TestCase):
         self.assertEqual(2, len(attempts))
         self.assertTrue(all(a['pass'] == 'segment_context_rescue' for a in attempts))
         self.assertTrue(all(a['outcome'] == 'response_rejected' and a['failure_codes'] == ['missing_json_array'] for a in attempts))
+
+    def test_rescue_replaces_the_original_rejection(self):
+        _, _, _, checkpoint = self.run_rescue(['bad rescue'], True)
+        failed = checkpoint['failed']
+        self.assertEqual(['missing_json_array'], failed['failure_codes'])
+        self.assertEqual('retries_exhausted', failed['stop_reason'])
+        self.assertEqual(['bad rescue'] * 2, [a['rejected_reply'] for a in failed['attempts']])
+
+
+class SegmentFailureEvidenceTests(unittest.TestCase):
+    def run_failure(self, source, replies, *, collect=False, **options):
+        replies = iter(replies)
+        calls = []
+
+        def create(**kwargs):
+            calls.append(kwargs)
+            text, finish = next(replies)
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=text), finish_reason=finish)], usage=None)
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        params = LLMGenParams(max_tokens=500, structured_output='off', api_retry_limit=0, **options)
+        log = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(log):
+            output = str(Path(tmp) / 'book.json')
+            with (contextlib.nullcontext() if collect else self.assertRaises(RuntimeError)) as caught:
+                tp.run_three_pass(client, 'fixture', source, params, 6000,
+                                  output_path=output, collect_all_failures=collect)
+            self.checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+            self.manifest = Path(tp.three_pass_manifest_path(output)).read_text()
+        self.log = log.getvalue()
+        self.error = '' if collect else str(caught.exception)
+        self.calls = calls
+        return self.checkpoint['diagnostic_failures'][0] if collect else self.checkpoint['failed']
+
+    def test_later_split_failure_replaces_truncated_parent_and_locates_reply(self):
+        left = ' '.join(f'Lantern {i} glowed.' for i in range(28))
+        prefix = ' '.join(f'Cloud {i} drifted.' for i in range(28))
+        wrong = 'The sky cleared.'
+        right = prefix + ' ' + wrong + ' "Stay here."'
+        source = left + '\n\n  ' + right
+        good = json.dumps([{'type': 'NARRATOR', 'text': left}])
+        bad = json.dumps([{'type': 'NARRATOR', 'text': prefix}, {'type': 'SPOKEN', 'text': wrong},
+                          {'type': 'SPOKEN', 'text': 'Stay here.'}])
+        failed = self.run_failure(source, [('[]', 'length'), (good, 'stop'), (bad, 'stop'), (bad, 'stop')],
+                                  temperature=0.1, hard_max_tokens=500)
+        self.assertEqual(4, len(self.calls))
+        self.assertEqual([left, right], tp.split_failed_chunk(failed['source']))
+        self.assertEqual(['quote_region_misclassified'], failed['failure_codes'])
+        self.assertIn('quote_region_misclassified', self.error)
+        self.assertNotIn('malformed_json', self.error)
+        self.assertEqual('split_exhausted', failed['stop_reason'])
+        root, accepted, *rejected = failed['attempts']
+        self.assertEqual('[]', root['rejected_reply'])
+        self.assertNotIn('rejected_reply', accepted)
+        self.assertEqual((0, len(left)), (accepted['piece_start'], accepted['piece_end']))
+        offset = failed['source'].index(wrong)
+        for attempt in rejected:
+            self.assertEqual(bad, attempt['rejected_reply'])
+            self.assertEqual(right, failed['source'][attempt['piece_start']:attempt['piece_end']])
+            self.assertEqual(failed['rejection_evidence'], attempt['rejection_evidence'])
+            evidence, = attempt['rejection_evidence']
+            self.assertEqual(('quote_region_misclassified', 'unquoted_must_be_narrator', offset),
+                             (evidence['check'], evidence['rule'], evidence['offset']))
+        self.assertIn(f'offset={offset} ', self.log)
+        self.assertNotIn(bad, self.log + self.manifest + self.error)
+
+    def test_opposite_rules_survive_regex_salvage(self):
+        source = 'Mara waited. "Go now."'
+        bad = json.dumps([{'type': 'SPOKEN', 'text': 'Mara waited.'},
+                          {'type': 'NARRATOR', 'text': 'Go now.'}])
+        with patch('generate_script.get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
+            failed = self.run_failure(source, [(bad, 'stop')] * 5, temperature=0.3)
+        self.assertIn('Regex-salvaged response failed quality validation', self.log)
+        self.assertEqual(['quote_region_misclassified'], failed['failure_codes'])
+        self.assertEqual(['unquoted_must_be_narrator', 'quoted_must_be_spoken'],
+                         [item['rule'] for item in failed['rejection_evidence']])
+        self.assertEqual(failed['rejection_evidence'], failed['attempts'][-1]['rejection_evidence'])
+
+    def test_repeat_guard_and_retry_budget_are_distinct_and_private(self):
+        from routers.script import build_recovery_detail
+        reply = 'PRIVATE_REPLY' + 'z' * 9000
+        for temperature, count, reason in ((0, 1, 'deterministic_repeat'), (0.2, 5, 'retries_exhausted')):
+            with self.subTest(temperature=temperature):
+                failed = self.run_failure('Rain fell.', [(reply, 'stop')] * 5, temperature=temperature)
+                self.assertEqual(count, len(self.calls))
+                self.assertEqual(reason, failed['stop_reason'])
+                self.assertEqual(count, len(failed['attempts']))
+                for attempt in failed['attempts']:
+                    self.assertEqual(reply[:8192], attempt['rejected_reply'])
+                    self.assertEqual(len(reply), attempt['reply_characters'])
+                detail = build_recovery_detail(self.checkpoint)
+                self.assertEqual(['missing_json_array'], detail['failure_codes'])
+                public = json.dumps(detail) + self.manifest + self.log + self.error
+                for private in ('PRIVATE_REPLY', 'rejected_reply', 'piece_start', 'stop_reason', 'rejection_evidence'):
+                    self.assertNotIn(private, public)
+
+    def test_guard_after_changed_feedback_records_both_attempts(self):
+        rows = [{'type': 'NARRATOR', 'text': 'Rain fell.'}, {'type': 'NARRATOR', 'text': 'Go now.'}]
+        replies = [(json.dumps(rows), 'stop'), (json.dumps(rows, separators=(',', ':')), 'stop')]
+        failed = self.run_failure('Rain fell. "Go now."', replies, temperature=0)
+        self.assertEqual(2, len(self.calls))
+        self.assertIn('identical prompt', self.log)
+        self.assertEqual([text for text, _ in replies], [a['rejected_reply'] for a in failed['attempts']])
+        self.assertEqual('deterministic_repeat', failed['stop_reason'])
+
+    def test_collect_all_keeps_compact_and_full_replies_only_in_checkpoint(self):
+        failed = self.run_failure('Rain fell.', [('PRIVATE_LABELS', 'stop'), ('PRIVATE_ROWS', 'stop')],
+                                  temperature=0, pass1_format='compact', collect=True)
+        self.assertEqual('deterministic_repeat', failed['stop_reason'])
+        self.assertEqual(['PRIVATE_LABELS', 'PRIVATE_ROWS'], [a['rejected_reply'] for a in failed['attempts']])
+        self.assertEqual(['segment_compact', 'segment'], [a['pass'] for a in failed['attempts']])
+        self.assertNotIn('PRIVATE_', self.manifest + self.log)
+        self.assertNotIn('attempts', json.loads(self.manifest)['diagnostic_failures'][0])
+
+    def test_recombination_failure_has_its_own_code(self):
+        parts = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star')]
+        source = '\n\n'.join(parts)
+        good = [(json.dumps([{'type': 'NARRATOR', 'text': part}]), 'stop') for part in parts]
+        validate = tp.validate_segment_for_params
+
+        def reject_seam(text, entries, *args, **kwargs):
+            if text == source:
+                return {'passed': False, 'metrics': {}, 'findings': [{'code': 'output_source_ratio'}]}
+            return validate(text, entries, *args, **kwargs)
+
+        with patch.object(tp, 'validate_segment_for_params', side_effect=reject_seam):
+            failed = self.run_failure(source, [('bad', 'stop'), *good], temperature=0)
+        self.assertIn('recombination REJECTED', self.log)
+        self.assertEqual(['output_source_ratio'], failed['failure_codes'])
+        self.assertIn('output_source_ratio', self.error)
+        self.assertEqual('recombination_rejected', failed['stop_reason'])
+
+    def test_nested_repeated_pieces_keep_both_blockers_after_a_good_sibling(self):
+        text = ' '.join(f'Tile {i} fell.' for i in range(34))
+        part = text + ' "Stop now."'
+        source = '\n\n'.join([part] * 4)
+        good = (json.dumps([{'type': 'NARRATOR', 'text': text}, {'type': 'SPOKEN', 'text': 'Stop now.'}]), 'stop')
+        wrong = (good[0].replace('SPOKEN', 'NARRATOR'), 'stop')
+        bad = ('no array', 'stop')
+        failed = self.run_failure(source, [bad, bad, bad, good, bad, wrong, wrong, good], temperature=0)
+        self.assertEqual(8, len(self.calls))
+        self.assertEqual(['missing_json_array', 'quote_region_misclassified'], failed['failure_codes'])
+        self.assertEqual('split_exhausted', failed['stop_reason'])
+        self.assertEqual('accepted', failed['attempts'][-1]['outcome'])
+        third = 2 * (len(part) + 2)
+        self.assertEqual(third, failed['attempts'][-2]['piece_start'])
+        self.assertEqual(third + part.index('Stop now.'), failed['rejection_evidence'][0]['offset'])
+
+    def test_attempt_limit_reports_dropped_history(self):
+        part = ' '.join(f'Tile {i} fell.' for i in range(34))
+        failed = self.run_failure('\n\n'.join([part] * 4),
+                                  [(f'bad {i}', 'stop') for i in range(35)], temperature=0.2)
+        self.assertEqual(35, len(self.calls))
+        self.assertEqual(20, len(failed['attempts']))
+        self.assertEqual(15, failed['attempts_omitted'])
+        self.assertEqual('bad 15', failed['attempts'][0]['rejected_reply'])
+        self.assertEqual('bad 34', failed['attempts'][-1]['rejected_reply'])
+
+    def test_provider_path_stays_in_local_checkpoint(self):
+        from routers.script import build_recovery_detail
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch('generate_script.create_completion', side_effect=OSError(tmp)):
+                failed = self.run_failure('Rain fell.', [], temperature=0)
+            self.assertIn(tmp, failed['attempts'][0]['error'])
+            detail = build_recovery_detail(self.checkpoint)
+            self.assertNotIn(tmp, json.dumps(detail) + self.log + self.error + self.manifest)
+            self.assertEqual('api_error', detail['last_error']['category'])
+            self.assertEqual('api_error', failed['stop_reason'])

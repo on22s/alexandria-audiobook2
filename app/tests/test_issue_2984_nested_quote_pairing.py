@@ -190,7 +190,8 @@ class NestedQuotePairingTests(unittest.TestCase):
                 self.assertTrue(failed["attempts"])
                 self.assertEqual({"pass": "segment", "chunk": 1, "chunks_total": 1, "source": source,
                                   "quoted_must_be_spoken": True, "unquoted_must_be_narrator": True,
-                                  "failure_codes": ["api_error"]},
+                                  "failure_codes": ["api_error"], "stop_reason": "api_error",
+                                  "attempts_omitted": 0, "rejection_evidence": []},
                                  {k: v for k, v in failed.items() if k != "attempts"})
 
     def test_empty_and_digit_ended_low_high_pairs_stay_unvouched(self):

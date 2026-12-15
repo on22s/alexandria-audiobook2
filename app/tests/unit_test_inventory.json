@@ -21158,10 +21158,20 @@
     , "tests.test_third_party_findings.TestValidationNormalisation.test_years_read_as_years"
   ]
   , "test_three_pass_attempt_outcomes": [
-    "tests.test_three_pass_attempt_outcomes.ThreePassAttemptOutcomeTests.test_exhausted_rescue_writes_labeled_final_attempts_to_failure_checkpoint"
+    "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_attempt_limit_reports_dropped_history"
+    , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_collect_all_keeps_compact_and_full_replies_only_in_checkpoint"
+    , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_guard_after_changed_feedback_records_both_attempts"
+    , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_later_split_failure_replaces_truncated_parent_and_locates_reply"
+    , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_nested_repeated_pieces_keep_both_blockers_after_a_good_sibling"
+    , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_opposite_rules_survive_regex_salvage"
+    , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_provider_path_stays_in_local_checkpoint"
+    , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_recombination_failure_has_its_own_code"
+    , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_repeat_guard_and_retry_budget_are_distinct_and_private"
+    , "tests.test_three_pass_attempt_outcomes.ThreePassAttemptOutcomeTests.test_exhausted_rescue_writes_labeled_final_attempts_to_failure_checkpoint"
     , "tests.test_three_pass_attempt_outcomes.ThreePassAttemptOutcomeTests.test_failed_attribution_diagnostics_keep_final_parse_failure"
     , "tests.test_three_pass_attempt_outcomes.ThreePassAttemptOutcomeTests.test_failed_attribution_quality_code_reaches_diagnostics"
     , "tests.test_three_pass_attempt_outcomes.ThreePassAttemptOutcomeTests.test_rescue_calls_and_final_outcomes_reach_completed_manifest"
+    , "tests.test_three_pass_attempt_outcomes.ThreePassAttemptOutcomeTests.test_rescue_replaces_the_original_rejection"
   ]
   , "test_three_pass_cast": [
     "tests.test_three_pass_cast.CastTests.test_alias_answer_comes_out_as_the_cast_name"
