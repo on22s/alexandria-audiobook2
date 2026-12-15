@@ -188,6 +188,17 @@ for (const [origin, model, notice] of [
 }
 ''')
 
+    def test_grouped_html_choices_identify_each_source_without_speaker_actions(self):
+        self.run_js(r'''
+const html = context.buildHtmlChoice({html_choices:[
+    {source_index:2, origin:'paste', model:'html', role:'system'},
+    {source_index:4, origin:'marks', model:'story', role:'speech', speaker:'Mara'}
+]});
+assert(html.includes('Source entry 3') && html.includes('Pasted reply chose HTML.'), html);
+assert(html.includes('Source entry 5') && html.includes('Quote marks indicate story text.'), html);
+assert(!html.includes('onHtmlChoice') && !html.includes('<button'));
+''')
+
     def test_html_choice_ignores_a_button_without_a_row(self):
         self.run_js("context.onHtmlChoice({closest:()=>null});")
 

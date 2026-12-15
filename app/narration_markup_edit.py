@@ -3,6 +3,7 @@ import copy
 import hashlib
 
 from book_state_transaction import reuse_book_state, get_book_snapshot, get_book_operation_token
+from editor_html_sources import get_active_html_choices, get_bound_html_rows
 from editor_poll_snapshot import get_snapshot_digest
 from narration_markup import FORMAT, RECEIPT_KEY, get_narration_markup_preview
 from project import SOURCE_FACT_FIELDS, get_chapter_text_digest, get_chunk_chapter_start, is_smart_chapter_text
@@ -118,7 +119,9 @@ def apply_saved_narration_markup(manager, index, expected_book_token, expected_u
                 raise ValueError("Existing pause conflicts: explicitly keep it or replace it")
             if not preview["conflict"] and decision != "apply":
                 raise ValueError("Pause choices changed; repeat the markup preview")
-            updated = copy.deepcopy(chunk)
+            chunks = get_bound_html_rows(chunks, get_active_html_choices(manager.script_path),
+                                         index, preview["spoken_text"])
+            updated = copy.deepcopy(chunks[index])
             source_facts = {key: updated.pop(key) for key in SOURCE_FACT_FIELDS if key in updated}
             chapter_start = get_chunk_chapter_start(chunk)
             if chapter_start is None:

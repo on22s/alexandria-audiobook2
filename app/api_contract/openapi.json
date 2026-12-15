@@ -2776,6 +2776,26 @@
         "title": "DirectionSelection",
         "type": "object"
       },
+      "DismissPronunciationLossesRequest": {
+        "properties": {
+          "expected_book_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expected Book Token",
+            "type": "string"
+          },
+          "expected_revision": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expected Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_book_token",
+          "expected_revision"
+        ],
+        "title": "DismissPronunciationLossesRequest",
+        "type": "object"
+      },
       "DriftCheckRequest": {
         "properties": {
           "indices": {
@@ -9696,6 +9716,42 @@
           }
         },
         "summary": "Get Editor Quality"
+      }
+    },
+    "/api/chunks/quality/dismiss-pronunciation-losses": {
+      "post": {
+        "operationId": "dismiss_pronunciation_losses_api_chunks_quality_dismiss_pronunciation_losses_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissPronunciationLossesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Pronunciation Losses"
       }
     },
     "/api/chunks/repair_options": {
