@@ -3470,6 +3470,10 @@ def _get_pause_across_cut(left, right):
     return "", ""
 
 
+_HEARD_ARTICLE = re.compile(r"\b(?:over)?(?:hears?|heard|hearing)\s+(?:the|an?)\s+$", re.I)
+_RELATIVE_AFTER_QUOTE = re.compile(r"\s*,?\s*(?:which|that)\b", re.I)
+
+
 def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
     """Restore delimiters to check pairing only. Keep this chunk's own roles (#3305)."""
     prefix, leading = _get_pause_across_cut(before, text)
@@ -3501,6 +3505,17 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
     if suffix:
         edges.append((len(text) - len(trailing), len(text), "SPOKEN"))
     spans = analysis.get("auto_quote_spans")
+    if spans:
+        # A relative clause after a heard utterance starts with "which"
+        # or "that". It is not the noun modified by the quoted words.
+        # Adding an edge must not certify that noun reading (#3261).
+        local = []
+        for a, b, role in spans:
+            if (role == "NARRATOR" and _HEARD_ARTICLE.search(text, 0, a)
+                    and _RELATIVE_AFTER_QUOTE.match(text, b + 1)):
+                role = "SPOKEN"
+            local.append((a, b, role))
+        spans = local
     if spans or len(leading) + len(trailing) == len(text):
         reading["auto_quote_spans"] = sorted([*(spans or ()), *edges])
     else:
@@ -5561,7 +5576,7 @@ def validate_segment_for_controls(
 # One ellipsis can itself contain spaced periods or several glyphs.
 _REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
 _REPLY_PAUSE = re.compile(
-    r"(?:[?!？！]{1,2}[\s—–-]*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
+    r"(?:[?!？！]{1,2}[\s—–-]*|[—–-])?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 
 
 def _get_pause_row_texts(rows, regions):
@@ -5586,9 +5601,15 @@ def _get_pause_row_texts(rows, regions):
     return texts, label_words
 
 
-def _get_pause_groups(match, window, tail, head):
+def _get_pause_groups(match, window, tail, head, adjacent):
     """Separate complete dot groups, keeping affixes on their original ends."""
     dots = match["dots"]
+    if adjacent:
+        # Removing adjacent quote delimiters can join two exact runs.
+        # Do not divide a shortened run or guess where punctuation went.
+        original = [body for body in (tail, *window, head) if body]
+        if len(original) == adjacent + 1 and match.group() == "".join(original):
+            return original
     groups = dots.split()
     if len(groups) < 2 or not all(set(group) <= {".", "．"} for group in groups):
         return [match.group()]
@@ -5605,7 +5626,7 @@ def _get_pause_groups(match, window, tail, head):
     return groups
 
 
-def _get_pause_row_marks(texts, label_words, windows, heads, tails):
+def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent):
     # Use the token gate's word offsets, including words inside a row.
     sizes = (label_words[i] + len(tokens(text)) for i, text in enumerate(texts))
     offsets = list(itertools.accumulate(sizes, initial=0))
@@ -5625,7 +5646,8 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails):
                 if separate:
                     boundary = True
                     match = separate
-            for group in _get_pause_groups(match, windows.get(words, ()), tails.get(words), heads.get(words)):
+            for group in _get_pause_groups(match, windows.get(words, ()), tails.get(words), heads.get(words),
+                                           adjacent[words]):
                 marks[words].append((index, group, boundary))
                 boundary = False
             pos = match.end()
@@ -5651,19 +5673,27 @@ def _get_pause_word_roles(regions):
     return narration, heads, tails
 
 
-def _get_pause_windows(source, required, pos):
+def _get_pause_windows(source, required, pos, heads):
     """Group ordered source marks by word offset. None denotes an optional mark."""
     windows = defaultdict(list)
+    adjacent = Counter()
     words = 0
-    for start, end in required:
+    for index, (start, end) in enumerate(required):
         for match in _REPLY_ELLIPSIS.finditer(source, pos, start):
             words += len(tokens(source[pos:match.start()]))
             windows[words].append(None)
             pos = match.end()
         words += len(tokens(source[pos:max(0, start)]))
+        if start > 0 and source[start - 1] in _PAIRED_CLOSERS:
+            adjacent[words] += 1
+        # Count the far boundary too when the next turn starts with a
+        # word-attached mark. Consecutive pauses count their join once.
+        if (words in heads and end + 1 < len(source) and source[end + 1] in QUOTE_MARKS
+                and (index + 1 == len(required) or required[index + 1][0] != end + 1)):
+            adjacent[words] += 1
         windows[words].append(source[start + 1:end])
         pos = end + 1
-    return windows
+    return windows, adjacent
 
 
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):
@@ -5708,8 +5738,8 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
         return None
 
     narration, heads, tails = _get_pause_word_roles(regions)
-    windows = _get_pause_windows(source, required, first)
-    offsets, marks = _get_pause_row_marks(texts, label_words, windows, heads, tails)
+    windows, adjacent = _get_pause_windows(source, required, first, heads)
+    offsets, marks = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent)
     cursor = int(first and not texts[0].strip())
     for words, window in windows.items():
         if not any(window):
@@ -5805,6 +5835,12 @@ def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system):
     end = _get_ordinary_checkpoint_end(rows, cursor, chunk, system_analysis=analysis if model_system else None)
     if end is None:
         end = _get_spoken_cut_end(rows, cursor, chunk, pauses, model_system)
+        if end is not None:
+            # Omitting a single delimiter is a new admission. Check the
+            # neighbouring words with the same role gate as live replies.
+            findings, _ = _quote_region_findings(chunk, rows[cursor:end], analysis, model_system=model_system)
+            if findings:
+                return None
     if end is None:
         # A nested literal split can drop inner marks without adding a space.
         regions = analysis["regions"]
@@ -5840,6 +5876,42 @@ def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=Fals
             return None
     return _get_ordinary_checkpoint_end(
         rows, cursor, chunk, system_analysis=analysis if model_system else None)
+
+
+def _get_legacy_pause_rows(rows, chunks, chunks_done, bracket_roles):
+    """Restore word boundaries hidden inside a saved narration row (#3305)."""
+    ends = set()
+    words = 0
+    analyses = iter_chunk_quote_analyses(chunks, bracket_roles=bracket_roles)
+    for chunk, analysis in zip(chunks[:chunks_done], analyses):
+        start = words
+        words += len(get_checkpoint_source_words(chunk))
+        if analysis.get("auto_quote_pauses"):
+            ends.update((start, words))
+    ends.difference_update((0, words))
+    if not ends:
+        return None
+    result = []
+    offset = 0
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return None
+        body = row["text"]
+        size = len(get_checkpoint_source_words(body))
+        if row.get("type") == "NARRATOR" and size > 1 and not row.get("source_label"):
+            # Split only on whitespace. The ordinary exact walk still
+            # compares every word and checks the original pause roles.
+            start = 0
+            parts = (m for m in re.finditer(r"\S+", body) if get_checkpoint_source_words(m[0]))
+            for index, match in enumerate(parts):
+                if index and offset + index in ends:
+                    result.append({**row, "text": body[start:match.start()].rstrip()})
+                    start = match.start()
+            if start:
+                row = {**row, "text": body[start:]}
+        result.append(row)
+        offset += size
+    return result if len(result) > len(rows) else None
 
 
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
@@ -6185,6 +6257,13 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system):
         return True
+    if (auto_quote_roles is True and segment_chunk_counts is None and 1 < chunks_done <= len(admitted_chunks)
+            and any(_REPLY_ELLIPSIS.search(chunk) for chunk in admitted_chunks[:chunks_done])):
+        restored = _get_legacy_pause_rows(segmented, admitted_chunks, chunks_done, bracket_roles)
+        if restored and _matches_exact_completed_prefix(
+                restored, admitted_chunks, chunks_done, auto_quote_roles=True,
+                bracket_roles=bracket_roles, model_system=model_system):
+            return True
     if segment_controls is None:
         return False
     return _matches_accepted_completed_prefix(

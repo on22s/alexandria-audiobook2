@@ -506,6 +506,78 @@ class AutoQuoteGateTests(unittest.TestCase):
                 rows = [{"type": "SPOKEN", "text": first}, *narrated("She left."), {"type": "SPOKEN", "text": last}]
                 self.assert_pause_reply("?’ She left. ‘…", rows, True, before=prefix, after="?’ He waited.")
 
+    def test_dash_prefixed_pause_keeps_the_sentence_boundary(self):
+        for dash in "—–-":
+            chunk = f"Tom looked over. “Wait…” “{dash}…” he said."
+            for text in ("Wait…", f"Wait. {dash}…", f"Wait? {dash}…", f"Wait! {dash}…"):
+                rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": text}, *narrated("he said.")]
+                self.assert_pause_reply(chunk, rows, text != "Wait…", exact=False)
+            rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait…"}]
+            self.assert_pause_reply(chunk, rows + narrated(dash + "…", "he said."), False)
+            self.assert_pause_reply(chunk, rows + [{"type": "SPOKEN", "text": dash + "…"}] + narrated("he said."), True)
+
+    def test_adjacent_quote_marks_identify_the_exact_glyph_groups(self):
+        for system in (False, True):
+            chunk = "トムは見た。「待って……」「……？」と彼は言った。"
+            for text in ("待って…………？", "待って……？", "待って………？", "待って……"):
+                rows = [*narrated("トムは見た。"), {"type": "SPOKEN", "text": text}, *narrated("と彼は言った。")]
+                self.assert_pause_reply(chunk, rows, text == "待って…………？", exact=False,
+                                        counted=system and text == "待って…………？", system=system)
+            lead = [*narrated("トムは見た。"), {"type": "SPOKEN", "text": "待って……"}]
+            self.assert_pause_reply(chunk, lead + narrated("……？", "と彼は言った。"), False, system=system)
+            self.assert_pause_reply(chunk, lead + [{"type": "SPOKEN", "text": "……？"}] + narrated("と彼は言った。"),
+                                    True, system=system)
+
+        chunk = "ミナは見た。「……」「……待って？」と彼女は言った。"
+        for text in ("…………待って？", "……待って？"):
+            rows = [*narrated("ミナは見た。"), {"type": "SPOKEN", "text": text}, *narrated("と彼女は言った。")]
+            self.assert_pause_reply(chunk, rows, text == "…………待って？", exact=False)
+
+        for gap in ("", " "):
+            chunk = f"ミキが見た。「行こう...」{gap}「...！」と彼女は言った。"
+            rows = [*narrated("ミキが見た。"), {"type": "SPOKEN", "text": "行こう......！"}, *narrated("と彼女は言った。")]
+            self.assert_pause_reply(chunk, rows, not gap, exact=False)
+
+    def test_single_cut_preserves_the_heard_quotation_in_the_worker(self):
+        left = "‘…"
+        previous = [{"type": "SPOKEN", "text": "…"}]
+        for lead, words, tail, role in (
+                ("She heard the", "The courier has arrived! Bring the blue ledger at once!",
+                 "which burst from the doorway.", "SPOKEN"),
+                ("She said,", "Run now!", "and left.", "SPOKEN"),
+                ("She wrote the word", "sorry", "twice.", "NARRATOR")):
+            chunk = f'?’\n\n{lead} "{words}" {tail}'
+            chunks = [left, chunk]
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+            decision = worker.get_step1_quote_decisions(chunks, self.params)[1][:2]
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead), {"type": kind, "text": words}, *narrated(tail)]
+                with self.subTest(lead=lead, kind=kind):
+                    client = Mock()
+                    create = client.chat.completions.create
+                    create.return_value = SimpleNamespace(choices=[SimpleNamespace(
+                        message=SimpleNamespace(content=json.dumps(rows)), finish_reason="stop")], usage=None)
+                    saved = worker.segment_chunk_adaptively(client, "mock", chunk, self.params,
+                                                            quote_analysis=analysis, quote_decision=decision)
+                    self.assertEqual(rows if kind == role else [], saved)
+                    self.assertEqual(1 if kind == role else 2, create.call_count)
+                self.assert_pause_reply(chunk, rows, kind == role, system=False, before=(left, previous))
+
+    def test_legacy_narration_can_cross_either_pause_chunk_boundary(self):
+        for chunks, narration, swapped, index in (
+                (["“...?” he said. Then", "she left."], "he said. Then she left.", "he said. Then left she.", 0),
+                (["She put it", "down. “...?”"], "She put it down.", "She it put down.", 1)):
+            for role in ("SPOKEN", "NARRATOR"):
+                turn = {"type": role, "text": "...?"}
+                for text in (narration, swapped, narration + " More."):
+                    rows = narrated(text)
+                    rows.insert(index, turn)
+                    with self.subTest(chunks=chunks, rows=rows):
+                        self.assert_resume(chunks, None, rows, role == "SPOKEN" and text == narration)
+                live = narrated(chunks[index].replace("“...?”", "").strip())
+                live.insert(index, turn)
+                self.assert_pause_reply(chunks[index], live, role == "SPOKEN", system=False)
+
     def test_changed_tail_can_still_hide_a_missing_pause(self):
         # #3342 accepts a changed exclamation on the only remaining mark.
         rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait…!"}, *narrated("he said.")]
@@ -783,7 +855,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                                   resolutions=[r or "clean" for r in expected], segment_chunk_counts=counts)):
             with self.subTest(counts=controls.get("segment_chunk_counts")):
                 self.assertEqual(accepted, pq.is_completed_prefix_matching(
-                    rows, chunks, len(counts), auto_quote_roles=True, **controls))
+                    rows, chunks, len(chunks) if counts is None else len(counts), auto_quote_roles=True, **controls))
 
     def test_live_split_pause_requires_both_halves_spoken(self):
         for left, right in SPLIT_PAUSES:
@@ -836,9 +908,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assert_resume(chunks, counts, first + head + narrated(right) + last, False)
                     if context:
                         bad_tag = narrated("“Wait here,”", "Mara said.")
-                        # As on main, exact saved words do not reclassify the
-                        # neighbouring tag. The live mechanical gate still does.
-                        self.assert_resume(chunks, counts, first + head + tail + bad_tag, True)
+                        # Main checks only the saved words for ordinary cuts.
+                        # A stripped single cut needs new evidence to resume.
+                        self.assert_resume(chunks, counts, first + head + tail + bad_tag, left != "‘…")
                         analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
                         report = worker.validate_segment_for_params(chunks[1], tail + bad_tag, self.params, analysis)
                         self.assertFalse(report["passed"])
