@@ -102,7 +102,7 @@ class GuessedTermRoleTests(unittest.TestCase):
                 self.assertEqual("SPOKEN", get_role(phrase, analysis, "Not again"))
                 self.assertTrue(validate(phrase, narrate(phrase)[:1] + TAIL_CORRECT, analysis)["passed"])
 
-    def test_clause_shaped_guesses_still_bind(self):
+    def test_clause_shaped_guesses_still_guide_routing(self):
         cases = {
             "ends a clause": ("Then came the usual “Not again!” chant from the back row.", "Not again!"),
             "breaks off with a dash": ("Then came the captain’s “we hold the line until—” speech.",
@@ -120,7 +120,7 @@ class GuessedTermRoleTests(unittest.TestCase):
         }
         for label, (middle, body) in cases.items():
             with self.subTest(label):
-                self.assert_guess_binds(LEAD + middle + TAIL, body)
+                self.assert_routing_keeps_guess(LEAD + middle + TAIL, body)
 
     def test_guesses_outside_a_noun_phrase_stay_guesses(self):
         cases = {
@@ -246,9 +246,9 @@ class GuessedTermRoleTests(unittest.TestCase):
                     body = middle.split(mark)[1].split("»" if mark == "«" else "”")[0]
                     self.assert_guess_is_hint(LEAD + middle + TAIL, body, mark)
 
-    def test_each_clause_mark_binds_a_quote_the_parse_would_free(self):
+    def test_each_clause_mark_preserves_a_guess_the_parse_would_free(self):
         # For each sentence the parse alone reads the quote as a noun
-        # modifier, so the clause mark is the only reason the guess binds.
+        # modifier, so the clause mark is the only reason routing keeps the guess.
         bodies = ("Hell, yes", "Very; hard", "Hell: yes", "Hell!", "Hell?", "Hell…", "Hell。", "Hell！", "Hell？",
                   "Hell，", "Hell、", "Hell— yes", "Hell–", "Hell--", "Hell.", "Hell._")
         for body in bodies:
@@ -256,7 +256,7 @@ class GuessedTermRoleTests(unittest.TestCase):
                 middle = f"He beat the infamous “{body}” mode at last."
                 start = middle.index("“")
                 self.assertTrue(quote_role_parser.is_quoted_noun_modifier(middle, start, start + len(body) + 1))
-                self.assert_guess_binds(LEAD + middle + TAIL, body)
+                self.assert_routing_keeps_guess(LEAD + middle + TAIL, body)
 
     def test_leads_that_are_not_an_article_and_one_word_keep_the_guess(self):
         cases = {
@@ -296,11 +296,13 @@ class GuessedTermRoleTests(unittest.TestCase):
         self.assertIn((start, start + len(body) + 1, "SPOKEN"), analysis["auto_quote_defaults"])
         return analysis
 
-    def assert_guess_binds(self, text, body, mark="“"):
-        """The guess binds: narrating only this quote is refused."""
+    def assert_routing_keeps_guess(self, text, body, mark="“"):
+        """Routing keeps the guess, but the model can still narrate it (#3214)."""
         analysis = self.assert_guess_recorded(text, body, mark)
+        start = text.index(mark + body)
+        self.assertIn((start, start + len(body) + 1, "SPOKEN"), pq.get_auto_quote_reply_spans(text, analysis, POLICY))
         report = validate(text, narrate_guess(text), analysis)
-        self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
+        self.assertTrue(report["passed"], report["findings"])
 
     def assert_guess_is_hint(self, text, body, mark="“"):
         """The guess is only a hint (#2791): narrating only this quote passes."""

@@ -1,4 +1,4 @@
-"""#2791: a guessed Auto quote role on a term is a hint; rule-decided roles and a lone ellipsis still bind."""
+"""#2791: Auto hint shapes guide routing. Only rule decisions bind a current reply (#3214)."""
 import io
 import json
 import unittest
@@ -158,21 +158,24 @@ class RecoveryPolicyTests(unittest.TestCase):
 
 
 class LoneEllipsisTests(unittest.TestCase):
-    """A lone “…” reply is the character's pause, a speech turn. Its guess
-    binds: a lone quote opens its paragraph, and an ellipsis is a clause mark."""
+    """Routing guesses speech for a lone ellipsis. The reply can choose either role."""
 
     QUESTION = [{"type": "NARRATOR", "text": "Players could pick the “Extreme” mode."},
                 {"type": "SPOKEN", "text": "Where were you?"}, {"type": "NARRATOR", "text": "Mara asked."}]
 
-    def test_an_ellipsis_guess_binds_as_speech(self):
+    def test_an_ellipsis_routes_as_speech_but_allows_either_reply(self):
         paragraphs = ("“…”", "“...”", "“. . .”", "“……”", "“ … ”", "She waited. “…”", "She only managed “…” then.")
         for paragraph in paragraphs:
             with self.subTest(paragraph):
                 text = f"Players could pick the “Extreme” mode.\n\n“Where were you?” Mara asked.\n\n{paragraph}"
                 body = paragraph.split("“")[1].split("”")[0]
-                self.assertEqual("SPOKEN", guessed(text, analyze(text)).get(body))
+                analysis = analyze(text)
+                self.assertEqual("SPOKEN", guessed(text, analysis).get(body))
+                start = text.index("“" + body)
+                self.assertIn((start, start + len(body) + 1, "SPOKEN"),
+                              pq.get_auto_quote_reply_spans(text, analysis, POLICY))
                 narrated = validate(text, self.QUESTION + [{"type": "NARRATOR", "text": paragraph}])
-                self.assertEqual(["quote_region_misclassified"], [f["code"] for f in narrated["findings"]])
+                self.assertTrue(narrated["passed"], narrated["findings"])
                 before, after = paragraph.split("“" + body + "”")
                 rows = [{"type": "NARRATOR", "text": before.strip()}, {"type": "SPOKEN", "text": body.strip()},
                         {"type": "NARRATOR", "text": after.strip()}]
@@ -181,7 +184,7 @@ class LoneEllipsisTests(unittest.TestCase):
 
 
 class HintShapeTests(unittest.TestCase):
-    """Each shape frees a guess; its near miss is still a guess and still binds."""
+    """Hint shapes and their near misses still route differently."""
 
     CASES = {
         "a capital letter": ("She wrote “A” twice.", "A", True),
@@ -202,7 +205,7 @@ class HintShapeTests(unittest.TestCase):
         "a word with a clause mark": ("He kept saying “Hullo!” to everyone.", "Hullo!", False),
         "a hyphenated word": ("He kept saying “hullo-hullo” to everyone.", "hullo-hullo", False),
         "two lowercase words": ("He kept saying “come in” to everyone.", "come in", False),
-        # Boundaries of each shape. Each near miss binds.
+        # Boundaries of each shape. Routing keeps each near miss.
         "a capital letter with two signs opening its paragraph": ("\n\n“B++” was all she got.", "B++", True),
         "a capital letter with three signs opening its paragraph": ("\n\n“B+++” was all she got.", "B+++", False),
         "a lowercase letter opening its paragraph": ("\n\n“b” was all she got.", "b", False),
@@ -273,9 +276,10 @@ class HintShapeTests(unittest.TestCase):
                 paragraphs = text.split("\n\n")
                 rows = [{"type": "NARRATOR", "text": p} for p in paragraphs[:-1]] + TAIL_CORRECT
                 report = validate(text, rows)
-                self.assertEqual(hint, report["passed"], report["findings"])
-                if not hint:
-                    self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
+                self.assertTrue(report["passed"], report["findings"])
+                start = next(a for a, b, _ in analysis["auto_quote_defaults"] if text[a + 1:b] == body)
+                self.assertIn((start, start + len(body) + 1, None if hint else "SPOKEN"),
+                              pq.get_auto_quote_reply_spans(text, analysis, POLICY))
 
     def test_the_issue_2793_shapes_are_hints_whatever_the_parse_says(self):
         # #2793 lists one-word quotes the #2759 parse frees although they are
@@ -295,9 +299,7 @@ class HintShapeTests(unittest.TestCase):
                     self.assertEqual(hint, validate(text, rows)["passed"])
 
     def assert_hints(self, cases):
-        """Each middle's last-checked quote is a SPOKEN guess; a reply that
-        narrates it passes only when the guess is a hint. A middle that opens
-        with a spoken line has that line spoken in the reply."""
+        """Check which guesses route as hints and that the reply may narrate each guess."""
         for middle, hint in cases.items():
             text = LEAD + middle + TAIL
             start = len(LEAD) + middle.index("“", 1 if middle.startswith("“") else 0)
@@ -311,8 +313,9 @@ class HintShapeTests(unittest.TestCase):
                 else:
                     rows = [{"type": "NARRATOR", "text": text.split("\n\n")[0]}] + TAIL_CORRECT
                 report = validate(text, rows)
-                self.assertEqual(hint, report["passed"], report["findings"])
-                self.assertEqual(hint, pq._is_auto_quote_hint(text, start, start + 1 + len(body)))
+                self.assertTrue(report["passed"], report["findings"])
+                self.assertIn((start, start + 1 + len(body), None if hint else "SPOKEN"),
+                              pq.get_auto_quote_reply_spans(text, analyze(text), POLICY))
 
     def test_a_plain_lowercase_phrase_inside_a_sentence_is_a_hint(self):
         # Keep the clause and reporting lead controls. Case, apostrophes and
@@ -353,7 +356,7 @@ class HintShapeTests(unittest.TestCase):
             "He kept saying “come in” to everyone.": False,
         })
 
-    def test_a_line_that_goes_on_after_its_tag_still_binds(self):
+    def test_a_line_that_goes_on_after_its_tag_still_routes_as_speech(self):
         # The guard's reason: `said the Duchess; "and the moral…"` continues a
         # line after its tag, and PDNC marks that shape as speech. The same body
         # in narration is a hint.

@@ -3815,13 +3815,7 @@ def _is_auto_quote_hint(text, start, end):
 
 
 def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
-    """-> the `auto_quote_spans` of `text` that a model's reply must match (#2791).
-
-    Under the current policy a role a rule decided binds the reply. A role no
-    rule decided (`auto_quote_defaults`) is the quote mark's guess: where it
-    is only a hint, the span is left to the model, as None. Older policies
-    keep every role.
-    """
+    """Return Auto spans for routing and repair, leaving hint shapes open (#2791)."""
     spans = analysis.get("auto_quote_spans")
     if auto_quote_roles is not True or not spans:
         return spans
@@ -3830,6 +3824,18 @@ def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
     if not hints:
         return spans
     return [(start, end, None if (start, end) in hints else role) for start, end, role in spans]
+
+
+def _get_auto_quote_gate_spans(analysis, auto_quote_roles):
+    """Step 1 and resume bind rule decisions but let the reply settle every
+    recorded default under the current Auto policy (#3214). Older plans keep
+    the roles they were issued.
+    """
+    spans = analysis.get("auto_quote_spans")
+    if auto_quote_roles is not True or not spans or not analysis.get("auto_quote_defaults"):
+        return spans
+    defaults = {(start, end) for start, end, _ in analysis["auto_quote_defaults"]}
+    return [(start, end, None if (start, end) in defaults else role) for start, end, role in spans]
 
 
 def matches_auto_quote_roles(source, entries, spans, continuations=()):
@@ -5420,7 +5426,7 @@ def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=Fals
     if model_system:
         analysis = get_system_quote_analysis(
             chunk, rows, analysis, auto_quote_roles=auto_quote_roles, first=cursor)
-    spans = (get_auto_quote_reply_spans(analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
+    spans = (_get_auto_quote_gate_spans(analysis, auto_quote_roles)
              if auto_quote_roles or model_system else None)
     if spans:
         end, _ = _walk_auto_quote_rows(
@@ -5449,7 +5455,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 # reading. Locate the saved rows before asking for spans.
                 analysis = get_system_quote_analysis(
                     chunk, segmented, analysis, auto_quote_roles=auto_quote_roles, first=start)
-            spans = get_auto_quote_reply_spans(analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
+            spans = _get_auto_quote_gate_spans(analysis, auto_quote_roles)
             if not spans and not model_system:
                 continue
             if not model_system and ordinary_start < index:
@@ -6507,7 +6513,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     analysis = quote_analysis
     if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles):
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
-        spans = get_auto_quote_reply_spans(gate_source, analysis, auto_quote_roles)
+        spans = _get_auto_quote_gate_spans(analysis, auto_quote_roles)
         if is_attached_auto_quote_policy(auto_quote_roles):
             quote_analysis = analysis
     else:
