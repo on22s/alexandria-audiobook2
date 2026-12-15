@@ -58,6 +58,7 @@ from speaker_identity import (get_main_speaker_identity_key,
 from silent_word_characters import remove_silent_word_characters
 from speaker_traits import get_established_traits
 from repair_source_encoding import preflight_source
+from scene_breaks import is_scene_break_ornament
 from script_repair import build_deterministic_repair
 from compact_pass1 import segment_chunk_compact
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
@@ -2262,28 +2263,29 @@ class RunProgress:
 
 
 def _restore_split_dividers(part, rows):
-    """Restore only standalone scene breaks omitted between verbatim rows."""
-    from speech_policy import SCENE_BREAK_MARKER, get_scene_break_text
-
+    """Restore only whole divider lines around verbatim rows, or none at all."""
     restored = []
     cursor = 0
-    for row in rows:
-        text = row["text"]
-        at = part.find(text, cursor)
+    # A final empty boundary includes the gap after the last row.
+    for row in itertools.chain(rows, (None,)):
+        at = part.find(row["text"], cursor) if row is not None else len(part)
         if at < 0:
             return rows
         gap = part[cursor:at]
         if gap.strip():
-            if not gap.startswith("\n") or not gap.endswith("\n"):
+            if cursor and gap.partition("\n")[0].strip():
+                return rows
+            if row is not None and gap.rpartition("\n")[2].strip():
                 return rows
             for line in gap.splitlines():
                 if line.strip():
-                    if get_scene_break_text(line).strip() != SCENE_BREAK_MARKER:
+                    if not is_scene_break_ornament(line):
                         return rows
                     restored.append({"type": "NARRATOR", "text": line.strip()})
-        restored.append(row)
-        cursor = at + len(text)
-    return restored if not part[cursor:].strip() else rows
+        if row is not None:
+            restored.append(row)
+            cursor = at + len(row["text"])
+    return restored
 
 
 def _repair_split_join(parts, pieces, analysis, findings):

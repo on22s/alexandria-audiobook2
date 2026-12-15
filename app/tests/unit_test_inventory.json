@@ -18523,11 +18523,19 @@
     , "tests.test_segment_output_budget.SegmentOutputBudgetTests.test_unicode_escaping_crlf_and_blank_line_arithmetic"
   ]
   , "test_segment_split_join": [
-    "tests.test_segment_split_join.SegmentSplitJoinTests.test_duplicate_across_seam_still_fails_and_names_both_edges"
+    "tests.test_segment_split_join.SegmentSplitJoinTests.test_divider_repair_requires_whole_lines_and_rejects_the_entire_bad_gap"
+    , "tests.test_segment_split_join.SegmentSplitJoinTests.test_duplicate_across_seam_still_fails_and_names_both_edges"
+    , "tests.test_segment_split_join.SegmentSplitJoinTests.test_earlier_chunk_sets_the_next_chunks_retry_ceiling"
+    , "tests.test_segment_split_join.SegmentSplitJoinTests.test_first_truncation_after_quality_failure_uses_run_allowance"
+    , "tests.test_segment_split_join.SegmentSplitJoinTests.test_missing_prose_still_refuses_and_records_chunk_relative_seams"
+    , "tests.test_segment_split_join.SegmentSplitJoinTests.test_operator_resume_does_not_grant_a_second_learned_increase"
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_reasoning_retry_grows_once_on_the_same_chunk_and_obeys_limits"
+    , "tests.test_segment_split_join.SegmentSplitJoinTests.test_refuse_two_speeches_or_preceding_narration_in_one_row"
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_restore_only_missing_dividers_and_resume_the_saved_join"
+    , "tests.test_segment_split_join.SegmentSplitJoinTests.test_restore_standalone_dividers_at_part_edges_and_between_rows"
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_second_truncated_trace_does_not_buy_another_escalation"
     , "tests.test_segment_split_join.SegmentSplitJoinTests.test_separate_a_default_speech_merged_with_the_following_narration"
+    , "tests.test_segment_split_join.SegmentSplitJoinTests.test_split_speech_requires_parent_pair_and_verbatim_tail"
   ]
   , "test_segmentation_mode_names": [
     "tests.test_segmentation_mode_names.SegmentationModeNamesTest.test_auto_is_not_shown_as_plain_auto"

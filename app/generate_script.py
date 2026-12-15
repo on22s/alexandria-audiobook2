@@ -1634,6 +1634,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
     # Persists across attempts: a reasoning model gets exactly one larger
     # budget before the batch is failed (Rule 10 - one retry policy).
     reasoning_escalated = resume_state.get("reasoning_escalated", False)
+    learned_growth_used = resume_state.get("learned_growth_used", False)
     schema_rejected_by = (_schema_rejected_by if _schema_rejected_by is not None
                           else getattr(params, "schema_rejected_by", set()))
 
@@ -1649,6 +1650,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 "response_fingerprints": response_fingerprints,
                 "attempted_prompts": tuple(attempted_prompts),
                 "reasoning_escalated": reasoning_escalated,
+                "learned_growth_used": learned_growth_used,
                 "attempt_offset": attempt_offset + request_attempt,
                 "quality_attempt": attempt,
             }
@@ -1990,11 +1992,12 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                     next_max = get_next_retry_max_tokens(
                         requested_max, "token_truncated", params.hard_max_tokens)
                     retry_params = params
-                    if attempt == 0 and reasoning_tokens and reasoning_retry_params:
+                    if not learned_growth_used and reasoning_tokens and reasoning_retry_params:
                         learned = reasoning_retry_params(reasoning_tokens)
                         if learned is not None:
                             retry_params = ensure_run_request_params(client, learned)
                             next_max = retry_params.hard_max_tokens
+                            learned_growth_used = True
                     next_effective = get_effective_max_tokens(
                         next_max, retry_params.context_length, base_messages,
                         retry_params.hard_max_tokens, scale_to_context=False,
