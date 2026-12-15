@@ -334,8 +334,31 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 _root, segments, text = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
                 self.assertEqual([expected], [segment['text'] for segment in segments])
                 self.assertEqual(expected, text)
-        doc = f'{prefix}<p>Alpha.</p> Bare tail</html>'
-        raw = _make_epub(doc, toc_label='Chapter One')
+        for media, head, title in (
+                ('application/xhtml+xml', 'head', 'title'),
+                ('text/html', 'head', 'title'), ('text/html', 'HEAD', 'title'),
+                ('text/html', 'Head', 'title'), ('text/html', 'HEAD', 'TITLE'),
+                ('text/html', 'head', 'TITLE'), ('text/html', 'Head', 'Title')):
+            with self.subTest(media=media, head=head, title=title):
+                doc = (f'<html xmlns="{XHTML_NS}"><{head}><{title}>Chapter One</{title}></{head}>'
+                       '<p>Alpha.</p> Bare tail</html>')
+                self._check_bodyless_title(doc, media)
+
+        for media, metadata in (
+                ('application/xhtml+xml', '<HEAD><title>Chapter One</title></HEAD>'),
+                ('application/xhtml+xml', '<head><TITLE>Chapter One</TITLE></head>'),
+                ('text/html', '<head><TITLE xmlns="urn:other">Chapter One</TITLE></head>')):
+            with self.subTest(media=media, metadata=metadata):
+                doc = f'<html xmlns="{XHTML_NS}">{metadata}<p>Alpha.</p> Bare tail</html>'
+                raw = _make_epub(doc, media_type=media, toc_label='Chapter One')
+                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries(['Chapter One Alpha. Bare tail']))
+
+    def _check_bodyless_title(self, doc, media):
+        raw = _make_epub(doc, media_type=media, toc_label='Chapter One')
         for texts, clip_begin in (
                 (['Chapter One Alpha. Bare tail'], '00:00:00.000'),
                 (['Chapter One Alpha.', 'Bare tail'], '00:00:00.000'),
@@ -353,7 +376,7 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 duration_ms = entries[-1]['end_frame'] // 24
                 self.assertEqual(f'00:00:{duration_ms // 1000:02d}.{duration_ms % 1000:03d}',
                                  audio.get('clipEnd'))
-        unconfirmed = _make_epub(doc, toc_label='Different title')
+        unconfirmed = _make_epub(doc, media_type=media, toc_label='Different title')
         for source, texts in (
                 (unconfirmed, ['Chapter One Alpha.', 'Bare tail']),
                 (raw, ['Chapter One Alpha. Bare tail EXTRA']),

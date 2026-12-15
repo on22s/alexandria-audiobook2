@@ -1,6 +1,7 @@
 """Synthetic EPUB navigation, chapter text and exported timing agree."""
 import importlib.util
 import io
+import re
 import unittest
 import warnings
 import zipfile
@@ -15,6 +16,7 @@ from epub_readaloud import (_read_archive_member_bounded, get_epub_language_from
                             get_spine_documents, get_xhtml_segments, validate_epub_readaloud)
 from routers.script import extract_epub_text
 from tests.test_epub_head_metadata import _export, _make_epub_to, _report_rows
+from tests.test_epub_hidden_attribute import make_epub
 from tests.test_epub_navigation_document import navigation_epub
 from tests.test_epub_readaloud import _put_member
 from tests.test_epub_readaloud_multibody import XHTML_NS as X
@@ -39,6 +41,241 @@ def _load_aligned_text(raw):
 
 
 class EpubStructureTests(unittest.TestCase):
+    def _check_spine_flow(self, body, paragraphs, media='application/xhtml+xml'):
+        raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', paragraphs[0].split()[0])])
+        text = extract_epub_text('test.epub', archive_bytes=raw)
+        self.assertEqual(paragraphs, [' '.join(p.split()) for p in text.strip().split('\n\n')])
+        expected = ' '.join(text.split())
+        self.assertEqual(expected, ' '.join(_load_aligned_text(raw).split()))
+        _, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(expected, ' '.join(full.split()))
+        self.assertEqual(len(paragraphs), len(segments))
+        chapters = []
+        for aligned in (False, True):
+            with self.subTest(aligned=aligned):
+                rows, chapter = _clips(_build(raw, paragraphs, qwen=aligned)[0])
+                self.assertEqual(len(paragraphs), len(rows))
+                self.assertTrue(all(start < end for _, _, start, end in rows))
+                chapters.append(chapter)
+        return chapters
+
+    def test_html_flow_names_follow_import_case_rules(self):
+        for body, paragraphs, tag in (
+                ('<p>A <SCRIPT>secret</SCRIPT>B.</p>', ['A B.'], 'SCRIPT'),
+                ('<p>A <STYLE>secret</STYLE>B.</p>', ['A B.'], 'STYLE'),
+                ('<p>Line one<BR/>Line two.</p>', ['Line one Line two.'], 'BR'),
+                ('<p><RUBY>Base<RT>read</RT></RUBY> end.</p>', ['Base end.'], 'RT'),
+                ('<DIV><P>First.</P><P>Second.</P></DIV>', ['First.', 'Second.'], 'DIV')):
+            with self.subTest(body=body):
+                for chapter in self._check_spine_flow(body, paragraphs, 'text/html'):
+                    self.assertIsNotNone(chapter.find('.//{*}' + tag))
+
+    def test_html_block_case_keeps_clip_targets_and_refusals(self):
+        for body, chunks, counts in (
+                ('<HEAD><TITLE>T</TITLE></HEAD><p>Para.</p>', ['Para.'], (1, 1)),
+                ('<BLOCKQUOTE><P>One.</P><P>Two.</P></BLOCKQUOTE>', ['One. Two.'], (1, 2)),
+                ('<DIV>Loose text.<P>Para.</P></DIV>', ['Loose text.', 'Para.'], (2, 2)),
+                ('<DIV><P>One.</P><P>Two.</P></DIV><P>Three.</P>', ['One. Two.', 'Three.'], (2, 3)),
+                ('<SECTION><P>Zero.</P><P>One.</P><P>Two.</P></SECTION>', ['Zero.', 'One. Two.'], (2, 3)),
+                ('<DIV><P>Zero.</P><P>One.</P></DIV><P>Two.</P>', ['Zero.', 'One. Two.'], (2, 3)),
+                ('<DIV><SPAN><P>Inner.</P></SPAN>Loose.</DIV>', ['Inner.', 'Loose.'],
+                 (1, 'Sentence spans are unsupported inside a coarsened container')),
+                ('<FIGURE><FIGCAPTION><P>One.</P></FIGCAPTION><P>Two.</P></FIGURE>', ['One. Two.'],
+                 ('a block is a list item or table part', 2))):
+            lower = re.sub(r'</?[A-Z]+>', lambda match: match.group().lower(), body)
+            for aligned, expected in zip((False, True), counts, strict=True):
+                with self.subTest(body=body, aligned=aligned):
+                    clips = []
+                    for markup in (lower, body):
+                        raw = make_epub(markup, media_type='text/html', toc_links=[('ch1.xhtml', 'Zq')])
+                        if isinstance(expected, str):
+                            with self.assertRaisesRegex(ValueError, expected):
+                                _build(raw, chunks, qwen=aligned)
+                            continue
+                        rows, _ = _clips(_build(raw, chunks, qwen=aligned)[0])
+                        self.assertEqual(expected, len(rows))
+                        clips.append([(tag.lower(), text, start, end) for tag, text, start, end in rows])
+                    if clips:
+                        self.assertEqual(clips[0], clips[1])
+
+    def test_html_body_case_targets_paragraphs_without_metadata(self):
+        chunks = ['Para one.', 'Para two.']
+        for body in ('body', 'BODY'):
+            doc = (f'<html xmlns="{X}"><head><title>T</title></head>'
+                   f'<{body}><P>Para one.</P><P>Para two.</P></{body}></html>')
+            raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
+            for aligned in (False, True):
+                with self.subTest(body=body, aligned=aligned):
+                    rows, _ = _clips(_build(raw, chunks, qwen=aligned)[0])
+                    self.assertEqual([('P', chunk) for chunk in chunks], [row[:2] for row in rows])
+
+    def test_html_head_case_keeps_nested_body_targets_without_metadata(self):
+        raw = navigation_epub(chapter_media_type='text/html')
+        for content in ('<body><p>Para one.</p><p>Para two.</p></body>',
+                        '<BODY/><body>Para one.<P>Para two.</P></body>'):
+            # Only a literal body inside head can supply the chapter. Its loose lead needs a target too.
+            for aligned in (False, True):
+                with self.subTest(content=content, aligned=aligned):
+                    targets = []
+                    for head in ('head', 'HEAD'):
+                        doc = f'<html xmlns="{X}"><{head}><title>Metadata</title>{content}</{head}></html>'
+                        book = _put_member(raw, 'one.xhtml', doc.encode())
+                        chunks = extract_epub_text('test.epub', archive_bytes=book).split('\n\n')
+                        self.assertEqual(['A Cold Morning', 'Para one.', 'Para two.', 'The Bridge', 'Story ends.'],
+                                         chunks)
+                        built, _ = _build(book, chunks, qwen=aligned)
+                        first, _ = _clips(built, 'one.smil', 'one.xhtml')
+                        second, _ = _clips(built, 'two.smil', 'two.xhtml')
+                        self.assertEqual([('p', 'Para one.'), ('p', 'Para two.')],
+                                         [(tag.lower(), text) for tag, text, _, _ in first])
+                        self.assertEqual([('p', 'Story ends.')], [row[:2] for row in second])
+                        targets.append((first, second))
+                    self.assertEqual(targets[0], targets[1])
+
+    def test_html_two_bodies_in_head_refuse_partial_coverage(self):
+        # Only the first nested body gets a target. The second must not lose its audio silently.
+        for head in ('head', 'HEAD', 'Head'):
+            doc = (f'<html xmlns="{X}"><{head}><title>T</title><body><p>Para one.</p></body>'
+                   f'<body><p>Para two.</p></body></{head}></html>')
+            raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
+            chunks = extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
+            self.assertEqual(['Zq', 'Para one.', 'Para two.'], chunks)
+            for aligned in (False, True):
+                with self.subTest(head=head, aligned=aligned):
+                    with self.assertRaisesRegex(ValueError, r'Script entries outside spine coverage .*mapped of 2'):
+                        _build(raw, chunks[1:], qwen=aligned)
+
+    def test_html_block_inside_body_head_refuses_missing_text(self):
+        # Import keeps this paragraph. Treating it as metadata leaves its audio without a target.
+        for head in ('head', 'HEAD', 'Head'):
+            meta = f'<{head}><p>Meta.</p></{head}>'
+            for block, text in ((f'<h1>{meta}<div>Text.</div></h1>', 'Text.'),
+                                (f'<blockquote>{meta}<span>Q.</span></blockquote>', 'Q.')):
+                raw = make_epub(block + '<p>Para.</p>', media_type='text/html', toc_links=[('ch1.xhtml', 'Zq')])
+                chunks = extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
+                self.assertEqual(['Zq', 'Meta.', text, 'Para.'], chunks)
+                for aligned in (False, True):
+                    with self.subTest(block=block, aligned=aligned):
+                        with self.assertRaisesRegex(ValueError, "No unambiguous synchronization .*spoken 'meta'"):
+                            _build(raw, chunks[1:], qwen=aligned)
+
+    def test_empty_block_in_head_preserves_heading_target_by_media_type(self):
+        for head in ('head', 'HEAD', 'Head'):
+            body = f'<h1><{head}><p/></{head}><div>Text.</div></h1><p>Para.</p>'
+            for media in ('text/html', 'application/xhtml+xml'):
+                raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Zq')])
+                target = 'h1' if media == 'text/html' or head == 'head' else 'div'
+                for aligned in (False, True):
+                    with self.subTest(head=head, media=media, aligned=aligned):
+                        rows, _ = _clips(_build(raw, ['Text.', 'Para.'], qwen=aligned)[0])
+                        self.assertEqual([(target, 'Text.'), ('p', 'Para.')], [row[:2] for row in rows])
+
+    def test_html_loose_text_before_either_body_case_refuses_in_both_modes(self):
+        for body in ('body', 'BODY'):
+            doc = (f'<html xmlns="{X}"><head><title>T</title></head>Loose.'
+                   f'<{body}><p>Para.</p></{body}></html>')
+            raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
+            for aligned in (False, True):
+                with self.subTest(body=body, aligned=aligned):
+                    # Loose text before the body has no target. The first difference names its spoken word.
+                    error = r"No unambiguous synchronization for spine text: 'Para\.'.*EPUB 'para', spoken 'loose'"
+                    with self.assertRaisesRegex(ValueError, error):
+                        _build(raw, ['Loose.', 'Para.'], qwen=aligned)
+
+    def test_html_ruby_fallback_label_uses_base_instead_of_spoken_reading(self):
+        raw = make_epub('<p><RUBY>山<RT>やま</RT></RUBY> path.</p>', media_type='text/html',
+                        toc_links=[('gone.xhtml', 'Lost')])
+        text = extract_epub_text('test.epub', archive_bytes=raw)
+        self.assertEqual('やま path.', text)
+        for aligned in (False, True):
+            with self.subTest(aligned=aligned):
+                nav = self._export_nav(raw, text, aligned, 'OEBPS/nav.xhtml')
+                self.assertEqual('山 path.', nav.findtext('.//{*}a'))
+
+    def test_html_svg_cdata_is_visible_literal_text(self):
+        for tag in ('svg', 'SVG'):
+            for label in ('A', 'A & B < C'):
+                with self.subTest(tag=tag, label=label):
+                    body = f'<p>See <{tag}><text><![CDATA[{label}]]></text><text>B</text></{tag}>.</p>'
+                    for chapter in self._check_spine_flow(body, [f'See {label} B.'], 'text/html'):
+                        self.assertEqual(label, chapter.findtext('.//{*}text'))
+
+    def test_html_svg_cdata_keeps_a_joined_navigation_title(self):
+        body = '<p>See <SVG><text><![CDATA[A]]></text><text>B</text></SVG>.</p>'
+        raw = make_epub(body, media_type='text/html', toc_links=[('ch1.xhtml', 'Intro')])
+        text = extract_epub_text('test.epub', archive_bytes=raw)
+        self.assertEqual('Intro\n\nSee A B.', text)
+        for aligned in (False, True):
+            with self.subTest(aligned=aligned):
+                rows, _ = _clips(_build(raw, [' '.join(text.split())], qwen=aligned)[0])
+                self.assertEqual(['See A B .'], [row[1] for row in rows])
+                self.assertEqual('00:00:00.250' if aligned else '00:00:00.000', rows[0][2])
+
+        # Title offsets count SVG text, then ignore ordinary HTML CDATA again.
+        markup = '<p><svg><![CDATA[Inside]]></svg><![CDATA[Outside]]></p>'
+        cut = alignment.cut_xml_subtrees(markup, omit_hidden=False, empty_cdata=True)
+        self.assertEqual('Inside', ''.join(ET.fromstring(cut.visible).itertext()))
+
+    def test_standalone_html_svg_stays_one_graphic(self):
+        for para, tag in (('p', 'svg'), ('P', 'SVG')):
+            with self.subTest(tag=tag):
+                body = f'<{para}><{tag}><text>One.</text><text>Two.</text></{tag}></{para}>'
+                for chapter in self._check_spine_flow(body, ['One. Two.'], 'text/html'):
+                    self.assertEqual(1, len(chapter.findall(f'.//{{{X}}}{tag}')))
+                    self.assertEqual(['One.', 'Two.'], [el.text for el in chapter.iter(f'{{{X}}}text')])
+
+    def test_standalone_svg_namespace_child_stays_one_graphic(self):
+        svg = 'http://www.w3.org/2000/svg'
+        for tag in ('svg', 'SVG', 'g'):
+            with self.subTest(tag=tag):
+                body = f'<p><{tag} xmlns="{svg}"><text>One.</text><text>Two.</text></{tag}></p>'
+                for chapter in self._check_spine_flow(body, ['One. Two.']):
+                    self.assertEqual(1, len(chapter.findall(f'.//{{{svg}}}{tag}')))
+                    self.assertEqual(['One.', 'Two.'], [el.text for el in chapter.iter(f'{{{svg}}}text')])
+
+    def test_xhtml_leading_body_text_survives_alignment(self):
+        for lead in ('Lead more.', 'Lead <script>x</script> more.', '<![CDATA[Lead]]> more.',
+                     '<span hidden="">secret</span>Lead more.'):
+            with self.subTest(lead=lead):
+                for chapter in self._check_spine_flow(lead + '<p>Para.</p>', ['Lead more.', 'Para.']):
+                    self.assertEqual(1, ''.join(chapter.itertext()).count('Lead'))
+
+    def test_alignment_only_inserts_a_span_for_visible_xhtml_body_leads(self):
+        # Only this markup check catches the lead_ignored, lead_body_end and lead_ns mutations.
+        for content, expected in (
+                ('<body>Lead</body>', '<body><span></span>Lead</body>'),
+                ('<body><span hidden="">secret</span><p>Para.</p></body>', '<body><p>Para.</p></body>'),
+                ('<body></body>Outside.', '<body></body>Outside.'),
+                ('<body xmlns="urn:other">Foreign.</body>', '<body xmlns="urn:other">Foreign.</body>')):
+            with self.subTest(content=content):
+                doc = f'<html xmlns="{X}">{content}</html>'
+                cut = alignment.strip_hidden_xml(doc)
+                self.assertEqual(f'<html xmlns="{X}">{expected}</html>', cut.visible)
+
+    def test_toc_items_start_with_labels_before_and_after_ncx_fallback(self):
+        sub = '<ol><li><span>Sub</span><ol><li><a href="gone.xhtml">H</a></li></ol></li></ol>'
+        dead = '<a href="gone.xhtml">G</a>'
+        live = '<a href="one.xhtml">One</a>'
+        for content, ncx, words in (
+                (f'<li></li><li>{live}</li>', False, ['One']),
+                (f'<li></li><li>{dead}</li>', True, []),
+                (f'<li>{dead} Note<span>After</span></li>', False, ['Note', 'After', 'Story begins.', 'Story ends.']),
+                ('<li>L1<a href="two.xhtml">T2</a></li>', False, ['L1', 'T2']),
+                ('<li>L1<ol><li><a href="two.xhtml">T2</a> Z3 </li></ol></li>', False, ['L1', 'T2', 'Z3']),
+                (f'<li>{dead} Note{sub}</li>', True, ['Note', 'Sub']),
+                (f'<li>{dead}{sub}<span>After</span></li>', True, ['Sub', 'After'])):
+            book = self._toc_book(f'<ol>{content}</ol>', include_ncx=ncx)
+            text = extract_epub_text('test.epub', archive_bytes=book)
+            expected = words + (['A Cold Morning', 'The Bridge'] if ncx else [])
+            for aligned in (False, True):
+                with self.subTest(content=content, aligned=aligned):
+                    toc = self._export_nav(book, text, aligned).find('.//{*}nav')
+                    self.assertEqual(expected, [part.strip() for part in toc.itertext() if part.strip()])
+                    for li in toc.iter(f'{{{X}}}li'):
+                        self.assertFalse((li.text or '').strip())
+                        self.assertGreater(len(li), 0)
+                        self.assertIn(li[0].tag, (f'{{{X}}}a', f'{{{X}}}span'))
+
     def test_script_copy_recovers_from_package_navigation_refusal(self):
         # CI can import the package before the CLI tests load their own copy.
         from tests.test_alignment_regressions import load_script
@@ -1185,8 +1422,7 @@ class EpubStructureTests(unittest.TestCase):
                     self.assertEqual([*labels, 'A Cold Morning', 'The Bridge'],
                                      [''.join(li.itertext()) for li in items])
 
-        # An item that keeps text or a label beside its sublist is not lifted, so no label
-        # is lost. Its shape is unchanged from round 5 (leftover issue: raw li text).
+        # Repair may lift subitems, but every independent label stays in source order.
         sub = f'<ol><li><span>Sub</span><ol>{dead}</ol></li></ol>'
         for case, body, words in (
                 ('tail_text', f'<ol><li><a href="gone.xhtml">G</a> Note{sub}</li></ol>', ['Note', 'Sub']),
