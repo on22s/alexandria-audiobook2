@@ -761,6 +761,37 @@ class DiagnosticLogs(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(expected, get_path_free_text(message))
 
+    def test_round6_surviving_mutant_rows(self):
+        # L2b: rows that kill the six real-behaviour surviving round 6 mutants.
+        cases = [
+            ('host=a.a\nretry xa.a.a', '<redacted>\nretry xa.<redacted>'),
+            ('host=zq7.lan\nretry Xzq7.lan', '<redacted>\nretry Xzq7.lan'),
+            ('Connection closed by invalid user bob PORT\nconnect to host failed port 22',
+             'Connection closed by invalid user <redacted> <redacted>\n'
+             'connect to host <redacted> port 22'),
+            ('Connection to host timed out port\xa022',
+             'Connection to host <redacted> out port\xa022'),
+            ('Connection closed by invalid user zq7 failed port\xa022',
+             'Connection closed by invalid user <redacted> <redacted> port\xa022'),
+            ('Connection to host timed out \u2003port 22',
+             'Connection to host <redacted> out \u2003port 22'),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
+    def test_host_port_repeats_do_not_defeat_port_guard(self):
+        # L1b: Shape 2 and timed-out restores are decided before Pass 2d hides a port.
+        cases = [
+            ('host=port\nconnect to host failed port 22',
+             '<redacted>\nconnect to host <redacted> <redacted> 22'),
+            ('server_hostname=PORT\nConnection to host timed out port 22',
+             '<redacted>\nConnection to host <redacted> out <redacted> 22'),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
     def test_equal_length_host_tie_order_is_fixed(self):
         # N1: overlapping equal-length hosts resolve in a fixed order, not set/hash order.
         text = '\n'.join(
@@ -782,9 +813,25 @@ class DiagnosticLogs(unittest.TestCase):
         self.assertEqual('host-example', review_startup.redact_known_tokens('host-example', ['host.example']))
         self.assertEqual('\u00e9caf\u00e9', review_startup.redact_known_tokens('\u00e9caf\u00e9', ['CAF\u00c9']))
         self.assertEqual('caf\u00e9x', review_startup.redact_known_tokens('caf\u00e9x', ['CAF\u00c9']))
-        # A replacement that inserts a later token keeps the old second-file match behavior.
+        # M1b: non-ASCII text keeps the ASCII fast path exact, with Unicode edges and fold chars.
+        self.assertEqual('caf\u00e9 <redacted>',
+                         review_startup.redact_known_tokens('caf\u00e9 Host.Example', ['host.example']))
+        self.assertEqual('\u00e9host.example',
+                         review_startup.redact_known_tokens('\u00e9host.example', ['host.example']))
+        self.assertEqual('host.example\u00e9',
+                         review_startup.redact_known_tokens('host.example\u00e9', ['host.example']))
+        self.assertEqual('<redacted>', review_startup.redact_known_tokens('s', ['\u017f']))
+        self.assertEqual('<redacted>', review_startup.redact_known_tokens('\u0130', ['i']))
+        self.assertEqual('user=u1.x', review_startup.redact_known_tokens('user=u1.x', ['\u00fc2.x']))
+        self.assertEqual('caf\u00e9 \u2039r\u203a',
+                         review_startup.redact_known_tokens('caf\u00e9 HOST', ['host'], '\u2039r\u203a'))
+        # Replacements that insert a later token keep the old second-file match behavior.
         self.assertEqual('<<redacted>>', review_startup.redact_known_tokens('longtoken', ['longtoken', 'redacted']))
-        line = ''.join('user=u%d.x ' % index for index in range(4000))
+        self.assertEqual('caf\u00e9 <<redacted>>',
+                         review_startup.redact_known_tokens('caf\u00e9 longtoken', ['longtoken', 'redacted']))
+        self.assertEqual('\u017f x x',
+                         review_startup.redact_known_tokens('abc', ['abc', 's'], '\u017f x'))
+        line = 'caf\u00e9 ' + ''.join('user=u%d.x ' % index for index in range(4000))
         reference = 'word ' * 20000
         ref_samples = []
         for _ in range(3):

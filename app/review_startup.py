@@ -652,26 +652,37 @@ def _get_user_repeats(value):
     return ()
 
 
-_ASCII_TOKEN_EDGE_CHARS = frozenset(
-    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'
+# These four non-ASCII code points are the only ones that match an ASCII
+# character under re.I, so the ASCII fast path stays exact when none is present.
+_NON_ASCII_FOLDS_TO_ASCII = frozenset(('\u0130', '\u0131', '\u017f', '\u212a'))
+_ASCII_LOWER_TABLE = str.maketrans(
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    'abcdefghijklmnopqrstuvwxyz',
 )
+
+
+def _is_token_edge(ch):
+    return ch.isalnum() or ch in '_-'
 
 
 def redact_known_tokens(text, tokens, replacement='<redacted>'):
     """Replace whole-token occurrences of known private identifiers, longest first."""
     ordered = sorted({item for item in tokens if item}, key=lambda item: (-len(item), item))
-    ascii_text = text.isascii()
-    lower_text = text.lower() if ascii_text else None
+    fast_ok = _NON_ASCII_FOLDS_TO_ASCII.isdisjoint(text)
+    lower_text = text.translate(_ASCII_LOWER_TABLE) if fast_ok else None
+    text_is_ascii = text.isascii()
+    replacement_lower = replacement.translate(_ASCII_LOWER_TABLE)
+    replacement_fast_ok = _NON_ASCII_FOLDS_TO_ASCII.isdisjoint(replacement)
+    replacement_is_ascii = replacement.isascii()
     for token in ordered:
-        if ascii_text and token.isascii():
-            if lower_text is None:
-                lower_text = text.lower()
-            token_lower = token.lower()
+        if fast_ok and token.isascii():
+            token_lower = token.translate(_ASCII_LOWER_TABLE)
             if token_lower not in lower_text:
                 continue
             # Exact ASCII fast path for re.I: find matches in lower_text, check
             # the [\w-] edges, and splice once, like non-overlapping re.sub.
             pieces = []
+            lower_pieces = []
             pos = 0
             start = 0
             text_len = len(text)
@@ -682,11 +693,13 @@ def redact_known_tokens(text, tokens, replacement='<redacted>'):
                 if index < 0:
                     break
                 end = index + width
-                before_ok = index == 0 or text[index - 1] not in _ASCII_TOKEN_EDGE_CHARS
-                after_ok = end == text_len or text[end] not in _ASCII_TOKEN_EDGE_CHARS
+                before_ok = index == 0 or not _is_token_edge(text[index - 1])
+                after_ok = end == text_len or not _is_token_edge(text[end])
                 if before_ok and after_ok:
                     pieces.append(text[pos:index])
                     pieces.append(replacement)
+                    lower_pieces.append(lower_text[pos:index])
+                    lower_pieces.append(replacement_lower)
                     pos = end
                     start = end
                     found = True
@@ -694,16 +707,26 @@ def redact_known_tokens(text, tokens, replacement='<redacted>'):
                     start = index + 1
             if found:
                 pieces.append(text[pos:])
+                lower_pieces.append(lower_text[pos:])
                 text = ''.join(pieces)
-                ascii_text = text.isascii()
-                lower_text = text.lower() if ascii_text else None
+                if replacement_fast_ok:
+                    lower_text = ''.join(lower_pieces)
+                else:
+                    fast_ok = False
+                    lower_text = None
+                if not replacement_is_ascii:
+                    text_is_ascii = False
+            continue
+        if (not token.isascii() and text_is_ascii
+                and any(not ch.isascii() and ch not in _NON_ASCII_FOLDS_TO_ASCII for ch in token)):
             continue
         new_text = re.sub(r'(?<![\w-])' + re.escape(token) + r'(?![\w-])',
                           lambda _match: replacement, text, flags=re.I)
         if new_text != text:
             text = new_text
-            ascii_text = text.isascii()
-            lower_text = text.lower() if ascii_text else None
+            text_is_ascii = text.isascii()
+            fast_ok = _NON_ASCII_FOLDS_TO_ASCII.isdisjoint(text)
+            lower_text = text.translate(_ASCII_LOWER_TABLE) if fast_ok else None
     return text
 
 
@@ -928,7 +951,31 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
     return line, extra_hosts, ssh_restorable_slots
 
 
-def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots):
+def _get_host_status_restorable_slots(lines, slots, slot_re):
+    """Decide Shape 2 and timed-out restores on text before Pass 2d can hide a port."""
+    restorable = set()
+    for line in lines:
+        for match in slot_re.finditer(line):
+            bits = match[1]
+            if bits == '\x03':
+                continue
+            slot_id = _decode_slot_id(bits)
+            slot = slots[slot_id]
+            if (not slot['is_bare'] or slot['kind'] != 'ssh'
+                    or not _HOST_STATUS_PREFIX_RE.match(slot['ssh_prefix'])):
+                continue
+            val_lower = slot['raw_value'].lower()
+            after_pos = match.end()
+            if val_lower in _HOST_STATUS_WORDS and _HOST_STATUS_FOLLOW.match(line, after_pos) is not None:
+                restorable.add(slot_id)
+            if (val_lower == 'timed' and not slot['suffix']
+                    and _TIMED_OUT_FOLLOW.match(line, after_pos) is not None):
+                restorable.add(slot_id)
+    return restorable
+
+
+def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots,
+                              host_status_restorable_slots):
     """Restore only closed-set readable words or counts in anchored readable shapes."""
     if marker not in line:
         return line
@@ -967,9 +1014,7 @@ def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots
 
         # Shape 2: connect(ion|ing) to host <closed status word> (#3158, N3).
         if _HOST_STATUS_PREFIX_RE.match(ssh_prefix):
-            if val_lower in _HOST_STATUS_WORDS and _HOST_STATUS_FOLLOW.match(line, after_pos) is not None:
-                return slot['raw_value']
-            if val_lower == 'timed' and not slot['suffix'] and _TIMED_OUT_FOLLOW.match(line, after_pos) is not None:
+            if slot_id in host_status_restorable_slots:
                 return slot['raw_value']
             return '<redacted>'
 
@@ -1239,6 +1284,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
         ssh_restorable_slots.update(restorable_ids)
         redacted_lines.append(line)
     text = '\n'.join(redacted_lines)
+    host_status_restorable_slots = _get_host_status_restorable_slots(redacted_lines, slots, slot_re)
     # Pass 2d: SSH and urllib3 can repeat the host (and user repeats) in the failure reason.
     # Hide origin/main's hosts in their own pass first, then the additive names, so a
     # longer new name can never split a host origin/main hides whole (H1).
@@ -1246,7 +1292,9 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     text = redact_known_tokens(text, extra_hosts - hosts, replacement=plain_marker)
     # Pass 3: restore only closed-set readable words/counts, then finalize markers.
     return '\n'.join(
-        _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots)
+        _restore_closed_set_words(
+            line, marker, slots, slot_re, ssh_restorable_slots, host_status_restorable_slots,
+        )
         for line in text.split('\n')
     )
 
