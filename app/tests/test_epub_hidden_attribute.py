@@ -4966,7 +4966,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body='<p>A <x:ruby xmlns:x="urn:x">Kan<x:rt>表紙</x:rt></x:ruby>'
                      ' b.</p>'), every_html),
             'RUBY and RT in capitals': (self._narrated_doc(
-                body='<p>A <RUBY>Kan<RT>表紙</RT></RUBY> b.</p>'), read_aloud),
+                body='<p>A <RUBY>Kan<RT>表紙</RT></RUBY> b.</p>'),
+                {'application/xhtml+xml read-aloud'}),
             # A nested reading's end closes the reading for both collectors.
             'reading text after a nested reading, inside a prefixed style': (
                 self._narrated_doc(body='<x:style xmlns:x="urn:x"><ruby>Kan<rt>x'
@@ -4977,7 +4978,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                         '</ruby></title>'), html_read_aloud),
             'RUBY and RP in capitals': (self._narrated_doc(
                 body='<p>A <RUBY>Kan<RP>(表紙)</RP><RT>kan</RT></RUBY> b.</p>'),
-                read_aloud),
+                {'application/xhtml+xml read-aloud'}),
             'block inside a reading': (self._narrated_doc(
                 body='<div><ruby><rt><p>表紙</p></rt></ruby></div>'), read_aloud),
             'block inside a fallback parenthesis': (self._narrated_doc(
