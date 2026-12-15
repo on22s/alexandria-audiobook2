@@ -229,6 +229,7 @@ class ReviewEstimateParityTests(unittest.TestCase):
                 stack.enter_context(patch.object(review_script, "get_current_status", return_value={"loaded": False}))
                 stack.enter_context(patch.object(review_script, "make_run_client", return_value=object()))
                 stack.enter_context(patch.object(review_script, "ensure_cached_or_benchmarked_concurrency", return_value=1))
+                stack.enter_context(patch.object(review_script, "get_vram_usage", return_value=(50, 100)))
                 stack.enter_context(patch.object(review_script, "review_batch", side_effect=fake_review))
                 client = stack.enter_context(TestClient(api))
                 response = client.post("/api/review_script_contextual",

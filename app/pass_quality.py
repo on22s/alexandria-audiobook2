@@ -30,11 +30,13 @@ from silent_word_characters import (SILENT_WORD_CHARACTERS,
 from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
                            MIN_OUTPUT_SOURCE_RATIO, MAX_OUTPUT_SOURCE_RATIO,
                            get_introduced_non_ascii_letters,
-                           get_unsupported_cyrillic_characters, get_missing_source_runs)
+                           get_unsupported_cyrillic_characters, get_missing_source_runs,
+                           is_segment_near_miss)
 from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
                               find_seam_duplicate_narration)
 
-from bracket_roles import SYSTEM_SPEAKER, is_model_system_row, is_segment_type_allowed
+from bracket_roles import (SYSTEM_SPEAKER, is_model_system_allowed, is_model_system_row,
+                           is_segment_type_allowed)
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
@@ -5285,17 +5287,156 @@ def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles
     return analysis
 
 
-def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
-                                 bracket_roles=None, model_system=False):
-    """A valid saved prefix covers exactly the committed chunks, no more."""
-    if not isinstance(segmented, list) or type(chunks_done) is not int:
+# What the worker records for a chunk its quote marks settled. Every other
+# completed chunk went to the model, or to a hand recovery, and records
+# something else. The worker returns these same labels
+# (`three_pass_generate._decide_quote_regions`), so one definition names the set.
+QUOTE_PRESEGMENTED = "quote_presegmented"
+QUOTE_PRESEGMENTED_REPAIRED = "quote_presegmented_repaired"
+QUOTE_PRESEGMENTED_CONTINUATION = "quote_presegmented_continuation"
+QUOTE_FORCED = "quote_forced"
+STEP1_QUOTE_MARK_RESOLUTIONS = frozenset({
+    QUOTE_PRESEGMENTED, QUOTE_PRESEGMENTED_REPAIRED,
+    QUOTE_PRESEGMENTED_CONTINUATION, QUOTE_FORCED,
+})
+
+
+def _is_resolution_consistent(resolution, expected_resolution):
+    """True when a saved resolution agrees with the recomputed quote decision.
+
+    `expected_resolution` is the label the quote marks settle this chunk with,
+    or None when the model decides. Recovery only ever refuses on a
+    disagreement: the label never picks a check, so editing it can make
+    recovery stricter but never looser."""
+    if not isinstance(resolution, str) or resolution == "fail":
         return False
-    # A bracketed paragraph voiced by the book's choice (#2808) is narration
-    # to the quote marks this walk compares against.
-    from bracket_roles import get_source_typed_rows, is_bracket_system_row
-    segmented = get_source_typed_rows(segmented)
+    if expected_resolution is None:
+        return resolution not in STEP1_QUOTE_MARK_RESOLUTIONS
+    return resolution == expected_resolution
+
+
+def _get_expected_resolutions(quote_resolutions, chunks_done):
+    """-> one validated expected resolution per completed chunk, or None when no valid decision was given."""
+    if (not isinstance(quote_resolutions, (list, tuple)) or len(quote_resolutions) < chunks_done
+            or any(value is not None and (not isinstance(value, str)
+                                           or value not in STEP1_QUOTE_MARK_RESOLUTIONS)
+                   for value in quote_resolutions[:chunks_done])):
+        return None
+    return list(quote_resolutions[:chunks_done])
+
+
+def _are_resolutions_consistent(resolutions, expected):
+    """True when each saved resolution agrees with its expected quote decision.
+
+    The gate path requires a complete list; a short, failed or disagreeing
+    label refuses."""
+    if not isinstance(resolutions, list) or len(resolutions) < len(expected):
+        return False
+    return all(_is_resolution_consistent(resolution, expected_resolution)
+               for resolution, expected_resolution in zip(
+                   resolutions[:len(expected)], expected, strict=True))
+
+
+def is_segment_quality_accepted(quality, *, allow_near_miss=False):
+    """Single acceptance decision for a Step-1 quality report across worker and recovery (Rule 15)."""
+    if not isinstance(quality, dict):
+        return False
+    if quality.get("passed"):
+        return True
+    if allow_near_miss and is_segment_near_miss(quality):
+        return True
+    return False
+
+
+def validate_segment_for_controls(
+    source_text,
+    entries,
+    *,
+    quote_analysis=None,
+    auto_quote_roles=False,
+    bracket_roles=None,
+    model_system=False,
+    quoted_must_be_spoken=True,
+    unquoted_must_be_narrator=True,
+    literal_source_preserving=False,
+    source_cut=None,
+):
+    """Run Step 1's fidelity gate for explicit run controls (shared by worker and recovery, Rule 15).
+
+    With the book's bracket choice set (#2808), the gate reads a view where a
+    Speech paragraph's SPOKEN rows are narration, as the quote marks expect.
+    """
+    from bracket_roles import get_bracket_gate_rows, get_bracket_paragraphs
+
+    gate_entries = entries
+    if bracket_roles and isinstance(entries, list):
+        if (bracket_roles.get("angle", "narration") != "narration" and "<" in source_text
+                and "html_lines" not in (quote_analysis or {})
+                and not (quote_analysis or {}).get("initial_depth")):
+            quote_analysis = next(iter_chunk_quote_analyses(
+                [source_text], auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles))
+        elif quote_analysis is None:
+            quote_analysis = analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
+        if model_system:
+            quote_analysis = get_system_quote_analysis(
+                source_text, entries, quote_analysis, auto_quote_roles=auto_quote_roles)
+            views = get_system_mask_views(quote_analysis)
+            if len(views) > 1:
+                # Each smallest SYSTEM mask has its own bracket view (#3130).
+                reports = [
+                    validate_segment_for_controls(
+                        source_text, entries, quote_analysis=view,
+                        auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles,
+                        model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
+                        unquoted_must_be_narrator=unquoted_must_be_narrator,
+                        literal_source_preserving=literal_source_preserving,
+                        source_cut=source_cut)
+                    for view in views
+                ]
+                return next((report for report in reports if not report["passed"]), reports[0])
+        gate_entries = get_bracket_gate_rows(source_text, entries, get_bracket_paragraphs(
+            source_text, quote_analysis, bracket_roles))
+    quality = validate_segment_quality(
+        source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=auto_quote_roles,
+        model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
+        unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut)
+    if literal_source_preserving:
+        from literal_fidelity import audit_literal_words
+        literal = audit_literal_words(source_text, entries)
+        quality["literal_source_fidelity"] = literal
+        if not literal["passed"]:
+            finding = {"code": "literal_source_word_mismatch",
+                       "message": "Segmentation changed ordered source words.",
+                       "details": literal}
+            quality["findings"].append(finding)
+            quality["rejection_evidence"] = [*quality.get("rejection_evidence", []),
+                                             get_segment_finding_evidence(source_text, entries, finding)]
+            quality["passed"] = False
+    return quality
+
+
+def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=False, model_system=False):
+    """Locate the exact end row index for one deterministically matched chunk."""
     if model_system:
-        segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
+        analysis = get_system_quote_analysis(
+            chunk, rows, analysis, auto_quote_roles=auto_quote_roles, first=cursor)
+    spans = (get_auto_quote_reply_spans(analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
+             if auto_quote_roles or model_system else None)
+    if spans:
+        end, _ = _walk_auto_quote_rows(
+            chunk, rows, spans, cursor, analysis.get("auto_quote_continuations", ()),
+            model_system=model_system,
+            hidden=_get_system_hidden_marks(chunk, analysis.get("system_masked_source", chunk)))
+        if end is not None:
+            return end
+        if not analysis.get("auto_quote_strict_unbalanced"):
+            return None
+    return _get_ordinary_checkpoint_end(
+        rows, cursor, chunk, system_analysis=analysis if model_system else None)
+
+
+def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
+                                    bracket_roles=None, model_system=False):
     if auto_quote_roles or model_system:
         cursor = 0
         ordinary_start = 0
@@ -5341,6 +5482,302 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     saved = ' '.join(row.get('text', '') for row in segmented if isinstance(row, dict))
     source = " ".join(admitted_chunks[:chunks_done])
     return any(get_words(saved) == target for get_words, target in _iter_checkpoint_word_variants(source))
+
+
+def _get_control_value(controls, key, default):
+    if isinstance(controls, dict):
+        return controls.get(key, default)
+    return getattr(controls, key, default)
+
+
+def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *, source_cut=None):
+    """One chunk's Step 1 gate from explicit run controls (Rule 15).
+
+    Recovery and manual recovery both call this, reaching the same
+    `validate_segment_for_controls` gate the Step 1 worker applies. Lexical
+    mode classifies the quote analysis first; literal mode audits source words.
+    """
+    segmentation = _get_control_value(controls, "segmentation", "auto")
+    if segmentation == "lexical":
+        quote_analysis = classify_lexical_quote_regions(source_text, quote_analysis)
+    return validate_segment_for_controls(
+        source_text, entries, quote_analysis=quote_analysis,
+        auto_quote_roles=_get_control_value(controls, "auto_quote_roles", False),
+        bracket_roles=_get_control_value(controls, "bracket_roles", None),
+        model_system=is_model_system_allowed(controls),
+        quoted_must_be_spoken=_get_control_value(controls, "quoted_must_be_spoken", True),
+        unquoted_must_be_narrator=_get_control_value(controls, "unquoted_must_be_narrator", True),
+        literal_source_preserving=bool(_get_control_value(controls, "literal_source_preserving", False)),
+        source_cut=source_cut)
+
+
+def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settled,
+                                    auto_quote_roles=False, bracket_roles=None, model_system=False,
+                                    segmentation="auto", quoted_must_be_spoken=True,
+                                    unquoted_must_be_narrator=True, literal_source_preserving=False):
+    """One completed chunk's saved rows against its own source slice.
+
+    A chunk the quote marks settled was never sent to the model: its rows must
+    be the marks' rows, exactly and to the last row. Every other chunk must
+    pass the Step 1 gate outright. The near-miss and missing-run allowances
+    are not offered here: the worker grants them after retries it does not
+    record, so nothing outside the checkpoint could vouch for them (#3250)."""
+    if not chunk_rows:
+        return False
+    if quote_settled:
+        return _get_exact_chunk_end(
+            chunk_rows, 0, chunk, analysis,
+            auto_quote_roles=auto_quote_roles, model_system=model_system) == len(chunk_rows)
+    controls = {
+        "segmentation": segmentation,
+        "auto_quote_roles": auto_quote_roles,
+        "bracket_roles": bracket_roles,
+        "model_system": model_system,
+        "quoted_must_be_spoken": quoted_must_be_spoken,
+        "unquoted_must_be_narrator": unquoted_must_be_narrator,
+        "literal_source_preserving": literal_source_preserving,
+    }
+    if bracket_roles and model_system:
+        from bracket_roles import get_system_bracket_holders
+        holders = get_system_bracket_holders(
+            chunk, chunk_rows, analysis, bracket_roles, auto_quote_roles=auto_quote_roles)
+    else:
+        holders = ()
+    # For an exact System paragraph the book choice and a model SYSTEM
+    # label can produce identical saved rows. Gate once using the source's
+    # NARRATOR type there. Merged rows retain their model type (#3250).
+    rows = list(chunk_rows)
+    for index in holders:
+        row = rows[index]
+        if row.get("type") != "NARRATOR":
+            rows[index] = {**row, "type": "NARRATOR"}
+    if is_segment_quality_accepted(get_segment_chunk_quality(chunk, rows, analysis, controls)):
+        return True
+    return False
+
+
+def _get_gate_token_band(source_tokens):
+    """-> (low, high): every row-token total the Step 1 gate's length ratio can accept.
+
+    The gate refuses `output / source` outside [MIN_OUTPUT_SOURCE_RATIO,
+    MAX_OUTPUT_SOURCE_RATIO] in `tokens`, and a row's tokens add up because rows
+    are joined with spaces. One token of slack on each side keeps float
+    rounding from excluding an end the gate would pass."""
+    if not source_tokens:
+        return 0, 0
+    return (max(0, math.floor(MIN_OUTPUT_SOURCE_RATIO * source_tokens) - 1),
+            math.ceil(MAX_OUTPUT_SOURCE_RATIO * source_tokens) + 1)
+
+
+_ANCHOR_RUN_TOKENS = 6
+
+
+def _get_row_chunk_anchors(row_tokens, chunk_tokens):
+    """-> per saved row, the chunk its text comes from, or None.
+
+    A run of `_ANCHOR_RUN_TOKENS` consecutive saved tokens, read across row
+    breaks, anchors every row it touches when the run occurs exactly once in
+    the whole source, lies inside one chunk, and occurs exactly once in the
+    saved rows. The Step 1 gate lets a reply repeat a few words of another
+    chunk (the length band allows 10% extra), but it refuses a chunk whose
+    own reply drops such a run (`missing_source_run`). A copied run therefore
+    appears twice in the saved rows, and neither copy anchors. A row touched
+    by runs from two chunks is left unanchored."""
+    size = _ANCHOR_RUN_TOKENS
+    source = [token for chunk in chunk_tokens for token in chunk]
+    starts = list(itertools.accumulate(map(len, chunk_tokens), initial=0))
+    positions = {}
+    for start in range(len(source) - size + 1):
+        positions.setdefault(tuple(source[start:start + size]), []).append(start)
+    stream = [token for row in row_tokens for token in row]
+    owners = [index for index, row in enumerate(row_tokens) for _ in row]
+    saved_runs = Counter(tuple(stream[start:start + size]) for start in range(len(stream) - size + 1))
+    anchors = [None] * len(row_tokens)
+    conflicted = set()
+    for start in range(len(stream) - size + 1):
+        run = tuple(stream[start:start + size])
+        found = positions.get(run, ())
+        if len(found) != 1 or saved_runs[run] != 1:
+            continue
+        chunk = bisect.bisect_right(starts, found[0]) - 1
+        if found[0] + size > starts[chunk + 1]:
+            continue
+        for row in range(owners[start], owners[start + size - 1] + 1):
+            if row in conflicted:
+                continue
+            if anchors[row] is None:
+                anchors[row] = chunk
+            elif anchors[row] != chunk:
+                anchors[row] = None
+                conflicted.add(row)
+    return anchors
+
+
+def _get_chunk_end_fences(anchors, chunk_count, row_count):
+    """-> per chunk, (first, last) row index its end may take, or None when the anchors cross.
+
+    Chunk i ends after every row anchored to chunk i or earlier, and no later
+    than the first row anchored to a later chunk."""
+    after = [0] * chunk_count
+    before = [row_count] * chunk_count
+    for index, chunk in enumerate(anchors):
+        if chunk is not None:
+            after[chunk] = max(after[chunk], index + 1)
+            if chunk:
+                before[chunk - 1] = min(before[chunk - 1], index)
+    after = list(itertools.accumulate(after, max))
+    before = list(itertools.accumulate(reversed(before), min))[::-1]
+    fences = list(zip(after, before, strict=True))
+    return None if any(first > last for first, last in fences) else fences
+
+
+def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, *,
+                                       auto_quote_roles=False, bracket_roles=None,
+                                       model_system=False, segment_controls=None,
+                                       quote_resolutions=None, resolutions=None,
+                                       segment_chunk_counts=None):
+    if chunks_done < 0 or chunks_done > len(admitted_chunks):
+        return False
+    if chunks_done == 0:
+        return not segmented
+    if not segmented:
+        return False
+    # The checkpoint never chooses its own check: which chunks the quote marks
+    # settled, and with which label, is recomputed from the source and the
+    # run's saved controls (`three_pass_generate.get_step1_quote_resolutions`).
+    expected = _get_expected_resolutions(quote_resolutions, chunks_done)
+    if expected is None:
+        return False
+    settled = [value is not None for value in expected]
+    # The worker records one resolution per completed chunk. A missing, short
+    # or edited list cannot loosen anything; it refuses.
+    if not isinstance(resolutions, list) or not _are_resolutions_consistent(resolutions, expected):
+        return False
+
+    segmentation = _get_control_value(segment_controls, "segmentation", "auto")
+    quoted = bool(_get_control_value(segment_controls, "quoted_must_be_spoken", True))
+    unquoted = bool(_get_control_value(segment_controls, "unquoted_must_be_narrator", True))
+    literal = bool(_get_control_value(segment_controls, "literal_source_preserving", False))
+    analyses = list(itertools.islice(iter_chunk_quote_analyses(
+        admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles), chunks_done))
+
+    def check_chunk(index, chunk_rows):
+        return _matches_accepted_segment_chunk(
+            chunk_rows, admitted_chunks[index], analyses[index],
+            quote_settled=settled[index], auto_quote_roles=auto_quote_roles,
+            bracket_roles=bracket_roles, model_system=model_system,
+            segmentation=segmentation, quoted_must_be_spoken=quoted,
+            unquoted_must_be_narrator=unquoted, literal_source_preserving=literal)
+
+    if segment_chunk_counts is not None:
+        offset = 0
+        for index, count in enumerate(segment_chunk_counts):
+            if not check_chunk(index, segmented[offset:offset + count]):
+                return False
+            offset += count
+        return offset == len(segmented)
+
+    if chunks_done == 1:
+        return check_chunk(0, segmented)
+
+    # Checkpoints saved before `segment_chunk_counts` existed: find the chunk
+    # boundaries. A quote-settled chunk has one exact end. A model chunk can
+    # only end inside the gate's length band, after the rows that can only
+    # belong to it and before the rows that can only belong to a later chunk.
+    row_tokens = []
+    for row in segmented:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return False
+        row_tokens.append(tokens(row["text"]))
+    cum_tokens = list(itertools.accumulate(map(len, row_tokens), initial=0))
+    chunk_tokens = [tokens(chunk) for chunk in admitted_chunks[:chunks_done]]
+    fences = _get_chunk_end_fences(_get_row_chunk_anchors(row_tokens, chunk_tokens), chunks_done, len(segmented))
+    if fences is None:
+        return False
+    # A reply that drops printed speaker labels is measured against other
+    # source text (`_get_label_rewritten_source`): no band, every end is tried.
+    # Decided from the source, never a row's own `source_label` flag: a
+    # tampered checkpoint must not turn the band off.
+    labelled = {
+        index for index, analysis in enumerate(analyses)
+        if any(region.get("source_label") for region in analysis.get("regions") or ())
+    }
+    seen = {}
+
+    def get_model_chunk_ends(index, cursor, max_end):
+        low, high = ((0, math.inf) if index in labelled
+                     else _get_gate_token_band(len(chunk_tokens[index])))
+        first_end, last_end = fences[index]
+        first = max(cursor + 1, first_end, bisect.bisect_left(cum_tokens, cum_tokens[cursor] + low))
+        last = min(max_end, last_end, bisect.bisect_right(cum_tokens, cum_tokens[cursor] + high) - 1)
+        target = cum_tokens[cursor] + len(chunk_tokens[index])
+        return sorted(range(first, last + 1), key=lambda end: (abs(cum_tokens[end] - target), end))
+
+    def match_from(index, cursor):
+        key = (index, cursor)
+        if key in seen:
+            return seen[key]
+        if index == chunks_done - 1:
+            result = check_chunk(index, segmented[cursor:])
+        else:
+            max_end = len(segmented) - (chunks_done - index - 1)
+            if settled[index]:
+                end = _get_exact_chunk_end(
+                    segmented, cursor, admitted_chunks[index], analyses[index],
+                    auto_quote_roles=auto_quote_roles, model_system=model_system)
+                result = bool(end is not None and cursor < end <= max_end and match_from(index + 1, end))
+            else:
+                # Descend before checking: the gate runs on a chunk only once
+                # every later chunk has matched behind it, so a refusal costs
+                # one gate call per cursor the last chunk can start from.
+                result = any(match_from(index + 1, end) and check_chunk(index, segmented[cursor:end])
+                             for end in get_model_chunk_ends(index, cursor, max_end))
+        seen[key] = result
+        return result
+
+    return match_from(0, 0)
+
+
+def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
+                                 bracket_roles=None, model_system=False,
+                                 segment_controls=None, quote_resolutions=None,
+                                 resolutions=None, segment_chunk_counts=None):
+    """A valid saved prefix covers exactly the committed chunks, no more.
+
+    With `segment_controls`, a chunk the Step 1 gate accepted from the model
+    may differ from its source as far as that gate allows (#3250).
+    `quote_resolutions` gives, per chunk, the quote-mark resolution the source
+    and saved controls settle it with, or None when the model decides; the
+    caller recomputes it (`three_pass_generate.get_step1_quote_resolutions`)
+    and never reads it from the checkpoint. On the gate path the checkpoint's
+    own `resolutions` can only refuse: each must agree with that decision.
+    Exact rows are the quote marks' own split and ignore the labels. Without
+    `quote_resolutions` only the exact comparison applies."""
+    if not isinstance(segmented, list) or type(chunks_done) is not int:
+        return False
+    if segment_chunk_counts is not None:
+        if (not isinstance(segment_chunk_counts, list)
+                or len(segment_chunk_counts) != chunks_done
+                or any(type(count) is not int or count < 1 for count in segment_chunk_counts)
+                or sum(segment_chunk_counts) != len(segmented)):
+            return False
+    # A bracketed paragraph voiced by the book's choice (#2808) is narration
+    # to the quote marks this walk compares against.
+    from bracket_roles import get_source_typed_rows, is_bracket_system_row
+    segmented = get_source_typed_rows(segmented)
+    if model_system:
+        segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
+    if _matches_exact_completed_prefix(
+            segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
+            bracket_roles=bracket_roles, model_system=model_system):
+        return True
+    if segment_controls is None:
+        return False
+    return _matches_accepted_completed_prefix(
+        segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
+        bracket_roles=bracket_roles, model_system=model_system,
+        segment_controls=segment_controls, quote_resolutions=quote_resolutions,
+        resolutions=resolutions, segment_chunk_counts=segment_chunk_counts)
 
 
 def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_controls=None, **quote_controls):

@@ -64,8 +64,8 @@ from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
 from llm_provider import get_run_fingerprint_identity
 from narrator_prompt import get_valid_narrator_name, is_narrator_attested
 from bracket_roles import (BRACKET_ROLES, BRACKET_ROLES_KEY, BRACKET_SHAPES, MODEL_SYSTEM_KEY,
-                           get_book_bracket_roles, get_bracket_gate_rows,
-                           get_bracket_paragraphs, get_bracket_role_rows, get_bracket_roles,
+                           get_book_bracket_roles, get_bracket_paragraphs,
+                           get_bracket_role_rows, get_bracket_roles,
                            get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
                            is_model_system_allowed, is_segment_type_allowed)
 from script_preflight import audit_unicode_text
@@ -87,6 +87,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_receipt_checkpoint_fingerprint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
+                                  get_step1_quote_resolutions, is_spec_literal_source_preserving,
                                   iter_chunk_quote_analyses, get_saved_plan_fields,
                                   get_segment_auto_quote_policy, get_inert_parser_fields,
                                   get_segment_chunk_digests,
@@ -116,12 +117,14 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, get_system_mask_views,
+from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut,
+                          get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
                           index_head_check,
                           is_completed_prefix_matching as _completed_prefix_matches,
+                          is_segment_quality_accepted,
                           validate_attribution,
-                          validate_instruct, validate_segment_quality)
+                          validate_instruct)
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
 from utils import file_lock, is_nonverbal_text, is_path_inside
@@ -4696,8 +4699,8 @@ def _refuse_recovery_evidence(cause=None, *, field=None, expected=_NOT_COMPARED,
                               found=_NOT_COMPARED):
     record_recovery_refusal('evidence', field, expected, found)
     raise AppError(409,
-                   'The failed batch evidence is malformed; the checkpoint was preserved. '
-                   'Start a new run.',
+                   'Saved progress could not be verified for resume; the checkpoint was preserved. '
+                   'Start over discards the saved progress and starts a new run.',
                    key='safety.generation.recovery_evidence_refusal') from cause
 
 
@@ -4903,6 +4906,12 @@ def get_spec_auto_quote_policy(spec):
     return get_segment_auto_quote_policy(spec["params"], get_source_cut_plan(spec))
 
 
+def get_spec_segment_controls(spec):
+    """-> the Step 1 controls an admitted run's worker used, for recovery checks."""
+    return dict(spec['params'], auto_quote_roles=get_spec_auto_quote_policy(spec),
+                literal_source_preserving=is_spec_literal_source_preserving(spec))
+
+
 def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=False):
     chunks_done = checkpoint.get('chunks_done')
     chunk_digests = get_segment_chunk_digests(admitted_records)
@@ -4917,10 +4926,16 @@ def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=F
         _refuse_recovery_evidence(
             field='checkpoint.stage.partial_segment' if in_range else 'checkpoint.chunks_done.range',
             expected=len(admitted_records), found=chunks_done)
+    segment_controls = get_spec_segment_controls(spec)
+    chunk_texts = [record['text'] for record in admitted_records]
     if not _completed_prefix_matches(
-            checkpoint.get('segmented'), [record['text'] for record in admitted_records],
+            checkpoint.get('segmented'), chunk_texts,
             chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec),
-            bracket_roles=spec["params"].get("bracket_roles"), model_system=is_model_system_allowed(spec["params"])):
+            bracket_roles=spec["params"].get("bracket_roles"), model_system=is_model_system_allowed(spec["params"]),
+            segment_controls=segment_controls,
+            quote_resolutions=get_step1_quote_resolutions(chunk_texts, segment_controls, chunks_done),
+            resolutions=checkpoint.get('resolutions'),
+            segment_chunk_counts=checkpoint.get('segment_chunk_counts')):
         _refuse_recovery_evidence(field='checkpoint.segmented')
     params = spec['params']
     # Older workers could save the failed unit's quote controls without a
@@ -5237,8 +5252,7 @@ def _get_interrupted_legacy_cut(checkpoint, state):
     spec = verified['spec']
     records = _get_admitted_chunk_records(prepared, spec)
     try:
-        return get_interrupted_checkpoint_cut(records, checkpoint, dict(
-            spec['params'], auto_quote_roles=get_spec_auto_quote_policy(spec)))
+        return get_interrupted_checkpoint_cut(records, checkpoint, get_spec_segment_controls(spec))
     except ValueError:
         _refuse_recovery_evidence(field='checkpoint.segmented.cut')
 
@@ -5977,13 +5991,15 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                                     'inside a quotation, so a skipped or pasted split cannot be checked. '
                                     'Use Start over to generate the script again. The checkpoint was preserved.',
                                key='safety.generation.recovery_quote_depth_unknown')
-            quoted = failed.get("quoted_must_be_spoken", True)
-            unquoted = failed.get("unquoted_must_be_narrator", True)
             chunk_analysis = marks = None
-            policy = get_spec_auto_quote_policy(spec)
-            controls = (spec or {}).get("params") or {}
-            bracket_roles = get_bracket_roles(controls.get("bracket_roles"))
-            model_system = is_model_system_allowed(controls)
+            segment_controls = get_spec_segment_controls(spec)
+            # Older workers could save the failed unit's quote controls without a
+            # receipt; keep them, as the failed unit's own gate did.
+            segment_controls["quoted_must_be_spoken"] = failed.get("quoted_must_be_spoken", True)
+            segment_controls["unquoted_must_be_narrator"] = failed.get("unquoted_must_be_narrator", True)
+            policy = segment_controls["auto_quote_roles"]
+            bracket_roles = get_bracket_roles(segment_controls.get("bracket_roles"))
+            model_system = is_model_system_allowed(segment_controls)
             if admitted_records:
                 analyses = iter_chunk_quote_analyses(
                     [record["text"] for record in admitted_records], auto_quote_roles=policy or False,
@@ -5999,33 +6015,37 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                            for r in marks["regions"] if r.get("text", "").strip()]
             # The run's bracket choice (#2808), read and applied as generation
             # does: the gate reads its view, and the saved rows carry the role.
+            system_analysis = chunk_analysis
             if model_system and isinstance(entries, list):
-                chunk_analysis = get_system_quote_analysis(
+                system_analysis = get_system_quote_analysis(
                     failed["source"], entries, chunk_analysis or analyze_outer_quote_regions(
                         failed["source"], auto_quote_roles=policy or False), auto_quote_roles=policy or False)
-            # Each smallest SYSTEM mask is one reading of the chunk, with its
-            # own bracket view; the reply must pass under each (#3130).
-            reports = []
-            for number, view in enumerate(get_system_mask_views(chunk_analysis)):
-                paragraphs = (get_bracket_paragraphs(
-                    failed["source"], view or analyze_outer_quote_regions(failed["source"]), bracket_roles)
-                    if bracket_roles and isinstance(entries, list) else [])
-                if not number:
-                    bracket_paragraphs = paragraphs
-                # Step 1's analysis carries the opening depth and limits unpaired
-                # stretches to Auto, with the same book-end handling (#2713, #2815).
-                reports.append(validate_segment_quality(
-                    failed["source"], get_bracket_gate_rows(failed["source"], entries, paragraphs)
-                    if paragraphs else entries, source_cut=source_cut, model_system=model_system,
-                    quote_analysis=view,
-                    auto_quote_roles=policy if view and view.get("auto_quote_spans") else False,
-                    quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted))
-            # A dropped run of words (#1921) triggers retries during generation;
-            # a pasted recovery reply with only that finding is accepted as before.
-            for report in reports:
-                if not report.get("passed") and {
-                        finding.get("code") for finding in report.get("findings") or []} != {"missing_source_run"}:
-                    return {"accepted": False, "report": report}
+            paragraph_view = next(iter(get_system_mask_views(system_analysis)), None)
+            bracket_paragraphs = (get_bracket_paragraphs(
+                failed["source"], paragraph_view or analyze_outer_quote_regions(failed["source"]), bracket_roles)
+                if bracket_roles and isinstance(entries, list) else [])
+            # One gate for paste and recovery (Rule 15): the run's own controls,
+            # including literal source preservation, bracket roles, the SYSTEM
+            # readings and lexical quote classification. A dropped run of words
+            # (#1921) triggers retries during generation; recovery refuses those
+            # rows too (#3250), so a paste must pass the same gate the next
+            # recovery check applies. The gate report is returned so the user
+            # can fix the paste on the same page. An older checkpoint without
+            # admitted records keeps its analysis-free quote gate.
+            gate_analysis = chunk_analysis
+            gate_controls = segment_controls
+            if gate_analysis is None:
+                if model_system:
+                    gate_analysis = system_analysis
+                elif segment_controls.get("segmentation") == "lexical":
+                    gate_analysis = analyze_outer_quote_regions(
+                        failed["source"], auto_quote_roles=policy or False)
+                else:
+                    gate_controls = dict(segment_controls, auto_quote_roles=False)
+            report = get_segment_chunk_quality(
+                failed["source"], entries, gate_analysis, gate_controls, source_cut=source_cut)
+            if not is_segment_quality_accepted(report):
+                return {"accepted": False, "report": report}
             if pass_fallback and is_marks_split_unvouched(marks):
                 # Skip may not guess where the quote decision abstains, with
                 # or without the quote controls (#2700).
@@ -6040,6 +6060,13 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 rows = get_model_system_rows(rows)
             checkpoint["segmented"] = list(checkpoint.get("segmented") or []) + rows
             checkpoint["chunks_done"] = int(failed["chunk"])
+            if isinstance(checkpoint.get("segment_chunk_counts"), list):
+                chunk_counts = list(checkpoint["segment_chunk_counts"])
+                if len(chunk_counts) >= failed["chunk"]:
+                    chunk_counts[failed["chunk"] - 1] = len(rows)
+                else:
+                    chunk_counts.append(len(rows))
+                checkpoint["segment_chunk_counts"] = chunk_counts
             resolutions = list(checkpoint.get("resolutions") or [])
             if len(resolutions) >= failed["chunk"]:
                 resolutions[failed["chunk"] - 1] = resolution
