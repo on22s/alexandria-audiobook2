@@ -76,13 +76,13 @@ def get_test_shards(module_names, durations, count, head_start=None):
 
 
 def get_test_module_key(test):
-    """The module stem a test belongs to ('test_foo' for tests.test_foo.Class.method).
+    """Get the module stem from a test or its recorded ID ('tests.test_foo.Class.method').
 
     A module that fails to import becomes a unittest.loader._FailedTest whose id
     does not start with the module, so it is read from its method name instead.
     Dropping those would hide a broken test file behind a green shard.
     """
-    identifier = test.id()
+    identifier = test if isinstance(test, str) else test.id()
     if type(test).__name__ == "_FailedTest":
         identifier = getattr(test, "_testMethodName", identifier)
     parts = identifier.split(".")

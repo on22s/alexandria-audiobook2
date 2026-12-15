@@ -2,6 +2,7 @@
 
     python time_unit_suite.py                 # rewrites tests/module_durations.json
     python time_unit_suite.py --from-times X  # aggregate a saved per-test timing file instead
+    python time_unit_suite.py --from-reports DIR  # one release-report.json per shard
 
 Run it from app/ on an idle machine. The weights only balance the CI shards
 (unit_test_sharding.py); stale weights make a shard slower, never incorrect, so
@@ -15,7 +16,7 @@ import sys
 import time
 import unittest
 
-from unit_test_sharding import DURATIONS_PATH, get_test_module_key
+from unit_test_sharding import DURATIONS_PATH, get_test_module_key, parse_shard_spec
 
 
 def time_suite():
@@ -47,22 +48,60 @@ def get_module_seconds(test_times):
     """
     totals = collections.defaultdict(float)
     for identifier, seconds in test_times.items():
-        parts = identifier.split(".")
-        totals[parts[1] if parts[0] == "tests" and len(parts) > 1 else parts[0]] += seconds
+        totals[get_test_module_key(identifier)] += seconds
+    return get_weights(totals)
+
+
+def get_weights(totals):
     return {module: max(round(seconds, 1), 0.1) for module, seconds in sorted(totals.items())}
+
+
+def get_report_weights(directory):
+    import check_shard_reports as checker
+
+    reports = checker.load_reports(directory)
+    if not reports or not all(isinstance(report, dict) for report in reports):
+        raise ValueError("Expected one release-report.json per shard")
+    _, count = parse_shard_spec(reports[0].get("shard"))
+    if count != len(reports):
+        raise ValueError(f"Expected {count} shard reports, found {len(reports)}")
+    # Reports may come from another revision. Check their identities against
+    # each other, without requiring this checkout's inventory.
+    results = [(checker.get_unit_gate(report) or {}).get("result", {}) for report in reports]
+    if not all(isinstance(result.get("test_ids"), list) for result in results):
+        raise ValueError("Expected test identities for every shard")
+    tests = sum(len(result["test_ids"]) for result in results)
+    errors = checker.get_shard_report_errors(reports, count, tests)
+    if errors:
+        raise ValueError("\n".join(errors))
+    totals = checker.get_report_seconds(reports)
+    for report, result in zip(reports, results, strict=True):
+        expected = {get_test_module_key(identifier) for identifier in result["test_ids"]}
+        if expected != result["module_duration_seconds"].keys():
+            raise ValueError(f"Module timings do not match tests for shard {report['shard']}")
+    return get_weights(totals)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--from-times", metavar="JSON", help="aggregate a saved {'times': {id: seconds}} file")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--from-times", metavar="JSON", help="aggregate a saved {'times': {id: seconds}} file")
+    source.add_argument("--from-reports", metavar="DIR", help="read one downloaded report per shard")
     parser.add_argument("--out", default=str(DURATIONS_PATH))
     args = parser.parse_args(argv)
-    if args.from_times:
-        times = json.loads(open(args.from_times, encoding="utf-8").read())["times"]
+    if args.from_reports:
+        try:
+            durations = get_report_weights(args.from_reports)
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            parser.error(str(error))
     else:
-        times, wall, problems = time_suite()
-        print(f"{len(times)} tests in {wall:.0f}s ({problems} failed/errored; failing tests can skew weights)")
-    durations = get_module_seconds(times)
+        if args.from_times:
+            with open(args.from_times, encoding="utf-8") as stream:
+                times = json.load(stream)["times"]
+        else:
+            times, wall, problems = time_suite()
+            print(f"{len(times)} tests in {wall:.0f}s ({problems} failed/errored; failing tests can skew weights)")
+        durations = get_module_seconds(times)
     with open(args.out, "w", encoding="utf-8") as stream:
         stream.write(json.dumps(durations, indent=1, sort_keys=True) + "\n")
     print(f"wrote {len(durations)} module weights to {args.out}")
