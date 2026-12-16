@@ -10278,8 +10278,10 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_dash_prefixed_pause_keeps_the_sentence_boundary"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_each_literal_pause_needs_its_own_spoken_marks"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_first_chunk_resumes_with_the_spoken_single_half"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_grouped_pauses_after_a_separate_worded_turn"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_label_marks_and_truncated_replies_do_not_supply_a_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_labelled_pause_resume_requires_all_original_rows"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_legacy_joined_narration_after_an_unspaced_closer"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_legacy_narration_can_cross_either_pause_chunk_boundary"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_literal_nested_speech_and_pause_stay_presegmented"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_literal_pause_accepts_equivalent_marks_only_as_speech"
@@ -10323,8 +10325,10 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_single_pause_needs_a_real_opener_and_one_paragraph"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_accepts_folded_marks_but_needs_the_actual_half"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_folds_width_and_doubled_dots"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_keeps_audible_commands_and_written_words_distinct"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_keeps_neighbouring_quotes_under_the_live_gate"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_system_pause_resume_requires_opt_in"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_two_sided_cut_still_resumes_a_narrated_command"
   ]
   , "test_issue_3250_3098_step1_recovery": [
     "tests.test_issue_3250_3098_step1_recovery.CliCompletionBoundaryTests.test_active_cli_publication_locks_and_journals_its_extras"

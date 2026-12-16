@@ -578,6 +578,68 @@ class AutoQuoteGateTests(unittest.TestCase):
                 live.insert(index, turn)
                 self.assert_pause_reply(chunks[index], live, role == "SPOKEN", system=False)
 
+    def test_split_pause_keeps_audible_commands_and_written_words_distinct(self):
+        command = "Turn the valve! Let the steam out!"
+        tail = "which echoed off the stairwell."
+        before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
+        for system in (False, True):
+            for lead in ("She heard this", "She heard that", "She listened to the", "She heard the voice shout the",
+                         "They listened to his", "She wrote the word"):
+                written = lead == "She wrote the word"
+                words, ending = ("sorry", "twice.") if written else (command, tail)
+                if lead == "She heard that":
+                    ending = "that carried down the hall."
+                chunk = f'?’\n\n{lead} "{words}" {ending}'
+                for kind in ("SPOKEN", "NARRATOR"):
+                    rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead),
+                            {"type": kind, "text": words}, *narrated(ending)]
+                    self.assert_pause_reply(chunk, rows, (kind == "NARRATOR") == written,
+                                            system=system, before=before)
+
+    def test_grouped_pauses_after_a_separate_worded_turn(self):
+        for lead, first, middle, last, tail, marks in (
+                ("梅が来た。", "再見……", "…", "…？", "と梅は言った。", "「」『』「」"),
+                ("梅が来た。", "再見...", "...", "...!", "と梅は言った。", "「」『』「」"),
+                ("He turned. ", "Wait…", "…", "…?", " she said.", "“”“”“”")):
+            chunk = f"{lead}{marks[0]}{first}{marks[1:3]}{middle}{marks[3:5]}{last}{marks[5]}{tail}"
+            for system in (False, True):
+                for kind, body in (("SPOKEN", middle + last), ("SPOKEN", last), ("NARRATOR", middle + last)):
+                    rows = [*narrated(lead.strip()), {"type": "SPOKEN", "text": first},
+                            {"type": kind, "text": body}, *narrated(tail.strip())]
+                    valid = kind == "SPOKEN" and body == middle + last
+                    self.assert_pause_reply(chunk, rows, valid, exact=False, counted=valid and system, system=system)
+
+        chunk = "Mara turned. “Hold…”“…”“……”“…”“…?” she said."
+        for middle in ("……", "…"):
+            rows = [*narrated("Mara turned."), {"type": "SPOKEN", "text": "Hold……"},
+                    {"type": "SPOKEN", "text": middle}, {"type": "SPOKEN", "text": "……?"}, *narrated("she said.")]
+            self.assert_pause_reply(chunk, rows, middle == "……", exact=False)
+
+    def test_legacy_joined_narration_after_an_unspaced_closer(self):
+        self.params.model_system = False
+        for quote, first, second in (("「…？」", "と彼は", "言った。"), ("“...?”", "Then Ivo", "left quietly."),
+                                     ("“...?”", "— Then Ivo", "left quietly.")):
+            chunks = [quote + first, second]
+            for kind in ("SPOKEN", "NARRATOR"):
+                pause = {"type": kind, "text": quote[1:-1]}
+                spoken = kind == "SPOKEN"
+                self.assert_pause_reply(chunks[0], [pause, *narrated(first)], spoken, system=False, after=second)
+                self.assert_pause_reply(second, narrated(second), True, system=False,
+                                        before=(chunks[0], [pause, *narrated(first)]), exact=spoken, counted=spoken)
+                with self.subTest(chunks=chunks, kind=kind):
+                    self.assert_resume(chunks, None, [pause, *narrated(first + " " + second)], spoken)
+                    self.assert_resume(chunks, None, [pause, *narrated(second + " " + first)], False)
+
+    def test_two_sided_cut_still_resumes_a_narrated_command(self):
+        # #3339: both saved-prefix paths still accept the command that live validation refuses.
+        before = ("The wheel turned. 「…", [*narrated("The wheel turned."), {"type": "SPOKEN", "text": "…"}])
+        for kind in ("NARRATOR", "SPOKEN"):
+            rows = [{"type": "SPOKEN", "text": "?"}, {"type": kind, "text": "Wait wait!"},
+                    {"type": "SPOKEN", "text": "—"}]
+            for system in (False, True):
+                self.assert_pause_reply('?」 “Wait wait!” “—', rows, kind == "SPOKEN", exact=True, counted=True,
+                                        before=before, after='...” The axle held.', system=system)
+
     def test_changed_tail_can_still_hide_a_missing_pause(self):
         # #3342 accepts a changed exclamation on the only remaining mark.
         rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait…!"}, *narrated("he said.")]
