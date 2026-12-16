@@ -69,7 +69,7 @@ from bracket_roles import (BRACKET_ROLES, BRACKET_ROLES_KEY, BRACKET_SHAPES, MOD
                            get_bracket_role_rows, get_bracket_roles,
                            get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
                            is_model_system_allowed, is_segment_type_allowed)
-from script_preflight import audit_unicode_text
+from script_preflight import _APOSTROPHE_VARIANTS, audit_unicode_text
 from source_normalization import normalize_known_source_corruptions
 from three_pass_generate import (_load_three_pass_checkpoint,
                                   build_attribute_request,
@@ -118,8 +118,7 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (_AUTO_HINT_SPEECH_VERB, _NP_BOUNDARY_WORDS, _is_quote_free_trailing_narration,
-                          analyze_outer_quote_regions, get_checkpoint_segment_cut,
+from pass_quality import (_PAIRED_QUOTE_CHARS, analyze_outer_quote_regions, get_checkpoint_segment_cut,
                           get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
                           index_head_check,
@@ -5933,28 +5932,27 @@ def _recovery_boundary_guard(snapshot):
     return guard
 
 
-_SKIP_POSSESSED_WORD = re.compile(r"[ \t]+([^\W\d_]+)")
-
-
 def _is_unmarked_skip_source(source):
-    if not source.strip() or not _is_quote_free_trailing_narration(source):
+    if not source.strip():
         return False
-    # The reader also allows any s-apostrophe before whitespace. Require
-    # a possible possessor and a following noun or modifier ("twins' coats"),
-    # not a closing mark before a speech tag ("this' she asked").
-    for mark in re.finditer(r"\b(\w+)['’](?=\s)", source):
-        owner = mark.group(1)
-        following = _SKIP_POSSESSED_WORD.match(source, mark.end())
-        if (len(owner) < 2 or not owner.isalpha() or owner.casefold() in _NP_BOUNDARY_WORDS
-                or not following or not following[1][0].islower()
-                or following[1].casefold() in _NP_BOUNDARY_WORDS
-                or _AUTO_HINT_SPEECH_VERB.fullmatch(following[1])):
+    for index, char in enumerate(source):
+        # Skip accepts only in-word apostrophes. A word-final mark could
+        # close speech even when it looks like a plural possessive.
+        if char in _APOSTROPHE_VARIANTS and char != "‘":
+            if index == 0 or index + 1 == len(source):
+                return False
+            # The modifier letter apostrophe itself passes isalpha().
+            if any(not c.isalpha() or c in _APOSTROPHE_VARIANTS
+                   for c in (source[index - 1], source[index + 1])):
+                return False
+            continue
+        # Also keep the old result for primes and quotation forms the
+        # dialogue splitter does not pair, including vertical text.
+        name = unicodedata.name(char, "")
+        if (char in _PAIRED_QUOTE_CHARS or char in "′″‴‵‶‷⁗﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
+                or "QUOTATION MARK" in name or name.endswith("APOSTROPHE")):
             return False
-    # Keep the old result for double primes and quotation forms the
-    # dialogue splitter does not pair, including vertical text.
-    return not any(char in "″＇﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
-                   or (char != "’" and "QUOTATION MARK" in unicodedata.name(char, ""))
-                   for char in source)
+    return True
 
 
 def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,

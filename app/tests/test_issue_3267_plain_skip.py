@@ -141,6 +141,46 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         self.assertEqual(200, response.status_code, response.text)
         self.assertEqual([{"type": "NARRATOR", "text": source}], saved["segmented"])
 
+    def _assert_missing_entries(self, source):
+        harness, _, checkpoint = self._failed_segment(source)
+        self.assertEqual(source, checkpoint["failed"]["source"])
+        before = harness.snapshot()
+        journal = harness.root / books.JOURNAL
+        self.assertFalse(journal.exists())
+        response = self._skip(harness, checkpoint)
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(["missing_entries"], [f["code"] for f in response.json()["detail"]["findings"]])
+        self.assertEqual(before, harness.snapshot())
+        self.assertFalse(journal.exists())
+
+    def test_skip_requires_letters_on_both_sides_of_an_apostrophe(self):
+        # Decision for #3267: even clear plural possessives keep the old refusal.
+        for source in ("Get off that bus’ immediately, Mira said.", "Why all this fuss' today? Inez asked.",
+                       "The twins' Swiss passports were on the tray.", "The cousins’ Xbox sat beside the window.",
+                       "Both hikers’ boots were soaked.", "Both hikers’\u00a0boots were soaked.",
+                       "The twins’ coats dried.", "She didn't take James' old lamp.",
+                       "Both hikersʼ boots were soaked.", "It was theirsʼ", "AʼʼB stood there.",
+                       "Shelf 2's label.", "The code was A’7.", "ʼStart here."):
+            with self.subTest(source=source):
+                self._assert_missing_entries(source)
+                self.doCleanups()
+
+        for mark in ("'", "’", "ʼ"):
+            source = f"O{mark}Brien didn{mark}t play rock{mark}n{mark}roll."
+            with self.subTest(source=source):
+                self._assert_saved_and_published(*self._failed_segment(source), source)
+                self.doCleanups()
+
+    def test_skip_refuses_lone_and_paired_primes(self):
+        for mark in "′″‴‵‶‷⁗":
+            for source in (f"The strip measured 9{mark}.", f"Miro said {mark}Wait here.{mark} Then Inez left."):
+                with self.subTest(source=source):
+                    self._assert_missing_entries(source)
+                    self.doCleanups()
+
+        source = "The strip measured nine inches."
+        self._assert_saved_and_published(*self._failed_segment(source), source)
+
     def test_only_an_unmarked_chunk_without_partial_entries_can_supply_a_missing_row(self):
         for source in ("The keys were the Smiths'", "The keys were the twins’.", "‘Wait.’", "‹Wait.›",
                        "The board was 12″ wide.", "Nora said ″Come in.″ Then she opened the door.",
@@ -148,17 +188,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                        "Tell us' now.", "The bells’ they heard were loud.",
                        "﹁Wait.﹂", "﹃Wait.﹄", "｢Wait.｣", "〝Wait.〞", "＇Wait.＇", "〈Wait.〉", "❝Wait.❞"):
             with self.subTest(source=source):
-                harness, path, checkpoint = self._failed_segment(source)
-                before = harness.snapshot()
-                response = self._skip(harness, checkpoint)
-                self.assertEqual(422, response.status_code, response.text)
-                self.assertEqual(["missing_entries"], [f["code"] for f in response.json()["detail"]["findings"]])
-                self.assertEqual(before, harness.snapshot())
-                self.doCleanups()
-
-        for source in ("The twins’ coats dried.", "She didn't take James' old lamp."):
-            with self.subTest(source=source):
-                self._assert_saved_and_published(*self._failed_segment(source), source)
+                self._assert_missing_entries(source)
                 self.doCleanups()
 
         source = "The rain stopped. Mara walked home."
