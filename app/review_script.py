@@ -4628,7 +4628,7 @@ def main():
             else:
                 print(f"\nReviewing batch {wave_indices[0]}/{total_batches} ({len(wave_batches[0])} entries)...")
 
-            def _run_one(item):
+            def _run_one(item, wave_tail=wave_tail):
                 ensure_review_not_cancelled()
                 i, batch = item
                 if is_active_llm_on_this_gpu():

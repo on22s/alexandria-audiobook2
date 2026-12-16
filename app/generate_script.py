@@ -920,7 +920,8 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                        else risky_cut(left, right.lstrip(), legacy_spelling=legacy_spelling))
                 if (cut and rank_boundary_policy in RANK_NAME_POLICIES
                         and not get_risky_destination_cut(left, right.lstrip(), punctuation=".,;:!?")
-                        and not attested_cut(left, right.lstrip(), evidence=lambda: para[:right_start])):
+                        and not attested_cut(left, right.lstrip(),
+                                             evidence=lambda end=right_start: para[:end])):
                     cut = None
                 if not cut:
                     i += 1
