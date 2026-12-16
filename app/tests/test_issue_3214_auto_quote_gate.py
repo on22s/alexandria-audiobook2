@@ -662,7 +662,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                         self.assert_pause_reply(f"{line}\n\n‘—", [*rows, {"type": "SPOKEN", "text": "—"}], False,
                                                 system=system, after="…’ Kito waited.")
 
-    def assert_split_recovery(self, chunks, batches, target, accepted, system):
+    def assert_split_recovery(self, chunks, batches, target, accepted, system, *, exact=None, counted=None):
         from fastapi import HTTPException
         from routers import script
 
@@ -676,27 +676,122 @@ class AutoQuoteGateTests(unittest.TestCase):
         spec = dict(chunk_digests=worker.get_segment_chunk_digests(records), params=vars(self.params),
                     **worker.get_saved_plan_fields(plan, params=self.params))
         labels = [d[1] for d in worker.get_step1_quote_decisions(chunks, self.params)]
-        for done in (1, 2):
-            expected = accepted or done <= target
+        for done in range(1, len(batches) + 1):
             saved = sum(batches[:done], [])
             options = dict(segment_controls=self.params, quote_resolutions=labels[:done],
                            resolutions=[label or "clean" for label in labels[:done]],
                            segment_chunk_counts=list(map(len, batches[:done])))
-            for mode, controls in (("exact", {}), ("counted", options)):
-                with self.subTest(path=mode, done=done):
+            for mode, controls, verdict in (("exact", {}, exact), ("counted", options, counted)):
+                expected = done <= target or (accepted if verdict is None else verdict)
+                with self.subTest(path=mode, done=done, chunks=chunks, rows=saved, system=system):
                     self.assertEqual(pq.is_completed_prefix_matching(
                         saved, chunks, done, auto_quote_roles=True, model_system=system, **controls), expected)
-            checkpoint = dict(stage="segment", chunks_done=done, segmented=saved)
-            with self.subTest(path="recovery", done=done):
-                try:
-                    cut = script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=True)
-                except HTTPException as exc:
-                    self.assertEqual(exc.status_code, 409)
-                    self.assertFalse(expected)
-                else:
-                    self.assertTrue(expected)
-                    self.assertEqual(cut, pq.get_checkpoint_segment_cut(
-                        records, done, "segment", quoted_must_be_spoken=True, unquoted_must_be_narrator=True))
+                checkpoint = dict(stage="segment", chunks_done=done, segmented=saved)
+                if controls:
+                    checkpoint.update(resolutions=options["resolutions"],
+                                      segment_chunk_counts=options["segment_chunk_counts"])
+                with self.subTest(path=mode + " recovery", done=done, chunks=chunks, rows=saved, system=system):
+                    try:
+                        cut = script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=not controls)
+                    except HTTPException as exc:
+                        self.assertEqual(exc.status_code, 409)
+                        self.assertFalse(expected)
+                    else:
+                        self.assertTrue(expected)
+                        self.assertEqual(cut, pq.get_checkpoint_segment_cut(
+                            records, done, "segment", quoted_must_be_spoken=True, unquoted_must_be_narrator=True))
+
+    def test_negated_copy_preserves_the_heard_warning(self):
+        lead = "I heard but did not copy the warning"
+        tail = "which I recalled later."
+        chunks = ["“?…", f"!”\n\n{lead} “Lower the grille!” {tail}"]
+        for system in (False, True):
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [{"type": "SPOKEN", "text": "!"}, *narrated(lead),
+                        {"type": kind, "text": "Lower the grille!"}, *narrated(tail)]
+                # Main's saved word comparison accepts either role. Live requires speech.
+                self.assert_split_recovery(chunks, [[{"type": "SPOKEN", "text": "?…"}], rows],
+                                           1, kind == "SPOKEN", system, exact=True, counted=True)
+                self.assert_split_recovery(chunks, [narrated("?…"), rows], 0, False, system)
+
+    def test_cut_preserves_caption_recovery_and_refuses_new_written_speech(self):
+        for system in (False, True):
+            lead = "I filed the caption"
+            tail = "which had been embossed on the plate."
+            chunks = ['"...', f'?!"\n\n{lead} “Lower the grille!” {tail}']
+            first = [{"type": "SPOKEN", "text": "..."}]
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [{"type": "SPOKEN", "text": "?!"}, *narrated(lead),
+                        {"type": kind, "text": "Lower the grille!"}, *narrated(tail)]
+                self.assert_split_recovery(chunks, [first, rows], 1, kind == "SPOKEN", system,
+                                           exact=True, counted=True)
+            lead = "On the glass she wrote"
+            tail = "which I could read from inside."
+            chunks = ["‘…", f"—’\n\n{lead} “Lower the grille!” {tail}"]
+            for keep in (True, False):
+                first = [{"type": "SPOKEN", "text": "‘…" if keep else "…"}]
+                rows = [{"type": "SPOKEN", "text": "—’" if keep else "—"}, *narrated(lead),
+                        {"type": "SPOKEN", "text": "Lower the grille!"}, *narrated(tail)]
+                # The literal live gate voices the caption on main. Only SYSTEM
+                # opt-in already permits the stripped rows with counts.
+                self.assert_split_recovery(chunks, [first, rows], 1, True, system,
+                                           exact=keep, counted=keep or system)
+            if not system:
+                decision = worker.get_step1_quote_decisions(chunks, self.params)[1]
+                self.assertEqual("quote_presegmented", decision[1])
+                self.assertEqual([{"type": "SPOKEN", "text": "—’"}, *rows[1:]], decision[0])
+
+    def assert_cut_marks(self, middle, accepted, system, *, single=True, label="", **saved):
+        left, right = ("‘…", "—’") if single else ('"...', '?!"')
+        chunks = [left, f"{right}\n\n{label}“找找找…”“…！？”\n\n{left}", right]
+        first = [{"type": "SPOKEN", "text": left[1:]}]
+        last = [{"type": "SPOKEN", "text": right[:-1]}]
+        self.assert_split_recovery(chunks, [first, last + middle + first, last], 1, accepted, system, **saved)
+
+    def test_cut_keeps_the_exact_joined_word_and_pause(self):
+        for system in (False, True):
+            for single in (False, True):
+                for marks in ("…！？", ""):
+                    self.assert_cut_marks([{"type": "SPOKEN", "text": "找找找…" + marks}],
+                                          bool(marks), system, single=single)
+
+    def test_cut_cannot_supply_an_invented_speaker(self):
+        pause = {"type": "SPOKEN", "text": "…！？"}
+        word = {"type": "SPOKEN", "text": "找找找…"}
+        for system in (False, True):
+            self.assert_cut_marks([word, pause], True, system)
+            self.assert_cut_marks([dict(word, source_label="Rin"), pause], False, system)
+            self.assert_cut_marks([dict(word, source_label="Una"), pause], True, system,
+                                  label="Una: ", exact=False, counted=True)
+
+    def test_counted_cut_requires_the_original_pause_order(self):
+        for system in (False, True):
+            for marks in ("…！？", "！？…", "…？！"):
+                rows = [{"type": "SPOKEN", "text": t} for t in ("找找找…", marks)]
+                self.assert_cut_marks(rows, marks == "…！？", system)
+
+    def test_opposite_guillemets_still_voice_the_copied_label(self):
+        # #3355. Opposite directions still make this written label speech.
+        lead = "Tess heard the gate swing and copied the label"
+        tail = "that covered the switch."
+        chunks = ["«...", f"！»\n\n{lead} »Lock the windows!« {tail}"]
+        rows = [{"type": "SPOKEN", "text": "！"}, *narrated(lead),
+                {"type": "SPOKEN", "text": "Lock the windows!"}, *narrated(tail)]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        self.assertTrue(worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)["passed"])
+
+    def test_correct_source_label_still_needs_counted_recovery(self):
+        # #3356. Exact recovery refuses the source-backed label.
+        rows = [{"type": "SPOKEN", "text": "找找找…", "source_label": "Una"},
+                {"type": "SPOKEN", "text": "…！？"}]
+        for system in (False, True):
+            self.assert_cut_marks(rows, True, system, single=False, label="Una: ", exact=False, counted=True)
+
+    def test_opted_in_system_pause_still_differs_live_and_saved(self):
+        # #3357. Live refuses this SYSTEM pause, but the saved spelling verifies.
+        for marks in ("…！？", "“…！？”"):
+            rows = [{"type": "SPOKEN", "text": "找找找…"}, {"type": "SYSTEM", "text": marks}]
+            self.assert_cut_marks(rows, False, True, single=False, exact=True, counted=True)
 
     def assert_neighbor_roles(self, lead, words, tail, expected, *, retained=False, hall=""):
         first, last = ("“...", "?”") if retained else ("‘…", "?’")

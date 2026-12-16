@@ -3470,50 +3470,43 @@ def _get_pause_across_cut(left, right):
     return "", ""
 
 
-_RELATIVE_AFTER_QUOTE = re.compile(r"\s*,?\s*(?:which|that)\b", re.I)
-# Match the object all the way to the quote. A second predicate, even
-# without a comma, cannot borrow the first one's hearing verb.
-_OBJECT_DETERMINER = r"(?:the|an?|this|that|these|those|my|your|his|her|our|their)"
-_HEARING_LEAD = re.compile(
-    r"\b(?:(?:over)?(?:hears?|heard|hearing)|listen(?:s|ed|ing)?\s+(?:to|for))"
-    r"(?:\s+(?:(?:the|a)\s+)?\w+\s+(?:shout|call|yell|say|cry)(?:\s+out)?)?"
-    rf"(?:\s+{_OBJECT_DETERMINER}(?:\s+[\w’-]+)?)?\s*$", re.I)
-_NEGATED_HEARING = re.compile(r"\b(?:never|not|\w+n['’]t)(?:\s+\w+ly)?\s*$", re.I)
-_WRITTEN_OBJECT = re.compile(
-    r"\b(?:(?:photo)?cop(?:y|ies|ied|ying)|transcrib(?:e[ds]?|ing)|photograph(?:s|ed|ing)?|"
-    r"paint(?:s|ed|ing)?|wrote|writ(?:es?|ten|ing)|print(?:s|ed|ing)?)"
-    rf"\s+{_OBJECT_DETERMINER}\s+[\w’-]+(?:\s+[\w’-]+)?\)?\s*$", re.I)
-
-
-def _get_split_pause_spans(text, intervals, spans, before, after):
-    """Decide neighboring roles before either the live or saved row walk."""
-    clauses = {(a, b): relative for a, b in intervals
-               if text[a] not in _SINGLE_QUOTE_OPEN_CLOSE and _QUOTED_CLAUSE_END.search(text, a + 1, b)
-               and ((relative := _RELATIVE_AFTER_QUOTE.match(text, b + 1)) or _WRITTEN_OBJECT.search(text, 0, a))}
-    if not clauses:
-        return spans or []
-    # Carried depth suppresses the local reader. Reuse the restored pairs
-    # without letting the cut or its other half supply a word of evidence.
-    local = spans or _get_auto_quote_spans(text, intervals, [], True, before, after, include_defaults=True)
-    result = []
-    for a, b, role in local:
-        if (a, b) in clauses and not _LEXICAL_LABEL_CONTEXT.search(text, 0, a):
-            evidence = None
-            if relative := clauses[a, b]:
-                predicate = text[relative.end():relative.end() + _AUTO_CONTEXT]
-                evidence = _get_grounded_auto_quote_role("", text[a + 1:b], predicate, False, True)
-            hearing = _HEARING_LEAD.search(text, 0, a)
-            if evidence in ("NARRATOR", "SPOKEN"):
-                role = evidence
-            elif hearing and not _NEGATED_HEARING.search(text, 0, hearing.start()):
-                role = "SPOKEN"
-            elif _WRITTEN_OBJECT.search(text, 0, a):
-                role = "NARRATOR"
-            elif spans and role == "NARRATOR":
-                # An undecided noun modifier cannot certify a new split.
-                return None
-        result.append((a, b, role))
+def _get_literal_pause_regions(regions, leading, trailing):
+    """Separate just the two pause halves, preserving the literal reading."""
+    result = list(regions)
+    for first, half in ((True, leading), (False, trailing)):
+        if not half:
+            continue
+        if not result:
+            return None
+        index = 0 if first else -1
+        row = result[index]
+        body = row["text"]
+        if row["type"] == "SPOKEN":
+            continue
+        mark = half.strip()
+        rest = body.removeprefix(mark) if first else body.removesuffix(mark)
+        if rest == body or row.get("source_label"):
+            return None
+        result.pop(index)
+        edge = {"type": "SPOKEN", "text": mark}
+        remaining = [{**row, "text": rest.strip()}] if rest.strip() else []
+        result = [edge, *remaining, *result] if first else [*result, *remaining, edge]
     return result
+
+
+def _is_unsettled_pause_neighbor(text, start, end):
+    """A mechanical default alone cannot certify a new delimiter omission."""
+    body = text[start + 1:end]
+    if not _QUOTED_CLAUSE_END.search(body) or not tokens(body):
+        return False
+    prefix = text[max(0, start - _AUTO_CONTEXT):start]
+    suffix = text[end + 1:end + 1 + _AUTO_CONTEXT]
+    if not tokens(prefix) or not tokens(suffix):
+        return False
+    if _LEXICAL_LABEL_CONTEXT.search(prefix):
+        return False
+    role, default = _get_legacy_auto_quote_choice(prefix, body, suffix, text[start] in _SINGLE_QUOTE_OPEN_CLOSE, False)
+    return default or role != "SPOKEN"
 
 
 def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
@@ -3548,9 +3541,17 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
         edges.append((len(text) - len(trailing), len(text), "SPOKEN"))
     intervals = [(a - len(prefix), b - len(prefix)) for a, b in outer
                  if len(prefix) <= a and b < len(prefix) + len(text)]
-    spans = _get_split_pause_spans(text, intervals, analysis.get("auto_quote_spans"), before, after)
-    if spans is None:
-        return {}
+    spans = analysis.get("auto_quote_spans") or []
+    if (prefix.startswith("‘") or trailing.startswith("‘")) and any(
+            _is_unsettled_pause_neighbor(text, a, b) for a, b in intervals):
+        # A cut is not evidence for an embedded quote. Keep the original
+        # partition and the original spelling requirement at this boundary.
+        reading["auto_quote_literal_cut"] = True
+        if spans:
+            return {**reading, "auto_quote_pauses": edges}
+        if regions := _get_literal_pause_regions(analysis["regions"], leading, trailing):
+            reading.pop("auto_quote_unverified", None)
+            reading["regions"] = regions
     if spans or len(leading) + len(trailing) == len(text):
         # Exact resume must use the same partition even if the ordinary
         # reading had already found a complete pause in this chunk.
@@ -3658,10 +3659,10 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
 
 
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
-                          default_sink=None, label_hints=(), include_defaults=False):
+                          default_sink=None, label_hints=()):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
-    Unless requested, omit a partition made entirely of defaults.
+    The list is empty when all defaults bind and no rule changes the split.
     It is None when a single span and a paired one cross.
     `default_sink` receives `(open, close, role)`
     for each span whose role no rule decided: the quote mark's default, or
@@ -3763,7 +3764,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
         default_sink.extend(defaults)
     if added:
         return sorted(result + added)
-    return result if changed or forced or include_defaults else []
+    return result if changed or forced else []
 
 
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
@@ -5798,8 +5799,6 @@ def _get_pause_windows(source, required, pos, heads):
         pos = end + 1
     sequences = {}
     for words, found in spans.items():
-        if found[0][0] < 0 or found[-1][1] >= len(source):
-            continue
         sequences[words] = _get_pause_sequence(source, found)
     return windows, adjacent, {words: pieces for words, pieces in sequences.items() if pieces}
 
@@ -5811,11 +5810,12 @@ def _get_pause_sequence(source, spans):
     word after the last one. Quote delimiters are dropped and a space is
     kept as " ". Each piece is (compact marks, its mark or None).
     """
-    lo, hi = spans[0][0], spans[-1][1] + 1
+    lo, hi = max(0, spans[0][0]), min(len(source), spans[-1][1] + 1)
     while lo and not source[lo - 1].isalnum():
         lo -= 1
     while hi < len(source) and not source[hi].isalnum():
         hi += 1
+    delimiters = {pos for span in spans for pos in span}
     owners = {}
     for start, end in spans:
         owners.update(dict.fromkeys(range(start + 1, end), (start, source[start + 1:end])))
@@ -5836,7 +5836,7 @@ def _get_pause_sequence(source, spans):
         elif char.isspace():
             if pieces and pieces[-1][0] != " ":
                 pieces.append((" ", None))
-        elif char not in _QUOTE_DELIMITERS:
+        elif char not in _QUOTE_DELIMITERS and pos not in delimiters:
             pieces.append((char, None))
         last = owner
     while pieces and pieces[-1][0] == " ":
@@ -5856,6 +5856,23 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     def punctuation(text):
         return set(unicodedata.normalize("NFKC", text)) & {"?", "!"}
 
+    cut = pauses[0][0] < 0 or pauses[-1][1] == len(source)
+    if cut:
+        # Check the printed cue at its word position before a new cut
+        # reading can pass it to deterministic speaker attribution.
+        labels = {}
+        offset = 0
+        for region in regions:
+            if label := region.get("source_label"):
+                labels[offset] = label
+            offset += len(tokens(region["text"]))
+        offset = 0
+        for index, row in enumerate(rows):
+            if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+                return index
+            if row.get("source_label") and row["source_label"] != labels.pop(offset, None):
+                return index
+            offset += len(tokens(row["text"]))
     texts, label_words = _get_pause_row_texts(rows, regions)
     # A cut fixes the literal prefix or suffix. Keep its ellipsis in the
     # ordered walk, so it cannot double as a neighbour's mark. Consume
@@ -5943,6 +5960,9 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
             expected, actual = punctuation(body), punctuation(mark)
             if expected and actual and expected.isdisjoint(actual):
                 return index
+            # A set cannot distinguish …！？ from ！？… at a cut.
+            if cut and expected and actual and folded(body) != folded(mark):
+                return index
             if expected - actual:
                 for adjacent in (index - 1, index + 1):
                     if 0 <= adjacent < len(rows) and not spoken(rows[adjacent]):
@@ -5977,11 +5997,19 @@ def _get_spoken_cut_end(rows, cursor, chunk, pauses, model_system):
     return None
 
 
-def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system):
+def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system, spans, freed):
     pauses = analysis["auto_quote_pauses"]
-    # Test the original spelling first, including SYSTEM punctuation.
-    end = _get_ordinary_checkpoint_end(rows, cursor, chunk, system_analysis=analysis if model_system else None)
-    if end is None:
+    if spans:
+        # The literal cut must pass the existing positional check as well.
+        end, _ = _walk_auto_quote_rows(
+            chunk, rows, spans, cursor, analysis.get("auto_quote_continuations", ()),
+            model_system=model_system, freed_speech=freed,
+            hidden=_get_system_hidden_marks(chunk, analysis.get("system_masked_source", chunk)))
+        if end is None:
+            return None
+    else:
+        end = _get_ordinary_checkpoint_end(rows, cursor, chunk, system_analysis=analysis if model_system else None)
+    if end is None and not analysis.get("auto_quote_literal_cut"):
         end = _get_spoken_cut_end(rows, cursor, chunk, pauses, model_system)
         if end is not None:
             # Omitting a single delimiter is a new admission. Check the
@@ -5990,6 +6018,8 @@ def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system):
             if findings:
                 return None
     if end is None:
+        if pauses[0][0] < 0 or pauses[-1][1] == len(chunk):
+            return None
         # A nested literal split can drop inner marks without adding a space.
         regions = analysis["regions"]
         saved = rows[cursor:cursor + len(regions)]
@@ -6012,7 +6042,7 @@ def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=Fals
     spans, freed = (_get_auto_quote_gate_spans(analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
                     if auto_quote_roles or model_system else (None, ()))
     if auto_quote_roles is True and analysis.get("auto_quote_pauses"):
-        return _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system)
+        return _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system, spans, freed)
     if spans:
         end, _ = _walk_auto_quote_rows(
             chunk, rows, spans, cursor, analysis.get("auto_quote_continuations", ()),
@@ -6102,7 +6132,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                     return False
             end = None
             if pauses:
-                end = _get_pause_checkpoint_end(segmented, start, chunk, analysis, model_system)
+                end = _get_pause_checkpoint_end(segmented, start, chunk, analysis, model_system, spans, freed)
                 if end is None:
                     return False
             elif spans:
@@ -7203,12 +7233,12 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             gate_source, entries, quote_analysis, model_system=model_system,
             quoted_must_be_spoken=quoted_must_be_spoken,
             unquoted_must_be_narrator=unquoted_must_be_narrator)
-        if not quote_findings and pauses:
-            mismatch = _get_pause_mismatch(gate_source, entries, pauses, model_system, analysis["regions"])
-            if mismatch is not None:
-                quote_gate = "ran"
-                quote_findings = [{"code": "quote_region_misclassified", "entry_number": mismatch + 1,
-                                   "message": quote_message}]
+    if not quote_findings and pauses:
+        mismatch = _get_pause_mismatch(gate_source, entries, pauses, model_system, analysis["regions"])
+        if mismatch is not None:
+            quote_gate = "ran"
+            quote_findings = [{"code": "quote_region_misclassified", "entry_number": mismatch + 1,
+                               "message": quote_message}]
     findings.extend(quote_findings)
     if source_cut is not None:
         findings.append(source_cut)
