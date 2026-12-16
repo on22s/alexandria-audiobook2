@@ -2771,18 +2771,28 @@ class MarkEntriesTest(_ScannerTestCase):
         self._assert_continuation_map(parts, True, "A pebble fell.\n\n")
 
     def test_same_voice_damage_and_a_row_crossing_the_close(self):
-        # Owner decision pending on #3048. Without the two inner marks a
-        # same-voice action looks like a paragraph of a continuous speech.
-        parts = ("Did you close the hatch?", "The porter raised a lantern.", "I closed it before dawn.")
-        rows = [dict(text=t, speaker="ELI") for t in parts]
-        for close, reopen, expected in (("", "", "ELI"), ("」", "「", "NARRATOR")):
-            source = f"「{parts[0]}{close}\n\n{parts[1]}\n\n{reopen}{parts[2]}」"
-            after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
-            self.assertEqual(expected, after[1]["speaker"])
-            self.assertEqual(parts[1], source[slice(*after[1]["source_span"])])
-        self._assert_continuation_map((parts[0], "The guard bawled his reply.", parts[2]), False)
-        self._assert_continuation_map((parts[0], "The porter said a word.", parts[2]), False)
-        self._assert_continuation_map(("Stay here.", parts[1], parts[2]), False)
+        first, last = "Did you close the hatch?", "I closed it before dawn."
+        for action in ("The porter raised a lantern.", "The guard lifted a basket.",
+                       "The child lowered the bucket."):
+            with self.subTest(action=action):
+                parts = (first, action, last)
+                self._assert_continuation_map(parts, False)
+                source = f"「{first}」\n\n{action}\n\n「{last}」" + '\n\n"One." "Two." "Three." "Four." "Five."'
+                rows = [dict(text=t, speaker="ELI") for t in parts]
+                marked = [dict(row, spoken=i != 1,
+                               source_span=[source.index(t), source.index(t) + len(t)])
+                          for i, (row, t) in enumerate(zip(rows, parts, strict=True))]
+                after = [marked[0], dict(marked[1], speaker="NARRATOR"), marked[2]]
+                changes = [dict(type="source_narration", before="ELI", after="NARRATOR")]
+                self.assertEqual(marked, mark_entries(rows, source, "paired_quotes"))
+                self.assertEqual((after, changes), apply_source_narration(marked))
+                self.assertEqual(dict(entries=after, convention="paired_quotes", located=3, spoken=2,
+                                      ambiguous=0, speaker_changes=[], narration_changes=changes),
+                                 apply_dialogue_map(rows, source))
+        self._assert_continuation_map((first, "We can wait inside.", last), True)
+        self._assert_continuation_map((first, "The guard bawled his reply.", last), False)
+        self._assert_continuation_map((first, "The porter said a word.", last), False)
+        self._assert_continuation_map(("Stay here.", "The porter raised a lantern.", last), False)
         source = "「Wait beside the door.\n\nBring the cart.」\n\nRain began to fall."
         rows = [dict(text=t, speaker="ELI") for t in
                 ("Wait beside the door.", "Bring the cart.\n\nRain began to fall.")]
@@ -6955,11 +6965,33 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         from generate_script import _safe_cut_points
 
         lead = '"Ah\n"q" Yes," Maren said. "Stand by the bridge.\n\n"The “turnstile" '
+
+        def read_map(rows, source):
+            return (mark_entries(rows, source, "paired_quotes"), apply_dialogue_map(rows, source),
+                    _safe_cut_points(source, "paired_quotes"), _safe_cut_points(source))
+
+        for labels in ('"Painted Gate!"', '"Rusty Key!" "Paper Boat!"', '"Bright Salt!" "Old Stair!" "Dry Well!"'):
+            for separator in ("…", "...", ",", " —", ".", "!", "?"):
+                with self.subTest(labels=labels, separator=separator):
+                    reply = f"{labels} she said{separator} was the title on its cover."
+                    source = lead + 'she said.\n\n' + reply + '\n\n"One." "Two." "Three."'
+                    rows = [dict(text=t, speaker="ELI") for t in ("The “turnstile", "she said.", reply)]
+
+                    # Keep the original pair, including the report and its gap.
+                    with patch.object(dialogue_spans, "_is_independent_quote_turn", return_value=False, create=True):
+                        expected = read_map(rows, source)
+                    self.assertEqual("ELI", expected[1]["entries"][1]["speaker"])
+                    self.assertEqual(expected, read_map(rows, source))
         for reply, release in (
                 ('"West Pier!" she said, was the title carved into the beam.', False),
                 ('"West Pier!" she said — was the title carved into the beam.', False),
                 ('"West Pier!" she said, reaching for the cleat.', False),
                 ('"West Pier!" she said.', True),
+                ('"West Pier!" she said. The door swung shut.', True),
+                ('"West Pier!" she said. "Run!"', True),
+                ('"West Pier!" she said. "Blue Hill!" was the label.', False),
+                ('"West Pier!" she said…', False),
+                ('"West Pier!" she said...', False),
                 ('"Copper Moon"', False),
                 ('"Copper Moon" "Frost Bell" were the labels on the two drawers.', False),
                 ('"Copper Moon" "Frost Bell" "Quiet Bridge" were the labels.', False),
