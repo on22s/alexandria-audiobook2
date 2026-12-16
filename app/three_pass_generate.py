@@ -1487,7 +1487,7 @@ def retry_delivery_instructions(client, model_name, entries, params,
                 raise TokenBudgetError("One instruction entry plus context/output does not fit; use a capable endpoint.")
             attempts = []
 
-            def observe(attempt):
+            def observe(attempt, attempts=attempts):
                 attempts.append(attempt)
                 if attempt_observer:
                     attempt_observer(attempt)
@@ -4754,6 +4754,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             # nothing to give it context for.
             if not any(index not in deterministic for index, _ in pending):
                 continue
+            # Each accepted subdivision rebuilds roster. Size the next request with its new speakers.
             def get_attribute_singletons(request_params, window=tuple(pending)):
                 traits = get_established_traits(named) if speaker_traits else None
                 for index, entry in window:
@@ -4762,10 +4763,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     surround = build_window_surround(segmented, [index], attribute_context_chars)
                     if hasattr(entries_provider, "build_request"):
                         yield entries_provider.build_request(
-                            [entry], request_params, roster, contexts, surround, traits)
+                            [entry], request_params, roster, contexts, surround, traits)  # noqa: B023
                     else:
                         yield get_attribute_sizing_request(
-                            [entry], request_params, roster, contexts, surround,
+                            [entry], request_params, roster, contexts, surround,  # noqa: B023
                             attribute_prompt_variant, attribute_prompt_texts, cast, traits)
 
             def get_attribute_params(request_params, profile_bound=False):
