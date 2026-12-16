@@ -2580,14 +2580,16 @@ class MarkEntriesTest(_ScannerTestCase):
                 source = f'“Listen.\n\n{middle}\n\nStay here.”'
                 rows = [dict(text=t, speaker="ADA") for t in ("Listen.", middle, "Stay here.")]
                 marked = mark_entries(rows, source, "paired_quotes")
-                self.assertIs(marked[-1]["spoken"], False)
+                self.assertIs(marked[-1].get("spoken"), False)
                 self.assertEqual([source.index("Stay here."), len(source) - 1], marked[-1]["source_span"])
         for middle in ("Stop, Rue replied, at once.", "と美奈が答えた。", "She said."):
             source = f'“Listen.\n\n{middle}\n\nStay here.”'
             self.assertNotIn((1, len(source) - 1), get_other_speech_spans(source, "paired_quotes"))
-        source = '»Listen.\n\nStay here.«\n\n«One.» «Two.» «Three.»'
+        # Establish the direction first so the stray final mark cannot
+        # open a primary pair with one of the controls.
+        source = '«One.» «Two.» «Three.»\n\n»Listen.\n\nStay here.«'
         rows = [dict(text=t, speaker="ADA") for t in ("Listen.", "Stay here.")]
-        self.assertIs(mark_entries(rows, source, "paired_quotes")[-1]["spoken"], False)
+        self.assertIs(mark_entries(rows, source, "paired_quotes")[-1].get("spoken"), False)
         for source in ('“\n\nStay here.”', '“Listen.\n\nStay here.\n\n  ”',
                        'She began: “Listen.\n\nStay here.”', '“Listen.\n\nStay here.」',
                        '“Start.\n\n“Listen.\n\nStay here.”',
@@ -2595,7 +2597,7 @@ class MarkEntriesTest(_ScannerTestCase):
             with self.subTest(source=source):
                 rows = [dict(text=t, speaker="ADA") for t in ("Listen.", "Stay here.", "6") if t in source]
                 marked = mark_entries(rows, source, "paired_quotes")
-                self.assertIs(marked[-1]["spoken"], False)
+                self.assertIs(marked[-1].get("spoken"), False)
 
     def test_unreopened_speech_requires_all_rows_to_agree(self):
         lines = ("Are you ready?", "Rain beat against the roof.", "I am ready.")
@@ -2620,11 +2622,11 @@ class MarkEntriesTest(_ScannerTestCase):
         source = "「First.\n\nSecond.」"
         for speaker, role in (("NARRATOR", "SPOKEN"), ("ADA", "NARRATOR"), ("", "SPOKEN")):
             rows = [dict(text=t, speaker=speaker, type=role) for t in ("First.", "Second.")]
-            self.assertIs(mark_entries(rows, source, "paired_quotes")[-1]["spoken"], False)
+            self.assertIs(mark_entries(rows, source, "paired_quotes")[-1].get("spoken"), False)
         source = "「誰か呼んで。\n\nベルが鳴った。\n\n医者が来た。」"
         for parts in (("ベルが鳴った。",), ("誰か呼んで。", "医者が来た。")):
             rows = [dict(text=t, speaker="MARA") for t in parts]
-            self.assertIs(mark_entries(rows, source, "paired_quotes")[-1]["spoken"], False)
+            self.assertIs(mark_entries(rows, source, "paired_quotes")[-1].get("spoken"), False)
 
     def test_an_earlier_measurement_and_ordinary_words_allow_continuation(self):
         for prefix, marks, last in (('The plank was 7" wide.\n\n', '""', "Stay by the pier."),
