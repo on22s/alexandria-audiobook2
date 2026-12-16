@@ -5,9 +5,9 @@ from review_startup import get_exception_evidence, get_path_free_text, get_safe_
 from validation_reporting import get_log_safe_value
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
-from book_state_transaction import (ensure_book_state, reuse_book_state,
+from book_state_transaction import (BookTransactionError, ensure_book_state, get_book_journal_status, reuse_book_state,
     get_book_operation_identity, get_book_operation_token, get_book_snapshot, get_book_snapshot_token)
-from voice_storage import raise_book_fault
+from voice_storage import raise_book_fault, translate_book_storage_errors
 from chunk_status_journal import get_chunk_state_file_version, get_chunk_status_journal_path
 from task_ownership import ensure_startup_recovery
 from windows_subprocess_owner import WindowsOwnerCleanupError
@@ -189,6 +189,7 @@ def get_word_timing_audio(index: int,
         stream, size, suffix = open_verified_word_audio(project_manager, index, expected_book_token,
             expected_uid, expected_audio_revision, sha256, check_chunk_identity)
     except (ValueError, OSError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
     return WordTimingAudioResponse(stream, size, suffix)
 
@@ -205,6 +206,7 @@ async def get_take_history_policy_endpoint():
     try:
         return await asyncio.to_thread(get_editor_take_policy, project_manager)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
@@ -290,6 +292,7 @@ async def list_take_snapshots(
         return await asyncio.to_thread(get_editor_takes, project_manager, expected_book_token,
             uid, all_books=all_books, offset=offset)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
@@ -312,6 +315,7 @@ def audition_take_snapshot(version: Annotated[str, PathParameter(pattern=r"^[0-9
     try:
         stream, size, suffix = open_editor_take(project_manager, expected_book_token, version, sha256, source_book_token, expected_uid)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
     return WordTimingAudioResponse(stream, size, suffix)
 
@@ -429,7 +433,8 @@ def get_audio_repair_options(chunks):
 
 @router.get("/api/chunks/repair_options")
 async def get_audio_repair_options_endpoint(expected_book_token: Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]):
-    return await asyncio.to_thread(_get_audio_repair_options_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_audio_repair_options_sync, expected_book_token)
 
 
 def _get_audio_repair_options_sync(expected_book_token):
@@ -442,7 +447,8 @@ def _get_audio_repair_options_sync(expected_book_token):
 
 @router.post("/api/chunks/repair_preview")
 async def get_audio_repair_preview_endpoint(request: AudioRepairSelection):
-    return await asyncio.to_thread(_get_audio_repair_preview_sync, request)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_audio_repair_preview_sync, request)
 
 
 def _get_audio_repair_preview_sync(request):
@@ -507,7 +513,8 @@ async def get_audiobook(request: Request = None):
 
 @router.get("/api/chunks/playback_plan")
 async def get_playback_plan():
-    return await asyncio.to_thread(_ensure_playback_plan)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_playback_plan)
 
 
 def _ensure_playback_plan():
@@ -535,7 +542,8 @@ def _ensure_playback_plan():
 
 @router.get("/api/chunks/playback_gap")
 async def get_playback_gap(from_id: int, to_id: int):
-    return await asyncio.to_thread(_ensure_playback_gap, from_id, to_id)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_playback_gap, from_id, to_id)
 
 
 def _ensure_playback_gap(from_id, to_id):
@@ -556,7 +564,8 @@ def _ensure_playback_gap(from_id, to_id):
 
 @router.get("/api/chunks")
 async def get_chunks():
-    return await asyncio.to_thread(_ensure_chunk_listing)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_chunk_listing)
 
 
 def _ensure_chunk_listing():
@@ -893,7 +902,8 @@ def _ensure_editor_chunks():
 
 @router.get("/api/audio/estimate")
 async def get_audio_estimate():
-    return await asyncio.to_thread(_ensure_audio_estimate)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_audio_estimate)
 
 
 def _ensure_audio_estimate():
@@ -940,7 +950,8 @@ def get_chunk_audio_durations(chunks):
 
 @router.get("/api/chunks/status")
 async def get_chunk_status_snapshot(revision: Annotated[Optional[str], Query(max_length=64)] = None):
-    return await asyncio.to_thread(_ensure_chunk_status_snapshot, revision)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_chunk_status_snapshot, revision)
 
 
 def _ensure_chunk_status_snapshot(revision):
@@ -960,7 +971,8 @@ def get_editor_book_identity(root):
 
 @router.get("/api/chunks/quality")
 async def get_editor_quality(expected_book_token: Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]):
-    return await asyncio.to_thread(_get_editor_quality_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_editor_quality_sync, expected_book_token)
 
 
 def _get_editor_quality_sync(expected_book_token):
@@ -1525,7 +1537,8 @@ def _ensure_editor_integrity():
 
 @router.get("/api/editor/integrity")
 async def get_editor_integrity():
-    return await asyncio.to_thread(_ensure_editor_integrity)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_editor_integrity)
 
 
 def get_export_quality_attempt(request, state, *, audacity=False, expected_token=None):
@@ -1554,7 +1567,8 @@ def record_export_quality_error(attempt, error):
 
 @router.get('/api/export_quality')
 async def get_export_quality(expected_book_token: Annotated[str, Query(pattern=r'^[0-9a-f]{64}$')]):
-    return await asyncio.to_thread(_get_export_quality_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_export_quality_sync, expected_book_token)
 
 
 def _get_export_quality_sync(token):
@@ -1580,7 +1594,8 @@ def ensure_export_mastering_context(request, state):
 
 @router.get('/api/export_mastering')
 async def get_export_mastering(expected_book_token: Annotated[str, Query(pattern=r'^[0-9a-f]{64}$')]):
-    return await asyncio.to_thread(_get_export_mastering_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_export_mastering_sync, expected_book_token)
 
 
 def _get_export_mastering_sync(token):
@@ -1838,7 +1853,8 @@ def _send_abs_export_sync(request):
 
 @router.get('/api/abs/deliveries')
 async def list_abs_deliveries(expected_book_token: Annotated[str, Query(pattern=r'^[0-9a-f]{64}$')]):
-    return await asyncio.to_thread(_list_abs_deliveries_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_list_abs_deliveries_sync, expected_book_token)
 
 
 def _list_abs_deliveries_sync(token):
@@ -2185,6 +2201,7 @@ def _get_publication_review_sync(selection=None):
             return (get_publication_selection(review, selection.model_dump()) if selection is not None
                     else get_publication_preview(review))
     except (OSError, ValueError, RecursionError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)[:500]) from error
 
 
@@ -2454,10 +2471,26 @@ async def preview_chapter_filenames(format: str = "mp3", per_chunk_chapters: boo
 
 @router.get("/api/chapter_exports")
 async def list_chapter_exports():
-    return await asyncio.to_thread(_get_chapter_export_listing)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_chapter_export_listing)
 
 
 def _get_chapter_export_listing():
+    def check_journal():
+        # recover=False treats pending and damaged journals alike. Check
+        # under the same lock without finishing a pending book switch.
+        if get_book_journal_status(DATA_DIR) == "invalid":
+            raise BookTransactionError(BookTransactionError.DETAIL)
+
+    try:
+        with ensure_book_state(DATA_DIR, timeout=0, recover=False, guard=check_journal):
+            return _get_chapter_export_listing_locked()
+    except ValueError as error:
+        raise_book_fault(error)
+        raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.", key='error.book.chunk_snapshot_unreadable') from error
+
+
+def _get_chapter_export_listing_locked():
     manifest = safe_load_json(os.path.join(_chapter_export_dir(), "manifest.json"), {}) or {}
     rows = []
     for row in get_chapter_export_rows(manifest):
