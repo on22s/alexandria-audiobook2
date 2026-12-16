@@ -332,9 +332,10 @@ class ProviderSplitTests(unittest.TestCase):
     def test_unsupported_parameter_requires_a_name(self):
         for param, message in (('seed', ''), ('seed', 'Seed is not supported.'),
                                ('reasoning_effort', 'reasoning_effort high is not supported.')):
-            for fields in ({}, {'param': None}, {'param': param}):
-                error = {'code': 'unsupported_parameter', 'message': message, **fields}
-                self._check_wire_refusal(400, json.dumps({'error': error}), permanent=bool(fields.get('param')))
+            control = {'code': 'unsupported_parameter', 'message': message, 'param': param}
+            for error in (control, {**control, 'param': None}, {'code': control['code'], 'message': message},
+                          {'param': param, 'message': message}):
+                self._check_wire_refusal(400, json.dumps({'error': error}), permanent=error == control)
 
     def test_unloaded_worker_retries_at_original_size(self):
         for sdk_retries in (0, 1):
