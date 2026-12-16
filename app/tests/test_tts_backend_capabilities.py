@@ -129,8 +129,13 @@ class TTSBackendCapabilityTests(unittest.TestCase):
                 audio,rate=sf.read(path);self.assertEqual(24000,rate);self.assertEqual(240,len(audio));np.testing.assert_allclose(audio,value)
 
     def test_preview_http_returns_actionable_client_error_and_releases_its_claim(self):
+        from external_tts_capabilities import make_unknown_capability_report, UNAVAILABLE_ERROR
+        class UnknownCapabilities:
+            def get_capabilities(self):
+                return make_unknown_capability_report('http://fixture', UNAVAILABLE_ERROR)
         engine=tts.TTSEngine({'tts':{'mode':'external'}});api=FastAPI();api.include_router(voice_design.router)
         import core
+        api.add_exception_handler(core.AppError, core.handle_app_error)
         previous = copy.deepcopy(core.process_state['voice_design'])
         try:
             core.process_state['voice_design']['running'] = False
@@ -140,11 +145,13 @@ class TTSBackendCapabilityTests(unittest.TestCase):
                  patch.object(core, 'check_global_gpu_lock'), \
                  patch.object(core, 'claim_gpu_task', wraps=core.claim_gpu_task) as claim, \
                  patch.object(voice_design.project_manager, 'get_engine', return_value=engine), \
+                 patch.object(engine, '_external_endpoint', return_value=(UnknownCapabilities(), contextlib.nullcontext())), \
                  patch.object(engine, '_init_local_design') as load, \
                  TestClient(api, raise_server_exceptions=False) as client:
                 response = client.post('/api/voice_design/preview', json={'description': 'Quiet', 'sample_text': 'known line'})
-            self.assertEqual(400, response.status_code, response.text)
-            self.assertIn('local TTS mode', response.json()['detail'])
+            self.assertEqual(502, response.status_code, response.text)
+            self.assertEqual('error.voice.design.external_failed', response.json()['message_key'])
+            self.assertNotIn(root, response.text)
             load.assert_not_called()
             claim.assert_called_once_with('voice_design')
             self.assertNotIn('voice_design', core._task_claims)
