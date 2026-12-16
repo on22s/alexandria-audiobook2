@@ -5641,6 +5641,17 @@ def _get_compact_marks(text):
     return "".join(unicodedata.normalize("NFKC", text).split())
 
 
+def _get_marks_end(literal, pos, piece):
+    """Match compact marks against a literal that may space them out."""
+    for char in piece:
+        while pos < len(literal) and literal[pos] == " " and char != " ":
+            pos += 1
+        if literal[pos:pos + 1] != char:
+            return None
+        pos += 1
+    return pos
+
+
 def _get_joined_marks(source, pos, step):
     """Return the marks attached to a quote delimiter, walking away from it."""
     end = pos
@@ -5684,15 +5695,28 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
             for run in _MARK_RUN.finditer(text):
                 if base + len(tokens(text[:run.start()])) != words:
                     continue
-                literal, pos = _get_compact_marks(run.group()), 0
-                while rest and literal.startswith(rest[0][0], pos):
-                    piece, body = rest.pop(0)
+                literal, pos = " ".join(unicodedata.normalize("NFKC", run.group()).split()), 0
+                while rest and pos < len(literal):
+                    piece, body = rest[0]
+                    if literal[pos] == " ":
+                        # A reply may add a space. It must keep the source's.
+                        pos += 1
+                        if piece == " ":
+                            rest.pop(0)
+                        continue
+                    end = None if piece == " " else _get_marks_end(literal, pos, piece)
+                    if end is None:
+                        break
+                    rest.pop(0)
+                    pos = end
                     if body:
                         split.append((index, body, False))
-                    pos += len(piece)
                 if pos != len(literal):
                     rest = None
                     break
+                if rest and rest[0][0] == " ":
+                    # A row boundary also separates the two members.
+                    rest.pop(0)
             if rest is None:
                 break
         if rest == [] and split:
@@ -5767,21 +5791,27 @@ def _get_pause_windows(source, required, pos, heads, tails):
         if start < 0 or end >= len(source):
             sequences[words] = None
         elif words not in sequences:
-            joined = start and source[start - 1] in _PAIRED_CLOSERS
-            lead = _get_joined_marks(source, start - 2, -1) if joined else ""
+            # A space between two members is part of the sequence (" ").
+            space = start - len(source[:start].rstrip())
+            closer = start - space - 1
+            lead = _get_joined_marks(source, closer - 1, -1) if closer >= 0 and source[closer] in _PAIRED_CLOSERS else ""
             sequences[words] = None if words in tails and not lead else [
-                *([(_get_compact_marks(lead), tails.get(words))] if lead else []), (_get_compact_marks(body), body)]
+                *([(_get_compact_marks(lead), tails.get(words))] + [(" ", None)] * bool(space) if lead else []),
+                (_get_compact_marks(body), body)]
         elif sequences[words] is not None:
-            joined = ends[words] + 1 == start
-            sequences[words] = sequences[words] + [(_get_compact_marks(body), body)] if joined else None
+            between = source[ends[words] + 1:start]
+            sequences[words] = None if between.strip() else [
+                *sequences[words], *[(" ", None)] * bool(between), (_get_compact_marks(body), body)]
         ends[words] = end
         windows[words].append(body)
         pos = end + 1
     for words, end in ends.items():
-        joined = sequences[words] is not None and end + 1 < len(source) and source[end + 1] in QUOTE_MARKS
-        tail = _get_joined_marks(source, end + 2, 1) if joined else ""
+        space = len(source) - end - 1 - len(source[end + 1:].lstrip())
+        opener = end + 1 + space
+        joined = sequences[words] is not None and opener < len(source) and source[opener] in QUOTE_MARKS
+        tail = _get_joined_marks(source, opener + 1, 1) if joined else ""
         if tail:
-            sequences[words].append((_get_compact_marks(tail), heads.get(words)))
+            sequences[words].extend([*[(" ", None)] * bool(space), (_get_compact_marks(tail), heads.get(words))])
         elif words in heads:
             sequences[words] = None
     return windows, adjacent, {words: pieces for words, pieces in sequences.items() if pieces}

@@ -649,7 +649,8 @@ class AutoQuoteGateTests(unittest.TestCase):
         for lead, tail in (("Nela photocopied the", "which occupied the center of the card."),
                            ("Nela took a photo of the", "that spanned the width of the board."),
                            ("Nela pasted over the", "which occupied the top of the poster."),
-                           ("Nela underlined the", "which stood in the middle of the placard.")):
+                           ("Nela underlined the", "which stood in the middle of the placard."),
+                           ("She heard the bell. Nela erased the", "which ran down the board.")):
             for opener, closer in ('""', "“”", "「」"):
                 line = f"{lead} {opener}{words}{closer} {tail}"
                 for system in (False, True):
@@ -661,7 +662,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                         self.assert_pause_reply(f"{line}\n\n‘—", [*rows, {"type": "SPOKEN", "text": "—"}], False,
                                                 system=system, after="…’ Kito waited.")
 
+    def test_split_pause_keeps_a_labelled_word_narrated_before_a_relative_clause(self):
         # A lexical label is written evidence even before a relative clause.
+        before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
         chunk = '?’\n\nShe wrote the word "Stop!" which filled the page.'
         for kind in ("SPOKEN", "NARRATOR"):
             rows = [{"type": "SPOKEN", "text": "?"}, *narrated("She wrote the word"), {"type": kind, "text": "Stop!"},
@@ -684,6 +687,22 @@ class AutoQuoteGateTests(unittest.TestCase):
                         # Joining two worded turns into one row is refused live on main as well.
                         live = not after or len(spoken) > 1
                         self.assert_pause_reply(chunk, rows, live, exact=True, counted=True, system=system)
+
+    def test_grouped_row_keeps_each_source_gap(self):
+        # A space between two source turns stays in the reply, as a space
+        # or a row boundary. Closing it cannot show which marks are whose.
+        chunk = "Tamar stepped forward. 「Gale…」「…」 「…?」 she called."
+        for system in (False, True):
+            for spoken, accepted in ((["Gale…… …?"], True), (["Gale……", "…?"], True), (["Gale………?"], False)):
+                rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
+                        *narrated("she called.")]
+                self.assert_pause_reply(chunk, rows, accepted, exact=accepted, counted=accepted, system=system)
+        chunk = "Tamar stepped forward. 「Gale…」「…—」「—…」 「…Gale」 she called."
+        for system in (False, True):
+            for last, accepted in (("…Gale", True), ("Gale", False)):
+                rows = [*narrated("Tamar stepped forward."), {"type": "SPOKEN", "text": "Gale……——…"},
+                        {"type": "SPOKEN", "text": last}, *narrated("she called.")]
+                self.assert_pause_reply(chunk, rows, accepted, exact=accepted, counted=accepted, system=system)
 
     def test_grouped_row_refuses_a_short_reordered_or_narrated_sequence(self):
         for first, middle, last in (("Gale…", "…—", "—…"), ("Gale…", "?…", "…?!"), ("行け……", "…—", "—…")):
