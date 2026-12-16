@@ -488,6 +488,28 @@ class IncrementalCastTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 cast_list.parse_cast_list(raw)
 
+    def test_nonstandard_json_constants_are_bare_names(self):
+        for label in ('Infinity', '-Infinity', 'NaN'):
+            with self.subTest(label=label):
+                canonical = cast_list.parse_cast_list(json.dumps([{'name': label}]))
+                self.assertEqual([{'name': label.upper(), 'aliases': []}], canonical)
+                self.assertEqual(canonical, cast_list.parse_cast_list(json.dumps([label])))
+        for encoded in ('null', '12', '[]'):
+            with self.subTest(encoded=encoded), self.assertRaises(ValueError):
+                cast_list.parse_cast_list(json.dumps([encoded]))
+
+    def test_null_and_empty_alias_variants_agree(self):
+        for first, second in ((None, []), ([], None), (None, ['Pilot']), (['Pilot'], None)):
+            row = {'NAME': 'Umber', 'ALIASES': first, 'Aliases': second}
+            for item in (row, json.dumps(row)):
+                with self.subTest(item=item):
+                    if first or second:
+                        with self.assertRaises(ValueError):
+                            cast_list.parse_cast_list(json.dumps([item]))
+                    else:
+                        self.assertEqual([{'name': 'UMBER', 'aliases': []}],
+                                         cast_list.parse_cast_list(json.dumps([item])))
+
     def test_delimited_labels_match_their_canonical_names(self):
         labels = [' [Station Operator]', '"Sparrow" Voss', 'Officer 7']
         canonical = cast_list.parse_cast_list(json.dumps([{'name': label} for label in labels]))
@@ -561,6 +583,64 @@ class IncrementalCastTests(unittest.TestCase):
                         self.assertIn(f'{i} (invalid JSON)', summary)
                     else:
                         self.assertEqual('completed', window['status'])
+
+    def test_terminal_failure_keeps_partial_only_after_a_content_refusal(self):
+        malformed = [('private-invalid', 'stop')] * 3
+        timeout = TimeoutError('private-provider')
+        for case, middle, final, reason in (
+                ('timeout', malformed, [timeout], 'timeout'),
+                ('truncated', malformed, [('private-cut', 'length')] * 3, 'length'),
+                ('retry then timeout', malformed, [('private-cut', 'length'), timeout], 'timeout'),
+                ('interrupted', malformed, [('[]', 'private-reason')], 'incomplete reply'),
+                ('provider error', malformed, [ValueError('private-detail')], 'request failed'),
+                ('standalone', [BOB], [timeout], None),
+                ('cancel', malformed, [KeyboardInterrupt()], None),
+                ('changed', malformed, [timeout], None)):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                extra = 'd.\n\n' if case == 'retry then timeout' else ''
+                source.write_text('a.\n\nb.\n\nc.\n\n' + extra, encoding='utf8')
+                previous = b'{ "cast": [{"name": "PRIOR", "aliases": []}] }\n'
+                out.write_bytes(previous)
+                partial = Path(str(out) + '.partial.json')
+                replies = [ALICE, *middle, *final]
+
+                def change_source(count):
+                    if count == len(replies):
+                        source.write_text('changed', encoding='utf8')
+
+                client = Client(replies, change_source if case == 'changed' else None)
+                output = io.StringIO()
+                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                        patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
+                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+                self.assertEqual(1, code)
+                self.assertEqual(previous, out.read_bytes())
+                self.assertEqual(len(replies), len(client.requests))
+                self.assertNotIn('private-', output.getvalue())
+                if case == 'changed':
+                    self.assertEqual('changed', source.read_text(encoding='utf8'))
+                if reason is None:
+                    self.assertFalse(partial.exists())
+                    continue
+                self.assertTrue(partial.is_file(), output.getvalue())
+                self.assertNotIn(b'private-', partial.read_bytes())
+                saved = json.loads(partial.read_bytes())
+                self.assertEqual(ALICE, saved['accepted_rows'])
+                self.assertNotIn('cast', saved)
+                meta = saved['provenance']
+                self.assertIs(meta['complete'], False)
+                self.assertEqual(len(replies), meta['attempts'])
+                accepted, bad, terminal = meta['windows']
+                self.assertEqual('completed', accepted['status'])
+                self.assertEqual([(2, 'refused', 'invalid JSON', 4, 8, 3),
+                                  (3, 'refused', reason, 8, 12, len(final))],
+                                 [(w['window'], w['status'], w['reason'], w['start'], w['end'], w['attempts'])
+                                  for w in (bad, terminal)])
+                discarded = [reply[1] for reply in final if isinstance(reply, tuple) and reply[1] == 'length']
+                self.assertEqual(discarded, terminal['discarded_finish_reasons'])
+                self.assertEqual('length' if reason == 'length' else None, terminal['finish_reason'])
+                self.assertIn(f'2 (invalid JSON), 3 ({reason})', output.getvalue())
 
     def test_partial_report_refuses_nonatomic_replacement(self):
         import errno
