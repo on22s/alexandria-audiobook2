@@ -5883,7 +5883,7 @@ def _get_legacy_pause_rows(rows, chunks, chunks_done, bracket_roles):
     ends = set()
     words = 0
     analyses = iter_chunk_quote_analyses(chunks, bracket_roles=bracket_roles)
-    for chunk, analysis in zip(chunks[:chunks_done], analyses):
+    for chunk, analysis in zip(chunks[:chunks_done], analyses, strict=False):
         start = words
         words += len(get_checkpoint_source_words(chunk))
         if analysis.get("auto_quote_pauses"):
