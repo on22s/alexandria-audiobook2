@@ -10379,6 +10379,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_preserves_printed_speaker_at_its_offset"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_refuses_both_command_roles_but_keeps_the_written_word"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_refuses_both_roles_before_relative_clauses"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_stripped_pause_keeps_the_next_quotes_question_mark_separate"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_system_cut_keeps_the_only_delimiter_in_a_pause_only_chunk"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_system_pause_resume_requires_opt_in"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_two_sided_cut_still_resumes_a_narrated_command"

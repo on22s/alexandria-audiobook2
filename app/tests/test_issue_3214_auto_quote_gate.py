@@ -830,6 +830,31 @@ class AutoQuoteGateTests(unittest.TestCase):
                         self.assertEqual(saved, batches)
                         self.assert_worker_recovery(chunks, saved, resolutions)
 
+    def test_stripped_pause_keeps_the_next_quotes_question_mark_separate(self):
+        neighbours = (
+            ("‘?’“Lift it.”", "?Lift it.", "“Lift it.”"),
+            ("‘?Lift it.’", "?Lift it.", "“Lift it.”"),
+            ("‘?!…’“Lift it.”", "?!…Lift it.", "“Lift it.”"),
+            ("‘?!…’「橋へ…！」", "?!…橋へ…！", "『…橋へ？』"),
+            ("‘?!…’«Wind, wait!»", "?!…Wind, wait!", "“—Then go.”"),
+            ("‘?!…’“Are you sure?…”", "?!…Are you sure?…", "“?…Are you sure?”"),
+            ("‘?!…’“Ends here; now…”", "?!…Ends here; now…", "“—...then there.”"),
+            ("‘?!…’“The rope snapped.”", "?!…The rope snapped.", "“The rope snapped.”"),
+        )
+        for neighbour, text, last in neighbours:
+            chunks = ["“Watch closely.”", "‘…—’" + neighbour, last]
+            for system in (False, True):
+                for pause in ("…—", "…", "…–", "—…", ""):
+                    with self.subTest(neighbour=neighbour, system=system, pause=pause):
+                        batches = [[{"type": "SPOKEN", "text": body}]
+                                   for body in ("Watch closely.", pause + text, last[1:-1])]
+                        accepted = pause == "…—"
+                        self.assert_split_recovery(chunks, batches, 1, accepted, system, exact=False)
+                        if accepted:
+                            saved, resolutions = self.get_worker_batches(chunks, batches, system=system)
+                            self.assertEqual(saved, batches)
+                            self.assert_worker_recovery(chunks, saved, resolutions, exact=False)
+
     def test_counted_cut_requires_the_original_pause_order(self):
         for system in (False, True):
             for marks in ("…！？", "！？…", "…？！"):

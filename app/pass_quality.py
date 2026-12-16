@@ -5685,6 +5685,14 @@ _REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡
 _REPLY_PAUSE = re.compile(
     r"(?:[?!？！]{1,2}[\s—–-]*|[—–-])?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 _SINGLE_PAUSE_DASH = re.compile(r"([—–-])\s*’")
+_SINGLE_NEIGHBOUR = re.compile(r"‘[?!？！][^‘’]*’")
+
+
+def _get_pause_neighbour(source, start, end):
+    """Bound adjacent punctuation without assigning the next quote a role."""
+    if start >= 0 and end < len(source) and source[start] == "‘" and source[end] == "’":
+        return _SINGLE_NEIGHBOUR.match(source, end + 1)
+    return None
 
 
 def _get_pause_row_texts(rows, regions):
@@ -5810,7 +5818,11 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
         # Match the exact ordered source sequence first. Read each row's
         # literal marks at this word position, not its runs, so a dash or
         # stop at a run edge keeps its place. A row holds whole pieces.
-        split, rest = deque(), deque(pieces)
+        # Strip only the neighbouring pair. Its marks must still match
+        # after we consume the pause's complete source spelling.
+        retained = any("‘" in raw or "’" in raw for _, raw in runs[words])
+        split = deque()
+        rest = deque((piece, body) for piece, body in pieces if retained or body != "")
         for index, raw in runs[words]:
             literal, pos = " ".join(unicodedata.normalize("NFKC", raw).split()), 0
             while rest and pos < len(literal):
@@ -5928,6 +5940,7 @@ def _get_pause_sequence(source, spans):
     The sequence runs from the last word before the first pause to the first
     word after the last one. Quote delimiters are dropped and a space is
     kept as " ". Each piece is (compact marks, its mark or None).
+    An empty body marks a removable single-quote delimiter.
     """
     lo, hi = max(0, spans[0][0]), min(len(source), spans[-1][1] + 1)
     while lo and not source[lo - 1].isalnum():
@@ -5935,9 +5948,12 @@ def _get_pause_sequence(source, spans):
     while hi < len(source) and not source[hi].isalnum():
         hi += 1
     delimiters = {pos for span in spans for pos in span}
+    neighbours = set()
     owners = {}
     for start, end in spans:
         owners.update(dict.fromkeys(range(start + 1, end), (start, source[start + 1:end])))
+        if neighbour := _get_pause_neighbour(source, start, end):
+            neighbours.update((neighbour.start(), neighbour.end() - 1))
     # Any other ellipsis here is the worded turn's own mark or an optional
     # narration mark, as in the window.
     for match in _REPLY_ELLIPSIS.finditer(source, lo, hi):
@@ -5956,7 +5972,7 @@ def _get_pause_sequence(source, spans):
             if pieces and pieces[-1][0] != " ":
                 pieces.append((" ", None))
         elif char not in _QUOTE_DELIMITERS and pos not in delimiters:
-            pieces.append((char, None))
+            pieces.append((char, "" if pos in neighbours else None))
         last = owner
     while pieces and pieces[-1][0] == " ":
         pieces.pop()
@@ -6124,7 +6140,12 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
             if rows[index].get("type") == "SPOKEN":
                 start, stop = offsets[index], offsets[index + 1]
                 if stop > start and (stop >= len(narration) or narration[stop] != narration[start]):
-                    return index
+                    # With no partition, a complete adjacent quote can
+                    # account for the words in this one joined row.
+                    neighbour = _get_pause_neighbour(source, left, right)
+                    if (regions or left != 0 or not neighbour or neighbour.end() != len(source)
+                            or texts[index] != body + neighbour[0][1:-1]):
+                        return index
             cursor = index + 1
             expected, actual = punctuation(body), punctuation(mark)
             if expected and actual and expected.isdisjoint(actual):
@@ -6183,6 +6204,9 @@ def _matches_pause_route(rows, chunk, analysis, model_system):
     # checked the placement of nested quotation marks (#3305).
     delimiters = {pos for left, right, _ in pauses for pos in (left, right)
                   if 0 <= pos < len(chunk) and chunk[pos] in "‘’"}
+    for left, right, _ in pauses:
+        if neighbour := _get_pause_neighbour(chunk, left, right):
+            delimiters.update((neighbour.start(), neighbour.end() - 1))
 
     def parts(entries, *, literal=False):
         pos = 0
