@@ -5633,19 +5633,28 @@ def _get_pause_groups(match, window, tail, head):
     return groups
 
 
-_PAUSE_STRETCH = frozenset(".．…‥⋯・･。｡?!？！—–-")
+_MARK_RUN = re.compile(r"[^\w\s]+(?:\s+[^\w\s]+)*")
+_QUOTE_DELIMITERS = frozenset(QUOTE_MARKS) | _PAIRED_CLOSERS
 
 
 def _get_compact_marks(text):
     return "".join(unicodedata.normalize("NFKC", text).split())
 
 
-def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent):
+def _get_joined_marks(source, pos, step):
+    """Return the marks attached to a quote delimiter, walking away from it."""
+    end = pos
+    while 0 <= end < len(source) and not source[end].isalnum() and not source[end].isspace() \
+            and source[end] not in _QUOTE_DELIMITERS:
+        end += step
+    return source[pos:end] if step > 0 else source[end + 1:pos + 1]
+
+
+def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences):
     # Use the token gate's word offsets, including words inside a row.
     sizes = (label_words[i] + len(tokens(text)) for i, text in enumerate(texts))
     offsets = list(itertools.accumulate(sizes, initial=0))
     marks = defaultdict(deque)
-    stretches = defaultdict(dict)
     for index, text in enumerate(texts):
         words = offsets[index] + label_words[index]
         pos = 0
@@ -5661,42 +5670,36 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent):
                 if separate:
                     boundary = True
                     match = separate
-            # The literal marks at this word position, including attached
-            # dashes and stops that fall between or beside the runs.
-            begin, _, first = stretches[words].get(index, (match.start(), None, boundary))
-            stretches[words][index] = (begin, match.end(), first)
             for group in _get_pause_groups(match, windows.get(words, ()), tails.get(words), heads.get(words)):
                 marks[words].append((index, group, boundary))
                 boundary = False
             pos = match.end()
+    for words, pieces in sequences.items():
+        # Match the exact ordered source sequence first. Read each row's
+        # literal marks at this word position, not its runs, so a dash or
+        # stop at a run edge keeps its place. A row holds whole pieces.
+        split, rest = deque(), list(pieces)
+        for index, text in enumerate(texts):
+            base = offsets[index] + label_words[index]
+            for run in _MARK_RUN.finditer(text):
+                if base + len(tokens(text[:run.start()])) != words:
+                    continue
+                literal, pos = _get_compact_marks(run.group()), 0
+                while rest and literal.startswith(rest[0][0], pos):
+                    piece, body = rest.pop(0)
+                    if body:
+                        split.append((index, body, False))
+                    pos += len(piece)
+                if pos != len(literal):
+                    rest = None
+                    break
+            if rest is None:
+                break
+        if rest == [] and split:
+            marks[words] = split
     for words, joins in adjacent.items():
         original = [body for body in (tails.get(words), *windows[words], heads.get(words)) if body]
-        if len(original) != joins + 1:
-            continue
-        # Match the exact ordered source sequence against each row's
-        # retained marks first. Each row must hold whole source bodies.
-        split = deque()
-        for index, (begin, end, boundary) in stretches[words].items():
-            text = texts[index]
-            while begin and text[begin - 1] in _PAUSE_STRETCH:
-                begin -= 1
-            while end < len(text) and text[end] in _PAUSE_STRETCH:
-                end += 1
-            literal = _get_compact_marks(text[begin:end])
-            pos = 0
-            while len(split) < len(original):
-                body = _get_compact_marks(original[len(split)])
-                if not body or not literal.startswith(body, pos):
-                    break
-                split.append((index, original[len(split)], boundary and not pos))
-                pos += len(body)
-            if pos != len(literal) or not pos:
-                break
-        else:
-            if len(split) == len(original):
-                marks[words] = split
-                continue
-        if len(marks[words]) >= len(original):
+        if len(original) != joins + 1 or len(marks[words]) >= len(original):
             continue
         # Removing adjacent delimiters may join any consecutive turns.
         # Consume the entire sequence once. A row boundary cannot cut a
@@ -5736,10 +5739,16 @@ def _get_pause_word_roles(regions):
     return narration, heads, tails
 
 
-def _get_pause_windows(source, required, pos, heads):
-    """Group ordered source marks by word offset. None denotes an optional mark."""
+def _get_pause_windows(source, required, pos, heads, tails):
+    """Group ordered source marks by word offset. None denotes an optional mark.
+
+    Also return, per word offset, the exact ordered source sequence when the
+    pauses there and the worded turns on either side are joined without a
+    gap: (literal marks, the mark name or None) for each member.
+    """
     windows = defaultdict(list)
     adjacent = Counter()
+    sequences, ends = {}, {}
     words = 0
     for index, (start, end) in enumerate(required):
         for match in _REPLY_ELLIPSIS.finditer(source, pos, start):
@@ -5754,9 +5763,28 @@ def _get_pause_windows(source, required, pos, heads):
         if (words in heads and end + 1 < len(source) and source[end + 1] in QUOTE_MARKS
                 and (index + 1 == len(required) or required[index + 1][0] != end + 1)):
             adjacent[words] += 1
-        windows[words].append(source[start + 1:end])
+        body = source[start + 1:end]
+        if start < 0 or end >= len(source):
+            sequences[words] = None
+        elif words not in sequences:
+            joined = start and source[start - 1] in _PAIRED_CLOSERS
+            lead = _get_joined_marks(source, start - 2, -1) if joined else ""
+            sequences[words] = None if words in tails and not lead else [
+                *([(_get_compact_marks(lead), tails.get(words))] if lead else []), (_get_compact_marks(body), body)]
+        elif sequences[words] is not None:
+            joined = ends[words] + 1 == start
+            sequences[words] = sequences[words] + [(_get_compact_marks(body), body)] if joined else None
+        ends[words] = end
+        windows[words].append(body)
         pos = end + 1
-    return windows, adjacent
+    for words, end in ends.items():
+        joined = sequences[words] is not None and end + 1 < len(source) and source[end + 1] in QUOTE_MARKS
+        tail = _get_joined_marks(source, end + 2, 1) if joined else ""
+        if tail:
+            sequences[words].append((_get_compact_marks(tail), heads.get(words)))
+        elif words in heads:
+            sequences[words] = None
+    return windows, adjacent, {words: pieces for words, pieces in sequences.items() if pieces}
 
 
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):
@@ -5801,8 +5829,8 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
         return None
 
     narration, heads, tails = _get_pause_word_roles(regions)
-    windows, adjacent = _get_pause_windows(source, required, first, heads)
-    offsets, marks = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent)
+    windows, adjacent, sequences = _get_pause_windows(source, required, first, heads, tails)
+    offsets, marks = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
     cursor = int(first and not texts[0].strip())
     for words, window in windows.items():
         if not any(window):
