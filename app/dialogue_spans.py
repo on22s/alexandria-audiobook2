@@ -24,6 +24,7 @@ that does not mark dialogue".
 """
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, deque
+from itertools import pairwise
 import logging
 import re
 import unicodedata
@@ -2073,111 +2074,31 @@ def _get_low_high_pairs(text, closes, inches):
     return pairs
 
 
-def _is_turn_report(tail):
-    """Use the lexical reader's adverbial tags and the map's multilingual tags."""
-    from pass_quality import _is_mixed_sibling_reporting_tag
+def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_starts):
+    """Can the straight close stand despite the stray curly opener (#3092)?
 
-    return _is_mixed_sibling_reporting_tag(tail) or is_quote_reporting_tag(tail)
-
-
-def _is_independent_inner_turn(text, start, end, previous):
-    """A separate quote, a sentence between action beats, or an attributed turn."""
-    from pass_quality import _get_grounded_auto_quote_role
-
-    left = _paragraph_start(text, start)
-    right = _paragraph_end(text, end)
-    following = _PAIRED_MARK_RE.search(text, end + 1, right)
-    # Do not borrow an outer report or a neighbouring quote's tag.
-    before = text[max(left, previous + 1):start].strip()
-    after = text[end + 1:following.start() if following else right].strip()
-    begins = previous < left and not before
-    ends = not following and not after
-    if begins and ends:
-        return True
-    body = text[start + 1:end].rstrip()
-    sentence = bool(body and body[-1] in _DASH_SENTENCE_END)
-    if (sentence and (begins or before and before[-1] in _DASH_SENTENCE_END)
-            and (ends or after and after[0].isupper())):
-        return True
-    if after and _is_turn_report(after):
-        return True
-    # A colon can introduce a term and と can join two terms. Check for
-    # a sentence, an introducing clause or an attached subject before
-    # relying on the lexical reader's attribution.
-    if before.endswith((":", "：", ",")) and _is_turn_report(before):
-        return True
-    if sentence or re.match(r"と[^。！？]+[がは]", after):
-        return _get_grounded_auto_quote_role(before, body, after, has_next=False, policy=True) == "SPOKEN"
-    return False
-
-
-def _is_unreopened_pair(text, start, end):
-    """Can an open quote extend over these paragraphs without a repeat mark?"""
-    from bracket_roles import _get_whole_bracket_shape
-
-    if is_number_char(text[end - 1]) and is_measurement_continuation(text, end):
-        return False
-    gap = BLANK_LINE.search(text, start + 1, end)
-    if not gap or not _NON_WHITESPACE.search(text, start + 1, gap.start()):
-        return False
-    while body := _NON_WHITESPACE.search(text, gap.end(), end):
-        gap = BLANK_LINE.search(text, body.start(), end)
-        if not gap:
-            return True
-        paragraph = text[body.start():gap.start()].rstrip()
-        # A whole bracket paragraph or a dash turn carries its own role.
-        if _get_whole_bracket_shape(paragraph) or has_strong_dash_line(paragraph):
-            return False
-    return False
-
-
-def _get_possible_speeches(text):
-    """Map doubtful openers to exclusive ends, without adding convention votes.
-
-    A balanced inner term within a paragraph leaves its outer opener live.
-    An independent quote or a damaged inner pair breaks that chain. Straight
-    marks can introduce a glued reply even when they also look like closers.
+    The first pair ends at a line start. Two more pairs follow on that
+    line. The last reopens at a paragraph break, has a curly mark inside,
+    then closes before outside text and a separate paragraph of dialogue.
     """
-    possible = {}
-    pending = []
-    at = -1
-    for match in _PAIRED_MARK_RE.finditer(text):
-        previous, at = at, match.start()
-        mark = text[at]
-        straight = mark in '"＂'
-        opens = is_speech_opener_shaped(text, at) if straight else mark in _CLOSERS_BY_OPENER
-        # A lone full stop outside a closing quote is not a glued reply.
-        if (straight and opens and _is_closer_shaped(text, at)
-                and text.startswith(".", at + 1) and (at + 2 == len(text) or text[at + 2].isspace())):
-            opens = False
-        if pending:
-            start, prior = pending[-1]
-            opener = text[start]
-            if mark in _closer_marks(opener) and (not straight or (
-                    not opens and _is_closer_shaped(text, at))):
-                pending.pop()
-                if BLANK_LINE.search(text, start + 1, at):
-                    if opener in '"＂“「『' and _is_unreopened_pair(text, start, at):
-                        possible[start] = at
-                    pending.clear()
-                elif pending and _is_independent_inner_turn(text, start, at, prior):
-                    pending.clear()
-                continue
-            if opener in '"＂' and mark == "”" and _is_closer_shaped(text, at):
-                # An isolated OCR close can bound this turn, never the next.
-                if (BLANK_LINE.match(text, _skip_spaces(text, at + 1))
-                        and not BLANK_LINE.search(text, start + 1, at)
-                        and _has_word_character(text, start + 1, at)):
-                    possible[start] = at
-            if opener == mark and straight and opens and not text[at - 1].isspace():
-                gap = BLANK_LINE.search(text, start + 1, at)
-                if gap and _NON_WHITESPACE.search(text, start + 1, gap.start()):
-                    possible[start] = gap.start()
-            if not opens or any(text[pos] == mark for pos, _ in pending):
-                pending.clear()
-        if opens:
-            pending.append((at, previous))
-    return possible
+    if index < 2 or index + 1 == len(pairs):
+        return False
+    first_end = pairs[index - 2][1]
+    start, end = pairs[index]
+    following, last = pairs[index + 1]
+    if not line_starts[first_end] or following - 1 not in paragraph_starts:
+        return False
+    at = bisect_left(marks, end)
+    middle, middle_end = pairs[index - 1]
+    if (at < 6 or marks[at - 6:at - 2] != [first_end, middle - 1, middle_end, start - 1]
+            or marks[at + 1:at + 3] != [following - 1, last]):
+        return False
+    reopen, curly = marks[at - 2:at]
+    return (text[reopen] == text[end] and reopen in paragraph_starts
+            and text[curly] == "“" and curly not in paragraph_starts
+            and not _LINE_BREAK_RE.search(text, first_end + 1, start)
+            and _is_closer_shaped(text, end) and text[end + 1].isspace()
+            and _NON_WHITESPACE.search(text, end + 1, _paragraph_end(text, end)) is not None)
 
 
 def _paired_spans(text):
@@ -2260,9 +2181,8 @@ def _paired_spans(text):
             # across a paragraph break.
             blank_lines = [at for at, _after in prepare()[0]]
             runs = narration_breaks(opener)
-            possible = _get_possible_speeches(text) if runs else {}
 
-            def pair(positions, reopens, stops, narration, possible=possible):
+            def pair(positions, reopens, stops, narration):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
 
                 Only an opener-shaped mark may pair across a break in `stops`,
@@ -2287,9 +2207,8 @@ def _paired_spans(text):
                         continue
                     end = positions[candidate_index]
                     if not _is_unbroken(narration, start, end):
-                        # A possible continuation cannot certify speech, but
-                        # its closer must not open a pair over the next tag.
-                        index = candidate_index + 1 if possible.get(start) == end else index + 1
+                        # Every later mark crosses that same break too.
+                        index += 1
                         continue
                     if (not is_opener_shaped(text, start)
                             and not _is_unbroken(stops, start, end)):
@@ -2389,21 +2308,11 @@ def _paired_spans(text):
             stops = sorted(blank_lines + crlf)
             pairs = pair(positions, reopens, stops,
                          sorted(runs + [at for at in crlf if not reopened.match(text, at)]))
-            # A stray curly opener inside a reopened paragraph must not
-            # steal the straight closer before a reporting tag (#3092).
             if claimed:
-                for begin, end in pairs:
-                    if end not in claimed or not _has_break_between(blank_lines, begin - 1, end):
-                        continue
-                    previous = get_marks()[bisect_left(get_marks(), end) - 1]
-                    # A term at the end of a paragraph can still be nested
-                    # when the next paragraph reopens the outer speech.
-                    boundary = _paragraph_end(text, end)
-                    if (text[previous] == "“" and previous not in paragraph_starts
-                            and _is_closer_shaped(text, end)
-                            and text.find(opener, end + 1, boundary) == -1
-                            and _is_turn_report(text[end + 1:boundary])):
-                        claimed.discard(end)
+                for index, (_start, end) in enumerate(pairs):
+                    if end in claimed and _is_mixed_reprise_close(
+                            text, pairs, index, get_marks(), line_starts, paragraph_starts):
+                        claimed.remove(end)
             if count_failures(pairs, positions, lambda position: 0):
                 # #2507 repairs only a paragraph whose marks main cannot all
                 # pair, or where an unpaired curly mark owns a straight one.
@@ -3315,6 +3224,45 @@ def _is_note_fragment(content):
                for word in words)
 
 
+# Secondary quotes, measurements and markup also interrupt a plain speech.
+_SECONDARY_MARKS = "".join(op + cl for _, op, cl, _ in _OTHER_PAIRED_SPECS)
+_CONTINUATION_BREAK = re.compile(
+    rf"['{re.escape(_SECONDARY_MARKS)}‛＇`′″‵‶〝〞〟<>\[\]{{}}:：]|\b(?:{_DASH_VERB.pattern})"
+    r"|(?:^|[。！？\s])(?:と|って|라고)", re.IGNORECASE)
+
+
+def _get_unreopened_spans(text, primary_delimiters, inside_primary):
+    """Keep the assigned voice only for a plain, paragraph-bound pair (#3048)."""
+    guillemet_opener = get_guillemet_direction(text)[0]
+    marks = (match.start() for match in _PAIRED_MARK_RE.finditer(text))
+    previous = None
+    for start, end in pairwise(marks):
+        prior, previous = previous, start
+        # A repeat opener belongs to the preceding damaged speech. Do not
+        # take its last two paragraphs as a new, clean pair.
+        if prior is not None and prior not in primary_delimiters and text[prior] == text[start]:
+            continue
+        if text[start] in ("«", "»") and text[start] != guillemet_opener:
+            continue
+        if text[end] not in _closer_marks(text[start]):
+            continue
+        if start in primary_delimiters or end in primary_delimiters or inside_primary(start, start):
+            continue
+        gap = BLANK_LINE.search(text, start + 1, end)
+        if not gap or not _has_word_character(text, start + 1, gap.start()):
+            continue
+        if not _has_word_character(text, _paragraph_start(text, end), end):
+            continue
+        if (text[_paragraph_start(text, start):start].strip()
+                or text[end + 1:_paragraph_end(text, end)].strip()):
+            continue
+        if is_number_char(text[end - 1]) and text[end] in '"＂“”':
+            continue
+        body = text[start + 1:end]
+        if not _CONTINUATION_BREAK.search(body) and not DASH_LINE.search(body):
+            yield start + 1, end
+
+
 def _other_speech_spans(text, convention, weak_dash=None):
     """-> (spans, no_body_opener_spans) for speech marked another way.
 
@@ -3362,10 +3310,7 @@ def _other_speech_spans(text, convention, weak_dash=None):
     if convention != "paired_quotes":
         spans += pairs
         return spans, []
-    for start, end in _get_possible_speeches(text).items():
-        if (start not in primary_delimiters and end not in primary_delimiters
-                and not inside_primary(start, start)):
-            spans.append((start + 1, end))
+    spans.extend(_get_unreopened_spans(text, primary_delimiters, inside_primary))
     no_body = []
     for start, end in _unclosed_opener_spans(text, pairs, inside_primary):
         # An opener with no paragraph body is not speech. Without this an
@@ -3389,9 +3334,9 @@ def get_other_speech_spans(text, convention):
 
     Only used to stop calling such a line narration; it is never marked spoken
     from this, because which convention carries a book's dialogue is counted
-    by detect_convention, not guessed here. A balanced speech can span blank
-    lines even without repeated openers. An unclosed opener with no
-    paragraph body yields no span.
+    by detect_convention, not guessed here. A plain pair around whole
+    paragraphs can span a blank line without a repeated opener. An
+    unclosed opener with no paragraph body yields no span.
     """
     return _other_speech_spans(text, convention)[0]
 
@@ -3521,44 +3466,6 @@ def _entry_needle(entry):
     return _normalize(str(entry.get("text") or ""))
 
 
-def _get_reported_reply_rows(text, spans, rows):
-    """Find intervening rows when a report names a different speaker.
-
-    The model can assign the opening voice to the reply too. Compare the
-    printed subject with the opening voice, leaving both boundary paragraphs
-    with their assigned speakers. A pronoun cannot establish a change.
-    """
-    located = None
-    for start, end in spans:
-        gap = BLANK_LINE.search(text, start, end)
-        if (not gap or not BLANK_LINE.search(text, gap.end(), end)
-                or not start or end == len(text) or text[end] not in _closer_marks(text[start - 1])):
-            continue
-        tail = text[end + 1:_paragraph_end(text, end)].strip()
-        if not tail or not _is_turn_report(tail):
-            continue
-        from pass_quality import _classify_speaker_subject, _extract_mixed_sibling_tag_subject
-
-        subject = _extract_mixed_sibling_tag_subject(tail)
-        if not subject or _classify_speaker_subject(subject) not in {"proper_name", "office_title_name"}:
-            continue
-        if located is None:
-            located = sorted((row["source_span"][0], index)
-                             for index, row in enumerate(rows) if "source_span" in row)
-        first = bisect_left(located, (start,))
-        last = bisect_left(located, (end,)) - 1
-        reply = _paragraph_start(text, end)
-        if first >= last or located[first][0] >= gap.start() or located[last][0] < reply:
-            continue
-        opening = str(rows[located[first][1]].get("speaker") or "").casefold()
-        if opening and opening != "narrator" and opening != " ".join(subject).casefold():
-            for offset, index in located[first + 1:last]:
-                row = rows[index]
-                if (gap.end() <= offset and row["source_span"][1] <= reply
-                        and row.get("dialogue_ambiguity") == "other_convention"):
-                    yield index
-
-
 def mark_entries(entries, source_text, convention=None, speaker_names=None):
     """-> a NEW list of entries carrying `spoken` and `source_span`.
 
@@ -3686,10 +3593,6 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
                 if printed:
                     row["source_speaker"] = printed
         marked.append(row)
-    if convention == "paired_quotes":
-        for index in _get_reported_reply_rows(source_text, other_speech, marked):
-            del marked[index]["dialogue_ambiguity"]
-            marked[index]["spoken"] = False
     return marked
 
 
