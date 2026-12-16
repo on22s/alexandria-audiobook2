@@ -10348,12 +10348,15 @@
   , "test_issue_3267_plain_skip": [
     "tests.test_issue_3267_plain_skip.PlainSkipTests.test_legacy_first_chunk_must_have_no_accepted_rows"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_only_an_unmarked_chunk_without_partial_entries_can_supply_a_missing_row"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_checks_the_whole_letter_after_an_elision"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_distinguishes_paired_marks_from_separate_contractions"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_keeps_an_unmarked_chunk_intact_under_bracket_roles"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_preserves_combining_marks_on_letters_next_to_apostrophes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_preserves_the_accepted_dialogue_prefix"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_lone_and_paired_primes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_requires_letters_on_both_sides_of_an_apostrophe"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_requires_word_evidence_for_letter_adjacent_quotes"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_requires_zero_depth_and_a_vouched_context_for_an_empty_split"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_saves_the_whole_unmarked_chunk"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_translates_book_faults_at_read_and_recovery"
   ]

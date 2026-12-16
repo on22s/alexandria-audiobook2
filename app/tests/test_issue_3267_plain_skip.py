@@ -212,6 +212,58 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                     self._assert_missing_entries(source)
                     self.doCleanups()
 
+    def test_skip_distinguishes_paired_marks_from_separate_contractions(self):
+        for mark in ("'", "’", "ʼ", "`", "´"):
+            for text in ("Elle dit|D'accord|d'une voix basse.",
+                         "Elle dit|D’accord, we’ll go|d’un ton calme.",
+                         "Elle dit|D accord|d un ton sec.",
+                         "Elle répéta le code l|Άλφα, appuie sur O|d'une voix basse.",
+                         "Elle répéta le code l|Бета, appuie sur O|d'une voix basse.",
+                         "Le code l|Alpha|s était effacé.",
+                         "Le code l|Άλφα, appuie sur O|d ici.",
+                         "Le code l|Delta, appuie sur O|vite.",
+                         "Le code l|A, puis l|B en rouge."):
+                source = text.replace("|", mark)
+                with self.subTest(source=source):
+                    self._assert_missing_entries(source)
+                    self.doCleanups()
+
+        for source in ("The code was AˮB.", "The code was AߴB."):
+            with self.subTest(source=source):
+                self._assert_missing_entries(source)
+                self.doCleanups()
+
+        for source in ("I don't think it's late.", "O’Brien likes rock’n’roll.", "Voici l'homme qu'il attend."):
+            with self.subTest(source=source):
+                self._assert_saved_and_published(*self._failed_segment(source), source)
+                self.doCleanups()
+
+    def test_skip_checks_the_whole_letter_after_an_elision(self):
+        for mark in ("'", "’", "ʼ"):
+            for name in ("Ṫoole", "T\u0307oole"):
+                source = f"O{mark}{name} closed the door quietly."
+                with self.subTest(source=source):
+                    self._assert_saved_and_published(*self._failed_segment(source), source)
+                    self.doCleanups()
+
+    def test_skip_requires_zero_depth_and_a_vouched_context_for_an_empty_split(self):
+        source = "The path was quiet."
+        harness, path, checkpoint = self._failed_segment(source)
+        before = harness.snapshot()
+        # Isolate each veto on an otherwise empty split. Actual carried
+        # speech usually supplies regions, which already block the fallback.
+        analysis, = script.iter_chunk_quote_analyses([source])
+        self.assertFalse(analysis["regions"])
+        for flag in ("initial_depth", "unverified_quote_split"):
+            with self.subTest(flag=flag), patch.object(
+                    script, "iter_chunk_quote_analyses", return_value=[dict(analysis, **{flag: True})]):
+                response = self._skip(harness, checkpoint)
+                self.assertEqual(422, response.status_code, response.text)
+                self.assertEqual(["missing_entries"], [f["code"] for f in response.json()["detail"]["findings"]])
+                self.assertEqual(before, harness.snapshot())
+                self.assertFalse((harness.root / books.JOURNAL).exists())
+        self._assert_saved_and_published(harness, path, checkpoint, source)
+
     def test_skip_refuses_lone_and_paired_primes(self):
         for mark in "′″‴‵‶‷⁗":
             for source in (f"The strip measured 9{mark}.", f"Miro said {mark}Wait here.{mark} Then Inez left."):
