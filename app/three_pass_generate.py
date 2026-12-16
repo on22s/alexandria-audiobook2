@@ -5256,7 +5256,7 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
         # A reply for a leaf in any vote rules out an outage for that leaf,
         # even when the first fallback supplies the rows we keep.
         outage_positions.intersection_update(
-            position for position, attempt in sample_exhausted if attempt is not None)
+            item[0] for item in sample_exhausted if isinstance(item, tuple) and item[1] is not None)
         if sample_exhausted:
             if fallback is None:
                 fallback_exhausted = sample_exhausted
@@ -5267,9 +5267,11 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
             ballots.append(result)
     if not ballots:
         if kwargs.get("exhaustion_sink") is not None:
-            kwargs["exhaustion_sink"].extend(
-                (position, attempt if position in outage_positions else None)
-                for position, attempt in fallback_exhausted)
+            for item in fallback_exhausted:
+                # Preserve a plain exhaustion flag when no row details were supplied.
+                if isinstance(item, tuple) and item[0] not in outage_positions:
+                    item = (item[0], None)
+                kwargs["exhaustion_sink"].append(item)
         return (fallback, [0.0] * len(fallback)) if fallback else ([], [])
     if len(ballots) == 1:
         return ballots[0], [1.0] * len(ballots[0])
