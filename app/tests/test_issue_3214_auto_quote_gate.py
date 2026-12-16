@@ -1035,6 +1035,79 @@ class AutoQuoteGateTests(unittest.TestCase):
                 rows = [*narrated(HINT), {"type": "SYSTEM", "text": text}]
                 self.assert_split_recovery([HINT + "\n\n" + pause], [rows], 0, True, True)
 
+    def test_single_pause_keeps_exact_neighbours_after_routing_changes(self):
+        for pause in ("‘\u2009！…\u2009’", "‘…—’"):
+            for words in ("Hold, hold!", "Ready ready…"):
+                chunk = f"{pause}\n(The surveyor sighed.) “{words}” she called from the quay."
+                for text in (pause, pause[1:-1].strip()):
+                    for reply in (words, words[:-1]):
+                        rows = [{"type": "SPOKEN", "text": text}, *narrated("(The surveyor sighed.)"),
+                                {"type": "SPOKEN", "text": reply}, *narrated("she called from the quay.")]
+                        for system in (False, True):
+                            self.assert_split_recovery([chunk], [rows], 0, True, system,
+                                                       exact=reply == words, counted=system or reply == words)
+
+    def test_complete_single_pause_may_keep_its_own_pair(self):
+        chunk = "‘…—’\n(The surveyor sighed.) “Hold, hold!” she called from the quay."
+        tail = [*narrated("(The surveyor sighed.)"), {"type": "SPOKEN", "text": "Hold, hold!"},
+                *narrated("she called from the quay.")]
+        for system in (False, True):
+            for role in ("SPOKEN", "SYSTEM", "NARRATOR"):
+                for text in ("‘…—’", "…—", "‘…’", "…—’"):
+                    rows = [{"type": role, "text": text}, *tail]
+                    allowed = role == "SPOKEN" or (role == "SYSTEM" and system)
+                    self.assert_split_recovery([chunk], [rows], 0, allowed and text in ("‘…—’", "…—"), system)
+            # The exact saved comparison on this literal split did not decide the neighbour's role.
+            rows = [{"type": "SPOKEN", "text": "‘…—’"}, tail[0], *narrated("Hold, hold!"), tail[2]]
+            self.assert_split_recovery([chunk], [rows], 0, False, system, exact=True, counted=True)
+
+    def test_dense_pauses_index_the_reply_once(self):
+        from unittest.mock import patch
+
+        for turns in (4, 240):
+            source = " ".join(["The mast creaked. “–...”"] * turns)
+            rows = [row for _ in range(turns) for row in
+                    (*narrated("The mast creaked."), {"type": "SPOKEN", "text": "–..."})]
+            analysis = next(pq.iter_chunk_quote_analyses([source]))
+            self.params.model_system = True
+            with patch.object(pq, "tokens", wraps=pq.tokens) as calls:
+                report = worker.validate_segment_for_params(source, rows, self.params, analysis)
+            self.assertTrue(report["passed"], report["findings"])
+            with self.subTest(turns=turns):
+                self.assertLessEqual(calls.call_count, 12)
+        self.assert_split_recovery([source], [rows], 0, True, True)
+        rows[turns - 1] = narrated("–...")[0]
+        self.assert_split_recovery([source], [rows], 0, False, True)
+
+        # Keep the raw combining mark in the source sequence, even when
+        # the tokenizer composes the word. The printed separators count too.
+        lead = "Mina read _ and __."
+        word = "cafe\u0301"
+        source = f"{lead} 「{word}…」「…?」，「?…」「…–」「{word}」 then turned."
+        rows = [*narrated(lead), {"type": "SPOKEN", "text": word + "……?"}, *narrated("，"),
+                {"type": "SPOKEN", "text": "?……–" + word}, *narrated("then turned.")]
+        self.assert_split_recovery([source], [rows], 0, True, True, exact=False)
+
+    def test_retained_cut_does_not_waive_another_chunks_exact_text(self):
+        chunks = ["“—…", "？ ”\n\n“Ready ready…” murmured the diver.\n\n“—…", "？ ”"]
+        first = [{"type": "SPOKEN", "text": chunks[0]}]
+        last = [{"type": "SPOKEN", "text": chunks[-1]}]
+        for word in ("Ready ready…", "Ready ready"):
+            middle = [{"type": "SPOKEN", "text": "？"}, {"type": "SPOKEN", "text": word},
+                      *narrated("murmured the diver."), {"type": "SPOKEN", "text": "—…"}]
+            self.assert_split_recovery(chunks, [first, middle, last], 1, True, True,
+                                       exact=word.endswith("…"), counted=word.endswith("…"))
+
+        # A pair of single cuts changes the routing of the middle chunk itself.
+        chunks = ["‘–.", "..’\n\n“Ready ready…” murmured the diver.\n\n‘–.", "..’"]
+        first = [{"type": "SPOKEN", "text": chunks[0]}]
+        last = [{"type": "SPOKEN", "text": chunks[-1]}]
+        for word in ("Ready ready…", "Ready ready"):
+            middle = [{"type": "SPOKEN", "text": ".."}, {"type": "SPOKEN", "text": word},
+                      *narrated("murmured the diver."), {"type": "SPOKEN", "text": "–."}]
+            self.assert_split_recovery(chunks, [first, middle, last], 1, True, False,
+                                       exact=word.endswith("…"), counted=word.endswith("…"))
+
     def test_counted_recovery_still_allows_swapped_complete_pauses(self):
         # #3359. Live and counted recovery accept the swap on main. Exact recovery refuses it.
         chunk = "“Tap tap…”“…—”“?…”“…Pull!”"
