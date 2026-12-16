@@ -2468,7 +2468,7 @@ class UnclosedOpenerTest(_ScannerTestCase):
 
                 def frozen_main(value, convention, weak_dash=None, _used=used):
                     _used.append(value)
-                    return _main_get_other_speech_spans(value, convention), []
+                    return _main_get_other_speech_spans(value, convention), [], []
 
                 with patch.object(dialogue_spans, "_other_speech_spans", frozen_main):
                     expected = mark_entries([dict(entry) for entry in entries],
@@ -2573,18 +2573,72 @@ class MarkEntriesTest(_ScannerTestCase):
                         self.assertEqual(row["text"], source[slice(*row["source_span"])])
         for middle in ("Rue lifted the chain. ‘Leave!’ Eli caught her cuff.",
                        "‹Leave!›", "‚Leave!‘", "「待て！」", '"Wait!"', "6′ 3″", "6' wide",
-                       "She said.", "Stop, Rue replied, at once.", "antwortete Rosa.", "と美奈が答えた。", "RUE: Stop.",
-                       "<i>Pause.</i>", "Wait.</em>", "[Pause.]", "— Wait!"):
+                       "She said.", "ha dicho Ana.", "ha respondido Rosa.", "antwortete Rosa.",
+                       "RUE: Stop.", "<i>Pause.</i>", "Wait.</em>", "[Pause.]", "— Wait!",
+                       "﹁Stop!﹂", "﹃Stop!﹄", "〈Stop!〉", "❝Stop!❞", "Wait’ near the wall."):
             with self.subTest(middle=middle):
                 source = f'“Listen.\n\n{middle}\n\nStay here.”'
-                self.assertNotIn((1, len(source) - 1), get_other_speech_spans(source, "paired_quotes"))
+                rows = [dict(text=t, speaker="ADA") for t in ("Listen.", middle, "Stay here.")]
+                marked = mark_entries(rows, source, "paired_quotes")
+                self.assertIs(marked[-1]["spoken"], False)
+                self.assertEqual([source.index("Stay here."), len(source) - 1], marked[-1]["source_span"])
+        for middle in ("Stop, Rue replied, at once.", "と美奈が答えた。", "She said."):
+            source = f'“Listen.\n\n{middle}\n\nStay here.”'
+            self.assertNotIn((1, len(source) - 1), get_other_speech_spans(source, "paired_quotes"))
+        source = '»Listen.\n\nStay here.«\n\n«One.» «Two.» «Three.»'
+        rows = [dict(text=t, speaker="ADA") for t in ("Listen.", "Stay here.")]
+        self.assertIs(mark_entries(rows, source, "paired_quotes")[-1]["spoken"], False)
         for source in ('“\n\nStay here.”', '“Listen.\n\nStay here.\n\n  ”',
                        'She began: “Listen.\n\nStay here.”', '“Listen.\n\nStay here.」',
                        '“Start.\n\n“Listen.\n\nStay here.”',
-                       '“Listen.\n\nStay here. 6”', '“Listen.\n\nStay here.”…'):
+                       '“Listen.\n\nStay here. 6\u202f”', '“Listen.\n\nStay here. 6”', '“Listen.\n\nStay here.”…'):
             with self.subTest(source=source):
-                row, = mark_entries([dict(text="Stay here.", speaker="ADA")], source, "paired_quotes")
-                self.assertIs(row["spoken"], False)
+                rows = [dict(text=t, speaker="ADA") for t in ("Listen.", "Stay here.", "6") if t in source]
+                marked = mark_entries(rows, source, "paired_quotes")
+                self.assertIs(marked[-1]["spoken"], False)
+
+    def test_unreopened_speech_requires_all_rows_to_agree(self):
+        lines = ("Are you ready?", "Rain beat against the roof.", "I am ready.")
+        for opener, closer in (("「", "」"), ("“", "”"), ('"', '"')):
+            for intact in (False, True):
+                source = (opener + lines[0] + (closer if intact else "") + "\n\n"
+                          + lines[1] + "\n\n" + (opener if intact else "") + lines[2] + closer)
+                for speakers in (("ADA", "ADA", "ADA"), ("ADA", "ADA", "BEA"),
+                                 ("ADA", "NARRATOR", "ADA"), ("ADA", "BEA", "ADA"),
+                                 ("ADA", "", "ADA"), ("ADA", "ADA", "NARRATOR")):
+                    with self.subTest(source=source, speakers=speakers):
+                        rows = [dict(text=t, speaker=v) for t, v in zip(lines, speakers)]
+                        marked = mark_entries(rows, source, "paired_quotes")
+                        keep = not intact and speakers == ("ADA", "ADA", "ADA")
+                        self.assertEqual(None if keep else False, marked[1].get("spoken"))
+                        self.assertEqual("other_convention" if keep else None,
+                                         marked[1].get("dialogue_ambiguity"))
+                        mapped, _ = apply_source_narration(marked)
+                        self.assertEqual("ADA" if keep else "NARRATOR", mapped[1]["speaker"])
+                        for row in mapped:
+                            self.assertEqual(row["text"], source[slice(*row["source_span"])])
+        source = "「First.\n\nSecond.」"
+        for speaker, role in (("NARRATOR", "SPOKEN"), ("ADA", "NARRATOR"), ("", "SPOKEN")):
+            rows = [dict(text=t, speaker=speaker, type=role) for t in ("First.", "Second.")]
+            self.assertIs(mark_entries(rows, source, "paired_quotes")[-1]["spoken"], False)
+        source = "「誰か呼んで。\n\nベルが鳴った。\n\n医者が来た。」"
+        for parts in (("ベルが鳴った。",), ("誰か呼んで。", "医者が来た。")):
+            rows = [dict(text=t, speaker="MARA") for t in parts]
+            self.assertIs(mark_entries(rows, source, "paired_quotes")[-1]["spoken"], False)
+
+    def test_an_earlier_measurement_and_ordinary_words_allow_continuation(self):
+        for prefix, marks, last in (('The plank was 7" wide.\n\n', '""', "Stay by the pier."),
+                                    ('The plank measured 7".\n\n', '""', "Stay by the pier."),
+                                    ("", '""', "I called for help twice."),
+                                    ("", "「」", "とても静かな場所を選ぼう。"),
+                                    ("", "「」", "とにかく裏口へ行こう。")):
+            first = "庭の向こうに門がある。" if marks == "「」" else "The pier was quiet."
+            source = f"{prefix}{marks[0]}{first}\n\n{last}{marks[1]}"
+            rows = [dict(text=t, speaker="ADA") for t in (first, last)]
+            mapped, changes = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
+            self.assertEqual([], changes)
+            self.assertEqual(["ADA", "ADA"], [r["speaker"] for r in mapped])
+            self.assertEqual([source.index(last), len(source) - 1], mapped[1]["source_span"])
 
     def test_plain_speech_and_damaged_or_tagged_controls(self):
         # The tagged and punctuated continuations retain main's known
@@ -2601,9 +2655,11 @@ class MarkEntriesTest(_ScannerTestCase):
                 ('「持ってきた？\n\n扉が閉まった。\n\nもちろん。」と美奈が答えた。', "扉が閉まった。", "NARRATOR")):
             with self.subTest(source=source):
                 rows = [dict(text=part, speaker="INE\u0301S" if "Inés" in source else "ADA")]
+                if source.startswith('"Open the hatch.'):
+                    rows.insert(0, dict(text="Open the hatch.", speaker="ADA"))
                 mapped, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
-                self.assertEqual(expected, mapped[0]["speaker"])
-                self.assertEqual(part, source[slice(*mapped[0]["source_span"])])
+                self.assertEqual(expected, mapped[-1]["speaker"])
+                self.assertEqual(part, source[slice(*mapped[-1]["source_span"])])
         source = '"Stay.\n\nRue lifted the chain. ‘Leave!’ Eli caught her cuff.\n\nWait here."'
         rows = [dict(text=t, speaker="ELI") for t in ("Rue lifted the chain.", "Leave!", "Eli caught her cuff.")]
         mapped, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
@@ -6595,6 +6651,29 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         self.assertEqual([fronted[1:-1]], _spoken_texts(fronted))
         nested = lead + speech + '\n\n"and keep running." she said.'
         self.assertEqual(['A', 'b,', speech[1:] + '\n\n"and keep running.'], _spoken_texts(nested))
+
+    def test_mixed_close_requires_a_report_and_an_independent_turn(self):
+        lead = '"A\n"n" b," she said. '
+        speech = '"The tide was rising.\n\n"I could see the “reef"'
+        for suffix, reply, release in (
+                ("she murmured softly.", "Turn north,", True),
+                ("With a sigh, Ada said.", "Turn north,", True),
+                ("In a whisper, Rosa replied.", "Turn north,", True),
+                ("just off the bow.", "Turn north,", False),
+                ("very clearly,", "beneath the water,", False),
+                ("she said.", "beneath the water,", False),
+                ("she said, and we left.", "Turn north,", False),
+                ("she said. I kept moving.", "Turn north,", False),
+                ("she said,", "Turn north,", False)):
+            with self.subTest(suffix=suffix, reply=reply):
+                body = speech + " " + suffix + '\n\n"' + reply + '"'
+                source = lead + body + ' he said.'
+                expected = [speech[1:-1], reply] if release else [body[1:-1]]
+                self.assertEqual(["A", "b,"] + expected, _spoken_texts(source))
+                _, row = mark_entries([dict(text=t, speaker="ADA") for t in ("reef", suffix)],
+                                      source, "paired_quotes")
+                self.assertIs(row["spoken"], not release)
+                self.assertEqual(source.rindex(suffix), row["source_span"][0])
 
     def test_damage_within_one_paragraph_leaves_its_verse_intact(self):
         # The paragraph starts with a curly quote, but the speech with
