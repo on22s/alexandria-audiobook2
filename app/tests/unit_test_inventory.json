@@ -18099,6 +18099,7 @@
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_interrupted_copy_is_whole_words_in_one_paragraph"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_interrupted_copy_keeps_the_fused_run_rules"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_interrupted_copy_may_start_or_end_inside_a_body"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_interrupted_copy_survives_a_change_of_quote_style"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_invisible_range_rescue_survives_a_fold_anywhere_in_the_book"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_invisible_word_boundary_keeps_a_range_marked"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_okay_rewrite_beside_ok_still_blocks"

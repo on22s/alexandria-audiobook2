@@ -3063,6 +3063,15 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                     self._assert_capacity(source, line, 2, 2)
                     self._assert_capacity(source, line, 3, 2)
 
+    def test_an_interrupted_copy_survives_a_change_of_quote_style(self):
+        # The closing scan for “Wait must stop before the next quotation.
+        # Otherwise the final ” swallows the break between Go and home (#3318).
+        for ending in ('«home!»', '"home!"'):
+            with self.subTest(ending=ending):
+                source = f'“Go home!” “Wait “Go,” she said, {ending} She left.”'
+                self._assert_capacity(source, "Go home.", 2, 2)
+                self._assert_capacity(source, "Go home.", 3, 2)
+
     def test_two_interrupted_copies_whose_ends_touch_are_two_copies(self):
         """Touching ends never make a third copy or merge two into one (#2724).
 
