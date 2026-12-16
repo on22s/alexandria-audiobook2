@@ -2234,7 +2234,7 @@ def _paired_spans(text):
             runs = narration_breaks(opener)
             possible = _get_possible_speeches(text) if runs else {}
 
-            def pair(positions, reopens, stops, narration):
+            def pair(positions, reopens, stops, narration, possible=possible):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
 
                 Only an opener-shaped mark may pair across a break in `stops`,
