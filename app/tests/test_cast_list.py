@@ -130,7 +130,8 @@ class CastListTest(unittest.TestCase):
         self.assertFalse(os.path.exists(out))
 
     def test_unparseable_reply_writes_nothing(self):
-        code, out = self.run_main(_Client(content="Here are the characters: Holmes."))
+        with patch("generate_script.get_response_log_path", return_value=os.path.join(self.dir, "responses.log")):
+            code, out = self.run_main(_Client(content="Here are the characters: Holmes."))
         self.assertEqual(1, code)
         self.assertFalse(os.path.exists(out))
 
