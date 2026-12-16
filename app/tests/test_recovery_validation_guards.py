@@ -81,7 +81,7 @@ class AdmissionGapRaces(unittest.TestCase):
         before = self._protected(harness)
         mutate(harness, state_path)
         if entries is None:
-            entries = _payloads()['attribute']
+            entries = ([{'n': 0, 'speaker': 'MIREILLE'}] if cast else [{'n': 0, 'speaker': 'MIRA'}])
         try:
             result = script.apply_manual_recovery(entries, 'manual',
                                                   admission_selection=selection,
@@ -126,7 +126,7 @@ class AdmissionGapRaces(unittest.TestCase):
         app.include_router(script.router)
         with TestClient(app) as client:
             response = client.post('/api/generate_script/inject',
-                                   json={'entries': _payloads()['attribute']})
+                                   json={'entries': [{'n': 0, 'speaker': 'MIRA'}]})
         harness.states['script']['running'] = False
         after = self._protected(harness)
         self.assertEqual(409, response.status_code, response.text)
@@ -142,10 +142,8 @@ class AdmissionGapRaces(unittest.TestCase):
             digest = hashlib.sha256(harness.source.read_bytes()).hexdigest()
             (harness.root / 'script_run_cast.json').write_bytes(json.dumps(
                 {'cast': [{'name': 'MIRA', 'aliases': ['RACED']}]}).encode())
-        entries = _payloads()['attribute']
-        entries[0]['speaker'] = 'MIREILLE'
         self._gap_case('race/admission-gap/cast', replace_cast, cast=True,
-                       expected_status=409, entries=entries)
+                       expected_status=409, entries=[{'n': 0, 'speaker': 'MIREILLE'}])
 
 
 CHILD_ADMISSION = r'''
@@ -307,7 +305,7 @@ class ProcessDeathMatrix(unittest.TestCase):
                 before = (checkpoint.read_bytes(), manifest.read_bytes(),
                           Path(receipt_path).read_bytes())
                 result = self._child(CHILD_RECOVERY, harness.root, boundary,
-                                     entries=_payloads()['attribute'])
+                                     entries=[{'n': 0, 'speaker': 'MIRA'}])
                 self.assertEqual(code, result.returncode, result.stdout + result.stderr)
                 after = (checkpoint.read_bytes(), manifest.read_bytes(),
                          Path(receipt_path).read_bytes())

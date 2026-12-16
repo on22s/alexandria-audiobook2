@@ -28,7 +28,8 @@ from llm_provider import (make_llm_client, make_run_client, merge_provider_extra
                           get_completion_sampling_options)
 from llm_provider import classify_llm_error, get_retry_delay, get_run_model_binding, get_run_fingerprint_identity
 from llm_provider import (FailoverClient, RunProfileChanged, RunRequestAdmissionError,
-                          get_reasoning_effort_error, is_failover_eligible)
+                          get_reasoning_effort_error, is_failover_eligible, get_script_refusal,
+                          is_transport_failure)
 from chunk_quality import (validate_chunk_quality, is_trigram_only_near_miss, is_segment_near_miss,
                            get_near_miss_rank, get_chunk_schema_findings)
 from validation_reporting import format_validation_findings, get_log_safe_value, get_text_fingerprint
@@ -2023,6 +2024,11 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 error_details = {"category": category, "status_code": None, "retryable": False}
             else:
                 error_details = classify_llm_error(e)
+                refusal = get_script_refusal(e)
+                if refusal and error_details["category"] not in ("reasoning_effort", "context_budget"):
+                    error_details = {"category": refusal, "status_code": error_details["status_code"],
+                                     "retryable": False, "permanent": True,
+                                     "message_key": f"error.llm.{refusal}"}
             # HTTP exceptions include the provider body. Only classifier-owned
             # text may reach a checkpoint, the recovery panel or the task log.
             diagnostic = error_details.get("error", error_details["category"])
@@ -2057,6 +2063,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                   "error": f"{type(e).__name__}: {diagnostic}",
                                   **{key: error_details[key] for key in ("message_key", "message_values", "permanent")
                                      if key in error_details},
+                                  **({"transport_failure": True} if is_transport_failure(e)
+                                     and not provider_response_received else {}),
                                   "error_category": error_details["category"],
                                   "http_status": error_details["status_code"],
                                   "retryable": error_details["retryable"],

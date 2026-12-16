@@ -32,7 +32,7 @@ from types import MappingProxyType
 from core import llm_timeout_seconds
 from source_encoding import read_source_text, get_normalized_source_newlines
 from llm_provider import (make_llm_client, make_run_client, get_effective_authorization,
-                          get_run_model_binding,
+                          apply_script_split_policy, get_run_model_binding,
                           get_run_fingerprint_identity, get_provider_extra_body)
 from llm_request_budget import get_prompt_token_estimate
 
@@ -1153,6 +1153,7 @@ def get_exhausted_runtime_batch_ranges(client, batch, attempts):
     return []
 
 
+@apply_script_split_policy()
 def attribute_batch(client, model_name, frozen_batch, params, roster,
                     max_retries=3, on_exhaustion="fail", neighbor_contexts=None,
                     attempt_observer=None, source_text=None,
@@ -1737,6 +1738,7 @@ def _is_row_mark_paragraph_final_closer(chunk, row, index, predicate=None):
     return True
 
 
+@apply_script_split_policy()
 def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                   label, max_retries, near_miss_sink, validate=None,
                   attempt_observer=None, retry_decider=None, quote_analysis=None, piece_start=0):
@@ -2321,17 +2323,11 @@ def _repair_split_join(parts, pieces, analysis, findings):
     return repaired
 
 
-def is_unsplittable_api_failure(attempts, *, include_retryable):
-    """A refusal to retry the same request does not rule out a smaller one."""
+def is_permanent_script_failure(attempts):
+    """A mixed history can still benefit from subdivision."""
     return bool(attempts) and all(
         attempt.get("outcome") == "api_error"
-        and not attempt.get("provider_response_received")
-        and attempt.get("http_status") != 413
-        and (attempt.get("permanent")
-             or attempt.get("error_category") in ("auth", "not_found", "reasoning_effort",
-                                                 "profile_changed", "request_admission")
-             or attempt.get("http_status") in (405, 410)
-             or (include_retryable and attempt.get("retryable") is True))
+        and (attempt.get("permanent") or attempt.get("error_category") == "reasoning_effort")
         for attempt in attempts)
 
 
@@ -2397,7 +2393,7 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         # accepted in one call; splitting it to the 800-character floor could
         # cost dozens more for the same warning (#1921).
         return _resolved_near_miss(near_miss, resolution_sink)
-    if is_unsplittable_api_failure(attempt_sink[first_attempt:], include_retryable=False):
+    if is_permanent_script_failure(attempt_sink[first_attempt:]):
         return exhausted(attempt_sink[-1:])
     parts = split_failed_chunk(chunk)
     if not parts:
@@ -4321,15 +4317,20 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     elapsed_s = dict(state.get("elapsed_s", {})) if state else {}
     diagnostic_failures = list(state.get("diagnostic_failures", [])) if state else []
     if state:
-        # A new attempt retries unresolved attribution while keeping accepted rows.
-        diagnostic_failures = [failure for failure in diagnostic_failures
-                               if failure.get("pass") != "attribute"]
         # A kept, quality-rejected attribution is flagged, not verified. Leave it
         # pending so the scheduler retries it instead of skipping a populated row
         # and trapping the run in an incomplete checkpoint (#2158 follow-up).
         retry_attribution = {index for index, entry in enumerate(named)
                              if isinstance(entry, dict)
                              and entry.get("attribution_unchecked")}
+        # Diagnostic fallback writes UNKNOWN without an unchecked flag.
+        # Consume the saved indices before clearing the old failure records.
+        retry_attribution.update(failure["entry"] for failure in diagnostic_failures
+                                 if failure.get("pass") == "attribute"
+                                 and type(failure.get("entry")) is int
+                                 and 0 <= failure["entry"] < len(named))
+        diagnostic_failures = [failure for failure in diagnostic_failures
+                               if failure.get("pass") != "attribute"]
         for index in retry_attribution:
             named[index] = None
         retry_instructions = {index for index, entry in enumerate(annotated)
@@ -4567,13 +4568,14 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         elif params.pass1_format == "compact" and not by_marks:
             # #744: try compact labels only at the top level. An ordinary
             # prompt can repair a bad answer but not a permanent API refusal.
-            seg = segment_chunk_compact(client, model_name, chunks[i], params,
-                                        attempt_sink=attempts, quote_analysis=quote_analyses[i])
+            with apply_script_split_policy():
+                seg = segment_chunk_compact(client, model_name, chunks[i], params,
+                                            attempt_sink=attempts, quote_analysis=quote_analyses[i])
             for attempt in attempts[attempts_before:]:
                 observe_reasoning(attempt)
             if seg:
                 _record_resolution(sink, "compact")
-            elif is_unsplittable_api_failure(attempts[attempts_before:], include_retryable=False):
+            elif is_permanent_script_failure(attempts[attempts_before:]):
                 blockers.append(attempts[-1])
             else:
                 print(f"  chunk {i + 1}/{len(chunks)}: compact labels not accepted; "
@@ -4666,7 +4668,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             cause = ", ".join(codes)
             if key := blockers[-1].get("message_key"):
                 cause += f" ({key})"
-            status = blockers[-1].get("http_status")
+            status = blockers[-1].get("http_status") if is_permanent_script_failure(blockers) else None
             if isinstance(status, int):
                 cause += f" (HTTP {status}"
                 try:
@@ -4864,11 +4866,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     failure = None
                 if failure or exhausted:
                     batch_attempts = attempts[attempt_start:]
-                    unavailable = is_unsplittable_api_failure(batch_attempts, include_retryable=True)
-                    # Keep and fallback can return rows even if the provider
-                    # never answered. Apply the same decision as raised failures.
                     api_only = batch_attempts and all(a.get("outcome") == "api_error" for a in batch_attempts)
-                    if not unavailable and len(current) > 1 and (failure or api_only):
+                    unavailable = api_only and all(a.get("transport_failure") for a in batch_attempts)
+                    if (failure and len(current) > 1 and not unavailable
+                            and not is_permanent_script_failure(batch_attempts)):
                         midpoint = len(current) // 2
                         print(f"  Attribution batch exhausted; subdividing "
                               f"{len(current)} -> {midpoint} + {len(current) - midpoint}")
