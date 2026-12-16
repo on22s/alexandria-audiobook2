@@ -234,7 +234,8 @@ from review_script import (get_review_batching, get_review_entry_windows,
                            get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
                            DEFAULT_CONTEXT_ENTRIES)
 from utils import atomic_json_write, safe_load_json, secure_filename
-from voice_storage import raise_book_fault as _raise_script_book_fault, translate_voice_storage_errors
+from voice_storage import (raise_book_fault as _raise_script_book_fault, translate_book_storage_errors,
+                           translate_voice_storage_errors)
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -6223,7 +6224,8 @@ def _require_failed_unit(chunk):
 @router.get("/api/generate_script/recovery/detail")
 async def generate_script_recovery_detail():
     """The failed chunk in full: attempts, source, prompt, retry profile."""
-    return await asyncio.to_thread(ensure_script_recovery_response, detail_only=True)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(ensure_script_recovery_response, detail_only=True)
 
 
 @router.post("/api/generate_script/inject")
@@ -8047,7 +8049,8 @@ async def get_annotated_script():
     No SPA caller - intentionally kept as a programmatic/curl-accessible
     read endpoint (exercised by test_api.py's test_get_annotated_script).
     """
-    return await asyncio.to_thread(_get_annotated_script_sync)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_annotated_script_sync)
 
 
 def _get_annotated_script_sync():
@@ -8060,7 +8063,8 @@ def _get_annotated_script_sync():
 
 @router.get("/api/annotated_script/diff")
 async def get_annotated_script_diff():
-    return await asyncio.to_thread(_ensure_annotated_script_diff)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_annotated_script_diff)
 
 
 def _ensure_annotated_script_diff(*, expected_source_sha256=None):
@@ -8300,6 +8304,7 @@ async def get_delivery_review():
     try:
         return await asyncio.to_thread(ensure_delivery_review_response)
     except (OSError, ValueError) as exc:
+        _raise_script_book_fault(exc)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
