@@ -587,7 +587,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                          "They listened to his", "She overheard the", "We listened for the", "She wrote the word"):
                 written = lead == "She wrote the word"
                 words, ending = ("sorry", "twice.") if written else (command, tail)
-                if lead == "She heard that":
+                if lead in ("She heard that", "She overheard the", "We listened for the"):
                     ending = "that carried down the hall."
                 chunk = f'?’\n\n{lead} "{words}" {ending}'
                 for kind in ("SPOKEN", "NARRATOR"):
@@ -661,16 +661,29 @@ class AutoQuoteGateTests(unittest.TestCase):
                         self.assert_pause_reply(f"{line}\n\n‘—", [*rows, {"type": "SPOKEN", "text": "—"}], False,
                                                 system=system, after="…’ Kito waited.")
 
+        # A lexical label is written evidence even before a relative clause.
+        chunk = '?’\n\nShe wrote the word "Stop!" which filled the page.'
+        for kind in ("SPOKEN", "NARRATOR"):
+            rows = [{"type": "SPOKEN", "text": "?"}, *narrated("She wrote the word"), {"type": kind, "text": "Stop!"},
+                    *narrated("which filled the page.")]
+            self.assert_pause_reply(chunk, rows, kind == "NARRATOR", before=before)
+
     def test_grouped_row_keeps_the_exact_source_mark_sequence(self):
-        for first, middle, last in (("Gale…", "…—", "—…"), ("Gale…", "…–", "–…"), ("Gale…", "?…", "…?!"),
-                                    ("Gale…", "…？", "—…"), ("行け……", "…—", "—…"), ("Gale…", "—…?", "…—")):
+        for first, middle, last, after in (
+                ("Gale…", "…—", "—…", ""), ("Gale…", "…–", "–…", ""), ("Gale…", "?…", "…?!", ""),
+                ("Gale…", "…？", "—…", ""), ("行け……", "…—", "—…", ""), ("Gale…", "—…?", "…—", ""),
+                ("Gale—", "?…", "…?!", ""), ("Gale!", "……", "…?", ""), ("Gale", "?…", "…?!", ""),
+                ("Gale…", "…—", "—…", "…Gale"), ("Gale", "?…", "…?!", "—Gale")):
             for opener, closer in ("「」", "“”"):
-                chunk = f"Tamar stepped forward. {opener}{first}{closer}{opener}{middle}{closer}{opener}{last}{closer} she called."
+                turns = [first, middle, last, *([after] if after else [])]
+                chunk = f"Tamar stepped forward. {''.join(opener + turn + closer for turn in turns)} she called."
                 for system in (False, True):
-                    for spoken in ([first + middle + last], [first, middle, last]):
+                    for spoken in (["".join(turns)], turns):
                         rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
                                 *narrated("she called.")]
-                        self.assert_pause_reply(chunk, rows, True, system=system)
+                        # Joining two worded turns into one row is refused live on main as well.
+                        live = not after or len(spoken) > 1
+                        self.assert_pause_reply(chunk, rows, live, exact=True, counted=True, system=system)
 
     def test_grouped_row_refuses_a_short_reordered_or_narrated_sequence(self):
         for first, middle, last in (("Gale…", "…—", "—…"), ("Gale…", "?…", "…?!"), ("行け……", "…—", "—…")):
