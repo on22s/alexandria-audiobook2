@@ -1263,6 +1263,54 @@ class AutoQuoteGateTests(unittest.TestCase):
                             changed = [edit if row == label else row for row in saved[0]]
                             self.assert_worker_recovery(chunks, [changed], resolutions, exact=False, counted=False)
 
+    def test_nested_label_keeps_its_literal_marks_beside_a_padded_pause(self):
+        pause = "‘\u2002—...\u2002’"
+        chunks = [f"Iona: “Turn «slowly» now!”\n\n{pause}"]
+        for words in ("Turn «slowly» now!", "Turn slowly now!"):
+            turn = {"type": "SPOKEN", "text": words, "source_label": "Iona"}
+            rows = [turn, {"type": "SPOKEN", "text": "—..."}]
+            for edit in (dict(turn, text=words[:-1]), dict(turn, source_label="Rin"),
+                         dict(turn, text="Turn quickly now!")):
+                with self.subTest(words=words, edit=edit):
+                    saved = self.assert_worker_prefix(chunks, rows, system=False, retry=[edit, rows[1]], exact=False)
+                    self.assertEqual(saved, rows)
+
+    def test_saved_joined_pause_keeps_the_dots_on_its_cut_half(self):
+        pause = "‘\u00a0…—\u00a0’"
+        word = {"type": "SPOKEN", "text": "Spin, spin…"}
+        for reverse in (False, True):
+            chunks = [f"“Spin, spin…” {pause}「..", ".！」"] if reverse else ["“.", f"..?”{pause} “Spin, spin…”"]
+            half = "「.." if reverse else "..?”"
+            other = [{"type": "SPOKEN", "text": chunks[int(reverse)]}]
+            joined = pause + half if reverse else half + pause
+            for system in (False, True):
+                for text, role in ((joined, "SPOKEN"), (joined, "NARRATOR"), (half, "SPOKEN"),
+                                   (half + pause if reverse else pause + half, "SPOKEN")):
+                    marks = {"type": role, "text": text}
+                    batches = [[word, marks], other] if reverse else [other, [marks, word]]
+                    with self.subTest(reverse=reverse, text=text, role=role, system=system):
+                        good = text == joined and role == "SPOKEN"
+                        self.assert_split_recovery(chunks, batches, int(not reverse), False, system,
+                                                   exact=good, counted=good)
+
+    def test_adjacent_single_pauses_at_a_cut_keep_separate_spoken_rows(self):
+        pause = "‘\u2002—...\u2002’"
+        word = {"type": "SPOKEN", "text": "Spin, spin…"}
+        for reverse in (False, True):
+            chunks = [f"“Spin, spin…” {pause}‘—", "...!’"] if reverse else ["‘—", f"...!’{pause} “Spin, spin…”"]
+            target = int(not reverse)
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[target]
+            for keep in (True, False):
+                half = ("‘—" if keep else "—") if reverse else ("...!’" if keep else "...!")
+                edge = {"type": "SPOKEN", "text": half}
+                mark = {"type": "SPOKEN", "text": pause if keep else "—..."}
+                rows = [word, mark, edge] if reverse else [edge, mark, word]
+                for change in (None, mark, edge):
+                    reply = [dict(row, type="NARRATOR") if row is change else row for row in rows]
+                    with self.subTest(reverse=reverse, reply=reply):
+                        report = worker.validate_segment_for_params(chunks[target], reply, self.params, analysis)
+                        self.assertEqual(report["passed"], change is None, report["findings"])
+
     def test_invented_speaker_beside_a_pause_still_survives_counted_recovery(self):
         # #3367. Both trees currently keep a cue the source never printed.
         chunks = ["‘\u2009！…\u2009’\n\n(The surveyor sighed.) “Hold, hold!” she called from the quay.", "Rain fell."]
