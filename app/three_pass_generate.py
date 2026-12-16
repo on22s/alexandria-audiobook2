@@ -4929,7 +4929,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             "reason": str(exc),
             "attempts": attempts[in_flight["attempt_start"]:][-20:]})
         emit_manifest("failed", failed_pass="attribute")
-        if "LLM unavailable" in str(exc):
+        if on_exhaustion != "fail" and "LLM unavailable" in str(exc):
             raise RuntimeError(str(exc)) from exc
         raise
     elapsed_s["attribute"] = attr_base + time.time() - attr_start

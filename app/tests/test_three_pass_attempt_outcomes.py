@@ -226,7 +226,7 @@ class ProviderSplitTests(unittest.TestCase):
         params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off')
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as log:
             output = str(Path(tmp) / 'book.json')
-            with self.assertRaises((RuntimeError, tp.PassExhausted)) as caught:
+            with self.assertRaises(tp.PassExhausted) as caught:
                 tp.run_three_pass(client, 'fixture', '"First." "Second." "Third."', params, 6000,
                                   output_path=output, cast=_load_orchestration_fixture_cast())
             checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())

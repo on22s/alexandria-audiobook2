@@ -483,7 +483,8 @@ class ControlAndRecoveryMatrix(unittest.TestCase):
         fail = ('attribute',)
         observed = {}
         def act(harness, detail):
-            entries = [{'n': index, 'speaker': 'MIRA'} for index in detail.json()['batch_indices']]
+            self.assertEqual([0, 1, 2, 3], detail.json()['batch_indices'])
+            entries = _payloads()['attribute']
             response = harness.api('post', '/api/generate_script/inject', {'entries': entries})
             observed['status'] = response.status_code
             return {'route': 'inject', 'status': response.status_code}
@@ -692,7 +693,7 @@ class FullStageActionMatrix(unittest.TestCase):
                 if stage == 'attribute' else None
             if expected_speakers is not None:
                 for index in case['inputs'].get('failed_indices') or []:
-                    if 0 <= index < len(expected_speakers):
+                    if control['checkpoint']['segmented'][index]['type'] == 'SPOKEN':
                         expected_speakers[index] = 'UNKNOWN'
             if expected_speakers is not None:
                 comparison['expected_speakers'] = expected_speakers
@@ -948,8 +949,7 @@ class SpecIdentityAndGuardMatrix(unittest.TestCase):
             if route == 'recovery/detail':
                 response = client.get('/api/generate_script/recovery/detail')
             elif route == 'inject':
-                response = client.post('/api/generate_script/inject', json={'entries': [
-                    {'n': index, 'speaker': 'MIRA'} for index in detail['batch_indices']]})
+                response = client.post('/api/generate_script/inject', json={'entries': _payloads()['attribute']})
             else:
                 response = client.post('/api/generate_script/skip', json={})
         after = harness.snapshot()
@@ -1019,8 +1019,7 @@ class SpecIdentityAndGuardMatrix(unittest.TestCase):
         app = FastAPI()
         app.include_router(script.router)
         with TestClient(app) as client:
-            response = client.post('/api/generate_script/inject', json={'entries': [
-                {'n': index, 'speaker': 'MIRA'} for index in detail['batch_indices']]})
+            response = client.post('/api/generate_script/inject', json={'entries': _payloads()['attribute']})
         harness.states['script']['running'] = False
         after = harness.snapshot()
         self.assertEqual(409, response.status_code, response.text)
@@ -1066,9 +1065,8 @@ class SpecIdentityAndGuardMatrix(unittest.TestCase):
                                 (harness.root / 'config.json').read_bytes()).hexdigest()}
                 with patch.object(script, 'apply_book_state_locked', side_effect=racing):
                     with self.assertRaises(HTTPException) as raised:
-                        script.apply_manual_recovery([
-                            {'n': index, 'speaker': 'MIRA'} for index in detail['batch_indices']],
-                            'manual', admission_snapshot=snapshot)
+                        script.apply_manual_recovery(_payloads()['attribute'], 'manual',
+                                                     admission_snapshot=snapshot)
                 after = self._protected(harness)
                 self.assertEqual(409, raised.exception.status_code)
                 self.assertEqual(before, after)
