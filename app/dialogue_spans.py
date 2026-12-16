@@ -2073,25 +2073,83 @@ def _get_low_high_pairs(text, closes, inches):
     return pairs
 
 
-def _is_unreopened_pair(text, start, end):
-    """Can two adjacent marks enclose two paragraphs without a repeated opener?
+# With no repeat marks, a complete third-person past event between the two
+# ends can be a narrator paragraph. Do not extend a doubtful turn over it.
+_NARRATIVE_EVENT = re.compile(
+    r"(?:(?:The|A|An)\s+)?([A-Za-z][\w'-]*)\s+"
+    r"(?:[a-z]{2,}ed|was|were|had|came|fell|left|ran|rang|rose|said|sat|stood|went)\b[^.!?]*\."
+    r"|(?!私|僕|俺|あなた|君)[^。！？がは]+[がは][^。！？]+[ただ]。")
 
-    This is enough to doubt narration, but not to certify speech (#3048).
-    A separate paragraph between the two is still a narration break.
-    """
-    opener = text[start]
-    if opener not in '"＂“「『' or text[end] not in _closer_marks(opener):
-        return False
-    if opener == text[end] and not (is_opener_shaped(text, start) and _is_closer_shaped(text, end)):
-        return False
-    if _PAIRED_MARK_RE.search(text, start + 1, end):
+
+def _is_unreopened_pair(text, start, end):
+    """Can an open quote extend over these paragraphs without a repeat mark?"""
+    if is_number_char(text[end - 1]) and is_measurement_continuation(text, end):
         return False
     gap = BLANK_LINE.search(text, start + 1, end)
     if not gap or not _NON_WHITESPACE.search(text, start + 1, gap.start()):
         return False
-    second = _NON_WHITESPACE.search(text, gap.end(), end)
-    return (second is not None and not BLANK_LINE.search(text, second.start(), end)
-            and not (is_number_char(text[end - 1]) and is_measurement_continuation(text, end)))
+    while body := _NON_WHITESPACE.search(text, gap.end(), end):
+        gap = BLANK_LINE.search(text, body.start(), end)
+        if not gap:
+            return True
+        event = _NARRATIVE_EVENT.fullmatch(text[body.start():gap.start()].rstrip())
+        if event and (not event[1] or event[1].lower() not in _DASH_OTHER_PERSON):
+            return False
+    return False
+
+
+def _get_possible_speeches(text):
+    """Map doubtful openers to exclusive ends, without adding convention votes.
+
+    A balanced inner term within a paragraph leaves its outer opener live.
+    An independent quote or a damaged inner pair breaks that chain. Straight
+    marks can introduce a glued reply even when they also look like closers.
+    """
+    possible = {}
+    pending = []
+    for match in _PAIRED_MARK_RE.finditer(text):
+        at = match.start()
+        mark = text[at]
+        straight = mark in '"＂'
+        opens = is_speech_opener_shaped(text, at) if straight else mark in "“「『"
+        # A lone full stop outside a closing quote is not a glued reply.
+        if (straight and opens and _is_closer_shaped(text, at)
+                and text.startswith(".", at + 1) and (at + 2 == len(text) or text[at + 2].isspace())):
+            opens = False
+        if pending:
+            start = pending[-1]
+            opener = text[start]
+            if mark in _closer_marks(opener) and (not straight or (
+                    not opens and _is_closer_shaped(text, at))):
+                pending.pop()
+                if BLANK_LINE.search(text, start + 1, at):
+                    if _is_unreopened_pair(text, start, at):
+                        possible[start] = at
+                    pending.clear()
+                elif pending:
+                    # A paragraph of its own is a new turn. An attached
+                    # suffix can make a leading quote a term (『赤』を…).
+                    before = _get_breaks_before(text, start)[0]
+                    if (text[before - 1] in ":："
+                            or (BLANK_LINE.search(text, before, start)
+                                and (at + 1 == len(text) or text[at + 1].isspace()))):
+                        pending.clear()
+                continue
+            if opener in '"＂' and mark == "”" and _is_closer_shaped(text, at):
+                # An isolated OCR close can bound this turn, never the next.
+                if (BLANK_LINE.match(text, _skip_spaces(text, at + 1))
+                        and not BLANK_LINE.search(text, start + 1, at)
+                        and _has_word_character(text, start + 1, at)):
+                    possible[start] = at
+            if opener == mark and straight and opens and not text[at - 1].isspace():
+                gap = BLANK_LINE.search(text, start + 1, at)
+                if gap and _NON_WHITESPACE.search(text, start + 1, gap.start()):
+                    possible[start] = gap.start()
+            if not opens or any(text[pos] == mark for pos in pending):
+                pending.clear()
+        if opens:
+            pending.append(at)
+    return possible
 
 
 def _paired_spans(text):
@@ -2174,6 +2232,7 @@ def _paired_spans(text):
             # across a paragraph break.
             blank_lines = [at for at, _after in prepare()[0]]
             runs = narration_breaks(opener)
+            possible = _get_possible_speeches(text) if runs else {}
 
             def pair(positions, reopens, stops, narration):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
@@ -2202,7 +2261,7 @@ def _paired_spans(text):
                     if not _is_unbroken(narration, start, end):
                         # A possible continuation cannot certify speech, but
                         # its closer must not open a pair over the next tag.
-                        index = candidate_index + 1 if _is_unreopened_pair(text, start, end) else index + 1
+                        index = candidate_index + 1 if possible.get(start) == end else index + 1
                         continue
                     if (not is_opener_shaped(text, start)
                             and not _is_unbroken(stops, start, end)):
@@ -2309,10 +2368,13 @@ def _paired_spans(text):
                     if end not in claimed or not _has_break_between(blank_lines, begin - 1, end):
                         continue
                     previous = get_marks()[bisect_left(get_marks(), end) - 1]
-                    # A later straight closer could still enclose a nested term.
+                    # A term at the end of a paragraph can still be nested
+                    # when the next paragraph reopens the outer speech.
+                    boundary = _paragraph_end(text, end)
                     if (text[previous] == "“" and previous not in paragraph_starts
                             and _is_closer_shaped(text, end)
-                            and text.find(opener, end + 1, _paragraph_end(text, end)) == -1):
+                            and _NON_WHITESPACE.search(text, end + 1, boundary)
+                            and text.find(opener, end + 1, boundary) == -1):
                         claimed.discard(end)
             if count_failures(pairs, positions, lambda position: 0):
                 # #2507 repairs only a paragraph whose marks main cannot all
@@ -3272,16 +3334,10 @@ def _other_speech_spans(text, convention, weak_dash=None):
     if convention != "paired_quotes":
         spans += pairs
         return spans, []
-    # An unreopened quote gets no convention vote. Keep both paragraphs
-    # ambiguous without extending past the closing mark or into another pair.
-    previous = None
-    for match in _PAIRED_MARK_RE.finditer(text):
-        at = match.start()
-        if (previous is not None and previous not in primary_delimiters
-                and at not in primary_delimiters and not inside_primary(previous, previous)
-                and _is_unreopened_pair(text, previous, at)):
-            spans.append((previous + 1, at))
-        previous = at
+    for start, end in _get_possible_speeches(text).items():
+        if (start not in primary_delimiters and end not in primary_delimiters
+                and not inside_primary(start, start)):
+            spans.append((start + 1, end))
     no_body = []
     for start, end in _unclosed_opener_spans(text, pairs, inside_primary):
         # An opener with no paragraph body is not speech. Without this an
@@ -3305,8 +3361,9 @@ def get_other_speech_spans(text, convention):
 
     Only used to stop calling such a line narration; it is never marked spoken
     from this, because which convention carries a book's dialogue is counted
-    by detect_convention, not guessed here. Spans do not cross a blank line,
-    and an unclosed opener with no paragraph body yields no span.
+    by detect_convention, not guessed here. A balanced speech can span blank
+    lines even without repeated openers. An unclosed opener with no
+    paragraph body yields no span.
     """
     return _other_speech_spans(text, convention)[0]
 
