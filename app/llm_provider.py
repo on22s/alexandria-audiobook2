@@ -8,7 +8,7 @@ profile settings, while a call's explicit options still take precedence.
 
 import logging
 import os
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
 import random
@@ -159,6 +159,16 @@ _EFFORT_REFUSAL = re.compile(
     rf"|Conflicting thinking settings: enable_thinking=false with reasoning_effort={_EFFORT_LEVEL}")
 
 
+def _get_script_response_body(response):
+    # This extra read must never replace the SDK's retry decision. Any stream
+    # or decoder failure leaves us without evidence of a permanent refusal.
+    with suppress(Exception):
+        if not response.is_closed:
+            response.read()
+        return response.json(object_pairs_hook=get_unique_json_object)
+    return None
+
+
 def get_script_refusal(error):
     """Require one unambiguous cause across the original wire envelope."""
     attempt = _script_attempt.get()
@@ -173,11 +183,11 @@ def get_script_refusal(error):
                 or response.headers.get("retry-after") not in (None, "0")
                 or response.headers.get("retry-after-ms") not in (None, "0")):
             return None
-        try:
-            # Parse the wire bytes before the SDK can collapse duplicate keys.
-            body = response.json(object_pairs_hook=get_unique_json_object)
-        except ValueError:
-            return None
+        body = _get_script_response_body(response)
+        if isinstance(error, httpx2.Response):
+            # The effort diagnostic can reuse the checked envelope without
+            # decoding the same response again during the retry decision.
+            error = SimpleNamespace(status_code=status, body=body)
     else:
         body = getattr(error, "body", None)
 
@@ -255,7 +265,7 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
     def _should_retry(self, response):
         if getattr(response, "status_code", None) in _DETERMINISTIC_ERROR_STATUSES:
             return False
-        if response.status_code == 500 or (_script_attempt.get() is not None and response.status_code == 502):
+        if response.status_code == 500:
             # The SDK normally reads streamed errors only after deciding to retry.
             if not response.is_closed:
                 try:
@@ -263,8 +273,10 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
                 except httpx2.HTTPError:
                     # An unreadable body is a transient failure, so keep the normal retry.
                     return super()._should_retry(response)
-            if get_reasoning_effort_error(response) or get_script_refusal(response):
+            if get_reasoning_effort_error(response):
                 return False
+        if response.status_code in (500, 502) and get_script_refusal(response):
+            return False
         return super()._should_retry(response)
 
     def _prepare_url(self, url):

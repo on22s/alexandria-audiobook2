@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx2
 
@@ -343,14 +343,32 @@ class ProviderSplitTests(unittest.TestCase):
                 raw = json.dumps({'error': {'code': 'model_not_found', 'message': message}})
                 self._check_wire_refusal(status, raw, permanent=status == 404, retry=True, sdk_retries=sdk_retries)
 
-    def _check_wire_refusal(self, status, raw, *, permanent, retry=False, sdk_retries=0):
+    def test_gateway_parse_failures_keep_the_sdk_retry(self):
+        # No app retry can mask losing the SDK's full-size retry.
+        for body in (b'{"error":{"detail":[{}]}}',
+                     b'{"error":{"detail":' + b'[' * 1100 + b'{}' + b']' * 1100 + b'}}'):
+            self._check_wire_refusal(502, body, permanent=False, retry=True, sdk_retries=1, app_retries=0)
+        self._check_wire_refusal(502, b'{"error":{"code":"unsupported_parameter","param":"seed"}}',
+                                 permanent=True, sdk_retries=1, app_retries=0)
+
+    def test_unreadable_refusal_is_not_evidence_for_stopping(self):
+        raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
+        self._check_wire_refusal(502, raw, permanent=True, sdk_retries=1, app_retries=0)
+        for stage in ('read', 'json'):
+            with self.subTest(stage=stage):
+                self._check_wire_refusal(502, raw, permanent=False, retry=True, sdk_retries=1,
+                                         app_retries=0, broken_stage=stage)
+
+    def _check_wire_refusal(self, status, raw, *, permanent, retry=False, sdk_retries=0,
+                            app_retries=None, broken_stage=None):
         from tests.test_recovery_validation_matrix import _prompt_batch
 
         names = {'North.': 'NELL', 'South.': 'OMAR'}
         for phase in ('segment', 'attribute'):
             calls = []
+            broken = Mock(side_effect=RuntimeError('parser limit'))
 
-            def respond(request, phase=phase, calls=calls):
+            def respond(request, phase=phase, calls=calls, broken=broken):
                 messages = json.loads(request.content)['messages']
                 prompt = messages[-1]['content']
                 if phase == 'segment':
@@ -366,16 +384,24 @@ class ProviderSplitTests(unittest.TestCase):
                         reply = [{'n': row['n'], 'speaker': names[row.get('head', row.get('text'))]}
                                  for row in batch]
                 if calls[-1] == 2 and (not retry or len(calls) == 1):
+                    if broken_stage:
+                        response = httpx2.Response(status, stream=httpx2.ByteStream(raw))
+                        setattr(response, broken_stage, broken)
+                        return response
                     return httpx2.Response(status, content=raw, headers={'content-type': 'application/json'})
                 return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                     'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
 
             params = LLMGenParams(max_tokens=500, segmentation='llm' if phase == 'segment' else 'quotes',
-                                  structured_output='off', api_retry_limit=int(retry))
+                                  structured_output='off',
+                                  api_retry_limit=int(retry) if app_retries is None else app_retries)
             with self.subTest(status=status, raw=raw, phase=phase, sdk_retries=sdk_retries), patch('time.sleep'), \
                     OpenAI(api_key='fixture', max_retries=sdk_retries, base_url='http://provider.test/v1',
                            http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client, \
                     contextlib.redirect_stdout(io.StringIO()):
+                if broken_stage:
+                    # Expose the unconsumed error stream to the retry decision.
+                    client._should_stream_response_body = Mock(return_value=True)
                 if phase == 'segment':
                     rows = tp.segment_chunk_adaptively(client, 'fixture', self.source, params)
                     self.assertEqual([] if permanent else self.halves, [row['text'] for row in rows])
@@ -389,6 +415,8 @@ class ProviderSplitTests(unittest.TestCase):
                         rows = tp.run_three_pass(*args, **options)
                         self.assertEqual(list(names.values()), [row['speaker'] for row in rows])
                 self.assertEqual([2] if permanent else ([2, 2] if retry else [2, 1, 1]), calls)
+                if broken_stage:
+                    broken.assert_called()
 
     def test_diagnostic_resume_keeps_narration_instruction_after_context_outage(self):
         for south_failed in (False, True):
@@ -462,7 +490,12 @@ class ProviderSplitTests(unittest.TestCase):
                 with self.subTest(failed_index=failed_index, votes=votes):
                     self._check_secondary_resume(failed_index, votes)
 
-    def _check_secondary_resume(self, failed_index, votes):
+    def test_later_sibling_reply_clears_only_its_own_outage(self):
+        for failed_index in (0, 1):
+            with self.subTest(failed_index=failed_index):
+                self._check_secondary_resume(failed_index, 3, first_both_offline=True)
+
+    def _check_secondary_resume(self, failed_index, votes, first_both_offline=False):
         from llm_provider import FailoverClient
         from tests.test_recovery_validation_matrix import _prompt_batch
 
@@ -482,7 +515,7 @@ class ProviderSplitTests(unittest.TestCase):
                 calls.append(('attribute', texts))
                 if not resumed and len(batch) > 1:
                     return httpx2.Response(400, json={'error': {'code': 'context_length_exceeded'}})
-                if not resumed and texts == [failed_text]:
+                if not resumed and (texts == [failed_text] or (first_both_offline and len(calls) <= 3)):
                     raise httpx2.ConnectError('offline', request=request)
                 reply = [{'n': row['n'], 'speaker': names[failed_text if resumed else text]}
                          for row, text in zip(batch, texts, strict=True)]
@@ -515,7 +548,12 @@ class ProviderSplitTests(unittest.TestCase):
             result = tp.run_three_pass(*args, **options)
             final = json.loads(checkpoint.read_text())
             self.assertEqual([('attribute', [failed_text])] * votes + [('instruct', [failed_text])], calls)
-            self.assertEqual(list(names.values()), [row['speaker'] for row in result])
+            expected = list(names.values())
+            if first_both_offline:
+                # The first fallback still supplies the rows, even though a
+                # later vote proves the sibling had a working connection.
+                expected[1 - failed_index] = 'UNKNOWN'
+            self.assertEqual(expected, [row['speaker'] for row in result])
             self.assertEqual('Firm.', result[failed_index]['instruct'])
             self.assertEqual(first['annotated'][1 - failed_index], final['annotated'][1 - failed_index])
             self.assertEqual([], final['diagnostic_failures'])
@@ -542,6 +580,71 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual('incomplete', manifest['status'])
                 self.assertEqual(['UNKNOWN', 'UNKNOWN'], [row['speaker'] for row in rows])
                 self.assertEqual(len(failures) + 1, len(calls))
+
+    def test_voted_fallback_requeues_only_unanimous_outages(self):
+        for reply in ('malformed', 'busy'):
+            for position in range(3):
+                votes = [reply] * 3
+                votes[position] = 'offline'
+                with self.subTest(votes=votes):
+                    self._check_voted_fallback(votes)
+        self._check_voted_fallback(['offline'] * 3)
+
+    def _check_voted_fallback(self, votes):
+        calls = []
+        seeds = tp.vote_seeds(len(votes))
+        offline = all(vote == 'offline' for vote in votes)
+        resumed = False
+
+        def respond(request):
+            payload = json.loads(request.content)
+            if 'instruct' in payload['messages'][0]['content'].lower():
+                calls.append('instruct')
+                content = json.dumps([{'n': n, 'instruct': 'Firm.' if resumed else 'Quiet.'} for n in range(2)])
+            else:
+                seed = payload['seed']
+                calls.append(seed)
+                if resumed:
+                    content = json.dumps([{'n': 0, 'speaker': 'NELL'}, {'n': 1, 'speaker': 'OMAR'}])
+                else:
+                    vote = votes[seeds.index(seed)]
+                    if vote == 'offline':
+                        raise httpx2.ConnectError('offline', request=request)
+                    if vote == 'busy':
+                        return httpx2.Response(400, json={'error': {'code': 'resource_busy'}})
+                    content = 'No array.'
+            return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                'message': {'role': 'assistant', 'content': content}}]})
+
+        with tempfile.TemporaryDirectory() as tmp, patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()), \
+                OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                       http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+            output = str(Path(tmp) / 'book.json')
+            params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+            args = (client, 'fixture', '"North." "South."', params, 6000)
+            options = dict(collect_all_failures=True, on_exhaustion='fallback', output_path=output,
+                           attribution_votes=3, cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')))
+            checkpoint = Path(tp.three_pass_checkpoint_path(output))
+            manifest = Path(tp.three_pass_manifest_path(output))
+            rows = tp.run_three_pass(*args, **options)
+            first = json.loads(checkpoint.read_text())
+            expected_calls = seeds + ['instruct']
+            self.assertEqual(expected_calls, list(dict.fromkeys(calls)))
+            self.assertEqual(['UNKNOWN', 'UNKNOWN'], [row['speaker'] for row in rows])
+            self.assertEqual('complete' if 'malformed' in votes else 'incomplete',
+                             json.loads(manifest.read_text())['status'])
+            self.assertEqual([(0, 'api_error'), (1, 'api_error')] if offline else [],
+                             [(f['entry'], f['reason']) for f in first['diagnostic_failures']])
+            calls.clear()
+            resumed = True
+            result = tp.run_three_pass(*args, **options)
+            final = json.loads(checkpoint.read_text())
+            self.assertEqual(expected_calls if offline else [], calls)
+            self.assertEqual('complete', json.loads(manifest.read_text())['status'])
+            self.assertEqual([], final['diagnostic_failures'])
+            self.assertEqual(['Firm.' if offline else 'Quiet.'] * 2, [row['instruct'] for row in result])
+            if not offline:
+                self.assertEqual(first['annotated'], final['annotated'])
 
     def test_diagnostic_fallback_retries_only_without_http(self):
         for problem, status in (('malformed', 'complete'), ('busy', 'incomplete'),
