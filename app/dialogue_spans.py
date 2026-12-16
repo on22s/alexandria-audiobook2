@@ -30,7 +30,7 @@ import re
 import unicodedata
 
 from speaker_identity import get_speaker_identity_key, is_speaker_merge_allowed
-from source_normalization import PARAGRAPH_BREAK as BLANK_LINE
+from source_normalization import PARAGRAPH_BREAK as BLANK_LINE, iter_source_paragraph_ranges
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters)
 
@@ -2077,6 +2077,8 @@ def _get_low_high_pairs(text, closes, inches):
 
 def _is_independent_quote_turn(text, pairs, index):
     """Check each adjacent reply through to its attribution or paragraph end."""
+    from pass_quality import DOTTED_TITLE_PREFIXES, _TAG_ABBREVIATIONS, _is_valid_tag_name
+
     limit = _paragraph_end(text, pairs[index][1])
     while True:
         start, end = pairs[index]
@@ -2098,7 +2100,16 @@ def _is_independent_quote_turn(text, pairs, index):
                 return False
             index += 1
             continue
+        # Read "said Dr. Miller" through the name before deciding whether
+        # the attribution ends here or interrupts the surrounding sentence.
         stop, delimiter = _dash_tag_clause_end(text, after, limit, quote=True)
+        if delimiter == ".":
+            words = _dash_tag_tokens(text, after, stop)
+            if words and words[-1].group().casefold() in DOTTED_TITLE_PREFIXES | _TAG_ABBREVIATIONS:
+                name_start = stop
+                stop, delimiter = _dash_tag_clause_end(text, name_start, limit, quote=True)
+                if not _is_valid_tag_name(text[name_start:stop - len(delimiter)].strip()):
+                    return False
         # A parenthetical tag can interrupt a title used as the subject
         # of the surrounding sentence. Require a completed attribution.
         if not delimiter or delimiter in ("…", "...") or delimiter not in _DASH_SENTENCE_END:
@@ -3371,7 +3382,7 @@ def _has_reporting_clause(text):
     return False
 
 
-def _is_plain_middle_row(text):
+def _is_plain_speech_row(text):
     """Require a single clause with evidence beyond a missing reporting tag."""
     from pass_quality import _SUBJECT_MODAL_RE
 
@@ -3426,9 +3437,11 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
     for start, end in candidates:
         first = bisect_left(located, (start,))
         stop = bisect_left(located, (end,))
-        # With only two edges, a missed report can look like a second
-        # speech paragraph. Require an interior row to check for speech.
         if stop - first < 3 or (first and located[first - 1][1] > start):
+            continue
+        # A sentence split can add a row without adding a paragraph.
+        body = text[start:end]
+        if sum(bool(_normalize(body[a:b])) for a, b in iter_source_paragraph_ranges(body)) < 3:
             continue
         while spoken_end <= start:
             span = next(speech, None)
@@ -3450,8 +3463,7 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
                     or row.get("speaker") != speaker or row.get("type") == "NARRATOR"
                     or BLANK_LINE.search(text, left, right)
                     or _has_reporting_clause(text[left:right])
-                    or (located[first][2] < index < located[stop - 1][2]
-                        and not _is_plain_middle_row(text[left:right]))):
+                    or not _is_plain_speech_row(text[left:right])):
                 break
             cursor = right
         else:
