@@ -5641,17 +5641,6 @@ def _get_compact_marks(text):
     return "".join(unicodedata.normalize("NFKC", text).split())
 
 
-def _get_marks_end(literal, pos, piece):
-    """Match compact marks against a literal that may space them out."""
-    for char in piece:
-        while pos < len(literal) and literal[pos] == " " and char != " ":
-            pos += 1
-        if literal[pos:pos + 1] != char:
-            return None
-        pos += 1
-    return pos
-
-
 def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences):
     # Use the token gate's word offsets, including words inside a row.
     sizes = (label_words[i] + len(tokens(text)) for i, text in enumerate(texts))
@@ -5695,11 +5684,10 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
                         if piece == " ":
                             rest.pop(0)
                         continue
-                    end = None if piece == " " else _get_marks_end(literal, pos, piece)
-                    if end is None:
+                    if piece == " " or not literal.startswith(piece, pos):
                         break
                     rest.pop(0)
-                    pos = end
+                    pos += len(piece)
                     if body:
                         split.append((index, body, False))
                 if pos != len(literal):
@@ -5754,12 +5742,10 @@ def _get_pause_word_roles(regions):
     return narration, heads, tails
 
 
-def _get_pause_windows(source, required, pos, heads, tails):
+def _get_pause_windows(source, required, pos, heads):
     """Group ordered source marks by word offset. None denotes an optional mark.
 
-    Also return, per word offset, the exact ordered source sequence when the
-    pauses there and the worded turns on either side are joined without a
-    gap: (literal marks, the mark name or None) for each member.
+    Also return the exact ordered source sequence at each offset.
     """
     windows = defaultdict(list)
     adjacent = Counter()
@@ -5786,11 +5772,11 @@ def _get_pause_windows(source, required, pos, heads, tails):
     for words, found in spans.items():
         if found[0][0] < 0 or found[-1][1] >= len(source):
             continue
-        sequences[words] = _get_pause_sequence(source, found, tails.get(words), heads.get(words))
+        sequences[words] = _get_pause_sequence(source, found)
     return windows, adjacent, {words: pieces for words, pieces in sequences.items() if pieces}
 
 
-def _get_pause_sequence(source, spans, tail, head):
+def _get_pause_sequence(source, spans):
     """Label every source character at one word offset, in order.
 
     The sequence runs from the last word before the first pause to the first
@@ -5805,12 +5791,8 @@ def _get_pause_sequence(source, spans, tail, head):
     owners = {}
     for start, end in spans:
         owners.update(dict.fromkeys(range(start + 1, end), (start, source[start + 1:end])))
-    for mark, at in ((tail, source.rfind(tail, lo, spans[0][0]) if tail else -1),
-                     (head, source.find(head, spans[-1][1], hi) if head else -1)):
-        if mark and at < 0:
-            return None
-        owners.update(dict.fromkeys(range(at, at + len(mark or "")), (at, mark)))
-    # Another ellipsis here is an optional mark, as in the window.
+    # Any other ellipsis here is the worded turn's own mark or an optional
+    # narration mark, as in the window.
     for match in _REPLY_ELLIPSIS.finditer(source, lo, hi):
         if not any(pos in owners for pos in range(*match.span())):
             owners.update(dict.fromkeys(range(*match.span()), (match.start(), match.group())))
@@ -5876,7 +5858,7 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
         return None
 
     narration, heads, tails = _get_pause_word_roles(regions)
-    windows, adjacent, sequences = _get_pause_windows(source, required, first, heads, tails)
+    windows, adjacent, sequences = _get_pause_windows(source, required, first, heads)
     offsets, marks = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
     cursor = int(first and not texts[0].strip())
     for words, window in windows.items():
