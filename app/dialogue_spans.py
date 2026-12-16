@@ -1085,7 +1085,7 @@ _WORD_CHARACTER = re.compile(r"\w")
 
 
 def _has_word_character(text, start, end):
-    """Does `text[start:end]` hold a character a regex `\w` would match?
+    r"""Does `text[start:end]` hold a character a regex `\w` would match?
 
     A gap with no word character at all (`„Seite 6“:“`, `„Seite 6“,“`,
     `„Es ist 6““`) is not one speech holding a measurement, so the inch
@@ -2073,6 +2073,27 @@ def _get_low_high_pairs(text, closes, inches):
     return pairs
 
 
+def _is_unreopened_pair(text, start, end):
+    """Can two adjacent marks enclose two paragraphs without a repeated opener?
+
+    This is enough to doubt narration, but not to certify speech (#3048).
+    A separate paragraph between the two is still a narration break.
+    """
+    opener = text[start]
+    if opener not in '"＂“「『' or text[end] not in _closer_marks(opener):
+        return False
+    if opener == text[end] and not (is_opener_shaped(text, start) and _is_closer_shaped(text, end)):
+        return False
+    if _PAIRED_MARK_RE.search(text, start + 1, end):
+        return False
+    gap = BLANK_LINE.search(text, start + 1, end)
+    if not gap or not _NON_WHITESPACE.search(text, start + 1, gap.start()):
+        return False
+    second = _NON_WHITESPACE.search(text, gap.end(), end)
+    return (second is not None and not BLANK_LINE.search(text, second.start(), end)
+            and not (is_number_char(text[end - 1]) and is_measurement_continuation(text, end)))
+
+
 def _paired_spans(text):
     spans = []
     used_de = set()  # a `„` consumed by one closer convention is not reused
@@ -2179,8 +2200,9 @@ def _paired_spans(text):
                         continue
                     end = positions[candidate_index]
                     if not _is_unbroken(narration, start, end):
-                        # Every later mark crosses that same break too.
-                        index += 1
+                        # A possible continuation cannot certify speech, but
+                        # its closer must not open a pair over the next tag.
+                        index = candidate_index + 1 if _is_unreopened_pair(text, start, end) else index + 1
                         continue
                     if (not is_opener_shaped(text, start)
                             and not _is_unbroken(stops, start, end)):
@@ -2280,6 +2302,18 @@ def _paired_spans(text):
             stops = sorted(blank_lines + crlf)
             pairs = pair(positions, reopens, stops,
                          sorted(runs + [at for at in crlf if not reopened.match(text, at)]))
+            # A stray curly opener inside a reopened paragraph must not
+            # steal the straight closer before a reporting tag (#3092).
+            if claimed:
+                for begin, end in pairs:
+                    if end not in claimed or not _has_break_between(blank_lines, begin - 1, end):
+                        continue
+                    previous = get_marks()[bisect_left(get_marks(), end) - 1]
+                    # A later straight closer could still enclose a nested term.
+                    if (text[previous] == "“" and previous not in paragraph_starts
+                            and _is_closer_shaped(text, end)
+                            and text.find(opener, end + 1, _paragraph_end(text, end)) == -1):
+                        claimed.discard(end)
             if count_failures(pairs, positions, lambda position: 0):
                 # #2507 repairs only a paragraph whose marks main cannot all
                 # pair, or where an unpaired curly mark owns a straight one.
@@ -3238,6 +3272,16 @@ def _other_speech_spans(text, convention, weak_dash=None):
     if convention != "paired_quotes":
         spans += pairs
         return spans, []
+    # An unreopened quote gets no convention vote. Keep both paragraphs
+    # ambiguous without extending past the closing mark or into another pair.
+    previous = None
+    for match in _PAIRED_MARK_RE.finditer(text):
+        at = match.start()
+        if (previous is not None and previous not in primary_delimiters
+                and at not in primary_delimiters and not inside_primary(previous, previous)
+                and _is_unreopened_pair(text, previous, at)):
+            spans.append((previous + 1, at))
+        previous = at
     no_body = []
     for start, end in _unclosed_opener_spans(text, pairs, inside_primary):
         # An opener with no paragraph body is not speech. Without this an

@@ -14,6 +14,7 @@ import signal
 import threading
 import time
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -2532,6 +2533,55 @@ class MarkEntriesTest(_ScannerTestCase):
     SOURCE = ('Petra looked over. “Is there some problem, Subaru?”\n\n'
               'He said nothing for a moment, thinking it over carefully.\n\n'
               '“Feel like a dad,” he admitted at last.\n')
+
+    def test_dialogue_map_compiles_with_warnings_as_errors(self):
+        source = Path(dialogue_spans.__file__)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compile(source.read_bytes(), str(source), "exec")
+
+    def test_two_paragraph_speech_keeps_both_speakers_and_raw_offsets(self):
+        for first, second, tag, marks in (
+                ("最初の段落。", "話が続く。", "と言った。", ("「」", "『』", "“”")),
+                ("The first line.", "The next line,", "she said.", ('""', "＂＂", "“”"))):
+            for opener, closer in marks:
+                for gap in ("\n\n", "\r\n \t\r\n", "\r\r", "\n\n \n\n"):
+                    with self.subTest(opener=opener, gap=gap, first=first):
+                        source = f"{opener}{first}{gap}{second}{closer} {tag}"
+                        rows = [{"text": text, "speaker": "AVA"} for text in (first, second, tag)]
+                        marked = mark_entries(rows, source, "paired_quotes")
+                        mapped, changes = apply_source_narration(marked)
+                        self.assertEqual(["AVA", "AVA", "NARRATOR"], [r["speaker"] for r in mapped])
+                        self.assertEqual(1, len(changes))
+                        for row in mapped:
+                            start, end = row["source_span"]
+                            self.assertEqual(row["text"], source[start:end])
+                        for row in mapped[:2]:
+                            self.assertNotIn("spoken", row)
+                            self.assertEqual("other_convention", row["dialogue_ambiguity"])
+                        self.assertIs(mapped[-1]["spoken"], False)
+                        for restart in ("", opener):
+                            interrupted = f"{opener}{first}{gap}Rain fell.{gap}{restart}{second}{closer}"
+                            narrator = mark_entries([{"text": "Rain fell.", "speaker": "AVA"}],
+                                                    interrupted, "paired_quotes")
+                            self.assertIs(narrator[0]["spoken"], False)
+                            updated, _ = apply_source_narration(narrator)
+                            self.assertEqual("NARRATOR", updated[0]["speaker"])
+
+    def test_straight_continuation_closes_before_tag_and_next_speech(self):
+        source = ('"First.\n\nSecond," she said. "Third."\n\n'
+                  '"Lost.\n\nRain fell.\n\n"Found."\n\n"Fourth." "Fifth." "Sixth."')
+        texts = ["First.", "Second,", "she said.", "Third.", "Rain fell.", "Found."]
+        mapped = apply_dialogue_map([{"text": t, "speaker": "AVA"} for t in texts], source)
+        self.assertEqual("paired_quotes", mapped["convention"])
+        self.assertEqual(["AVA", "AVA", "NARRATOR", "AVA", "NARRATOR", "AVA"],
+                         [row["speaker"] for row in mapped["entries"]])
+        self.assertEqual([None, None, False, True, False, True],
+                         [row.get("spoken") for row in mapped["entries"]])
+        self.assertEqual(2, len(mapped["narration_changes"]))
+        for row in mapped["entries"]:
+            start, end = row["source_span"]
+            self.assertEqual(row["text"], source[start:end])
 
     def test_a_stripped_line_is_still_located_and_marked_spoken(self):
         """The entry text has lost its quotes - that is the whole problem."""
@@ -6501,7 +6551,18 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
     def test_a_mid_paragraph_curly_opener_is_not_a_reopening(self):
         # The mid-paragraph curly opener cannot end the earlier pairs.
         source = '"A\n"n" b," she said. "C.\n\n"x “But" she said.\n\n"Go," he said.'
-        self.assertEqual(['A', 'b,', 'C.\n\n"x “But" she said.\n\n"Go,'], _spoken_texts(source))
+        self.assertEqual(['A', 'b,', 'C.\n\n"x “But', 'Go,'], _spoken_texts(source))
+        rows = [{"text": t, "speaker": "AVA"} for t in ("she said.", "But", "she said.", "Go,")]
+        mapped, changes = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
+        self.assertEqual(["NARRATOR", "AVA", "NARRATOR", "AVA"], [r["speaker"] for r in mapped])
+        self.assertEqual(2, len(changes))
+        self.assertEqual(source.rindex("she said."), mapped[2]["source_span"][0])
+
+    def test_reopened_speech_keeps_its_last_closer_after_a_mixed_mark(self):
+        source = '"One.\n\n"Say “Wait" she said quietly.\n\n"Next."'
+        self.assertEqual(['One.\n\n"Say “Wait', 'Next.'], _spoken_texts(source))
+        nested = '"One.\n\n"Say “Wait" twice." she said.\n\n"Next."'
+        self.assertEqual(['One.\n\n"Say “Wait" twice.', 'Next.'], _spoken_texts(nested))
 
     def test_damage_within_one_paragraph_leaves_its_verse_intact(self):
         # The paragraph starts with a curly quote, but the speech with
