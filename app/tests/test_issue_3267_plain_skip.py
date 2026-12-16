@@ -51,7 +51,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
 
     def test_skip_saves_the_whole_unmarked_chunk(self):
         for source in ("He waited by the door for an hour. Then he left the house.",
-                       "The rain stopped.  Mara walked home.\n\nShe didn't take her sister’s coat.",
+                       "The rain stopped.  Mara walked home.\n\nShe didn't take the coat.",
                        "LINA: Stay here!\nMILO: I will."):
             with self.subTest(source=source):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
@@ -166,7 +166,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self.doCleanups()
 
         for mark in ("'", "’", "ʼ"):
-            source = f"O{mark}Brien didn{mark}t play rock{mark}n{mark}roll."
+            source = f"O{mark}Brien stayed."
             with self.subTest(source=source):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
@@ -187,9 +187,9 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                     self.doCleanups()
 
             for text in ("It's late. Don't wait. We're here. They've left. We'll go. I'd say I'm ready.",
-                         "O'Brien d'Artagnan D'Arcy l'homme L'été qu'il.",
-                         "j'aime n'est s'il c'est m'aide t'aime.", "O'Άρης et d'Иван.",
-                         "雨が降った。 O'Neil didn't leave."):
+                         "O'Brien", "d'Artagnan", "D'Arcy", "l'homme", "L'été", "qu'il",
+                         "j'aime", "n'est", "s'il", "c'est", "m'aide", "t'aime", "O'Άρης", "d'Иван",
+                         "雨が降った。 O'Neil stayed."):
                 source = text.replace("'", mark)
                 with self.subTest(source=source):
                     self._assert_saved_and_published(*self._failed_segment(source), source)
@@ -233,7 +233,36 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self._assert_missing_entries(source)
                 self.doCleanups()
 
-        for source in ("I don't think it's late.", "O’Brien likes rock’n’roll.", "Voici l'homme qu'il attend."):
+        for source in ("I don't think it's late.", "O’Brien stayed.", "Voici l'homme.", "Je sais qu'il attend."):
+            with self.subTest(source=source):
+                self._assert_saved_and_published(*self._failed_segment(source), source)
+                self.doCleanups()
+
+    def test_multiple_marks_require_closed_class_contractions_across_the_chunk(self):
+        for source in ("On line d'Leave through gate O'Next comes a diagram.",
+                       "Read line l’Άνοιξε την πύλη OʼТеперь смотри на карту.",
+                       "Read the letter in rock'n'roll aloud.", "The bag's clasp held René’s map.",
+                       "The label's faded.\n\nIt's late.", "It's on line d'Next comes a diagram.",
+                       "It's marked 2n't.", "It's marked αn't.", "It’s the rabbit’s den.",
+                       "It's late. How'll we get home?", "She would've left if she'd known.",
+                       "The sign reads let'll and let's.", "It's marked exit't.", "We'll read n't."):
+            with self.subTest(source=source):
+                self._assert_missing_entries(source)
+                self.doCleanups()
+
+        # Kept main's refusal: these readings need more context to rule out a pair.
+        for source in ("I don't think the bus'll arrive before noon.", "Your tea'll go cold if you don't drink it.",
+                       "There'd be no rain, and nobody'd need an umbrella.", "I'm sure nothing'll change.",
+                       "O'Brien met D'Arcy.", "O’Brien likes rock’n’roll.", "Voici l'homme qu'il attend.",
+                       "O'Brien didn't play rock'n'roll.", "She didn't take her sister’s coat."):
+            with self.subTest(source=source):
+                self._assert_missing_entries(source)
+                self.doCleanups()
+
+        for source in ("The bus'll arrive before noon.", "Her sister’s coat was dry.",
+                       "LET'S leave if YOU’LL drive.", "Here’s whatʼs next.",
+                       "We'll see who's there if it isn't dark.", "I’M sure they’ve gone.",
+                       "They CAN’T see why we DON’T wait.", "She’d know where he’ll be."):
             with self.subTest(source=source):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()

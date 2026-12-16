@@ -5934,12 +5934,29 @@ def _recovery_boundary_guard(snapshot):
 
 _SKIP_ELISION = re.compile(r"(?:[OdDlLjnscmt]|qu)")
 _SKIP_ENDING = re.compile(r"(?ai:s|t|re|ve|ll|d|m)")
-_SKIP_ROCK_AND_ROLL = re.compile(r"rock['’ʼ]n['’ʼ]roll", re.IGNORECASE)
+_SKIP_SUBJECTS = {"i", "you", "he", "she", "it", "we", "they", "that", "there", "here", "what", "who", "where"}
+_SKIP_CONTRACTION_STEMS = {
+    "s": {"he", "she", "it", "that", "there", "here", "what", "who", "where", "let"},
+    "m": {"i"},
+    "re": {"you", "we", "they", "who", "what", "there", "here", "where"},
+    "ve": {"i", "you", "we", "they", "who", "what", "there", "where"},
+    "ll": _SKIP_SUBJECTS,
+    "d": _SKIP_SUBJECTS,
+}
 
 
 def _is_skip_word_apostrophe(word, index, *, paired):
-    # Check the base of the preceding letter without changing the saved text.
     stem, tail = word[:index], word[index + 1:]
+    if paired:
+        # Separate elisions or possessives can hide a quoted instruction.
+        # Only a complete contraction can rule out a delimiter in this chunk.
+        if tail.lower() != "t":
+            return stem.lower() in _SKIP_CONTRACTION_STEMS.get(tail.lower(), ())
+        if not stem.lower().endswith("n"):
+            return False
+        stem = stem[:-1]  # Check the letter before n't.
+
+    # Check the base of the preceding letter without changing the saved text.
     left = len(stem) - 1
     while left >= 0 and unicodedata.category(stem[left]).startswith("M"):
         left -= 1
@@ -5947,36 +5964,16 @@ def _is_skip_word_apostrophe(word, index, *, paired):
         return False
 
     before, after = stem[left], tail[0]
+    if paired:
+        return before.isalpha() and unicodedata.name(before, "").startswith("LATIN ")
     if any(not c.isalpha() or not unicodedata.name(c, "").startswith(("LATIN ", "GREEK ", "CYRILLIC "))
            for c in (before, after)):
         return False
 
     # A combining mark cannot end an ASCII suffix, but the complete
     # grapheme can still start an elided name such as O'Ṫoole.
-    if _SKIP_ENDING.fullmatch(tail) and unicodedata.name(before).startswith("LATIN "):
-        if not paired:
-            return True
-        # With another possible delimiter, require independent evidence
-        # for the ending. A bare letter in dit'D or O'd is ambiguous.
-        ending = tail.lower()
-        if ending == "s":
-            return left > 0
-        if ending == "t":
-            return left > 0 and before.lower() == "n"
-        if ending == "m":
-            return stem.lower() == "i"
-        if ending == "re":
-            return stem.lower() in {"you", "we", "they", "who", "what", "there"}
-        if ending == "ve":
-            return stem.lower() in {"i", "you", "we", "they", "would", "could", "should", "might", "must"}
-        return stem.lower() in {"i", "you", "he", "she", "it", "we", "they", "who", "what",
-                                "that", "there", "how", "where", "when", "why"}
-    if not _SKIP_ELISION.fullmatch(stem):
-        return False
-    if paired:
-        # A pair around a code or initial can mimic two elisions.
-        return sum(c.isalpha() for c in tail) > 1 and (stem != "O" or after.isupper())
-    return True
+    return bool((_SKIP_ENDING.fullmatch(tail) and unicodedata.name(before).startswith("LATIN "))
+                or _SKIP_ELISION.fullmatch(stem))
 
 
 def _is_unmarked_skip_source(source):
@@ -5986,10 +5983,12 @@ def _is_unmarked_skip_source(source):
     # boundary for the first, even when their glyphs differ.
     paired = sum(c in _APOSTROPHE_VARIANTS for c in source) > 1
     start = 0
-    marks = []
+    mark = None
     for index, char in enumerate(source + " "):
         if char in _APOSTROPHE_VARIANTS and char != "‘":
-            marks.append(index - start)
+            if mark is not None:
+                return False
+            mark = index - start
             continue
         # Also keep the old result for primes and quotation forms the
         # dialogue splitter does not pair, including vertical text.
@@ -5999,14 +5998,10 @@ def _is_unmarked_skip_source(source):
             return False
         if char.isalnum() or char == "_" or unicodedata.category(char).startswith("M"):
             continue
-        if marks:
-            word = source[start:index]
-            if len(marks) > 1:
-                if not _SKIP_ROCK_AND_ROLL.fullmatch(word):
-                    return False
-            elif not _is_skip_word_apostrophe(word, marks[0], paired=paired):
+        if mark is not None:
+            if not _is_skip_word_apostrophe(source[start:index], mark, paired=paired):
                 return False
-            marks.clear()
+            mark = None
         start = index + 1
     return True
 

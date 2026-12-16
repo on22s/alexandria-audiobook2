@@ -10347,6 +10347,7 @@
   ]
   , "test_issue_3267_plain_skip": [
     "tests.test_issue_3267_plain_skip.PlainSkipTests.test_legacy_first_chunk_must_have_no_accepted_rows"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_multiple_marks_require_closed_class_contractions_across_the_chunk"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_only_an_unmarked_chunk_without_partial_entries_can_supply_a_missing_row"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_checks_the_whole_letter_after_an_elision"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_distinguishes_paired_marks_from_separate_contractions"
