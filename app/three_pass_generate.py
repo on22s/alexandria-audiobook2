@@ -1159,7 +1159,8 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
                     attempt_observer=None, source_text=None,
                     exhaustion_sink=None, entries_provider=None, surround=None,
                     cast=None, keep_scope="line", speaker_traits=False, roster_traits=None,
-                    *, repair_exact_shift=False, targeted_shift_feedback=False):
+                    *, repair_exact_shift=False, targeted_shift_feedback=False,
+                    _batch_offset=0):
     """Assign speakers to one batch of frozen {type,text} entries. Enforces the
     text freeze; retries on invalid output. On exhaustion: 'fail' raises
     PassExhausted (testing default); 'fallback' keeps frozen text and labels
@@ -1316,10 +1317,14 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
                 surround=surround, cast=cast, keep_scope=keep_scope,
                 speaker_traits=speaker_traits, roster_traits=roster_traits,
                 repair_exact_shift=repair_exact_shift,
-                targeted_shift_feedback=targeted_shift_feedback))
+                targeted_shift_feedback=targeted_shift_feedback,
+                _batch_offset=_batch_offset + start))
         return combined
     if exhaustion_sink is not None:
-        exhaustion_sink.append(True)
+        # Positions refer to the caller's batch, even through nested splits.
+        # A later sibling can succeed and replace the global latest attempt.
+        last_attempt = attempts[-1] if attempts else None
+        exhaustion_sink.extend((_batch_offset + i, last_attempt) for i in range(len(frozen_batch)))
     if on_exhaustion == "keep" and (
             len(frozen_batch) == 1
             or (keep_scope == "batch" and is_keepable_exhaustion(
@@ -4876,12 +4881,18 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         work[0:0] = [current[:midpoint], current[midpoint:]]
                         continue
                     if collect_all_failures:
-                        for position, (index, entry) in enumerate(current):
+                        # A raised batch has no returned rows. For a returned
+                        # fallback, only its exhausted leaves need another try.
+                        if failure:
+                            last = batch_attempts[-1] if batch_attempts else None
+                            exhausted = [(i, last) for i in range(len(current))]
+                        for position, attempt in exhausted:
+                            index, entry = current[position]
                             if (not failure and on_exhaustion == "keep"
                                     and not new_named[position].get("attribution_unchecked")):
                                 continue
                             diagnostic_failures.append(build_failure_record(
-                                "attribute", index, entry["text"], last_attempt_for(index)))
+                                "attribute", index, entry["text"], attempt))
                         if failure:
                             save("attribute_incomplete")
                             continue
@@ -5219,7 +5230,7 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
 
     ballots = []
     fallback = None
-    any_exhausted = False
+    fallback_exhausted = []
     for seed in vote_seeds(votes):
         sampled = replace(params, seed=seed, temperature=vote_temperature,
                           attribute_temperature=vote_temperature)
@@ -5228,15 +5239,16 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
         result = attribute_batch(client, model_name, frozen_batch, sampled,
                                  roster, **sample_kwargs)
         if sample_exhausted:
-            any_exhausted = True
-            if fallback is None and result and len(result) == len(frozen_batch):
-                fallback = result
+            if fallback is None:
+                fallback_exhausted = sample_exhausted
+                if result and len(result) == len(frozen_batch):
+                    fallback = result
             continue
         if result and len(result) == len(frozen_batch):
             ballots.append(result)
     if not ballots:
-        if any_exhausted and kwargs.get("exhaustion_sink") is not None:
-            kwargs["exhaustion_sink"].append(True)
+        if kwargs.get("exhaustion_sink") is not None:
+            kwargs["exhaustion_sink"].extend(fallback_exhausted)
         return (fallback, [0.0] * len(fallback)) if fallback else ([], [])
     if len(ballots) == 1:
         return ballots[0], [1.0] * len(ballots[0])

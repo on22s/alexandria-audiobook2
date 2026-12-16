@@ -265,6 +265,121 @@ class ProviderSplitTests(unittest.TestCase):
         self.assertEqual([True, False], ['response_format' in call for call in calls])
         self.assertNotIn('private-marker', log.getvalue())
 
+    def test_only_complete_permanent_messages_prevent_subdivision(self):
+        for status, control, mixed in (
+                (401, {'code': 'invalid_api_key', 'message': 'Bad credential.'},
+                 {'message': 'Bad credential. Send one document per call.'}),
+                (400, {'code': 'invalid_api_key', 'message': 'API key revoked.'},
+                 {'message': 'private account'}),
+                (403, {'type': 'permission_error', 'message': 'Credential lacks access. Ref 517.'},
+                 {'message': 'Credential lacks access. Service is warming up.'}),
+                (502, {'error': {'code': 'model_not_found', 'message': 'Unknown deployment.'},
+                       'message': 'The gateway returned an error.'},
+                 {'message': 'All inference workers are occupied.'}),
+                (500, {'code': 'unsupported_parameter', 'param': 'seed',
+                       'message': 'This model does not accept seed.'},
+                 {'message': 'This model does not accept seed. Use separate envelopes.'}),
+                (422, {'code': 'unsupported_parameter', 'param': 'seed'},
+                 {'metadata': {'raw': 'This zone has been evacuated.'}}),
+                (422, {'code': 'unsupported_parameter', 'param': 'seed'},
+                 {'param': 'num_predict'}),
+                (422, {'code': 'unsupported_parameter', 'message': 'Seed is not supported.'},
+                 {'param': 'reasoning_effort'}),
+                (401, {'code': 'invalid_api_key'}, {'type': 'session_expired'}),
+                (401, {'code': 'invalid_api_key'}, {'error': {'message': 'Another tenant holds the lease.'}}),
+                (401, {'code': 'invalid_api_key'}, {'message': 'Your access token expired'}),
+                (400, {'code': 'model_not_found'}, {'message': 'Model long-context-demo does not exist'}),
+                (422, {'type': 'authentication_error'}, {'message': 'The bearer token is invalid'}),
+                (502, {'error': {'code': 'invalid_api_key'}},
+                 {'error': {'code': 'invalid_api_key', 'message': 'This token expired.'}}),
+                (500, {'message': 'reasoning_effort high is not supported.'},
+                 {'message': 'reasoning_effort high is not supported. Engine is compiling.'})):
+            for permanent, error in ((False, {**control, **mixed}), (True, control)):
+                calls = []
+
+                def respond(request, status=status, error=error, calls=calls):
+                    prompt = json.loads(request.content)['messages'][-1]['content']
+                    parts = [part for part in self.halves if part in prompt]
+                    calls.append(len(parts))
+                    if len(parts) == 2:
+                        return httpx2.Response(status, json={'error': error})
+                    content = json.dumps([{'type': 'NARRATOR', 'text': parts[0]}])
+                    return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                        'message': {'role': 'assistant', 'content': content}}]})
+
+                params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off', api_retry_limit=0)
+                with self.subTest(status=status, error=error), patch('time.sleep'), \
+                        OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                               http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    rows = tp.segment_chunk_adaptively(client, 'fixture', self.source, params)
+                    self.assertEqual([2] if permanent else [2, 1, 1], calls)
+                    self.assertEqual([] if permanent else self.halves, [row['text'] for row in rows])
+
+    def test_secondary_split_resume_preserves_accepted_sibling_and_its_instruction(self):
+        for failed_index in (0, 1):
+            for votes in (1, 3):
+                with self.subTest(failed_index=failed_index, votes=votes):
+                    self._check_secondary_resume(failed_index, votes)
+
+    def _check_secondary_resume(self, failed_index, votes):
+        from llm_provider import FailoverClient
+        from tests.test_recovery_validation_matrix import _prompt_batch
+
+        names = {'North.': 'NELL', 'South.': 'OMAR'}
+        failed_text = list(names)[failed_index]
+        calls = []
+        resumed = False
+
+        def respond(request):
+            messages = json.loads(request.content)['messages']
+            batch = _prompt_batch(messages[-1]['content'])
+            texts = [row.get('head', row.get('text')) for row in batch]
+            if 'instruct' in messages[0]['content'].lower():
+                calls.append(('instruct', texts))
+                reply = [{'n': row['n'], 'instruct': 'Firm.' if resumed else 'Quiet.'} for row in batch]
+            else:
+                calls.append(('attribute', texts))
+                if not resumed and len(batch) > 1:
+                    return httpx2.Response(400, json={'error': {'code': 'context_length_exceeded'}})
+                if not resumed and texts == [failed_text]:
+                    raise httpx2.ConnectError('offline', request=request)
+                reply = [{'n': row['n'], 'speaker': names[failed_text if resumed else text]}
+                         for row, text in zip(batch, texts, strict=True)]
+            return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                       http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as sdk, \
+                contextlib.redirect_stdout(io.StringIO()), patch('time.sleep'):
+            output = str(Path(tmp) / 'book.json')
+            params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+            client = FailoverClient(sdk, 'fixture', sdk, 'secondary')
+            client.failover({'category': 'connection_error', 'status_code': None})
+            options = dict(attribute_batch_size=2, on_exhaustion='fallback', output_path=output,
+                           cast=_load_orchestration_fixture_cast(tuple(names.values())),
+                           collect_all_failures=True, attribution_votes=votes)
+            args = (client, 'fixture', '"North." "South."', params, 6000)
+            attempts = []
+            tp.run_three_pass(*args, **options, attribution_attempt_sink=attempts)
+            checkpoint = Path(tp.three_pass_checkpoint_path(output))
+            first = json.loads(checkpoint.read_text())
+            self.assertEqual([('attribute', list(names)), ('attribute', ['North.']),
+                              ('attribute', ['South.'])] * votes + [('instruct', list(names))], calls)
+            self.assertEqual([(failed_index, 'api_error', attempts[1 + failed_index]['request_id'])],
+                             [(f['entry'], f['reason'], f.get('request_id'))
+                              for f in first['diagnostic_failures']])
+            calls.clear()
+            resumed = True
+            result = tp.run_three_pass(*args, **options)
+            final = json.loads(checkpoint.read_text())
+            self.assertEqual([('attribute', [failed_text])] * votes + [('instruct', [failed_text])], calls)
+            self.assertEqual(list(names.values()), [row['speaker'] for row in result])
+            self.assertEqual('Firm.', result[failed_index]['instruct'])
+            self.assertEqual(first['annotated'][1 - failed_index], final['annotated'][1 - failed_index])
+            self.assertEqual([], final['diagnostic_failures'])
+
     def test_diagnostic_fallback_records_every_affected_row(self):
         params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
         for policy, size, failures in (
@@ -320,10 +435,10 @@ class ProviderSplitTests(unittest.TestCase):
     def test_permanent_segment_error_keeps_cause_without_split_or_provider_body(self):
         for mode, status, message, cause in (
                 ('ordinary', 400, {'code': 'unsupported_parameter', 'param': 'seed'}, 'error.llm.unsupported_parameter'),
-                ('ordinary', 400, {'code': 'invalid_api_key', 'message': 'private account'}, 'error.llm.auth'),
+                ('ordinary', 400, {'code': 'invalid_api_key', 'message': 'Bad credential.'}, 'error.llm.auth'),
                 ('ordinary', 502, {'error': {'code': 'model_not_found'}}, 'error.llm.not_found'),
                 ('ordinary', 500, {'code': 'model_not_found'}, 'not_found'),
-                ('ordinary', 401, {'code': 'invalid_api_key', 'message': 'private account'}, 'Unauthorized'),
+                ('ordinary', 401, {'code': 'invalid_api_key', 'message': 'Bad credential.'}, 'Unauthorized'),
                 ('ordinary', 403, {'type': 'permission_error'}, 'Forbidden'),
                 ('ordinary', 500, {'code': 'unsupported_parameter', 'param': 'seed'}, 'error.llm.unsupported_parameter'),
                 ('compact', 401, 'Invalid API key', 'Unauthorized'),
@@ -352,7 +467,7 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertNotIn('Adaptive split', log.getvalue())
                 self.assertIn(f'HTTP {status}', str(caught.exception))
                 self.assertIn(cause, str(caught.exception))
-                self.assertNotIn('private account', str(caught.exception) + log.getvalue())
+                self.assertNotIn('Bad credential.', str(caught.exception) + log.getvalue())
                 checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
                 self.assertEqual('segment_failed', checkpoint['stage'])
                 failed = checkpoint['failed']

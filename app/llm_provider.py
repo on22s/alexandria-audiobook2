@@ -148,14 +148,32 @@ _SCRIPT_REFUSAL_CODES = {
     "model_not_found": "not_found", "not_found": "not_found", "not_found_error": "not_found",
     "unsupported_parameter": "unsupported_parameter",
 }
-_SCRIPT_CONFLICT = re.compile(
-    r"context|token|length|size|long|large|big|small|batch|item|\brow|\bcount|limit|exceed|"
-    r"too many|at most|more than|maximum|reduce|fewer|shorter|bytes?|quota|throttl|\brate|capacity|"
-    r"budget|allowance|entries|characters|\b\d+\s*(?:kb|mb|gb)\b|fit in|split|chunk|"
-    r"overload|temporar|transient|busy|retry|try again|timeout|timed out|queue|wait|later|"
-    r"unavailable|upstream|disconnect|connection|restart|maintenance|policy|filter|expired|loading|backoff|slow down",
-    re.I,
-)
+
+# Match the entire provider wording. A recognized prefix says nothing about
+# whether a second sentence would be fixed by sending a smaller request.
+_EFFORT_LEVEL = "(?:" + "|".join(SERVING_EFFORT_LEVELS) + ")"
+_SCRIPT_MESSAGES = {
+    "auth": re.compile(
+        r"(?:bad|incorrect|invalid|missing|revoked) (?:bearer credential|credential|api key|x-api-key)"
+        r"|(?:the )?(?:api key|credential) (?:is )?(?:invalid|revoked|missing)"
+        r"|credential lacks access|the credential cannot access this organization"
+        r"|the api key lacks this permission|unauthorized|forbidden", re.I),
+    "not_found": re.compile(
+        r"(?:model|endpoint|route|model endpoint) (?:not found|does not exist|is not installed)"
+        r"|unknown deployment|no model by this identifier|the selected model has been removed"
+        r"|no model is loaded|not found\. check the completion route", re.I),
+    "seed": re.compile(
+        r"this model does not accept seed|seed is not accepted by this model"
+        r"|use the server default for seed|the seed field is not available in this build"
+        r"|unsupported (?:parameter: )?seed|seed is not supported", re.I),
+    "reasoning_effort": re.compile(
+        rf"""reasoning_effort (["']?){_EFFORT_LEVEL}\1 is not supported(?: by the chat template)?"""
+        rf"(?:, supported levels: {_EFFORT_LEVEL}(?:, {_EFFORT_LEVEL})*)?"
+        rf"|conflicting thinking settings: enable_thinking=false with reasoning_effort={_EFFORT_LEVEL}", re.I),
+}
+# A numbered provider reference may include a machine identifier. Do not
+# discard arbitrary trailing words, or a bare identifier without a reference.
+_SCRIPT_REFERENCE = re.compile(r" Ref [0-9]+\.(?: [A-Z0-9]+[0-9][A-Z0-9]*(?:_[A-Z0-9]+)+)?\Z")
 
 
 def get_script_refusal(error):
@@ -184,20 +202,12 @@ def get_script_refusal(error):
     # Accept only understood envelopes. Additional provider metadata (including
     # OpenRouter raw upstream replies) can describe a different failure.
     causes = set()
+    parameters = set()
     explicit = False
     effort = get_reasoning_effort_error(error)
-    if effort:
-        causes.add("unsupported_parameter")
     for _ in range(3):
         if not isinstance(body, dict) or body.keys() - {"error", "message", "param", "code", "type"}:
             return None
-        message = body.get("message", "")
-        if not isinstance(message, str) or _SCRIPT_CONFLICT.search(message):
-            return None
-        if re.search(r"unauthorized|forbidden|credential|api[ _-]?key|permission|authentication", message, re.I):
-            causes.add("auth")
-        if re.search(r"not found|does not exist|no such (?:model|route)", message, re.I):
-            causes.add("not_found")
         for code in (body.get("type"), body.get("code")):
             if code in (None, status, "error", "invalid_request_error", "api_error"):
                 continue
@@ -205,6 +215,21 @@ def get_script_refusal(error):
                 return None
             causes.add(_SCRIPT_REFUSAL_CODES[code])
             explicit = True
+        message = body.get("message", "")
+        if not isinstance(message, str):
+            return None
+        message = message.strip()
+        if message and not ("error" in body and message == "The gateway returned an error."):
+            wording = _SCRIPT_REFERENCE.sub("", message).removesuffix(".")
+            kind = next((key for key, pattern in _SCRIPT_MESSAGES.items()
+                         if pattern.fullmatch(wording)), None)
+            if kind is None:
+                return None
+            if kind in ("seed", "reasoning_effort"):
+                parameters.add(kind)
+                causes.add("unsupported_parameter")
+            else:
+                causes.add(kind)
         if "error" not in body:
             break
         if body.get("param") is not None:
@@ -223,9 +248,11 @@ def get_script_refusal(error):
     cause = causes.pop()
     param = body.get("param")
     if cause == "unsupported_parameter":
-        if param not in (None, "seed", "reasoning_effort") or (effort and param == "seed"):
-            return None
-        if not (effort or param or re.search(r"\b(seed|reasoning_effort)\b", message, re.I)):
+        if param is not None:
+            if param not in ("seed", "reasoning_effort"):
+                return None
+            parameters.add(param)
+        if len(parameters) != 1:
             return None
     elif param is not None:
         return None
