@@ -17999,6 +17999,7 @@
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_cjk_word_with_an_internal_zwsp_is_one_word"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_claim_contains_whole_quotation_bodies"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_claim_does_not_straddle_a_source_quotation_boundary"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_closer_just_before_the_next_opener_prevents_an_extra_copy"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_coincidental_sentence_split_phrase_is_capacity"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_coincidental_separator_split_phrase_is_capacity"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_copy_that_contains_a_source_quotation_is_one_copy"
