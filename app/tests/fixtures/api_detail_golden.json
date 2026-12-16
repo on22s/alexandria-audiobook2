@@ -255,6 +255,7 @@
     "'Export readiness unavailable: invalid effective voice configuration'",
     "'Export readiness unavailable: rebuild the active chunks'",
     "'Export readiness unavailable: voice config must be a JSON object'",
+    "'External voice design preview failed. Check the TTS server logs, then try again.'",
     "'Extracted DOCX text exceeds source upload limits.'",
     "'Extracted EPUB text exceeds source upload storage limits.'",
     "'Failed to initialize TTS engine'",

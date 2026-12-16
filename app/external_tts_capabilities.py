@@ -11,12 +11,21 @@ MAX_REPORT_BYTES = MAX_PROTOCOL_RESPONSE_BYTES - 256
 MAX_ENDPOINT_COUNT = 64
 MAX_PARAMETER_COUNT = 32
 CUSTOM_PARAMETERS = ("text", "language", "speaker", "instruct", "model_size", "seed")
-CLONE_PARAMETERS = ("ref_audio", "ref_text", "text", "language", "use_xvector_only", "model_size", "max_chunk_chars", "chunk_gap", "seed")
+CLONE_PARAMETERS = ("ref_audio", "ref_text", "text", "language", "use_xvector_only", "model_size", "max_chunk_chars", "chunk_gap", "seed", "speaker", "instruct", "character_style")
+DESIGN_PARAMETERS = ("description", "sample_text", "language", "seed", "instruct", "model_size")
+OPERATION_PARAMETERS = {"custom": CUSTOM_PARAMETERS, "clone": CLONE_PARAMETERS, "design": DESIGN_PARAMETERS}
 PARAMETER_ALIASES = {"audio": "ref_audio", "instruct_text": "instruct"}
-ENDPOINT_ALIASES = {"custom": ("/generate_custom_voice", "/custom_voice"), "clone": ("/generate_voice_clone", "/voice_clone")}
+ENDPOINT_ALIASES = {"custom": ("/generate_custom_voice", "/custom_voice"), "clone": ("/generate_voice_clone", "/voice_clone"), "design": ("/generate_voice_design", "/voice_design")}
 ALL_ENDPOINT_ALIASES = {alias for aliases in ENDPOINT_ALIASES.values() for alias in aliases}
-MODEL_IDS = {"custom": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "clone": "Qwen/Qwen3-TTS-12Hz-1.7B-Base"}
-EXPECTED_KINDS = {"text": "str", "language": "str", "speaker": "str", "instruct": "str", "model_size": "str", "model_id": "str", "seed": "int", "ref_audio": "file", "ref_text": "str", "use_xvector_only": "bool", "max_chunk_chars": "int", "chunk_gap": "int"}
+MODEL_IDS = {"custom": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "clone": "Qwen/Qwen3-TTS-12Hz-1.7B-Base", "design": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"}
+EXPECTED_KINDS = {"text": "str", "language": "str", "speaker": "str", "instruct": "str", "model_size": "str", "model_id": "str", "seed": "int", "ref_audio": "file", "ref_text": "str", "use_xvector_only": "bool", "max_chunk_chars": "int", "chunk_gap": "int", "description": "str", "sample_text": "str", "character_style": "str"}
+OPTIONAL_PARAMETERS = {
+    "custom": frozenset(),
+    "clone": frozenset({"speaker", "instruct", "character_style"}),
+    "design": frozenset({"language", "seed", "instruct"}),
+}
+OPTIONAL_DEFAULTS = {"language": "", "seed": -1, "instruct": "", "speaker": "", "character_style": "", "model_size": "1.7B"}
+MISSING_EXEMPT_PARAMETERS = frozenset({"model_size"})
 UNSUPPORTED_OPERATIONS = ["design", "ensemble"]
 MALFORMED_ERROR = "External TTS metadata is malformed; check that the server exposes a valid Gradio schema."
 LIMIT_ERROR = 'External TTS schema exceeds the inspection limits (128 KiB, 64 endpoints, 32 parameters).'
@@ -33,13 +42,17 @@ def _fingerprint(url, metadata_bytes):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _operation_report(status, endpoint, parameters, missing, error):
-    return {"status": status, "endpoint": endpoint, "adapter": ADAPTER_VERSION, "parameters": list(parameters), "missing": list(missing), "error": error}
+def _empty_features(design_preview=False):
+    return {"design_preview": bool(design_preview), "per_line_instruct": False, "speaker_name": False}
+
+
+def _operation_report(status, endpoint, parameters, missing, error, *, optional_parameters=(), features=None):
+    return {"status": status, "endpoint": endpoint, "adapter": ADAPTER_VERSION, "parameters": list(parameters), "missing": list(missing), "optional_parameters": list(optional_parameters), "features": dict(features if features is not None else _empty_features()), "error": error}
 
 
 def _unknown_report(url, error):
     safe_error = error if error in (MALFORMED_ERROR, UNAVAILABLE_ERROR, LIMIT_ERROR) else UNAVAILABLE_ERROR
-    operations = {name: _operation_report("unknown", None, [], [], safe_error) for name in ("custom", "clone")}
+    operations = {name: _operation_report("unknown", None, [], [], safe_error) for name in ("custom", "clone", "design")}
     return {"fingerprint": _fingerprint(url, None), "operations": operations, "unsupported_operations": list(UNSUPPORTED_OPERATIONS)}
 
 
@@ -79,7 +92,7 @@ def _parameter_details(raw):
     schema_type = json_type.get("type") if isinstance(json_type, dict) else None
     declared_python_type = python_type.get('type')
     type_value = declared_python_type if declared_python_type in ('file', 'filepath', 'FileData') else schema_type if schema_type in ("string", "integer", "number", "boolean") else declared_python_type
-    canonical_names = set(CUSTOM_PARAMETERS + CLONE_PARAMETERS) | set(PARAMETER_ALIASES) | {'model_id'}
+    canonical_names = set(CUSTOM_PARAMETERS + CLONE_PARAMETERS + DESIGN_PARAMETERS) | set(PARAMETER_ALIASES) | {'model_id'}
     kind = _kind_from_type(type_value) if name in canonical_names else None
     has_default = raw.get("parameter_has_default", False)
     if not isinstance(has_default, bool):
@@ -97,7 +110,8 @@ def _parameter_details(raw):
     if enum_values is not None:
         if not isinstance(enum_values, list) or not enum_values:
             raise ValueError(MALFORMED_ERROR)
-    return {"name": name, "kind": kind, "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default}
+    default = raw.get("parameter_default", _MISSING) if has_default else _MISSING
+    return {"name": name, "kind": kind, "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default, "default": default}
 
 
 def _endpoints(metadata):
@@ -152,10 +166,15 @@ def _endpoints(metadata):
     return endpoints
 
 
+def _required_parameters(operation):
+    optional = OPTIONAL_PARAMETERS[operation] | MISSING_EXEMPT_PARAMETERS
+    return [item for item in OPERATION_PARAMETERS[operation] if item not in optional]
+
+
 def _analyze_single(operation, endpoint, parameters):
     if parameters is None:
         return _operation_report('unknown', endpoint, [], [], MALFORMED_ERROR), None
-    canonical_parameters = CUSTOM_PARAMETERS if operation == "custom" else CLONE_PARAMETERS
+    canonical_parameters = OPERATION_PARAMETERS[operation]
     mapping = {}
     extras = []
     model_id_detail = None
@@ -180,7 +199,7 @@ def _analyze_single(operation, endpoint, parameters):
     if model_id_detail is not None and "model_size" in mapping:
         ambiguous = True
     present = [item for item in canonical_parameters if item in mapping or (item == "model_size" and model_id_detail is not None)]
-    missing = [item for item in canonical_parameters if item not in present]
+    missing = [item for item in _required_parameters(operation) if item not in present]
     missing.extend(item["name"] for item in extras if not item["has_default"])
     if ambiguous:
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint has an ambiguous parameter alias."), None
@@ -200,15 +219,20 @@ def _analyze_single(operation, endpoint, parameters):
             return _operation_report('unsupported', endpoint, present, missing, 'This AA2 adapter requires a declared 1.7B model option.'), None
     if missing:
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint is missing required parameters or has required unknown parameters."), None
+    optional_parameters = [item for item in canonical_parameters
+                           if item in present and (item in OPTIONAL_PARAMETERS[operation]
+                                                   or (item in mapping and mapping[item]["has_default"]))]
+    features = _empty_features()
+    features["per_line_instruct"] = "instruct" in mapping
+    features["speaker_name"] = "speaker" in mapping
     internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "canonical": canonical_parameters}
-    return _operation_report("supported", endpoint, present, [], None), internal
+    return _operation_report("supported", endpoint, present, [], None, optional_parameters=optional_parameters, features=features), internal
 
 
 def _analyze_operation(operation, endpoints):
-    canonical_parameters = CUSTOM_PARAMETERS if operation == "custom" else CLONE_PARAMETERS
     candidates = [alias for alias in ENDPOINT_ALIASES[operation] if alias in endpoints]
     if not candidates:
-        return _operation_report("unsupported", None, [], list(canonical_parameters), "External TTS endpoint is not available for this operation."), None
+        return _operation_report("unsupported", None, [], _required_parameters(operation), "External TTS endpoint is not available for this operation."), None
     if len(candidates) == 1:
         return _analyze_single(operation, candidates[0], endpoints[candidates[0]])
     results = [_analyze_single(operation, alias, endpoints[alias]) for alias in candidates]
@@ -217,8 +241,9 @@ def _analyze_operation(operation, endpoints):
         return supported[0]
     present = list(dict.fromkeys(value for result, _internal in results for value in result['parameters']))
     missing = list(dict.fromkeys(value for result, _internal in results for value in result['missing']))
+    optional_parameters = list(dict.fromkeys(value for result, _internal in results for value in result['optional_parameters']))
     details = '; '.join(alias + ': ' + (result['error'] or 'schema supported') for alias, (result, _internal) in zip(candidates, results))
-    return _operation_report('unsupported', None, present, missing, 'External TTS server exposes ambiguous known endpoint aliases. ' + details), None
+    return _operation_report('unsupported', None, present, missing, 'External TTS server exposes ambiguous known endpoint aliases. ' + details, optional_parameters=optional_parameters), None
 
 
 def _analyze_metadata(url, metadata, include_fingerprint=True):
@@ -233,9 +258,13 @@ def _analyze_metadata(url, metadata, include_fingerprint=True):
     endpoints = _endpoints(metadata)
     operations = {}
     internals = {}
-    for operation in ("custom", "clone"):
+    for operation in ("custom", "clone", "design"):
         operations[operation], internals[operation] = _analyze_operation(operation, endpoints)
-    report = {"fingerprint": _fingerprint(url, encoded) if include_fingerprint else None, "operations": operations, "unsupported_operations": list(UNSUPPORTED_OPERATIONS)}
+    design_preview = operations["design"]["status"] == "supported"
+    for operation in operations.values():
+        operation["features"]["design_preview"] = design_preview
+    unsupported = [name for name in UNSUPPORTED_OPERATIONS if not (name == "design" and design_preview)]
+    report = {"fingerprint": _fingerprint(url, encoded) if include_fingerprint else None, "operations": operations, "unsupported_operations": unsupported}
     return report, internals
 
 
@@ -293,14 +322,16 @@ def build_compatible_call(url, metadata, args, kwargs):
     except ValueError as error:
         raise ValueError(str(error)) from error
     if operation is None:
-        if any(key in kwargs for key in ("speaker", "instruct", "instruct_text")):
+        if any(key in kwargs for key in ("description", "sample_text")):
+            operation = "design"
+        elif any(key in kwargs for key in ("speaker", "instruct", "instruct_text")):
             operation = "custom"
         elif any(key in kwargs for key in ("ref_audio", "audio", "ref_text")):
             operation = "clone"
         elif args and isinstance(args[0], dict):
             operation = "clone"
         else:
-            supported = [name for name in ("custom", "clone") if report["operations"][name]["status"] == "supported"]
+            supported = [name for name in ("custom", "clone", "design") if report["operations"][name]["status"] == "supported"]
             if len(supported) != 1:
                 raise ValueError("External TTS endpoint is not a known compatible endpoint.")
             operation = supported[0]
@@ -333,6 +364,16 @@ def build_compatible_call(url, metadata, args, kwargs):
             continue
         if canonical in submitted:
             values[canonical] = submitted[canonical]
+        elif canonical in OPTIONAL_PARAMETERS[operation]:
+            parameter = internal["mapping"].get(canonical)
+            if parameter is None:
+                continue
+            if parameter["has_default"]:
+                values[canonical] = parameter["default"]
+            elif canonical in OPTIONAL_DEFAULTS:
+                values[canonical] = OPTIONAL_DEFAULTS[canonical]
+            else:
+                raise ValueError('External TTS submitted parameters are missing: ' + canonical)
         else:
             raise ValueError('External TTS submitted parameters are missing: ' + canonical)
     size_parameter = internal["mapping"].get("model_size")
@@ -349,16 +390,17 @@ def build_compatible_call(url, metadata, args, kwargs):
                 size_value = model_id_value
             else:
                 raise ValueError("External TTS submitted parameters are missing: model_size")
-    elif model_id_value is _MISSING:
-        if size_value is _MISSING:
-            raise ValueError("External TTS submitted parameters are missing: model_size")
-        if model_id_parameter["enum"] is not None and size_value in model_id_parameter["enum"]:
-            model_id_value = size_value
-        elif size_value == "1.7B":
-            model_id_value = MODEL_IDS[operation]
-        else:
-            raise ValueError("External TTS model size is not supported for the server model identifier.")
-    values["model_size"] = size_value
+        values["model_size"] = size_value
+    elif model_id_parameter is not None:
+        if model_id_value is _MISSING:
+            if size_value is _MISSING:
+                raise ValueError("External TTS submitted parameters are missing: model_size")
+            if model_id_parameter["enum"] is not None and size_value in model_id_parameter["enum"]:
+                model_id_value = size_value
+            elif size_value == "1.7B":
+                model_id_value = MODEL_IDS[operation]
+            else:
+                raise ValueError("External TTS model size is not supported for the server model identifier.")
     for canonical, value in values.items():
         parameter = internal["mapping"].get(canonical)
         if parameter is not None:

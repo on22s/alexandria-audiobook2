@@ -239,12 +239,43 @@ def _render_voice_design_preview(request):
     # Match tts.py's `lang = language or self._language`: '' is not an
     # effective language, so the engine falls back to its configured one.
     effective_language = request.language or getattr(engine, "_language", None)
-    wav_path, _ = engine.generate_voice_design(
-        description=request.description,
-        sample_text=request.sample_text,
-        language=request.language,
-        seed=request.seed,
-    )
+    if getattr(engine, "mode", None) == "external":
+        from external_tts_design import generate_external_design
+        previews_dir = os.path.join(DESIGNED_VOICES_DIR, "previews")
+        try:
+            wav_path = generate_external_design(
+                engine,
+                description=request.description,
+                sample_text=request.sample_text,
+                language=effective_language or "",
+                seed=request.seed,
+                previews_dir=previews_dir,
+            )
+        except AppError:
+            raise
+        except Exception as error:
+            logger.exception("External voice design preview failed")
+            raise AppError(
+                502,
+                "External voice design preview failed. Check the TTS server logs, then try again.",
+                key="error.voice.design.external_failed",
+            ) from error
+        if wav_path is None:
+            # No design preview feature: keep the existing clear refusal from the
+            # engine ('design voices require local TTS mode').
+            wav_path, _ = engine.generate_voice_design(
+                description=request.description,
+                sample_text=request.sample_text,
+                language=request.language,
+                seed=request.seed,
+            )
+    else:
+        wav_path, _ = engine.generate_voice_design(
+            description=request.description,
+            sample_text=request.sample_text,
+            language=request.language,
+            seed=request.seed,
+        )
     # Return relative URL for the static mount
     filename = os.path.basename(wav_path)
     with translate_voice_storage_errors():

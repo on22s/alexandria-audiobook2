@@ -6896,7 +6896,7 @@
 
                                 <!-- Clone Options -->
                                 <div class="clone-opts" style="display: ${voiceType === 'clone' ? 'block' : 'none'}">
-                                    <div class="form-text">${uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.')}</div>
+                                    ${(typeof getTtsExternalCloneDeliveryMode === 'function' && getTtsExternalCloneDeliveryMode() === 'supported') ? '' : `<div class="form-text clone-delivery-note">${typeof getCloneDeliveryNoteMarkup === 'function' ? getCloneDeliveryNoteMarkup() : uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.')}</div>`}
                                     <div class="row g-2 mb-2 align-items-center">
                                         <div class="col">
                                             <select class="form-select designed-voice-select" aria-label="${escapeHtml(t('voice.card.clone-reference-aria', 'Reference voice for {name}', {name: label}))}" onchange="onDesignedVoiceSelect(this)">
@@ -9976,17 +9976,23 @@
         function renderChunkDeliveryNote(row, chunk) {
             const note = row.querySelector('.chunk-delivery-note');
             if (!note) { return; }
-            const show = chunk?.clone_ignores_delivery === true && row.dataset.uid === chunk.uid
+            const cloneMode = typeof getTtsExternalCloneDeliveryMode === 'function' ? getTtsExternalCloneDeliveryMode() : 'local';
+            const show = chunk?.clone_ignores_delivery === true && cloneMode !== 'supported' && row.dataset.uid === chunk.uid
                 && row.dataset.bookToken === chunkSnapshotBookToken
                 && row.querySelector('select').value === (chunk.speaker || '').trim();
+            if (row.dataset) { row.dataset.cloneIgnoresDelivery = chunk?.clone_ignores_delivery === true ? 'true' : 'false'; }
             if (show !== note.hasChildNodes()) {
-                note.innerHTML = show ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.') : '';
+                const markup = typeof getCloneDeliveryNoteMarkup === 'function'
+                    ? getCloneDeliveryNoteMarkup()
+                    : uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.');
+                note.innerHTML = show ? markup : '';
                 const field = row.querySelector('.chunk-instruct');
                 const descriptions = new Set((field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
                 if (show) { descriptions.add(note.id); }
                 else { descriptions.delete(note.id); }
                 if (descriptions.size) { field.setAttribute('aria-describedby', [...descriptions].join(' ')); }
                 else { field.removeAttribute('aria-describedby'); }
+                field.disabled = show && cloneMode === 'unsupported';
             }
         }
 
@@ -10411,6 +10417,14 @@
                         const statusColor = chunk.status === 'done' ? 'success' :
                                           chunk.status === 'generating' ? 'warning' :
                                           chunk.status === 'error' ? 'danger' : 'secondary';
+                        const cloneDeliveryMode = typeof getTtsExternalCloneDeliveryMode === 'function' ? getTtsExternalCloneDeliveryMode() : 'local';
+                        const cloneDeliveryInert = chunk.clone_ignores_delivery === true && cloneDeliveryMode !== 'supported';
+                        const cloneDeliveryExternalOff = cloneDeliveryInert && cloneDeliveryMode === 'unsupported';
+                        const cloneDeliveryNoteHtml = cloneDeliveryInert
+                            ? (typeof getCloneDeliveryNoteMarkup === 'function' ? getCloneDeliveryNoteMarkup() : uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.'))
+                            : '';
+                        const cloneDeliveryAttrs = (cloneDeliveryInert ? ` aria-describedby="chunk-delivery-note-${chunk.id}"` : '')
+                            + (cloneDeliveryExternalOff ? ' disabled' : '');
 
                         const audioPlayer = chunk.audio_path ?
                             `<audio class="chunk-audio" data-id="${chunk.id}" controls src="${encodeURI(`/${chunk.audio_path}`)}?t=${encodeURIComponent(chunk.audio_revision || Date.now())}" style="width: 200px; height: 30px;" onplay="stopOthers(${chunk.id})"></audio>` :
@@ -10421,15 +10435,15 @@
                             `<button class="btn btn-sm ${chunk.status === 'error' ? 'btn-outline-danger' : 'btn-primary'}" onclick="generateChunk(${chunk.id})"><i class="fas fa-play"></i> ${chunk.status === 'error' ? uiMessageMarkup('core.editor.retry-line', 'Retry') : uiMessageMarkup('core.editor.generate-short', 'Gen')}</button>`;
 
                         return `
-                            <tr data-id="${chunk.id}" data-uid="${escapeHtml(chunk.uid)}" data-book-token="${escapeHtml(snapshot.book_token)}" data-render-state="${window.getChunkRowState?.(chunk) || 'pending'}" class="chunk-row">
+                            <tr data-id="${chunk.id}" data-uid="${escapeHtml(chunk.uid)}" data-book-token="${escapeHtml(snapshot.book_token)}" data-render-state="${window.getChunkRowState?.(chunk) || 'pending'}" data-clone-ignores-delivery="${chunk.clone_ignores_delivery === true ? 'true' : 'false'}" class="chunk-row">
                                 <td class="text-center align-middle" style="white-space:nowrap;">
                                     <button type="button" class="chunk-action-btn" onclick="selectEditorReviewLineById(${chunk.id})" title="${escapeHtml(t('core.editor.inspect-line', 'Inspect line {line}', {line: chunk.id + 1}))}" aria-label="${escapeHtml(t('core.editor.inspect-line', 'Inspect line {line}', {line: chunk.id + 1}))}"><i class="fas fa-magnifying-glass"></i></button><button class="chunk-action-btn chunk-toggle-btn" onclick="toggleChunkExpand(this)" title="${escapeHtml(t('core.editor.expand', 'Expand/collapse'))}"><i class="fas fa-chevron-down"></i></button><button class="chunk-action-btn" onclick="insertChunkAfter(${chunk.id})" title="${escapeHtml(t('core.editor.insert-line', 'Insert line below'))}"><i class="fas fa-plus"></i></button><button class="chunk-action-btn" onclick="deleteChunk(${chunk.id})" title="${escapeHtml(t('core.editor.delete-line', 'Delete line'))}"><i class="fas fa-trash" style="color:#dc3545;"></i></button><button class="chunk-action-btn" onclick="voiceChangesHere(${chunk.id})" title="${escapeHtml(t('core.editor.voice-change', 'Voice changes here: from this line on, this character sounds different (time skip, older)'))}"><i class="fas fa-user-clock"></i></button>${document.getElementById('reproducible-takes')?.checked === true ? `<button class="chunk-action-btn" onclick="differentTake(${chunk.id})" title="${escapeHtml(t('core.editor.different-take', 'Different take: render this line again with a new seed'))}"><i class="fas fa-dice"></i></button>` : ''}
                                 </td>
                                 <td>${buildSpeakerSelect(chunk)}</td>
                                 <td><label class="visually-hidden" for="chunk-text-${chunk.id}">${escapeHtml(t('core.editor.text-line', 'Text for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-text-${chunk.id}" class="form-control form-control-sm chunk-text" rows="2" onchange="updateChunk(${chunk.id}, 'text', this.value)">${escapeHtml(chunk.text)}</textarea></td>
                                 <td>
-                                    <label class="visually-hidden" for="chunk-instruct-${chunk.id}">${escapeHtml(t('core.editor.delivery-line', 'Delivery instruction for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-instruct-${chunk.id}" class="form-control form-control-sm chunk-instruct" rows="2"${chunk.clone_ignores_delivery === true ? ` aria-describedby="chunk-delivery-note-${chunk.id}"` : ''} onchange="updateChunk(${chunk.id}, 'instruct', this.value)" title="${escapeHtml(t('core.editor.delivery-title', 'Delivery instruction (3-8 words)'))}">${escapeHtml(chunk.instruct || '')}</textarea>
-                                    <small class="chunk-delivery-note text-muted" id="chunk-delivery-note-${chunk.id}">${chunk.clone_ignores_delivery === true ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.') : ''}</small>
+                                    <label class="visually-hidden" for="chunk-instruct-${chunk.id}">${escapeHtml(t('core.editor.delivery-line', 'Delivery instruction for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-instruct-${chunk.id}" class="form-control form-control-sm chunk-instruct" rows="2"${cloneDeliveryAttrs} onchange="updateChunk(${chunk.id}, 'instruct', this.value)" title="${escapeHtml(t('core.editor.delivery-title', 'Delivery instruction (3-8 words)'))}">${escapeHtml(chunk.instruct || '')}</textarea>
+                                    <small class="chunk-delivery-note text-muted" id="chunk-delivery-note-${chunk.id}">${cloneDeliveryNoteHtml}</small>
                                     <div class="chunk-pause-row d-none mt-1 align-items-center gap-1">
                                         <small class="text-muted text-nowrap">${escapeHtml(t('core.editor.pause-after', 'Pause after (ms):'))}</small>
                                         <label class="visually-hidden" for="chunk-pause-after-${chunk.id}">${escapeHtml(t('core.editor.pause-line', 'Pause after line {line} (milliseconds)', {line: chunk.id + 1}))}</label>

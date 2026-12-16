@@ -173,6 +173,41 @@ for(const [status,pattern] of [[400,/Save Configuration/],[409,/running|changed/
 }
 ''')
 
+    def test_design_optional_features_are_validated_and_rendered_and_drive_clone_delivery(self):
+        script_body = r'''
+const modern=make_report();
+modern.operations.clone.optional_parameters=['speaker','instruct','character_style'];
+modern.operations.clone.features={design_preview:true,per_line_instruct:true,speaker_name:true};
+modern.operations.design={status:'supported',endpoint:'/generate_voice_design',adapter:'adapter-d',parameters:['description','sample_text'],missing:[],optional_parameters:['language','seed','instruct'],features:{design_preview:true,per_line_instruct:true,speaker_name:false},error:null};
+modern.unsupported_operations=['ensemble'];
+assert.equal(context.validateTtsExternalCapabilitiesReport(make_report()),true);
+assert.equal(context.validateTtsExternalCapabilitiesReport(modern),true);
+context.API={post(){return Promise.resolve({server_index:0,settings:{mode:'external',url:'http://saved.example:7860',external_urls:[],external_timeout_seconds:300},capabilities:modern});}};
+await context.checkTtsExternalCapabilities();
+const results_text=rendered_text();
+assert.match(results_text,/design: status supported/);
+assert.match(results_text,/\/generate_voice_design/);
+assert.match(results_text,/optional fields speaker, instruct, character_style/);
+assert.match(results_text,/design preview yes; per-line instruct yes; speaker name yes/);
+assert.match(results_text,/optional fields language, seed, instruct/);
+assert.match(results_text,/design preview yes; per-line instruct yes; speaker name no/);
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'supported');
+assert.equal(context.ttsExternalCloneSupportsInstruct(),true);
+context.clearTtsExternalCapabilitiesReport('Saved server check cleared because settings changed.');
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'unsupported');
+assert.match(context.getCloneDeliveryNoteMarkup(),/Server does not accept delivery instructions/);
+for(const broken of [
+ {operation:'clone',patch:{features:{design_preview:'yes',per_line_instruct:true,speaker_name:true}}},
+ {operation:'clone',patch:{optional_parameters:'speaker'}},
+ {operation:'design',patch:{features:{design_preview:true,per_line_instruct:'no',speaker_name:false}}},
+ {operation:'design',patch:{parameters:'description'}},
+]){
+ const report=make_report();report.operations[broken.operation]={...modern.operations[broken.operation],...broken.patch};
+ assert.equal(context.validateTtsExternalCapabilitiesReport(report),false,JSON.stringify(broken));
+}
+'''
+        self.run_external_capabilities_case(script_body)
+
     def test_external_capabilities_transport_failure_hides_raw_error(self):
         script_body = r'''
 context.API={post(){return Promise.reject(new Error('PRIVATE_TOKEN should not appear'));}};

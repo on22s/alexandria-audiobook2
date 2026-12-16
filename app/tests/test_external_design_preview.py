@@ -1,0 +1,263 @@
+"""External-mode Voice Designer previews: design call, saved audio, errors."""
+import copy
+import hashlib
+import json
+import math
+from pathlib import Path
+import struct
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import wave
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import core
+from routers import voice_design
+from tts import UnsupportedVoiceBackendError
+
+
+def _tone(path, rate=48000, frames=480, channels=1):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(channels)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        samples = []
+        for index in range(frames):
+            value = int(12000 * math.sin(2 * math.pi * 440 * index / rate))
+            samples.extend([value] * channels)
+        handle.writeframes(b"".join(struct.pack("<h", sample) for sample in samples))
+    return path
+
+
+def make_report(design_status="supported", design_preview=True):
+    feature = {"design_preview": design_preview and design_status == "supported",
+               "per_line_instruct": True, "speaker_name": True}
+    design = {"status": design_status,
+              "endpoint": "/generate_voice_design" if design_status == "supported" else None,
+              "adapter": "external-tts-capabilities-v1",
+              "parameters": ["description", "sample_text"] if design_status == "supported" else [],
+              "missing": [] if design_status == "supported" else ["description", "sample_text"],
+              "optional_parameters": [],
+              "features": feature,
+              "error": None if design_status == "supported" else "External TTS endpoint is not available for this operation."}
+    return {"fingerprint": "fixture-schema",
+            "operations": {
+                "custom": {"status": "supported", "endpoint": "/generate_custom_voice", "adapter": "external-tts-capabilities-v1",
+                           "parameters": ["text"], "missing": [], "optional_parameters": [], "features": dict(feature), "error": None},
+                "clone": {"status": "supported", "endpoint": "/generate_voice_clone", "adapter": "external-tts-capabilities-v1",
+                          "parameters": ["ref_audio"], "missing": [], "optional_parameters": [], "features": dict(feature), "error": None},
+                "design": design},
+            "unsupported_operations": ["ensemble"] if design_status == "supported" else ["design", "ensemble"]}
+
+
+class FakePrediction:
+    def __init__(self, path):
+        self.path = path
+        self.closed = False
+
+    def __getitem__(self, index):
+        if index == 0:
+            return self.path
+        raise IndexError(index)
+
+    def close(self):
+        self.closed = True
+
+
+class FakeClient:
+    def __init__(self, report, audio_path, *, capability_error=None, predict_error=None):
+        self.report = report
+        self.audio_path = audio_path
+        self.capability_error = capability_error
+        self.predict_error = predict_error
+        self.capabilities_calls = 0
+        self.design_calls = []
+        self.predictions = []
+
+    def get_capabilities(self):
+        self.capabilities_calls += 1
+        if self.capability_error is not None:
+            raise self.capability_error
+        return self.report
+
+    def predict_design(self, **kwargs):
+        self.design_calls.append(kwargs)
+        if self.predict_error is not None:
+            raise self.predict_error
+        prediction = FakePrediction(self.audio_path)
+        self.predictions.append(prediction)
+        return prediction
+
+
+class FakeExternalEngine:
+    mode = "external"
+    _language = "English"
+
+    def __init__(self, client):
+        self.client = client
+        self.lock = threading.Lock()
+        self.local_calls = []
+
+    def _external_endpoint(self):
+        return self.client, self.lock
+
+    def generate_voice_design(self, **kwargs):
+        self.local_calls.append(kwargs)
+        raise UnsupportedVoiceBackendError(
+            "design voices require local TTS mode; external TTS supports custom and clone voices.")
+
+
+class ExternalDesignPreviewTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.designed_dir = self.root / "designed_voices"
+        self.previews = self.designed_dir / "previews"
+        self.manifest = self.designed_dir / "manifest.json"
+        self.state = copy.deepcopy(core.process_state)
+        for row in self.state.values():
+            row["running"] = False
+        for name, value in (("process_state", self.state), ("_task_claims", {}),
+                            ("_gpu_leases", {}), ("DATA_DIR", str(self.root)),
+                            ("acquire_gpu_lock", lambda *a, **k: None),
+                            ("check_global_gpu_lock", lambda *a, **k: None),
+                            ("llm_is_on_this_gpu", lambda *a, **k: True),
+                            ("DESIGNED_VOICES_DIR", str(self.designed_dir))):
+            ctx = patch.object(core, name, value)
+            ctx.start()
+            self.addCleanup(ctx.stop)
+        for name, value in (("DESIGNED_VOICES_DIR", str(self.designed_dir)),
+                            ("DESIGNED_VOICES_MANIFEST", str(self.manifest))):
+            ctx = patch.object(voice_design, name, value)
+            ctx.start()
+            self.addCleanup(ctx.stop)
+        self.audio_source = _tone(self.root / "provider-response.wav", rate=48000, frames=960)
+
+    def tearDown(self):
+        for name, owner in list(core._task_claims.items()):
+            core.release_gpu_task_claim(name, owner["id"])
+
+    def _app(self, engine):
+        app = FastAPI()
+        app.add_exception_handler(core.AppError, core.handle_app_error)
+        app.include_router(voice_design.router)
+        ctx = patch.object(voice_design.project_manager, "get_engine", return_value=engine)
+        ctx.start()
+        self.addCleanup(ctx.stop)
+        return app
+
+    def _post(self, engine, path, payload):
+        with TestClient(self._app(engine), raise_server_exceptions=False) as client:
+            return client.post(path, json=payload)
+
+    def _payload(self, **overrides):
+        payload = {"description": "Synthetic warm narrator", "sample_text": "Synthetic sample line."}
+        payload.update(overrides)
+        return payload
+
+    def test_supported_design_preview_writes_resampled_wav_receipt_and_saves(self):
+        client = FakeClient(make_report(), str(self.audio_source))
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload(seed=733))
+        self.assertEqual(200, response.status_code, response.text)
+        audio_url = response.json()["audio_url"]
+        self.assertRegex(audio_url, r"^/designed_voices/previews/preview_[0-9a-f]+\.wav$")
+        filename = audio_url.rsplit("/", 1)[-1]
+        preview_path = self.previews / filename
+        self.assertTrue(preview_path.is_file())
+        with wave.open(str(preview_path), "rb") as clip:
+            self.assertEqual(24000, clip.getframerate())
+            self.assertEqual(480, clip.getnframes())
+        self.assertEqual([], engine.local_calls)
+        self.assertEqual(1, client.capabilities_calls)
+        self.assertEqual(1, len(client.design_calls))
+        call = client.design_calls[0]
+        self.assertEqual("Synthetic warm narrator", call["description"])
+        self.assertEqual("Synthetic sample line.", call["sample_text"])
+        self.assertEqual("English", call["language"])
+        self.assertEqual(733, call["seed"])
+        self.assertEqual("", call["instruct"])
+        self.assertTrue(client.predictions[0].closed)
+        receipt_path = self.root / "design_preview_receipts" / (filename + ".json")
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        self.assertEqual({"version", "seed", "language", "description", "sample_text", "sha256"}, set(receipt))
+        self.assertEqual(1, receipt["version"])
+        self.assertEqual(733, receipt["seed"])
+        self.assertEqual("English", receipt["language"])
+        self.assertEqual("Synthetic warm narrator", receipt["description"])
+        self.assertEqual("Synthetic sample line.", receipt["sample_text"])
+        self.assertEqual(hashlib.sha256(preview_path.read_bytes()).hexdigest(), receipt["sha256"])
+
+        saved = self._post(engine, "/api/voice_design/save", {
+            "name": "Synthetic Design", "description": "Synthetic warm narrator",
+            "sample_text": "Synthetic sample line.", "preview_file": filename, "seed": 733})
+        self.assertEqual(200, saved.status_code, saved.text)
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        self.assertEqual(1, len(manifest))
+        self.assertEqual(733, manifest[0]["seed"])
+        self.assertEqual("English", manifest[0]["language"])
+        saved_audio = self.designed_dir / manifest[0]["filename"]
+        self.assertEqual(preview_path.read_bytes(), saved_audio.read_bytes())
+
+    def test_v1_server_keeps_local_mode_refusal_without_fallback(self):
+        client = FakeClient(make_report(design_status="unsupported", design_preview=False), str(self.audio_source))
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(400, response.status_code, response.text)
+        self.assertIn("design voices require local TTS mode", response.json()["detail"])
+        self.assertEqual(1, len(engine.local_calls))
+        self.assertEqual([], client.design_calls)
+        self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+
+    def test_design_without_preview_feature_keeps_local_mode_refusal(self):
+        client = FakeClient(make_report(design_status="supported", design_preview=False), str(self.audio_source))
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(400, response.status_code, response.text)
+        self.assertIn("design voices require local TTS mode", response.json()["detail"])
+        self.assertEqual([], client.design_calls)
+
+    def test_design_preview_provider_failure_is_clear_and_not_retried_or_published(self):
+        client = FakeClient(make_report(), str(self.audio_source), predict_error=RuntimeError("provider fixture failed"))
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(502, response.status_code, response.text)
+        self.assertEqual("error.voice.design.external_failed", response.json()["message_key"])
+        self.assertIn("External voice design preview failed", response.json()["detail"])
+        self.assertEqual(1, len(client.design_calls))
+        self.assertEqual([], engine.local_calls)
+        self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+
+    def test_design_preview_capability_failure_is_not_retried_or_published(self):
+        client = FakeClient(make_report(), str(self.audio_source), capability_error=TimeoutError("fixture timeout"))
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(502, response.status_code, response.text)
+        self.assertEqual(1, client.capabilities_calls)
+        self.assertEqual([], client.design_calls)
+        self.assertEqual([], engine.local_calls)
+
+    def test_design_preview_unusable_audio_is_refused_without_publication(self):
+        bad = self.root / "not-audio.wav"
+        bad.write_bytes(b"not a wave file")
+        for path in (bad, self.root / "missing.wav"):
+            with self.subTest(path=path.name):
+                client = FakeClient(make_report(), str(path))
+                engine = FakeExternalEngine(client)
+                response = self._post(engine, "/api/voice_design/preview", self._payload())
+                self.assertEqual(502, response.status_code, response.text)
+                self.assertEqual("error.voice.design.external_failed", response.json()["message_key"])
+                self.assertEqual(1, len(client.design_calls))
+                self.assertTrue(client.predictions[0].closed)
+                self.assertEqual([], engine.local_calls)
+                self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+
+
+if __name__ == "__main__":
+    unittest.main()

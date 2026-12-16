@@ -54,6 +54,7 @@ function applyTtsCapabilityGuidance() {
         }
     }
 }
+let ttsExternalCapabilitiesReport = null;
 let ttsExternalCapabilitiesEpoch = 0;
 let ttsExternalCapabilitiesListenersAttached = false;
 function getTtsExternalCapabilitiesSettings(mode, url, pool, timeout) {
@@ -83,6 +84,7 @@ function ttsExternalCapabilitiesSettingsMatch(settings_value, snapshot_value) {
 }
 function clearTtsExternalCapabilitiesReport(message_text) {
     ttsExternalCapabilitiesEpoch += 1;
+    ttsExternalCapabilitiesReport = null;
     const status_element = document.getElementById('tts-external-capabilities-status');
     const results_element = document.getElementById('tts-external-capabilities-results');
     if (results_element) {
@@ -90,6 +92,49 @@ function clearTtsExternalCapabilitiesReport(message_text) {
         results_element.textContent = '';
     }
     if (status_element) { status_element.textContent = message_text || t('setup.tts.cap.no-check-run', 'No saved server check has run.'); }
+    applyCloneDeliveryCapabilityUi();
+}
+function getTtsExternalCloneDeliveryMode() {
+    const mode_element = document.getElementById('tts-mode');
+    if (!mode_element || mode_element.value !== 'external') { return 'local'; }
+    const features = ttsExternalCapabilitiesReport?.operations?.clone?.features;
+    if (features && typeof features === 'object' && features.per_line_instruct === true) { return 'supported'; }
+    return 'unsupported';
+}
+function ttsExternalCloneSupportsInstruct() {
+    return getTtsExternalCloneDeliveryMode() === 'supported';
+}
+function getCloneDeliveryNoteMarkup() {
+    const unsupported = getTtsExternalCloneDeliveryMode() === 'unsupported';
+    if (unsupported) {
+        return typeof uiMessageMarkup === 'function'
+            ? uiMessageMarkup('voice.card.clone-delivery-server-unsupported', 'Server does not accept delivery instructions.')
+            : escapeHtml(t('voice.card.clone-delivery-server-unsupported', 'Server does not accept delivery instructions.'));
+    }
+    return typeof uiMessageMarkup === 'function'
+        ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.')
+        : escapeHtml(t('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.'));
+}
+function applyCloneDeliveryCapabilityUi() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') { return; }
+    const mode = getTtsExternalCloneDeliveryMode();
+    for (const card_note of document.querySelectorAll('.clone-delivery-note')) {
+        card_note.innerHTML = mode === 'supported' ? '' : getCloneDeliveryNoteMarkup();
+    }
+    for (const row of document.querySelectorAll('.chunk-row')) {
+        if (!row.dataset || row.dataset.cloneIgnoresDelivery !== 'true') { continue; }
+        const field = row.querySelector('.chunk-instruct');
+        const note = row.querySelector('.chunk-delivery-note');
+        if (field) {
+            field.disabled = mode === 'unsupported';
+            const descriptions = new Set((field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+            if (note && note.id && mode === 'supported') { descriptions.delete(note.id); }
+            else if (note && note.id) { descriptions.add(note.id); }
+            if (descriptions.size) { field.setAttribute('aria-describedby', [...descriptions].join(' ')); }
+            else { field.removeAttribute('aria-describedby'); }
+        }
+        if (note) { note.innerHTML = mode === 'supported' ? '' : getCloneDeliveryNoteMarkup(); }
+    }
 }
 function attachTtsExternalCapabilitiesListeners() {
     if (ttsExternalCapabilitiesListenersAttached) { return; }
@@ -104,6 +149,7 @@ function attachTtsExternalCapabilitiesListeners() {
         }
     }
 }
+const TTS_EXTERNAL_FEATURE_KEYS = Object.keys({design_preview: 0, per_line_instruct: 0, speaker_name: 0});
 function validateTtsExternalCapabilitiesReport(report_value) {
     if (!report_value || typeof report_value !== 'object' || typeof report_value.fingerprint !== 'string' || !report_value.fingerprint) { return false; }
     if (!report_value.operations || typeof report_value.operations !== 'object') { return false; }
@@ -117,7 +163,32 @@ function validateTtsExternalCapabilitiesReport(report_value) {
         if (!(operation_value.error === null || operation_value.error === undefined || typeof operation_value.error === 'string')) { return false; }
         if (!Array.isArray(operation_value.parameters) || !operation_value.parameters.every(entry => typeof entry === 'string')) { return false; }
         if (!Array.isArray(operation_value.missing) || !operation_value.missing.every(entry => typeof entry === 'string')) { return false; }
+        if (operation_value.optional_parameters !== undefined && (!Array.isArray(operation_value.optional_parameters) || !operation_value.optional_parameters.every(entry => typeof entry === 'string'))) { return false; }
+        if (operation_value.features !== undefined) {
+            if (!operation_value.features || typeof operation_value.features !== 'object') { return false; }
+            for (const feature_key of TTS_EXTERNAL_FEATURE_KEYS) {
+                if (typeof operation_value.features[feature_key] !== 'boolean') { return false; }
+            }
+        }
         if (operation_value.status === 'supported' && (!operation_value.endpoint || !operation_value.adapter || !operation_value.parameters.length || operation_value.missing.length)) { return false; }
+    }
+    if (report_value.operations.design !== undefined) {
+        const design_value = report_value.operations.design;
+        if (!design_value || typeof design_value !== 'object') { return false; }
+        if (!['supported', 'unsupported', 'unknown'].includes(design_value.status)) { return false; }
+        if (!(design_value.endpoint === null || typeof design_value.endpoint === 'string')) { return false; }
+        if (!(design_value.adapter === null || design_value.adapter === undefined || typeof design_value.adapter === 'string')) { return false; }
+        if (!(design_value.error === null || design_value.error === undefined || typeof design_value.error === 'string')) { return false; }
+        if (!Array.isArray(design_value.parameters) || !design_value.parameters.every(entry => typeof entry === 'string')) { return false; }
+        if (!Array.isArray(design_value.missing) || !design_value.missing.every(entry => typeof entry === 'string')) { return false; }
+        if (design_value.optional_parameters !== undefined && (!Array.isArray(design_value.optional_parameters) || !design_value.optional_parameters.every(entry => typeof entry === 'string'))) { return false; }
+        if (design_value.features !== undefined) {
+            if (!design_value.features || typeof design_value.features !== 'object') { return false; }
+            for (const feature_key of TTS_EXTERNAL_FEATURE_KEYS) {
+                if (typeof design_value.features[feature_key] !== 'boolean') { return false; }
+            }
+        }
+        if (design_value.status === 'supported' && (!design_value.endpoint || !design_value.adapter || !design_value.parameters.length || design_value.missing.length)) { return false; }
     }
     return true;
 }
@@ -132,8 +203,9 @@ function renderTtsExternalCapabilitiesReport(report_value) {
     const fingerprint_element = document.createElement('p');
     fingerprint_element.textContent = t('setup.tts.cap.report.fingerprint', 'Fingerprint: {fingerprint}', {fingerprint: report_value.fingerprint});
     results_element.appendChild(fingerprint_element);
-    for (const operation_name of ['custom', 'clone']) {
+    for (const operation_name of ['custom', 'clone', 'design']) {
         const operation_value = report_value.operations[operation_name];
+        if (!operation_value) { continue; }
         const operation_element = document.createElement('p');
         const required_text = operation_value.parameters.length ? operation_value.parameters.join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
         const missing_text = operation_value.missing.length ? operation_value.missing.join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
@@ -145,6 +217,19 @@ function renderTtsExternalCapabilitiesReport(report_value) {
             required: required_text,
             missing: missing_text,
         });
+        if (Array.isArray(operation_value.optional_parameters)) {
+            const optional_text = operation_value.optional_parameters.length ? operation_value.optional_parameters.join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
+            operation_element.textContent += '; ' + t('setup.tts.cap.report.optional', 'optional fields {optional}', {optional: optional_text});
+        }
+        if (operation_value.features && typeof operation_value.features === 'object') {
+            const yes_text = t('setup.tts.cap.report.yes', 'yes');
+            const no_text = t('setup.tts.cap.report.no', 'no');
+            operation_element.textContent += '; ' + t('setup.tts.cap.report.features', 'design preview {design_preview}; per-line instruct {per_line_instruct}; speaker name {speaker_name}', {
+                design_preview: operation_value.features.design_preview === true ? yes_text : no_text,
+                per_line_instruct: operation_value.features.per_line_instruct === true ? yes_text : no_text,
+                speaker_name: operation_value.features.speaker_name === true ? yes_text : no_text,
+            });
+        }
         if (operation_value.error) { operation_element.textContent += '; ' + operation_value.error; }
         results_element.appendChild(operation_element);
     }
@@ -178,11 +263,15 @@ async function checkTtsExternalCapabilities() {
             return;
         }
         if (!validateTtsExternalCapabilitiesReport(response_value.capabilities)) {
+            ttsExternalCapabilitiesReport = null;
+            applyCloneDeliveryCapabilityUi();
             if (results_element) { results_element.textContent = ''; }
             if (status_element) { status_element.textContent = t('setup.tts.cap.invalid-report', 'Saved server returned an invalid compatibility report. No report is shown.'); }
             return;
         }
+        ttsExternalCapabilitiesReport = response_value.capabilities;
         renderTtsExternalCapabilitiesReport(response_value.capabilities);
+        applyCloneDeliveryCapabilityUi();
         const unknown = Object.values(response_value.capabilities.operations).some(operation => operation.status === 'unknown');
         if (status_element) { status_element.textContent = unknown
             ? t('setup.tts.cap.unknown', 'Saved server schema could not be fully verified. See unknown operations and diagnostics below.')
