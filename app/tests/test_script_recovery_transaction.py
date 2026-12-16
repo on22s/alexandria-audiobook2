@@ -49,6 +49,33 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
         return {name:Path(name).read_bytes() for name in
                 (script.three_pass_checkpoint_path(path),script.three_pass_manifest_path(path))}
 
+    def test_segment_recovery_omits_unrecognized_provider_finish_reasons(self):
+        marker = 'SYNTHETIC_REJECTED_REPLY'
+        supported = ['stop', 'length', 'tool_calls', 'content_filter', 'function_call']
+        app = FastAPI()
+        app.include_router(script.router)
+        with self.fixture() as (_, path), TestClient(app) as client:
+            checkpoint = Path(script.three_pass_checkpoint_path(path))
+            state = json.loads(checkpoint.read_bytes())
+            state['failed']['attempts'] = [
+                {'attempt': i, 'outcome': 'response_rejected', 'rejected_reply': marker,
+                 'finish_reason': reason, 'completion_tokens': 40}
+                for i, reason in enumerate([*supported, marker, [marker]], 1)]
+            checkpoint.write_text(json.dumps(state), encoding='utf-8')
+            before = checkpoint.read_bytes()
+            for suffix in ('/detail', '?include_detail=true'):
+                with self.subTest(suffix=suffix):
+                    response = client.get('/api/generate_script/recovery' + suffix)
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertNotIn(marker, response.text)
+                    body = response.json()
+                    rows = body.get('detail', body)['attempts']
+                    self.assertEqual(supported, [row['finish_reason'] for row in rows[:len(supported)]])
+                    self.assertEqual([40] * (len(supported) + 2), [row['completion_tokens'] for row in rows])
+                    for row in rows[len(supported):]:
+                        self.assertNotIn('finish_reason', row)
+            self.assertEqual(before, checkpoint.read_bytes())
+
     def test_success_publishes_matching_pair_and_keeps_inputs(self):
         with self.fixture() as (root,path):
             entries=self.entries();before=copy.deepcopy(entries)

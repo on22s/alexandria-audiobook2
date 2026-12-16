@@ -3955,7 +3955,11 @@ def _summarize_review_checkpoint(path: str) -> Optional[dict]:
 async def list_review_checkpoints():
     """List saved review checkpoints (what's done + where a re-run resumes), plus
     the live pass/order if a batch review is currently running."""
-    out, book_token = await asyncio.to_thread(_get_review_checkpoint_snapshot)
+    try:
+        out, book_token = await asyncio.to_thread(_get_review_checkpoint_snapshot)
+    except (ValueError, OSError, RecursionError) as error:
+        raise_book_fault(error)
+        raise
 
     # Live pass/order while a bidirectional batch is mid-flight.
     bstate = process_state.get("batch_review", {})
