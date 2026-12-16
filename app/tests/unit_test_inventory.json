@@ -10345,6 +10345,12 @@
     , "tests.test_issue_3250_3098_step1_recovery.Step1SystemBracketHolderGateTests.test_refused_chunk_with_sixteen_system_bracket_holders_calls_gate_at_most_twice"
     , "tests.test_issue_3250_3098_step1_recovery.Step1SystemBracketHolderGateTests.test_tampered_checkpoint_with_system_bracket_paragraph_and_dropped_run_is_refused"
   ]
+  , "test_issue_3267_plain_skip": [
+    "tests.test_issue_3267_plain_skip.PlainSkipTests.test_legacy_first_chunk_must_have_no_accepted_rows"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_only_an_unmarked_chunk_without_partial_entries_can_supply_a_missing_row"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_preserves_the_accepted_dialogue_prefix"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_saves_the_whole_unmarked_chunk"
+  ]
   , "test_issue_3269_retry_direction": [
     "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_context_bleed_alone_calls_for_removal"
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_log_never_quotes_source_even_with_mixed_findings"

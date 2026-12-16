@@ -427,7 +427,7 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
         # Main refuses this Skip already (the marks give no regions); the new
         # check runs after the gate, so the response is unchanged.
         harness, path, checkpoint = self._failed_segment(
-            "He waited by the door for an hour. Then he left the house.")
+            "He waited by the door for an hour. Then he left the Smiths'.")
         token = script.get_script_recovery_token(checkpoint)
         response = self._skip(harness, checkpoint)
         self.assertEqual(422, response.status_code, response.text)

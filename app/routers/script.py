@@ -118,7 +118,8 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut,
+from pass_quality import (_is_quote_free_trailing_narration,
+                          analyze_outer_quote_regions, get_checkpoint_segment_cut,
                           get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
                           index_head_check,
@@ -5932,6 +5933,17 @@ def _recovery_boundary_guard(snapshot):
     return guard
 
 
+def _is_unmarked_skip_source(source):
+    # Let the shared reader decide when ’ is an apostrophe. Keep the old
+    # result for other Unicode quotation marks and CJK bracket forms that
+    # the dialogue splitter does not pair, including vertical text.
+    if not source.strip() or not _is_quote_free_trailing_narration(source):
+        return False
+    return not any(char in "＇﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
+                   or (char != "’" and "QUOTATION MARK" in unicodedata.name(char, ""))
+                   for char in source)
+
+
 def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                           *, pass_fallback=False, admission_selection=None,
                           admission_snapshot=None):
@@ -6051,6 +6063,13 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
                            for r in marks["regions"] if r.get("text", "").strip()]
+                # Skip itself authorizes one intact row for unmarked text
+                # (#3267). Never replace a split or a partially answered unit.
+                if (not marks["regions"] and not marks["initial_depth"] and not failed.get("entries")
+                        and (failed["chunk"] > 1 or not checkpoint.get("segmented"))
+                        and not is_marks_split_unvouched(chunk_analysis or marks)
+                        and _is_unmarked_skip_source(failed["source"])):
+                    entries = [{"type": "NARRATOR", "text": failed["source"]}]
             # The run's bracket choice (#2808), read and applied as generation
             # does: the gate reads its view, and the saved rows carry the role.
             system_analysis = chunk_analysis
