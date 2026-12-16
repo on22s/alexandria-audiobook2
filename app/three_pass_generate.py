@@ -26,6 +26,7 @@ from pathlib import Path
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import replace
+from http import HTTPStatus
 from types import MappingProxyType
 
 from core import llm_timeout_seconds
@@ -2320,6 +2321,20 @@ def _repair_split_join(parts, pieces, analysis, findings):
     return repaired
 
 
+def is_unsplittable_api_failure(attempts, *, include_retryable):
+    """Only provider failures for this request, with no evidence that size matters.
+
+    Step 1 still gives transient errors a chance on smaller pieces. Step 2
+    treats an entire window of exhausted transport retries as an outage.
+    """
+    return bool(attempts) and all(
+        attempt.get("outcome") == "api_error"
+        and attempt.get("error_category") != "context_budget"
+        and attempt.get("http_status") != 413
+        and (include_retryable or attempt.get("retryable") is False)
+        for attempt in attempts)
+
+
 def segment_chunk_adaptively(client, model_name, chunk, params,
                              resolution_sink=None, failure_sink=None,
                              attempt_sink=None, quote_analysis=None,
@@ -2382,6 +2397,8 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         # accepted in one call; splitting it to the 800-character floor could
         # cost dozens more for the same warning (#1921).
         return _resolved_near_miss(near_miss, resolution_sink)
+    if is_unsplittable_api_failure(attempt_sink[first_attempt:], include_retryable=False):
+        return exhausted(attempt_sink[-1:])
     parts = split_failed_chunk(chunk)
     if not parts:
         return exhausted(attempt_sink[-1:] if len(attempt_sink) > first_attempt else [])
@@ -4548,19 +4565,20 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             failures.append({source_cut["code"]})
             blockers.append({"failure_codes": [source_cut["code"]], "stop_reason": "source_cut"})
         elif params.pass1_format == "compact" and not by_marks:
-            # #744: one compact attempt on a chunk the quote marks did not
-            # settle; anything it can't do falls back to the full ordinary path
-            # below. Top level only, as evaluated (split halves run ordinary).
+            # #744: try compact labels only at the top level. An ordinary
+            # prompt can repair a bad answer but not a permanent API refusal.
             seg = segment_chunk_compact(client, model_name, chunks[i], params,
                                         attempt_sink=attempts, quote_analysis=quote_analyses[i])
             for attempt in attempts[attempts_before:]:
                 observe_reasoning(attempt)
             if seg:
                 _record_resolution(sink, "compact")
+            elif is_unsplittable_api_failure(attempts[attempts_before:], include_retryable=False):
+                blockers.append(attempts[-1])
             else:
                 print(f"  chunk {i + 1}/{len(chunks)}: compact labels not accepted; "
                       "using full-text Pass 1")
-        if not seg and not source_cut:
+        if not seg and not blockers:
             seg = segment_chunk_adaptively(client, model_name, chunks[i], params,
                                            resolution_sink=sink, failure_sink=failures, blocker_sink=blockers,
                                            attempt_sink=attempts,
@@ -4645,7 +4663,18 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 "unquoted_must_be_narrator": params.unquoted_must_be_narrator,
                 **details})
             emit_manifest("failed", failed_pass="segment", failed_chunk=i + 1)
-            raise RuntimeError(f"pass 1 (segment) failed on chunk {i + 1}/{len(chunks)}: {', '.join(codes)}")
+            cause = ", ".join(codes)
+            # Provider bodies can include credentials, paths and source text.
+            # Keep them in the local checkpoint, just as the recovery panel does.
+            status = blockers[-1].get("http_status")
+            if isinstance(status, int):
+                cause += f" (HTTP {status}"
+                try:
+                    cause += " " + HTTPStatus(status).phrase
+                except ValueError:
+                    pass  # Nonstandard provider status.
+                cause += ")"
+            raise RuntimeError(f"pass 1 (segment) failed on chunk {i + 1}/{len(chunks)}: {cause}")
         # The run-wide counters need only the original attempt metadata.
         for attempt in attempts[attempts_before:]:
             attempt.pop("rejected_reply", None)
@@ -4829,15 +4858,18 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         source_text=source_text, surround=surround,
                         neighbor_contexts=contexts,
                         entries_provider=entries_provider, cast=cast)
-                except PassExhausted:
-                    if len(current) == 1:
+                except PassExhausted as exc:
+                    unavailable = is_unsplittable_api_failure(attempts[attempt_start:], include_retryable=True)
+                    if unavailable or len(current) == 1:
                         if collect_all_failures:
-                            index, entry = current[0]
-                            diagnostic_failures.append(build_failure_record(
-                                "attribute", index, entry["text"],
-                                last_attempt_for(index)))
+                            for index, entry in current:
+                                diagnostic_failures.append(build_failure_record(
+                                    "attribute", index, entry["text"],
+                                    last_attempt_for(index)))
                             save("attribute_incomplete")
                             continue
+                        if unavailable:
+                            raise PassExhausted("attribute LLM unavailable; refusing fallback output") from exc
                         raise
                     midpoint = len(current) // 2
                     print(f"  Attribution batch exhausted; subdividing "

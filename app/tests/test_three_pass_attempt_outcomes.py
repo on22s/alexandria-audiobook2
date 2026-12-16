@@ -10,8 +10,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import httpx2
+
 import three_pass_generate as tp
-from generate_script import LLMGenParams
+from generate_script import LLMGenParams, get_effective_max_tokens
+from llm_provider import OpenAI
 from tests.test_three_pass_generate import _load_orchestration_fixture_cast
 
 if os.environ.get('THREE_PASS_ATTEMPT_SOURCE'):
@@ -25,6 +28,8 @@ def client_for(contents):
     def create(**kwargs):
         content = contents[min(len(calls), len(contents) - 1)]
         calls.append(kwargs)
+        if isinstance(content, Exception):
+            raise content
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content), finish_reason='stop')],
                                usage=SimpleNamespace(prompt_tokens=11, completion_tokens=7))
     return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))), calls
@@ -118,6 +123,156 @@ class ThreePassAttemptOutcomeTests(unittest.TestCase):
         self.assertEqual(['bad rescue'] * 2, [a['rejected_reply'] for a in failed['attempts']])
 
 
+class ProviderSplitTests(unittest.TestCase):
+    halves = [' '.join(f'{word} {i} glowed.' for i in range(32)) for word in ('Lamp', 'Star')]
+    source = '\n\n'.join(halves)
+
+    def test_permanent_segment_error_keeps_cause_without_split_or_provider_body(self):
+        for mode, status, message, cause in (
+                ('ordinary', 400, 'private account', 'Bad Request'),
+                ('ordinary', 401, 'private account', 'Unauthorized'),
+                ('compact', 401, 'private account', 'Unauthorized'),
+                ('ordinary', 404, 'private account', 'Not Found'),
+                ('ordinary', 500, 'reasoning_effort "medium" is not supported', 'reasoning_effort')):
+            calls = []
+
+            def respond(request, calls=calls, status=status, message=message):
+                calls.append(request)
+                return httpx2.Response(status, json={'error': {'message': message}})
+
+            with self.subTest(mode=mode, status=status), tempfile.TemporaryDirectory() as tmp, \
+                    OpenAI(api_key='fixture', base_url='http://provider.test/v1',
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client, \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
+                output = str(Path(tmp) / 'book.json')
+                params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off',
+                                      pass1_format=mode)
+                with self.assertRaises(RuntimeError) as caught:
+                    tp.run_three_pass(client, 'fixture', self.source, params, 6000, output_path=output)
+                self.assertEqual(1, len(calls))
+                self.assertNotIn('Adaptive split', log.getvalue())
+                self.assertIn(f'HTTP {status}', str(caught.exception))
+                self.assertIn(cause, str(caught.exception))
+                self.assertNotIn('private account', str(caught.exception) + log.getvalue())
+                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+                self.assertEqual('segment_failed', checkpoint['stage'])
+                failed = checkpoint['failed']
+                self.assertEqual('api_error', failed['stop_reason'])
+                attempt, = failed['attempts']
+                self.assertEqual('segment_compact' if mode == 'compact' else 'segment', attempt['pass'])
+                self.assertEqual(status, attempt['http_status'])
+                self.assertEqual(sorted(attempt['failure_codes']), failed['failure_codes'])
+
+    def test_smaller_segments_still_recover_size_transient_and_mixed_failures(self):
+        for failure in ('context', 413, 'budget', 429, 500, 'timeout', 'mixed'):
+            calls = []
+
+            def respond(request, calls=calls, failure=failure):
+                prompt = json.loads(request.content)['messages'][-1]['content']
+                parts = [part for part in self.halves if part in prompt]
+                calls.append(len(parts))
+                if len(parts) == 2 and not (failure == 'mixed' and len(calls) == 1):
+                    if failure == 'timeout':
+                        raise httpx2.ReadTimeout('offline', request=request)
+                    if failure == 'context':
+                        return httpx2.Response(400, json={'error': {'code': 'context_length_exceeded'}})
+                    return httpx2.Response(400 if failure == 'mixed' else failure, json={'error': {}})
+                content = 'bad' if len(parts) == 2 else json.dumps([{'type': 'NARRATOR', 'text': parts[0]}])
+                return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                    'message': {'role': 'assistant', 'content': content}}]})
+
+            def budget(*args, failure=failure, **kwargs):
+                if failure == 'budget' and self.source in args[2][-1]['content']:
+                    raise tp.TokenBudgetError('too long')
+                return get_effective_max_tokens(*args, **kwargs)
+
+            with self.subTest(failure=failure), contextlib.redirect_stdout(io.StringIO()), \
+                    patch('generate_script.get_effective_max_tokens', side_effect=budget), \
+                    OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off',
+                                      api_retry_limit=1, temperature=0.2)
+                resolutions, attempts = [], []
+                rows = tp.segment_chunk_adaptively(client, 'fixture', self.source, params,
+                                                   resolution_sink=resolutions, attempt_sink=attempts)
+                root_calls = 2 if failure in (429, 500, 'timeout', 'mixed') else 1
+                if failure == 'budget':
+                    self.assertEqual('context_budget', attempts[0]['error_category'])
+                    root_calls = 0
+                self.assertEqual([2] * root_calls + [1, 1], calls)
+                self.assertEqual(['adaptive_split'], resolutions)
+                self.assertEqual(self.halves, [row['text'] for row in rows])
+
+    def test_permanent_error_is_local_to_the_current_piece(self):
+        previous = {'outcome': 'accepted'}
+        attempts = [previous]
+        params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off')
+        refusal = RuntimeError('private account')
+        refusal.status_code = 401
+        with patch('generate_script.create_completion', side_effect=refusal) as send, \
+                contextlib.redirect_stdout(io.StringIO()):
+            rows = tp.segment_chunk_adaptively(None, 'fixture', self.source, params, attempt_sink=attempts)
+        self.assertEqual([], rows)
+        self.assertEqual(1, send.call_count)
+        self.assertEqual(['accepted', 'api_error'], [a['outcome'] for a in attempts])
+
+    def test_disconnected_attribution_saves_whole_window_after_retry_budget(self):
+        def disconnected(**kwargs):
+            calls.append(kwargs)
+            raise ConnectionError('offline')
+
+        calls = []
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=disconnected)))
+        params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off')
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as log:
+            output = str(Path(tmp) / 'book.json')
+            with self.assertRaises((RuntimeError, tp.PassExhausted)) as caught:
+                tp.run_three_pass(client, 'fixture', '"First." "Second." "Third."', params, 6000,
+                                  output_path=output, cast=_load_orchestration_fixture_cast())
+            checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+            manifest = json.loads(Path(tp.three_pass_manifest_path(output)).read_text())
+        self.assertEqual(4, len(calls))
+        self.assertNotIn('subdividing', log.getvalue())
+        self.assertIn('LLM unavailable', str(caught.exception))
+        self.assertEqual('attribute_failed', checkpoint['stage'])
+        failed = checkpoint['failed']
+        self.assertEqual([0, 1, 2], failed['indices'])
+        self.assertEqual(['First.', 'Second.', 'Third.'], [row['text'] for row in failed['entries']])
+        self.assertEqual(['connection_error'] * 4, [a['error_category'] for a in failed['attempts']])
+        self.assertEqual('failed', manifest['status'])
+        self.assertEqual(4, manifest['progress']['llm_calls'])
+
+    def test_attribution_size_errors_and_malformed_replies_recover_on_smaller_batches(self):
+        context = RuntimeError('context window exceeded')
+        context.status_code = 400
+        oversized = RuntimeError('too large')
+        oversized.status_code = 413
+        for failures in ([context], [oversized], [tp.TokenBudgetError('too long')], ['bad'] * 4):
+            client, calls = client_for(failures + [
+                json.dumps([{'n': 0, 'speaker': name}]) for name in ('ALICE', 'BOB')] + [
+                json.dumps([{'n': 0, 'instruct': 'Quiet.'}, {'n': 1, 'instruct': 'Firm.'}])])
+            params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', temperature=0.2)
+            with self.subTest(failures=failures), contextlib.redirect_stdout(io.StringIO()) as log:
+                rows = tp.run_three_pass(client, 'fixture', '"First." "Second."', params, 6000,
+                                         cast=_load_orchestration_fixture_cast(('ALICE', 'BOB')))
+                self.assertIn('subdividing 2 -> 1 + 1', log.getvalue())
+                self.assertEqual(len(failures) + 3, len(calls))
+                self.assertEqual(['ALICE', 'BOB'], [row['speaker'] for row in rows])
+
+    def test_diagnostic_outage_records_all_rows_without_subdivision(self):
+        params = LLMGenParams(max_tokens=500, segmentation='quotes', api_retry_limit=0)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                patch('generate_script.create_completion', side_effect=ConnectionError('offline')) as send:
+            output = str(Path(tmp) / 'book.json')
+            rows = tp.run_three_pass(None, 'fixture', '"First." "Second."', params, 6000,
+                                     output_path=output, collect_all_failures=True)
+            checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+        self.assertEqual(1, send.call_count)
+        self.assertEqual([], rows)
+        self.assertEqual([(0, 'api_error'), (1, 'api_error')],
+                         [(f['entry'], f['reason']) for f in checkpoint['diagnostic_failures']])
+
+
 class SegmentFailureEvidenceTests(unittest.TestCase):
     def run_failure(self, source, replies, *, collect=False, usage=None, **options):
         replies = iter(replies)
@@ -175,6 +330,16 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertEqual('split_exhausted', failed['stop_reason'])
         self.assertEqual(['segment_exhausted'], failed['failure_codes'])
         self.assertIn('segment_exhausted', self.error)
+
+    def test_failure_without_a_blocker_preserves_reported_codes(self):
+        def fail(*args, failure_sink, **kwargs):
+            failure_sink.append({'output_source_ratio', 'low_source_token_recall'})
+            return []
+
+        with patch.object(tp, 'segment_chunk_adaptively', side_effect=fail):
+            failed = self.run_failure('Rain fell.', [])
+        self.assertEqual('split_exhausted', failed['stop_reason'])
+        self.assertEqual(['low_source_token_recall', 'output_source_ratio'], failed.get('failure_codes'))
 
     def test_failed_response_log_cannot_bypass_the_rejected_reply_limit(self):
         reply = 'z' * 8192 + 'PRIVATE_TAIL'
@@ -244,6 +409,14 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         for key in ('rejected_reply', 'reply_characters', 'stop_reason'):
             self.assertNotIn(key, accepted)
         self.assertEqual('[]', failed['attempts'][-1]['rejected_reply'])
+
+    def test_ordinary_parse_reports_unresolved_repair(self):
+        bad = json.dumps([{'type': 'NARRATOR', 'text': 'Ra\u0436n fell.'}], ensure_ascii=False)
+        failed = self.run_failure('Rain fell.', [(bad, 'stop')] * 5, temperature=0.2)
+        last = failed['attempts'][-1]
+        self.assertFalse(last['parse_provenance']['salvage_used'])
+        self.assertEqual(['unresolved_deterministic_repairs'], last.get('failure_codes'))
+        self.assertEqual(['unresolved_deterministic_repairs'], failed.get('failure_codes'))
 
     def test_regex_salvage_reports_unresolved_repair_instead_of_parse_failure(self):
         # An unsupported Cyrillic letter in an otherwise Latin word.
