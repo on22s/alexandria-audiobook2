@@ -4874,8 +4874,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                               f"{len(current)} -> {midpoint} + {len(current) - midpoint}")
                         work[0:0] = [current[:midpoint], current[midpoint:]]
                         continue
-                    if collect_all_failures and (failure or api_only):
-                        for index, entry in current:
+                    if collect_all_failures:
+                        for position, (index, entry) in enumerate(current):
+                            if (not failure and on_exhaustion == "keep"
+                                    and not new_named[position].get("attribution_unchecked")):
+                                continue
                             diagnostic_failures.append(build_failure_record(
                                 "attribute", index, entry["text"], last_attempt_for(index)))
                         if failure:

@@ -196,10 +196,13 @@ class ProviderSplitTests(unittest.TestCase):
 
     def test_diagnostic_fallback_records_every_affected_row(self):
         params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
-        for policy, size in (('keep', 1), ('fallback', 2)):
-            client, calls = client_for([ConnectionError('offline')] * (2 // size) + [
+        for policy, size, failures in (
+                ('keep', 1, [ConnectionError('offline')] * 2),
+                ('fallback', 2, [ConnectionError('offline')]),
+                ('fallback', 2, ['bad reply', ConnectionError('offline')])):
+            client, calls = client_for(failures + [
                 json.dumps([{'n': 0, 'instruct': 'Quiet.'}, {'n': 1, 'instruct': 'Firm.'}])])
-            with self.subTest(policy=policy), tempfile.TemporaryDirectory() as tmp, \
+            with self.subTest(policy=policy, failures=failures), tempfile.TemporaryDirectory() as tmp, \
                     contextlib.redirect_stdout(io.StringIO()):
                 output = str(Path(tmp) / 'book.json')
                 rows = tp.run_three_pass(client, 'fixture', '"First." "Second."', params, 6000,
@@ -213,7 +216,7 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual(manifest['diagnostic_failures'], checkpoint['diagnostic_failures'])
                 self.assertEqual('incomplete', manifest['status'])
                 self.assertEqual(['UNKNOWN', 'UNKNOWN'], [row['speaker'] for row in rows])
-                self.assertEqual(2 // size + 1, len(calls))
+                self.assertEqual(len(failures) + 1, len(calls))
 
     def test_permanent_segment_error_keeps_cause_without_split_or_provider_body(self):
         for mode, status, message, cause in (
@@ -338,6 +341,21 @@ class ProviderSplitTests(unittest.TestCase):
         self.assertEqual(['connection_error'] * 4, [a['error_category'] for a in failed['attempts']])
         self.assertEqual('failed', manifest['status'])
         self.assertEqual(4, manifest['progress']['llm_calls'])
+
+    def test_attribution_outage_after_an_accepted_window_keeps_the_prefix(self):
+        client, calls = client_for([json.dumps([{'n': 0, 'speaker': 'ALICE'}, {'n': 1, 'speaker': 'BOB'}]),
+                                    ConnectionError('offline')])
+        params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            output = str(Path(tmp) / 'book.json')
+            with self.assertRaises(RuntimeError):
+                tp.run_three_pass(client, 'fixture', '"First." "Second." "Third." "Fourth."', params, 6000,
+                                  attribute_batch_size=2, on_exhaustion='keep', output_path=output,
+                                  cast=_load_orchestration_fixture_cast(('ALICE', 'BOB')))
+            checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+        self.assertEqual([2, 3], checkpoint['failed']['indices'])
+        self.assertEqual(['ALICE', 'BOB', None, None], [r and r['speaker'] for r in checkpoint['named']])
+        self.assertEqual(2, len(calls))
 
     def test_attribution_size_errors_and_malformed_replies_recover_on_smaller_batches(self):
         context = RuntimeError('context window exceeded')
