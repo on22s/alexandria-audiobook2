@@ -11,6 +11,7 @@ import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
+from json import JSONDecodeError
 import random
 import re
 import threading
@@ -20,6 +21,7 @@ from urllib.parse import urlparse
 
 import httpx2
 from openai import APIConnectionError, OpenAI as _SDKOpenAI
+from json_metadata import get_unique_json_object
 from lmstudio_settings import is_local_llm_endpoint
 from manual_llm_context import (ManualRequestCancelled, apply_manual_cancellation,
                                 ensure_manual_request_active)
@@ -171,9 +173,9 @@ _SCRIPT_MESSAGES = {
         rf"(?:, supported levels: {_EFFORT_LEVEL}(?:, {_EFFORT_LEVEL})*)?"
         rf"|conflicting thinking settings: enable_thinking=false with reasoning_effort={_EFFORT_LEVEL}", re.I),
 }
-# A numbered provider reference may include a machine identifier. Do not
-# discard arbitrary trailing words, or a bare identifier without a reference.
-_SCRIPT_REFERENCE = re.compile(r" Ref [0-9]+\.(?: [A-Z0-9]+[0-9][A-Z0-9]*(?:_[A-Z0-9]+)+)?\Z")
+# Only a numeric reference is inert. A trailing identifier can describe a
+# size limit or a temporary refusal, so leave it in the wording check.
+_SCRIPT_REFERENCE = re.compile(r" Ref [0-9]+\.\Z")
 
 
 def get_script_refusal(error):
@@ -191,9 +193,12 @@ def get_script_refusal(error):
                 or response.headers.get("retry-after-ms") not in (None, "0")):
             return None
         try:
-            body = response.json()
-        except ValueError:
+            # Parse the wire bytes before the SDK can collapse duplicate keys.
+            body = response.json(object_pairs_hook=get_unique_json_object)
+        except JSONDecodeError:
             body = response.text
+        except ValueError:
+            return None
     else:
         body = getattr(error, "body", None)
     if isinstance(body, str):

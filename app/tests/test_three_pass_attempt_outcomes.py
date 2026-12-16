@@ -316,6 +316,144 @@ class ProviderSplitTests(unittest.TestCase):
                     self.assertEqual([2] if permanent else [2, 1, 1], calls)
                     self.assertEqual([] if permanent else self.halves, [row['text'] for row in rows])
 
+    def test_only_numeric_references_are_inert(self):
+        message = 'Route does not exist. Ref 737.'
+        for suffix in ('', ' BATCH1_PASSAGE_ONLY', ' EDGE429_REQUEST_RATE', ' E413_PAYLOAD_BOUND',
+                       ' POOL3_WARM_RESTART', ' QUEUE503_ALL_SLOTS_BUSY', ' CTX8_CONTEXT_CAPACITY'):
+            raw = json.dumps({'error': {'code': 'not_found', 'message': message + suffix}})
+            self._check_wire_refusal(404, raw, permanent=not suffix)
+
+    def test_duplicate_fields_preserve_subdivision_at_every_depth(self):
+        refusal = '"message":"Revoked x-api-key. Ref 712."'
+        size = '"message":"Admit just one excerpt."'
+        for status, envelope in (
+                (400, '{"code":"invalid_api_key",%s}'),
+                (400, '{"error":{"code":"invalid_api_key",%s}}'),
+                (502, '{"error":{"message":"The gateway returned an error.",'
+                      '"error":{"code":"invalid_api_key",%s}}}')):
+            self._check_wire_refusal(status, envelope % refusal, permanent=True)
+            for fields in (size + ',' + refusal, refusal + ',' + size, refusal + ',' + refusal,
+                           '"param":null,"param":null,' + refusal):
+                self._check_wire_refusal(status, envelope % fields, permanent=False)
+
+    def test_unsupported_parameter_requires_a_name(self):
+        for fields in ({}, {'param': None}, {'param': 'seed'}):
+            raw = json.dumps({'error': {'code': 'unsupported_parameter', **fields}})
+            self._check_wire_refusal(400, raw, permanent=fields.get('param') == 'seed')
+
+    def _check_wire_refusal(self, status, raw, *, permanent):
+        from tests.test_recovery_validation_matrix import _prompt_batch
+
+        names = {'North.': 'NELL', 'South.': 'OMAR'}
+        for phase in ('segment', 'attribute'):
+            calls = []
+
+            def respond(request, phase=phase, calls=calls):
+                messages = json.loads(request.content)['messages']
+                prompt = messages[-1]['content']
+                if phase == 'segment':
+                    parts = [part for part in self.halves if part in prompt]
+                    calls.append(len(parts))
+                    reply = [{'type': 'NARRATOR', 'text': part} for part in parts]
+                else:
+                    batch = _prompt_batch(prompt)
+                    if 'instruct' in messages[0]['content'].lower():
+                        reply = [{'n': row['n'], 'instruct': 'Quiet.'} for row in batch]
+                    else:
+                        calls.append(len(batch))
+                        reply = [{'n': row['n'], 'speaker': names[row.get('head', row.get('text'))]}
+                                 for row in batch]
+                if calls[-1] == 2:
+                    return httpx2.Response(status, content=raw, headers={'content-type': 'application/json'})
+                return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                    'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
+
+            params = LLMGenParams(max_tokens=500, segmentation='llm' if phase == 'segment' else 'quotes',
+                                  structured_output='off', api_retry_limit=0)
+            with self.subTest(status=status, raw=raw, phase=phase), patch('time.sleep'), \
+                    OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                if phase == 'segment':
+                    rows = tp.segment_chunk_adaptively(client, 'fixture', self.source, params)
+                    self.assertEqual([] if permanent else self.halves, [row['text'] for row in rows])
+                else:
+                    args = (client, 'fixture', '"North." "South."', params, 6000)
+                    options = dict(on_exhaustion='keep', cast=_load_orchestration_fixture_cast(tuple(names.values())))
+                    if permanent:
+                        with self.assertRaises(tp.PassExhausted):
+                            tp.run_three_pass(*args, **options)
+                    else:
+                        rows = tp.run_three_pass(*args, **options)
+                        self.assertEqual(list(names.values()), [row['speaker'] for row in rows])
+                self.assertEqual([2] if permanent else [2, 1, 1], calls)
+
+    def test_diagnostic_resume_keeps_narration_instruction_after_context_outage(self):
+        for south_failed in (False, True):
+            with self.subTest(south_failed=south_failed):
+                self._check_context_outage(south_failed)
+
+    def _check_context_outage(self, south_failed):
+        from llm_provider import FailoverClient
+        from tests.test_recovery_validation_matrix import _prompt_batch
+
+        names = {'North.': 'NELL', 'Nell paused.': 'NARRATOR', 'South.': 'OMAR'}
+        calls = []
+        resumed = False
+
+        def respond(request):
+            messages = json.loads(request.content)['messages']
+            batch = _prompt_batch(messages[-1]['content'])
+            texts = [row.get('head', row.get('text')) for row in batch]
+            if 'instruct' in messages[0]['content'].lower():
+                calls.append(('instruct', texts))
+                reply = [{'n': row['n'], 'instruct': 'Firm.' if resumed else 'Quiet.'} for row in batch]
+            else:
+                calls.append(('attribute', texts))
+                if not resumed and len(batch) > 1:
+                    return httpx2.Response(400, json={'error': {'code': 'context_length_exceeded'}})
+                if not resumed and (texts == ['Nell paused.'] or (south_failed and texts == ['South.'])):
+                    raise httpx2.ConnectError('offline', request=request)
+                reply = [{'n': row['n'], 'speaker': names[text]} for row, text in zip(batch, texts, strict=True)]
+            return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                       http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as sdk, \
+                contextlib.redirect_stdout(io.StringIO()), patch('time.sleep'):
+            output = str(Path(tmp) / 'book.json')
+            params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+            client = FailoverClient(sdk, 'fixture', sdk, 'secondary')
+            client.failover({'category': 'connection_error', 'status_code': None})
+            options = dict(attribute_batch_size=3, on_exhaustion='fallback', output_path=output,
+                           cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')), collect_all_failures=True)
+            args = (client, 'fixture', '"North." Nell paused. "South."', params, 6000)
+            tp.run_three_pass(*args, **options)
+            checkpoint = Path(tp.three_pass_checkpoint_path(output))
+            manifest = Path(tp.three_pass_manifest_path(output))
+            first = json.loads(checkpoint.read_text())
+            self.assertIn(('attribute', ['Nell paused.']), calls)
+            self.assertIn(('attribute', ['South.']), calls)
+            self.assertEqual([(2, 'api_error')] if south_failed else [],
+                             [(f['entry'], f['reason']) for f in first['diagnostic_failures']])
+            self.assertEqual('incomplete' if south_failed else 'complete', json.loads(manifest.read_text())['status'])
+            self.assertEqual('Quiet.', first['annotated'][1]['instruct'])
+            # Also resume an older checkpoint that wrongly marked context as a target.
+            first['diagnostic_failures'].append({'pass': 'attribute', 'entry': 1, 'reason': 'api_error'})
+            checkpoint.write_text(json.dumps(first))
+            calls.clear()
+            resumed = True
+            result = tp.run_three_pass(*args, **options)
+            final = json.loads(checkpoint.read_text())
+            self.assertEqual([('attribute', ['Nell paused.', 'South.']), ('instruct', ['South.'])]
+                             if south_failed else [], calls)
+            self.assertEqual(list(names.values()), [row['speaker'] for row in result])
+            self.assertEqual('Firm.' if south_failed else 'Quiet.', result[2]['instruct'])
+            self.assertEqual(first['annotated'][:2], final['annotated'][:2])
+            self.assertEqual([], final['diagnostic_failures'])
+            self.assertEqual('complete', json.loads(manifest.read_text())['status'])
+
     def test_secondary_split_resume_preserves_accepted_sibling_and_its_instruction(self):
         for failed_index in (0, 1):
             for votes in (1, 3):

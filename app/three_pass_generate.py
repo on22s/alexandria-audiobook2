@@ -4329,11 +4329,13 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                              if isinstance(entry, dict)
                              and entry.get("attribution_unchecked")}
         # Diagnostic fallback writes UNKNOWN without an unchecked flag.
-        # Consume the saved indices before clearing the old failure records.
+        # Older diagnostics can include context whose speaker was already
+        # resolved from the source. Its instruction is still valid.
         retry_attribution.update(failure["entry"] for failure in diagnostic_failures
                                  if failure.get("pass") == "attribute"
                                  and type(failure.get("entry")) is int
-                                 and 0 <= failure["entry"] < len(named))
+                                 and 0 <= failure["entry"] < len(named)
+                                 and get_deterministic_named_entry(segmented[failure["entry"]], cast) is None)
         diagnostic_failures = [failure for failure in diagnostic_failures
                                if failure.get("pass") != "attribute"]
         for index in retry_attribution:
@@ -4888,6 +4890,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                             exhausted = [(i, last) for i in range(len(current))]
                         for position, attempt in exhausted:
                             index, entry = current[position]
+                            if index in deterministic:
+                                continue
                             if (not failure and on_exhaustion == "keep"
                                     and not new_named[position].get("attribution_unchecked")):
                                 continue
