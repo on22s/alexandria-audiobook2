@@ -2214,7 +2214,7 @@ def _paired_spans(text):
                         failed[unit(position)] += 1
                 return failed
 
-            def get_unit(*readings):
+            def get_unit(*readings, blank_lines=blank_lines):
                 """-> (mark offset -> its group of paragraphs).
 
                 Paragraphs that a pair of any reading joins form one group, so
@@ -2230,13 +2230,13 @@ def _paired_spans(text):
                         firsts.append(first)
                         lasts.append(last)
 
-                def unit(position):
-                    paragraph = bisect_right(blank_lines, position)
+                def get_group(mark_offset):
+                    paragraph = bisect_right(blank_lines, mark_offset)
                     index = bisect_right(firsts, paragraph) - 1
                     return firsts[index] if index >= 0 and paragraph <= lasts[index] else paragraph
-                return unit
+                return get_group
 
-            def is_nested_line_term(index, crlf_wrap):
+            def is_nested_line_term(index, crlf_wrap, positions=positions):
                 # Both the term and its speech close on this line. In
                 # damaged text require a later opener on the same line,
                 # or unrelated lines can look like nesting (#2943, #2944).
@@ -2339,7 +2339,7 @@ def _paired_spans(text):
             # says nothing about that, which is why no pair is exempt. A
             # rejected pair advances to the next opener, as the old bounded
             # regex did.
-            def next_any_opener(search_from):
+            def next_any_opener(search_from, opener=opener):
                 candidate = text.find(opener, search_from)
                 while candidate != -1 and (
                         candidate in closes or candidate in inches):
@@ -2352,7 +2352,7 @@ def _paired_spans(text):
                     candidate = next_any_opener(candidate + 1)
                 return candidate
 
-            def next_closer(search_from):
+            def next_closer(search_from, opener=opener, closer=closer):
                 """-> the next closer offset that neither opens English nor is an inch mark, or -1.
 
                 A mark the role classifier calls an English opener (`opens`,
