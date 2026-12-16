@@ -1153,6 +1153,13 @@ def get_exhausted_runtime_batch_ranges(client, batch, attempts):
     return []
 
 
+def is_attribution_outage(attempts):
+    """Only a leaf with no HTTP reply throughout its budget is offline."""
+    return bool(attempts) and all(
+        attempt.get("outcome") == "api_error" and attempt.get("transport_failure")
+        for attempt in attempts)
+
+
 @apply_script_split_policy()
 def attribute_batch(client, model_name, frozen_batch, params, roster,
                     max_retries=3, on_exhaustion="fail", neighbor_contexts=None,
@@ -1323,8 +1330,8 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
     if exhaustion_sink is not None:
         # Positions refer to the caller's batch, even through nested splits.
         # A later sibling can succeed and replace the global latest attempt.
-        last_attempt = attempts[-1] if attempts else None
-        exhaustion_sink.extend((_batch_offset + i, last_attempt) for i in range(len(frozen_batch)))
+        outage = attempts[-1] if is_attribution_outage(attempts) else None
+        exhaustion_sink.extend((_batch_offset + i, outage) for i in range(len(frozen_batch)))
     if on_exhaustion == "keep" and (
             len(frozen_batch) == 1
             or (keep_scope == "batch" and is_keepable_exhaustion(
@@ -4874,7 +4881,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 if failure or exhausted:
                     batch_attempts = attempts[attempt_start:]
                     api_only = batch_attempts and all(a.get("outcome") == "api_error" for a in batch_attempts)
-                    unavailable = api_only and all(a.get("transport_failure") for a in batch_attempts)
+                    unavailable = is_attribution_outage(batch_attempts)
                     if (failure and len(current) > 1 and not unavailable
                             and not is_permanent_script_failure(batch_attempts)):
                         midpoint = len(current) // 2
@@ -4883,14 +4890,17 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         work[0:0] = [current[:midpoint], current[midpoint:]]
                         continue
                     if collect_all_failures:
-                        # A raised batch has no returned rows. For a returned
-                        # fallback, only its exhausted leaves need another try.
+                        # Preserve the incomplete pass when every attempt failed at the API.
+                        # Returned fallback rows need new diagnostics only for
+                        # disconnected leaves. Raised failures have no rows.
+                        if not failure and api_only:
+                            unavailable_passes.add("attribute")
                         if failure:
                             last = batch_attempts[-1] if batch_attempts else None
                             exhausted = [(i, last) for i in range(len(current))]
                         for position, attempt in exhausted:
                             index, entry = current[position]
-                            if index in deterministic:
+                            if index in deterministic or (not failure and attempt is None):
                                 continue
                             if (not failure and on_exhaustion == "keep"
                                     and not new_named[position].get("attribution_unchecked")):

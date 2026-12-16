@@ -11,7 +11,6 @@ import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from json import JSONDecodeError
 import random
 import re
 import threading
@@ -144,38 +143,20 @@ def record_script_response(response):
         attempt.received = True
 
 
-_SCRIPT_REFUSAL_CODES = {
-    "invalid_api_key": "auth", "authentication_error": "auth",
-    "permission_error": "auth", "insufficient_permissions": "auth",
-    "model_not_found": "not_found", "not_found": "not_found", "not_found_error": "not_found",
-    "unsupported_parameter": "unsupported_parameter",
-}
-
-# Match the entire provider wording. A recognized prefix says nothing about
-# whether a second sentence would be fixed by sending a smaller request.
-_EFFORT_LEVEL = "(?:" + "|".join(SERVING_EFFORT_LEVELS) + ")"
-_SCRIPT_MESSAGES = {
-    "auth": re.compile(
-        r"(?:bad|incorrect|invalid|missing|revoked) (?:bearer credential|credential|api key|x-api-key)"
-        r"|(?:the )?(?:api key|credential) (?:is )?(?:invalid|revoked|missing)"
-        r"|credential lacks access|the credential cannot access this organization"
-        r"|the api key lacks this permission|unauthorized|forbidden", re.I),
-    "not_found": re.compile(
-        r"(?:model|endpoint|route|model endpoint) (?:not found|does not exist|is not installed)"
-        r"|unknown deployment|no model by this identifier|the selected model has been removed"
-        r"|no model is loaded|not found\. check the completion route", re.I),
-    "seed": re.compile(
-        r"this model does not accept seed|seed is not accepted by this model"
-        r"|use the server default for seed|the seed field is not available in this build"
-        r"|unsupported (?:parameter: )?seed|seed is not supported", re.I),
-    "reasoning_effort": re.compile(
-        rf"""reasoning_effort (["']?){_EFFORT_LEVEL}\1 is not supported(?: by the chat template)?"""
-        rf"(?:, supported levels: {_EFFORT_LEVEL}(?:, {_EFFORT_LEVEL})*)?"
-        rf"|conflicting thinking settings: enable_thinking=false with reasoning_effort={_EFFORT_LEVEL}", re.I),
-}
-# Only a numeric reference is inert. A trailing identifier can describe a
-# size limit or a temporary refusal, so leave it in the wording check.
+# A code alone is not enough when the provider gives a contradictory or
+# unfamiliar explanation. Only a numeric reference is inert.
 _SCRIPT_REFERENCE = re.compile(r" Ref [0-9]+\.\Z")
+_CREDENTIAL_MESSAGES = frozenset({
+    "", "Bad credential.", "Invalid API key", "API key revoked.",
+    "Credential lacks access.", "Revoked x-api-key.",
+})
+_MISSING_MODEL = re.compile(
+    r"""(?:The model|Model) (['"`]?)(?P<name>[A-Za-z0-9][A-Za-z0-9_./:-]*)\1 does not exist\.?""")
+_EFFORT_LEVEL = "(?:" + "|".join(SERVING_EFFORT_LEVELS) + ")"
+_EFFORT_REFUSAL = re.compile(
+    rf"""reasoning_effort (["']?){_EFFORT_LEVEL}\1 is not supported(?: by the chat template)?"""
+    rf"(?:, supported levels: {_EFFORT_LEVEL}(?:, {_EFFORT_LEVEL})*)?"
+    rf"|Conflicting thinking settings: enable_thinking=false with reasoning_effort={_EFFORT_LEVEL}")
 
 
 def get_script_refusal(error):
@@ -195,73 +176,51 @@ def get_script_refusal(error):
         try:
             # Parse the wire bytes before the SDK can collapse duplicate keys.
             body = response.json(object_pairs_hook=get_unique_json_object)
-        except JSONDecodeError:
-            body = response.text
         except ValueError:
             return None
     else:
         body = getattr(error, "body", None)
-    if isinstance(body, str):
-        body = {"message": body}
 
-    # Accept only understood envelopes. Additional provider metadata (including
-    # OpenRouter raw upstream replies) can describe a different failure.
-    causes = set()
-    parameters = set()
-    explicit = False
-    effort = get_reasoning_effort_error(error)
-    for _ in range(3):
-        if not isinstance(body, dict) or body.keys() - {"error", "message", "param", "code", "type"}:
-            return None
-        for code in (body.get("type"), body.get("code")):
-            if code in (None, status, "error", "invalid_request_error", "api_error"):
-                continue
-            if not isinstance(code, str) or code not in _SCRIPT_REFUSAL_CODES:
-                return None
-            causes.add(_SCRIPT_REFUSAL_CODES[code])
-            explicit = True
-        message = body.get("message", "")
-        if not isinstance(message, str):
-            return None
-        message = message.strip()
-        if message and not ("error" in body and message == "The gateway returned an error."):
-            wording = _SCRIPT_REFERENCE.sub("", message).removesuffix(".")
-            kind = next((key for key, pattern in _SCRIPT_MESSAGES.items()
-                         if pattern.fullmatch(wording)), None)
-            if kind is None:
-                return None
-            if kind in ("seed", "reasoning_effort"):
-                parameters.add(kind)
-                causes.add("unsupported_parameter")
-            else:
-                causes.add(kind)
-        if "error" not in body:
+    # An outer error wrapper cannot supply part of a cause to its child.
+    for _ in range(2):
+        if not isinstance(body, dict) or "error" not in body:
             break
-        if body.get("param") is not None:
+        if body.keys() - {"error", "type"} or body.get("type", "error") != "error":
             return None
         body = body["error"]
-    else:
+    if not isinstance(body, dict) or body.keys() - {"message", "param", "code", "type"}:
         return None
-    if status in (401, 403, 404):
-        if not causes:
+    message = body.get("message", "")
+    if not isinstance(message, str):
+        return None
+    message = _SCRIPT_REFERENCE.sub("", message)
+    code, kind, param = body.get("code"), body.get("type"), body.get("param")
+    if status in (401, 403):
+        if param is not None or message not in _CREDENTIAL_MESSAGES:
             return None
-        causes.add("not_found" if status == 404 else "auth")
-    elif not (explicit or effort):
+        if ((code in ("invalid_api_key", "authentication_error", "permission_denied")
+             and kind in (None, "invalid_request_error"))
+                or (code is None and kind in ("authentication_error", "permission_error"))):
+            return "auth"
         return None
-    if len(causes) != 1:
+    if kind not in (None, "invalid_request_error"):
         return None
-    cause = causes.pop()
-    param = body.get("param")
-    if cause == "unsupported_parameter":
-        if param is not None:
-            if param not in ("seed", "reasoning_effort"):
-                return None
-            parameters.add(param)
-        if len(parameters) != 1:
+    if status == 404:
+        if code != "model_not_found" or param is not None:
             return None
-    elif param is not None:
+        if message == "Model does not exist.":
+            return "not_found"
+        match = _MISSING_MODEL.fullmatch(message)
+        if match and match["name"].lower() not in ("loading", "loaded", "unloaded", "warming", "endpoint"):
+            return "not_found"
         return None
-    return "reasoning_effort" if effort else cause
+    if code != "unsupported_parameter":
+        return None
+    if param == "seed" and message in ("", "Seed is not supported.", "This model does not accept seed."):
+        return "unsupported_parameter"
+    if param == "reasoning_effort" and (not message or _EFFORT_REFUSAL.fullmatch(message.removesuffix("."))):
+        return "reasoning_effort" if get_reasoning_effort_error(error) else "unsupported_parameter"
+    return None
 
 
 def is_transport_failure(error):
