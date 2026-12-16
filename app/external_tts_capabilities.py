@@ -15,6 +15,8 @@ CLONE_PARAMETERS = ("ref_audio", "ref_text", "text", "language", "use_xvector_on
 DESIGN_PARAMETERS = ("description", "sample_text", "language", "seed", "instruct", "model_size")
 OPERATION_PARAMETERS = {"custom": CUSTOM_PARAMETERS, "clone": CLONE_PARAMETERS, "design": DESIGN_PARAMETERS}
 PARAMETER_ALIASES = {"audio": "ref_audio", "instruct_text": "instruct"}
+NEW_CLONE_PARAMETERS = frozenset({"speaker", "instruct", "character_style"})
+LEGACY_OPERATION_PARAMETERS = {"custom": CUSTOM_PARAMETERS, "clone": tuple(name for name in CLONE_PARAMETERS if name not in NEW_CLONE_PARAMETERS)}
 ENDPOINT_ALIASES = {"custom": ("/generate_custom_voice", "/custom_voice"), "clone": ("/generate_voice_clone", "/voice_clone"), "design": ("/generate_voice_design", "/voice_design")}
 ALL_ENDPOINT_ALIASES = {alias for aliases in ENDPOINT_ALIASES.values() for alias in aliases}
 MODEL_IDS = {"custom": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "clone": "Qwen/Qwen3-TTS-12Hz-1.7B-Base", "design": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"}
@@ -46,8 +48,13 @@ def _empty_features(design_preview=False):
     return {"design_preview": bool(design_preview), "per_line_instruct": False, "speaker_name": False}
 
 
-def _operation_report(status, endpoint, parameters, missing, error, *, optional_parameters=(), features=None):
-    return {"status": status, "endpoint": endpoint, "adapter": ADAPTER_VERSION, "parameters": list(parameters), "missing": list(missing), "optional_parameters": list(optional_parameters), "features": dict(features if features is not None else _empty_features()), "error": error}
+def _operation_report(status, endpoint, parameters, missing, error, *, optional_parameters=(), features=None, legacy=False):
+    report = {"status": status, "endpoint": endpoint, "adapter": ADAPTER_VERSION, "parameters": list(parameters), "missing": list(missing), "error": error}
+    if legacy:
+        return report
+    report["optional_parameters"] = list(optional_parameters)
+    report["features"] = dict(features if features is not None else _empty_features())
+    return report
 
 
 def _unknown_report(url, error):
@@ -171,13 +178,17 @@ def _required_parameters(operation):
 def _operation_parameter_policy(operation, mapping, model_id_detail):
     """One per-operation parameter classification for reports and calls.
 
-    Declared canonical parameters with a usable server default are optional and
-    their default is forwarded when omitted. Other declared canonical
-    parameters are required, including new clone fields declared without a
-    default (the issue contract requires such declarations to carry defaults).
-    Mandatory legacy schema fields must be declared; the operation's optional
-    fields and model_size may be absent and are then omitted. ref_audio is
-    always required so a remote FileData default cannot choose an upload.
+    Declared canonical parameters with a schema-valid server default are
+    optional and their default is forwarded when omitted. `_parameter_default`
+    is the single default contract: a default that violates its own declared
+    schema type or choices is not usable, and inspection surfaces that
+    incompatibility instead of labelling the operation supported.
+    Other declared canonical parameters are required, including new clone
+    fields declared without a default (the issue contract requires such
+    declarations to carry defaults). Mandatory legacy schema fields must be
+    declared; the operation's optional fields and model_size may be absent and
+    are then omitted. ref_audio is always required so a remote FileData default
+    cannot choose an upload.
     """
     policy = {}
     for name in OPERATION_PARAMETERS[operation]:
@@ -189,16 +200,25 @@ def _operation_parameter_policy(operation, mapping, model_id_detail):
             detail = mapping.get(name)
         if detail is None:
             required = name in MANDATORY_SCHEMA_PARAMETERS[operation]
-            policy[name] = {"declared": False, "required": required, "optional": False, "missing": required, "default": _MISSING}
+            policy[name] = {"declared": False, "required": required, "optional": False, "missing": required, "default": _MISSING, "invalid_default": False}
             continue
-        has_default = detail["has_default"] and name not in UPLOAD_REFERENCE_PARAMETERS
-        policy[name] = {"declared": True, "required": not has_default, "optional": has_default, "missing": False, "default": detail["default"] if has_default else _MISSING}
+        default_state, default_value = _parameter_default(detail)
+        deliverable_default = name not in UPLOAD_REFERENCE_PARAMETERS
+        has_default = default_state == "valid" and deliverable_default
+        policy[name] = {
+            "declared": True,
+            "required": not has_default,
+            "optional": has_default,
+            "missing": False,
+            "default": default_value if has_default else _MISSING,
+            "invalid_default": default_state == "invalid" and deliverable_default,
+        }
     return policy
 
 
-def _analyze_single(operation, endpoint, parameters):
+def _analyze_single(operation, endpoint, parameters, *, legacy=False):
     if parameters is None:
-        return _operation_report('unknown', endpoint, [], [], MALFORMED_ERROR), None
+        return _operation_report('unknown', endpoint, [], [], MALFORMED_ERROR, legacy=legacy), None
     canonical_parameters = OPERATION_PARAMETERS[operation]
     mapping = {}
     extras = []
@@ -211,7 +231,7 @@ def _analyze_single(operation, endpoint, parameters):
             try:
                 model_id_detail = dict(parameter, kind=_kind_from_type(parameter.get("type_value")))
             except ValueError:
-                return _operation_report("unknown", endpoint, [], [], MALFORMED_ERROR), None
+                return _operation_report("unknown", endpoint, [], [], MALFORMED_ERROR, legacy=legacy), None
             ordered.append((name, "model_id"))
             continue
         canonical = name if name in canonical_parameters else PARAMETER_ALIASES.get(name)
@@ -222,7 +242,7 @@ def _analyze_single(operation, endpoint, parameters):
         try:
             parsed = dict(parameter, kind=_kind_from_type(parameter.get("type_value")))
         except ValueError:
-            return _operation_report("unknown", endpoint, [], [], MALFORMED_ERROR), None
+            return _operation_report("unknown", endpoint, [], [], MALFORMED_ERROR, legacy=legacy), None
         if canonical in mapping:
             ambiguous = True
             continue
@@ -232,49 +252,85 @@ def _analyze_single(operation, endpoint, parameters):
         ambiguous = True
     present = [item for item in canonical_parameters if item in mapping or (item == "model_size" and model_id_detail is not None)]
     policy = _operation_parameter_policy(operation, mapping, model_id_detail)
-    missing = [item for item in canonical_parameters if policy[item]["missing"]]
+    if legacy:
+        # A legacy-only report keeps main's exact operation shape and missing list.
+        missing = [item for item in LEGACY_OPERATION_PARAMETERS[operation] if item not in present]
+    else:
+        missing = [item for item in canonical_parameters if policy[item]["missing"]]
     missing.extend(item["name"] for item in extras if not item["has_default"])
     if ambiguous:
-        return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint has an ambiguous parameter alias."), None
+        return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint has an ambiguous parameter alias.", legacy=legacy), None
     for canonical, parameter in mapping.items():
         expected = EXPECTED_KINDS[canonical]
         if canonical == "ref_audio":
             if parameter["kind"] not in ("file", "dict"):
-                return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint declares an incompatible type for a required parameter."), None
+                return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint declares an incompatible type for a required parameter.", legacy=legacy), None
         elif parameter["kind"] != expected and not (expected == "int" and parameter["kind"] == "number"):
-            return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint declares an incompatible type for a required parameter."), None
+            return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint declares an incompatible type for a required parameter.", legacy=legacy), None
     if model_id_detail is not None and model_id_detail["kind"] != "str":
-        return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint declares an incompatible type for a required parameter."), None
+        return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint declares an incompatible type for a required parameter.", legacy=legacy), None
+    invalid_defaults = [item for item in canonical_parameters if policy[item]["declared"] and policy[item]["invalid_default"]]
+    if invalid_defaults:
+        return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint declares a default value incompatible with its declared parameter schema.", legacy=legacy), None
     model_parameter = model_id_detail or mapping.get('model_size')
     if model_parameter is not None and model_parameter['enum'] is not None:
         accepted = ('1.7B', MODEL_IDS[operation]) if model_id_detail is not None else ('1.7B',)
         if not any(value in model_parameter['enum'] for value in accepted):
-            return _operation_report('unsupported', endpoint, present, missing, 'This AA2 adapter requires a declared 1.7B model option.'), None
+            default_state, _default_value = _parameter_default(model_parameter)
+            if operation != 'design' or default_state != 'valid':
+                return _operation_report('unsupported', endpoint, present, missing, 'This AA2 adapter requires a declared 1.7B model option.', legacy=legacy), None
     if missing:
-        return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint is missing required parameters or has required unknown parameters."), None
+        return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint is missing required parameters or has required unknown parameters.", legacy=legacy), None
+    if operation == "clone":
+        undelivered = [name for name in canonical_parameters if name in NEW_CLONE_PARAMETERS and policy[name]["declared"] and policy[name]["required"]]
+        if undelivered:
+            limitation_missing = list(missing)
+            limitation_missing.extend(name for name in undelivered if name not in limitation_missing)
+            error = "This build cannot supply required clone parameters declared without defaults: " + ", ".join(undelivered) + "."
+            internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "canonical": canonical_parameters, "policy": policy}
+            return _operation_report("unsupported", endpoint, present, limitation_missing, error, legacy=legacy), internal
     optional_parameters = [item for item in canonical_parameters if policy[item]["optional"]]
     features = _empty_features()
-    features["per_line_instruct"] = "instruct" in mapping
+    # Clone delivery dispatch is not wired in this build, so the effective
+    # clone feature stays false whatever the server declares.
+    features["per_line_instruct"] = operation != "clone" and "instruct" in mapping
     features["speaker_name"] = "speaker" in mapping
     internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "canonical": canonical_parameters, "policy": policy}
-    return _operation_report("supported", endpoint, present, [], None, optional_parameters=optional_parameters, features=features), internal
+    return _operation_report("supported", endpoint, present, [], None, optional_parameters=optional_parameters, features=features, legacy=legacy), internal
 
 
-def _analyze_operation(operation, endpoints):
+def _declares_new_clone_parameters(endpoints):
+    for alias in ENDPOINT_ALIASES["clone"]:
+        parameters = endpoints.get(alias)
+        if not parameters:
+            continue
+        for parameter in parameters:
+            name = parameter["name"]
+            canonical = name if name in CLONE_PARAMETERS else PARAMETER_ALIASES.get(name)
+            if canonical in NEW_CLONE_PARAMETERS:
+                return True
+    return False
+
+
+def _analyze_operation(operation, endpoints, *, legacy=False):
     candidates = [alias for alias in ENDPOINT_ALIASES[operation] if alias in endpoints]
     if not candidates:
-        return _operation_report("unsupported", None, [], _required_parameters(operation), "External TTS endpoint is not available for this operation."), None
+        missing = list(LEGACY_OPERATION_PARAMETERS[operation]) if legacy else _required_parameters(operation)
+        return _operation_report("unsupported", None, [], missing, "External TTS endpoint is not available for this operation.", legacy=legacy), None
     if len(candidates) == 1:
-        return _analyze_single(operation, candidates[0], endpoints[candidates[0]])
-    results = [_analyze_single(operation, alias, endpoints[alias]) for alias in candidates]
+        return _analyze_single(operation, candidates[0], endpoints[candidates[0]], legacy=legacy)
+    results = [_analyze_single(operation, alias, endpoints[alias], legacy=legacy) for alias in candidates]
     supported = [result for result in results if result[0]["status"] == "supported"]
     if len(supported) == 1:
         return supported[0]
     present = list(dict.fromkeys(value for result, _internal in results for value in result['parameters']))
     missing = list(dict.fromkeys(value for result, _internal in results for value in result['missing']))
-    optional_parameters = list(dict.fromkeys(value for result, _internal in results for value in result['optional_parameters']))
+    optional_parameters = [] if legacy else list(dict.fromkeys(value for result, _internal in results for value in result['optional_parameters']))
     details = '; '.join(alias + ': ' + (result['error'] or 'schema supported') for alias, (result, _internal) in zip(candidates, results))
-    return _operation_report('unsupported', None, present, missing, 'External TTS server exposes ambiguous known endpoint aliases. ' + details, optional_parameters=optional_parameters), None
+    statuses = {result['status'] for result, _internal in results}
+    if 'unknown' in statuses:
+        return _operation_report('unknown', None, present, missing, 'External TTS server could not establish compatible known endpoint aliases. ' + details, optional_parameters=optional_parameters, legacy=legacy), None
+    return _operation_report('unsupported', None, present, missing, 'External TTS server exposes ambiguous known endpoint aliases. ' + details, optional_parameters=optional_parameters, legacy=legacy), None
 
 
 def _analyze_metadata(url, metadata, include_fingerprint=True):
@@ -287,16 +343,37 @@ def _analyze_metadata(url, metadata, include_fingerprint=True):
     except (TypeError, RecursionError):
         raise ValueError(MALFORMED_ERROR)
     endpoints = _endpoints(metadata)
+    design_declared = any(alias in endpoints for alias in ENDPOINT_ALIASES["design"])
+    legacy_shape = not design_declared and not _declares_new_clone_parameters(endpoints)
     operations = {}
     internals = {}
-    for operation in ("custom", "clone", "design"):
-        operations[operation], internals[operation] = _analyze_operation(operation, endpoints)
-    design_preview = operations["design"]["status"] == "supported"
-    for operation in operations.values():
-        operation["features"]["design_preview"] = design_preview
+    for operation in ("custom", "clone"):
+        operations[operation], internals[operation] = _analyze_operation(operation, endpoints, legacy=legacy_shape)
+    if not legacy_shape:
+        operations["design"], internals["design"] = _analyze_operation("design", endpoints)
+        design_preview = operations["design"]["status"] == "supported"
+        for operation in operations.values():
+            operation["features"]["design_preview"] = design_preview
+    else:
+        design_preview = False
     unsupported = [name for name in UNSUPPORTED_OPERATIONS if not (name == "design" and design_preview)]
     report = {"fingerprint": _fingerprint(url, encoded) if include_fingerprint else None, "operations": operations, "unsupported_operations": unsupported}
     return report, internals
+
+
+def is_legacy_capability_report(report):
+    """True for an old-shaped v1 report with only custom and clone operations."""
+    if not isinstance(report, dict) or not isinstance(report.get("fingerprint"), str):
+        return False
+    operations = report.get("operations")
+    if not isinstance(operations, dict) or set(operations) != {"custom", "clone"}:
+        return False
+    for operation in operations.values():
+        if not isinstance(operation, dict) or operation.get("status") not in ("supported", "unsupported", "unknown"):
+            return False
+        if not isinstance(operation.get("parameters"), list) or not isinstance(operation.get("missing"), list):
+            return False
+    return True
 
 
 def build_capability_report(url, metadata):
@@ -328,6 +405,22 @@ def _validate_value(value, parameter):
         raise ValueError(_VALUE_ERROR)
     if parameter["enum"] is not None and value not in parameter["enum"]:
         raise ValueError('External TTS parameter ' + parameter['name'] + ' is not an allowed value for the declared schema.')
+
+
+def _parameter_default(parameter):
+    """One default contract for schema inspection and call construction.
+
+    Returns (state, value): "none" when no default is declared, "invalid" when
+    the declared default violates the parameter's own schema, and "valid" with
+    the value otherwise.
+    """
+    if not parameter.get("has_default"):
+        return "none", _MISSING
+    try:
+        _validate_value(parameter["default"], parameter)
+    except ValueError:
+        return "invalid", _MISSING
+    return "valid", parameter["default"]
 
 
 def _model_token(value, operation):
@@ -364,14 +457,16 @@ def build_compatible_call(url, metadata, args, kwargs):
         elif any(key in kwargs for key in ("speaker", "instruct", "instruct_text")):
             operation = "custom"
         else:
-            supported = [name for name in ("custom", "clone", "design") if report["operations"][name]["status"] == "supported"]
+            supported = [name for name in ("custom", "clone", "design") if report["operations"].get(name, {}).get("status") == "supported"]
             if len(supported) != 1:
                 raise ValueError("External TTS endpoint is not a known compatible endpoint.")
             operation = supported[0]
-    operation_report = report["operations"][operation]
-    if operation_report["status"] != "supported" or internals[operation] is None:
+    operation_report = report["operations"].get(operation)
+    if operation_report is None:
+        raise ValueError("External TTS endpoint is not available for this operation.")
+    internal = internals.get(operation)
+    if internal is None:
         raise ValueError(operation_report["error"] or "External TTS operation is not supported by the server schema.")
-    internal = internals[operation]
     canonical_parameters = internal["canonical"]
     if len(args) > len(canonical_parameters):
         raise ValueError("External TTS submitted arguments contain an unexpected positional parameter.")

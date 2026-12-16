@@ -4,6 +4,7 @@ import threading
 import uuid
 
 from external_tts_client import ExternalTTSClient
+from external_tts_capabilities import is_legacy_capability_report
 from audio_validation import validate_generated_audio
 
 DESIGN_PREVIEW_RATE = 24000
@@ -98,6 +99,9 @@ def generate_external_design(engine, *, description, sample_text, language="", s
                 raise ExternalDesignCapabilityError("External TTS server schema could not be inspected.") from error
             operations = report.get("operations") if isinstance(report, dict) else None
             design_report = operations.get("design") if isinstance(operations, dict) else None
+            if design_report is None and is_legacy_capability_report(report):
+                # A legacy v1 report omits the design operation: known unavailable.
+                return None
             if not isinstance(design_report, dict):
                 raise ExternalDesignCapabilityError("External TTS server schema could not be identified.")
             status = design_report.get("status")

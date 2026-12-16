@@ -206,17 +206,22 @@ class ExternalTTSClient:
         response, directory = self._dispatch("compatible_predict", args, kwargs, retire_worker=True)
         return self._prediction_from_response(response, directory)
 
-    def predict_design(self, description, sample_text, language="", seed=-1, instruct="", model_size="1.7B"):
-        """Call the server's voice-design endpoint through schema negotiation."""
-        return self.predict_compatible(
-            api_name="/generate_voice_design",
-            description=description,
-            sample_text=sample_text,
-            language=language,
-            seed=seed,
-            instruct=instruct,
-            model_size=model_size,
-        )
+    def predict_design(self, description, sample_text, language="", seed=-1, instruct="", model_size=None):
+        """Call the server's voice-design endpoint through schema negotiation.
+
+        When model_size is omitted the schema's declared default is used.
+        """
+        kwargs = {
+            "api_name": "/generate_voice_design",
+            "description": description,
+            "sample_text": sample_text,
+            "language": language,
+            "seed": seed,
+            "instruct": instruct,
+        }
+        if model_size is not None:
+            kwargs["model_size"] = model_size
+        return self.predict_compatible(**kwargs)
 
     def _prediction_from_response(self, response, directory):
         path = str(directory / "audio.wav") if response.get("audio") else None

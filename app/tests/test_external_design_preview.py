@@ -124,11 +124,13 @@ class _StopWorker(BaseException):
 
 
 class WorkerSdk:
-    def __init__(self, metadata=None, error=None):
+    def __init__(self, metadata=None, error=None, audio_path=None):
         self.metadata = metadata
         self.error = error
+        self.audio_path = audio_path
         self.inspections = 0
         self.predictions = 0
+        self.calls = []
 
     def view_api(self, **kwargs):
         assert kwargs == {"return_format": "dict", "print_info": False}
@@ -139,7 +141,19 @@ class WorkerSdk:
 
     def predict(self, *args, **kwargs):
         self.predictions += 1
-        raise AssertionError("prediction must not run during a schema outage")
+        self.calls.append((args, kwargs))
+        if self.audio_path is None:
+            raise AssertionError("prediction must not run during a schema outage")
+        return str(self.audio_path)
+
+
+def _worker_schema(entries, custom_entries=None, clone_entries=None):
+    named = {"/generate_voice_design": {"parameters": entries}}
+    if custom_entries is not None:
+        named["/generate_custom_voice"] = {"parameters": custom_entries}
+    if clone_entries is not None:
+        named["/generate_voice_clone"] = {"parameters": clone_entries}
+    return {"named_endpoints": named, "unnamed_endpoints": {}}
 
 
 class RealWorkerClient(ExternalTTSClient):
@@ -365,6 +379,101 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
                 receipts = self.root / "design_preview_receipts"
                 self.assertFalse(receipts.exists() and any(receipts.iterdir()))
+
+    def test_legacy_report_without_design_operation_keeps_local_mode_refusal(self):
+        legacy_metadata = {"named_endpoints": {
+            "/generate_custom_voice": {"parameters": [
+                {"parameter_name": name, "python_type": {"type": kind}}
+                for name, kind in (("text", "str"), ("language", "str"), ("speaker", "str"),
+                                   ("instruct", "str"), ("model_size", "str"), ("seed", "int"))]},
+            "/generate_voice_clone": {"parameters": [
+                {"parameter_name": name, "python_type": {"type": kind}}
+                for name, kind in (("ref_audio", "file"), ("ref_text", "str"), ("text", "str"),
+                                   ("language", "str"), ("use_xvector_only", "bool"),
+                                   ("model_size", "str"), ("max_chunk_chars", "int"),
+                                   ("chunk_gap", "int"), ("seed", "int"))]},
+        }}
+        sdk = WorkerSdk(metadata=legacy_metadata)
+        client = RealWorkerClient(sdk, self.root / "transport-legacy")
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(400, response.status_code, response.text)
+        self.assertIn("design voices require local TTS mode", response.json()["detail"])
+        self.assertEqual(1, sdk.inspections)
+        self.assertEqual(0, sdk.predictions)
+        self.assertEqual([], sdk.calls)
+        self.assertEqual(1, len(engine.local_calls))
+
+    def test_two_malformed_design_aliases_return_keyed_provider_error_and_one_valid_alias_falls_back(self):
+        malformed = {"named_endpoints": {
+            "/generate_voice_design": {"parameters": None},
+            "/voice_design": {"parameters": None},
+        }}
+        sdk = WorkerSdk(metadata=malformed)
+        client = RealWorkerClient(sdk, self.root / "transport-malformed-aliases")
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(502, response.status_code, response.text)
+        self.assertEqual("error.voice.design.external_failed", response.json()["message_key"])
+        self.assertEqual(1, sdk.inspections)
+        self.assertEqual(0, sdk.predictions)
+        self.assertEqual([], sdk.calls)
+        self.assertEqual([], engine.local_calls)
+        self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+        valid_entries = [
+            {"parameter_name": "description", "python_type": {"type": "str"}},
+            {"parameter_name": "sample_text", "python_type": {"type": "str"}},
+        ]
+        fallback = {"named_endpoints": {
+            "/generate_voice_design": {"parameters": None},
+            "/voice_design": {"parameters": valid_entries},
+        }}
+        sdk = WorkerSdk(metadata=fallback, audio_path=self.audio_source)
+        client = RealWorkerClient(sdk, self.root / "transport-valid-alias")
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(1, len(sdk.calls))
+        self.assertEqual("/voice_design", sdk.calls[0][1]["api_name"])
+        self.assertEqual(2, sdk.inspections)
+        self.assertEqual(1, sdk.predictions)
+        self.assertEqual([], engine.local_calls)
+        self.assertTrue(any(self.previews.iterdir()))
+
+    def test_design_preview_uses_declared_engine_model_default_through_real_worker(self):
+        def param(name, kind="str", default=None, use_default=False, enum=None):
+            entry = {"parameter_name": name, "python_type": {"type": kind}, "parameter_has_default": use_default}
+            if use_default:
+                entry["parameter_default"] = default
+            if enum is not None:
+                entry["type"] = {"enum": enum}
+            return entry
+        cases = (
+            ("model_size", [param("description"), param("sample_text"),
+                            param("model_size", default="medium", use_default=True, enum=["medium", "large"])],
+             "model_size", "medium"),
+            ("model_id", [param("description"), param("sample_text"),
+                          param("model_id", default="voice-v2", use_default=True, enum=["voice-v2"])],
+             "model_id", "voice-v2"),
+            ("legacy-model", [param("description"), param("sample_text"),
+                              param("model_size", default="1.7B", use_default=True, enum=["1.7B"])],
+             "model_size", "1.7B"),
+        )
+        for name, entries, expected_key, expected_value in cases:
+            with self.subTest(name=name):
+                sdk = WorkerSdk(metadata=_worker_schema(entries), audio_path=self.audio_source)
+                client = RealWorkerClient(sdk, self.root / ("transport-model-" + name))
+                engine = FakeExternalEngine(client)
+                response = self._post(engine, "/api/voice_design/preview", self._payload())
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(1, sdk.predictions)
+                self.assertEqual(1, len(sdk.calls))
+                kwargs = sdk.calls[0][1]
+                self.assertEqual("/generate_voice_design", kwargs["api_name"])
+                self.assertEqual(expected_value, kwargs[expected_key])
+                if not (expected_key == "model_size" and expected_value == "1.7B"):
+                    self.assertNotIn("1.7B", kwargs.values())
+                self.assertEqual([], engine.local_calls)
 
     def test_disk_full_at_wav_publication_returns_507_and_cleans_staging(self):
         client = FakeClient(make_report(), str(self.audio_source))

@@ -2072,6 +2072,9 @@
             if (status) { status.textContent = t('setup.config.saving-status', 'Saving configuration…'); }
             try {
                 await API.post('/api/config', payload);
+                if (payload && payload.tts && typeof payload.tts.mode === 'string') {
+                    window.setTtsSavedMode?.(payload.tts.mode);
+                }
                 if (status) { status.textContent = t('setup.config.saved', 'Configuration saved.'); }
                 try {
                     // The mode and edit counts belong to the submitted form.
@@ -2809,6 +2812,7 @@
                 if (config.tts.design_text_max_chars != null) {
                     document.getElementById('design-text-max-chars').value = config.tts.design_text_max_chars;
                 }
+                window.setTtsSavedMode?.(config.tts.mode || 'local');
                 toggleTTSMode();
 
                 // Load custom prompts if they exist and are non-empty

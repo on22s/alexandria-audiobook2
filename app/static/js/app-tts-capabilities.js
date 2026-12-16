@@ -96,11 +96,16 @@ function clearTtsExternalCapabilitiesReport(message_text) {
 }
 // Clone delivery dispatch is not wired in this build, so the editor keeps the
 // box inert even when the server declares instruct support. The later dispatch
-// PR flips this only with single and batch render coverage.
+// PR flips this only with single and batch render coverage. Delivery guidance
+// follows the saved TTS mode, never an unsaved Setup form selection.
 const TTS_EXTERNAL_CLONE_DELIVERY_BUILT = false;
+let ttsSavedMode = 'local';
+function setTtsSavedMode(mode) {
+    ttsSavedMode = typeof mode === 'string' ? mode : 'local';
+    applyCloneDeliveryCapabilityUi();
+}
 function getTtsExternalCloneDeliveryMode() {
-    const mode_element = document.getElementById('tts-mode');
-    if (!mode_element || mode_element.value !== 'external') { return 'local'; }
+    if (ttsSavedMode !== 'external') { return 'local'; }
     const features = ttsExternalCapabilitiesReport?.operations?.clone?.features;
     if (TTS_EXTERNAL_CLONE_DELIVERY_BUILT && features && typeof features === 'object' && features.per_line_instruct === true) { return 'supported'; }
     return 'unsupported';
@@ -237,9 +242,10 @@ function renderTtsExternalCapabilitiesReport(report_value) {
         if (report_has_new_capabilities && operation_value.features && typeof operation_value.features === 'object') {
             const yes_text = t('setup.tts.cap.report.yes', 'yes');
             const no_text = t('setup.tts.cap.report.no', 'no');
+            const per_line_instruct = operation_name === 'clone' ? false : operation_value.features.per_line_instruct === true;
             operation_element.textContent += '; ' + t('setup.tts.cap.report.features', 'design preview {design_preview}; per-line instruct {per_line_instruct}; speaker name {speaker_name}', {
                 design_preview: operation_value.features.design_preview === true ? yes_text : no_text,
-                per_line_instruct: operation_value.features.per_line_instruct === true ? yes_text : no_text,
+                per_line_instruct: per_line_instruct ? yes_text : no_text,
                 speaker_name: operation_value.features.speaker_name === true ? yes_text : no_text,
             });
         }
