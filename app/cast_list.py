@@ -35,6 +35,7 @@ PROMPT = ("Below is a complete novel. List every character who SPEAKS a quoted l
           "for the same person. Answer with only JSON: "
           '[{"name": "...", "aliases": ["...", ...]}, ...], UPPERCASE.\n\n')
 MAX_ATTEMPTS = 3
+MAX_LOGGED_REPLY_CHARS = 4096
 MAX_SOURCE_CHARS = 1_200_000    # about 300k tokens
 CAST_LISTS_DIRNAME = "cast_lists"
 
@@ -46,8 +47,9 @@ def parse_cast_list(content):
     if not isinstance(data, list) or not all(
             isinstance(x, dict) and isinstance(x.get("name"), str)
             and get_normalized_speaker_label(x["name"])
-            and isinstance(x.get("aliases", []), list)
-            and all(isinstance(a, str) for a in x.get("aliases", [])) for x in data):
+            and (x.get("aliases") is None or (
+                isinstance(x["aliases"], list) and all(isinstance(a, str) for a in x["aliases"])))
+            for x in data):
         raise ValueError("reply is not a list of {name, aliases}")
     return [{"name": str(x["name"]).strip().upper(),
              "aliases": [str(a).strip().upper() for a in x.get("aliases") or []
@@ -93,16 +95,33 @@ def get_cast_without_refused_aliases(cast):
     return kept_cast, dropped
 
 
-def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None, require_stop=False, limits=None):
-    """(cast, response, attempts) from one call, retried when the reply ran to the token cap.
+def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason):
+    """Keep model text in the private response log only, never the task log."""
+    from generate_script import _rotate_log_if_large, get_response_log_path
+    try:
+        path = get_response_log_path("llm_responses.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with file_lock(path):
+            if not os.environ.get("ALEXANDRIA_RUN_ID"):
+                _rotate_log_if_large(path)
+            with open(path, "a", encoding="utf-8") as stream:
+                # Escape line breaks so a reply cannot inject another log entry.
+                stream.write(f"\nCAST | {window_label} | attempt {attempt}/{max_attempts} | {reason} | "
+                             f"{json.dumps(content[:MAX_LOGGED_REPLY_CHARS])}\n")
+    except (OSError, ValueError) as exc:
+        print(f"WARNING: cast response logging failed ({type(exc).__name__})", file=sys.stderr)
+
+
+def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None,
+                      require_stop=False, limits=None, window=1, windows=1, on_discard=lambda reason: None):
+    """(cast, response, attempts) from one prompt, including retries.
 
     A reply that stops at max_tokens is a runaway (Anne of Green Gables, 2026-09-29: 40 names
     cycled 6.5 times until the cap cut a string in half; the same call at temperature 0 later
     answered with 70 characters in 2,295 tokens), so raising the cap does not help and the
-    reply is never parsed or repaired. One policy on every attempt: length -> discard and ask
-    again; any other finish reason is parsed and a bad parse raises at once. Raises after
-    max_attempts truncated replies, saying so. Experimental require_stop additionally
-    refuses unknown or interrupted completion reasons even when the JSON parses.
+    reply is never parsed or repaired. Truncation and parse failures both discard
+    the reply and repeat the same request within one attempt limit. Experimental
+    require_stop refuses interrupted completions before parsing.
     Optional limits admit the complete prompt before the first attempt; a declared
     input/context violation or reduced output allowance raises ValueError before sending.
     With no declared limits, admission leaves the original request unchanged.
@@ -114,6 +133,10 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
     if request["max_tokens"] != max_tokens:
         raise ValueError("Full cast prompt plus requested output exceeds the profile budget; "
                          "reduce source characters/output tokens or use a larger context")
+    from review_startup import record_failure
+    window_label = f"Cast window {window}/{windows}"
+    if max_attempts < 1:
+        raise ValueError("A cast request needs at least one attempt")
     for attempt in range(1, max_attempts + 1):
         r = client.chat.completions.create(model=model, temperature=0, **request)
         choices = getattr(r, "choices", None) or []
@@ -122,6 +145,8 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
             # Check the token cap first: a truncated reply is retried even when
             # it carries no message, so a provider that drops the message on a
             # length stop keeps the documented discard-and-ask-again policy.
+            reason = "length"
+            on_discard(finish_reason)
             print(f"attempt {attempt}/{max_attempts}: reply hit max_tokens={max_tokens}; discarded",
                   file=sys.stderr)
             continue
@@ -134,9 +159,22 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
             raise RuntimeError("cast list call returned no choices or no message")
         if require_stop and finish_reason != "stop":
             raise ValueError(f"Cast window did not complete (finish_reason={finish_reason!r})")
-        return parse_cast_list(message.content), r, attempt
-    raise RuntimeError(f"cast list truncated at max_tokens={max_tokens} on all {max_attempts} "
-                       "attempts (finish_reason=length); not parsing a cut-off reply")
+        content = getattr(message, "content", None)
+        if not isinstance(content, str):
+            content = ""
+        try:
+            return parse_cast_list(content), r, attempt
+        except (ValueError, RecursionError) as exc:
+            reason = ("invalid JSON" if isinstance(exc, (json.JSONDecodeError, RecursionError))
+                      else "invalid cast entries")
+        on_discard(finish_reason)
+        log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason)
+    record_failure("cast_reply_failed", task="cast_list", category=reason.lower().replace(" ", "_"),
+                   run={"window": window, "windows": windows, "attempts": max_attempts})
+    if reason == "length":
+        raise RuntimeError(f"{window_label}: cast list truncated at max_tokens={max_tokens} on the final "
+                           f"attempt of {max_attempts} (finish_reason=length); not parsing a cut-off reply")
+    raise ValueError(f"{window_label}: {reason} on attempt {max_attempts}/{max_attempts}")
 
 
 INCREMENTAL_PROMPT = (
@@ -256,8 +294,10 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         report(f"Cast window {len(windows) + 1}/{count}: source {start}:{end}; "
                f"{len(cast)} established people; ~{get_prompt_token_estimate(messages)} input tokens, "
                f"{max_tokens} output tokens requested")
+        discarded = []
         contribution, response, attempts = request_cast_list(
-            client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits)
+            client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
+            window=len(windows) + 1, windows=count, on_discard=discarded.append)
         cast, refused = merge_cast_window(cast, contribution)
         dropped.extend(refused)
         for alias, name, reason in refused:
@@ -267,7 +307,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         if suspect:
             report(get_suspect_prompt_tokens_message(suspect))
         windows.append({"start": start, "end": end, "status": "completed", "attempts": attempts,
-                        "discarded_finish_reasons": ["length"] * (attempts - 1),
+                        "discarded_finish_reasons": discarded,
                         "source_sha256": hashlib.sha256(part.encode()).hexdigest(),
                         "request_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
                         "finish_reason": response.choices[0].finish_reason,
@@ -340,7 +380,9 @@ def main(argv=None):
 
     from config_settings import load_app_config
     from core import llm_timeout_seconds
-    from llm_provider import make_run_client
+    import httpx2
+    import openai
+    from llm_provider import classify_llm_error, make_run_client
     from lmstudio_settings import get_active_llm_config
     from three_pass_generate import get_prepared_source
     from utils import get_app_config_path, get_runtime_data_dir
@@ -382,8 +424,6 @@ def main(argv=None):
         return 1
     print(f"Building a cast list from {len(text):,} characters"
           + (" (manual mode: paste the request into your model)" if manual else ""), flush=True)
-    client = make_run_client(config, llm, llm_timeout_seconds())
-    started = time.time()
     windows, dropped = [], []
     response = None
     attempts = 0
@@ -391,6 +431,8 @@ def main(argv=None):
     try:
         from llm_request_budget import (get_request_limits, get_suspect_prompt_tokens,
                                         get_suspect_prompt_tokens_message, get_usage_count)
+        client = make_run_client(config, llm, llm_timeout_seconds())
+        started = time.time()
         limits = get_request_limits(llm)
         if settings["incremental"]:
             cast, windows, dropped = request_incremental_cast(
@@ -404,6 +446,14 @@ def main(argv=None):
                 prompt=whole_book_prompt, limits=limits)
     except KeyboardInterrupt:
         print("Cast build cancelled. Previous complete cast preserved.")
+        return 1
+    except (openai.APIError, httpx2.HTTPError, ConnectionError, TimeoutError) as exc:
+        failure = classify_llm_error(exc)
+        status = failure["status_code"]
+        detail = failure.get("error", failure["category"])
+        if type(status) is int:
+            detail += f", HTTP {status}"
+        print(f"Error: cast provider request failed ({detail}). Previous complete cast preserved.")
         return 1
     except RuntimeError as exc:
         print(f"Error: {exc}")

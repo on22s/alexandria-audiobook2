@@ -13,6 +13,7 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import three_pass_generate as tp
 from generate_script import LLMGenParams
@@ -230,11 +231,21 @@ class RequestCastTests(unittest.TestCase):
                 request_cast(client, "m", "text", 8000, max_attempts=3)
         self.assertEqual(3, client.calls)
 
-    def test_a_bad_reply_that_finished_normally_raises_at_once_without_retrying(self):
+    def test_malformed_reply_retries_even_if_the_private_log_is_unavailable(self):
         client = _ScriptedClient([_reply("not json", "stop"), _reply(_GOOD, "stop")])
-        with self.assertRaises(ValueError):
-            request_cast(client, "m", "text", 8000)
-        self.assertEqual(1, client.calls)
+        output = io.StringIO()
+        with patch("generate_script.get_response_log_path", side_effect=OSError("private path")), \
+                contextlib.redirect_stderr(output):
+            cast, _, attempts = request_cast(client, "m", "text", 8000)
+        self.assertEqual((json.loads(_GOOD), 2, 2), (cast, attempts, client.calls))
+        self.assertIn("response logging failed", output.getvalue())
+        self.assertNotIn("private path", output.getvalue())
+
+    def test_null_aliases_match_missing_without_accepting_other_wrong_types(self):
+        self.assertEqual(parse_cast('[{"name":"AL"}]'), parse_cast('[{"name":"AL","aliases":null}]'))
+        for aliases in (False, 0, "", {}, [None]):
+            with self.subTest(aliases=aliases), self.assertRaises(ValueError):
+                parse_cast(json.dumps([{"name": "AL", "aliases": aliases}]))
 
     def test_a_reply_with_no_choices_raises_a_handled_error_not_index_error(self):
         for reply in (SimpleNamespace(choices=[]), SimpleNamespace(choices=None),
@@ -254,10 +265,12 @@ class RequestCastTests(unittest.TestCase):
         self.assertEqual(1, client.calls)
 
     def test_a_reply_with_no_content_is_refused_not_crashed(self):
-        client = _ScriptedClient([_reply(None, "stop")])
-        with self.assertRaises(ValueError):
-            request_cast(client, "m", "text", 8000)
-        self.assertEqual(1, client.calls)
+        client = _ScriptedClient([_reply(None, "stop")] * 2)
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("generate_script.get_response_log_path", return_value=os.path.join(tmp, "responses.log")), \
+                self.assertRaisesRegex(ValueError, "invalid JSON"):
+            request_cast(client, "m", "text", 8000, max_attempts=2)
+        self.assertEqual(2, client.calls)
 
     def test_the_old_path_could_not_tell_a_loop_from_an_answer(self):
         # Guards the fixture: without the finish_reason check the looped text fails only as an
