@@ -3943,6 +3943,10 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             # A complete single pause may retain its literal pair. Its
             # empty word list cannot tell the two spellings apart.
             keep_marks = True
+        elif current_is_system() and ((start < 0 <= end < len(source) and source[end] == "’")
+                                      or (0 <= start < end == len(source) and source[start] == "‘")):
+            # A cut leaves one literal SYSTEM delimiter, never an outer pair.
+            keep_marks = True
         elif current_is_system():
             keep_marks = (visible_row == current[2] or not _is_outer_system_quote(
                 source, start, end, tokens(entries[current[2]]["text"]), at_row_start=True,
@@ -5819,6 +5823,8 @@ def _get_pause_word_roles(regions):
     heads, tails = {}, {}
     parts = [part for r in regions for part in (r.get("source_label") or "", r["text"])]
     sizes = iter(_get_pause_word_counts(parts))
+    edges = []
+    gaps = []
     for region in regions:
         roles.extend(["LABEL"] * next(sizes))
         start = len(roles)
@@ -5826,10 +5832,12 @@ def _get_pause_word_roles(regions):
         roles.extend([region["type"]] * next(sizes))
         if region["type"] == "SPOKEN" and len(roles) > start:
             marks = list(_REPLY_PAUSE.finditer(text))
-            if marks and not tokens(text[:marks[0].start()]):
-                heads[start] = marks[0].group()
-            if marks and not tokens(text[marks[-1].end():]):
-                tails[len(roles)] = marks[-1].group()
+            if marks:
+                gaps.extend((text[:marks[0].start()], text[marks[-1].end():]))
+                edges.extend(((heads, start, marks[0]), (tails, len(roles), marks[-1])))
+    for (side, offset, mark), count in zip(edges, _get_pause_word_counts(gaps) if gaps else (), strict=True):
+        if not count:
+            side[offset] = mark.group()
     narration = list(itertools.accumulate((role == "NARRATOR" for role in roles), initial=0))
     return narration, heads, tails
 
@@ -5976,6 +5984,7 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     windows, adjacent, sequences = _get_pause_windows(source, required, first, heads)
     offsets, marks = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
     positions = iter(required)
+    compact_rows = {}
     cursor = int(first and not texts[0].strip())
     for words, window in windows.items():
         if not any(window):
@@ -6027,12 +6036,17 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
             # even when a neighbour used the ordinary punctuation rules.
             left, right = next(positions)
             if 0 <= left and right < len(source) and source[left] == "‘":
-                if count == 1 and offsets[index] == offsets[index + 1]:
-                    # A standalone row may retain the pair, including a trailing dash.
-                    if _get_compact_marks(texts[index]) not in (
-                            _get_compact_marks(body), _get_compact_marks(source[left:right + 1])):
-                        return index
-                elif _get_compact_marks(mark) != _get_compact_marks(body):
+                if offsets[index] == offsets[index + 1]:
+                    # A retained pair bounds its entire body, including a
+                    # trailing dash the mark regex leaves for the next turn.
+                    if index not in compact_rows:
+                        compact_rows[index] = _get_compact_marks(texts[index])
+                    literal = compact_rows[index]
+                    if literal == _get_compact_marks(source[left:right + 1]):
+                        mark = body
+                    elif count == 1:
+                        mark = literal
+                if _get_compact_marks(mark) != _get_compact_marks(body):
                     return index
             # A later quote with the same words cannot license this row.
             if rows[index].get("type") == "SPOKEN":
@@ -6080,8 +6094,39 @@ def _get_spoken_cut_end(rows, cursor, chunk, pauses, model_system):
     return None
 
 
-def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system, spans, freed):
+def _get_pause_neighbor_end(rows, cursor, chunk, analysis, model_system, spans, freed, *, exact):
+    """Find an exact match, unless the original Auto routing allowed model edits."""
     pauses = analysis["auto_quote_pauses"]
+    if not exact:
+        if model_system or not (analysis.get("auto_quote_pause_unverified") or (
+                spans and not analysis.get("auto_quote_literal_cut"))):
+            return len(rows)
+        # A single pause can be the only reason Auto now needs a model.
+        # Ask Step 1 about the original literal split. If it was settled,
+        # the reply still owes exact text outside the pause (#3305).
+        from three_pass_generate import quote_regions_decision
+        literal = dict(analysis, auto_quote_spans=(), auto_quote_pauses=())
+        if analysis.get("auto_quote_pause_unverified"):
+            literal.pop("auto_quote_unverified", None)
+        _, resolution = quote_regions_decision("auto", chunk, literal)
+        if resolution is None:
+            return len(rows)
+        if _get_label_rewritten_source(rows, analysis["regions"]) is not None:
+            # A printed label is metadata in these rows. A pause may
+            # join its labelled turn. Compare the text in order, including
+            # punctuation, leaving only the single delimiters to the gate.
+            def get_parts(rows):
+                for row in rows:
+                    if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+                        return
+                    text = row["text"]
+                    if row.get("source_label"):
+                        yield ("label", row["source_label"])
+                    if not tokens(text):
+                        text = text.strip("‘’")
+                    yield from _AUTO_WORDS.findall(text)
+
+            return len(rows) if list(get_parts(rows)) == list(get_parts(analysis["regions"])) else None
     end = None
     if spans:
         # The literal cut must pass the existing positional check as well.
@@ -6113,6 +6158,14 @@ def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system, spans
                 for row, region in zip(saved, regions, strict=True)):
             return None
         end = cursor + len(regions)
+    return end
+
+
+def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system, spans, freed):
+    pauses = analysis["auto_quote_pauses"]
+    end = _get_pause_neighbor_end(rows, cursor, chunk, analysis, model_system, spans, freed, exact=True)
+    if end is None:
+        return None
     if _get_pause_mismatch(chunk, rows[cursor:end], pauses, model_system, analysis["regions"]) is not None:
         return None
     return end
@@ -6287,38 +6340,6 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
     record, so nothing outside the checkpoint could vouch for them (#3250)."""
     if not chunk_rows:
         return False
-    if (not quote_settled and auto_quote_roles is True and not model_system
-            and analysis.get("auto_quote_pauses")
-            and (analysis.get("auto_quote_pause_unverified") or (
-                analysis.get("auto_quote_spans") and not analysis.get("auto_quote_literal_cut")))):
-        # A single pause can be the only reason Auto now needs a model.
-        # Ask Step 1 about the original literal split. If it was settled,
-        # the reply still owes exact text outside the pause (#3305).
-        from three_pass_generate import quote_regions_decision
-        literal = dict(analysis, auto_quote_spans=(), auto_quote_pauses=())
-        if analysis.get("auto_quote_pause_unverified"):
-            literal.pop("auto_quote_unverified", None)
-        _, resolution = quote_regions_decision(
-            segmentation, chunk, literal, quoted_must_be_spoken, unquoted_must_be_narrator)
-        if resolution is not None and _get_label_rewritten_source(chunk_rows, analysis["regions"]) is not None:
-            # A printed label is metadata in these rows. A pause may
-            # join its labelled turn. Compare the text in order, including
-            # punctuation, leaving only the single delimiters to the gate.
-            def get_parts(rows):
-                for row in rows:
-                    if not isinstance(row, dict) or not isinstance(row.get("text"), str):
-                        return
-                    text = row["text"]
-                    if row.get("source_label"):
-                        yield ("label", row["source_label"])
-                    if not tokens(text):
-                        text = text.strip("‘’")
-                    yield from _AUTO_WORDS.findall(text)
-
-            if list(get_parts(chunk_rows)) != list(get_parts(analysis["regions"])):
-                return False
-        else:
-            quote_settled = resolution is not None
     if quote_settled:
         return _get_exact_chunk_end(
             chunk_rows, 0, chunk, analysis,
@@ -7323,6 +7344,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             quote_analysis = analysis
     else:
         spans = pauses = None
+    pause_spans = spans
     known_evidence = ()
     quote_message = "Preserve the source text and order, keeping spoken quotations separate from narration."
     if spans:
@@ -7363,6 +7385,9 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             unquoted_must_be_narrator=unquoted_must_be_narrator)
     if not quote_findings and pauses:
         mismatch = _get_pause_mismatch(gate_source, entries, pauses, model_system, analysis["regions"])
+        if mismatch is None and _get_pause_neighbor_end(
+                entries, 0, gate_source, analysis, model_system, pause_spans, freed, exact=False) != len(entries):
+            findings.append({"code": "segment_text_mismatch", "message": "Keep the exact source text in order."})
         if mismatch is not None:
             quote_gate = "ran"
             quote_findings = [{"code": "quote_region_misclassified", "entry_number": mismatch + 1,

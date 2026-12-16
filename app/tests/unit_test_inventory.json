@@ -10344,6 +10344,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_resume_split_pause_checks_each_chunk_and_its_neighbours"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_retained_cut_does_not_waive_another_chunks_exact_text"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_retained_pause_allows_either_saved_photocopy_role_but_neither_live"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_retained_single_pause_keeps_the_dash_beside_a_second_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_retry_names_the_narrated_mark_or_the_missing_row"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_saved_system_hint_with_marks_resumes_with_system_off"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_saved_system_hint_without_marks_resumes_with_system_off"
@@ -10366,8 +10367,11 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_leaves_a_written_quotation_to_the_ordinary_gate"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_refuses_both_command_roles_but_keeps_the_written_word"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_refuses_both_roles_before_relative_clauses"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_system_cut_keeps_the_only_delimiter_in_a_pause_only_chunk"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_system_pause_resume_requires_opt_in"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_two_sided_cut_still_resumes_a_narrated_command"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_worded_ellipsis_tokenizer_calls_stay_flat"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_worker_retries_an_edited_neighbour_only_after_a_pause_changes_routing"
   ]
   , "test_issue_3250_3098_step1_recovery": [
     "tests.test_issue_3250_3098_step1_recovery.CliCompletionBoundaryTests.test_active_cli_publication_locks_and_journals_its_extras"
