@@ -424,8 +424,8 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
                                        [(row["type"], row["text"]) for row in rows])
 
     def test_a_chunk_without_dialogue_keeps_its_gate_refusal(self):
-        # Main refuses this Skip already (the marks give no regions); the new
-        # check runs after the gate, so the response is unchanged.
+        # Owner decision A on #3267 saves the original unmarked prose on Skip.
+        # A word-final apostrophe keeps this no-regions refusal test meaningful.
         harness, path, checkpoint = self._failed_segment(
             "He waited by the door for an hour. Then he left the Smiths'.")
         token = script.get_script_recovery_token(checkpoint)

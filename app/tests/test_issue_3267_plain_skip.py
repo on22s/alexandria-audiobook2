@@ -171,6 +171,22 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
 
+    def test_skip_preserves_combining_marks_on_letters_next_to_apostrophes(self):
+        for mark in ("'", "’", "ʼ"):
+            for source in (f"Rene\u0301{mark}s bicycle stood near the gate.",
+                           f"Rene\u0301\u0323{mark}s bicycle stood near the gate.",
+                           f"मीरा{mark}s coat was dry.",
+                           f"\u1112\u1161\u11ab{mark}s scarf was blue."):
+                with self.subTest(source=source):
+                    self._assert_saved_and_published(*self._failed_segment(source), source)
+                    self.doCleanups()
+            for source in (f"The bicycle was Rene\u0301{mark}.", f"Rene\u0301{mark} stood there.",
+                           f"Label 2\u0301{mark}s box.", f"A{mark}\u0301s box.",
+                           f"Label 👍🏽{mark}s box.", f"Label A{mark}👍🏽."):
+                with self.subTest(source=source):
+                    self._assert_missing_entries(source)
+                    self.doCleanups()
+
     def test_skip_refuses_lone_and_paired_primes(self):
         for mark in "′″‴‵‶‷⁗":
             for source in (f"The strip measured 9{mark}.", f"Miro said {mark}Wait here.{mark} Then Inez left."):

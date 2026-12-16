@@ -5939,11 +5939,16 @@ def _is_unmarked_skip_source(source):
         # Skip accepts only in-word apostrophes. A word-final mark could
         # close speech even when it looks like a plural possessive.
         if char in _APOSTROPHE_VARIANTS and char != "‘":
-            if index == 0 or index + 1 == len(source):
+            # Attached marks follow their base letter. Look through them only
+            # on the left, without normalizing the source saved by Skip.
+            left = index - 1
+            while left >= 0 and unicodedata.category(source[left]).startswith("M"):
+                left -= 1
+            if left < 0 or index + 1 == len(source):
                 return False
             # The modifier letter apostrophe itself passes isalpha().
             if any(not c.isalpha() or c in _APOSTROPHE_VARIANTS
-                   for c in (source[index - 1], source[index + 1])):
+                   for c in (source[left], source[index + 1])):
                 return False
             continue
         # Also keep the old result for primes and quotation forms the

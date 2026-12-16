@@ -10349,6 +10349,7 @@
     "tests.test_issue_3267_plain_skip.PlainSkipTests.test_legacy_first_chunk_must_have_no_accepted_rows"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_only_an_unmarked_chunk_without_partial_entries_can_supply_a_missing_row"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_keeps_an_unmarked_chunk_intact_under_bracket_roles"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_preserves_combining_marks_on_letters_next_to_apostrophes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_preserves_the_accepted_dialogue_prefix"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_lone_and_paired_primes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_requires_letters_on_both_sides_of_an_apostrophe"
