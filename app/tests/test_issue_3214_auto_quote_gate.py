@@ -1001,13 +1001,15 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_padded_pause_keeps_the_live_neighbour_punctuation_rule(self):
         for space in (" ", "\u202f"):
-            chunk = f"The bell rang. “Wait!” he said. ‘{space}?…{space}’"
+            pause = f"‘{space}?…{space}’"
+            chunk = "The bell rang. “Wait!” he said. " + pause
             for tag in ("he said.", "he said"):
                 lead = [*narrated("The bell rang."), {"type": "SPOKEN", "text": "Wait!"}, *narrated(tag)]
                 # A saved exact comparison still requires the final period.
-                self.assert_split_recovery([chunk], [[*lead, {"type": "SPOKEN", "text": "?…"}]],
-                                           0, True, True, exact=tag.endswith("."))
-                self.assert_split_recovery([chunk], [lead + narrated("?…")], 0, False, True)
+                for text in ("?…", pause):
+                    self.assert_split_recovery([chunk], [[*lead, {"type": "SPOKEN", "text": text}]],
+                                               0, True, True, exact=tag.endswith("."))
+                    self.assert_split_recovery([chunk], [lead + narrated(text)], 0, False, True)
                 self.assert_split_recovery([chunk], [lead], 0, False, True)
                 misplaced = [lead[0], {"type": "SPOKEN", "text": "?…"}, *lead[1:]]
                 self.assert_split_recovery([chunk], [misplaced], 0, False, True)
