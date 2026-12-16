@@ -104,74 +104,138 @@ def get_reasoning_effort_error(error):
             "error": _REASONING_EFFORT_MESSAGES[key].format(**values)}
 
 
-_script_split_request = ContextVar("script_split_request", default=False)
+class _ScriptAttempt:
+    def __init__(self):
+        self.requests = 0
+        self.received = False
+
+
+_script_attempt = ContextVar("script_attempt", default=None)
 
 
 @contextmanager
 def apply_script_split_policy():
-    """Limit the SDK retry override to segmentation and attribution requests."""
-    token = _script_split_request.set(True)
+    """Limit wire observations and refusal decisions to Steps 1 and 2."""
+    token = _script_attempt.set(_ScriptAttempt())
     try:
         yield
     finally:
-        _script_split_request.reset(token)
+        _script_attempt.reset(token)
+
+
+def begin_script_attempt():
+    """A new app attempt may make several SDK or schema requests."""
+    if _script_attempt.get() is not None:
+        _script_attempt.set(_ScriptAttempt())
+
+
+def _record_script_request(request):
+    attempt = _script_attempt.get()
+    if attempt is not None:
+        attempt.requests += 1
+
+
+def record_script_response(response):
+    # HTTPX calls the response hook before reading a possibly truncated body.
+    attempt = _script_attempt.get()
+    if attempt is not None:
+        attempt.received = True
+
+
+_SCRIPT_REFUSAL_CODES = {
+    "invalid_api_key": "auth", "authentication_error": "auth",
+    "permission_error": "auth", "insufficient_permissions": "auth",
+    "model_not_found": "not_found", "not_found": "not_found", "not_found_error": "not_found",
+    "unsupported_parameter": "unsupported_parameter",
+}
+_SCRIPT_CONFLICT = re.compile(
+    r"context|token|length|size|long|large|big|small|batch|item|\brow|\bcount|limit|exceed|"
+    r"too many|at most|more than|maximum|reduce|fewer|shorter|bytes?|quota|throttl|\brate|capacity|"
+    r"budget|allowance|entries|characters|\b\d+\s*(?:kb|mb|gb)\b|fit in|split|chunk|"
+    r"overload|temporar|transient|busy|retry|try again|timeout|timed out|queue|wait|later|"
+    r"unavailable|upstream|disconnect|connection|restart|maintenance|policy|filter|expired|loading|backoff|slow down",
+    re.I,
+)
 
 
 def get_script_refusal(error):
-    """Return a safe cause only when smaller pieces cannot fix the request.
-
-    Read the same wire envelope at SDK retry time and after the SDK has
-    unwrapped an error. Never use gateway prose as evidence of permanence.
-    """
-    if not _script_split_request.get():
-        return None
+    """Require one unambiguous cause across the original wire envelope."""
+    attempt = _script_attempt.get()
     status = getattr(error, "status_code", None)
-    if status in (401, 403):
-        return "auth"
-    if status == 404:
-        return "not_found"
-    if status not in (400, 422) and not (isinstance(status, int) and 500 <= status <= 599):
+    if attempt is None or attempt.requests > 1:
+        return None
+    if status not in (400, 401, 403, 404, 422, 500, 502):
         return None
     response = error if isinstance(error, httpx2.Response) else getattr(error, "response", None)
     if isinstance(response, httpx2.Response):
+        if (response.headers.get("x-should-retry") == "true"
+                or response.headers.get("retry-after") not in (None, "0")
+                or response.headers.get("retry-after-ms") not in (None, "0")):
+            return None
         try:
             body = response.json()
         except ValueError:
-            return None
+            body = response.text
     else:
         body = getattr(error, "body", None)
-    # A gateway may wrap the upstream error once. Size evidence at either
-    # level rules out a permanent parameter refusal.
+    if isinstance(body, str):
+        body = {"message": body}
+
+    # Accept only understood envelopes. Additional provider metadata (including
+    # OpenRouter raw upstream replies) can describe a different failure.
+    causes = set()
+    explicit = False
+    effort = get_reasoning_effort_error(error)
+    if effort:
+        causes.add("unsupported_parameter")
     for _ in range(3):
-        if not isinstance(body, dict):
+        if not isinstance(body, dict) or body.keys() - {"error", "message", "param", "code", "type"}:
             return None
         message = body.get("message", "")
-        if not isinstance(message, str) or re.search(r"context|token|length|size|too long|too large", message, re.I):
+        if not isinstance(message, str) or _SCRIPT_CONFLICT.search(message):
             return None
-        code, kind = body.get("code"), body.get("type")
+        if re.search(r"unauthorized|forbidden|credential|api[ _-]?key|permission|authentication", message, re.I):
+            causes.add("auth")
+        if re.search(r"not found|does not exist|no such (?:model|route)", message, re.I):
+            causes.add("not_found")
+        for code in (body.get("type"), body.get("code")):
+            if code in (None, status, "error", "invalid_request_error", "api_error"):
+                continue
+            if not isinstance(code, str) or code not in _SCRIPT_REFUSAL_CODES:
+                return None
+            causes.add(_SCRIPT_REFUSAL_CODES[code])
+            explicit = True
         if "error" not in body:
             break
-        if code not in (None, status) or kind not in (None, "error", "api_error"):
+        if body.get("param") is not None:
             return None
         body = body["error"]
     else:
         return None
-    if code in (None, status):
-        code = kind
-    elif kind not in (None, "error", "invalid_request_error", "api_error", code):
-        return None  # Conflicting structured signals.
-    if code in ("invalid_api_key", "authentication_error", "permission_error", "insufficient_permissions"):
-        return "auth"
-    if code in ("model_not_found", "not_found", "not_found_error"):
-        return "not_found"
-    if code == "unsupported_parameter":
-        return "unsupported_parameter"
-    return None
+    if status in (401, 403, 404):
+        if not causes:
+            return None
+        causes.add("not_found" if status == 404 else "auth")
+    elif not (explicit or effort):
+        return None
+    if len(causes) != 1:
+        return None
+    cause = causes.pop()
+    param = body.get("param")
+    if cause == "unsupported_parameter":
+        if param not in (None, "seed", "reasoning_effort") or (effort and param == "seed"):
+            return None
+        if not (effort or param or re.search(r"\b(seed|reasoning_effort)\b", message, re.I)):
+            return None
+    elif param is not None:
+        return None
+    return "reasoning_effort" if effort else cause
 
 
 def is_transport_failure(error):
     """A retryable parse error or HTTP status is not a disconnected provider."""
-    return (_script_split_request.get()
+    attempt = _script_attempt.get()
+    return (attempt is not None and not attempt.received
             and isinstance(error, (ConnectionError, TimeoutError, APIConnectionError,
                                    httpx2.NetworkError, httpx2.TimeoutException))
             and getattr(error, "status_code", None) is None
@@ -189,10 +253,18 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
     server-error retry. Other callers keep the ordinary SDK policy.
     """
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # SDK copies can share an HTTP client. Register each hook only once.
+        for event, hook in (("request", _record_script_request), ("response", record_script_response)):
+            hooks = self._client.event_hooks[event]
+            if hook not in hooks:
+                hooks.insert(0, hook)
+
     def _should_retry(self, response):
         if getattr(response, "status_code", None) in _DETERMINISTIC_ERROR_STATUSES:
             return False
-        if response.status_code == 500 or (_script_split_request.get() and 501 <= response.status_code <= 599):
+        if response.status_code == 500 or (_script_attempt.get() is not None and response.status_code == 502):
             # The SDK normally reads streamed errors only after deciding to retry.
             if not response.is_closed:
                 try:

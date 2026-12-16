@@ -129,6 +129,28 @@ class ProviderSplitTests(unittest.TestCase):
 
     def test_rate_envelopes_and_size_signals_keep_main_subdivision(self):
         for status, error in (
+                (401, {}),
+                (401, {'code': 'invalid_api_key', 'trace': {'status': 429}}),
+                (403, {'message': 'private account'}),
+                (404, {'code': 'prompt_too_long'}),
+                (403, {'code': 'permission_error', 'message': 'Model not found'}),
+                (504, {'code': 'invalid_api_key'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Please wait and try again'}),
+                (500, {'code': 'unsupported_parameter', 'param': 'temperature'}),
+                (401, {'code': 'invalid_api_key', 'message': 'Use a smaller batch.'}),
+                (403, {'type': 'overloaded_error'}),
+                (401, {'code': 'content_policy_violation'}),
+                (404, {'code': 'model_not_found', 'metadata': {'raw': '{"error":{"status":429}}'}}),
+                (400, {'code': 'unsupported_parameter'}),
+                (400, {'code': 'unsupported_parameter', 'param': 'max_tokens'}),
+                (422, {'code': 'unsupported_parameter', 'param': 'seed', 'message': 'At most four items'}),
+                (500, {'type': 'unsupported_parameter', 'param': 'seed', 'message': 'Rate limited'}),
+                (502, {'code': 'unsupported_parameter', 'param': 'seed',
+                       'metadata': {'raw': '{"error":{"type":"rate_limit_error"}}'}}),
+                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired'}),
+                (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist'}),
+                (422, {'type': 'authentication_error', 'message': 'The bearer token is invalid'}),
+                (502, {'error': {'code': 'invalid_api_key', 'message': 'This token expired.'}}),
                 (400, {'code': 'rate_limit_exceeded'}),
                 (400, {'type': 'rate_limit_error'}),
                 (400, {'code': 400, 'metadata': {'raw': '{"error":{"code":"rate_limit_exceeded"}}'}}),
@@ -145,7 +167,8 @@ class ProviderSplitTests(unittest.TestCase):
                 parts = [part for part in self.halves if part in prompt]
                 calls.append(len(parts))
                 if len(parts) == 2:
-                    return httpx2.Response(status, json={'error': {**error, 'trace': 'private-marker'}})
+                    message = error.get('message', '') + ' private-marker'
+                    return httpx2.Response(status, json={'error': {**error, 'message': message}})
                 content = json.dumps([{'type': 'NARRATOR', 'text': parts[0]}])
                 return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                     'message': {'role': 'assistant', 'content': content}}]})
@@ -296,13 +319,15 @@ class ProviderSplitTests(unittest.TestCase):
 
     def test_permanent_segment_error_keeps_cause_without_split_or_provider_body(self):
         for mode, status, message, cause in (
-                ('ordinary', 400, {'code': 'unsupported_parameter', 'message': 'private account'}, 'error.llm.unsupported_parameter'),
+                ('ordinary', 400, {'code': 'unsupported_parameter', 'param': 'seed'}, 'error.llm.unsupported_parameter'),
                 ('ordinary', 400, {'code': 'invalid_api_key', 'message': 'private account'}, 'error.llm.auth'),
                 ('ordinary', 502, {'error': {'code': 'model_not_found'}}, 'error.llm.not_found'),
                 ('ordinary', 500, {'code': 'model_not_found'}, 'not_found'),
-                ('ordinary', 401, 'private account', 'Unauthorized'),
-                ('compact', 401, 'private account', 'Unauthorized'),
-                ('ordinary', 404, 'private account', 'Not Found'),
+                ('ordinary', 401, {'code': 'invalid_api_key', 'message': 'private account'}, 'Unauthorized'),
+                ('ordinary', 403, {'type': 'permission_error'}, 'Forbidden'),
+                ('ordinary', 500, {'code': 'unsupported_parameter', 'param': 'seed'}, 'error.llm.unsupported_parameter'),
+                ('compact', 401, 'Invalid API key', 'Unauthorized'),
+                ('ordinary', 404, 'Endpoint not found', 'Not Found'),
                 ('ordinary', 500, 'reasoning_effort "medium" is not supported', 'error.llm.effort_unsupported'),
                 ('ordinary', 500, 'Conflicting thinking settings: enable_thinking=false with reasoning_effort=medium',
                  'error.llm.thinking_disabled')):
@@ -336,6 +361,13 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual('segment_compact' if mode == 'compact' else 'segment', attempt['pass'])
                 self.assertEqual(status, attempt['http_status'])
                 self.assertEqual(sorted(attempt['failure_codes']), failed['failure_codes'])
+                if status == 400 and cause == 'error.llm.auth':
+                    from routers.script import build_recovery_detail
+                    detail = build_recovery_detail(checkpoint)
+                    self.assertEqual('error.llm.auth', attempt['message_key'])
+                    self.assertEqual({'category': 'auth', 'http_status': 400, 'outcome': 'api_error',
+                                      'error': None}, detail['last_error'])
+                    self.assertNotIn('error.llm.auth', json.dumps(detail))
 
     def test_smaller_segments_still_recover_size_transient_and_mixed_failures(self):
         for failure in ('context', 'prompt_too_long', 'unfamiliar', 400, 413, 'budget', 429, 500, 'timeout', 'mixed'):
@@ -351,7 +383,8 @@ class ProviderSplitTests(unittest.TestCase):
                     if failure in ('context', 'prompt_too_long', 'unfamiliar', 'mixed'):
                         code = {'context': 'context_length_exceeded', 'mixed': 'unsupported_parameter'}.get(
                             failure, failure)
-                        return httpx2.Response(400, json={'error': {'code': code}})
+                        return httpx2.Response(400, json={'error': {'code': code, 'param': 'seed'} if failure == 'mixed'
+                                                       else {'code': code}})
                     return httpx2.Response(failure, json={'error': {}})
                 content = 'bad' if len(parts) == 2 else json.dumps([{'type': 'NARRATOR', 'text': parts[0]}])
                 return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
@@ -387,6 +420,7 @@ class ProviderSplitTests(unittest.TestCase):
         params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off')
         refusal = RuntimeError('private account')
         refusal.status_code = 401
+        refusal.body = {"code": "invalid_api_key"}
         with patch('generate_script.create_completion', side_effect=refusal) as send, \
                 contextlib.redirect_stdout(io.StringIO()):
             rows = tp.segment_chunk_adaptively(None, 'fixture', self.source, params, attempt_sink=attempts)
@@ -454,6 +488,13 @@ class ProviderSplitTests(unittest.TestCase):
 
     def test_attribution_gateway_context_and_empty_choices_subdivide(self):
         for policy, status, payload in (
+                ('keep', 401, {'error': {'code': 'context_length_exceeded'}}),
+                ('keep', 404, {'error': {'code': 'model_not_found', 'error': {'code': 'prompt_too_long'}}}),
+                ('keep', 403, {'type': 'error', 'error': {'type': 'rate_limit_error'}}),
+                ('keep', 400, {'error': {'code': 'unsupported_parameter', 'param': 'max_tokens'}}),
+                ('keep', 400, {'error': {'code': 'context_length_exceeded',
+                                         'message': 'reasoning_effort high is not supported for this context'}}),
+                ('keep', 500, {'error': {'message': 'reasoning_effort high is not supported for this batch'}}),
                 ('keep', 500, {'error': {'code': 'context_length_exceeded'}}),
                 ('keep', 400, {'error': {'message': "Input length exceeds the model's limit"}}),
                 ('keep', 200, {'choices': []}),
@@ -463,7 +504,8 @@ class ProviderSplitTests(unittest.TestCase):
                 ('keep', 400, {'error': {'code': 'unsupported_parameter', 'message': 'Input size'}}),
                 ('keep', 200, None)):
             calls = []
-            failures = 2 if status in (200, 500) else 1
+            effort = 'reasoning_effort' in str(payload)
+            failures = 2 if status in (200, 500) and not effort else 1
             replies = iter([[{'n': 0, 'speaker': name}] for name in ('ALICE', 'BOB')] + [
                 [{'n': 0, 'instruct': 'Quiet.'}, {'n': 1, 'instruct': 'Firm.'}]])
 
@@ -486,6 +528,58 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertIn('subdividing 2 -> 1 + 1', log.getvalue())
                 self.assertEqual(failures + 3, len(calls))
                 self.assertEqual(['ALICE', 'BOB'], [row['speaker'] for row in rows])
+
+    def test_attribution_http_history_survives_sdk_and_schema_retries(self):
+        class SlowBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                yield b'{'
+                raise httpx2.ReadTimeout('body timed out')
+
+        for scenario, parent_calls in (('gateway', 2), ('body', 2), ('schema', 3),
+                                       ('mixed', 2), ('app_retry', 4), ('offline', 2)):
+            calls = []
+            attempts = []
+            replies = iter([[{'n': 0, 'speaker': name}] for name in ('ALICE', 'BOB')] + [
+                [{'n': 0, 'instruct': 'Quiet.'}, {'n': 1, 'instruct': 'Firm.'}]])
+
+            def respond(request, calls=calls, scenario=scenario, replies=replies):
+                payload = json.loads(request.content)
+                calls.append(payload['messages'])
+                if calls[-1] == calls[0]:
+                    if scenario in ('gateway', 'mixed', 'app_retry') and len(calls) == 1:
+                        return httpx2.Response(502, json={'error': {'code': 'upstream_error'}})
+                    if scenario == 'mixed':
+                        return httpx2.Response(502, json={'error': {'code': 'model_not_found'}})
+                    if scenario == 'body':
+                        return httpx2.Response(200, stream=SlowBody())
+                    if scenario == 'schema' and 'response_format' in payload:
+                        return httpx2.Response(400, json={'error': {'message': 'response_format unsupported'}})
+                    raise httpx2.ConnectError('offline', request=request)
+                return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                    'message': {'role': 'assistant', 'content': json.dumps(next(replies))}}]})
+
+            params = LLMGenParams(max_tokens=500, segmentation='quotes', api_retry_limit=int(scenario == 'app_retry'),
+                                  structured_output='auto' if scenario == 'schema' else 'off')
+            with self.subTest(scenario=scenario), contextlib.redirect_stdout(io.StringIO()), patch('time.sleep'), \
+                    OpenAI(api_key='fixture', max_retries=1, base_url='http://provider.test/v1',
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                def generate(params=params, attempts=attempts):
+                    return tp.run_three_pass(client, 'fixture', '"First." "Second."', params, 6000,
+                                             on_exhaustion='keep', attribution_attempt_sink=attempts,
+                                             cast=_load_orchestration_fixture_cast(('ALICE', 'BOB')))
+
+                if scenario == 'offline':
+                    with self.assertRaisesRegex(RuntimeError, 'LLM unavailable'):
+                        generate()
+                    self.assertTrue(attempts[0].get('transport_failure'))
+                    self.assertEqual(parent_calls, len(calls))
+                else:
+                    self.assertEqual(['ALICE', 'BOB'], [row['speaker'] for row in generate()])
+                    self.assertFalse(attempts[0].get('transport_failure'))
+                    if scenario == 'app_retry':
+                        self.assertTrue(attempts[1].get('transport_failure'))
+                    self.assertEqual(parent_calls + 3, len(calls))
+                self.assertEqual(parent_calls, calls.count(calls[0]))
 
     def test_attribution_http_errors_are_not_transport_outages(self):
         for policy, status, payload, expected_calls in (

@@ -2327,7 +2327,7 @@ def is_permanent_script_failure(attempts):
     """A mixed history can still benefit from subdivision."""
     return bool(attempts) and all(
         attempt.get("outcome") == "api_error"
-        and (attempt.get("permanent") or attempt.get("error_category") == "reasoning_effort")
+        and attempt.get("permanent")
         for attempt in attempts)
 
 
