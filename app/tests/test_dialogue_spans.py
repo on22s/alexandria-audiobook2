@@ -2648,18 +2648,29 @@ class MarkEntriesTest(_ScannerTestCase):
                 ("Rosa ha dicho con firmeza.", False),
                 ("The ramp rattled. she called Sally.", True),
                 ("The ramp rattled. I called for help twice.", True),
-                # The shared reader has no cue for these forms. Keep the
-                # same-voice reading pending localized report support.
-                ("艾达低声说道。", True),
-                ("と梓が応じた。", True)):
+                ("艾达低声说道。", False),
+                ("と梓が応じた。", False),
+                ("The oar creaked。 ha dicho Celia.", False),
+                ("The oar creaked！she murmured softly.", False),
+                ("The oar creaked？ ha respondido Rosa.", False),
+                ("Rosa ha dicho con firmeza. The bell rang.", False),
+                ("The bell rang. と梓が応じた。 We waited.", False),
+                ("The bell rang. 艾达低声说道。 We waited.", False),
+                ("The oar creaked。 she called Sally.", True),
+                ("The oar creaked。 she called 911.", True),
+                ("The oar creaked。 she called #.", True),
+                ("とても静かな場所を選ぼう。", True),
+                ("とても風が強かった。", True)):
             with self.subTest(middle=middle):
                 parts = ("Watch the ramp.", middle, "It is moving.")
-                source = "「" + "\n\n".join(parts) + "」"
+                source = "「" + "\n\n".join(parts) + "」" + '\n\n"One." "Two." "Three." "Four." "Five."'
                 rows = [dict(text=t, speaker="ELI") for t in parts]
-                after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
+                after, changes = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
                 self.assertEqual(["ELI"] + (["ELI"] if keep else ["NARRATOR"]) * 2,
                                  [row["speaker"] for row in after])
                 self.assertEqual(parts, tuple(source[slice(*row["source_span"])] for row in after))
+                auto = apply_dialogue_map(rows, source)
+                self.assertEqual((after, changes), (auto["entries"], auto["narration_changes"]))
 
     def test_same_voice_damage_and_a_row_crossing_the_close(self):
         # Owner decision pending on #3048. Without the two inner marks a
@@ -6766,10 +6777,6 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         self.assertEqual(["Eins.", "Zwei.", "Drei."], _spoken_texts(source)[-3:])
 
     def test_mixed_close_requires_a_report_and_an_independent_turn(self):
-        for clause in ("she murmured quietly.", "With a sigh, Ada said.", "In a whisper, Rosa replied."):
-            self.assertTrue(dialogue_spans.is_quote_reporting_tag(clause), clause)
-        for clause in ("she called Sally.", "she called family.", "In a whisper, she called Lily."):
-            self.assertFalse(dialogue_spans.is_quote_reporting_tag(clause), clause)
         lead = '"A\n"n" b," she said. '
         speech = '"The tide was rising.\n\n"I could see the “reef"'
         for suffix, reply, release in (
@@ -6799,6 +6806,55 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                                       source, "paired_quotes")
                 self.assertIs(row["spoken"], not release)
                 self.assertEqual(source.rindex(suffix), row["source_span"][0])
+                if release:
+                    self.assertTrue(dialogue_spans.is_quote_reporting_tag(suffix, whole=True, allow_manner=True))
+                    self.assertFalse(dialogue_spans.is_quote_reporting_tag(suffix))
+
+        for clause in ("she called Sally.", "she called family.", "In a whisper, she called Lily."):
+            self.assertFalse(dialogue_spans.is_quote_reporting_tag(clause), clause)
+
+    def test_mixed_close_checks_the_object_and_the_reply_before_allowing_cuts(self):
+        from generate_script import _safe_cut_points
+
+        lead = '"Oh\n"m" Fine," Nell said. "Wait at the ferry.\n\n"The “rigging" '
+        for tag, reply, tail, release in (
+                ("she said.", "West Pier", " was the heading.", False),
+                ("she said.", "Low Tide", " is the name carved into the beam.", False),
+                ("she said.", "Stop!", " was printed above it.", False),
+                ("she said.", "Lift the gate,", " she called 911.", False),
+                ("she called 911.", "Lift the gate,", " Ora said.", False),
+                ("she called #.", "Lift the gate,", " Ora said.", False),
+                ("she called Sally.", "Lift the gate,", " Ora said.", False),
+                ("she called quietly.", "Lift the gate,", " Ora said.", True),
+                ("she said.", "Lift the gate,", " Ora said.", True),
+                ("she said.", "Lift the gate!", "", True),
+                ("she said.", "Lift the gate!", ' "Hurry!"', True)):
+            with self.subTest(tag=tag, reply=reply, tail=tail):
+                source = lead + tag + '\n\n"' + reply + '"' + tail + '\n\n"One." "Two." "Three."'
+                rows = [dict(text=t, speaker="IRIS") for t in ("The “rigging", tag, reply)]
+                forced = mark_entries(rows, source, "paired_quotes")
+                after, changes = apply_source_narration(forced)
+                auto = apply_dialogue_map(rows, source)
+                self.assertEqual((after, changes), (auto["entries"], auto["narration_changes"]))
+                self.assertEqual("NARRATOR" if release else "IRIS", after[1]["speaker"])
+                end = len(lead) + len(tag)
+                self.assertEqual([len(lead), end], after[1]["source_span"])
+                cuts = _safe_cut_points(source, "paired_quotes")
+                self.assertEqual([end, end + 1] if release else [], [n for n in cuts if end <= n <= end + 1])
+
+    def test_manner_tags_do_not_certify_a_digit_ended_german_quote(self):
+        from three_pass_generate import get_step1_quote_decisions
+
+        controls = dict(quoted_must_be_spoken=True, unquoted_must_be_narrator=True, auto_quote_roles=True)
+        for tag in ("In a low voice, she said.", "With a nod, she called.", "In a whisper, Rosa replied."):
+            with self.subTest(tag=tag):
+                source = f'„Dock 5“ {tag}\n\n„Go ashore.“'
+                auto, = get_step1_quote_decisions([source], dict(controls, segmentation="auto"))
+                quotes, = get_step1_quote_decisions([source], dict(controls, segmentation="quotes"))
+                self.assertEqual((None, None, "auto_quote_unverified"), auto)
+                self.assertEqual("quote_forced", quotes[1])
+                mixed = f'"A\n"n" b," she said. "C.\n\n"x “But" {tag}\n\n"Go," he said.'
+                self.assertEqual(["A", "b,", 'C.\n\n"x “But', "Go,"], _spoken_texts(mixed))
 
     def test_damage_within_one_paragraph_leaves_its_verse_intact(self):
         # The paragraph starts with a curly quote, but the speech with

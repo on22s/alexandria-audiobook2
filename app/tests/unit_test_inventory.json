@@ -5985,6 +5985,8 @@
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_distinct_region_checks_copy_nothing_and_search_linearly"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_each_rule_of_the_gate_is_pinned"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_kept_trade_offs_are_chosen_not_accidental"
+    , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_manner_tags_do_not_certify_a_digit_ended_german_quote"
+    , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_mixed_close_checks_the_object_and_the_reply_before_allowing_cuts"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_mixed_close_depends_on_the_earlier_pairs_and_outside_text"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_mixed_close_does_not_vote_in_convention_detection"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_mixed_close_requires_a_report_and_an_independent_turn"

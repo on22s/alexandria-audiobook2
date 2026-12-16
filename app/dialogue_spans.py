@@ -2075,6 +2075,23 @@ def _get_low_high_pairs(text, closes, inches):
     return pairs
 
 
+def _is_independent_quote_turn(text, pairs, index):
+    """A quoted subject still needs its outside clause. A turn can stand alone."""
+    start, end = pairs[index]
+    if not (is_speech_opener_shaped(text, start - 1) and text[start].isupper()
+            and _is_closer_shaped(text, end)):
+        return False
+    limit = _paragraph_end(text, end)
+    if index + 1 < len(pairs):
+        opener = pairs[index + 1][0] - 1
+        if opener < limit and is_speech_opener_shaped(text, opener):
+            limit = opener
+    tail = text[end + 1:limit].strip()
+    if not tail:
+        return True
+    return is_quote_reporting_tag(tail, whole=True, allow_manner=True)
+
+
 def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_starts):
     """Can the straight close stand despite the stray curly opener (#3092)?
 
@@ -2101,8 +2118,8 @@ def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_st
             and not _LINE_BREAK_RE.search(text, first_end + 1, start)
             and _is_closer_shaped(text, end) and text[end + 1].isspace()
             and tag.endswith((".", "!", "?", "…")) and not _LINE_BREAK_RE.search(tag)
-            and is_quote_reporting_tag(tag, whole=True)
-            and is_speech_opener_shaped(text, following - 1) and text[following].isupper())
+            and is_quote_reporting_tag(tag, whole=True, allow_manner=True)
+            and _is_independent_quote_turn(text, pairs, index + 1))
 
 
 def _paired_spans(text, *, release_mixed=True):
@@ -2513,7 +2530,7 @@ def validate_spoken_spans(spans, text):
     return True
 
 
-def _dash_tag_clause_end(text, start, limit):
+def _dash_tag_clause_end(text, start, limit, *, quote=False):
     """-> (end, delimiter) for the tag clause beginning at `start`.
 
     The clause ends at the first comma, period, `!`, `?`, ellipsis, semicolon
@@ -2526,7 +2543,7 @@ def _dash_tag_clause_end(text, start, limit):
         if dash_len:
             return index + dash_len, text[index:index + dash_len]
         char = text[index]
-        if char in ",!?;:…":
+        if char in ",!?;:…" or (quote and char in "。！？、，；：\r\n\u2028\u2029"):
             return index + 1, char
         if char == ".":
             if text.startswith("...", index):
@@ -2746,17 +2763,41 @@ _QUOTE_TAG_ADVERB = re.compile(
     r"\s(?:quietly|softly|loudly|gently|hoarsely|drowsily|clearly|courteously)[.!?…]*$")
 
 
-def is_quote_reporting_tag(tail, *, allow_bare=False, whole=False):
-    """Check a quote tag. A whole tag cannot leave another clause behind."""
-    clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—")
-    prefix = _QUOTE_TAG_PREFIX.match(clause)
-    if prefix:
-        clause = clause[prefix.end():]
-    if whole and _dash_tag_clause_end(clause, 0, len(clause))[0] != len(clause):
-        return False
-    adverb = _QUOTE_TAG_ADVERB.search(clause)
-    if adverb:
-        clause = clause[:adverb.start()].rstrip()
+def is_quote_reporting_tag(tail, *, allow_bare=False, whole=False, allow_manner=False,
+                           allow_uncertain=False):
+    """Check a quote tag. Only a continuation veto can use uncertain evidence."""
+    clause = tail.lstrip(HORIZONTAL_SPACE if whole else HORIZONTAL_SPACE + ",;:–—")
+    if allow_manner:
+        prefix = _QUOTE_TAG_PREFIX.match(clause)
+        if prefix:
+            clause = clause[prefix.end():]
+    if whole:
+        end, delimiter = _dash_tag_clause_end(clause, 0, len(clause), quote=True)
+        if end != len(clause):
+            return False
+        # The word tokenizer skips objects such as 911 and #. Account for
+        # the complete source before trusting its subject and verb reading.
+        clause = clause[:end - len(delimiter)].rstrip()
+        if any(not (ch.isalpha() or ch.isspace()) for ch in clause):
+            return False
+    if allow_manner:
+        adverb = _QUOTE_TAG_ADVERB.search(clause)
+        if adverb:
+            clause = clause[:adverb.start()].rstrip()
+    if allow_uncertain:
+        # The tokenizer reads an unspaced clause as one word. A Chinese
+        # reporting compound or a Japanese quotative with an explicit
+        # subject can signal a tag even without a separate verb token.
+        subject, particle, predicate = clause[1:].partition("が")
+        if clause.endswith("说道") or (
+                clause.startswith("と") and particle and subject and predicate.endswith("た")
+                and all("一" <= ch <= "鿿" or "ァ" <= ch <= "ヺ" for ch in subject)):
+            return True
+        words = _dash_tag_tokens(clause, 0, len(clause))
+        verb = _dash_tag_verb(words)
+        if (verb and verb[0] and verb[1] == verb[0] + 2
+                and _dash_preverb_is_subject([w.group() for w in words[:verb[0]]])):
+            return True
     if allow_bare and _DASH_VERB.fullmatch(clause.rstrip(".!?…")):
         # Polish can omit the subject. A bare verb adds doubt about a
         # missing closer, but cannot prove a digit-ended German close.
@@ -3300,18 +3341,10 @@ def _has_reporting_clause(text):
     """A row can contain action and a separate tag in either order."""
     start = 0
     while start < len(text):
-        end, _ = _dash_tag_clause_end(text, start, len(text))
+        end, _ = _dash_tag_clause_end(text, start, len(text), quote=True)
         clause = text[start:end].strip()
-        if is_quote_reporting_tag(clause):
+        if is_quote_reporting_tag(clause, whole=True, allow_manner=True, allow_uncertain=True):
             return True
-        if end == len(text):
-            # A subject followed by a Spanish compound such as "Rosa ha
-            # dicho con firmeza" has a reporting verb even when the extra
-            # words prevent the reader from certifying a tag.
-            words = _dash_tag_tokens(clause, 0, len(clause))
-            verb = _dash_tag_verb(words)
-            if verb and verb[0] and verb[1] == verb[0] + 2:
-                return _dash_preverb_is_subject([w.group() for w in words[:verb[0]]])
         start = end
     return False
 
