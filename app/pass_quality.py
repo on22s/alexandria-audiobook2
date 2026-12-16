@@ -5652,15 +5652,6 @@ def _get_marks_end(literal, pos, piece):
     return pos
 
 
-def _get_joined_marks(source, pos, step):
-    """Return the marks attached to a quote delimiter, walking away from it."""
-    end = pos
-    while 0 <= end < len(source) and not source[end].isalnum() and not source[end].isspace() \
-            and source[end] not in _QUOTE_DELIMITERS:
-        end += step
-    return source[pos:end] if step > 0 else source[end + 1:pos + 1]
-
-
 def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences):
     # Use the token gate's word offsets, including words inside a row.
     sizes = (label_words[i] + len(tokens(text)) for i, text in enumerate(texts))
@@ -5772,7 +5763,7 @@ def _get_pause_windows(source, required, pos, heads, tails):
     """
     windows = defaultdict(list)
     adjacent = Counter()
-    sequences, ends = {}, {}
+    spans = defaultdict(list)
     words = 0
     for index, (start, end) in enumerate(required):
         for match in _REPLY_ELLIPSIS.finditer(source, pos, start):
@@ -5788,33 +5779,59 @@ def _get_pause_windows(source, required, pos, heads, tails):
                 and (index + 1 == len(required) or required[index + 1][0] != end + 1)):
             adjacent[words] += 1
         body = source[start + 1:end]
-        if start < 0 or end >= len(source):
-            sequences[words] = None
-        elif words not in sequences:
-            # A space between two members is part of the sequence (" ").
-            space = start - len(source[:start].rstrip())
-            closer = start - space - 1
-            lead = _get_joined_marks(source, closer - 1, -1) if closer >= 0 and source[closer] in _PAIRED_CLOSERS else ""
-            sequences[words] = None if words in tails and not lead else [
-                *([(_get_compact_marks(lead), tails.get(words))] + [(" ", None)] * bool(space) if lead else []),
-                (_get_compact_marks(body), body)]
-        elif sequences[words] is not None:
-            between = source[ends[words] + 1:start]
-            sequences[words] = None if between.strip() else [
-                *sequences[words], *[(" ", None)] * bool(between), (_get_compact_marks(body), body)]
-        ends[words] = end
+        spans[words].append((start, end))
         windows[words].append(body)
         pos = end + 1
-    for words, end in ends.items():
-        space = len(source) - end - 1 - len(source[end + 1:].lstrip())
-        opener = end + 1 + space
-        joined = sequences[words] is not None and opener < len(source) and source[opener] in QUOTE_MARKS
-        tail = _get_joined_marks(source, opener + 1, 1) if joined else ""
-        if tail:
-            sequences[words].extend([*[(" ", None)] * bool(space), (_get_compact_marks(tail), heads.get(words))])
-        elif words in heads:
-            sequences[words] = None
+    sequences = {}
+    for words, found in spans.items():
+        if found[0][0] < 0 or found[-1][1] >= len(source):
+            continue
+        sequences[words] = _get_pause_sequence(source, found, tails.get(words), heads.get(words))
     return windows, adjacent, {words: pieces for words, pieces in sequences.items() if pieces}
+
+
+def _get_pause_sequence(source, spans, tail, head):
+    """Label every source character at one word offset, in order.
+
+    The sequence runs from the last word before the first pause to the first
+    word after the last one. Quote delimiters are dropped and a space is
+    kept as " ". Each piece is (compact marks, its mark or None).
+    """
+    lo, hi = spans[0][0], spans[-1][1] + 1
+    while lo and not source[lo - 1].isalnum():
+        lo -= 1
+    while hi < len(source) and not source[hi].isalnum():
+        hi += 1
+    owners = {}
+    for start, end in spans:
+        owners.update(dict.fromkeys(range(start + 1, end), (start, source[start + 1:end])))
+    for mark, at in ((tail, source.rfind(tail, lo, spans[0][0]) if tail else -1),
+                     (head, source.find(head, spans[-1][1], hi) if head else -1)):
+        if mark and at < 0:
+            return None
+        owners.update(dict.fromkeys(range(at, at + len(mark or "")), (at, mark)))
+    # Another ellipsis here is an optional mark, as in the window.
+    for match in _REPLY_ELLIPSIS.finditer(source, lo, hi):
+        if not any(pos in owners for pos in range(*match.span())):
+            owners.update(dict.fromkeys(range(*match.span()), (match.start(), match.group())))
+    pieces, last = [], None
+    for pos in range(lo, hi):
+        char, owner = source[pos], owners.get(pos)
+        if owner:
+            # One piece per mark, so a row boundary cannot cut it.
+            if owner == last:
+                pieces[-1] = (pieces[-1][0] + char, owner[1])
+            else:
+                pieces.append((char, owner[1]))
+        elif char.isspace():
+            if pieces and pieces[-1][0] != " ":
+                pieces.append((" ", None))
+        elif char not in _QUOTE_DELIMITERS:
+            pieces.append((char, None))
+        last = owner
+    while pieces and pieces[-1][0] == " ":
+        pieces.pop()
+    return [(_get_compact_marks(text) or text, name) for text, name in pieces]
 
 
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):

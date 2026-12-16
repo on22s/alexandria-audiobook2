@@ -704,6 +704,20 @@ class AutoQuoteGateTests(unittest.TestCase):
                         {"type": "SPOKEN", "text": last}, *narrated("she called.")]
                 self.assert_pause_reply(chunk, rows, accepted, exact=accepted, counted=accepted, system=system)
 
+    def test_grouped_row_keeps_narration_marks_between_pauses(self):
+        # Narration punctuation at the same word offset is part of the
+        # ordered source sequence, in a spoken row or its own row.
+        chunk = "Tamar stepped forward. 「Gale…」「…」—「…?」 she called."
+        for system in (False, True):
+            for spoken, accepted in ((["Gale……—…?"], True), (["Gale………?"], False)):
+                rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
+                        *narrated("she called.")]
+                self.assert_pause_reply(chunk, rows, accepted, exact=accepted, counted=accepted, system=system)
+            rows = [*narrated("Tamar stepped forward."), {"type": "SPOKEN", "text": "!"},
+                    {"type": "SPOKEN", "text": "……?"}, *narrated("she called.")]
+            self.assert_pause_reply("Tamar stepped forward.「!」「…」「…?」 she called.", rows, True, exact=False,
+                                    counted=system, system=system)
+
     def test_grouped_row_refuses_a_short_reordered_or_narrated_sequence(self):
         for first, middle, last in (("Gale…", "…—", "—…"), ("Gale…", "?…", "…?!"), ("行け……", "…—", "—…")):
             chunk = f"Tamar stepped forward. 「{first}」「{middle}」「{last}」 she called."
