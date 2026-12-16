@@ -5932,23 +5932,43 @@ def _recovery_boundary_guard(snapshot):
     return guard
 
 
+_SKIP_ELISION = re.compile(r"\b(?:[OdDlLjnscmt]|qu)\Z")
+_SKIP_ENDING = re.compile(r"(?ai:s|t|re|ve|ll|d|m)\b")
+_SKIP_ROCK_AND_ROLL = re.compile(r"\brock['’ʼ]n['’ʼ]roll\b", re.IGNORECASE)
+
+
+def _is_skip_word_apostrophe(source, index):
+    # Check the base of the preceding letter without changing the saved text.
+    left = index - 1
+    while left >= 0 and unicodedata.category(source[left]).startswith("M"):
+        left -= 1
+    if left < 0 or index + 1 == len(source):
+        return False
+
+    # Quotes can touch letters on both sides, especially in unspaced scripts.
+    before, after = source[left], source[index + 1]
+    if any(not c.isalpha() or not unicodedata.name(c, "").startswith(("LATIN ", "GREEK ", "CYRILLIC "))
+           for c in (before, after)):
+        return False
+
+    # Python's word boundaries also match between a letter and a combining mark.
+    ending = _SKIP_ENDING.match(source, index + 1)
+    if ending and unicodedata.name(before).startswith("LATIN "):
+        return ending.end() == len(source) or not unicodedata.category(source[ending.end()]).startswith("M")
+    prefix = _SKIP_ELISION.search(source, max(0, index - 2), index)
+    if prefix:
+        return not prefix.start() or not unicodedata.category(source[prefix.start() - 1]).startswith("M")
+
+    # Retain the established double elision without accepting arbitrary paired quotes.
+    return any(_SKIP_ROCK_AND_ROLL.match(source, index - offset) for offset in (4, 6) if index >= offset)
+
+
 def _is_unmarked_skip_source(source):
     if not source.strip():
         return False
     for index, char in enumerate(source):
-        # Skip accepts only in-word apostrophes. A word-final mark could
-        # close speech even when it looks like a plural possessive.
         if char in _APOSTROPHE_VARIANTS and char != "‘":
-            # Attached marks follow their base letter. Look through them only
-            # on the left, without normalizing the source saved by Skip.
-            left = index - 1
-            while left >= 0 and unicodedata.category(source[left]).startswith("M"):
-                left -= 1
-            if left < 0 or index + 1 == len(source):
-                return False
-            # The modifier letter apostrophe itself passes isalpha().
-            if any(not c.isalpha() or c in _APOSTROPHE_VARIANTS
-                   for c in (source[left], source[index + 1])):
+            if not _is_skip_word_apostrophe(source, index):
                 return False
             continue
         # Also keep the old result for primes and quotation forms the

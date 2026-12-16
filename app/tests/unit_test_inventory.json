@@ -10353,6 +10353,7 @@
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_preserves_the_accepted_dialogue_prefix"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_lone_and_paired_primes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_requires_letters_on_both_sides_of_an_apostrophe"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_requires_word_evidence_for_letter_adjacent_quotes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_saves_the_whole_unmarked_chunk"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_translates_book_faults_at_read_and_recovery"
   ]

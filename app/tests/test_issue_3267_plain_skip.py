@@ -171,16 +171,41 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
 
+    def test_skip_requires_word_evidence_for_letter_adjacent_quotes(self):
+        for mark in ("'", "’", "ʼ"):
+            for text in ("Ira shouted'Wait here'and ran away.", "美咲は'待って'と叫んだ。鳥が飛び立った。",
+                         "他喊'救命'便跑开了。", "เขาบอกว่า'หยุด'แล้วเดินออกไป",
+                         "ລາວ'ຢຸດ'ແລ້ວໄປ", "គេ'មក'ហើយទៅ។", "သူ'လာ'ဟုပြောသည်။",
+                         "Είπε'Μείνε εδώ'και έφυγε.", "Ира сказала'Стой здесь'и ушла.",
+                         "She read aloud'Wait here.", "She read a\u0301d'Wait here.",
+                         "The mark was O'海.", "The label read α's.", "The label read я's.",
+                         "A bird'song filled the air.", "She wrote Mira's\u0301name here.",
+                         "O'Neil called'Go'and left.", "Ira's coat was blue'and wet."):
+                source = text.replace("'", mark)
+                with self.subTest(source=source):
+                    self._assert_missing_entries(source)
+                    self.doCleanups()
+
+            for text in ("It's late. Don't wait. We're here. They've left. We'll go. I'd say I'm ready.",
+                         "O'Brien d'Artagnan D'Arcy l'homme L'été qu'il.",
+                         "j'aime n'est s'il c'est m'aide t'aime.", "O'Άρης et d'Иван.",
+                         "雨が降った。 O'Neil didn't leave."):
+                source = text.replace("'", mark)
+                with self.subTest(source=source):
+                    self._assert_saved_and_published(*self._failed_segment(source), source)
+                    self.doCleanups()
+
     def test_skip_preserves_combining_marks_on_letters_next_to_apostrophes(self):
         for mark in ("'", "’", "ʼ"):
             for source in (f"Rene\u0301{mark}s bicycle stood near the gate.",
                            f"Rene\u0301\u0323{mark}s bicycle stood near the gate.",
-                           f"मीरा{mark}s coat was dry.",
-                           f"\u1112\u1161\u11ab{mark}s scarf was blue."):
+                           f"L{mark}e\u0301cole was closed."):
                 with self.subTest(source=source):
                     self._assert_saved_and_published(*self._failed_segment(source), source)
                     self.doCleanups()
-            for source in (f"The bicycle was Rene\u0301{mark}.", f"Rene\u0301{mark} stood there.",
+            # The ending requires a Latin base even when a combining mark precedes it.
+            for source in (f"मीरा{mark}s coat was dry.", f"\u1112\u1161\u11ab{mark}s scarf was blue.",
+                           f"The bicycle was Rene\u0301{mark}.", f"Rene\u0301{mark} stood there.",
                            f"Label 2\u0301{mark}s box.", f"A{mark}\u0301s box.",
                            f"Label 👍🏽{mark}s box.", f"Label A{mark}👍🏽."):
                 with self.subTest(source=source):
