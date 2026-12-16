@@ -2624,7 +2624,7 @@ class MarkEntriesTest(_ScannerTestCase):
                     self.assertEqual(["AVA"] * len(parts) + ["NARRATOR"], [row["speaker"] for row in mapped])
                     for row in mapped:
                         self.assertEqual(row["text"], source[slice(*row["source_span"])])
-                    narration = ("Mara climbed the steps.", "ベルが鳴った。")
+                    narration = ("Mara climbed the steps.", "ベルが鳴った。", "[Halt!]", "【Stop】")
                     for aside in (*narration, "『Stop.』", "Mara said:“Stop.”", "A stray “mark."):
                         interrupted = opening + gap.join([parts[0], aside, parts[-1]]) + closing
                         self.assertNotIn((1, len(interrupted) - 1),
@@ -2633,8 +2633,8 @@ class MarkEntriesTest(_ScannerTestCase):
                             row = mark_entries([{"text": aside}], interrupted, "paired_quotes")[0]
                             self.assertIs(row["spoken"], False)
 
-        source = '「最初。\n\n私は帰った。\n\n終わり。」'
-        self.assertIn((1, len(source) - 1), get_other_speech_spans(source, "paired_quotes"))
+        for source in ('「最初。\n\n私は帰った。\n\n終わり。」', '"Wait.\n\nRead [Halt!] first.\n\nGo."'):
+            self.assertIn((1, len(source) - 1), get_other_speech_spans(source, "paired_quotes"))
 
     def test_damaged_curly_close_bounds_only_the_first_turn(self):
         source = '"Call for help.”\n\nThe bell rang.\n\n"Help is here."'

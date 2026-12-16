@@ -2083,6 +2083,8 @@ _NARRATIVE_EVENT = re.compile(
 
 def _is_unreopened_pair(text, start, end):
     """Can an open quote extend over these paragraphs without a repeat mark?"""
+    from bracket_roles import _get_whole_bracket_shape
+
     if is_number_char(text[end - 1]) and is_measurement_continuation(text, end):
         return False
     gap = BLANK_LINE.search(text, start + 1, end)
@@ -2092,7 +2094,11 @@ def _is_unreopened_pair(text, start, end):
         gap = BLANK_LINE.search(text, body.start(), end)
         if not gap:
             return True
-        event = _NARRATIVE_EVENT.fullmatch(text[body.start():gap.start()].rstrip())
+        paragraph = text[body.start():gap.start()].rstrip()
+        # A whole bracket paragraph has its own role, even at the default.
+        if _get_whole_bracket_shape(paragraph):
+            return False
+        event = _NARRATIVE_EVENT.fullmatch(paragraph)
         if event and (not event[1] or event[1].lower() not in _DASH_OTHER_PERSON):
             return False
     return False
