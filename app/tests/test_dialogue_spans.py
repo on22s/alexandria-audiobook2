@@ -2609,7 +2609,7 @@ class MarkEntriesTest(_ScannerTestCase):
                                  ("ADA", "NARRATOR", "ADA"), ("ADA", "BEA", "ADA"),
                                  ("ADA", "", "ADA"), ("ADA", "ADA", "NARRATOR")):
                     with self.subTest(source=source, speakers=speakers):
-                        rows = [dict(text=t, speaker=v) for t, v in zip(lines, speakers)]
+                        rows = [dict(text=t, speaker=v) for t, v in zip(lines, speakers, strict=True)]
                         marked = mark_entries(rows, source, "paired_quotes")
                         keep = not intact and speakers == ("ADA", "ADA", "ADA")
                         self.assertEqual(None if keep else False, marked[1].get("spoken"))
