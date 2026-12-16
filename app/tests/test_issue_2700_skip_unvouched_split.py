@@ -423,17 +423,13 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
                     self._assert_saved(*self._failed_segment(source),
                                        [(row["type"], row["text"]) for row in rows])
 
-    def test_a_chunk_without_dialogue_keeps_its_gate_refusal(self):
-        # Main refuses this Skip already (the marks give no regions); the new
-        # check runs after the gate, so the response is unchanged.
-        harness, path, checkpoint = self._failed_segment(
-            "He waited by the door for an hour. Then he left the house.")
-        token = script.get_script_recovery_token(checkpoint)
-        response = self._skip(harness, checkpoint)
-        self.assertEqual(422, response.status_code, response.text)
-        self.assertEqual(["missing_entries"],
-                         [finding["code"] for finding in response.json()["detail"]["findings"]])
-        self.assertEqual(token, script.get_script_recovery_token(json.loads(path.read_text())))
+    def test_only_plain_text_can_be_narrated_without_regions(self):
+        source = "He waited by the door for an hour. Then he left the house."
+        self._assert_saved(*self._failed_segment(source), [("NARRATOR", source)])
+        # A single-quoted line can also have no regions. Keep the gate's
+        # refusal and leave the failed chunk available for a manual split.
+        self._assert_refused(*self._failed_segment("‘" + source + "’"), findings=[
+            {"code": "missing_entries", "message": "Response contains no entries."}])
 
 
 if __name__ == "__main__":

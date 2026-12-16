@@ -9857,11 +9857,11 @@
   ]
   , "test_issue_2700_skip_unvouched_split": [
     "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_a_chunk_entered_inside_a_quotation_keeps_the_carried_depth"
-    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_a_chunk_without_dialogue_keeps_its_gate_refusal"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_a_forced_split_the_marks_settle_is_not_refused"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_a_quote_control_turned_off_does_not_license_the_split"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_after_the_refusal_a_truthful_paste_is_still_accepted"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_correct_skips_are_saved_exactly_as_before"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_only_plain_text_can_be_narrated_without_regions"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_refuses_an_unvouched_split_and_keeps_the_checkpoint"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_saves_what_quotes_mode_certifies"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_the_refusal_follows_the_quote_decision"
@@ -21408,6 +21408,7 @@
     , "tests.test_three_pass_generate.EndToEndTests.test_segment_completion_budget_is_bounded_from_source_size"
     , "tests.test_three_pass_generate.EndToEndTests.test_segment_splits_narrator_entry_containing_quoted_dialogue"
     , "tests.test_three_pass_generate.EndToEndTests.test_segment_strips_standalone_spoken_quote_delimiters"
+    , "tests.test_three_pass_generate.EndToEndTests.test_subdivision_sizes_attribute_singletons_with_updated_roster"
     , "tests.test_three_pass_generate.EndToEndTests.test_three_passes_assemble_final_entries"
     , "tests.test_three_pass_generate.FreezeEnforcementTests.test_attribute_fallback_preserves_pause_after"
     , "tests.test_three_pass_generate.FreezeEnforcementTests.test_attribute_preserves_pause_after_and_drops_type"

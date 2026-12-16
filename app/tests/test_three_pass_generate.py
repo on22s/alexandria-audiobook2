@@ -836,6 +836,43 @@ class EndToEndTests(unittest.TestCase):
                                     chunk_size=6000, cast=_load_orchestration_fixture_cast(("ALICE", "BOB")))
         self.assertEqual(["ALICE", "BOB"], [e["speaker"] for e in entries])
 
+    def test_subdivision_sizes_attribute_singletons_with_updated_roster(self):
+        """Both prompt paths must budget the speaker learned from the first half."""
+        segmented = [{"type": "SPOKEN", "text": "Iris saw Iris beside Iris."},
+                     {"type": "SPOKEN", "text": "Who called?"}]
+        source = " ".join(entry["text"] for entry in segmented)
+        template = "Roster: {roster}\n{batch}"
+        params = LLMGenParams(max_tokens=4096, attribute_user_prompt_template=template)
+
+        def attribute(client, model, batch, request_params, *, roster, attempt_observer, **kwargs):
+            if len(batch) == 2:
+                raise tp.PassExhausted("split the window")
+            if batch[0] == segmented[0]:
+                self.assertEqual([], roster)
+                # An observed reasoning cost activates singleton sizing on the next call.
+                attempt_observer({"reasoning_tokens": 100, "finish_reason": "stop"})
+                budget.reset_mock()
+            else:
+                self.assertEqual(["IRIS"], roster)
+                prompts = [call.args[2][-1]["content"] for call in budget.call_args_list]
+                # The first entry is sized again only by the window's singleton resolver.
+                self.assertTrue(any('"text": "Iris saw Iris beside Iris."' in prompt for prompt in prompts))
+                for prompt in prompts:
+                    self.assertIn("Roster: IRIS", prompt)
+            return [{"speaker": "IRIS", "text": batch[0]["text"]}], [1.0]
+
+        for texts in (None, {"system": "Name speakers.", "user": template, "example": ""}):
+            with self.subTest(provider=bool(texts)), \
+                 patch.object(tp, "segment_chunk_adaptively", return_value=segmented), \
+                 patch.object(tp, "get_effective_max_tokens", wraps=tp.get_effective_max_tokens) as budget, \
+                 patch.object(tp, "attribute_batch_voted", side_effect=attribute) as voted, \
+                 patch.object(tp, "instruct_batch", side_effect=lambda c, m, batch, p, **kw: [
+                     {**entry, "instruct": "Quiet."} for entry in batch]):
+                entries = tp.run_three_pass(object(), "m", source, params, chunk_size=6000,
+                                            attribute_prompt_texts=texts)
+                self.assertEqual(3, voted.call_count)
+                self.assertEqual(["IRIS", "IRIS"], [entry["speaker"] for entry in entries])
+
     def test_every_model_call_is_announced_and_every_unit_finished(self):
         """The Script tab and core._compute_eta read these lines; without
         them a slow reply looks like an idle run (#588). "of" while waiting,
