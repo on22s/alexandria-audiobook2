@@ -1,5 +1,7 @@
 """#3345: Script and Editor readers share the book journal's HTTP contract."""
+import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -12,6 +14,48 @@ from tests.test_chunk_lock_journal_safety import editor_http_fixture
 
 
 class BookReadFaultTests(unittest.TestCase):
+    def test_chapter_listing_distinguishes_missing_files_from_book_faults(self):
+        with editor_http_fixture() as (root, _, _, _):
+            folder = Path(editor._chapter_export_dir())
+            folder.mkdir()
+            audio = folder / "one.mp3"
+            audio.write_bytes(b"synthetic audio")
+            manifest = folder / "manifest.json"
+            chapters = [{"file": audio.name, "index": 0}, {"file": "missing.wav", "index": 1}]
+            raw = json.dumps({"chapters": chapters}).encode()
+            manifest.write_bytes(raw)
+            app = FastAPI()
+            app.include_router(editor.router)
+            app.add_exception_handler(core.AppError, core.handle_app_error)
+            journal = root / books.JOURNAL
+            route = "/api/chapter_exports"
+
+            def assert_listing():
+                response = client.get(route)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertNotIn(str(root), response.text)
+                self.assertEqual([(audio.name, True, len(b"synthetic audio")), ("missing.wav", False, 0)],
+                                 [(r["file"], r["exists"], r["bytes"]) for r in response.json()["chapters"]])
+
+            with patch.object(books, "recover_book_state_locked", wraps=books.recover_book_state_locked) as recover, \
+                    TestClient(app, raise_server_exceptions=False) as client:
+                assert_listing()
+                with books.book_operator_locked(root):
+                    with self.subTest(fault="busy"):
+                        self._assert_fault(client.get(route), root, 409,
+                                           books.BOOK_STATE_BUSY_DETAIL, books.BOOK_STATE_BUSY_KEY)
+                assert_listing()
+                journal.write_bytes(b"{synthetic damage")
+                with self.subTest(fault="damaged"):
+                    self._assert_fault(client.get(route), root, 500, books.BookTransactionError.DETAIL,
+                                       "safety.generation.book_recovery_detail")
+                self.assertEqual(b"{synthetic damage", journal.read_bytes())
+                journal.unlink()
+                assert_listing()
+                recover.assert_not_called()
+                self.assertEqual(raw, manifest.read_bytes())
+                self.assertEqual(b"synthetic audio", audio.read_bytes())
+
     def test_reads_report_busy_and_damaged_books_and_recover_after_release(self):
         rows = [{"id": i, "uid": f"line-{i}", "speaker": "A", "text": text, "status": "pending"}
                 for i, text in enumerate(("Synthetic", "sentence."))]

@@ -5,7 +5,7 @@ from review_startup import get_exception_evidence, get_path_free_text, get_safe_
 from validation_reporting import get_log_safe_value
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
-from book_state_transaction import (ensure_book_state, reuse_book_state,
+from book_state_transaction import (BookTransactionError, ensure_book_state, get_book_journal_status, reuse_book_state,
     get_book_operation_identity, get_book_operation_token, get_book_snapshot, get_book_snapshot_token)
 from voice_storage import raise_book_fault, translate_book_storage_errors
 from chunk_status_journal import get_chunk_state_file_version, get_chunk_status_journal_path
@@ -2471,10 +2471,26 @@ async def preview_chapter_filenames(format: str = "mp3", per_chunk_chapters: boo
 
 @router.get("/api/chapter_exports")
 async def list_chapter_exports():
-    return await asyncio.to_thread(_get_chapter_export_listing)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_chapter_export_listing)
 
 
 def _get_chapter_export_listing():
+    def check_journal():
+        # recover=False treats pending and damaged journals alike. Check
+        # under the same lock without finishing a pending book switch.
+        if get_book_journal_status(DATA_DIR) == "invalid":
+            raise BookTransactionError(BookTransactionError.DETAIL)
+
+    try:
+        with ensure_book_state(DATA_DIR, timeout=0, recover=False, guard=check_journal):
+            return _get_chapter_export_listing_locked()
+    except ValueError as error:
+        raise_book_fault(error)
+        raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.", key='error.book.chunk_snapshot_unreadable') from error
+
+
+def _get_chapter_export_listing_locked():
     manifest = safe_load_json(os.path.join(_chapter_export_dir(), "manifest.json"), {}) or {}
     rows = []
     for row in get_chapter_export_rows(manifest):
