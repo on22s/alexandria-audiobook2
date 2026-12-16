@@ -3440,6 +3440,11 @@ def _has_ambiguous_low_high_pair(text, paired, german_closes):
     return False
 
 
+def _is_padded_single_pause(text, start, end):
+    return (0 <= start < end < len(text) and text[start] == "‘" and text[start + 1].isspace()
+            and _AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end) is not None)
+
+
 def _get_auto_pause_singles(text, singles):
     # The single-quote scanner excludes a space after the opener. Accept
     # padding only for a pause, without changing its apostrophe rules.
@@ -3448,7 +3453,7 @@ def _get_auto_pause_singles(text, singles):
     padded = [(m.start(), m.start(1), m.end(1), m.end() - 1)
               for m in re.finditer(r"‘(?=\s)([^‘’]*)’", text)
               if _is_single_quote_opener(text, m.start(), allow_padding=True)
-              and not _BLANK_LINE.search(m[1]) and _AUTO_ELLIPSIS_BODY.fullmatch(m[1])]
+              and not _BLANK_LINE.search(m[1]) and _is_padded_single_pause(text, m.start(), m.end() - 1)]
     return singles + padded
 
 
@@ -3595,8 +3600,10 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     defaults = []
     if (paired is not None and (strict is None or (paired == strict and not continuations))
             and not _has_inch_or_reopen_mark(text)):
+        literal_pauses = []
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
-                                      abstention_sink=abstention_sink, default_sink=defaults, label_hints=label_hints)
+                                      abstention_sink=abstention_sink, default_sink=defaults, label_hints=label_hints,
+                                      literal_pause_sink=literal_pauses)
         if spans is None:
             return {"auto_quote_unverified": True}
         if not spans:
@@ -3624,6 +3631,8 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
             # forecast and recovery keep the ordinary mechanical gate.
             return {**literal, "auto_quote_straight_defaults": [(a, b, "SPOKEN") for a, b in paired]}
         reading = {"auto_quote_spans": spans}
+        if literal_pauses:
+            reading["auto_quote_pauses"] = literal_pauses
         if defaults:
             reading["auto_quote_defaults"] = tuple(defaults)
         if strict is None:
@@ -3662,7 +3671,7 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
 
 
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
-                          default_sink=None, label_hints=()):
+                          default_sink=None, label_hints=(), literal_pause_sink=None):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
     The list is empty when all defaults bind and no rule changes the split.
@@ -3678,7 +3687,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     # Preserve its context and decide whether it needed a partition before
     # adding these spans. Only an existing partition can free guesses.
     added = [(a, b, "SPOKEN") for a, b in outer
-             if auto_quote_roles is True and text[a] == "‘" and text[a + 1].isspace()]
+             if auto_quote_roles is True and _is_padded_single_pause(text, a, b)]
     if added:
         padded = {a for a, _, _ in added}
         outer = [(a, b) for a, b in outer if a not in padded]
@@ -3766,7 +3775,13 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     if changed and default_sink is not None:
         default_sink.extend(defaults)
     if added:
-        return sorted(result + added)
+        spans = sorted(result + added)
+        if not (changed or forced) and literal_pause_sink is not None:
+            # The padded singles alone trigger routing. Keep the literal
+            # gate for neighbours and bind each pause at its word offset.
+            literal_pause_sink.extend((a, b, role) for a, b, role in spans
+                                      if text[a] != "'" and _AUTO_ELLIPSIS_BODY.fullmatch(text, a + 1, b))
+        return spans
     return result if changed or forced else []
 
 
@@ -3920,7 +3935,11 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         role = role or current[1]
         if role == "SPOKEN" and previous_row == current[2] and not current_is_system():
             return stopped(start)
-        if current_is_system():
+        if current_is_system() and _is_padded_single_pause(source, start, end) and current[0] == source[start]:
+            # A padded single pause was literal text in older SYSTEM rows.
+            # Its empty word list cannot tell a retained pair from a stripped one.
+            keep_marks = True
+        elif current_is_system():
             keep_marks = (visible_row == current[2] or not _is_outer_system_quote(
                 source, start, end, tokens(entries[current[2]]["text"]), at_row_start=True,
                 continuations=continuations))
@@ -5908,6 +5927,7 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     narration, heads, tails = _get_pause_word_roles(regions)
     windows, adjacent, sequences = _get_pause_windows(source, required, first, heads)
     offsets, marks = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
+    positions = iter(required)
     cursor = int(first and not texts[0].strip())
     for words, window in windows.items():
         if not any(window):
@@ -5954,6 +5974,18 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
             index, mark, _ = candidates.popleft()
             if not spoken(rows[index]):
                 return index
+            # Windows contain the required spans in source order, with
+            # optional narration interleaved. Keep the padded turn exact
+            # even when a neighbour used the ordinary punctuation rules.
+            left, right = next(positions)
+            if _is_padded_single_pause(source, left, right):
+                if count == 1 and offsets[index] == offsets[index + 1]:
+                    # A standalone row may retain the pair, including a trailing dash.
+                    if _get_compact_marks(texts[index]) not in (
+                            _get_compact_marks(body), _get_compact_marks(source[left:right + 1])):
+                        return index
+                elif _get_compact_marks(mark) != _get_compact_marks(body):
+                    return index
             # A later quote with the same words cannot license this row.
             if rows[index].get("type") == "SPOKEN":
                 start, stop = offsets[index], offsets[index + 1]
@@ -6002,15 +6034,16 @@ def _get_spoken_cut_end(rows, cursor, chunk, pauses, model_system):
 
 def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system, spans, freed):
     pauses = analysis["auto_quote_pauses"]
+    end = None
     if spans:
         # The literal cut must pass the existing positional check as well.
         end, _ = _walk_auto_quote_rows(
             chunk, rows, spans, cursor, analysis.get("auto_quote_continuations", ()),
             model_system=model_system, freed_speech=freed,
             hidden=_get_system_hidden_marks(chunk, analysis.get("system_masked_source", chunk)))
-        if end is None:
+        if end is None and analysis.get("auto_quote_literal_cut"):
             return None
-    else:
+    if end is None:
         end = _get_ordinary_checkpoint_end(rows, cursor, chunk, system_analysis=analysis if model_system else None)
     if end is None and not analysis.get("auto_quote_literal_cut"):
         end = _get_spoken_cut_end(rows, cursor, chunk, pauses, model_system)
@@ -7211,7 +7244,11 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         end, stop = _walk_auto_quote_rows(source_text, entries, spans, 0, continuations, model_system=model_system,
                                           freed_speech=freed,
                                           hidden=_get_system_hidden_marks(source_text, gate_source))
-        if end != len(entries):
+        if end != len(entries) and pauses and not analysis.get("auto_quote_literal_cut"):
+            # A neighbouring row may use the ordinary punctuation rules.
+            # The positional spelling also accepts stripped SYSTEM pauses.
+            spans = None
+        elif end != len(entries):
             # #2759: number the row the rejection evidence (#2758) names, so the
             # warning, the retry and the log name one row. The record is kept
             # for the log. Entry 1 remains when the evidence names no row.
@@ -7222,11 +7259,11 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             quote_findings = [{"code": "quote_region_misclassified",
                                "entry_number": auto_quote_evidence["entry_number"] or 1, "message": quote_message}]
             known_evidence = ((quote_findings[0], auto_quote_evidence),)
-        if not quote_findings:
+        if spans and not quote_findings:
             # Exact positional matching established the roles of all source
             # occurrences, including repeated terms and model-resolved spans.
             quote_analysis = {**(quote_analysis or {}), "regions": entries}
-    else:
+    if not spans:
         if system_rows:
             mismatch = _get_model_system_mismatch(source_text, source_tokens, entries, quote_analysis)
             if mismatch is not None:

@@ -999,6 +999,47 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_pause_reply("…’ ‘…!’ she said.", [{"type": "SPOKEN", "text": "… …!"}, *narrated("she said.")],
                                 False, system=False, before=before)
 
+    def test_padded_pause_keeps_the_live_neighbour_punctuation_rule(self):
+        for space in (" ", "\u202f"):
+            chunk = f"The bell rang. “Wait!” he said. ‘{space}?…{space}’"
+            for tag in ("he said.", "he said"):
+                lead = [*narrated("The bell rang."), {"type": "SPOKEN", "text": "Wait!"}, *narrated(tag)]
+                # A saved exact comparison still requires the final period.
+                self.assert_split_recovery([chunk], [[*lead, {"type": "SPOKEN", "text": "?…"}]],
+                                           0, True, True, exact=tag.endswith("."))
+                self.assert_split_recovery([chunk], [lead + narrated("?…")], 0, False, True)
+                self.assert_split_recovery([chunk], [lead], 0, False, True)
+                misplaced = [lead[0], {"type": "SPOKEN", "text": "?…"}, *lead[1:]]
+                self.assert_split_recovery([chunk], [misplaced], 0, False, True)
+                for marks in ("…", "…?", "?… ?…"):
+                    self.assert_split_recovery([chunk], [[*lead, {"type": "SPOKEN", "text": marks}]],
+                                               0, False, True)
+
+    def test_padded_system_pause_keeps_its_source_delimiters(self):
+        lead = [*narrated("The gong rang."), {"type": "SPOKEN", "text": "Again?"},
+                *narrated("the keeper asked. The gong rang again.")]
+        for space in (" ", "\u202f"):
+            pause = f"‘{space}?…{space}’"
+            chunk = "The gong rang. “Again?” the keeper asked. The gong rang again.\n\n" + pause
+            for text in (pause, "?…"):
+                rows = [*lead, {"type": "SYSTEM", "text": text}]
+                for system in (False, True):
+                    self.assert_split_recovery([chunk], [rows], 0, system, system)
+                self.assert_split_recovery([chunk], [lead + narrated(text)], 0, False, True)
+            self.assert_split_recovery([chunk], [[*lead, {"type": "SYSTEM", "text": pause.replace("?", "!")}]],
+                                       0, False, True)
+            # A hint already required a positional comparison before the pause was recognised.
+            for text in (pause, "?…"):
+                rows = [*narrated(HINT), {"type": "SYSTEM", "text": text}]
+                self.assert_split_recovery([HINT + "\n\n" + pause], [rows], 0, True, True)
+
+    def test_counted_recovery_still_allows_swapped_complete_pauses(self):
+        # #3359. Live and counted recovery accept the swap on main. Exact recovery refuses it.
+        chunk = "“Tap tap…”“…—”“?…”“…Pull!”"
+        for first, second in (("…—", "?…"), ("?…", "…—")):
+            rows = [{"type": "SPOKEN", "text": text} for text in ("Tap tap…", first, second, "…Pull!")]
+            self.assert_split_recovery([chunk], [rows], 0, True, True, exact=first == "…—")
+
     def test_padded_pause_preserves_the_neighbouring_command(self):
         chunk = "Tom looked over. ‘ …? ’ “Stop now!”"
         for system in (False, True):
