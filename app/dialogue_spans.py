@@ -2076,20 +2076,35 @@ def _get_low_high_pairs(text, closes, inches):
 
 
 def _is_independent_quote_turn(text, pairs, index):
-    """A quoted subject still needs its outside clause. A turn can stand alone."""
-    start, end = pairs[index]
-    if not (is_speech_opener_shaped(text, start - 1) and text[start].isupper()
-            and _is_closer_shaped(text, end)):
-        return False
-    limit = _paragraph_end(text, end)
-    if index + 1 < len(pairs):
-        opener = pairs[index + 1][0] - 1
-        if opener < limit and is_speech_opener_shaped(text, opener):
-            limit = opener
-    tail = text[end + 1:limit].strip()
-    if not tail:
-        return True
-    return is_quote_reporting_tag(tail, whole=True, allow_manner=True)
+    """Check each adjacent reply through to its attribution or paragraph end."""
+    limit = _paragraph_end(text, pairs[index][1])
+    while True:
+        start, end = pairs[index]
+        if not (is_speech_opener_shaped(text, start - 1) and text[start].isupper()
+                and _is_closer_shaped(text, end) and end < limit):
+            return False
+        punctuation = text[end - 1]
+        if punctuation not in _DASH_SENTENCE_END + ",":
+            return False
+        after = end + 1
+        while after < limit and text[after].isspace():
+            after += 1
+        # A comma needs a tag ("Go," he said). A terminal mark can also
+        # stand alone or lead into another independently evidenced reply.
+        if after == limit:
+            return punctuation != ","
+        if index + 1 < len(pairs) and after == pairs[index + 1][0] - 1:
+            if punctuation == ",":
+                return False
+            index += 1
+            continue
+        stop, delimiter = _dash_tag_clause_end(text, after, limit, quote=True)
+        clause = text[after:stop]
+        # The default reader skips non-word objects. Keep hyphens in
+        # inverted tags and dots in initials, but account for objects.
+        return (all(ch.isalpha() or ch.isspace() or ch in ".-"
+                    for ch in text[after:stop - len(delimiter)])
+                and is_quote_reporting_tag(clause))
 
 
 def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_starts):
@@ -2763,9 +2778,8 @@ _QUOTE_TAG_ADVERB = re.compile(
     r"\s(?:quietly|softly|loudly|gently|hoarsely|drowsily|clearly|courteously)[.!?…]*$")
 
 
-def is_quote_reporting_tag(tail, *, allow_bare=False, whole=False, allow_manner=False,
-                           allow_uncertain=False):
-    """Check a quote tag. Only a continuation veto can use uncertain evidence."""
+def is_quote_reporting_tag(tail, *, allow_bare=False, whole=False, allow_manner=False):
+    """Check a quote tag. Mixed closes can require the entire clause."""
     clause = tail.lstrip(HORIZONTAL_SPACE if whole else HORIZONTAL_SPACE + ",;:–—")
     if allow_manner:
         prefix = _QUOTE_TAG_PREFIX.match(clause)
@@ -2784,20 +2798,6 @@ def is_quote_reporting_tag(tail, *, allow_bare=False, whole=False, allow_manner=
         adverb = _QUOTE_TAG_ADVERB.search(clause)
         if adverb:
             clause = clause[:adverb.start()].rstrip()
-    if allow_uncertain:
-        # The tokenizer reads an unspaced clause as one word. A Chinese
-        # reporting compound or a Japanese quotative with an explicit
-        # subject can signal a tag even without a separate verb token.
-        subject, particle, predicate = clause[1:].partition("が")
-        if clause.endswith("说道") or (
-                clause.startswith("と") and particle and subject and predicate.endswith("た")
-                and all("一" <= ch <= "鿿" or "ァ" <= ch <= "ヺ" for ch in subject)):
-            return True
-        words = _dash_tag_tokens(clause, 0, len(clause))
-        verb = _dash_tag_verb(words)
-        if (verb and verb[0] and verb[1] == verb[0] + 2
-                and _dash_preverb_is_subject([w.group() for w in words[:verb[0]]])):
-            return True
     if allow_bare and _DASH_VERB.fullmatch(clause.rstrip(".!?…")):
         # Polish can omit the subject. A bare verb adds doubt about a
         # missing closer, but cannot prove a digit-ended German close.
@@ -3343,23 +3343,73 @@ def _has_reporting_clause(text):
     while start < len(text):
         end, _ = _dash_tag_clause_end(text, start, len(text), quote=True)
         clause = text[start:end].strip()
-        if is_quote_reporting_tag(clause, whole=True, allow_manner=True, allow_uncertain=True):
+        if is_quote_reporting_tag(clause):
+            return True
+        # For a prepositional complement, check the predicate on its own
+        # too. The shared reader distinguishes "ha dicho con firmeza"
+        # from "ha dicho la verdad" when the verb leads the clause.
+        words = _dash_tag_tokens(clause, 0, len(clause))
+        verb = _dash_tag_verb(words)
+        if (verb and verb[0] and verb[1] < len(words)
+                and words[verb[1]].group().lower() in _DASH_IMPERATIVE_OBJECT_PREPOSITIONS
+                and _dash_preverb_is_subject([word.group() for word in words[:verb[0]]])
+                and not is_quote_reporting_tag(clause[:words[verb[1]].start()])
+                and is_quote_reporting_tag(clause[words[verb[0]].start():])):
             return True
         start = end
     return False
 
 
-def _get_continuation_rows(text, marked, candidates):
+def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
+    """Locate consecutive spoken regions without guessing across missing text."""
+    # pass_quality imports this module for the shared quote and tag rules.
+    from pass_quality import analyze_outer_quote_regions
+
+    cursor = 0
+    start = None
+    for region in analyze_outer_quote_regions(text)["regions"]:
+        needle = _normalize(region["text"])
+        if not needle:
+            continue
+        # Normalization retains guillemets. The lexical reader leaves
+        # delimiters out of region text, including reversed guillemets.
+        while cursor < len(normalized_source) and normalized_source[cursor] in " «»":
+            if normalized_source[cursor] == needle[0]:
+                break
+            cursor += 1
+        if not normalized_source.startswith(needle, cursor):
+            break
+        if region["type"] == "SPOKEN":
+            if start is None:
+                start = raw_offsets[cursor]
+        elif start is not None:
+            yield start, raw_offsets[cursor - 1] + 1
+            start = None
+        cursor += len(needle)
+    if start is not None:
+        yield start, raw_offsets[cursor - 1] + 1
+
+
+def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offsets):
     """Require one assigned voice and complete row evidence across the pair."""
     candidates = list(candidates)
     if not candidates:
         return
     located = sorted((*row["source_span"], i) for i, row in enumerate(marked)
                      if "source_span" in row)
+    speech = _get_lexical_speech_ranges(text, normalized_source, raw_offsets)
+    spoken_start, spoken_end = 0, 0
     for start, end in candidates:
         first = bisect_left(located, (start,))
         stop = bisect_left(located, (end,))
         if first == stop or (first and located[first - 1][1] > start):
+            continue
+        while spoken_end <= start:
+            span = next(speech, None)
+            if span is None:
+                return
+            spoken_start, spoken_end = span
+        if spoken_start > located[first][0] or spoken_end < located[stop - 1][1]:
             continue
         cursor = start
         speaker = marked[located[first][2]].get("speaker")
@@ -3711,7 +3761,7 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
                     row["source_speaker"] = printed
         marked.append(row)
     # Only now do we know which input voices cover an unreopened pair.
-    for index in _get_continuation_rows(source_text, marked, candidates):
+    for index in _get_continuation_rows(source_text, marked, candidates, normalized_source, raw_offsets):
         row = marked[index]
         if row.get("spoken") is False:
             del row["spoken"]
