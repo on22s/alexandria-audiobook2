@@ -158,9 +158,14 @@ class IncrementalCastTests(unittest.TestCase):
                 with patch('generate_script.get_response_log_path', return_value=str(private)) as log_path, \
                         patch('review_startup.get_failure_log_path', return_value=diagnostic):
                     code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
-                self.assertEqual(1, code)
-                self.assertEqual(1 + cast_list.MAX_ATTEMPTS, len(client.requests))
-                self.assertEqual(b'previous complete cast', out.read_bytes())
+                self.assertEqual(0, code)
+                self.assertEqual(2 + cast_list.MAX_ATTEMPTS, len(client.requests))
+                saved = json.loads(out.read_bytes())
+                self.assertEqual(ALICE + BOB, saved['cast'])
+                self.assertNotIn('private-reply', json.dumps(saved))
+                self.assertEqual(['length', 'stop', 'stop'],
+                                 saved['provenance']['windows'][1]['discarded_finish_reasons'])
+                self.assertIn('THE PILOT', client.requests[-1]['messages'][0]['content'])
                 self.assertIn('window 2/3', output.getvalue())
                 self.assertIn(reason, output.getvalue())
                 self.assertNotIn('private-reply', output.getvalue())
@@ -326,7 +331,7 @@ class IncrementalCastTests(unittest.TestCase):
                 source.write_text('Synthetic line.\n\n' * 5, encoding='utf8')
                 out.write_bytes(b'previous complete cast')
                 action = (lambda n: source.write_text('changed', encoding='utf8')) if failure == 'stale' else None
-                replies = {'bad': [ALICE] + [('oops', 'stop')] * cast_list.MAX_ATTEMPTS, 'truncated': [(json.dumps(ALICE), 'length')] * 3, 'cancel': [ALICE, KeyboardInterrupt()], 'empty': [[]] * 10, 'stale': [ALICE] * 10, 'identity': [ALICE] * 10}[failure]
+                replies = {'bad': [('oops', 'stop')] * (5 * cast_list.MAX_ATTEMPTS), 'truncated': [(json.dumps(ALICE), 'length')] * 3, 'cancel': [ALICE, KeyboardInterrupt()], 'empty': [[]] * 10, 'stale': [ALICE] * 10, 'identity': [ALICE] * 10}[failure]
                 client = Client(replies, action)
                 extra = ['--incremental', '--source-chars', '20']
                 if failure == 'identity':
@@ -338,7 +343,7 @@ class IncrementalCastTests(unittest.TestCase):
                 if failure == 'identity':
                     self.assertEqual([], client.requests)
                 else:
-                    self.assertEqual({'bad': 1 + cast_list.MAX_ATTEMPTS, 'truncated': 3, 'cancel': 2,
+                    self.assertEqual({'bad': 5 * cast_list.MAX_ATTEMPTS, 'truncated': 3, 'cancel': 2,
                                       'empty': 5, 'stale': 5}[failure], len(client.requests))
 
     def test_opt_in_removes_whole_book_limit_and_records_complete_coverage(self):
@@ -450,6 +455,75 @@ class IncrementalCastTests(unittest.TestCase):
         self.assertEqual({}, get_cast_sizing_settings({}, None))
         with self.assertRaisesRegex(ValueError, 'source-bound cast path'):
             get_cast_sizing_settings({'cast_aliases': True}, None)
+
+    def test_reply_shapes_use_the_same_name_and_alias_validation(self):
+        row = {'NaME': ' Alice ', 'ALIASES': [' the pilot ', '', '\u200b']}
+        for data, expected in (
+                ({'speakers': [row]}, ALICE),
+                ({'count': 1, 'roles': ALICE}, ALICE),
+                ({'cast': []}, []),
+                ([' alice ', 'bob'], [{'name': 'ALICE', 'aliases': []}, {'name': 'BOB', 'aliases': []}]),
+                ([json.dumps(row), json.dumps(BOB[0])], ALICE + BOB),
+                ([row], ALICE),
+                ([{'NAME': 'A', 'Aliases': None}], [{'name': 'A', 'aliases': []}])):
+            with self.subTest(data=data):
+                self.assertEqual(expected, cast_list.parse_cast_list('\n'.join(['```json', json.dumps(data), '```'])))
+
+    def test_ambiguous_casts_and_malformed_encoded_rows_are_refused(self):
+        encoded = json.dumps(ALICE[0])
+        for data in ({'cast': ALICE, 'others': []}, {'cast': {'people': ALICE}},
+                     {'name': 'A', 'aliases': ['B']}, {'ALIASES': ['B']}, [{'people': ALICE}],
+                     [ALICE[0], 'B'], ['A', encoded], [encoded, 'B'], ['{bad'], ['[{}]'], ['"A"'],
+                     ['A', '\u200b'], [json.dumps({'name': 0})], {'cast': [{'Name': ' '}]},
+                     [{'Name': 'A', 'NAME': 'B'}], [{'name': 'A', 'aliases': [], 'ALIASES': ['B']}],
+                     [{'name': 'A', 'Aliases': False}], [{'Name': 'A', 'Aliases': [0]}]):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                cast_list.parse_cast_list(json.dumps(data))
+
+    def test_partial_build_records_each_refusal_and_counts_only_accepted_usage(self):
+        for failed in ({1}, {2}, {3}, {1, 3}):
+            with self.subTest(failed=failed), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                source.write_text('a.\n\nb.\n\nc.\n\n', encoding='utf8')
+                rows = [ALICE, BOB, [{'name': 'CAROL', 'aliases': []}]]
+                replies = []
+                for i, row in enumerate(rows, 1):
+                    replies.extend([('bad', 'stop')] * cast_list.MAX_ATTEMPTS if i in failed else [row])
+                client = Client(replies)
+                create = client.create
+
+                def with_usage(create=create, **kwargs):
+                    reply = create(**kwargs)
+                    reply.usage = SimpleNamespace(prompt_tokens=20, completion_tokens=10)
+                    return reply
+
+                client.chat.completions.create = with_usage
+                output = io.StringIO()
+                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                        patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
+                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+                self.assertEqual(0, code)
+                saved = json.loads(out.read_bytes())
+                kept = [row[0] for i, row in enumerate(rows, 1) if i not in failed]
+                self.assertEqual(kept, saved['cast'])
+                meta = saved['provenance']
+                self.assertIs(meta['complete'], False)
+                self.assertEqual(len(replies), meta['attempts'])
+                self.assertEqual({'prompt_tokens': 20 * len(kept), 'completion_tokens': 10 * len(kept)}, meta['usage'])
+                self.assertEqual(3, len(meta['windows']))
+                for i, window in enumerate(meta['windows'], 1):
+                    self.assertEqual((4 * (i - 1), 4 * i), (window['start'], window['end']))
+                    if i in failed:
+                        self.assertEqual(('refused', i, 'invalid JSON', cast_list.MAX_ATTEMPTS),
+                                         (window['status'], window['window'], window['reason'], window['attempts']))
+                        self.assertIn(f'Cast window {i}/3: invalid JSON', output.getvalue())
+                        self.assertIn('partial', output.getvalue())
+                    else:
+                        self.assertEqual('completed', window['status'])
+
+    def test_merge_still_refuses_alias_matching_an_established_canonical_name(self):
+        with self.assertRaisesRegex(ValueError, 'cast alias collides with canonical name: ALICE -> BOB'):
+            cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['ALICE']}])
 
     def test_invalid_reply_shapes_are_rejected(self):
         for data in ([{'name': 4}], [{'name': 'A', 'aliases': 'B'}], [{'name': 'A', 'aliases': [5]}]):

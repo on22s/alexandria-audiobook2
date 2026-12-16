@@ -40,10 +40,36 @@ MAX_SOURCE_CHARS = 1_200_000    # about 300k tokens
 CAST_LISTS_DIRNAME = "cast_lists"
 
 
+def _get_cast_object(pairs):
+    """Fold field names without letting a second spelling overwrite the first."""
+    row = {}
+    for key, value in pairs:
+        key = key.lower()
+        if key in row:
+            raise ValueError("duplicate cast field")
+        row[key] = value
+    return row
+
+
 def parse_cast_list(content):
     """The JSON list from a reply, with or without a code fence; raises if there is none."""
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (content or "").strip())
-    data = json.loads(text)
+    data = json.loads(text, object_pairs_hook=_get_cast_object)
+    if isinstance(data, dict):
+        # A single character's aliases are not a roster. Allow scalar metadata
+        # alongside one list, but never search nested objects for candidates.
+        lists = [value for value in data.values() if isinstance(value, list)]
+        if (len(lists) != 1 or "name" in data or "aliases" in data
+                or any(isinstance(value, dict) for value in data.values())):
+            raise ValueError("ambiguous cast wrapper")
+        data = lists[0]
+    if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
+        # Decode the entire list or none of it. A malformed encoded row must
+        # never become a literal speaker name.
+        if any(item.lstrip().startswith(('{', '[', '"')) for item in data):
+            data = [json.loads(item, object_pairs_hook=_get_cast_object) for item in data]
+        else:
+            data = [{"name": item} for item in data]
     if not isinstance(data, list) or not all(
             isinstance(x, dict) and isinstance(x.get("name"), str)
             and get_normalized_speaker_label(x["name"])
@@ -111,6 +137,14 @@ def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reaso
                 stream.write(f"\nCAST | {window_label} | attempt {attempt}/{max_attempts} | {reason} | {excerpt}\n")
     except (OSError, ValueError, TypeError, RecursionError) as exc:
         print(f"WARNING: cast response logging failed ({type(exc).__name__})", file=sys.stderr)
+
+
+class _CastReplyRefused(ValueError):
+    """Malformed content exhausted retries, distinct from a request or admission error."""
+
+    def __init__(self, window_label, reason, attempts):
+        super().__init__(f"{window_label}: {reason} on attempt {attempts}/{attempts}")
+        self.reason = reason
 
 
 def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None,
@@ -186,7 +220,7 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
     if reason == "length":
         raise RuntimeError(f"{window_label}: cast list truncated at max_tokens={max_tokens} on the final "
                            f"attempt of {max_attempts} (finish_reason=length); not parsing a cut-off reply")
-    raise ValueError(f"{window_label}: {reason} on attempt {max_attempts}/{max_attempts}")
+    raise _CastReplyRefused(window_label, reason, max_attempts)
 
 
 INCREMENTAL_PROMPT = (
@@ -307,9 +341,21 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                f"{len(cast)} established people; ~{get_prompt_token_estimate(messages)} input tokens, "
                f"{max_tokens} output tokens requested")
         discarded = []
-        contribution, response, attempts = request_cast_list(
-            client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
-            window=len(windows) + 1, windows=count, on_discard=discarded.append)
+        index = len(windows) + 1
+        try:
+            contribution, response, attempts = request_cast_list(
+                client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
+                window=index, windows=count, on_discard=discarded.append)
+        except _CastReplyRefused as exc:
+            report(f"WARNING: {exc}. Skipping this window. The cast is partial.")
+            windows.append({"start": start, "end": end, "status": "refused", "window": index,
+                            "reason": exc.reason, "attempts": len(discarded),
+                            "discarded_finish_reasons": discarded,
+                            "source_sha256": hashlib.sha256(part.encode()).hexdigest(),
+                            "request_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+                            "finish_reason": discarded[-1],
+                            "usage": {"prompt_tokens": None, "completion_tokens": None}})
+            continue
         try:
             cast, refused = merge_cast_window(cast, contribution)
         except ValueError as exc:
@@ -499,7 +545,7 @@ def main(argv=None):
             print(get_suspect_prompt_tokens_message(suspect), flush=True)
     usage_totals = {}
     for field in ("prompt_tokens", "completion_tokens"):
-        values = [window["usage"][field] for window in windows]
+        values = [window["usage"][field] for window in windows if window["status"] != "refused"]
         usage_totals[field] = (sum(values) if values and all(
             type(value) is int and value >= 0 for value in values) else None)
     provenance = {
@@ -512,7 +558,8 @@ def main(argv=None):
         **settings,
         "source_sha256": source_sha256,
         "prepared_source_chars": len(text),
-        **({"windows": windows, "complete": True, "window_boundary_policy": "paragraph-v1",
+        **({"windows": windows, "complete": all(w["status"] != "refused" for w in windows),
+            "window_boundary_policy": "paragraph-v1",
             "empty_window_policy": "skip-whitespace-v1"}
            if settings["incremental"] else {}),
         "source": os.path.basename(args.source_name or args.source),
