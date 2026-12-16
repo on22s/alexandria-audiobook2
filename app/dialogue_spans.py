@@ -2099,6 +2099,10 @@ def _is_independent_quote_turn(text, pairs, index):
             index += 1
             continue
         stop, delimiter = _dash_tag_clause_end(text, after, limit, quote=True)
+        # A parenthetical tag can interrupt a title used as the subject
+        # of the surrounding sentence. Require a completed attribution.
+        if not delimiter or delimiter[-1] not in _DASH_SENTENCE_END:
+            return False
         clause = text[after:stop]
         # The default reader skips non-word objects. Keep hyphens in
         # inverted tags and dots in initials, but account for objects.
@@ -3360,6 +3364,26 @@ def _has_reporting_clause(text):
     return False
 
 
+def _is_plain_middle_row(text, *, follows_question):
+    """Require a single clause with evidence beyond a missing reporting tag."""
+    from pass_quality import _AUTO_ARTICLE, _SUBJECT_MODAL_RE, _get_leading_person_np
+
+    end, _ = _dash_tag_clause_end(text, 0, len(text), quote=True)
+    tokens = _dash_tag_tokens(text, 0, end)
+    if end != len(text) or len(tokens) < 3 or _dash_tag_verb(tokens):
+        return False
+    # A pronoun alone can also be an article in another language.
+    if tokens[0].group().lower() in _DASH_OTHER_PERSON:
+        return bool(_SUBJECT_MODAL_RE.match(text[tokens[1].start():]))
+    # Pending #3048 decision on a same-voice question, action and answer.
+    # Keep only a complete subject acting on an article-led object.
+    if not follows_question:
+        return False
+    subject_end, _ = _get_leading_person_np([token.group() for token in tokens])
+    return (subject_end > 1 and subject_end + 3 == len(tokens)
+            and bool(_AUTO_ARTICLE.fullmatch(text[tokens[-2].start():tokens[-1].start()])))
+
+
 def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
     """Locate consecutive spoken regions without guessing across missing text."""
     # pass_quality imports this module for the shared quote and tag rules.
@@ -3418,11 +3442,15 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
         if (not isinstance(speaker, str) or not get_speaker_identity_key(speaker)
                 or not is_speaker_merge_allowed(speaker, speaker)):
             continue
+        follows_question = stop - first == 3 and text[located[first][1] - 1] in "?？"
         for expected, (left, right, index) in enumerate(located[first:stop], located[first][2]):
             row = marked[index]
             if (index != expected or left < cursor or right > end or _normalize(text[cursor:left])
                     or row.get("speaker") != speaker or row.get("type") == "NARRATOR"
-                    or _has_reporting_clause(text[left:right])):
+                    or BLANK_LINE.search(text, left, right)
+                    or _has_reporting_clause(text[left:right])
+                    or (located[first][2] < index < located[stop - 1][2]
+                        and not _is_plain_middle_row(text[left:right], follows_question=follows_question))):
                 break
             cursor = right
         else:

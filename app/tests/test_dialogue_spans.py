@@ -2561,7 +2561,7 @@ class MarkEntriesTest(_ScannerTestCase):
         for opener, closer in dialogue_spans.PAIRED:
             for gap in ("\n\n", "\r\n \t\r\n", "\r\r", "\n\n \n\n", "\u2029"):
                 with self.subTest(opener=opener, closer=closer, gap=gap):
-                    lines = ("Open the hatch.", "Keep it level.", "Now slide it back.")
+                    lines = ("Open the hatch.", "I will hold it level.", "Now slide it back.")
                     source = opener + gap.join(lines) + closer
                     self.assertEqual([], spoken_spans(source, "paired_quotes"))
                     rows = [dict(text=t, speaker="ADA") for t in lines]
@@ -2604,7 +2604,7 @@ class MarkEntriesTest(_ScannerTestCase):
                 self.assertIs(marked[-1].get("spoken"), False)
 
     def test_unreopened_speech_requires_all_rows_to_agree(self):
-        lines = ("Are you ready?", "Rain beat against the roof.", "I am ready.")
+        lines = ("Are you ready?", "I can hear the rain.", "I am ready.")
         for opener, closer in (("「", "」"), ("“", "”"), ('"', '"')):
             for intact in (False, True):
                 source = (opener + lines[0] + (closer if intact else "") + "\n\n"
@@ -2647,36 +2647,42 @@ class MarkEntriesTest(_ScannerTestCase):
     def test_check_every_clause_before_extending_a_speech(self):
         for middle, keep in (
                 ("The ramp rattled. ha dicho Julia.", False),
-                ("The ramp rattled; the bell rang! she murmured quietly.", True),
+                ("The ramp rattled; the bell rang! she murmured quietly.", False),
                 ("The ramp rattled, ha respondido Rosa. We waited.", False),
                 ("Rosa ha dicho con firmeza.", False),
                 ("Bruna ha dicho con firmeza.", False),
-                ("Bruna ha dicho la verdad.", True),
-                ("He called for help twice.", True),
+                ("Bruna ha dicho la verdad.", False),
+                ("I will hold it steady.", True),
+                ("I will hold it steady。 Ada muttered softly.", False),
+                ("We could leave. と光が叫んだ。", False),
+                ("I ragazzi esclamarono.", False),
+                ("Luca borbottò a Pia.", False),
+                ("Keep it level.", False),
+                ("Bring the key.", False),
+                ("Rain beat against the roof.", False),
+                ("He called for help twice.", False),
                 ("répondit-elle.", False),
                 ("murmura-t-elle.", False),
                 ("demanda-t-il.", False),
                 ("The oar creaked！ répondit-elle.", False),
                 ("B. Maren said.", False),
-                ("The ramp rattled. she called Sally.", True),
-                ("The ramp rattled. I called for help twice.", True),
-                # The default reader misses these reports. The lexical
-                # reader keeps them inside the speech. Pin the reader gaps.
-                ("艾达低声说道。", True),
-                ("と梓が応じた。", True),
+                ("The ramp rattled. she called Sally.", False),
+                ("The ramp rattled. I called for help twice.", False),
+                ("艾达低声说道。", False),
+                ("と梓が応じた。", False),
                 ("The oar creaked。 ha dicho Celia.", False),
-                ("The oar creaked！she murmured softly.", True),
+                ("The oar creaked！she murmured softly.", False),
                 ("The oar creaked？ ha respondido Rosa.", False),
                 ("Rosa ha dicho con firmeza. The bell rang.", False),
-                ("The bell rang. と梓が応じた。 We waited.", True),
-                ("The bell rang. 艾达低声说道。 We waited.", True),
-                ("The oar creaked。 she called Sally.", True),
+                ("The bell rang. と梓が応じた。 We waited.", False),
+                ("The bell rang. 艾达低声说道。 We waited.", False),
+                ("The oar creaked。 she called Sally.", False),
                 # The default reader overlooks non-word objects, so the
                 # map cannot vouch for these continuations.
                 ("The oar creaked。 she called 911.", False),
                 ("The oar creaked。 she called #.", False),
-                ("とても静かな場所を選ぼう。", True),
-                ("とても風が強かった。", True)):
+                ("とても静かな場所を選ぼう。", False),
+                ("とても風が強かった。", False)):
             with self.subTest(middle=middle):
                 parts = ("Watch the ramp.", middle, "It is moving.")
                 source = "「" + "\n\n".join(parts) + "」" + '\n\n"One." "Two." "Three." "Four." "Five."'
@@ -2689,7 +2695,7 @@ class MarkEntriesTest(_ScannerTestCase):
                 self.assertEqual((after, changes), (auto["entries"], auto["narration_changes"]))
 
     def test_continuation_requires_lexical_speech_for_the_entire_range(self):
-        parts = ("Wait here.", "Bring the key.", "Meet me upstairs.")
+        parts = ("Wait here.", "We will need the key.", "Meet me upstairs.")
         source = "「" + "\n\n".join(parts) + "」"
         rows = [dict(text=t, speaker="ELI", type="SPOKEN") for t in parts]
         regions = analyze_outer_quote_regions(source)["regions"]
@@ -2705,20 +2711,64 @@ class MarkEntriesTest(_ScannerTestCase):
                 after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
                 self.assertEqual(["ELI", expected, expected], [r["speaker"] for r in after])
 
+    def _assert_continuation_map(self, parts, keep, prefix=""):
+        source = prefix + "「" + "\n\n".join(parts) + "」" + '\n\n"One." "Two." "Three." "Four." "Five."'
+        rows = [dict(text=t, type="SPOKEN", speaker="ELI") for t in parts]
+        marked, after, changes = [], [], []
+        for index, row in enumerate(rows):
+            start = source.index(row["text"])
+            located = dict(row, source_span=[start, start + len(row["text"])])
+            if not index or keep:
+                marked.append(dict(located, dialogue_ambiguity="other_convention"))
+                after.append(marked[-1])
+            else:
+                marked.append(dict(located, spoken=False))
+                after.append(dict(marked[-1], speaker="NARRATOR"))
+                changes.append(dict(type="source_narration", before="ELI", after="NARRATOR"))
+        forced = mark_entries(rows, source, "paired_quotes")
+        self.assertEqual(marked, forced)
+        self.assertEqual((after, changes), apply_source_narration(forced))
+        self.assertEqual(dict(entries=after, convention="paired_quotes", located=len(rows), spoken=0,
+                              ambiguous=len(rows) - len(changes), speaker_changes=[], narration_changes=changes),
+                         apply_dialogue_map(rows, source))
+
     def test_shared_reader_gaps_inside_a_continuous_speech(self):
-        for tag in ("と葵は答えた。", "と葵が答えた。", "と葵も答えた。", "她轻声说。", "艾达问道。", "미나가 답했다."):
+        first, last = "Keep the ferry within sight.", "Meet me at the south landing."
+        for tag in ("と葵は答えた。", "と葵が答えた。", "と葵も答えた。", "她轻声说。", "艾达问道。", "미나가 답했다.",
+                    "と悠斗は答えた。", "许舟低声答道。", "The tiller shook。 Ada muttered softly.",
+                    "perguntou a vizinha.", "rispose la vicina.", "The porter said a word."):
             with self.subTest(tag=tag):
-                source = f"「Wait here.\n\n{tag}\n\nMeet me upstairs.」"
+                source = f"「{first}\n\n{tag}\n\n{last}」"
                 regions = analyze_outer_quote_regions(source)["regions"]
                 self.assertEqual(["SPOKEN"] * 3, [r["type"] for r in regions])
-                self.assertFalse(dialogue_spans.is_quote_reporting_tag(tag))
+                self._assert_continuation_map((first, tag, last), False)
+                intact = f"「{first}」\n\n{tag}\n\n「{last}」"
                 rows = [dict(r, speaker="ELI") for r in regions]
-                after, changes = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
-                self.assertEqual([], changes)
-                self.assertEqual(["ELI"] * 3, [r["speaker"] for r in after])
-                intact = f"「Wait here.」\n\n{tag}\n\n「Meet me upstairs.」"
                 after, _ = apply_source_narration(mark_entries(rows, intact, "paired_quotes"))
                 self.assertEqual("NARRATOR", after[1]["speaker"])
+        self._assert_continuation_map((first, "We can wait.", last), True)
+        self._assert_continuation_map((first, last), True)
+
+    def test_merging_a_report_into_an_outer_row_cannot_hide_it(self):
+        first, tag, last = "Hold tight.", "と悠斗は答えた。", "Meet me there."
+        for parts in ((first, tag + "\n\n" + last), (first + "\n\n" + tag, last)):
+            with self.subTest(parts=parts):
+                rows = [dict(text=t, speaker="ELI") for t in parts]
+                source = "「" + "\n\n".join(parts) + "」"
+                mapped, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
+                self.assertEqual("NARRATOR", mapped[-1]["speaker"])
+        self._assert_continuation_map((first, last), True)
+
+    def test_manner_phrase_still_hides_a_spanish_direct_object(self):
+        first = "Escucha lo que pasó."
+        self._assert_continuation_map((first, "Bruna ha dicho con firmeza la verdad."), False)
+        self._assert_continuation_map((first, "Bruna ha dicho con firmeza."), False)
+        self._assert_continuation_map((first, "Bruna ha dicho la verdad."), True)
+
+    def test_earlier_printed_label_still_blocks_a_later_continuation(self):
+        parts = ("Keep the ferry within sight.", "Meet me at the south landing.")
+        self._assert_continuation_map(parts, False, 'IVO: "A pebble."\n\n')
+        self._assert_continuation_map(parts, True, "A pebble fell.\n\n")
 
     def test_same_voice_damage_and_a_row_crossing_the_close(self):
         # Owner decision pending on #3048. Without the two inner marks a
@@ -2730,6 +2780,9 @@ class MarkEntriesTest(_ScannerTestCase):
             after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
             self.assertEqual(expected, after[1]["speaker"])
             self.assertEqual(parts[1], source[slice(*after[1]["source_span"])])
+        self._assert_continuation_map((parts[0], "The guard bawled his reply.", parts[2]), False)
+        self._assert_continuation_map((parts[0], "The porter said a word.", parts[2]), False)
+        self._assert_continuation_map(("Stay here.", parts[1], parts[2]), False)
         source = "「Wait beside the door.\n\nBring the cart.」\n\nRain began to fall."
         rows = [dict(text=t, speaker="ELI") for t in
                 ("Wait beside the door.", "Bring the cart.\n\nRain began to fall.")]
@@ -6903,6 +6956,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
 
         lead = '"Ah\n"q" Yes," Maren said. "Stand by the bridge.\n\n"The “turnstile" '
         for reply, release in (
+                ('"West Pier!" she said, was the title carved into the beam.', False),
+                ('"West Pier!" she said — was the title carved into the beam.', False),
+                ('"West Pier!" she said, reaching for the cleat.', False),
+                ('"West Pier!" she said.', True),
                 ('"Copper Moon"', False),
                 ('"Copper Moon" "Frost Bell" were the labels on the two drawers.', False),
                 ('"Copper Moon" "Frost Bell" "Quiet Bridge" were the labels.', False),
