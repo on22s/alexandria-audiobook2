@@ -99,16 +99,17 @@ def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reaso
     """Keep model text in the private response log only, never the task log."""
     from generate_script import _rotate_log_if_large, get_response_log_path
     try:
+        # Keep one escaped line per entry, including unsupported JSON content parts.
+        excerpt = (json.dumps(content[:MAX_LOGGED_REPLY_CHARS]) if isinstance(content, str)
+                   else json.dumps(content)[:MAX_LOGGED_REPLY_CHARS])
         path = get_response_log_path("llm_responses.log")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with file_lock(path):
             if not os.environ.get("ALEXANDRIA_RUN_ID"):
                 _rotate_log_if_large(path)
             with open(path, "a", encoding="utf-8") as stream:
-                # Escape line breaks so a reply cannot inject another log entry.
-                stream.write(f"\nCAST | {window_label} | attempt {attempt}/{max_attempts} | {reason} | "
-                             f"{json.dumps(content[:MAX_LOGGED_REPLY_CHARS])}\n")
-    except (OSError, ValueError) as exc:
+                stream.write(f"\nCAST | {window_label} | attempt {attempt}/{max_attempts} | {reason} | {excerpt}\n")
+    except (OSError, ValueError, TypeError, RecursionError) as exc:
         print(f"WARNING: cast response logging failed ({type(exc).__name__})", file=sys.stderr)
 
 
@@ -147,6 +148,10 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
             # length stop keeps the documented discard-and-ask-again policy.
             reason = "length"
             on_discard(finish_reason)
+            if attempt == max_attempts:
+                cutoff = getattr(getattr(choices[0], "message", None), "content", None)
+                if cutoff is not None:
+                    log_malformed_cast_reply(cutoff, window_label, attempt, max_attempts, reason)
             print(f"attempt {attempt}/{max_attempts}: reply hit max_tokens={max_tokens}; discarded",
                   file=sys.stderr)
             continue
@@ -158,15 +163,22 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
             # keep-the-previous-cast path both callers already implement (#2276).
             raise RuntimeError("cast list call returned no choices or no message")
         if require_stop and finish_reason != "stop":
-            raise ValueError(f"Cast window did not complete (finish_reason={finish_reason!r})")
+            log_malformed_cast_reply(finish_reason, window_label, attempt, max_attempts, "unexpected finish reason")
+            raise ValueError(f"{window_label} did not complete")
         content = getattr(message, "content", None)
-        if not isinstance(content, str):
-            content = ""
-        try:
-            return parse_cast_list(content), r, attempt
-        except (ValueError, RecursionError) as exc:
-            reason = ("invalid JSON" if isinstance(exc, (json.JSONDecodeError, RecursionError))
-                      else "invalid cast entries")
+        if content is None:
+            reason = "missing content"
+        elif not isinstance(content, str):
+            kind = {list: "list", dict: "object", bool: "boolean", int: "number", float: "number"}
+            reason = f"invalid {kind.get(type(content), 'nontext')} content"
+        elif not content:
+            reason = "empty content"
+        else:
+            try:
+                return parse_cast_list(content), r, attempt
+            except (ValueError, RecursionError) as exc:
+                reason = ("invalid JSON" if isinstance(exc, (json.JSONDecodeError, RecursionError))
+                          else "invalid cast entries")
         on_discard(finish_reason)
         log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason)
     record_failure("cast_reply_failed", task="cast_list", category=reason.lower().replace(" ", "_"),
@@ -298,10 +310,13 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         contribution, response, attempts = request_cast_list(
             client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
             window=len(windows) + 1, windows=count, on_discard=discarded.append)
-        cast, refused = merge_cast_window(cast, contribution)
+        try:
+            cast, refused = merge_cast_window(cast, contribution)
+        except ValueError as exc:
+            label = f"Cast window {len(windows) + 1}/{count}"
+            log_malformed_cast_reply(str(exc), label, attempts, MAX_ATTEMPTS, "cast admission refused")
+            raise ValueError(f"{label} has invalid names or aliases") from None
         dropped.extend(refused)
-        for alias, name, reason in refused:
-            report(f"Dropped alias {alias} from {name}: {reason}.")
         usage = getattr(response, "usage", None)
         suspect = get_suspect_prompt_tokens(messages, usage)
         if suspect:
@@ -336,6 +351,10 @@ def get_cast_list_path_for_digest(source_sha256, data_dir):
     return os.path.join(data_dir, CAST_LISTS_DIRNAME, f"{source_sha256}.json")
 
 
+class _CastAdmissionError(ValueError):
+    """Keep validation detail for the editor, separate from source and write errors."""
+
+
 def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None):
     """Validate and write atomically, then return any identity collisions.
 
@@ -345,7 +364,10 @@ def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None)
     lock=False.
     """
     from three_pass_generate import get_cast_from_data
-    collisions = get_cast_from_data(cast)["identity_collisions"]
+    try:
+        collisions = get_cast_from_data(cast)["identity_collisions"]
+    except ValueError as exc:
+        raise _CastAdmissionError(str(exc)) from exc
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     if not lock:
         if source_guard:
@@ -382,7 +404,7 @@ def main(argv=None):
     from core import llm_timeout_seconds
     import httpx2
     import openai
-    from llm_provider import classify_llm_error, make_run_client
+    from llm_provider import MissingAPIKeyError, classify_llm_error, make_run_client
     from lmstudio_settings import get_active_llm_config
     from three_pass_generate import get_prepared_source
     from utils import get_app_config_path, get_runtime_data_dir
@@ -431,7 +453,14 @@ def main(argv=None):
     try:
         from llm_request_budget import (get_request_limits, get_suspect_prompt_tokens,
                                         get_suspect_prompt_tokens_message, get_usage_count)
-        client = make_run_client(config, llm, llm_timeout_seconds())
+        try:
+            client = make_run_client(config, llm, llm_timeout_seconds())
+        except MissingAPIKeyError:
+            print("Error: This endpoint needs an API key. Add a key to the LLM profile and try again.")
+            return 1
+        except (ValueError, httpx2.InvalidURL):
+            print("Error: Could not set up the cast provider. Check the base URL and LLM profile settings.")
+            return 1
         started = time.time()
         limits = get_request_limits(llm)
         if settings["incremental"]:
@@ -501,8 +530,6 @@ def main(argv=None):
         "elapsed_s": round(time.time() - started, 1)}
     cast, legacy_dropped = get_cast_without_refused_aliases(cast)
     dropped.extend(legacy_dropped)
-    for alias, name, reason in legacy_dropped:
-        print(f"Dropped alias {alias} from {name}: {reason}.")
     if dropped:
         provenance["dropped_aliases"] = [
             {"alias": alias, "name": name, "reason": reason} for alias, name, reason in dropped]
@@ -514,6 +541,13 @@ def main(argv=None):
 
     try:
         save_cast_list(args.out, cast, provenance, source_guard=require_current_source)
+    except _CastAdmissionError as exc:
+        if not cast:
+            print("Error: cast publication refused: the cast is empty.")
+        else:
+            log_malformed_cast_reply(str(exc), "Cast window 1/1", attempts, MAX_ATTEMPTS, "cast admission refused")
+            print("Error: cast publication refused: invalid names or aliases.")
+        return 1
     except ValueError as exc:
         print(f"Error: cast publication refused: {exc}")
         return 1
@@ -524,6 +558,9 @@ def main(argv=None):
         print(f"Error: could not save the cast list ({type(exc).__name__}). "
               "Check the output location and retry.")
         return 1
+    # A later window or the final validation can still refuse these labels.
+    for alias, name, reason in dropped:
+        print(f"Dropped alias {alias} from {name}: {reason}.")
     print(f"Cast list: {len(cast)} characters -> {os.path.basename(args.out)}")
     return 0
 

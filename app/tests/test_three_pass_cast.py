@@ -208,7 +208,9 @@ class RequestCastTests(unittest.TestCase):
 
     def test_every_attempt_truncated_raises_naming_the_cause_not_a_json_error(self):
         client = _ScriptedClient([_reply(_LOOP, "length")] * 3)
-        with contextlib.redirect_stderr(io.StringIO()):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("generate_script.get_response_log_path", return_value=os.path.join(tmp, "responses.log")), \
+                contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, "finish_reason=length"):
                 request_cast(client, "m", "text", 8000, max_attempts=3)
         self.assertEqual(3, client.calls)
@@ -268,7 +270,7 @@ class RequestCastTests(unittest.TestCase):
         client = _ScriptedClient([_reply(None, "stop")] * 2)
         with tempfile.TemporaryDirectory() as tmp, \
                 patch("generate_script.get_response_log_path", return_value=os.path.join(tmp, "responses.log")), \
-                self.assertRaisesRegex(ValueError, "invalid JSON"):
+                self.assertRaisesRegex(ValueError, "missing content"):
             request_cast(client, "m", "text", 8000, max_attempts=2)
         self.assertEqual(2, client.calls)
 
