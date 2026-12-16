@@ -13448,11 +13448,6 @@
     , "tests.test_pitch_profile_matrix.PitchProfileMatrixTests.test_row_validation_rejects_duplicates_and_recomputes_measurement"
     , "tests.test_pitch_profile_matrix.PitchProfileMatrixTests.test_summary_reports_dispersion_and_threshold_disagreement"
   ]
-  , "test_plain_text_skip": [
-    "tests.test_plain_text_skip.PlainTextSkipTests.test_auto_skip_refuses_possible_turns_but_resumes_matched_prose"
-    , "tests.test_plain_text_skip.PlainTextSkipTests.test_skip_preserves_ambiguous_quotes_and_carried_depth"
-    , "tests.test_plain_text_skip.PlainTextSkipTests.test_skip_requires_a_quote_convention_and_no_carried_turn"
-  ]
   , "test_playback_sequence_epochs_js": [
     "tests.test_playback_sequence_epochs_js.PlaybackSequenceEpochJsTests.test_active_run_error_and_rejection_skip_once_and_complete_normally"
     , "tests.test_playback_sequence_epochs_js.PlaybackSequenceEpochJsTests.test_an_explicit_empty_trim_plan_fails_closed"

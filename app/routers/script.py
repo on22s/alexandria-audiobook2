@@ -118,12 +118,7 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from dialogue_spans import (_DASH_REPORTING_VERBS, DASH_LINE, LABEL_LINE, detect_convention,
-                            get_other_speech_spans, spoken_spans)
-from pass_quality import (_is_quote_free_trailing_narration, _REPORTING_SUBJECT,
-                          _ROLE_REPORT_COMPETING_SPEECH_RE,
-                          analyze_outer_quote_regions,
-                          get_checkpoint_segment_cut,
+from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut,
                           get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
                           index_head_check,
@@ -5937,59 +5932,6 @@ def _recovery_boundary_guard(snapshot):
     return guard
 
 
-# The convention detector picks a winner even in a mixed book. A competing
-# turn can start before the failed chunk, below the detector's count floor.
-_SKIP_LABEL = re.compile(r"^[\w.'’\-]+(?:[ \t]+[\w.'’\-]+){0,4}[ \t]*(?:\([^)]*\)|\[[^]]*\])?[ \t]*[:：](?!\d)")
-_SKIP_REPORT = re.compile(rf"\b(?:{_DASH_REPORTING_VERBS})\b", re.IGNORECASE)
-
-
-def _has_skip_turn_marker(text):
-    if LABEL_LINE.search(text):
-        return True
-    for line in text.splitlines():
-        line = line.lstrip()
-        if line and (unicodedata.category(line[0]) == "Pd" or _SKIP_LABEL.match(line)):
-            return True
-    return False
-
-
-def _is_plain_skip_narration(checkpoint, records):
-    """Only a quote-mark book can vouch for a plain gap between turns."""
-    failed = checkpoint["failed"]
-    source = failed["source"]
-    if not records or not checkpoint["fingerprint"].get("source_sha256"):
-        return False
-    if not _is_quote_free_trailing_narration(source) or any(
-            c in "＂‹›‚‛‟〝〞〟＇" or unicodedata.category(c) in ("Pi", "Pf") and c != "’" for c in source):
-        return False
-    # An unmarked reply or an inverted tag can outlive the punctuation
-    # that introduced it. Do not require a tag to end the sentence.
-    if (_SKIP_REPORT.search(source) or _ROLE_REPORT_COMPETING_SPEECH_RE.search(source)
-            or re.search(rf",\s+\w+ed\s+{_REPORTING_SUBJECT}\b", source)
-            or re.search(r"[?？]\s*\n|[.!?…。！？]\s*[-‐‑‒–—―]", source)
-            or re.search(r"(?<!\d)[:：]", source)):
-        return False
-
-    # This reader verifies the prepared text against the run's fingerprint.
-    book = get_pass2_recovery_source(checkpoint)
-    convention = detect_convention(book)
-    if convention != "paired_quotes" or _has_skip_turn_marker(book) or get_other_speech_spans(book, convention):
-        return False
-
-    # The chunker strips paragraph edges and joins paragraphs with two
-    # newlines. Walk the admitted prefix so repeated text maps to its own cut.
-    start = end = 0
-    for record in records[:failed["chunk"]]:
-        for index, paragraph in enumerate(record["text"].split("\n\n")):
-            offset = book.find(paragraph, end)
-            if offset < 0 or book[end:offset].strip():
-                return False
-            if index == 0:
-                start = offset
-            end = offset + len(paragraph)
-    return not any(a < end and start < b for a, b in spoken_spans(book, convention, strip_edges=False))
-
-
 def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                           *, pass_fallback=False, admission_selection=None,
                           admission_snapshot=None):
@@ -6109,15 +6051,6 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
                            for r in marks["regions"] if r.get("text", "").strip()]
-                # Only plain text outside a carried speech can supply its own row.
-                source = failed["source"]
-                if DASH_LINE.search(source) and _is_quote_free_trailing_narration(source):
-                    # A dash-only split does not establish a quote convention.
-                    entries = []
-                elif (not marks["regions"] and not marks["initial_depth"]
-                      and not is_marks_split_unvouched(chunk_analysis or marks)
-                      and _is_plain_skip_narration(checkpoint, admitted_records)):
-                    entries = [{"type": "NARRATOR", "text": source}]
             # The run's bracket choice (#2808), read and applied as generation
             # does: the gate reads its view, and the saved rows carry the role.
             system_analysis = chunk_analysis
