@@ -610,7 +610,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assert_pause_reply(chunk, rows, valid, exact=False, counted=valid and system, system=system)
 
         chunk = "Mara turned. “Hold…”“…”“……”“…”“…?” she said."
-        for middle in ("……", "…"):
+        for middle in ("……", "…", "……!"):
             rows = [*narrated("Mara turned."), {"type": "SPOKEN", "text": "Hold……"},
                     {"type": "SPOKEN", "text": middle}, {"type": "SPOKEN", "text": "……?"}, *narrated("she said.")]
             self.assert_pause_reply(chunk, rows, middle == "……", exact=False)
