@@ -681,19 +681,30 @@ class AutoQuoteGateTests(unittest.TestCase):
                 turns = [first, middle, last, *([after] if after else [])]
                 chunk = f"Tamar stepped forward. {''.join(opener + turn + closer for turn in turns)} she called."
                 for system in (False, True):
-                    for spoken in (["".join(turns)], turns):
+                    # A space the source does not have changes no mark's order or owner.
+                    for spoken in (["".join(turns)], turns, [" ".join(turns)]):
                         rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
                                 *narrated("she called.")]
                         # Joining two worded turns into one row is refused live on main as well.
                         live = not after or len(spoken) > 1
                         self.assert_pause_reply(chunk, rows, live, exact=True, counted=True, system=system)
+                    # The same before a joined run. Only the live gate is
+                    # pinned here: resume refuses this spelling on main too.
+                    rows = [*narrated("Tamar stepped forward."),
+                            {"type": "SPOKEN", "text": turns[0] + " " + "".join(turns[1:])}, *narrated("she called.")]
+                    self.params.model_system = system
+                    analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+                    with self.subTest(chunk=chunk, rows=rows, system=system, path="live"):
+                        report = worker.validate_segment_for_params(chunk, rows, self.params, analysis)
+                        self.assertEqual(not after, report["passed"], report["findings"])
 
     def test_grouped_row_keeps_each_source_gap(self):
         # A space between two source turns stays in the reply, as a space
         # or a row boundary. Closing it cannot show which marks are whose.
         chunk = "Tamar stepped forward. 「Gale…」「…」 「…?」 she called."
         for system in (False, True):
-            for spoken, accepted in ((["Gale…… …?"], True), (["Gale……", "…?"], True), (["Gale………?"], False)):
+            for spoken, accepted in ((["Gale…… …?"], True), (["Gale… … …?"], True), (["Gale……", "…?"], True),
+                                     (["Gale………?"], False)):
                 rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
                         *narrated("she called.")]
                 self.assert_pause_reply(chunk, rows, accepted, exact=accepted, counted=accepted, system=system)
