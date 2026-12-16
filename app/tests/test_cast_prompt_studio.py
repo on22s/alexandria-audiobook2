@@ -100,7 +100,7 @@ assert.strictEqual(persisted.prompts.cast_preset,'default');assert.strictEqual(p
             self.assertEqual('synthetic', saved['prompts']['cast_preset'])
             self.assertEqual(PRESET, {k: v for k, v in saved['prompts']['cast_prompt_presets'][0].items() if k != 'description'})
 
-    def test_selected_incremental_preset_reaches_cli_and_preserves_old_cast_on_bad_reply(self):
+    def test_selected_incremental_preset_saves_only_if_some_cast_was_accepted(self):
         config = {**CONFIG, 'generation': {'cast_list_incremental': True, 'cast_list_source_chars': 4}}
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory)/'book.txt', Path(directory)/'cast.json'
@@ -112,11 +112,20 @@ assert.strictEqual(persisted.prompts.cast_preset,'default');assert.strictEqual(p
             self.assertTrue(evidence['complete'])
             self.assertTrue(all(r['messages'][0]['content'].startswith(PRESET['incremental_prompt']) for r in client.requests))
             previous = out.read_bytes()
-            client = fixtures.Client([fixtures.ALICE] + ['malformed'] * cast_list.MAX_ATTEMPTS)
+            refused = ['malformed'] * cast_list.MAX_ATTEMPTS
             with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                client = fixtures.Client(refused * 2)
                 self.assertEqual(1, self.run_main(source, out, client, config=config))
+                self.assertEqual(previous, out.read_bytes())
+
+                client = fixtures.Client([fixtures.ALICE] + refused)
+                self.assertEqual(0, self.run_main(source, out, client, config=config))
             self.assertEqual(1 + cast_list.MAX_ATTEMPTS, len(client.requests))
-            self.assertEqual(previous, out.read_bytes())
+            partial = json.loads(out.read_bytes())
+            self.assertEqual(fixtures.ALICE, partial['cast'])
+            self.assertFalse(partial['provenance']['complete'])
+            self.assertEqual('synthetic', partial['provenance']['prompt_preset'])
+            self.assertEqual('refused', partial['provenance']['windows'][1]['status'])
 
     def test_custom_manual_and_http_requests_match_with_complete_roster(self):
         from llm_provider import ManualClient, ConfiguredOpenAI

@@ -3246,7 +3246,7 @@
     , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_missing_selected_preset_refuses_before_model_and_preserves_old_cast"
     , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_saved_cast_presets_round_trip_and_survive_older_config_clients"
     , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_schema_retains_cast_preset_and_bounds_text"
-    , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_selected_incremental_preset_reaches_cli_and_preserves_old_cast_on_bad_reply"
+    , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_selected_incremental_preset_saves_only_if_some_cast_was_accepted"
     , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_selected_whole_book_prompt_and_provenance_reach_cli"
     , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_whole_book_prompt_budget_refuses_before_model_and_preserves_cast"
   ]
