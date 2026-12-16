@@ -605,7 +605,7 @@ class IncrementalCastTests(unittest.TestCase):
                 partial = Path(str(out) + '.partial.json')
                 replies = [ALICE, *middle, *final]
 
-                def change_source(count):
+                def change_source(count, source=source, replies=replies):
                     if count == len(replies):
                         source.write_text('changed', encoding='utf8')
 
