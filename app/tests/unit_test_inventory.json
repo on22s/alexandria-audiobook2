@@ -2170,6 +2170,9 @@
     "tests.test_book_preflight_ownership.BookPreflightOwnershipTests.test_failed_registration_or_receipt_publish_releases_pending_claim"
     , "tests.test_book_preflight_ownership.BookPreflightOwnershipTests.test_real_child_cancel_keeps_claim_until_child_reaped"
   ]
+  , "test_book_read_faults": [
+    "tests.test_book_read_faults.BookReadFaultTests.test_reads_report_busy_and_damaged_books_and_recover_after_release"
+  ]
   , "test_book_recovery_archive": [
     "tests.test_book_recovery_archive.BookRecoveryArchiveTests.test_aliased_root_is_refused_before_state_read"
     , "tests.test_book_recovery_archive.BookRecoveryArchiveTests.test_archive_accepts_empty_artifact_with_zero_reserved_bytes"
@@ -13436,6 +13439,10 @@
     , "tests.test_pitch_profile_matrix.PitchProfileMatrixTests.test_octave_flags_are_explicit_leads_not_ground_truth"
     , "tests.test_pitch_profile_matrix.PitchProfileMatrixTests.test_row_validation_rejects_duplicates_and_recomputes_measurement"
     , "tests.test_pitch_profile_matrix.PitchProfileMatrixTests.test_summary_reports_dispersion_and_threshold_disagreement"
+  ]
+  , "test_plain_text_skip": [
+    "tests.test_plain_text_skip.PlainTextSkipTests.test_skip_distinguishes_plain_text_from_uncertain_or_carried_speech"
+    , "tests.test_plain_text_skip.PlainTextSkipTests.test_skip_preserves_plain_text_and_resumes_after_the_failed_chunk"
   ]
   , "test_playback_sequence_epochs_js": [
     "tests.test_playback_sequence_epochs_js.PlaybackSequenceEpochJsTests.test_active_run_error_and_rejection_skip_once_and_complete_normally"

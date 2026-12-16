@@ -118,7 +118,8 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut,
+from pass_quality import (_is_quote_free_trailing_narration, analyze_outer_quote_regions,
+                          get_checkpoint_segment_cut,
                           get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
                           index_head_check,
@@ -234,7 +235,8 @@ from review_script import (get_review_batching, get_review_entry_windows,
                            get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
                            DEFAULT_CONTEXT_ENTRIES)
 from utils import atomic_json_write, safe_load_json, secure_filename
-from voice_storage import raise_book_fault as _raise_script_book_fault, translate_voice_storage_errors
+from voice_storage import (raise_book_fault as _raise_script_book_fault, translate_book_storage_errors,
+                           translate_voice_storage_errors)
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -6050,6 +6052,13 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
                            for r in marks["regions"] if r.get("text", "").strip()]
+                # No regions can also mean unresolved single quotes. Only
+                # plain text outside a carried speech can supply its own row.
+                source = failed["source"]
+                if (not marks["regions"] and not marks["initial_depth"]
+                        and not is_marks_split_unvouched(chunk_analysis or marks)
+                        and "＂" not in source and _is_quote_free_trailing_narration(source)):
+                    entries = [{"type": "NARRATOR", "text": source}]
             # The run's bracket choice (#2808), read and applied as generation
             # does: the gate reads its view, and the saved rows carry the role.
             system_analysis = chunk_analysis
@@ -6223,7 +6232,8 @@ def _require_failed_unit(chunk):
 @router.get("/api/generate_script/recovery/detail")
 async def generate_script_recovery_detail():
     """The failed chunk in full: attempts, source, prompt, retry profile."""
-    return await asyncio.to_thread(ensure_script_recovery_response, detail_only=True)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(ensure_script_recovery_response, detail_only=True)
 
 
 @router.post("/api/generate_script/inject")
@@ -8047,7 +8057,8 @@ async def get_annotated_script():
     No SPA caller - intentionally kept as a programmatic/curl-accessible
     read endpoint (exercised by test_api.py's test_get_annotated_script).
     """
-    return await asyncio.to_thread(_get_annotated_script_sync)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_annotated_script_sync)
 
 
 def _get_annotated_script_sync():
@@ -8060,7 +8071,8 @@ def _get_annotated_script_sync():
 
 @router.get("/api/annotated_script/diff")
 async def get_annotated_script_diff():
-    return await asyncio.to_thread(_ensure_annotated_script_diff)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_annotated_script_diff)
 
 
 def _ensure_annotated_script_diff(*, expected_source_sha256=None):

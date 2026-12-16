@@ -7,7 +7,7 @@ from review_report import get_review_report_info, apply_review_report_explanatio
 from completed_review_receipt import get_review_progress_paths
 from book_state_transaction import (ensure_book_state, reuse_book_state,
     get_book_operation_identity, get_book_operation_token, get_book_snapshot, get_book_snapshot_token)
-from voice_storage import raise_book_fault
+from voice_storage import raise_book_fault, translate_book_storage_errors
 from chunk_status_journal import get_chunk_state_file_version, get_chunk_status_journal_path
 from task_ownership import ensure_startup_recovery
 from windows_subprocess_owner import WindowsOwnerCleanupError
@@ -429,7 +429,8 @@ def get_audio_repair_options(chunks):
 
 @router.get("/api/chunks/repair_options")
 async def get_audio_repair_options_endpoint(expected_book_token: Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]):
-    return await asyncio.to_thread(_get_audio_repair_options_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_audio_repair_options_sync, expected_book_token)
 
 
 def _get_audio_repair_options_sync(expected_book_token):
@@ -507,7 +508,8 @@ async def get_audiobook(request: Request = None):
 
 @router.get("/api/chunks/playback_plan")
 async def get_playback_plan():
-    return await asyncio.to_thread(_ensure_playback_plan)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_playback_plan)
 
 
 def _ensure_playback_plan():
@@ -535,7 +537,8 @@ def _ensure_playback_plan():
 
 @router.get("/api/chunks/playback_gap")
 async def get_playback_gap(from_id: int, to_id: int):
-    return await asyncio.to_thread(_ensure_playback_gap, from_id, to_id)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_playback_gap, from_id, to_id)
 
 
 def _ensure_playback_gap(from_id, to_id):
@@ -556,7 +559,8 @@ def _ensure_playback_gap(from_id, to_id):
 
 @router.get("/api/chunks")
 async def get_chunks():
-    return await asyncio.to_thread(_ensure_chunk_listing)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_chunk_listing)
 
 
 def _ensure_chunk_listing():
@@ -893,7 +897,8 @@ def _ensure_editor_chunks():
 
 @router.get("/api/audio/estimate")
 async def get_audio_estimate():
-    return await asyncio.to_thread(_ensure_audio_estimate)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_audio_estimate)
 
 
 def _ensure_audio_estimate():
@@ -940,7 +945,8 @@ def get_chunk_audio_durations(chunks):
 
 @router.get("/api/chunks/status")
 async def get_chunk_status_snapshot(revision: Annotated[Optional[str], Query(max_length=64)] = None):
-    return await asyncio.to_thread(_ensure_chunk_status_snapshot, revision)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_chunk_status_snapshot, revision)
 
 
 def _ensure_chunk_status_snapshot(revision):
@@ -960,7 +966,8 @@ def get_editor_book_identity(root):
 
 @router.get("/api/chunks/quality")
 async def get_editor_quality(expected_book_token: Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]):
-    return await asyncio.to_thread(_get_editor_quality_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_editor_quality_sync, expected_book_token)
 
 
 def _get_editor_quality_sync(expected_book_token):
@@ -1525,7 +1532,8 @@ def _ensure_editor_integrity():
 
 @router.get("/api/editor/integrity")
 async def get_editor_integrity():
-    return await asyncio.to_thread(_ensure_editor_integrity)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_ensure_editor_integrity)
 
 
 def get_export_quality_attempt(request, state, *, audacity=False, expected_token=None):
@@ -1554,7 +1562,8 @@ def record_export_quality_error(attempt, error):
 
 @router.get('/api/export_quality')
 async def get_export_quality(expected_book_token: Annotated[str, Query(pattern=r'^[0-9a-f]{64}$')]):
-    return await asyncio.to_thread(_get_export_quality_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_export_quality_sync, expected_book_token)
 
 
 def _get_export_quality_sync(token):
@@ -1580,7 +1589,8 @@ def ensure_export_mastering_context(request, state):
 
 @router.get('/api/export_mastering')
 async def get_export_mastering(expected_book_token: Annotated[str, Query(pattern=r'^[0-9a-f]{64}$')]):
-    return await asyncio.to_thread(_get_export_mastering_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_export_mastering_sync, expected_book_token)
 
 
 def _get_export_mastering_sync(token):
