@@ -49,7 +49,11 @@ _DETERMINISTIC_ERROR_STATUSES = frozenset({400, 401, 403, 404, 405, 410, 413, 42
 
 # The serving experiment also accepts levels outside the Setup dropdown.
 SERVING_EFFORT_LEVELS = ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max")
+# The UI catalog harvester reads this literal for provider diagnostics.
 _REASONING_EFFORT_MESSAGES = {
+    "error.llm.auth": "The provider rejected the credentials. Check the API key and permissions.",
+    "error.llm.not_found": "The provider could not find the requested model or resource.",
+    "error.llm.unsupported_parameter": "The provider does not support a request parameter.",
     "error.llm.effort_levels": "The server rejected the reasoning effort. The server supports: {levels}.",
     "error.llm.effort_unsupported": "The server rejected the reasoning effort. Choose Server default in Setup or check the supported levels.",
     "error.llm.thinking_disabled": "The server has thinking disabled (enable_thinking=false). Choose Server default in Setup or enable thinking on the server.",
