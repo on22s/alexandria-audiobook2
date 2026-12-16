@@ -6262,62 +6262,58 @@ def _get_original_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=F
         rows, cursor, chunk, system_analysis=analysis if model_system else None)
 
 
-def _iter_legacy_pause_rows(rows, chunks, chunks_done, bracket_roles):
-    """Try the same delimiter boundaries as the exact checkpoint walk."""
-    analyses = iter_chunk_quote_analyses(chunks, bracket_roles=bracket_roles)
-    boundaries = set()
-    for index, analysis in enumerate(itertools.islice(analyses, chunks_done)):
-        if analysis.get("auto_quote_pauses"):
-            boundaries.update((index, index + 1))
-    boundaries.difference_update((0, chunks_done))
-    if not boundaries:
-        return
-    variants = (_iter_checkpoint_word_variants(chunk) for chunk in chunks[:chunks_done])
-    seen = set()
-    for variant in zip(*variants, strict=True):
-        get_words = variant[0][0]
-        offsets = list(itertools.accumulate((len(words) for _, words in variant), initial=0))
-        ends = frozenset(offsets[i] for i in boundaries)
-        if (get_words, ends) not in seen:
-            seen.add((get_words, ends))
-            restored = _get_split_narration_rows(rows, get_words, ends)
-            if restored:
-                yield restored
+def _get_saved_range_end(rows, cursor, source, final):
+    if not final:
+        return _get_ordinary_checkpoint_end(rows, cursor, source)
+    saved = " ".join(row.get("text", "") for row in rows[cursor:] if isinstance(row, dict))
+    if any(words(saved) == target for words, target in _iter_checkpoint_word_variants(source)):
+        return len(rows)
+    return None
 
 
-def _get_split_narration_rows(rows, get_words, ends):
-    result = []
+def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
+    """Check complete pauses at their positions in the ordinary word comparison."""
+    source = " ".join(chunks)
+    end = _get_saved_range_end(rows, cursor, source, final)
+    if not any(a.get("auto_quote_pauses") for a in analyses):
+        return end
+    if end is None:
+        # A stripped pause may need the positional reader. Retry on the
+        # original rows, keeping every intervening ordinary range intact.
+        start = 0
+        for index, analysis in enumerate(analyses):
+            if not analysis.get("auto_quote_pauses"):
+                continue
+            if start < index:
+                cursor = _get_ordinary_checkpoint_end(rows, cursor, " ".join(chunks[start:index]))
+                if cursor is None:
+                    return None
+            cursor = _get_exact_chunk_end(rows, cursor, chunks[index], analysis, auto_quote_roles=True)
+            if cursor is None:
+                return None
+            start = index + 1
+        if start == len(chunks) and not final:
+            return cursor
+        return _get_saved_range_end(rows, cursor, " ".join(chunks[start:]), final)
+
+    pauses = []
+    regions = []
     offset = 0
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
-            return None
-        body = row["text"]
-        size = len(get_words(body))
-        if row.get("type") == "NARRATOR" and size > 1 and not row.get("source_label"):
-            # Split only on whitespace. The ordinary exact walk still
-            # compares every word and checks the original pause roles.
-            start = 0
-            index = 0
-            for match in re.finditer(r"\S+", body):
-                count = len(get_words(match[0]))
-                if not count:
-                    continue
-                if index and offset + index in ends:
-                    result.append({**row, "text": body[start:match.start()].rstrip()})
-                    start = match.start()
-                index += count
-            if start:
-                row = {**row, "text": body[start:]}
-        result.append(row)
-        offset += size
-    return result if len(result) > len(rows) else None
+    for chunk, analysis in zip(chunks, analyses, strict=True):
+        pauses.extend((offset + a, offset + b, role) for a, b, role in analysis.get("auto_quote_pauses", ()))
+        regions.extend(analysis["regions"] or [{"type": "NARRATOR", "text": chunk}])
+        offset += len(chunk) + 1
+    if _get_pause_mismatch(source, rows[cursor:end], pauses, False, regions) is not None:
+        return None
+    return end
 
 
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                     bracket_roles=None, model_system=False):
+    cursor = 0
+    ordinary_start = 0
+    ordinary = []
     if auto_quote_roles or model_system:
-        cursor = 0
-        ordinary_start = 0
         analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles,
                                              bracket_roles=bracket_roles)
         for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
@@ -6330,10 +6326,17 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
             spans, freed = _get_auto_quote_gate_spans(
                 analysis.get("system_masked_source", chunk), analysis, auto_quote_roles)
             pause_reading = auto_quote_roles is True and "auto_quote_original" in analysis
-            if not spans and not model_system and not pause_reading:
-                continue
+            if not model_system:
+                # A complete pause adds a role check, not a chunk boundary.
+                # Cut halves still need the edges of their own chunks.
+                pauses = analysis.get("auto_quote_pauses") if pause_reading else None
+                if (not spans and not pause_reading) or (
+                        pauses and pauses[0][0] >= 0 and pauses[-1][1] < len(chunk)
+                        and not _get_original_analysis(analysis).get("auto_quote_spans")):
+                    ordinary.append(analysis)
+                    continue
             if not model_system and ordinary_start < index:
-                start = _get_ordinary_checkpoint_end(segmented, cursor, " ".join(admitted_chunks[ordinary_start:index]))
+                start = _get_ordinary_range_end(segmented, cursor, admitted_chunks[ordinary_start:index], ordinary)
                 if start is None:
                     return False
             end = None
@@ -6355,19 +6358,16 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 # Comparing them as plain words is enough: the Pass 1 gate
                 # already checked those rows before they were saved (#2773).
                 if not model_system:
+                    ordinary.append(analysis)
                     continue
                 end = _get_ordinary_checkpoint_end(segmented, start, chunk, system_analysis=analysis)
                 if end is None:
                     return False
             cursor = end
             ordinary_start = index + 1
-        if ordinary_start:
-            segmented = segmented[cursor:]
-            admitted_chunks = admitted_chunks[ordinary_start:chunks_done]
-            chunks_done = len(admitted_chunks)
-    saved = ' '.join(row.get('text', '') for row in segmented if isinstance(row, dict))
-    source = " ".join(admitted_chunks[:chunks_done])
-    return any(get_words(saved) == target for get_words, target in _iter_checkpoint_word_variants(source))
+            ordinary = []
+    return _get_ordinary_range_end(
+        segmented, cursor, admitted_chunks[ordinary_start:chunks_done], ordinary, final=True) is not None
 
 
 def _get_control_value(controls, key, default):
@@ -6665,13 +6665,6 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system):
         return True
-    if (auto_quote_roles is True and segment_chunk_counts is None and 1 < chunks_done <= len(admitted_chunks)
-            and any(_REPLY_ELLIPSIS.search(chunk) for chunk in admitted_chunks[:chunks_done])):
-        for restored in _iter_legacy_pause_rows(segmented, admitted_chunks, chunks_done, bracket_roles):
-            if _matches_exact_completed_prefix(
-                    restored, admitted_chunks, chunks_done, auto_quote_roles=True,
-                    bracket_roles=bracket_roles, model_system=model_system):
-                return True
     if segment_controls is None:
         return False
     return _matches_accepted_completed_prefix(

@@ -565,6 +565,29 @@ class AutoQuoteGateTests(unittest.TestCase):
                 self.assert_split_recovery(chunks, [previous, rows], 1, kind == role, False)
                 self.assert_split_recovery(chunks, [previous, [*narrated("?"), *rows[1:]]], 1, False, False)
 
+    def test_legacy_joined_speech_keeps_the_ordinary_range_beside_a_pause(self):
+        for left, right, first, last in (("“Hold now!”", "“Wait, listen!”", "Hold now!", "Wait, listen!"),
+                                         ("「赤い扉！」", "『青い扉！』", "赤い扉！", "青い扉！")):
+            for early in (False, True):
+                pause = "「—…！」"
+                chunks = [pause + "\n\n" + left, right] if early else [left, right + "\n\n" + pause]
+                for words in ([first, last], [first + " " + last]):
+                    for role in ("SPOKEN", "NARRATOR"):
+                        rows = [{"type": "SPOKEN", "text": text} for text in words]
+                        rows.insert(0 if early else len(rows), {"type": role, "text": pause})
+                        with self.subTest(chunks=chunks, rows=rows):
+                            self.assert_resume(chunks, None, rows, role == "SPOKEN")
+
+    def test_legacy_system_keeps_narration_boundaries_beside_a_pause(self):
+        for left, right, first, last in (("“Hold now!”", "“Wait, listen!”", "Hold now!", "Wait, listen!"),
+                                         ("The gate shifted.", "Rain fell.", "The gate shifted.", "Rain fell.")):
+            chunks = [left, right + "\n\n「—…！」"]
+            for words in ([first, last], [first + " " + last]):
+                rows = [*narrated(*words), {"type": "SPOKEN", "text": "「—…！」"}]
+                with self.subTest(chunks=chunks, rows=rows):
+                    self.assertEqual(len(words) == 2, pq.is_completed_prefix_matching(
+                        rows, chunks, 2, auto_quote_roles=True, model_system=True))
+
     def test_legacy_narration_can_cross_either_pause_chunk_boundary(self):
         for chunks, narration, swapped, index in (
                 (["“...?” he said. Then", "she left."], "he said. Then she left.", "he said. Then left she.", 0),
