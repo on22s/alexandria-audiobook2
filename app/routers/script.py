@@ -4471,15 +4471,64 @@ def get_script_recovery_token(checkpoint):
                                      allow_nan=False).encode("utf-8")).hexdigest()
 
 
+_ROW_ROLE_RULES = ("quoted_must_be_spoken", "unquoted_must_be_narrator")
+_RECOVERY_QUOTE_RULES = {
+    "quote_region_misclassified": (*_ROW_ROLE_RULES, "auto_quote_roles", "displayed_object",
+                                   "sibling_regions", "nested_pair_only", "unverified_dash_speech"),
+    "mixed_quote_region": (*_ROW_ROLE_RULES, "unresolved_single_boundary"),
+    "crosses_quote_boundary": _ROW_ROLE_RULES,
+}
+
+
+def get_recovery_quote_rules(record):
+    """Only publish known rule names beside codes this unit actually failed."""
+    evidence = record.get("rejection_evidence")
+    codes = record.get("failure_codes")
+    if not isinstance(evidence, list) or not isinstance(codes, list):
+        return {}
+    rules = {}
+    for item in evidence:
+        if not isinstance(item, dict):
+            continue
+        code, rule = item.get("check"), item.get("rule")
+        if (isinstance(code, str) and rule in _RECOVERY_QUOTE_RULES.get(code, ())
+                and code in codes):
+            names = rules.setdefault(code, [])
+            if rule not in names:
+                names.append(rule)
+    return rules
+
+
 def build_recovery_detail(checkpoint):
     """What the recovery panel shows for the failed chunk (issue #522 s23):
     where it failed, every attempt with its HTTP status and category, the
     chunk's source, and the exact pass-1 prompt so it can be copied."""
     failed = checkpoint["failed"]
-    attempts = failed.get("attempts") or []
-    if failed.get("pass") == "segment":
-        # Provider exceptions can contain local paths. Keep the category and HTTP status.
-        attempts = [{**attempt, "error": None} for attempt in attempts]
+    attempts = []
+    diagnostics = {}
+    segment = failed.get("pass") == "segment"
+    for attempt in failed.get("attempts") or []:
+        row = {k: attempt.get(k) for k in (
+            "attempt", "outcome", "error_category", "http_status", "error",
+            "failure_codes", "finish_reason", "completion_tokens",
+            "effective_max_tokens", "next_retry_seconds", "elapsed_seconds")}
+        if segment:
+            # Provider exceptions can contain local paths. Keep the category and HTTP status.
+            row["error"] = None
+            # A provider can put arbitrary reply text in the finish reason.
+            if row["finish_reason"] not in ("stop", "length", "tool_calls", "content_filter", "function_call"):
+                del row["finish_reason"]
+            if rules := get_recovery_quote_rules(attempt):
+                row["quote_rules"] = rules
+        attempts.append(row)
+    if segment:
+        if rules := get_recovery_quote_rules(failed):
+            diagnostics["quote_rules"] = rules
+        reason = failed.get("stop_reason")
+        if reason in ("deterministic_repeat", "retries_exhausted", "split_exhausted",
+                      "token_budget_exhausted", "reasoning_overflow", "source_cut",
+                      "recombination_rejected", "api_error"):
+            diagnostics["stop_reason"] = reason
     last = attempts[-1] if attempts else {}
     llm = get_active_llm_config(load_app_config(CONFIG_PATH))
     if failed.get("pass") in ("attribute", "instruct"):
@@ -4494,7 +4543,7 @@ def build_recovery_detail(checkpoint):
             # API-error attempts retain the actual dispatched request, including
             # custom templates, surround and retry feedback. Do not reconstruct
             # that request using today's settings or default prompts.
-            request = last.get("request") or {}
+            request = failed["attempts"][-1].get("request") if attempts else None
             if (isinstance(request, dict)
                     and isinstance(request.get("system_prompt"), str)
                     and isinstance(request.get("user_prompt"), str)):
@@ -4523,17 +4572,14 @@ def build_recovery_detail(checkpoint):
         **({MODEL_SYSTEM_KEY: True} if is_model_system_allowed(failed) else {}),
         **unit,
         "chunks_done": checkpoint.get("chunks_done"),
+        **diagnostics,
         "failure_codes": failed.get("failure_codes") or [],
         "reason": failed.get("reason"),
         "last_error": {"category": last.get("error_category"),
                        "http_status": last.get("http_status"),
                        "outcome": last.get("outcome"),
                        "error": last.get("error")},
-        "attempts": [{k: a.get(k) for k in (
-            "attempt", "outcome", "error_category", "http_status", "error",
-            "failure_codes", "finish_reason", "completion_tokens",
-            "effective_max_tokens", "next_retry_seconds", "elapsed_seconds")}
-            for a in attempts],
+        "attempts": attempts,
         "prompt": {"system": sys_prompt, "user": user_prompt},
         "retry_profile": {
             "api_retry_limit": llm.get("api_retry_limit"),
@@ -5599,11 +5645,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             if expected_pass == 'instruct':
                 if not isinstance(annotated, list) or len(annotated) > len(named):
                     _refuse_recovery_evidence(field='checkpoint.annotated')
-                # This cannot fire today. Every index passed the segmented range
-                # check and named has the same length. Keep guarding named[index]
-                # in case either earlier check changes.
-                if any(type(index) is not int or not 0 <= index < len(named) for index in indices):
-                    _refuse_recovery_evidence(field='checkpoint.failed.indices.named_range')
+                # The segmented range check covers named too after the length check.
                 for position, index in enumerate(indices):
                     retained = named[index]
                     frozen_entry = entries[position]

@@ -22,6 +22,38 @@ CHECKPOINT = {"completed_batches": 2, "total_batches": 4,
 
 
 class ReviewCheckpointSummaryTests(unittest.TestCase):
+    def test_damaged_journal_returns_path_free_book_error_on_listing(self):
+        import book_state_transaction as books
+        app = FastAPI()
+        app.include_router(editor.router)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(editor, 'DATA_DIR', tmp), \
+                TestClient(app, raise_server_exceptions=False) as client:
+            Path(tmp, books.JOURNAL).write_text('{invalid', encoding='utf-8')
+            response = client.get('/api/review/checkpoints')
+            self.assertEqual(500, response.status_code, response.text)
+            self.assertNotIn(tmp, response.text)
+            self.assertIn('application/json', response.headers['content-type'], response.text)
+            self.assertEqual(books.BookTransactionError.DETAIL, response.json()['detail'])
+
+    def test_busy_book_refuses_listing_until_release(self):
+        import book_state_transaction as books
+        app = FastAPI()
+        app.include_router(editor.router)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(editor, 'DATA_DIR', tmp), \
+                patch.object(editor, 'SCRIPT_PATH', str(Path(tmp, 'script.json'))), \
+                patch.object(editor, 'SCRIPTS_DIR', str(Path(tmp, 'scripts'))), \
+                patch.object(editor, 'ensure_book_state', lambda root: books.ensure_book_state(root, timeout=0.05)), \
+                TestClient(app, raise_server_exceptions=False) as client:
+            with books.book_operator_locked(tmp):
+                response = client.get('/api/review/checkpoints')
+            released = client.get('/api/review/checkpoints')
+            self.assertEqual(200, released.status_code, released.text)
+            self.assertEqual([], released.json()['checkpoints'])
+            self.assertTrue(released.json()['book_token'])
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual(books.BOOK_STATE_BUSY_DETAIL, response.json()['detail'])
+            self.assertNotIn(tmp, response.text)
+
     def test_actual_listing_skips_malformed_summary_fields_without_changing_files(self):
         cases = [("completed_batches", "two"), ("total_batches", []),
                  ("failed_batches", 1), ("failed_batches", [1, "two"]),
