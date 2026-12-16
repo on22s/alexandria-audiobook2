@@ -5934,28 +5934,10 @@ def _recovery_boundary_guard(snapshot):
 
 _SKIP_ELISION = re.compile(r"(?:[OdDlLjnscmt]|qu)")
 _SKIP_ENDING = re.compile(r"(?ai:s|t|re|ve|ll|d|m)")
-_SKIP_SUBJECTS = {"i", "you", "he", "she", "it", "we", "they", "that", "there", "here", "what", "who", "where"}
-_SKIP_CONTRACTION_STEMS = {
-    "s": {"he", "she", "it", "that", "there", "here", "what", "who", "where", "let"},
-    "m": {"i"},
-    "re": {"you", "we", "they", "who", "what", "there", "here", "where"},
-    "ve": {"i", "you", "we", "they", "who", "what", "there", "where"},
-    "ll": _SKIP_SUBJECTS,
-    "d": _SKIP_SUBJECTS,
-}
 
 
-def _is_skip_word_apostrophe(word, index, *, paired):
+def _is_skip_word_apostrophe(word, index):
     stem, tail = word[:index], word[index + 1:]
-    if paired:
-        # Separate elisions or possessives can hide a quoted instruction.
-        # Only a complete contraction can rule out a delimiter in this chunk.
-        if tail.lower() != "t":
-            return stem.lower() in _SKIP_CONTRACTION_STEMS.get(tail.lower(), ())
-        if not stem.lower().endswith("n"):
-            return False
-        stem = stem[:-1]  # Check the letter before n't.
-
     # Check the base of the preceding letter without changing the saved text.
     left = len(stem) - 1
     while left >= 0 and unicodedata.category(stem[left]).startswith("M"):
@@ -5964,8 +5946,6 @@ def _is_skip_word_apostrophe(word, index, *, paired):
         return False
 
     before, after = stem[left], tail[0]
-    if paired:
-        return before.isalpha() and unicodedata.name(before, "").startswith("LATIN ")
     if any(not c.isalpha() or not unicodedata.name(c, "").startswith(("LATIN ", "GREEK ", "CYRILLIC "))
            for c in (before, after)):
         return False
@@ -5979,27 +5959,25 @@ def _is_skip_word_apostrophe(word, index, *, paired):
 def _is_unmarked_skip_source(source):
     if not source.strip():
         return False
-    # Check whole words together. A second mark cannot supply the word
-    # boundary for the first, even when their glyphs differ.
-    paired = sum(c in _APOSTROPHE_VARIANTS for c in source) > 1
+    # Even two apparent contractions can delimit speech across words.
+    if sum(c in _APOSTROPHE_VARIANTS for c in source) > 1:
+        return False
     start = 0
     mark = None
     for index, char in enumerate(source + " "):
         if char in _APOSTROPHE_VARIANTS and char != "‘":
-            if mark is not None:
-                return False
             mark = index - start
             continue
         # Also keep the old result for primes and quotation forms the
         # dialogue splitter does not pair, including vertical text.
         name = unicodedata.name(char, "")
-        if (char in _PAIRED_QUOTE_CHARS or char in "′″‴‵‶‷⁗﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
+        if (char in _PAIRED_QUOTE_CHARS or char in "ʹʺ׳״′″‴‵‶‷⁗﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
                 or "QUOTATION MARK" in name or name.endswith("APOSTROPHE")):
             return False
         if char.isalnum() or char == "_" or unicodedata.category(char).startswith("M"):
             continue
         if mark is not None:
-            if not _is_skip_word_apostrophe(source[start:index], mark, paired=paired):
+            if not _is_skip_word_apostrophe(source[start:index], mark):
                 return False
             mark = None
         start = index + 1

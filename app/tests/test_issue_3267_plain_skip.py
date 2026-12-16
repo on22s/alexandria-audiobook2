@@ -186,7 +186,8 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                     self._assert_missing_entries(source)
                     self.doCleanups()
 
-            for text in ("It's late. Don't wait. We're here. They've left. We'll go. I'd say I'm ready.",
+            for text in ("It's late.", "Don't wait.", "We're here.", "They've left.", "We'll go.",
+                         "I'd say so.", "I'm ready.",
                          "O'Brien", "d'Artagnan", "D'Arcy", "l'homme", "L'été", "qu'il",
                          "j'aime", "n'est", "s'il", "c'est", "m'aide", "t'aime", "O'Άρης", "d'Иван",
                          "雨が降った。 O'Neil stayed."):
@@ -212,7 +213,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                     self._assert_missing_entries(source)
                     self.doCleanups()
 
-    def test_skip_distinguishes_paired_marks_from_separate_contractions(self):
+    def test_skip_rejects_pairs_even_when_both_marks_touch_letters(self):
         for mark in ("'", "’", "ʼ", "`", "´"):
             for text in ("Elle dit|D'accord|d'une voix basse.",
                          "Elle dit|D’accord, we’ll go|d’un ton calme.",
@@ -233,12 +234,20 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self._assert_missing_entries(source)
                 self.doCleanups()
 
-        for source in ("I don't think it's late.", "O’Brien stayed.", "Voici l'homme.", "Je sais qu'il attend."):
+        for source in ("O’Brien stayed.", "Voici l'homme.", "Je sais qu'il attend."):
             with self.subTest(source=source):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
 
-    def test_multiple_marks_require_closed_class_contractions_across_the_chunk(self):
+    def test_skip_rejects_multiple_apostrophes_across_the_chunk(self):
+        for mark in ("'", "’", "ʼ", "`", "´"):
+            for text in ("On line it|S is for stop. Wait here|LL appears on the next line.",
+                         "On line it|S is for stop. I'll wait here|LL appears on the next line.",
+                         "On line it|S is for stop. Wait here’LL appears on the next line."):
+                with self.subTest(mark=mark, text=text):
+                    self._assert_missing_entries(text.replace("|", mark))
+                    self.doCleanups()
+
         for source in ("On line d'Leave through gate O'Next comes a diagram.",
                        "Read line l’Άνοιξε την πύλη OʼТеперь смотри на карту.",
                        "Read the letter in rock'n'roll aloud.", "The bag's clasp held René’s map.",
@@ -254,15 +263,17 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         for source in ("I don't think the bus'll arrive before noon.", "Your tea'll go cold if you don't drink it.",
                        "There'd be no rain, and nobody'd need an umbrella.", "I'm sure nothing'll change.",
                        "O'Brien met D'Arcy.", "O’Brien likes rock’n’roll.", "Voici l'homme qu'il attend.",
-                       "O'Brien didn't play rock'n'roll.", "She didn't take her sister’s coat."):
+                       "O'Brien didn't play rock'n'roll.", "She didn't take her sister’s coat.",
+                       "We'll stop here if you're ready.", "I don't think it's late.",
+                       "We'll wait.\n\nYou're early.", "LET'S leave if YOU’LL drive.", "Here’s whatʼs next.",
+                       "We'll see who's there if it isn't dark.", "I’M sure they’ve gone.",
+                       "They CAN’T see why we DON’T wait.", "She’d know where he’ll be."):
             with self.subTest(source=source):
                 self._assert_missing_entries(source)
                 self.doCleanups()
 
         for source in ("The bus'll arrive before noon.", "Her sister’s coat was dry.",
-                       "LET'S leave if YOU’LL drive.", "Here’s whatʼs next.",
-                       "We'll see who's there if it isn't dark.", "I’M sure they’ve gone.",
-                       "They CAN’T see why we DON’T wait.", "She’d know where he’ll be."):
+                       "We'll stop here.", "Are you sure you're ready?", "We stopped here."):
             with self.subTest(source=source):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
@@ -292,6 +303,17 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self.assertEqual(before, harness.snapshot())
                 self.assertFalse((harness.root / books.JOURNAL).exists())
         self._assert_saved_and_published(harness, path, checkpoint, source)
+
+    def test_skip_refuses_modifier_primes_and_hebrew_quote_marks(self):
+        for mark in "ʹʺ׳״":
+            for source in (f"Mira said {mark}Turn at the signal.{mark} Dan walked away.",
+                           f"The hinge was 7{mark} across.", f"It{mark}s late."):
+                with self.subTest(source=source):
+                    self._assert_missing_entries(source)
+                    self.doCleanups()
+
+        source = "The hinge was seven inches across."
+        self._assert_saved_and_published(*self._failed_segment(source), source)
 
     def test_skip_refuses_lone_and_paired_primes(self):
         for mark in "′″‴‵‶‷⁗":
