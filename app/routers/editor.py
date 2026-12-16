@@ -189,6 +189,7 @@ def get_word_timing_audio(index: int,
         stream, size, suffix = open_verified_word_audio(project_manager, index, expected_book_token,
             expected_uid, expected_audio_revision, sha256, check_chunk_identity)
     except (ValueError, OSError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
     return WordTimingAudioResponse(stream, size, suffix)
 
@@ -205,6 +206,7 @@ async def get_take_history_policy_endpoint():
     try:
         return await asyncio.to_thread(get_editor_take_policy, project_manager)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
@@ -290,6 +292,7 @@ async def list_take_snapshots(
         return await asyncio.to_thread(get_editor_takes, project_manager, expected_book_token,
             uid, all_books=all_books, offset=offset)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
@@ -312,6 +315,7 @@ def audition_take_snapshot(version: Annotated[str, PathParameter(pattern=r"^[0-9
     try:
         stream, size, suffix = open_editor_take(project_manager, expected_book_token, version, sha256, source_book_token, expected_uid)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
     return WordTimingAudioResponse(stream, size, suffix)
 
@@ -443,7 +447,8 @@ def _get_audio_repair_options_sync(expected_book_token):
 
 @router.post("/api/chunks/repair_preview")
 async def get_audio_repair_preview_endpoint(request: AudioRepairSelection):
-    return await asyncio.to_thread(_get_audio_repair_preview_sync, request)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_get_audio_repair_preview_sync, request)
 
 
 def _get_audio_repair_preview_sync(request):
@@ -1848,7 +1853,8 @@ def _send_abs_export_sync(request):
 
 @router.get('/api/abs/deliveries')
 async def list_abs_deliveries(expected_book_token: Annotated[str, Query(pattern=r'^[0-9a-f]{64}$')]):
-    return await asyncio.to_thread(_list_abs_deliveries_sync, expected_book_token)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_list_abs_deliveries_sync, expected_book_token)
 
 
 def _list_abs_deliveries_sync(token):
@@ -2195,6 +2201,7 @@ def _get_publication_review_sync(selection=None):
             return (get_publication_selection(review, selection.model_dump()) if selection is not None
                     else get_publication_preview(review))
     except (OSError, ValueError, RecursionError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)[:500]) from error
 
 

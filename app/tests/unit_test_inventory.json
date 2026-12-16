@@ -13441,7 +13441,8 @@
     , "tests.test_pitch_profile_matrix.PitchProfileMatrixTests.test_summary_reports_dispersion_and_threshold_disagreement"
   ]
   , "test_plain_text_skip": [
-    "tests.test_plain_text_skip.PlainTextSkipTests.test_skip_distinguishes_plain_text_from_uncertain_or_carried_speech"
+    "tests.test_plain_text_skip.PlainTextSkipTests.test_auto_skip_refuses_possible_turns_but_resumes_matched_prose"
+    , "tests.test_plain_text_skip.PlainTextSkipTests.test_skip_distinguishes_plain_text_from_uncertain_or_carried_speech"
     , "tests.test_plain_text_skip.PlainTextSkipTests.test_skip_preserves_plain_text_and_resumes_after_the_failed_chunk"
   ]
   , "test_playback_sequence_epochs_js": [

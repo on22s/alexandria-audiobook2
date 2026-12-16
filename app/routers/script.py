@@ -118,7 +118,9 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (_is_quote_free_trailing_narration, analyze_outer_quote_regions,
+from dialogue_spans import DASH_LINE, INTERIOR_DASH_TURN, LABEL_LINE, detect_convention, is_quote_reporting_tag
+from pass_quality import (_is_mixed_sibling_reporting_tag, _is_quote_free_trailing_narration,
+                          analyze_outer_quote_regions,
                           get_checkpoint_segment_cut,
                           get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
@@ -5933,6 +5935,27 @@ def _recovery_boundary_guard(snapshot):
     return guard
 
 
+def _is_plain_skip_narration(source):
+    """An empty quote split alone cannot vouch for unquoted dialogue."""
+    if not _is_quote_free_trailing_narration(source) or any(mark in source for mark in "＂‹›‚"):
+        return False
+    # A single line can be a turn even below the convention detector's floor.
+    if detect_convention(source) or DASH_LINE.search(source) or INTERIOR_DASH_TURN.search(source):
+        return False
+    for line in source.splitlines():
+        if line.lstrip().startswith(("- ", "-\t", "―")):
+            return False
+        # Check title-case labels and missing spaces with the printed-label scanner too.
+        name, colon, body = line.partition(":")
+        if colon and LABEL_LINE.match(f"{name.upper() if name.istitle() else name}: {body}"):
+            return False
+        for clause in re.finditer(r"[^,;:.!?…—–]+[,;:.!?…—–]?", line):
+            tail = clause[0].strip()
+            if is_quote_reporting_tag(tail) or _is_mixed_sibling_reporting_tag(tail):
+                return False
+    return True
+
+
 def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                           *, pass_fallback=False, admission_selection=None,
                           admission_snapshot=None):
@@ -6052,12 +6075,11 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
                            for r in marks["regions"] if r.get("text", "").strip()]
-                # No regions can also mean unresolved single quotes. Only
-                # plain text outside a carried speech can supply its own row.
+                # Only plain text outside a carried speech can supply its own row.
                 source = failed["source"]
                 if (not marks["regions"] and not marks["initial_depth"]
                         and not is_marks_split_unvouched(chunk_analysis or marks)
-                        and "＂" not in source and _is_quote_free_trailing_narration(source)):
+                        and _is_plain_skip_narration(source)):
                     entries = [{"type": "NARRATOR", "text": source}]
             # The run's bracket choice (#2808), read and applied as generation
             # does: the gate reads its view, and the saved rows carry the role.
@@ -8312,6 +8334,7 @@ async def get_delivery_review():
     try:
         return await asyncio.to_thread(ensure_delivery_review_response)
     except (OSError, ValueError) as exc:
+        _raise_script_book_fault(exc)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
