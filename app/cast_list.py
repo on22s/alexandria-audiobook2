@@ -41,35 +41,51 @@ CAST_LISTS_DIRNAME = "cast_lists"
 
 
 def _get_cast_object(pairs):
-    """Fold field names without letting a second spelling overwrite the first."""
+    """Keep the original JSON field precedence for an already recognized row."""
+    original = dict(pairs)
+    if "name" in original:
+        return original
     row = {}
     for key, value in pairs:
         key = key.lower()
-        if key in row:
-            raise ValueError("duplicate cast field")
+        if key not in ("name", "aliases"):
+            continue
+        if key in row and row[key] != value:
+            raise ValueError("conflicting cast field")
         row[key] = value
     return row
+
+
+def _get_cast_label(item):
+    # A bracketed role or quoted nickname can start like JSON. Only reject
+    # a complete encoded array or scalar here. Object strings go through the
+    # object decoder even when malformed.
+    try:
+        json.loads(item)
+    except json.JSONDecodeError:
+        return {"name": item}
+    raise ValueError("encoded cast entry is not an object")
 
 
 def parse_cast_list(content):
     """The JSON list from a reply, with or without a code fence; raises if there is none."""
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (content or "").strip())
-    data = json.loads(text, object_pairs_hook=_get_cast_object)
-    if isinstance(data, dict):
-        # A single character's aliases are not a roster. Allow scalar metadata
-        # alongside one list, but never search nested objects for candidates.
-        lists = [value for value in data.values() if isinstance(value, list)]
-        if (len(lists) != 1 or "name" in data or "aliases" in data
-                or any(isinstance(value, dict) for value in data.values())):
+    # Preserve object pairs until we know which objects are cast rows.
+    # This also keeps two lists under the same wrapper key ambiguous.
+    data = json.loads(text, object_pairs_hook=tuple)
+    if isinstance(data, tuple):
+        lists = [value for _, value in data if isinstance(value, list)]
+        if len(lists) != 1 or any(key.lower() in ("name", "aliases") or isinstance(value, tuple)
+                                  for key, value in data):
             raise ValueError("ambiguous cast wrapper")
         data = lists[0]
     if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
-        # Decode the entire list or none of it. A malformed encoded row must
-        # never become a literal speaker name.
-        if any(item.lstrip().startswith(('{', '[', '"')) for item in data):
-            data = [json.loads(item, object_pairs_hook=_get_cast_object) for item in data]
+        if any(item.lstrip().startswith("{") for item in data):
+            data = [json.loads(item, object_pairs_hook=tuple) for item in data]
         else:
-            data = [{"name": item} for item in data]
+            data = [_get_cast_label(item) for item in data]
+    if isinstance(data, list) and all(isinstance(item, tuple) for item in data):
+        data = [_get_cast_object(item) for item in data]
     if not isinstance(data, list) or not all(
             isinstance(x, dict) and isinstance(x.get("name"), str)
             and get_normalized_speaker_label(x["name"])
@@ -548,6 +564,7 @@ def main(argv=None):
         values = [window["usage"][field] for window in windows if window["status"] != "refused"]
         usage_totals[field] = (sum(values) if values and all(
             type(value) is int and value >= 0 for value in values) else None)
+    refused = [w for w in windows if w["status"] == "refused"]
     provenance = {
         "written": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "model": llm.get("model_name"), "transport": llm.get("transport", "http"),
@@ -558,7 +575,7 @@ def main(argv=None):
         **settings,
         "source_sha256": source_sha256,
         "prepared_source_chars": len(text),
-        **({"windows": windows, "complete": all(w["status"] != "refused" for w in windows),
+        **({"windows": windows, "complete": not refused,
             "window_boundary_policy": "paragraph-v1",
             "empty_window_policy": "skip-whitespace-v1"}
            if settings["incremental"] else {}),
@@ -587,6 +604,17 @@ def main(argv=None):
             raise ValueError("Prepared source changed; previous complete cast preserved")
 
     try:
+        if refused:
+            # The report must fail load_cast even if supplied directly via --cast-file.
+            partial = args.out + ".partial.json"
+            os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+            with file_lock(args.out):
+                require_current_source()
+                atomic_json_write({"accepted_rows": cast, "provenance": provenance}, partial,
+                                  allow_nonatomic_fallback=False)
+            failures = ", ".join(f"{w['window']} ({w['reason']})" for w in refused)
+            print(f"Partial cast saved to {os.path.basename(partial)}. Refused windows: {failures}.")
+            return 1
         save_cast_list(args.out, cast, provenance, source_guard=require_current_source)
     except _CastAdmissionError as exc:
         if not cast:

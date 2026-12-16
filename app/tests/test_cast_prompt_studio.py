@@ -100,7 +100,7 @@ assert.strictEqual(persisted.prompts.cast_preset,'default');assert.strictEqual(p
             self.assertEqual('synthetic', saved['prompts']['cast_preset'])
             self.assertEqual(PRESET, {k: v for k, v in saved['prompts']['cast_prompt_presets'][0].items() if k != 'description'})
 
-    def test_selected_incremental_preset_saves_only_if_some_cast_was_accepted(self):
+    def test_selected_incremental_preset_keeps_partial_results_separate(self):
         config = {**CONFIG, 'generation': {'cast_list_incremental': True, 'cast_list_source_chars': 4}}
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory)/'book.txt', Path(directory)/'cast.json'
@@ -119,10 +119,11 @@ assert.strictEqual(persisted.prompts.cast_preset,'default');assert.strictEqual(p
                 self.assertEqual(previous, out.read_bytes())
 
                 client = fixtures.Client([fixtures.ALICE] + refused)
-                self.assertEqual(0, self.run_main(source, out, client, config=config))
+                self.assertEqual(1, self.run_main(source, out, client, config=config))
+            self.assertEqual(previous, out.read_bytes())
             self.assertEqual(1 + cast_list.MAX_ATTEMPTS, len(client.requests))
-            partial = json.loads(out.read_bytes())
-            self.assertEqual(fixtures.ALICE, partial['cast'])
+            partial = json.loads(Path(str(out) + '.partial.json').read_bytes())
+            self.assertEqual(fixtures.ALICE, partial['accepted_rows'])
             self.assertFalse(partial['provenance']['complete'])
             self.assertEqual('synthetic', partial['provenance']['prompt_preset'])
             self.assertEqual('refused', partial['provenance']['windows'][1]['status'])

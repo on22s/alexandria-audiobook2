@@ -158,10 +158,11 @@ class IncrementalCastTests(unittest.TestCase):
                 with patch('generate_script.get_response_log_path', return_value=str(private)) as log_path, \
                         patch('review_startup.get_failure_log_path', return_value=diagnostic):
                     code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
-                self.assertEqual(0, code)
+                self.assertEqual(1, code)
+                self.assertEqual(b'previous complete cast', out.read_bytes())
                 self.assertEqual(2 + cast_list.MAX_ATTEMPTS, len(client.requests))
-                saved = json.loads(out.read_bytes())
-                self.assertEqual(ALICE + BOB, saved['cast'])
+                saved = json.loads(Path(str(out) + '.partial.json').read_bytes())
+                self.assertEqual(ALICE + BOB, saved['accepted_rows'])
                 self.assertNotIn('private-reply', json.dumps(saved))
                 self.assertEqual(['length', 'stop', 'stop'],
                                  saved['provenance']['windows'][1]['discarded_finish_reasons'])
@@ -469,19 +470,44 @@ class IncrementalCastTests(unittest.TestCase):
             with self.subTest(data=data):
                 self.assertEqual(expected, cast_list.parse_cast_list('\n'.join(['```json', json.dumps(data), '```'])))
 
+    def test_only_fold_cast_fields_when_lowercase_name_is_missing(self):
+        for raw, expected in (
+                ('{"name":"Alice","NAME":"Bob","ALIASES":["Skip"]}', {'name': 'Alice'}),
+                ('{"name":"Alice","ALIASES":false,"note":"x","NOTE":"y"}', {'name': 'Alice'}),
+                ('{"name":"Alice","NAME":"Alice","note":{"a":1,"A":2}}', {'name': 'Alice'}),
+                ('{"name":"Alice","aliases":[],"aliases":["Pilot"]}', {'name': 'Alice', 'aliases': ['Pilot']}),
+                ('{"name":"Alice","aliases":[],"Aliases":["Pilot"]}', {'name': 'Alice'}),
+                ('{"Name":"Alice","NAME":"Alice","note":1,"NOTE":2,"extra":{"a":1,"A":2},'
+                 '"Aliases":["Pilot"],"ALIASES":["Pilot"]}', {'name': 'Alice', 'aliases': ['Pilot']})):
+            with self.subTest(raw=raw):
+                canonical = cast_list.parse_cast_list(json.dumps([expected]))
+                self.assertEqual(canonical, cast_list.parse_cast_list('[' + raw + ']'))
+                self.assertEqual(canonical, cast_list.parse_cast_list(json.dumps(['  ' + raw])))
+        for raw in ('[{"NAME":"Alice","NAME":"Bob"}]', '[{"name":null,"Name":"Alice"}]',
+                    '{"cast":[],"cast":[]}'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                cast_list.parse_cast_list(raw)
+
+    def test_delimited_labels_match_their_canonical_names(self):
+        labels = [' [Station Operator]', '"Sparrow" Voss', 'Officer 7']
+        canonical = cast_list.parse_cast_list(json.dumps([{'name': label} for label in labels]))
+        self.assertEqual(canonical, cast_list.parse_cast_list(json.dumps(labels)))
+
     def test_ambiguous_casts_and_malformed_encoded_rows_are_refused(self):
         encoded = json.dumps(ALICE[0])
         for data in ({'cast': ALICE, 'others': []}, {'cast': {'people': ALICE}},
+                     {'cast': ALICE, 'other': {'people': BOB}}, {'NAME': 'A', 'roles': ALICE},
                      {'name': 'A', 'aliases': ['B']}, {'ALIASES': ['B']}, [{'people': ALICE}],
                      [ALICE[0], 'B'], ['A', encoded], [encoded, 'B'], ['{bad'], ['[{}]'], ['"A"'],
                      ['A', '\u200b'], [json.dumps({'name': 0})], {'cast': [{'Name': ' '}]},
-                     [{'Name': 'A', 'NAME': 'B'}], [{'name': 'A', 'aliases': [], 'ALIASES': ['B']}],
-                     [{'name': 'A', 'Aliases': False}], [{'Name': 'A', 'Aliases': [0]}]):
+                     ['A', '  {bad'], ['null'], ['true'], ['3.14'], ['A', '[]'], ['A', '"B"'],
+                     [{'Name': 'A', 'NAME': 'B'}], [{'Name': 'A', 'aliases': [], 'ALIASES': ['B']}],
+                     [{'Name': 'A', 'Aliases': False}], [{'Name': 'A', 'Aliases': [0]}]):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 cast_list.parse_cast_list(json.dumps(data))
 
     def test_partial_build_records_each_refusal_and_counts_only_accepted_usage(self):
-        for failed in ({1}, {2}, {3}, {1, 3}):
+        for failed in ({1}, {2}, {3}, {1, 3}, {1, 2, 3}):
             with self.subTest(failed=failed), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
                 source.write_text('a.\n\nb.\n\nc.\n\n', encoding='utf8')
@@ -502,14 +528,20 @@ class IncrementalCastTests(unittest.TestCase):
                 with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
                         patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
                     code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
-                self.assertEqual(0, code)
-                saved = json.loads(out.read_bytes())
+                self.assertEqual(1, code)
+                self.assertFalse(out.exists())
+                partial = Path(str(out) + '.partial.json')
+                self.assertTrue(partial.is_file(), output.getvalue())
+                saved = json.loads(partial.read_bytes())
                 kept = [row[0] for i, row in enumerate(rows, 1) if i not in failed]
-                self.assertEqual(kept, saved['cast'])
+                self.assertEqual(kept, saved['accepted_rows'])
+                summary = output.getvalue().splitlines()[-1]
+                self.assertIn(partial.name, summary)
                 meta = saved['provenance']
                 self.assertIs(meta['complete'], False)
                 self.assertEqual(len(replies), meta['attempts'])
-                self.assertEqual({'prompt_tokens': 20 * len(kept), 'completion_tokens': 10 * len(kept)}, meta['usage'])
+                self.assertEqual({'prompt_tokens': 20 * len(kept) if kept else None,
+                                  'completion_tokens': 10 * len(kept) if kept else None}, meta['usage'])
                 self.assertEqual(3, len(meta['windows']))
                 for i, window in enumerate(meta['windows'], 1):
                     self.assertEqual((4 * (i - 1), 4 * i), (window['start'], window['end']))
@@ -517,9 +549,59 @@ class IncrementalCastTests(unittest.TestCase):
                         self.assertEqual(('refused', i, 'invalid JSON', cast_list.MAX_ATTEMPTS),
                                          (window['status'], window['window'], window['reason'], window['attempts']))
                         self.assertIn(f'Cast window {i}/3: invalid JSON', output.getvalue())
-                        self.assertIn('partial', output.getvalue())
+                        self.assertIn(f'{i} (invalid JSON)', summary)
                     else:
                         self.assertEqual('completed', window['status'])
+
+    def test_partial_report_refuses_nonatomic_replacement(self):
+        import errno
+        import os
+
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+            source.write_text('a.\n\nb.\n\n', encoding='utf8')
+            out.write_bytes(b'previous')
+            partial = Path(str(out) + '.partial.json')
+            partial.write_bytes(b'earlier report')
+            client = Client([ALICE] + [('bad', 'stop')] * cast_list.MAX_ATTEMPTS)
+            replace = os.replace
+
+            def refuse_report(temp, target):
+                if Path(target) == partial:
+                    raise OSError(errno.EXDEV, 'cross-device replacement')
+                return replace(temp, target)
+
+            output = io.StringIO()
+            with patch('utils.os.replace', side_effect=refuse_report), \
+                    patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                    patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
+                code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+            self.assertEqual(1, code)
+            self.assertIn('could not save', output.getvalue())
+            self.assertEqual(b'previous', out.read_bytes())
+            self.assertEqual(b'earlier report', partial.read_bytes())
+
+    def test_partial_write_rechecks_source_under_the_authoritative_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+            source.write_text('a.\n\nb.\n\n', encoding='utf8')
+            out.write_bytes(b'previous')
+            partial = Path(str(out) + '.partial.json')
+            client = Client([ALICE] + [('bad', 'stop')] * cast_list.MAX_ATTEMPTS)
+
+            @contextlib.contextmanager
+            def changed_lock(path):
+                if Path(path) == out:
+                    source.write_text('changed while waiting', encoding='utf8')
+                yield
+
+            with patch.object(cast_list, 'file_lock', changed_lock), \
+                    patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                    patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
+                self.assertEqual(1, self.run_main(source, out, client, '--incremental', '--source-chars', '4'))
+            self.assertEqual('changed while waiting', source.read_text(encoding='utf8'))
+            self.assertEqual(b'previous', out.read_bytes())
+            self.assertFalse(partial.exists())
 
     def test_merge_still_refuses_alias_matching_an_established_canonical_name(self):
         with self.assertRaisesRegex(ValueError, 'cast alias collides with canonical name: ALICE -> BOB'):
