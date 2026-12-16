@@ -967,7 +967,32 @@ class IdentityPairRefusalTests(TableRefusalCase):
         ])
 
     def test_instruct_failure_fields(self):
-        self.assert_table(self.run_pair, lambda: self.baseline("instruct"), [
+        class CountedNames(list):
+            length_reads = 0
+
+            def __len__(self):
+                self.length_reads += 1
+                return super().__len__()
+
+        # Once the lists agree in length, no per-index named range scan is needed.
+        lengths = []
+        for count in (1, 2):
+            case = self.baseline("instruct")
+            checkpoint = case["checkpoint"]
+            names = checkpoint["named"] = CountedNames(checkpoint["named"])
+            checkpoint["failed"].update(indices=list(range(count)), entries=names[:count])
+            self.run_pair(case)
+            lengths.append(names.length_reads)
+        self.assertEqual(*lengths)
+
+        def check_unchanged(case):
+            before = json.dumps(case["checkpoint"])
+            try:
+                return self.run_pair(case)
+            finally:
+                self.assertEqual(before, json.dumps(case["checkpoint"]))
+
+        self.assert_table(check_unchanged, lambda: self.baseline("instruct"), [
             # The segmented range and equal-length checks run before named indexing.
             (_row(("checkpoint", "failed", "indices"), [2]),
              "checkpoint.failed.indices.range", "evidence"),

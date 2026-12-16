@@ -210,6 +210,12 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertNotIn('malformed_json', self.error)
         self.assertEqual('split_exhausted', failed['stop_reason'])
         root, accepted, *rejected = failed['attempts']
+        from routers.script import build_recovery_detail
+        detail = build_recovery_detail(self.checkpoint)
+        self.assertEqual('split_exhausted', detail['stop_reason'])
+        self.assertFalse(detail['attempts'][1].get('quote_rules'))
+        self.assertEqual({'quote_region_misclassified': ['unquoted_must_be_narrator']},
+                         detail['attempts'][-1]['quote_rules'])
         self.assertEqual('[]', root['rejected_reply'])
         self.assertNotIn('rejected_reply', accepted)
         self.assertEqual((0, len(left)), (accepted['piece_start'], accepted['piece_end']))
@@ -260,6 +266,36 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertEqual(['unquoted_must_be_narrator', 'quoted_must_be_spoken'],
                          [item['rule'] for item in failed['rejection_evidence']])
         self.assertEqual(failed['rejection_evidence'], failed['attempts'][-1]['rejection_evidence'])
+        from routers.script import build_recovery_detail
+        self.assertEqual(['unquoted_must_be_narrator', 'quoted_must_be_spoken'],
+                         build_recovery_detail(self.checkpoint)['quote_rules']['quote_region_misclassified'])
+
+    def test_recovery_exposes_only_the_matching_quote_rules(self):
+        from routers.script import build_recovery_detail
+        code = 'quote_region_misclassified'
+        for wrong, rule in (('NARRATOR', 'quoted_must_be_spoken'), ('SPOKEN', 'unquoted_must_be_narrator')):
+            with self.subTest(wrong=wrong):
+                rows = [{'type': wrong, 'text': text} for text in ('Mara waited.', 'Go now.')]
+                failed = self.run_failure('Mara waited. "Go now."', [(json.dumps(rows), 'stop')] * 5,
+                                          temperature=0.2)
+                self.assertEqual([rule], [item['rule'] for item in failed['rejection_evidence']])
+                for record in [failed, *failed['attempts']]:
+                    record['rejection_evidence'].extend([
+                        {'rule': rule, 'check': code, 'span': 'PRIVATE'},
+                        {'rule': 'PRIVATE', 'check': code}, {'rule': rule, 'check': 'PRIVATE'}, None])
+                detail = build_recovery_detail(self.checkpoint)
+                for record in [detail, *detail['attempts']]:
+                    self.assertEqual({code: [rule]}, record['quote_rules'])
+                self.assertNotIn('PRIVATE', json.dumps(detail))
+                self.assertNotIn('rejection_evidence', json.dumps(detail))
+                failed['stop_reason'] = 'PRIVATE'
+                failed['failure_codes'] = ['missing_json_array']
+                failed['attempts'][0]['rejection_evidence'] = {'rule': 'PRIVATE'}
+                detail = build_recovery_detail(self.checkpoint)
+                self.assertFalse(detail.get('quote_rules'))
+                self.assertFalse(detail['attempts'][0].get('quote_rules'))
+                self.assertFalse(detail.get('stop_reason'))
+                self.assertNotIn('PRIVATE', json.dumps(detail))
 
     def test_repeat_guard_and_retry_budget_are_distinct_and_private(self):
         from routers.script import build_recovery_detail
@@ -275,8 +311,9 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
                     self.assertEqual(len(reply), attempt['reply_characters'])
                 detail = build_recovery_detail(self.checkpoint)
                 self.assertEqual(['missing_json_array'], detail['failure_codes'])
+                self.assertEqual(reason, detail['stop_reason'])
                 public = json.dumps(detail) + self.manifest + self.log + self.error
-                for private in ('PRIVATE_REPLY', 'rejected_reply', 'piece_start', 'stop_reason', 'rejection_evidence'):
+                for private in ('PRIVATE_REPLY', 'rejected_reply', 'piece_start', 'rejection_evidence'):
                     self.assertNotIn(private, public)
 
     def test_guard_after_changed_feedback_records_both_attempts(self):
