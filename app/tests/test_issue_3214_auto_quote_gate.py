@@ -662,6 +662,112 @@ class AutoQuoteGateTests(unittest.TestCase):
                         self.assert_pause_reply(f"{line}\n\n‘—", [*rows, {"type": "SPOKEN", "text": "—"}], False,
                                                 system=system, after="…’ Kito waited.")
 
+    def assert_split_recovery(self, chunks, batches, target, accepted, system):
+        from fastapi import HTTPException
+        from routers import script
+
+        self.params.model_system = system
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[target]
+        report = worker.validate_segment_for_params(chunks[target], batches[target], self.params, analysis)
+        with self.subTest(path="live"):
+            self.assertEqual(report["passed"], accepted, report["findings"])
+        records = [{"text": text} for text in chunks]
+        plan = worker.NATIVE_AUTO_QUOTE_PLAN
+        spec = dict(chunk_digests=worker.get_segment_chunk_digests(records), params=vars(self.params),
+                    **worker.get_saved_plan_fields(plan, params=self.params))
+        labels = [d[1] for d in worker.get_step1_quote_decisions(chunks, self.params)]
+        for done in (1, 2):
+            expected = accepted or done <= target
+            saved = sum(batches[:done], [])
+            options = dict(segment_controls=self.params, quote_resolutions=labels[:done],
+                           resolutions=[label or "clean" for label in labels[:done]],
+                           segment_chunk_counts=list(map(len, batches[:done])))
+            for mode, controls in (("exact", {}), ("counted", options)):
+                with self.subTest(path=mode, done=done):
+                    self.assertEqual(pq.is_completed_prefix_matching(
+                        saved, chunks, done, auto_quote_roles=True, model_system=system, **controls), expected)
+            checkpoint = dict(stage="segment", chunks_done=done, segmented=saved)
+            with self.subTest(path="recovery", done=done):
+                try:
+                    cut = script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=True)
+                except HTTPException as exc:
+                    self.assertEqual(exc.status_code, 409)
+                    self.assertFalse(expected)
+                else:
+                    self.assertTrue(expected)
+                    self.assertEqual(cut, pq.get_checkpoint_segment_cut(
+                        records, done, "segment", quoted_must_be_spoken=True, unquoted_must_be_narrator=True))
+
+    def assert_neighbor_roles(self, lead, words, tail, expected, *, retained=False, hall=""):
+        first, last = ("“...", "?”") if retained else ("‘…", "?’")
+        left = {"type": "SPOKEN", "text": first if retained else first[1:]}
+        right = {"type": "SPOKEN", "text": last if retained else last[:-1]}
+        for pair in ('""', "“”", "「」"):
+            line = f"{lead} {pair[0]}{words}{pair[1]} {tail}"
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [*narrated(lead), {"type": kind, "text": words}, *narrated(tail)]
+                for system in (False, True):
+                    for target in (0, 1):
+                        if target:
+                            chunks = [(hall + " " + first).strip(), last + "\n\n" + line]
+                            batches = [[*(narrated(hall) if hall else []), left], [right, *rows]]
+                        else:
+                            chunks = [line + "\n\n" + first, last]
+                            batches = [[*rows, left], [right]]
+                        with self.subTest(chunks=chunks, kind=kind, system=system):
+                            self.assert_split_recovery(chunks, batches, target, kind == expected, system)
+
+    def test_split_pause_distinguishes_a_copied_notice_from_a_heard_cry(self):
+        for lead, role in (("I heard the latch click, but I copied the notice", "NARRATOR"),
+                           ("I heard the bell and copied the warning", "NARRATOR"),
+                           ("I copied the label, then heard the warning", "SPOKEN"),
+                           ("At the empty station I heard the cry", "SPOKEN")):
+            self.assert_neighbor_roles(lead, "Return by dawn!", "which I remembered all week.", role, hall="The hall cooled.")
+
+    def test_saved_complete_pause_cannot_bypass_the_neighboring_role(self):
+        chunks = ["‘…", "?’\n\n“...?” he said. I copied the warning “Turn back!” twice."]
+        first = [{"type": "SPOKEN", "text": "…"}]
+        for kind in ("NARRATOR", "SPOKEN"):
+            rows = [{"type": "SPOKEN", "text": "?"}, {"type": "SPOKEN", "text": "...?"},
+                    *narrated("he said. I copied the warning"), {"type": kind, "text": "Turn back!"},
+                    *narrated("twice.")]
+            for system in (False, True):
+                with self.subTest(kind=kind, system=system):
+                    self.assert_split_recovery(chunks, [first, rows], 1, kind == "NARRATOR", system)
+
+    def test_split_pause_keeps_literal_delimiters_on_the_saved_speech(self):
+        self.assert_neighbor_roles("Nela photocopied the", "Keep these panes shut!",
+                                   "which occupied the center of the card.", "NARRATOR", retained=True)
+
+    def test_split_pause_requires_hearing_to_govern_the_quotation(self):
+        for lead, role in (("I heard the latch click, but I photocopied the", None),
+                           ("After I heard the latch click, I photocopied the", None),
+                           ("I heard the latch click and photocopied the", None),
+                           ("I never heard the", None),
+                           ("I photocopied the card, but I heard the", "SPOKEN")):
+            self.assert_neighbor_roles(lead, "Go past the gate!", "which occupied the center of the card.", role)
+        self.assert_neighbor_roles("She noticed the", "Go past the gate!", "which echoed off the stairwell.", "SPOKEN")
+        self.assert_neighbor_roles("She heard the", "Go past the gate!", "that was printed on the sign.", "NARRATOR")
+
+    def test_added_space_before_a_joined_pause_run_still_blocks_exact_resume(self):
+        # #3353. Only the SYSTEM-enabled counted path accepts the extra space on resume.
+        for system in (False, True):
+            for gap in ("", " "):
+                rows = [*narrated("Tamar stepped forward."), {"type": "SPOKEN", "text": f"Gale…{gap}…——…"},
+                        *narrated("she called.")]
+                self.assert_pause_reply("Tamar stepped forward. 「Gale…」「…—」「—…」 she called.", rows, True,
+                                        exact=not gap, counted=system or not gap, system=system)
+
+    def test_indirect_hearing_leads_still_refuse_the_command(self):
+        # #3354. These leads still lack evidence for the spoken reading.
+        before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
+        words, tail = "Close the hatch! Start the pumps!", "that came from the bridge."
+        for lead in ("I caught the", "Mara could make out the"):
+            rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead), {"type": "SPOKEN", "text": words},
+                    *narrated(tail)]
+            for system in (False, True):
+                self.assert_pause_reply(f'?’\n\n{lead} "{words}" {tail}', rows, False, system=system, before=before)
+
     def test_split_pause_keeps_a_labelled_word_narrated_before_a_relative_clause(self):
         # A lexical label is written evidence even before a relative clause.
         before = ("‘…", [{"type": "SPOKEN", "text": "…"}])

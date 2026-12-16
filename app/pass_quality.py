@@ -3471,9 +3471,49 @@ def _get_pause_across_cut(left, right):
 
 
 _RELATIVE_AFTER_QUOTE = re.compile(r"\s*,?\s*(?:which|that)\b", re.I)
-# A hearing verb in the quotation's own clause is positive audible evidence.
+# Match the object all the way to the quote. A second predicate, even
+# without a comma, cannot borrow the first one's hearing verb.
+_OBJECT_DETERMINER = r"(?:the|an?|this|that|these|those|my|your|his|her|our|their)"
 _HEARING_LEAD = re.compile(
-    r"\b(?:(?:over)?(?:hears?|heard|hearing)|listen(?:s|ed|ing)?\s+(?:to|for))\b[^.!?;:\r\n\"“”„«»‹›「」『』]*$", re.I)
+    r"\b(?:(?:over)?(?:hears?|heard|hearing)|listen(?:s|ed|ing)?\s+(?:to|for))"
+    r"(?:\s+(?:(?:the|a)\s+)?\w+\s+(?:shout|call|yell|say|cry)(?:\s+out)?)?"
+    rf"(?:\s+{_OBJECT_DETERMINER}(?:\s+[\w’-]+)?)?\s*$", re.I)
+_NEGATED_HEARING = re.compile(r"\b(?:never|not|\w+n['’]t)(?:\s+\w+ly)?\s*$", re.I)
+_WRITTEN_OBJECT = re.compile(
+    r"\b(?:(?:photo)?cop(?:y|ies|ied|ying)|transcrib(?:e[ds]?|ing)|photograph(?:s|ed|ing)?|"
+    r"paint(?:s|ed|ing)?|wrote|writ(?:es?|ten|ing)|print(?:s|ed|ing)?)"
+    rf"\s+{_OBJECT_DETERMINER}\s+[\w’-]+(?:\s+[\w’-]+)?\)?\s*$", re.I)
+
+
+def _get_split_pause_spans(text, intervals, spans, before, after):
+    """Decide neighboring roles before either the live or saved row walk."""
+    clauses = {(a, b): relative for a, b in intervals
+               if text[a] not in _SINGLE_QUOTE_OPEN_CLOSE and _QUOTED_CLAUSE_END.search(text, a + 1, b)
+               and ((relative := _RELATIVE_AFTER_QUOTE.match(text, b + 1)) or _WRITTEN_OBJECT.search(text, 0, a))}
+    if not clauses:
+        return spans or []
+    # Carried depth suppresses the local reader. Reuse the restored pairs
+    # without letting the cut or its other half supply a word of evidence.
+    local = spans or _get_auto_quote_spans(text, intervals, [], True, before, after, include_defaults=True)
+    result = []
+    for a, b, role in local:
+        if (a, b) in clauses and not _LEXICAL_LABEL_CONTEXT.search(text, 0, a):
+            evidence = None
+            if relative := clauses[a, b]:
+                predicate = text[relative.end():relative.end() + _AUTO_CONTEXT]
+                evidence = _get_grounded_auto_quote_role("", text[a + 1:b], predicate, False, True)
+            hearing = _HEARING_LEAD.search(text, 0, a)
+            if evidence in ("NARRATOR", "SPOKEN"):
+                role = evidence
+            elif hearing and not _NEGATED_HEARING.search(text, 0, hearing.start()):
+                role = "SPOKEN"
+            elif _WRITTEN_OBJECT.search(text, 0, a):
+                role = "NARRATOR"
+            elif spans and role == "NARRATOR":
+                # An undecided noun modifier cannot certify a new split.
+                return None
+        result.append((a, b, role))
+    return result
 
 
 def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
@@ -3506,39 +3546,24 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
         edges.append((-1, len(leading) - 1, "SPOKEN"))
     if suffix:
         edges.append((len(text) - len(trailing), len(text), "SPOKEN"))
-    spans = analysis.get("auto_quote_spans")
-    if spans:
-        # The pause never decides a neighbouring quote's role. The one
-        # exception is the reader's noun-modifier NARRATOR for a full
-        # utterance before "which" or "that": it is the same for a heard
-        # command and a printed sign (#3261). Keep it on written evidence,
-        # make it SPOKEN on audible evidence, and otherwise certify nothing,
-        # so this chunk is validated as it was without the split reading.
-        local = []
-        for a, b, role in spans:
-            relative = _RELATIVE_AFTER_QUOTE.match(text, b + 1)
-            if (role == "NARRATOR" and relative and _QUOTED_CLAUSE_END.search(text, a + 1, b)
-                    and text[a] not in _SINGLE_QUOTE_OPEN_CLOSE and not _LEXICAL_LABEL_CONTEXT.search(text, 0, a)):
-                predicate = text[relative.end():relative.end() + _AUTO_CONTEXT]
-                # A relative pronoun is the subject here. The preceding
-                # article or possessive belongs to the enclosing clause.
-                evidence = _get_grounded_auto_quote_role("", text[a + 1:b], predicate, False, True)
-                if evidence == "SPOKEN" or (evidence is None and _HEARING_LEAD.search(text, 0, a)):
-                    role = "SPOKEN"
-                elif evidence is None:
-                    return {}
-            local.append((a, b, role))
-        spans = local
+    intervals = [(a - len(prefix), b - len(prefix)) for a, b in outer
+                 if len(prefix) <= a and b < len(prefix) + len(text)]
+    spans = _get_split_pause_spans(text, intervals, analysis.get("auto_quote_spans"), before, after)
+    if spans is None:
+        return {}
     if spans or len(leading) + len(trailing) == len(text):
-        reading["auto_quote_spans"] = sorted([*(spans or ()), *edges])
+        # Exact resume must use the same partition even if the ordinary
+        # reading had already found a complete pause in this chunk.
+        if analysis.get("auto_quote_pauses"):
+            reading["auto_quote_pauses"] = []
+        reading["auto_quote_spans"] = sorted([*spans, *edges])
     else:
         # No Auto partition here. Leave the mechanical gate in charge of
         # every other quote, including labels and unverified ranges.
         # Carried depth can suppress the local scan. The restored pairs
         # also certify complete pauses on this side of the cut.
-        local = {(a - len(prefix), b - len(prefix), "SPOKEN") for a, b in outer
-                 if len(prefix) <= a and b < len(prefix) + len(text) and whole[a] != "'"
-                 and _AUTO_ELLIPSIS_BODY.fullmatch(whole, a + 1, b)}
+        local = {(a, b, "SPOKEN") for a, b in intervals
+                 if text[a] != "'" and _AUTO_ELLIPSIS_BODY.fullmatch(text, a + 1, b)}
         reading["auto_quote_pauses"] = sorted(local.union(analysis.get("auto_quote_pauses", ()), edges))
     return reading
 
@@ -3633,10 +3658,10 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
 
 
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
-                          default_sink=None, label_hints=()):
+                          default_sink=None, label_hints=(), include_defaults=False):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
-    The list is empty when all defaults bind and no rule changes the split.
+    Unless requested, omit a partition made entirely of defaults.
     It is None when a single span and a paired one cross.
     `default_sink` receives `(open, close, role)`
     for each span whose role no rule decided: the quote mark's default, or
@@ -3738,7 +3763,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
         default_sink.extend(defaults)
     if added:
         return sorted(result + added)
-    return result if changed or forced else []
+    return result if changed or forced or include_defaults else []
 
 
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
@@ -3895,6 +3920,9 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             keep_marks = (visible_row == current[2] or not _is_outer_system_quote(
                 source, start, end, tokens(entries[current[2]]["text"]), at_row_start=True,
                 continuations=continuations))
+        elif role == "SPOKEN" and (start < 0 or end == len(source)):
+            # A legacy row can keep the delimiter on its exact half.
+            keep_marks = entries[current[2]]["text"] == source[max(0, start):end + 1]
         else:
             keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
