@@ -5936,21 +5936,24 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
 
     cut = pauses[0][0] < 0 or pauses[-1][1] == len(source)
     if cut:
-        # Check the printed cue at its word position before a new cut
-        # reading can pass it to deterministic speaker attribution.
-        labels = {}
-        offset = 0
-        for region in regions:
-            if label := region.get("source_label"):
-                labels[offset] = label
-            offset += len(tokens(region["text"]))
-        offset = 0
         for index, row in enumerate(rows):
             if not isinstance(row, dict) or not isinstance(row.get("text"), str):
                 return index
-            if row.get("source_label") and row["source_label"] != labels.pop(offset, None):
-                return index
-            offset += len(tokens(row["text"]))
+        # Only a supplied cue can reach deterministic speaker attribution.
+        # Count these offsets without the labels on either side.
+        if any(row.get("source_label") for row in rows):
+            def get_labels(entries):
+                counts = _get_pause_word_counts([entry["text"] for entry in entries])
+                offset = 0
+                for index, count in enumerate(counts):
+                    if label := entries[index].get("source_label"):
+                        yield index, offset, label
+                    offset += count
+
+            labels = {offset: label for _, offset, label in get_labels(regions)}
+            for index, offset, label in get_labels(rows):
+                if label != labels.pop(offset, None):
+                    return index
     texts, label_words = _get_pause_row_texts(rows, regions)
     # A cut fixes the literal prefix or suffix. Keep its ellipsis in the
     # ordered walk, so it cannot double as a neighbour's mark. Consume
@@ -5975,8 +5978,13 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
             required.append((start, end))
         else:
             texts[index] = text[len(half):] if leading else text[:-len(half)]
+            # A retained cut delimiter belongs to this half. Leave the
+            # entire adjacent pair for the literal comparison below.
             if leading:
+                texts[index] = texts[index].removeprefix(source[end])
                 first = end + 1
+            else:
+                texts[index] = texts[index].removesuffix(source[start])
     if not required:
         return None
 
@@ -6112,21 +6120,33 @@ def _get_pause_neighbor_end(rows, cursor, chunk, analysis, model_system, spans, 
         if resolution is None:
             return len(rows)
         if _get_label_rewritten_source(rows, analysis["regions"]) is not None:
-            # A printed label is metadata in these rows. A pause may
-            # join its labelled turn. Compare the text in order, including
-            # punctuation, leaving only the single delimiters to the gate.
-            def get_parts(rows):
-                for row in rows:
-                    if not isinstance(row, dict) or not isinstance(row.get("text"), str):
-                        return
-                    text = row["text"]
-                    if row.get("source_label"):
-                        yield ("label", row["source_label"])
-                    if not tokens(text):
-                        text = text.strip("‘’")
-                    yield from _AUTO_WORDS.findall(text)
+            # Only verified pause delimiters may disappear. A literal
+            # region can contain the pause and neighbouring narration.
+            delimiters = {pos for left, right, _ in pauses for pos in (left, right)
+                          if 0 <= pos < len(chunk) and chunk[pos] in "‘’"}
 
-            return len(rows) if list(get_parts(rows)) == list(get_parts(analysis["regions"])) else None
+            def get_parts(entries, *, source=False):
+                pos = 0
+                for entry in entries:
+                    if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
+                        return
+                    if entry.get("source_label"):
+                        yield ("label", entry["source_label"]), False
+                    text = entry["text"]
+                    start = chunk.find(text, pos) if source else -1
+                    for match in _AUTO_WORDS.finditer(text):
+                        yield match.group(), start >= 0 and start + match.start() in delimiters
+                    if start >= 0:
+                        pos = start + len(text)
+
+            reply = (part for part, _ in get_parts(rows))
+            current = next(reply, None)
+            for part, optional in get_parts(analysis["regions"], source=True):
+                if current == part:
+                    current = next(reply, None)
+                elif not optional:
+                    return None
+            return len(rows) if current is None else None
     end = None
     if spans:
         # The literal cut must pass the existing positional check as well.

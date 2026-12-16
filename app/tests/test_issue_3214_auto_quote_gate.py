@@ -1061,45 +1061,61 @@ class AutoQuoteGateTests(unittest.TestCase):
             rows = [{"type": "SPOKEN", "text": "‘…—’"}, tail[0], *narrated("Hold, hold!"), tail[2]]
             self.assert_split_recovery([chunk], [rows], 0, False, system, exact=True, counted=True)
 
-    def assert_worker_prefix(self, chunks, replies, *, system, retry=None, exact=True):
+    def get_worker_batches(self, chunks, replies, *, system, retry=None):
+        self.params.model_system = system
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        decisions = worker.get_step1_quote_decisions(chunks, self.params)
+        analyses = iter(pq.iter_chunk_quote_analyses(chunks))
+        batches, resolutions = [], []
+        for index, rows in enumerate(replies):
+            client = Mock()
+            create = client.chat.completions.create
+            create.side_effect = [SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=json.dumps(reply)), finish_reason="stop")], usage=None)
+                for reply in ([retry] if retry else []) + [rows] * 5]
+            saved = worker.segment_chunk_adaptively(
+                client, "mock", chunks[index], self.params, quote_analysis=next(analyses),
+                quote_decision=decisions[index][:2], resolution_sink=resolutions)
+            self.assertTrue(saved)
+            self.assertEqual(create.call_count, 0 if decisions[index][1] else 2 if retry else 1)
+            batches.append(saved)
+        return batches, resolutions
+
+    def assert_worker_recovery(self, chunks, batches, resolutions, *, exact=True, counted=True):
         from fastapi import HTTPException
         from routers import script
 
-        self.params.model_system = system
-        plan = worker.NATIVE_AUTO_QUOTE_PLAN
-        self.params.auto_quote_roles = worker.get_auto_quote_policy(plan)
         records = [{"text": chunk} for chunk in chunks]
         spec = dict(chunk_digests=worker.get_segment_chunk_digests(records), params=vars(self.params),
-                    **worker.get_saved_plan_fields(plan, params=self.params))
-        decisions = worker.get_step1_quote_decisions(chunks, self.params)
-        analysis = next(pq.iter_chunk_quote_analyses(chunks))
-        client = Mock()
-        create = client.chat.completions.create
-        create.side_effect = [SimpleNamespace(choices=[SimpleNamespace(
-            message=SimpleNamespace(content=json.dumps(rows)), finish_reason="stop")], usage=None)
-            for rows in ([retry] if retry else []) + [replies] * 4]
-        resolutions = []
-        saved = worker.segment_chunk_adaptively(
-            client, "mock", chunks[0], self.params, quote_analysis=analysis,
-            quote_decision=decisions[0][:2], resolution_sink=resolutions)
-        self.assertTrue(saved)
-        self.assertEqual(create.call_count, 0 if decisions[0][1] else 2 if retry else 1)
-        checkpoint = dict(stage="segment", chunks_done=1, segmented=saved)
-        for legacy in (True, False):
+                    **worker.get_saved_plan_fields(worker.NATIVE_AUTO_QUOTE_PLAN, params=self.params))
+        done = len(batches)
+        labels = worker.get_step1_quote_resolutions(chunks, self.params, done)
+        saved = sum(batches, [])
+        checkpoint = dict(stage="segment", chunks_done=done, segmented=saved)
+        for legacy, accepted in ((True, exact), (False, counted)):
             options = {}
             if not legacy:
-                checkpoint.update(resolutions=resolutions, segment_chunk_counts=[len(saved)])
-                options = dict(segment_controls=self.params, quote_resolutions=[decisions[0][1]],
-                               resolutions=resolutions, segment_chunk_counts=[len(saved)])
-            self.assertEqual(pq.is_completed_prefix_matching(
-                saved, chunks, 1, auto_quote_roles=True, model_system=system, **options), not legacy or exact)
-            if not legacy or exact:
-                self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=legacy))
-            else:
-                with self.assertRaises(HTTPException) as error:
-                    script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=True)
-                self.assertEqual(error.exception.status_code, 409)
-        return saved
+                checkpoint.update(resolutions=resolutions, segment_chunk_counts=list(map(len, batches)))
+                options = dict(segment_controls=self.params, quote_resolutions=labels,
+                               resolutions=resolutions, segment_chunk_counts=checkpoint["segment_chunk_counts"])
+            with self.subTest(legacy=legacy, rows=saved):
+                self.assertEqual(pq.is_completed_prefix_matching(
+                    saved, chunks, done, auto_quote_roles=True, model_system=self.params.model_system,
+                    **options), accepted)
+            with self.subTest(router=True, legacy=legacy, rows=saved):
+                try:
+                    cut = script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=legacy)
+                except HTTPException as error:
+                    self.assertEqual(error.status_code, 409)
+                    self.assertFalse(accepted)
+                else:
+                    self.assertTrue(accepted)
+                    self.assertIsNone(cut)
+
+    def assert_worker_prefix(self, chunks, replies, *, system, retry=None, exact=True):
+        batches, resolutions = self.get_worker_batches(chunks, [replies], system=system, retry=retry)
+        self.assert_worker_recovery(chunks, batches, resolutions, exact=exact)
+        return batches[0]
 
     def test_worker_retries_an_edited_neighbour_only_after_a_pause_changes_routing(self):
         for words in ("Hold, hold!", "Ready ready…"):
@@ -1165,22 +1181,107 @@ class AutoQuoteGateTests(unittest.TestCase):
         from unittest.mock import patch
 
         self.params.model_system = True
-        counts = []
-        for turns in (4, 240):
-            source = " ".join(["“Go slow…” “…?”"] * turns)
-            rows = [{"type": "SPOKEN", "text": text} for _ in range(turns) for text in ("Go slow…", "…?")]
-            analysis = next(pq.iter_chunk_quote_analyses([source]))
-            with patch.object(pq, "tokens", wraps=pq.tokens) as calls:
-                report = worker.validate_segment_for_params(source, rows, self.params, analysis)
-            self.assertTrue(report["passed"], report["findings"])
-            counts.append(calls.call_count)
-            with self.subTest(turns=turns):
-                self.assertLessEqual(calls.call_count, 12)
-            if turns == 4:
-                self.assertEqual(self.assert_worker_prefix([source], rows, system=True), rows)
-                self.assertFalse(worker.validate_segment_for_params(
-                    source, rows[2:], self.params, analysis)["passed"])
-        self.assertEqual(counts[0], counts[1])
+        for leading, trailing in ((False, False), (True, False), (False, True), (True, True)):
+            counts = []
+            for turns in (4, 240):
+                source = " ".join(["“Go slow…” “…?”"] * turns)
+                rows = [{"type": "SPOKEN", "text": text} for _ in range(turns) for text in ("Go slow…", "…?")]
+                if leading:
+                    source = "—’ " + source
+                    rows.insert(0, {"type": "SPOKEN", "text": "—’"})
+                if trailing:
+                    source += " ‘?"
+                    rows.append({"type": "SPOKEN", "text": "‘?"})
+                chunks = (["‘…"] if leading else []) + [source] + (["…’"] if trailing else [])
+                analysis = list(pq.iter_chunk_quote_analyses(chunks))[int(leading)]
+                with patch.object(pq, "tokens", wraps=pq.tokens) as calls:
+                    report = worker.validate_segment_for_params(source, rows, self.params, analysis)
+                self.assertTrue(report["passed"], report["findings"])
+                counts.append(calls.call_count)
+                with self.subTest(turns=turns, leading=leading, trailing=trailing):
+                    self.assertLessEqual(calls.call_count, 12)
+                if turns == 4:
+                    self.assertFalse(worker.validate_segment_for_params(
+                        source, rows[2:], self.params, analysis)["passed"])
+                    replies = ([[{"type": "SPOKEN", "text": "‘…"}]] if leading else []) + [rows]
+                    saved, resolutions = self.get_worker_batches(chunks, replies, system=True)
+                    self.assertEqual(saved[-1], rows)
+                    self.assert_worker_recovery(chunks, saved, resolutions)
+                    self.assert_worker_recovery(chunks, saved[:-1] + [saved[-1][2:]], resolutions,
+                                                exact=False, counted=False)
+            with self.subTest(leading=leading, trailing=trailing):
+                self.assertEqual(counts[0], counts[1])
+
+    def test_joined_pause_at_either_cut_keeps_its_own_pair(self):
+        for reverse in (False, True):
+            chunks = ["The latch fell. ‘?…’“—", "...”"] if reverse else ["“...", "—”‘?…’ The latch fell."]
+            edge = "“—" if reverse else "—”"
+            half = {"type": "SPOKEN", "text": edge}
+            pause = {"type": "SPOKEN", "text": "‘?…’"}
+            tail = narrated("The latch fell.")
+            replies = [[*tail, pause, half], [{"type": "SPOKEN", "text": "...”"}]] if reverse else [
+                [{"type": "SPOKEN", "text": "“..."}], [half, pause, *tail]]
+            for system in (False, True):
+                with self.subTest(reverse=reverse, system=system):
+                    saved, resolutions = self.get_worker_batches(chunks, replies, system=system)
+                    self.assert_worker_recovery(chunks, saved, resolutions)
+                    target = int(not reverse)
+                    rows = saved[target]
+                    self.assertEqual(rows[1], pause)
+                    # Legacy saves can retain the delimiter the worker strips.
+                    cut = dict(rows[-1 if reverse else 0], text=edge)
+                    joined = dict(cut, text=rows[1]["text"] + edge if reverse else edge + rows[1]["text"])
+                    analysis = list(pq.iter_chunk_quote_analyses(chunks))[target]
+                    for marks, accepted in (([joined], True), ([cut], False)):
+                        variant = rows[:1] + marks if reverse else marks + rows[-1:]
+                        self.assertFalse(worker.validate_segment_for_params(
+                            chunks[target], variant, self.params, analysis)["passed"])
+                        batches = saved[:target] + [variant] + saved[target + 1:]
+                        self.assert_worker_recovery(chunks, batches, resolutions, exact=accepted, counted=accepted)
+
+    def test_padded_pause_keeps_the_printed_speaker_and_punctuation(self):
+        pause = "‘\u2009！…\u2009’"
+        label = {"type": "SPOKEN", "text": "戻れ！", "source_label": "Tala"}
+        for first in (True, False):
+            paragraphs = ["On the north quay.", "Tala「戻れ！」", "One bell rang."]
+            paragraphs.insert(0 if first else 3, pause)
+            chunks = ["\n\n".join(paragraphs), "Rain fell."]
+            for text in (pause, "！…"):
+                rows = [*narrated("On the north quay."), label, *narrated("One bell rang.")]
+                rows.insert(0 if first else 3, {"type": "SPOKEN", "text": text})
+                for edit in (None, dict(label, source_label="Rin"), dict(label, text="戻れ")):
+                    with self.subTest(first=first, text=text, edit=edit):
+                        retry = [edit if row == label else row for row in rows] if edit else None
+                        saved, resolutions = self.get_worker_batches(chunks, [rows], system=False, retry=retry)
+                        self.assertIn(label, saved[0])
+                        # Main presegments the chunk and refuses its own prefix.
+                        model = resolutions == ["clean"]
+                        if model:
+                            self.assertEqual(saved, [rows])
+                        self.assert_worker_recovery(chunks, saved, resolutions, exact=False, counted=model)
+                        if edit:
+                            changed = [edit if row == label else row for row in saved[0]]
+                            self.assert_worker_recovery(chunks, [changed], resolutions, exact=False, counted=False)
+
+    def test_invented_speaker_beside_a_pause_still_survives_counted_recovery(self):
+        # #3367. Both trees currently keep a cue the source never printed.
+        chunks = ["‘\u2009！…\u2009’\n\n(The surveyor sighed.) “Hold, hold!” she called from the quay.", "Rain fell."]
+        turn = {"type": "SPOKEN", "text": "Hold, hold!", "source_label": "Rin"}
+        rows = [{"type": "SPOKEN", "text": "！…"}, *narrated("(The surveyor sighed.)"),
+                turn, *narrated("she called from the quay.")]
+        saved = self.assert_worker_prefix(chunks, rows, system=True, exact=False)
+        self.assertEqual(saved, rows)
+        self.assertEqual(worker.get_deterministic_named_entry(saved[2])["speaker"], "RIN")
+
+    def test_pause_after_a_guillemet_cut_still_allows_narration(self):
+        # #3368. The unresolved guillemet cut hides the complete pause.
+        chunks = ["«...", "—»‘?…’ The latch fell."]
+        for role in ("SPOKEN", "NARRATOR"):
+            rows = [[{"type": "SPOKEN", "text": "«..."}],
+                    [{"type": "SPOKEN", "text": "—»"}, {"type": role, "text": "‘?…’"}, *narrated("The latch fell.")]]
+            saved, resolutions = self.get_worker_batches(chunks, rows, system=True)
+            self.assertEqual(saved, rows)
+            self.assert_worker_recovery(chunks, saved, resolutions)
 
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
@@ -1292,6 +1393,17 @@ class AutoQuoteGateTests(unittest.TestCase):
                                         ([dict(half, text="… …!" if leading else "…! …")], True)):
                     rows = marks[::-1] + narrated("she said.") if leading else narrated("He waited.") + marks
                     self.assert_pause_reply(chunk, rows, accepted, system=False, before=before, after=after)
+
+        # A joined legacy row still has to own both marks as speech.
+        chunks = ["“...", "—”‘?…’ The latch fell."]
+        replies = [[{"type": "SPOKEN", "text": "“..."}],
+                   [{"type": "SPOKEN", "text": "—”"}, {"type": "SPOKEN", "text": "‘?…’"},
+                    *narrated("The latch fell.")]]
+        saved, resolutions = self.get_worker_batches(chunks, replies, system=True)
+        wrong = [*narrated(saved[1][0]["text"] + "”" + saved[1][1]["text"]), saved[1][2]]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        self.assertFalse(worker.validate_segment_for_params(chunks[1], wrong, self.params, analysis)["passed"])
+        self.assert_worker_recovery(chunks, [saved[0], wrong], resolutions, exact=False, counted=False)
 
         # A split half competes for a worded neighbour's mark too.
         for separate in (False, True):
