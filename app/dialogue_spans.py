@@ -3522,11 +3522,11 @@ def _entry_needle(entry):
 
 
 def _get_reported_reply_rows(text, spans, rows):
-    """Locate narration between different assigned voices with a matching reply tag.
+    """Find intervening rows when a report names a different speaker.
 
-    The source alone cannot tell a recollection from a change of speaker
-    with two missing marks. Require the last voice to agree with a named
-    tag and leave both boundary paragraphs with their assigned speakers.
+    The model can assign the opening voice to the reply too. Compare the
+    printed subject with the opening voice, leaving both boundary paragraphs
+    with their assigned speakers. A pronoun cannot establish a change.
     """
     located = None
     for start, end in spans:
@@ -3537,10 +3537,10 @@ def _get_reported_reply_rows(text, spans, rows):
         tail = text[end + 1:_paragraph_end(text, end)].strip()
         if not tail or not _is_turn_report(tail):
             continue
-        from pass_quality import _extract_mixed_sibling_tag_subject
+        from pass_quality import _classify_speaker_subject, _extract_mixed_sibling_tag_subject
 
         subject = _extract_mixed_sibling_tag_subject(tail)
-        if not subject:
+        if not subject or _classify_speaker_subject(subject) not in {"proper_name", "office_title_name"}:
             continue
         if located is None:
             located = sorted((row["source_span"][0], index)
@@ -3551,8 +3551,7 @@ def _get_reported_reply_rows(text, spans, rows):
         if first >= last or located[first][0] >= gap.start() or located[last][0] < reply:
             continue
         opening = str(rows[located[first][1]].get("speaker") or "").casefold()
-        closing = str(rows[located[last][1]].get("speaker") or "").casefold()
-        if opening and opening != closing and closing == " ".join(subject).casefold():
+        if opening and opening != "narrator" and opening != " ".join(subject).casefold():
             for offset, index in located[first + 1:last]:
                 row = rows[index]
                 if (gap.end() <= offset and row["source_span"][1] <= reply

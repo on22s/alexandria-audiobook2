@@ -2690,6 +2690,7 @@ class MarkEntriesTest(_ScannerTestCase):
                 self.assertEqual(["ADA"] * 4 + ["NARRATOR"], [r["speaker"] for r in mapped])
         for turn_marks, name, voice, middle in (
                 (True, "Bea", "BEA", "NARRATOR"), (False, "Bea", "BEA", "NARRATOR"),
+                (False, "Bea", "ADA", "NARRATOR"), (False, "she", "ADA", "ADA"),
                 (False, "Ada", "ADA", "ADA"), (False, "Ada", "BEA", "ADA")):
             with self.subTest(turn_marks=turn_marks, name=name, voice=voice):
                 mark = '"' if turn_marks else ""
