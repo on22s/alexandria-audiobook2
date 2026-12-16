@@ -2874,8 +2874,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         result["outer_quote_closers"] = outer_closers
     if auto_quote_roles is True:
         complete = can_pair and balanced and _PAUSE_CANDIDATE.search(text)
-        leading = previous_tail and _LEADING_PAUSE_HALF.match(text)
-        trailing = next_head and _TRAILING_PAUSE_HALF.search(text)
+        leading = previous_tail and _LEADING_PAUSE_HALF.match(text) and _TRAILING_PAUSE_HALF.search(previous_tail)
+        trailing = next_head and _TRAILING_PAUSE_HALF.search(text) and _LEADING_PAUSE_HALF.match(next_head)
         if complete or leading or trailing:
             return _get_pause_analysis(text, result, _all_single_spans, complete, mixed_siblings,
                                        previous_tail, next_head)
@@ -3446,9 +3446,11 @@ def _has_ambiguous_low_high_pair(text, paired, german_closes):
 
 # Cheap candidates only. Pairing and the whole body decide whether the
 # marks belong to a pause. A cut can leave just one dot on either side.
-_PAUSE_CANDIDATE = re.compile(r"[‘" + re.escape("".join(a for a, _ in _PAIRED)) + r"]\s*[—–?!？！-]?(?:…|\.\s*\.)")
-_LEADING_PAUSE_HALF = re.compile(r"\s*[.…—–?!？！-]")
-_TRAILING_PAUSE_HALF = re.compile(r"[.…—–?!？！-]\s*\Z")
+_PAUSE_OPENER = "[‘" + re.escape("".join(QUOTE_MARKS)) + "]"
+_PAUSE_CANDIDATE = re.compile(_PAUSE_OPENER + r"\s*[—–?!？！-]?(?:…|\.\s*\.)")
+_PAUSE_HALF = r"[\s.…—–?!？！-]+"
+_LEADING_PAUSE_HALF = re.compile(_PAUSE_HALF + "[’" + re.escape("".join(sorted(_PAIRED_CLOSERS))) + "]")
+_TRAILING_PAUSE_HALF = re.compile(_PAUSE_OPENER + _PAUSE_HALF + r"\Z")
 
 
 def _is_pause_opener(text, start):

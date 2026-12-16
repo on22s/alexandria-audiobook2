@@ -10331,6 +10331,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_only_the_chunk_with_a_hint_calls_the_model_and_keeps_its_answer"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_opposite_guillemets_still_voice_the_copied_label"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_opted_in_system_pause_still_differs_live_and_saved"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_ordinary_chunk_boundaries_skip_the_pause_walk"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_padded_pause_keeps_the_live_neighbour_punctuation_rule"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_padded_pause_keeps_the_printed_speaker_and_punctuation"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_padded_pause_preserves_the_neighbouring_command"

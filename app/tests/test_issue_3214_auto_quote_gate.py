@@ -1311,6 +1311,17 @@ class AutoQuoteGateTests(unittest.TestCase):
                         report = worker.validate_segment_for_params(chunks[target], reply, self.params, analysis)
                         self.assertEqual(report["passed"], change is None, report["findings"])
 
+    def test_ordinary_chunk_boundaries_skip_the_pause_walk(self):
+        from unittest.mock import patch
+
+        chunks = ["A gate swung.", "“Move now!” she said.", "Rain fell."]
+        rows = [*narrated(chunks[0]), {"type": "SPOKEN", "text": "Move now!"}, *narrated("she said.")]
+        with patch.object(pq, "_get_split_pause_reading", wraps=pq._get_split_pause_reading) as split:
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+            self.assertTrue(worker.validate_segment_for_params(chunks[1], rows[1:], self.params, analysis)["passed"])
+            self.assert_resume(chunks, [1, 2], rows, True)
+            split.assert_not_called()
+
     def test_invented_speaker_beside_a_pause_still_survives_counted_recovery(self):
         # #3367. Both trees currently keep a cue the source never printed.
         chunks = ["‘\u2009！…\u2009’\n\n(The surveyor sighed.) “Hold, hold!” she called from the quay.", "Rain fell."]
