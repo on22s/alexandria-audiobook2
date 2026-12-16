@@ -3552,6 +3552,9 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
         if regions := _get_literal_pause_regions(analysis["regions"], leading, trailing):
             reading.pop("auto_quote_unverified", None)
             reading["regions"] = regions
+            # Presegmentation also compares straight quotes positionally.
+            if defaults := analysis.get("auto_quote_straight_defaults"):
+                reading["auto_quote_straight_defaults"] = sorted([*defaults, *edges])
     if spans or len(leading) + len(trailing) == len(text):
         # Exact resume must use the same partition even if the ordinary
         # reading had already found a complete pause in this chunk.

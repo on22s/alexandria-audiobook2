@@ -740,6 +740,10 @@ class AutoQuoteGateTests(unittest.TestCase):
                 decision = worker.get_step1_quote_decisions(chunks, self.params)[1]
                 self.assertEqual("quote_presegmented", decision[1])
                 self.assertEqual([{"type": "SPOKEN", "text": "—’"}, *rows[1:]], decision[0])
+                straight = [chunks[0], chunks[1].replace("“", '"').replace("”", '"')]
+                self.assertEqual((*decision[:2], "auto_quote_roles_agree"),
+                                 worker.get_step1_quote_decisions(straight, self.params)[1])
+                self.assert_split_recovery(straight, [first, rows], 1, True, False, exact=False, counted=False)
 
     def assert_cut_marks(self, middle, accepted, system, *, single=True, label="", **saved):
         left, right = ("‘…", "—’") if single else ('"...', '?!"')
