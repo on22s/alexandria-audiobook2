@@ -118,7 +118,7 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (_is_quote_free_trailing_narration,
+from pass_quality import (_AUTO_HINT_SPEECH_VERB, _NP_BOUNDARY_WORDS, _is_quote_free_trailing_narration,
                           analyze_outer_quote_regions, get_checkpoint_segment_cut,
                           get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
@@ -5933,13 +5933,26 @@ def _recovery_boundary_guard(snapshot):
     return guard
 
 
+_SKIP_POSSESSED_WORD = re.compile(r"[ \t]+([^\W\d_]+)")
+
+
 def _is_unmarked_skip_source(source):
-    # Let the shared reader decide when ’ is an apostrophe. Keep the old
-    # result for other Unicode quotation marks and CJK bracket forms that
-    # the dialogue splitter does not pair, including vertical text.
     if not source.strip() or not _is_quote_free_trailing_narration(source):
         return False
-    return not any(char in "＇﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
+    # The reader also allows any s-apostrophe before whitespace. Require
+    # a possible possessor and a following noun or modifier ("twins' coats"),
+    # not a closing mark before a speech tag ("this' she asked").
+    for mark in re.finditer(r"\b(\w+)['’](?=\s)", source):
+        owner = mark.group(1)
+        following = _SKIP_POSSESSED_WORD.match(source, mark.end())
+        if (len(owner) < 2 or not owner.isalpha() or owner.casefold() in _NP_BOUNDARY_WORDS
+                or not following or not following[1][0].islower()
+                or following[1].casefold() in _NP_BOUNDARY_WORDS
+                or _AUTO_HINT_SPEECH_VERB.fullmatch(following[1])):
+            return False
+    # Keep the old result for double primes and quotation forms the
+    # dialogue splitter does not pair, including vertical text.
+    return not any(char in "″＇﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
                    or (char != "’" and "QUOTATION MARK" in unicodedata.name(char, ""))
                    for char in source)
 
@@ -6050,6 +6063,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             policy = segment_controls["auto_quote_roles"]
             bracket_roles = get_bracket_roles(segment_controls.get("bracket_roles"))
             model_system = is_model_system_allowed(segment_controls)
+            unmarked_skip = False
             if admitted_records:
                 analyses = iter_chunk_quote_analyses(
                     [record["text"] for record in admitted_records], auto_quote_roles=policy or False,
@@ -6070,8 +6084,9 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                         and not is_marks_split_unvouched(chunk_analysis or marks)
                         and _is_unmarked_skip_source(failed["source"])):
                     entries = [{"type": "NARRATOR", "text": failed["source"]}]
-            # The run's bracket choice (#2808), read and applied as generation
-            # does: the gate reads its view, and the saved rows carry the role.
+                    unmarked_skip = True
+            # The gate still reads the run's bracket choice (#2808). Only
+            # Skip's intact narration row bypasses the later role rewrite.
             system_analysis = chunk_analysis
             if model_system and isinstance(entries, list):
                 system_analysis = get_system_quote_analysis(
@@ -6110,7 +6125,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     "code": "unvouched_quote_split", "entry_number": 1,
                     "message": "The quote marks do not settle which text is speech."}]}}
             rows = [{"type": e["type"], "text": e["text"]} for e in entries]
-            if bracket_paragraphs:
+            if bracket_paragraphs and not unmarked_skip:
                 rows, _ = get_bracket_role_rows(
                     failed["source"], rows, bracket_paragraphs, origin="marks" if pass_fallback else "paste")
             if model_system:
@@ -6309,7 +6324,9 @@ async def generate_script_skip(request: SkipChunkRequest):
     decision cannot vouch for is refused instead (#2700). Pass 2: the batch's
     spoken lines are labelled UNKNOWN - the fallback the run refused to apply
     on its own because the LLM was unavailable, now applied by the user."""
-    checkpoint, admission_selection, admission_snapshot = await asyncio.to_thread(_require_failed_unit, request.chunk)
+    with translate_book_storage_errors():
+        checkpoint, admission_selection, admission_snapshot = await asyncio.to_thread(
+            _require_failed_unit, request.chunk)
     failed = checkpoint["failed"]
     if failed.get("pass") == "attribute":
         entries = [{"n": i, "speaker": "NARRATOR" if e.get("type") == "NARRATOR" else "UNKNOWN"}
@@ -6322,10 +6339,11 @@ async def generate_script_skip(request: SkipChunkRequest):
         # Pass 1: apply_manual_recovery builds the rows under the book lock,
         # from the same quote analysis it checks them against.
         entries = None
-    result = await asyncio.to_thread(apply_manual_recovery, entries, "narrated_as_is",
-                                     get_script_recovery_token(checkpoint), pass_fallback=True,
-                                      admission_selection=admission_selection,
-                                      admission_snapshot=admission_snapshot)
+    with translate_book_storage_errors():
+        result = await asyncio.to_thread(
+            apply_manual_recovery, entries, "narrated_as_is",
+            get_script_recovery_token(checkpoint), pass_fallback=True,
+            admission_selection=admission_selection, admission_snapshot=admission_snapshot)
     if not result["accepted"]:
         findings = result["report"].get("findings", [])
         # The unvouched check runs only after the gate passed (#2713).

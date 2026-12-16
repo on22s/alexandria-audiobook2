@@ -3,11 +3,18 @@ import contextlib
 import io
 import json
 import unittest
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import book_state_transaction as books
+import core
 from routers import script
 from tests import test_issue_2713_recovery_quote_depth as depth
-from tests.test_recovery_validation_matrix import _factory
+from tests.test_recovery_validation_matrix import _Harness, _config, _factory
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
 
 
@@ -59,6 +66,60 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         self.assertIn("SPOKEN", [row["type"] for row in checkpoint["segmented"]])
         self._assert_saved_and_published(harness, path, checkpoint, source)
 
+    def test_skip_keeps_an_unmarked_chunk_intact_under_bracket_roles(self):
+        for shape, paragraph in (("square", "[Stay here.]"), ("angle", "<Stay here.>"),
+                                 ("lenticular", "【Stay here.】")):
+            for role in ("speech", "system"):
+                with self.subTest(shape=shape, role=role), contextlib.ExitStack() as stack:
+                    source = f"MIRA waited.\n\n{paragraph}\n\nThe lamp  flickered."
+                    harness = _Harness({}, config=_config(force_segment_llm=True), source_text=source)
+                    stack.callback(harness.close)
+                    state = dict(harness.state, three_pass_bracket_roles={shape: role})
+                    (harness.root / "state.json").write_text(json.dumps(state), encoding="utf-8")
+                    command, *_ = harness.admit()
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        harness.worker(command, _factory({}, fail=("segment",)), policy="fail")
+                    path = Path(three_pass_checkpoint_path(str(harness.script_path)))
+                    checkpoint = json.loads(path.read_bytes())
+                    self.assertEqual("segment", checkpoint["failed"]["pass"])
+                    self._assert_saved_and_published(harness, path, checkpoint, source)
+
+    def test_skip_translates_book_faults_at_read_and_recovery(self):
+        harness, _, checkpoint = self._failed_segment("The rain stopped. Mara walked home.")
+        chunk = checkpoint["failed"]["chunk"]
+        app = FastAPI()
+        app.include_router(script.router)
+        app.add_exception_handler(core.AppError, core.handle_app_error)
+        journal = harness.root / books.JOURNAL
+        before = harness.snapshot()
+        with TestClient(app, raise_server_exceptions=False) as client, patch.object(
+                script, "ensure_book_state", partial(books.ensure_book_state, timeout=0.1)):
+            for stage in ("read", "recovery"):
+                # For the second lock, capture a successful admission before inducing the fault.
+                admission = (patch.object(script, "_require_failed_unit", return_value=script._require_failed_unit(chunk))
+                             if stage == "recovery" else contextlib.nullcontext())
+                with admission:
+                    with self.subTest(stage=stage, fault="busy"), books.book_operator_locked(harness.root):
+                        reply = client.post("/api/generate_script/skip", json={"chunk": chunk})
+                        self.assertEqual(before, harness.snapshot())
+                        self.assertFalse(journal.exists())
+                        self.assertEqual(409, reply.status_code, reply.text)
+                        self.assertNotIn(str(harness.root), reply.text)
+                        self.assertEqual({"detail": books.BOOK_STATE_BUSY_DETAIL,
+                                          "message_key": books.BOOK_STATE_BUSY_KEY}, reply.json())
+                    journal.write_bytes(b"{damaged")
+                    with self.subTest(stage=stage, fault="damaged"):
+                        reply = client.post("/api/generate_script/skip", json={"chunk": chunk})
+                        self.assertEqual(before, harness.snapshot())
+                        self.assertEqual(b"{damaged", journal.read_bytes())
+                        self.assertEqual(500, reply.status_code, reply.text)
+                        self.assertNotIn(str(harness.root), reply.text)
+                        self.assertIn("application/json", reply.headers["content-type"])
+                        self.assertEqual({"detail": books.BookTransactionError.DETAIL,
+                                          "message_key": "safety.generation.book_recovery_detail",
+                                          "message_values": {"detail": books.BookTransactionError.DETAIL}}, reply.json())
+                    journal.unlink()
+
     def test_legacy_first_chunk_must_have_no_accepted_rows(self):
         source = "It was dark. Rain fell."
         writer = depth._legacy_writer(source, chunk=1)
@@ -82,6 +143,9 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
 
     def test_only_an_unmarked_chunk_without_partial_entries_can_supply_a_missing_row(self):
         for source in ("The keys were the Smiths'", "The keys were the twins’.", "‘Wait.’", "‹Wait.›",
+                       "The board was 12″ wide.", "Nora said ″Come in.″ Then she opened the door.",
+                       "What is this' she asked.", "Why is this’ Nora asked.", "Yes’ said Mira.",
+                       "Tell us' now.", "The bells’ they heard were loud.",
                        "﹁Wait.﹂", "﹃Wait.﹄", "｢Wait.｣", "〝Wait.〞", "＇Wait.＇", "〈Wait.〉", "❝Wait.❞"):
             with self.subTest(source=source):
                 harness, path, checkpoint = self._failed_segment(source)
@@ -90,6 +154,11 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self.assertEqual(422, response.status_code, response.text)
                 self.assertEqual(["missing_entries"], [f["code"] for f in response.json()["detail"]["findings"]])
                 self.assertEqual(before, harness.snapshot())
+                self.doCleanups()
+
+        for source in ("The twins’ coats dried.", "She didn't take James' old lamp."):
+            with self.subTest(source=source):
+                self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
 
         source = "The rain stopped. Mara walked home."
