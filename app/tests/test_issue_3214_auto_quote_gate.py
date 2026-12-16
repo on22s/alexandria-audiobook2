@@ -584,7 +584,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
         for system in (False, True):
             for lead in ("She heard this", "She heard that", "She listened to the", "She heard the voice shout the",
-                         "They listened to his", "She wrote the word"):
+                         "They listened to his", "She overheard the", "We listened for the", "She wrote the word"):
                 written = lead == "She wrote the word"
                 words, ending = ("sorry", "twice.") if written else (command, tail)
                 if lead == "She heard that":
@@ -639,6 +639,60 @@ class AutoQuoteGateTests(unittest.TestCase):
             for system in (False, True):
                 self.assert_pause_reply('?」 “Wait wait!” “—', rows, kind == "SPOKEN", exact=True, counted=True,
                                         before=before, after='...” The axle held.', system=system)
+
+    def test_split_pause_leaves_a_written_quotation_to_the_ordinary_gate(self):
+        # A neutral relative clause is no evidence of speech. Neither role
+        # may pass beside the cut, which is how the chunk reads without the
+        # split reading. The uncut sentence keeps its narrated reading.
+        before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
+        words = "Keep these panes shut!"
+        for lead, tail in (("Nela photocopied the", "which occupied the center of the card."),
+                           ("Nela took a photo of the", "that spanned the width of the board."),
+                           ("Nela pasted over the", "which occupied the top of the poster."),
+                           ("Nela underlined the", "which stood in the middle of the placard.")):
+            for opener, closer in ('""', "“”", "「」"):
+                line = f"{lead} {opener}{words}{closer} {tail}"
+                for system in (False, True):
+                    for kind in ("SPOKEN", "NARRATOR"):
+                        rows = [*narrated(lead), {"type": kind, "text": words}, *narrated(tail)]
+                        self.assert_pause_reply(line, rows, kind == "NARRATOR", system=system)
+                        self.assert_pause_reply(f"?’\n\n{line}", [{"type": "SPOKEN", "text": "?"}, *rows], False,
+                                                system=system, before=before)
+                        self.assert_pause_reply(f"{line}\n\n‘—", [*rows, {"type": "SPOKEN", "text": "—"}], False,
+                                                system=system, after="…’ Kito waited.")
+
+    def test_grouped_row_keeps_the_exact_source_mark_sequence(self):
+        for first, middle, last in (("Gale…", "…—", "—…"), ("Gale…", "…–", "–…"), ("Gale…", "?…", "…?!"),
+                                    ("Gale…", "…？", "—…"), ("行け……", "…—", "—…"), ("Gale…", "—…?", "…—")):
+            for opener, closer in ("「」", "“”"):
+                chunk = f"Tamar stepped forward. {opener}{first}{closer}{opener}{middle}{closer}{opener}{last}{closer} she called."
+                for system in (False, True):
+                    for spoken in ([first + middle + last], [first, middle, last]):
+                        rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
+                                *narrated("she called.")]
+                        self.assert_pause_reply(chunk, rows, True, system=system)
+
+    def test_grouped_row_refuses_a_short_reordered_or_narrated_sequence(self):
+        for first, middle, last in (("Gale…", "…—", "—…"), ("Gale…", "?…", "…?!"), ("行け……", "…—", "—…")):
+            chunk = f"Tamar stepped forward. 「{first}」「{middle}」「{last}」 she called."
+            for system in (False, True):
+                for body in ([("SPOKEN", first + last)], [("SPOKEN", first + last + middle)],
+                             [("SPOKEN", first), ("NARRATOR", middle + last)]):
+                    rows = [*narrated("Tamar stepped forward."), *({"type": kind, "text": text} for kind, text in body),
+                            *narrated("she called.")]
+                    self.assert_pause_reply(chunk, rows, False, system=system)
+
+    def test_attached_narration_after_a_guillemet_pause_still_resumes(self):
+        # #3348: both saved-prefix paths accept a narrated pause that the live gate refuses.
+        self.params.model_system = False
+        chunks = ["«…?»— Mara", "shut the", "door.", "Rain fell."]
+        for kind in ("NARRATOR", "SPOKEN"):
+            rows = [{"type": kind, "text": "…?"}, *narrated("— Mara shut the door.")]
+            with self.subTest(kind=kind):
+                self.assert_resume(chunks[:3], None, rows, True)
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[0]
+        spoken = [{"type": "SPOKEN", "text": "…?"}, *narrated("— Mara")]
+        self.assertFalse(worker.validate_segment_for_params(chunks[0], spoken, self.params, analysis)["passed"])
 
     def test_changed_tail_can_still_hide_a_missing_pause(self):
         # #3342 accepts a changed exclamation on the only remaining mark.

@@ -3471,6 +3471,9 @@ def _get_pause_across_cut(left, right):
 
 
 _RELATIVE_AFTER_QUOTE = re.compile(r"\s*,?\s*(?:which|that)\b", re.I)
+# A hearing verb in the quotation's own clause is positive audible evidence.
+_HEARING_LEAD = re.compile(
+    r"\b(?:(?:over)?(?:hears?|heard|hearing)|listen(?:s|ed|ing)?\s+(?:to|for))\b[^.!?;:\r\n\"“”„«»‹›「」『』]*$", re.I)
 
 
 def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
@@ -3505,21 +3508,25 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
         edges.append((len(text) - len(trailing), len(text), "SPOKEN"))
     spans = analysis.get("auto_quote_spans")
     if spans:
-        # Keep the pause out of the neighbouring turn's evidence.
-        # In a full utterance followed by a relative clause, "which"
-        # and "that" aren't nouns modified by the quotation. Read the
-        # predicate of the utterance itself, preserving written sources.
+        # The pause never decides a neighbouring quote's role. The one
+        # exception is the reader's noun-modifier NARRATOR for a full
+        # utterance before "which" or "that": it is the same for a heard
+        # command and a printed sign (#3261). Keep it on written evidence,
+        # make it SPOKEN on audible evidence, and otherwise certify nothing,
+        # so this chunk is validated as it was without the split reading.
         local = []
         for a, b, role in spans:
             relative = _RELATIVE_AFTER_QUOTE.match(text, b + 1)
             if (role == "NARRATOR" and relative and _QUOTED_CLAUSE_END.search(text, a + 1, b)
-                    and text[a] not in _SINGLE_QUOTE_OPEN_CLOSE):
+                    and text[a] not in _SINGLE_QUOTE_OPEN_CLOSE and not _LEXICAL_LABEL_CONTEXT.search(text, 0, a)):
                 predicate = text[relative.end():relative.end() + _AUTO_CONTEXT]
                 # A relative pronoun is the subject here. The preceding
                 # article or possessive belongs to the enclosing clause.
                 evidence = _get_grounded_auto_quote_role("", text[a + 1:b], predicate, False, True)
-                if evidence in (None, "SPOKEN") and not _LEXICAL_LABEL_CONTEXT.search(text, 0, a):
+                if evidence == "SPOKEN" or (evidence is None and _HEARING_LEAD.search(text, 0, a)):
                     role = "SPOKEN"
+                elif evidence is None:
+                    return {}
             local.append((a, b, role))
         spans = local
     if spans or len(leading) + len(trailing) == len(text):
@@ -5626,11 +5633,19 @@ def _get_pause_groups(match, window, tail, head):
     return groups
 
 
+_PAUSE_STRETCH = frozenset(".．…‥⋯・･。｡?!？！—–-")
+
+
+def _get_compact_marks(text):
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
 def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent):
     # Use the token gate's word offsets, including words inside a row.
     sizes = (label_words[i] + len(tokens(text)) for i, text in enumerate(texts))
     offsets = list(itertools.accumulate(sizes, initial=0))
     marks = defaultdict(deque)
+    stretches = defaultdict(dict)
     for index, text in enumerate(texts):
         words = offsets[index] + label_words[index]
         pos = 0
@@ -5646,13 +5661,42 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent):
                 if separate:
                     boundary = True
                     match = separate
+            # The literal marks at this word position, including attached
+            # dashes and stops that fall between or beside the runs.
+            begin, _, first = stretches[words].get(index, (match.start(), None, boundary))
+            stretches[words][index] = (begin, match.end(), first)
             for group in _get_pause_groups(match, windows.get(words, ()), tails.get(words), heads.get(words)):
                 marks[words].append((index, group, boundary))
                 boundary = False
             pos = match.end()
     for words, joins in adjacent.items():
         original = [body for body in (tails.get(words), *windows[words], heads.get(words)) if body]
-        if len(original) != joins + 1 or len(marks[words]) >= len(original):
+        if len(original) != joins + 1:
+            continue
+        # Match the exact ordered source sequence against each row's
+        # retained marks first. Each row must hold whole source bodies.
+        split = deque()
+        for index, (begin, end, boundary) in stretches[words].items():
+            text = texts[index]
+            while begin and text[begin - 1] in _PAUSE_STRETCH:
+                begin -= 1
+            while end < len(text) and text[end] in _PAUSE_STRETCH:
+                end += 1
+            literal = _get_compact_marks(text[begin:end])
+            pos = 0
+            while len(split) < len(original):
+                body = _get_compact_marks(original[len(split)])
+                if not body or not literal.startswith(body, pos):
+                    break
+                split.append((index, original[len(split)], boundary and not pos))
+                pos += len(body)
+            if pos != len(literal) or not pos:
+                break
+        else:
+            if len(split) == len(original):
+                marks[words] = split
+                continue
+        if len(marks[words]) >= len(original):
             continue
         # Removing adjacent delimiters may join any consecutive turns.
         # Consume the entire sequence once. A row boundary cannot cut a
