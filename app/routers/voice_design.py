@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import filecmp
 import hashlib
 import json
@@ -254,6 +255,9 @@ def _render_voice_design_preview(request):
         except AppError:
             raise
         except Exception as error:
+            if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                # Let the route's existing disk-full translator return 507.
+                raise
             logger.exception("External voice design preview failed")
             raise AppError(
                 502,

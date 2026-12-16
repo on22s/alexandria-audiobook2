@@ -176,6 +176,7 @@ for(const [status,pattern] of [[400,/Save Configuration/],[409,/running|changed/
     def test_design_optional_features_are_validated_and_rendered_and_drive_clone_delivery(self):
         script_body = r'''
 const modern=make_report();
+modern.operations.clone.parameters=['ref_audio','text','speaker','instruct','character_style'];
 modern.operations.clone.optional_parameters=['speaker','instruct','character_style'];
 modern.operations.clone.features={design_preview:true,per_line_instruct:true,speaker_name:true};
 modern.operations.design={status:'supported',endpoint:'/generate_voice_design',adapter:'adapter-d',parameters:['description','sample_text'],missing:[],optional_parameters:['language','seed','instruct'],features:{design_preview:true,per_line_instruct:true,speaker_name:false},error:null};
@@ -188,14 +189,17 @@ const results_text=rendered_text();
 assert.match(results_text,/design: status supported/);
 assert.match(results_text,/\/generate_voice_design/);
 assert.match(results_text,/optional fields speaker, instruct, character_style/);
+assert.match(results_text,/clone: status unsupported; endpoint not reported; adapter not reported; required fields ref_audio, text; missing fields ref_audio; optional fields speaker, instruct, character_style; design preview yes; per-line instruct yes; speaker name yes/);
 assert.match(results_text,/design preview yes; per-line instruct yes; speaker name yes/);
 assert.match(results_text,/optional fields language, seed, instruct/);
+assert.match(results_text,/required fields description, sample_text; missing fields none reported/);
 assert.match(results_text,/design preview yes; per-line instruct yes; speaker name no/);
-assert.equal(context.getTtsExternalCloneDeliveryMode(),'supported');
-assert.equal(context.ttsExternalCloneSupportsInstruct(),true);
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'unsupported');
+assert.equal(context.ttsExternalCloneSupportsInstruct(),false);
+assert.match(context.getCloneDeliveryNoteMarkup(),/This build cannot send clone delivery instructions to an external server/);
 context.clearTtsExternalCapabilitiesReport('Saved server check cleared because settings changed.');
 assert.equal(context.getTtsExternalCloneDeliveryMode(),'unsupported');
-assert.match(context.getCloneDeliveryNoteMarkup(),/Server does not accept delivery instructions/);
+assert.match(context.getCloneDeliveryNoteMarkup(),/This build cannot send clone delivery instructions to an external server/);
 for(const broken of [
  {operation:'clone',patch:{features:{design_preview:'yes',per_line_instruct:true,speaker_name:true}}},
  {operation:'clone',patch:{optional_parameters:'speaker'}},
@@ -206,6 +210,34 @@ for(const broken of [
  assert.equal(context.validateTtsExternalCapabilitiesReport(report),false,JSON.stringify(broken));
 }
 '''
+        self.run_external_capabilities_case(script_body)
+
+    def test_fresh_v1_report_renders_the_legacy_compatibility_panel(self):
+        from external_tts_capabilities import build_capability_report, EXPECTED_KINDS
+        def parameter(name):
+            return {"parameter_name": name, "python_type": {"type": EXPECTED_KINDS[name]}, "parameter_has_default": False}
+        metadata = {"named_endpoints": {
+            "/generate_custom_voice": {"parameters": [parameter(name) for name in ("text", "language", "speaker", "instruct", "model_size", "seed")]},
+            "/generate_voice_clone": {"parameters": [parameter(name) for name in ("ref_audio", "ref_text", "text", "language", "use_xvector_only", "model_size", "max_chunk_chars", "chunk_gap", "seed")]},
+        }}
+        fresh = build_capability_report("http://fixture", metadata)
+        legacy = json.loads(json.dumps(fresh))
+        legacy["operations"].pop("design", None)
+        for operation in legacy["operations"].values():
+            operation.pop("optional_parameters", None)
+            operation.pop("features", None)
+        script_body = ("const fresh=" + json.dumps(fresh) + ";\n"
+                       "const legacy=" + json.dumps(legacy) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+function lines(value){results.children.length=0;results.textContent='';context.renderTtsExternalCapabilitiesReport(value);return results.children.map(child=>child.textContent);}
+assert.equal(context.validateTtsExternalCapabilitiesReport(fresh),true);
+const legacy_lines=lines(legacy);
+const fresh_lines=lines(fresh);
+assert.deepEqual(fresh_lines,legacy_lines);
+assert(!fresh_lines.some(line=>line.startsWith('design:')));
+assert(!fresh_lines.some(line=>line.includes('design preview')));
+assert(!fresh_lines.some(line=>line.includes('optional fields')));
+''')
         self.run_external_capabilities_case(script_body)
 
     def test_external_capabilities_transport_failure_hides_raw_error(self):

@@ -262,7 +262,9 @@ function renderEditorLineInspector() {
     if (!cloneDeliveryNode.hidden) {
         const cloneMode = typeof getTtsExternalCloneDeliveryMode === 'function' ? getTtsExternalCloneDeliveryMode() : 'local';
         if (cloneMode === 'unsupported') {
-            cloneDeliveryNode.innerHTML = uiMessageMarkup('voice.card.clone-delivery-server-unsupported', 'Server does not accept delivery instructions.');
+            cloneDeliveryNode.innerHTML = typeof getCloneDeliveryNoteMarkup === 'function'
+                ? getCloneDeliveryNoteMarkup()
+                : uiMessageMarkup('voice.card.clone-delivery-external-unavailable', 'This build cannot send clone delivery instructions to an external server.');
         } else if (typeof cloneDeliveryNote.innerHTML === 'string' && cloneDeliveryNote.innerHTML) {
             cloneDeliveryNode.innerHTML = cloneDeliveryNote.innerHTML;
         }

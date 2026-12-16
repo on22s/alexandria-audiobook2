@@ -14,26 +14,40 @@ class ExternalDesignAudioError(RuntimeError):
     """The server answered the design call but its audio was not usable."""
 
 
+class ExternalDesignCapabilityError(RuntimeError):
+    """The server schema could not be inspected or identified."""
+
+
+def _require_finite_samples(samples):
+    import numpy as np
+    if getattr(samples, "size", 0) == 0 or not np.all(np.isfinite(samples)):
+        raise ExternalDesignAudioError(AUDIO_ERROR)
+
+
 def _read_design_audio(source_path, target_rate=DESIGN_PREVIEW_RATE):
     import soundfile as sf
     try:
         audio, rate = sf.read(source_path, dtype="float32", always_2d=True)
     except Exception as error:
         raise ExternalDesignAudioError(AUDIO_ERROR) from error
-    if not rate or audio.shape[0] == 0:
+    if not rate or audio.ndim != 2 or audio.shape[0] == 0:
         raise ExternalDesignAudioError(AUDIO_ERROR)
+    _require_finite_samples(audio)
     mono = audio.mean(axis=1)
+    _require_finite_samples(mono)
     if rate != target_rate:
         try:
             import librosa
             mono = librosa.resample(mono, orig_sr=rate, target_sr=target_rate)
         except Exception as error:
             raise ExternalDesignAudioError(AUDIO_ERROR) from error
+    _require_finite_samples(mono)
     return mono
 
 
 def _write_design_preview(audio, previews_dir, target_rate=DESIGN_PREVIEW_RATE):
     import soundfile as sf
+    _require_finite_samples(audio)
     os.makedirs(previews_dir, exist_ok=True)
     filename = f"preview_{uuid.uuid4().hex}.wav"
     target_path = os.path.join(previews_dir, filename)
@@ -42,9 +56,13 @@ def _write_design_preview(audio, previews_dir, target_rate=DESIGN_PREVIEW_RATE):
         sf.write(staging_path, audio, target_rate, format="WAV", subtype="PCM_16")
         validate_generated_audio(staging_path, "external TTS design preview")
         os.replace(staging_path, target_path)
+    except ExternalDesignAudioError:
+        raise
+    except OSError:
+        # Local storage failures (such as ENOSPC at rename) must reach the
+        # route's existing disk-full translator with the staging file cleaned.
+        raise
     except Exception as error:
-        if isinstance(error, ExternalDesignAudioError):
-            raise
         raise ExternalDesignAudioError(AUDIO_ERROR) from error
     finally:
         try:
@@ -74,20 +92,32 @@ def generate_external_design(engine, *, description, sample_text, language="", s
     client, lock, owned = _open_design_client(engine)
     try:
         with lock:
-            report = client.get_capabilities()
-            design_report = (report.get("operations") or {}).get("design") if isinstance(report, dict) else None
-            if not isinstance(design_report, dict) or design_report.get("status") != "supported":
+            try:
+                report = client.get_capabilities()
+            except Exception as error:
+                raise ExternalDesignCapabilityError("External TTS server schema could not be inspected.") from error
+            operations = report.get("operations") if isinstance(report, dict) else None
+            design_report = operations.get("design") if isinstance(operations, dict) else None
+            if not isinstance(design_report, dict):
+                raise ExternalDesignCapabilityError("External TTS server schema could not be identified.")
+            status = design_report.get("status")
+            if status == "unsupported":
                 return None
+            if status != "supported":
+                raise ExternalDesignCapabilityError("External TTS server schema could not be inspected.")
             features = design_report.get("features")
             if not isinstance(features, dict) or features.get("design_preview") is not True:
                 return None
-            prediction = client.predict_design(
-                description=description,
-                sample_text=sample_text,
-                language=language or "",
-                seed=seed,
-                instruct=instruct or "",
-            )
+            try:
+                prediction = client.predict_design(
+                    description=description,
+                    sample_text=sample_text,
+                    language=language or "",
+                    seed=seed,
+                    instruct=instruct or "",
+                )
+            except Exception as error:
+                raise ExternalDesignAudioError(AUDIO_ERROR) from error
             try:
                 source_path = prediction[0] if prediction else None
                 if not isinstance(source_path, str) or not source_path or not os.path.isfile(source_path):

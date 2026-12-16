@@ -19,13 +19,13 @@ ENDPOINT_ALIASES = {"custom": ("/generate_custom_voice", "/custom_voice"), "clon
 ALL_ENDPOINT_ALIASES = {alias for aliases in ENDPOINT_ALIASES.values() for alias in aliases}
 MODEL_IDS = {"custom": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "clone": "Qwen/Qwen3-TTS-12Hz-1.7B-Base", "design": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"}
 EXPECTED_KINDS = {"text": "str", "language": "str", "speaker": "str", "instruct": "str", "model_size": "str", "model_id": "str", "seed": "int", "ref_audio": "file", "ref_text": "str", "use_xvector_only": "bool", "max_chunk_chars": "int", "chunk_gap": "int", "description": "str", "sample_text": "str", "character_style": "str"}
-OPTIONAL_PARAMETERS = {
-    "custom": frozenset(),
-    "clone": frozenset({"speaker", "instruct", "character_style"}),
-    "design": frozenset({"language", "seed", "instruct"}),
+MANDATORY_SCHEMA_PARAMETERS = {
+    "custom": frozenset({"text", "language", "speaker", "instruct", "seed"}),
+    "clone": frozenset({"ref_audio", "ref_text", "text", "language", "use_xvector_only", "max_chunk_chars", "chunk_gap", "seed"}),
+    "design": frozenset({"description", "sample_text"}),
 }
-OPTIONAL_DEFAULTS = {"language": "", "seed": -1, "instruct": "", "speaker": "", "character_style": "", "model_size": "1.7B"}
-MISSING_EXEMPT_PARAMETERS = frozenset({"model_size"})
+# A remote FileData default must never choose the reference upload.
+UPLOAD_REFERENCE_PARAMETERS = frozenset({"ref_audio"})
 UNSUPPORTED_OPERATIONS = ["design", "ensemble"]
 MALFORMED_ERROR = "External TTS metadata is malformed; check that the server exposes a valid Gradio schema."
 LIMIT_ERROR = 'External TTS schema exceeds the inspection limits (128 KiB, 64 endpoints, 32 parameters).'
@@ -92,8 +92,6 @@ def _parameter_details(raw):
     schema_type = json_type.get("type") if isinstance(json_type, dict) else None
     declared_python_type = python_type.get('type')
     type_value = declared_python_type if declared_python_type in ('file', 'filepath', 'FileData') else schema_type if schema_type in ("string", "integer", "number", "boolean") else declared_python_type
-    canonical_names = set(CUSTOM_PARAMETERS + CLONE_PARAMETERS + DESIGN_PARAMETERS) | set(PARAMETER_ALIASES) | {'model_id'}
-    kind = _kind_from_type(type_value) if name in canonical_names else None
     has_default = raw.get("parameter_has_default", False)
     if not isinstance(has_default, bool):
         raise ValueError(MALFORMED_ERROR)
@@ -111,7 +109,7 @@ def _parameter_details(raw):
         if not isinstance(enum_values, list) or not enum_values:
             raise ValueError(MALFORMED_ERROR)
     default = raw.get("parameter_default", _MISSING) if has_default else _MISSING
-    return {"name": name, "kind": kind, "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default, "default": default}
+    return {"name": name, "type_value": type_value, "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default, "default": default}
 
 
 def _endpoints(metadata):
@@ -167,8 +165,35 @@ def _endpoints(metadata):
 
 
 def _required_parameters(operation):
-    optional = OPTIONAL_PARAMETERS[operation] | MISSING_EXEMPT_PARAMETERS
-    return [item for item in OPERATION_PARAMETERS[operation] if item not in optional]
+    return [item for item in OPERATION_PARAMETERS[operation] if item in MANDATORY_SCHEMA_PARAMETERS[operation]]
+
+
+def _operation_parameter_policy(operation, mapping, model_id_detail):
+    """One per-operation parameter classification for reports and calls.
+
+    Declared canonical parameters with a usable server default are optional and
+    their default is forwarded when omitted. Other declared canonical
+    parameters are required, including new clone fields declared without a
+    default (the issue contract requires such declarations to carry defaults).
+    Mandatory legacy schema fields must be declared; the operation's optional
+    fields and model_size may be absent and are then omitted. ref_audio is
+    always required so a remote FileData default cannot choose an upload.
+    """
+    policy = {}
+    for name in OPERATION_PARAMETERS[operation]:
+        if name == "model_size":
+            detail = mapping.get("model_size")
+            if detail is None:
+                detail = model_id_detail
+        else:
+            detail = mapping.get(name)
+        if detail is None:
+            required = name in MANDATORY_SCHEMA_PARAMETERS[operation]
+            policy[name] = {"declared": False, "required": required, "optional": False, "missing": required, "default": _MISSING}
+            continue
+        has_default = detail["has_default"] and name not in UPLOAD_REFERENCE_PARAMETERS
+        policy[name] = {"declared": True, "required": not has_default, "optional": has_default, "missing": False, "default": detail["default"] if has_default else _MISSING}
+    return policy
 
 
 def _analyze_single(operation, endpoint, parameters):
@@ -183,7 +208,10 @@ def _analyze_single(operation, endpoint, parameters):
     for parameter in parameters:
         name = parameter["name"]
         if name == "model_id":
-            model_id_detail = parameter
+            try:
+                model_id_detail = dict(parameter, kind=_kind_from_type(parameter.get("type_value")))
+            except ValueError:
+                return _operation_report("unknown", endpoint, [], [], MALFORMED_ERROR), None
             ordered.append((name, "model_id"))
             continue
         canonical = name if name in canonical_parameters else PARAMETER_ALIASES.get(name)
@@ -191,15 +219,20 @@ def _analyze_single(operation, endpoint, parameters):
             extras.append(parameter)
             ordered.append((name, None))
             continue
+        try:
+            parsed = dict(parameter, kind=_kind_from_type(parameter.get("type_value")))
+        except ValueError:
+            return _operation_report("unknown", endpoint, [], [], MALFORMED_ERROR), None
         if canonical in mapping:
             ambiguous = True
             continue
-        mapping[canonical] = parameter
+        mapping[canonical] = parsed
         ordered.append((name, canonical))
     if model_id_detail is not None and "model_size" in mapping:
         ambiguous = True
     present = [item for item in canonical_parameters if item in mapping or (item == "model_size" and model_id_detail is not None)]
-    missing = [item for item in _required_parameters(operation) if item not in present]
+    policy = _operation_parameter_policy(operation, mapping, model_id_detail)
+    missing = [item for item in canonical_parameters if policy[item]["missing"]]
     missing.extend(item["name"] for item in extras if not item["has_default"])
     if ambiguous:
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint has an ambiguous parameter alias."), None
@@ -219,13 +252,11 @@ def _analyze_single(operation, endpoint, parameters):
             return _operation_report('unsupported', endpoint, present, missing, 'This AA2 adapter requires a declared 1.7B model option.'), None
     if missing:
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint is missing required parameters or has required unknown parameters."), None
-    optional_parameters = [item for item in canonical_parameters
-                           if item in present and (item in OPTIONAL_PARAMETERS[operation]
-                                                   or (item in mapping and mapping[item]["has_default"]))]
+    optional_parameters = [item for item in canonical_parameters if policy[item]["optional"]]
     features = _empty_features()
     features["per_line_instruct"] = "instruct" in mapping
     features["speaker_name"] = "speaker" in mapping
-    internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "canonical": canonical_parameters}
+    internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "canonical": canonical_parameters, "policy": policy}
     return _operation_report("supported", endpoint, present, [], None, optional_parameters=optional_parameters, features=features), internal
 
 
@@ -322,14 +353,16 @@ def build_compatible_call(url, metadata, args, kwargs):
     except ValueError as error:
         raise ValueError(str(error)) from error
     if operation is None:
-        if any(key in kwargs for key in ("description", "sample_text")):
+        has_design = any(key in kwargs for key in ("description", "sample_text"))
+        has_clone = any(key in kwargs for key in ("ref_audio", "audio", "ref_text")) or bool(args and isinstance(args[0], dict))
+        if has_design and has_clone:
+            raise ValueError("External TTS endpoint is not a known compatible endpoint.")
+        if has_design:
             operation = "design"
+        elif has_clone:
+            operation = "clone"
         elif any(key in kwargs for key in ("speaker", "instruct", "instruct_text")):
             operation = "custom"
-        elif any(key in kwargs for key in ("ref_audio", "audio", "ref_text")):
-            operation = "clone"
-        elif args and isinstance(args[0], dict):
-            operation = "clone"
         else:
             supported = [name for name in ("custom", "clone", "design") if report["operations"][name]["status"] == "supported"]
             if len(supported) != 1:
@@ -358,28 +391,22 @@ def build_compatible_call(url, metadata, args, kwargs):
         if canonical in submitted:
             raise ValueError("External TTS submitted parameters are ambiguous.")
         submitted[canonical] = value
+    policy = internal["policy"]
     values = {}
     for canonical in canonical_parameters:
         if canonical == "model_size":
             continue
         if canonical in submitted:
             values[canonical] = submitted[canonical]
-        elif canonical in OPTIONAL_PARAMETERS[operation]:
-            parameter = internal["mapping"].get(canonical)
-            if parameter is None:
-                continue
-            if parameter["has_default"]:
-                values[canonical] = parameter["default"]
-            elif canonical in OPTIONAL_DEFAULTS:
-                values[canonical] = OPTIONAL_DEFAULTS[canonical]
-            else:
-                raise ValueError('External TTS submitted parameters are missing: ' + canonical)
-        else:
+        elif policy[canonical]["optional"]:
+            values[canonical] = policy[canonical]["default"]
+        elif policy[canonical]["required"]:
             raise ValueError('External TTS submitted parameters are missing: ' + canonical)
     size_parameter = internal["mapping"].get("model_size")
     model_id_parameter = internal["model_id_detail"]
     size_value = submitted.get("model_size", _MISSING)
     model_id_value = submitted_model_id
+    policy_model = policy["model_size"]
     if size_value is not _MISSING and model_id_value is not _MISSING and _model_token(size_value, operation) != _model_token(model_id_value, operation):
         raise ValueError("External TTS submitted model identifier and model size conflict.")
     if size_parameter is not None:
@@ -388,17 +415,24 @@ def build_compatible_call(url, metadata, args, kwargs):
                 size_value = "1.7B"
             elif model_id_value is not _MISSING and size_parameter["enum"] is not None and model_id_value in size_parameter["enum"]:
                 size_value = model_id_value
+            elif model_id_value is _MISSING and policy_model["optional"]:
+                size_value = policy_model["default"]
             else:
                 raise ValueError("External TTS submitted parameters are missing: model_size")
         values["model_size"] = size_value
     elif model_id_parameter is not None:
         if model_id_value is _MISSING:
             if size_value is _MISSING:
-                raise ValueError("External TTS submitted parameters are missing: model_size")
-            if model_id_parameter["enum"] is not None and size_value in model_id_parameter["enum"]:
+                if policy_model["optional"]:
+                    model_id_value = policy_model["default"]
+                else:
+                    raise ValueError("External TTS submitted parameters are missing: model_size")
+            elif model_id_parameter["enum"] is not None and size_value in model_id_parameter["enum"]:
                 model_id_value = size_value
             elif size_value == "1.7B":
                 model_id_value = MODEL_IDS[operation]
+            elif size_value == MODEL_IDS[operation]:
+                model_id_value = size_value
             else:
                 raise ValueError("External TTS model size is not supported for the server model identifier.")
     for canonical, value in values.items():

@@ -94,11 +94,15 @@ function clearTtsExternalCapabilitiesReport(message_text) {
     if (status_element) { status_element.textContent = message_text || t('setup.tts.cap.no-check-run', 'No saved server check has run.'); }
     applyCloneDeliveryCapabilityUi();
 }
+// Clone delivery dispatch is not wired in this build, so the editor keeps the
+// box inert even when the server declares instruct support. The later dispatch
+// PR flips this only with single and batch render coverage.
+const TTS_EXTERNAL_CLONE_DELIVERY_BUILT = false;
 function getTtsExternalCloneDeliveryMode() {
     const mode_element = document.getElementById('tts-mode');
     if (!mode_element || mode_element.value !== 'external') { return 'local'; }
     const features = ttsExternalCapabilitiesReport?.operations?.clone?.features;
-    if (features && typeof features === 'object' && features.per_line_instruct === true) { return 'supported'; }
+    if (TTS_EXTERNAL_CLONE_DELIVERY_BUILT && features && typeof features === 'object' && features.per_line_instruct === true) { return 'supported'; }
     return 'unsupported';
 }
 function ttsExternalCloneSupportsInstruct() {
@@ -108,8 +112,8 @@ function getCloneDeliveryNoteMarkup() {
     const unsupported = getTtsExternalCloneDeliveryMode() === 'unsupported';
     if (unsupported) {
         return typeof uiMessageMarkup === 'function'
-            ? uiMessageMarkup('voice.card.clone-delivery-server-unsupported', 'Server does not accept delivery instructions.')
-            : escapeHtml(t('voice.card.clone-delivery-server-unsupported', 'Server does not accept delivery instructions.'));
+            ? uiMessageMarkup('voice.card.clone-delivery-external-unavailable', 'This build cannot send clone delivery instructions to an external server.')
+            : escapeHtml(t('voice.card.clone-delivery-external-unavailable', 'This build cannot send clone delivery instructions to an external server.'));
     }
     return typeof uiMessageMarkup === 'function'
         ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.')
@@ -203,11 +207,21 @@ function renderTtsExternalCapabilitiesReport(report_value) {
     const fingerprint_element = document.createElement('p');
     fingerprint_element.textContent = t('setup.tts.cap.report.fingerprint', 'Fingerprint: {fingerprint}', {fingerprint: report_value.fingerprint});
     results_element.appendChild(fingerprint_element);
+    const design_operation = report_value.operations.design;
+    const design_missing_endpoint = !!design_operation && design_operation.status === 'unsupported' && design_operation.endpoint === null;
+    const report_has_new_capabilities = Boolean(
+        (design_operation && !design_missing_endpoint)
+        || Object.values(report_value.operations).some(operation_value => operation_value && typeof operation_value === 'object'
+            && Array.isArray(operation_value.optional_parameters) && operation_value.optional_parameters.length)
+    );
     for (const operation_name of ['custom', 'clone', 'design']) {
         const operation_value = report_value.operations[operation_name];
         if (!operation_value) { continue; }
+        if (operation_name === 'design' && design_missing_endpoint) { continue; }
         const operation_element = document.createElement('p');
-        const required_text = operation_value.parameters.length ? operation_value.parameters.join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
+        const optional_parameters = Array.isArray(operation_value.optional_parameters) ? operation_value.optional_parameters : [];
+        const required_fields = operation_value.parameters.filter(name => !optional_parameters.includes(name));
+        const required_text = required_fields.length ? required_fields.join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
         const missing_text = operation_value.missing.length ? operation_value.missing.join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
         operation_element.textContent = t('setup.tts.cap.report.operation', '{operation}: status {status}; endpoint {endpoint}; adapter {adapter}; required fields {required}; missing fields {missing}', {
             operation: operation_name,
@@ -217,11 +231,10 @@ function renderTtsExternalCapabilitiesReport(report_value) {
             required: required_text,
             missing: missing_text,
         });
-        if (Array.isArray(operation_value.optional_parameters)) {
-            const optional_text = operation_value.optional_parameters.length ? operation_value.optional_parameters.join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
-            operation_element.textContent += '; ' + t('setup.tts.cap.report.optional', 'optional fields {optional}', {optional: optional_text});
+        if (optional_parameters.length) {
+            operation_element.textContent += '; ' + t('setup.tts.cap.report.optional', 'optional fields {optional}', {optional: optional_parameters.join(', ')});
         }
-        if (operation_value.features && typeof operation_value.features === 'object') {
+        if (report_has_new_capabilities && operation_value.features && typeof operation_value.features === 'object') {
             const yes_text = t('setup.tts.cap.report.yes', 'yes');
             const no_text = t('setup.tts.cap.report.no', 'no');
             operation_element.textContent += '; ' + t('setup.tts.cap.report.features', 'design preview {design_preview}; per-line instruct {per_line_instruct}; speaker name {speaker_name}', {

@@ -1,20 +1,27 @@
 """External-mode Voice Designer previews: design call, saved audio, errors."""
 import copy
+import errno
 import hashlib
 import json
 import math
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import uuid
 import wave
 
+import numpy as np
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import soundfile as sf
 
 import core
+from external_tts_client import ExternalTTSClient, run_client_worker
 from routers import voice_design
 from tts import UnsupportedVoiceBackendError
 
@@ -110,6 +117,62 @@ class FakeExternalEngine:
         self.local_calls.append(kwargs)
         raise UnsupportedVoiceBackendError(
             "design voices require local TTS mode; external TTS supports custom and clone voices.")
+
+
+class _StopWorker(BaseException):
+    pass
+
+
+class WorkerSdk:
+    def __init__(self, metadata=None, error=None):
+        self.metadata = metadata
+        self.error = error
+        self.inspections = 0
+        self.predictions = 0
+
+    def view_api(self, **kwargs):
+        assert kwargs == {"return_format": "dict", "print_info": False}
+        self.inspections += 1
+        if self.error is not None:
+            raise self.error
+        return copy.deepcopy(self.metadata)
+
+    def predict(self, *args, **kwargs):
+        self.predictions += 1
+        raise AssertionError("prediction must not run during a schema outage")
+
+
+class RealWorkerClient(ExternalTTSClient):
+    """Drive the real external TTS worker in-process with a fake SDK."""
+    def __init__(self, sdk, root):
+        super().__init__("http://fixture.invalid", timeout=5)
+        self.sdk = sdk
+        self.root = Path(root)
+
+    def _dispatch(self, operation, args, kwargs, retire_worker):
+        request_id = uuid.uuid4().hex
+        directory = self.root / ("worker-" + request_id)
+        workspace = directory / ("request-" + request_id)
+        workspace.mkdir(parents=True)
+        request = {"version": 1, "id": request_id, "url": self.url,
+                   "operation": operation, "args": args, "kwargs": kwargs}
+        (directory / "request.json").write_text(json.dumps(request))
+
+        def finish(document, path, **options):
+            Path(path).write_text(json.dumps(document))
+            raise _StopWorker()
+
+        fake_sdk = SimpleNamespace(Client=lambda url: self.sdk, handle_file=lambda path: path)
+        with patch.dict(sys.modules, {"gradio_client": fake_sdk}), \
+                patch("external_tts_client.atomic_json_write", finish):
+            try:
+                run_client_worker(directory)
+            except _StopWorker:
+                pass
+        response = json.loads((workspace / "response.json").read_text())
+        if "error" in response:
+            raise RuntimeError(response["error"])
+        return response, workspace
 
 
 class ExternalDesignPreviewTests(unittest.TestCase):
@@ -257,6 +320,81 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 self.assertTrue(client.predictions[0].closed)
                 self.assertEqual([], engine.local_calls)
                 self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+
+
+    def test_nonfinite_provider_audio_is_refused_without_publication(self):
+        all_nan = self.root / "all-nan.wav"
+        sf.write(all_nan, np.full(480, np.nan, dtype=np.float32), 24000, subtype="FLOAT")
+        mixed = self.root / "mixed-nonfinite.wav"
+        partial = np.linspace(-0.1, 0.1, 480, dtype=np.float32)
+        partial[10] = np.nan
+        partial[100] = np.inf
+        sf.write(mixed, np.column_stack([partial, partial]), 24000, subtype="FLOAT")
+        for path in (all_nan, mixed):
+            with self.subTest(name=path.name):
+                client = FakeClient(make_report(), str(path))
+                engine = FakeExternalEngine(client)
+                response = self._post(engine, "/api/voice_design/preview", self._payload())
+                self.assertEqual(502, response.status_code, response.text)
+                self.assertEqual("error.voice.design.external_failed", response.json()["message_key"])
+                self.assertNotIn(str(self.root), response.json()["detail"])
+                self.assertEqual(1, len(client.design_calls))
+                self.assertTrue(client.predictions[0].closed)
+                self.assertEqual([], engine.local_calls)
+                self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+                receipts = self.root / "design_preview_receipts"
+                self.assertFalse(receipts.exists() and any(receipts.iterdir()))
+
+    def test_schema_outage_through_real_worker_returns_keyed_provider_error(self):
+        cases = (
+            ("view-error", WorkerSdk(error=RuntimeError("synthetic schema failure with path " + str(self.root)))),
+            ("malformed-report", WorkerSdk(metadata={"broken": True})),
+        )
+        for name, sdk in cases:
+            with self.subTest(name=name):
+                client = RealWorkerClient(sdk, self.root / ("transport-" + name))
+                engine = FakeExternalEngine(client)
+                response = self._post(engine, "/api/voice_design/preview", self._payload())
+                self.assertEqual(502, response.status_code, response.text)
+                self.assertEqual("error.voice.design.external_failed", response.json()["message_key"])
+                self.assertNotIn(str(self.root), response.json()["detail"])
+                self.assertNotIn("synthetic schema failure", response.text)
+                self.assertEqual(1, sdk.inspections)
+                self.assertEqual(0, sdk.predictions)
+                self.assertEqual([], engine.local_calls)
+                self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+                receipts = self.root / "design_preview_receipts"
+                self.assertFalse(receipts.exists() and any(receipts.iterdir()))
+
+    def test_disk_full_at_wav_publication_returns_507_and_cleans_staging(self):
+        client = FakeClient(make_report(), str(self.audio_source))
+        engine = FakeExternalEngine(client)
+        error = OSError(errno.ENOSPC, "fixture disk full")
+        with patch("external_tts_design.os.replace", side_effect=error):
+            response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(507, response.status_code, response.text)
+        self.assertEqual("error.voice.disk_full", response.json()["message_key"])
+        self.assertNotIn(str(self.root), response.json()["detail"])
+        self.assertTrue(client.predictions[0].closed)
+        self.assertEqual([], engine.local_calls)
+        self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+        receipts = self.root / "design_preview_receipts"
+        self.assertFalse(receipts.exists() and any(receipts.iterdir()))
+
+    def test_disk_full_at_receipt_publication_returns_507_and_removes_wav(self):
+        client = FakeClient(make_report(), str(self.audio_source))
+        engine = FakeExternalEngine(client)
+        error = OSError(errno.ENOSPC, "fixture disk full")
+        with patch("routers.voice_design._write_preview_receipt", side_effect=error):
+            response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(507, response.status_code, response.text)
+        self.assertEqual("error.voice.disk_full", response.json()["message_key"])
+        self.assertNotIn(str(self.root), response.json()["detail"])
+        self.assertTrue(client.predictions[0].closed)
+        self.assertEqual([], engine.local_calls)
+        self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+        receipts = self.root / "design_preview_receipts"
+        self.assertFalse(receipts.exists() and any(receipts.iterdir()))
 
 
 if __name__ == "__main__":

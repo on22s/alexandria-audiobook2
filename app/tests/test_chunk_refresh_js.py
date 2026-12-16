@@ -98,24 +98,26 @@ assert.notStrictEqual(body.children[0], row);
 assert(body.innerHTML.includes('Changed server text.'));
 ''')
 
-    def test_clone_delivery_box_follows_external_instruct_capability(self):
+    def test_clone_delivery_box_stays_inert_for_external_server_declaring_all_clone_fields(self):
         self.run_js(r'''
 const capabilities=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-tts-capabilities.js'),'utf8');
 run(capabilities);
 element('tts-mode').value='external';
 const rows=[{...chunk(0),instruct:'Softly.',clone_ignores_delivery:true}];
 ctx.API.get=async()=>rows;
-run("ttsExternalCapabilitiesReport={operations:{clone:{features:{design_preview:false,per_line_instruct:true,speaker_name:false}}}}");
+run("ttsExternalCapabilitiesReport={operations:{clone:{parameters:['ref_audio','ref_text','text','language','use_xvector_only','model_size','max_chunk_chars','chunk_gap','seed','speaker','instruct','character_style'],optional_parameters:['speaker','instruct','character_style'],features:{design_preview:false,per_line_instruct:true,speaker_name:true}}}}");
 await ctx.loadChunks(true);
 let html=body.innerHTML;
 assert(html.includes('Softly.'));
-assert(!/<textarea id="chunk-instruct-0"[^>]*(?:disabled|readonly)/.test(html));
+assert(/<textarea id="chunk-instruct-0"[^>]*disabled/.test(html));
+assert(html.includes('This build cannot send clone delivery instructions to an external server.'));
 assert(!html.includes('Clone voices ignore per-line delivery instructions.'));
-assert(!html.includes('Server does not accept delivery instructions.'));
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'unsupported');
+assert.equal(ctx.ttsExternalCloneSupportsInstruct(),false);
 run("ttsExternalCapabilitiesReport={operations:{clone:{features:{design_preview:false,per_line_instruct:false,speaker_name:false}}}}");
 await ctx.loadChunks(true);
 html=body.innerHTML;
-assert(html.includes('Server does not accept delivery instructions.'));
+assert(html.includes('This build cannot send clone delivery instructions to an external server.'));
 assert(/<textarea id="chunk-instruct-0"[^>]*disabled/.test(html));
 element('tts-mode').value='local';
 await ctx.loadChunks(true);
