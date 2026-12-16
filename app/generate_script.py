@@ -1307,7 +1307,7 @@ def create_completion(client, response_format, schema_rejected_by=None,
                 raise
             if schema_rejected_by is not None:
                 schema_rejected_by.add(endpoint)
-            print(f"  structured output rejected by the server ({error}); "
+            print("  structured output rejected by the server; "
                   "sending free-form JSON for the rest of this run", flush=True)
             break
     return client.chat.completions.create(**kwargs)
@@ -2023,7 +2023,11 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 error_details = {"category": category, "status_code": None, "retryable": False}
             else:
                 error_details = classify_llm_error(e)
-            diagnostic = error_details.get("error", e)
+            # HTTP exceptions include the provider body. Only classifier-owned
+            # text may reach a checkpoint, the recovery panel or the task log.
+            diagnostic = error_details.get("error", error_details["category"])
+            if error_details["status_code"] is None and getattr(e, "body", None) is None:
+                diagnostic = e
             api_retry_limit = (params.api_retry_limit if params.api_retry_limit is not None
                                else max_retries)
             can_retry = error_details["retryable"] and api_failures < api_retry_limit
@@ -2051,7 +2055,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                   **({"reasoning_reservation": dict(params.reasoning_reservation)}
                                      if getattr(params, "reasoning_reservation", None) is not None else {}),
                                   "error": f"{type(e).__name__}: {diagnostic}",
-                                  **{key: error_details[key] for key in ("message_key", "message_values")
+                                  **{key: error_details[key] for key in ("message_key", "message_values", "permanent")
                                      if key in error_details},
                                   "error_category": error_details["category"],
                                   "http_status": error_details["status_code"],

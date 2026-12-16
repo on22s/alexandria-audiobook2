@@ -21252,11 +21252,16 @@
     , "tests.test_third_party_findings.TestValidationNormalisation.test_years_read_as_years"
   ]
   , "test_three_pass_attempt_outcomes": [
-    "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_attribution_size_errors_and_malformed_replies_recover_on_smaller_batches"
+    "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_attribution_gateway_context_and_empty_choices_subdivide"
+    , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_attribution_size_errors_and_malformed_replies_recover_on_smaller_batches"
+    , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_diagnostic_fallback_records_every_affected_row"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_diagnostic_outage_records_all_rows_without_subdivision"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_disconnected_attribution_saves_whole_window_after_retry_budget"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_permanent_error_is_local_to_the_current_piece"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_permanent_segment_error_keeps_cause_without_split_or_provider_body"
+    , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_provider_body_absent_from_diagnostics_and_recovery"
+    , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_rate_code_retries_the_original_segment"
+    , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_schema_fallback_does_not_log_the_refusal_body"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_smaller_segments_still_recover_size_transient_and_mixed_failures"
     , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_accepted_regex_salvage_clears_rejection_even_if_a_sibling_fails"
     , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_attempt_limit_reports_dropped_history"

@@ -54,15 +54,8 @@ _REASONING_EFFORT_MESSAGES = {
 }
 
 
-def get_reasoning_effort_error(error):
-    """Recognize template refusals before SDK retry and after SDK unwrapping.
-
-    Only known level names may cross into Setup. Never echo a provider body
-    or infer supported levels from a model name.
-    """
-    status = getattr(error, "status_code", None)
-    if status not in (400, 422, 500):
-        return None
+def get_provider_error_body(error):
+    """Read the SDK response before retry or the unwrapped exception afterwards."""
     if isinstance(error, httpx2.Response):
         try:
             body = error.json()
@@ -72,6 +65,19 @@ def get_reasoning_effort_error(error):
         body = getattr(error, "body", None)
         if body is None:
             body = str(error)
+    return body
+
+
+def get_reasoning_effort_error(error):
+    """Recognize template refusals before SDK retry and after SDK unwrapping.
+
+    Only known level names may cross into Setup. Never echo a provider body
+    or infer supported levels from a model name.
+    """
+    status = getattr(error, "status_code", None)
+    if status not in (400, 422, 500):
+        return None
+    body = get_provider_error_body(error)
     if isinstance(body, dict):
         body = body.get("error", body)
     message = body.get("message") if isinstance(body, dict) else body
@@ -104,15 +110,15 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
     The SDK honours a provider's ``x-should-retry: true`` even on deterministic
     4xx responses, which would repeat a bad request before the app ever
     classifies it. Invalid requests, auth/model mistakes and missing methods or
-    resources are terminal here. Template conflicts can also be HTTP 500.
-    Other server errors, 408/409/429 and timeouts keep their normal recovery.
+    resources are terminal here. Gateways can wrap a refusal in a 5xx.
+    Transient server errors, 408/409/429 and timeouts keep normal recovery.
     The application uses the same decision in ``classify_llm_error``.
     """
 
     def _should_retry(self, response):
         if getattr(response, "status_code", None) in _DETERMINISTIC_ERROR_STATUSES:
             return False
-        if response.status_code == 500:
+        if 500 <= response.status_code <= 599:
             # The SDK normally reads streamed errors only after deciding to retry.
             if not response.is_closed:
                 try:
@@ -120,7 +126,7 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
                 except httpx2.HTTPError:
                     # An unreadable body is a transient failure, so keep the normal retry.
                     return super()._should_retry(response)
-            if get_reasoning_effort_error(response):
+            if not classify_llm_error(response)["retryable"]:
                 return False
         return super()._should_retry(response)
 
@@ -482,21 +488,32 @@ def classify_llm_error(error):
     if effort_error:
         return {"category": "reasoning_effort", "status_code": status_code,
                 "retryable": False, **effort_error}
-    message = str(error)
-    lowered = message.lower()
-    body = getattr(error, "body", None)
+    lowered = str(error).lower()
+    body = get_provider_error_body(error)
     details = body.get("error", body) if isinstance(body, dict) else {}
-    code = details.get("code") if isinstance(details, dict) else None
+    code = (details.get("code") or details.get("type")) if isinstance(details, dict) else None
+    server_error = isinstance(status_code, int) and 500 <= status_code <= 599
+    if status_code in (400, 422) or server_error:
+        if code == "rate_limit_exceeded":
+            return {"category": "rate_limited", "status_code": status_code, "retryable": True}
+        if code == "model_not_found":
+            return {"category": "not_found", "status_code": status_code, "retryable": False}
+        if code in ("invalid_api_key", "unsupported_parameter"):
+            return {"category": "api_error", "status_code": status_code, "retryable": False,
+                    "permanent": True}
     refusal_codes = ("content_filter", "content_policy_violation", "safety_violation", "refusal")
     if isinstance(details, dict) and any(details.get(field) in refusal_codes for field in ("code", "type")):
         return {"category": "content_policy", "status_code": status_code, "retryable": False}
-    if status_code in (400, 413) and (code == "context_length_exceeded" or any(
+    if ((status_code in (400, 413, 422) or server_error)
+            and code in ("context_length_exceeded", "prompt_too_long")):
+        return {"category": "context_budget", "status_code": status_code, "retryable": False}
+    if status_code in (400, 413) and any(
             token in lowered for token in ("context window exceeded", "maximum context length",
-                                            "exceeds the context window"))):
+                                            "exceeds the context window")):
         return {"category": "context_budget", "status_code": status_code, "retryable": False}
     if status_code == 429:
         return {"category": "rate_limited", "status_code": status_code, "retryable": True}
-    if isinstance(status_code, int) and 500 <= status_code <= 599:
+    if server_error:
         return {"category": "server_error", "status_code": status_code, "retryable": True}
     if status_code in (401, 403):
         return {"category": "auth", "status_code": status_code, "retryable": False}

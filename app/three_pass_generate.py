@@ -2322,16 +2322,16 @@ def _repair_split_join(parts, pieces, analysis, findings):
 
 
 def is_unsplittable_api_failure(attempts, *, include_retryable):
-    """Only provider failures for this request, with no evidence that size matters.
-
-    Step 1 still gives transient errors a chance on smaller pieces. Step 2
-    treats an entire window of exhausted transport retries as an outage.
-    """
+    """A refusal to retry the same request does not rule out a smaller one."""
     return bool(attempts) and all(
         attempt.get("outcome") == "api_error"
-        and attempt.get("error_category") != "context_budget"
+        and not attempt.get("provider_response_received")
         and attempt.get("http_status") != 413
-        and (include_retryable or attempt.get("retryable") is False)
+        and (attempt.get("permanent")
+             or attempt.get("error_category") in ("auth", "not_found", "reasoning_effort",
+                                                 "profile_changed", "request_admission")
+             or attempt.get("http_status") in (405, 410)
+             or (include_retryable and attempt.get("retryable") is True))
         for attempt in attempts)
 
 
@@ -4664,8 +4664,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 **details})
             emit_manifest("failed", failed_pass="segment", failed_chunk=i + 1)
             cause = ", ".join(codes)
-            # Provider bodies can include credentials, paths and source text.
-            # Keep them in the local checkpoint, just as the recovery panel does.
+            if key := blockers[-1].get("message_key"):
+                cause += f" ({key})"
             status = blockers[-1].get("http_status")
             if isinstance(status, int):
                 cause += f" (HTTP {status}"
@@ -4859,31 +4859,34 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         neighbor_contexts=contexts,
                         entries_provider=entries_provider, cast=cast)
                 except PassExhausted as exc:
-                    unavailable = is_unsplittable_api_failure(attempts[attempt_start:], include_retryable=True)
-                    if unavailable or len(current) == 1:
-                        if collect_all_failures:
-                            for index, entry in current:
-                                diagnostic_failures.append(build_failure_record(
-                                    "attribute", index, entry["text"],
-                                    last_attempt_for(index)))
+                    failure = exc
+                else:
+                    failure = None
+                if failure or exhausted:
+                    batch_attempts = attempts[attempt_start:]
+                    unavailable = is_unsplittable_api_failure(batch_attempts, include_retryable=True)
+                    # Keep and fallback can return rows even if the provider
+                    # never answered. Apply the same decision as raised failures.
+                    api_only = batch_attempts and all(a.get("outcome") == "api_error" for a in batch_attempts)
+                    if not unavailable and len(current) > 1 and (failure or api_only):
+                        midpoint = len(current) // 2
+                        print(f"  Attribution batch exhausted; subdividing "
+                              f"{len(current)} -> {midpoint} + {len(current) - midpoint}")
+                        work[0:0] = [current[:midpoint], current[midpoint:]]
+                        continue
+                    if collect_all_failures and (failure or api_only):
+                        for index, entry in current:
+                            diagnostic_failures.append(build_failure_record(
+                                "attribute", index, entry["text"], last_attempt_for(index)))
+                        if failure:
                             save("attribute_incomplete")
                             continue
-                        if unavailable:
-                            raise PassExhausted("attribute LLM unavailable; refusing fallback output") from exc
-                        raise
-                    midpoint = len(current) // 2
-                    print(f"  Attribution batch exhausted; subdividing "
-                          f"{len(current)} -> {midpoint} + {len(current) - midpoint}")
-                    work[0:0] = [current[:midpoint], current[midpoint:]]
-                    continue
-                batch_attempts = attempts[attempt_start:]
-                if (exhausted and batch_attempts
-                        and all(attempt.get("outcome") == "api_error"
-                                for attempt in batch_attempts)):
-                    unavailable_passes.add("attribute")
-                    if not collect_all_failures:
-                        raise PassExhausted(
-                            "attribute LLM unavailable; refusing fallback output")
+                    elif unavailable:
+                        raise PassExhausted("attribute LLM unavailable; refusing fallback output") from failure
+                    elif failure:
+                        raise failure
+                    elif api_only:
+                        raise PassExhausted(f"attribution failed for a {len(current)}-entry batch")
                 for position, ((index, _), entry) in enumerate(
                         zip(current, new_named)):
                     if attribution_votes > 1 and position < len(vote_confidences):

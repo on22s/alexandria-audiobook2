@@ -127,20 +127,113 @@ class ProviderSplitTests(unittest.TestCase):
     halves = [' '.join(f'{word} {i} glowed.' for i in range(32)) for word in ('Lamp', 'Star')]
     source = '\n\n'.join(halves)
 
+    def test_rate_code_retries_the_original_segment(self):
+        calls = []
+
+        def respond(request):
+            calls.append(json.loads(request.content)['messages'])
+            if len(calls) == 1:
+                return httpx2.Response(400, json={'error': {'code': 'rate_limit_exceeded'}})
+            content = json.dumps([{'type': 'NARRATOR', 'text': part} for part in self.halves])
+            return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                'message': {'role': 'assistant', 'content': content}}]})
+
+        params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off', api_retry_limit=1)
+        attempts = []
+        with OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                    http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client, \
+                contextlib.redirect_stdout(io.StringIO()):
+            rows = tp.segment_chunk_adaptively(client, 'fixture', self.source, params, attempt_sink=attempts)
+        self.assertEqual('rate_limited', attempts[0]['error_category'])
+        self.assertEqual([calls[0]] * 2, calls)
+        self.assertEqual(self.halves, [row['text'] for row in rows])
+
+    def test_provider_body_absent_from_diagnostics_and_recovery(self):
+        from routers.script import build_recovery_detail
+        marker = 'private-provider-marker'
+
+        def respond(request):
+            return httpx2.Response(401, json={'error': {'message': marker}})
+
+        for segmentation, mode, collect in (('llm', 'ordinary', False), ('llm', 'compact', False),
+                                            ('llm', 'ordinary', True), ('quotes', 'ordinary', False)):
+            params = LLMGenParams(max_tokens=500, segmentation=segmentation, structured_output='off',
+                                  pass1_format=mode)
+            with self.subTest(segmentation=segmentation, mode=mode, collect=collect), \
+                    tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as log, \
+                    OpenAI(api_key='fixture', base_url='http://provider.test/v1',
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                output = str(Path(tmp) / 'book.json')
+                with (contextlib.nullcontext() if collect else self.assertRaises(RuntimeError)) as caught:
+                    tp.run_three_pass(client, 'fixture', '"First." "Second."', params, 6000,
+                                      output_path=output, collect_all_failures=collect, on_exhaustion='keep')
+                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+                manifest = Path(tp.three_pass_manifest_path(output)).read_text()
+                failed = checkpoint['diagnostic_failures'][0] if collect else checkpoint['failed']
+                last = failed['attempts'][-1]
+                self.assertEqual(('auth', 401), (last['error_category'], last['http_status']))
+                detail = {} if collect else build_recovery_detail(checkpoint)
+                self.assertNotIn(marker, json.dumps([checkpoint, detail]) + manifest + log.getvalue()
+                                 + ('' if collect else str(caught.exception)))
+
+    def test_schema_fallback_does_not_log_the_refusal_body(self):
+        from generate_script import create_completion
+        calls = []
+
+        def respond(request):
+            calls.append(json.loads(request.content))
+            if 'response_format' in calls[-1]:
+                return httpx2.Response(400, json={'error': {'message': 'response_format unsupported private-marker'}})
+            return httpx2.Response(200, json={'choices': []})
+
+        with contextlib.redirect_stdout(io.StringIO()) as log, \
+                OpenAI(api_key='fixture', base_url='http://provider.test/v1',
+                       http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+            create_completion(client, {'type': 'json_object'}, model='fixture',
+                              messages=[{'role': 'user', 'content': 'Hello.'}])
+        self.assertEqual([True, False], ['response_format' in call for call in calls])
+        self.assertNotIn('private-marker', log.getvalue())
+
+    def test_diagnostic_fallback_records_every_affected_row(self):
+        params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+        for policy, size in (('keep', 1), ('fallback', 2)):
+            client, calls = client_for([ConnectionError('offline')] * (2 // size) + [
+                json.dumps([{'n': 0, 'instruct': 'Quiet.'}, {'n': 1, 'instruct': 'Firm.'}])])
+            with self.subTest(policy=policy), tempfile.TemporaryDirectory() as tmp, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                output = str(Path(tmp) / 'book.json')
+                rows = tp.run_three_pass(client, 'fixture', '"First." "Second."', params, 6000,
+                                         attribute_batch_size=size, on_exhaustion=policy,
+                                         collect_all_failures=True, output_path=output)
+                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+                manifest = json.loads(Path(tp.three_pass_manifest_path(output)).read_text())
+                self.assertEqual([(0, 'api_error'), (1, 'api_error')],
+                                 [(f['entry'], f['reason']) for f in checkpoint['diagnostic_failures']
+                                  if f['pass'] == 'attribute'])
+                self.assertEqual(manifest['diagnostic_failures'], checkpoint['diagnostic_failures'])
+                self.assertEqual('incomplete', manifest['status'])
+                self.assertEqual(['UNKNOWN', 'UNKNOWN'], [row['speaker'] for row in rows])
+                self.assertEqual(2 // size + 1, len(calls))
+
     def test_permanent_segment_error_keeps_cause_without_split_or_provider_body(self):
         for mode, status, message, cause in (
-                ('ordinary', 400, 'private account', 'Bad Request'),
+                ('ordinary', 400, {'code': 'unsupported_parameter', 'message': 'private account'}, 'Bad Request'),
+                ('ordinary', 500, {'code': 'model_not_found'}, 'not_found'),
                 ('ordinary', 401, 'private account', 'Unauthorized'),
                 ('compact', 401, 'private account', 'Unauthorized'),
                 ('ordinary', 404, 'private account', 'Not Found'),
-                ('ordinary', 500, 'reasoning_effort "medium" is not supported', 'reasoning_effort')):
+                ('ordinary', 500, 'reasoning_effort "medium" is not supported', 'error.llm.effort_unsupported'),
+                ('ordinary', 500, 'Conflicting thinking settings: enable_thinking=false with reasoning_effort=medium',
+                 'error.llm.thinking_disabled')):
             calls = []
 
             def respond(request, calls=calls, status=status, message=message):
                 calls.append(request)
-                return httpx2.Response(status, json={'error': {'message': message}})
+                body = message if isinstance(message, dict) else {'message': message}
+                return httpx2.Response(status, json={'error': body})
 
-            with self.subTest(mode=mode, status=status), tempfile.TemporaryDirectory() as tmp, \
+            with self.subTest(mode=mode, status=status, cause=cause), patch('time.sleep'), \
+                    tempfile.TemporaryDirectory() as tmp, \
                     OpenAI(api_key='fixture', base_url='http://provider.test/v1',
                            http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client, \
                     contextlib.redirect_stdout(io.StringIO()) as log:
@@ -164,7 +257,7 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual(sorted(attempt['failure_codes']), failed['failure_codes'])
 
     def test_smaller_segments_still_recover_size_transient_and_mixed_failures(self):
-        for failure in ('context', 413, 'budget', 429, 500, 'timeout', 'mixed'):
+        for failure in ('context', 'prompt_too_long', 'unfamiliar', 400, 413, 'budget', 429, 500, 'timeout', 'mixed'):
             calls = []
 
             def respond(request, calls=calls, failure=failure):
@@ -174,9 +267,11 @@ class ProviderSplitTests(unittest.TestCase):
                 if len(parts) == 2 and not (failure == 'mixed' and len(calls) == 1):
                     if failure == 'timeout':
                         raise httpx2.ReadTimeout('offline', request=request)
-                    if failure == 'context':
-                        return httpx2.Response(400, json={'error': {'code': 'context_length_exceeded'}})
-                    return httpx2.Response(400 if failure == 'mixed' else failure, json={'error': {}})
+                    if failure in ('context', 'prompt_too_long', 'unfamiliar', 'mixed'):
+                        code = {'context': 'context_length_exceeded', 'mixed': 'unsupported_parameter'}.get(
+                            failure, failure)
+                        return httpx2.Response(400, json={'error': {'code': code}})
+                    return httpx2.Response(failure, json={'error': {}})
                 content = 'bad' if len(parts) == 2 else json.dumps([{'type': 'NARRATOR', 'text': parts[0]}])
                 return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                     'message': {'role': 'assistant', 'content': content}}]})
@@ -199,6 +294,8 @@ class ProviderSplitTests(unittest.TestCase):
                 if failure == 'budget':
                     self.assertEqual('context_budget', attempts[0]['error_category'])
                     root_calls = 0
+                if failure == 'prompt_too_long':
+                    self.assertEqual('context_budget', attempts[0]['error_category'])
                 self.assertEqual([2] * root_calls + [1, 1], calls)
                 self.assertEqual(['adaptive_split'], resolutions)
                 self.assertEqual(self.halves, [row['text'] for row in rows])
@@ -257,6 +354,34 @@ class ProviderSplitTests(unittest.TestCase):
                                          cast=_load_orchestration_fixture_cast(('ALICE', 'BOB')))
                 self.assertIn('subdividing 2 -> 1 + 1', log.getvalue())
                 self.assertEqual(len(failures) + 3, len(calls))
+                self.assertEqual(['ALICE', 'BOB'], [row['speaker'] for row in rows])
+
+    def test_attribution_gateway_context_and_empty_choices_subdivide(self):
+        for policy, status, payload in (
+                ('keep', 500, {'error': {'code': 'context_length_exceeded'}}),
+                ('keep', 400, {'error': {'message': "Input length exceeds the model's limit"}}),
+                ('keep', 200, {'choices': []}),
+                ('fallback', 200, {'choices': []})):
+            calls = []
+            failures = 2 if status == 200 else 1
+            replies = iter([[{'n': 0, 'speaker': name}] for name in ('ALICE', 'BOB')] + [
+                [{'n': 0, 'instruct': 'Quiet.'}, {'n': 1, 'instruct': 'Firm.'}]])
+
+            def respond(request, calls=calls, status=status, payload=payload, replies=replies):
+                calls.append(json.loads(request.content)['messages'])
+                if calls[-1] == calls[0]:
+                    return httpx2.Response(status, json=payload)
+                return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                    'message': {'role': 'assistant', 'content': json.dumps(next(replies))}}]})
+
+            params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=1)
+            with self.subTest(status=status, policy=policy), contextlib.redirect_stdout(io.StringIO()) as log, \
+                    OpenAI(api_key='fixture', base_url='http://provider.test/v1',
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                rows = tp.run_three_pass(client, 'fixture', '"First." "Second."', params, 6000,
+                                         on_exhaustion=policy, cast=_load_orchestration_fixture_cast(('ALICE', 'BOB')))
+                self.assertIn('subdividing 2 -> 1 + 1', log.getvalue())
+                self.assertEqual(failures + 3, len(calls))
                 self.assertEqual(['ALICE', 'BOB'], [row['speaker'] for row in rows])
 
     def test_diagnostic_outage_records_all_rows_without_subdivision(self):
