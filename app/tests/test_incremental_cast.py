@@ -8,7 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import httpx2
+import openai
 
 import cast_list
 from generate_script import LLMGenParams
@@ -36,6 +39,14 @@ class Client:
 
 ALICE = [{'name': 'ALICE', 'aliases': ['THE PILOT']}]
 BOB = [{'name': 'BOB', 'aliases': ['THE COOK']}]
+
+
+def completion(content):
+    return httpx2.Response(200, json={
+        'id': 'fixture', 'object': 'chat.completion', 'created': 0, 'model': 'fixture',
+        'choices': [{'index': 0, 'finish_reason': 'stop',
+                     'message': {'role': 'assistant', 'content': content}}],
+    })
 
 
 class IncrementalCastTests(unittest.TestCase):
@@ -111,9 +122,202 @@ class IncrementalCastTests(unittest.TestCase):
         self.assertEqual(['length'], windows[0]['discarded_finish_reasons'])
         self.assertNotIn('ALICE', client.requests[-1]['messages'][0]['content'])
 
-    def run_main(self, source, out, client, *extra, config=None):
-        with patch('config_settings.load_app_config', return_value=config or {}), patch('lmstudio_settings.get_active_llm_config', return_value={'model_name': 'fixture'}), patch('llm_provider.make_run_client', return_value=client), contextlib.redirect_stdout(io.StringIO()):
+    def run_main(self, source, out, client, *extra, config=None, output=None):
+        output = output or io.StringIO()
+        with patch('config_settings.load_app_config', return_value=config or {}), \
+                patch('lmstudio_settings.get_active_llm_config', return_value={'model_name': 'fixture'}), \
+                patch('llm_provider.make_run_client', return_value=client), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             return cast_list.main([str(source), '--out', str(out), *extra])
+
+    def test_malformed_window_retries_only_that_prompt_and_records_actual_discards(self):
+        for bad in ('oops', '[{"name":"AL","aliases":false}]', '[{"name":" "}]', None, 42, '[' * 2000):
+            with self.subTest(bad=str(bad)[:40]), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                source.write_text('a.\n\nb.\n\n', encoding='utf8')
+                client = Client([ALICE, (bad, 'stop'), (json.dumps(ALICE), 'length'), BOB])
+                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                    self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', '4'))
+                saved = json.loads(out.read_bytes())
+                self.assertEqual(ALICE + BOB, saved['cast'])
+                self.assertEqual([1, 3], [w['attempts'] for w in saved['provenance']['windows']])
+                self.assertEqual(['stop', 'length'], saved['provenance']['windows'][1]['discarded_finish_reasons'])
+                self.assertEqual([client.requests[1]] * 3, client.requests[1:])
+                self.assertIn('THE PILOT', client.requests[1]['messages'][0]['content'])
+
+    def test_exhausted_window_saves_only_capped_private_reply_and_safe_diagnostics(self):
+        for body, reason in (('private-reply' + 'x' * 5000 + 'private-tail', 'invalid JSON'),
+                             ('[{"name":"private-reply","aliases":0}]', 'invalid cast entries')):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                source.write_text('a.\n\nb.\n\nc.\n\n', encoding='utf8')
+                out.write_bytes(b'previous complete cast')
+                private, diagnostic = Path(directory) / 'responses.log', Path(directory) / 'diagnostics.log'
+                client = Client([ALICE, ('[]', 'length'), (body, 'stop'), (body, 'stop'), BOB])
+                output = io.StringIO()
+                with patch('generate_script.get_response_log_path', return_value=str(private)) as log_path, \
+                        patch('review_startup.get_failure_log_path', return_value=diagnostic):
+                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+                self.assertEqual(1, code)
+                self.assertEqual(1 + cast_list.MAX_ATTEMPTS, len(client.requests))
+                self.assertEqual(b'previous complete cast', out.read_bytes())
+                self.assertIn('window 2/3', output.getvalue())
+                self.assertIn(reason, output.getvalue())
+                self.assertNotIn('private-reply', output.getvalue())
+                log_path.assert_called_with('llm_responses.log')
+                log = private.read_text(encoding='utf8')
+                self.assertIn('private-reply', log)
+                self.assertNotIn('private-tail', log)
+                self.assertIn('window 2/3', log)
+                self.assertIn('attempt 3/3', log)
+                evidence = diagnostic.read_text(encoding='utf8')
+                self.assertNotIn('private-reply', evidence)
+                event = json.loads(evidence.splitlines()[-1])
+                self.assertEqual((2, 3), (event['run']['window'], event['run']['windows']))
+                self.assertEqual(3, event['run']['attempts'])
+                self.assertEqual(reason.replace(' ', '_').lower(), event['category'])
+
+    def test_malformed_then_truncated_replies_share_one_limit_and_save_final_cause(self):
+        terminal = '[{"name":"PRIVATE-CUTOFF' + 'x' * 5000 + 'PRIVATE-TAIL"}]'
+        for first in (('bad', 'stop'), ('[]', 'length')):
+            with self.subTest(first=first), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                source.write_text('a.\n\nb.\n\n', encoding='utf8')
+                client = Client([ALICE, first, ('[]', 'length'), (terminal, 'length'), BOB])
+                private, diagnostic = Path(directory) / 'responses.log', Path(directory) / 'diagnostics.log'
+                output = io.StringIO()
+                with patch('generate_script.get_response_log_path', return_value=str(private)), \
+                        patch('review_startup.get_failure_log_path', return_value=diagnostic), \
+                        patch.object(cast_list, 'parse_cast_list', wraps=cast_list.parse_cast_list) as parse:
+                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+                self.assertEqual(1, code)
+                self.assertEqual(4, len(client.requests))
+                self.assertEqual(2 if first[1] == 'stop' else 1, parse.call_count)
+                self.assertFalse(out.exists())
+                self.assertIn('finish_reason=length', output.getvalue())
+                self.assertNotIn('on all', output.getvalue())
+                evidence = diagnostic.read_text(encoding='utf8')
+                self.assertNotIn('PRIVATE-', output.getvalue() + evidence)
+                event = json.loads(evidence.splitlines()[-1])
+                self.assertEqual((2, 'length', 3), (event['run']['window'], event['category'], event['run']['attempts']))
+                log = private.read_text(encoding='utf8')
+                self.assertIn('window 2/2 | attempt 3/3 | length', log)
+                self.assertIn('PRIVATE-CUTOFF', log)
+                self.assertNotIn('PRIVATE-TAIL', log)
+
+    def test_nontext_sdk_replies_keep_distinct_private_evidence_and_safe_reasons(self):
+        marker = 'PRIVATE-PART'
+        for body, reason, excerpt in (
+                ([{'type': 'text', 'text': marker + 'x' * 5000 + 'PRIVATE-TAIL'}], 'invalid list content', marker),
+                ({'text': marker}, 'invalid object content', marker),
+                (42, 'invalid number content', '42'), (False, 'invalid boolean content', 'false'),
+                (None, 'missing content', 'null'), ('', 'empty content', '""')):
+            handle = Mock(side_effect=lambda request, body=body: completion(body))
+
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory, openai.OpenAI(
+                    api_key='synthetic', base_url='https://fixture.invalid/v1', max_retries=0,
+                    http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as client:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                source.write_text('Synthetic dialogue.', encoding='utf8')
+                out.write_bytes(b'previous complete cast')
+                private, diagnostic = Path(directory) / 'responses.log', Path(directory) / 'diagnostics.log'
+                output = io.StringIO()
+                with patch('generate_script.get_response_log_path', return_value=str(private)), \
+                        patch('review_startup.get_failure_log_path', return_value=diagnostic):
+                    code = self.run_main(source, out, client, '--no-incremental', output=output)
+                self.assertEqual(1, code)
+                self.assertEqual(3, handle.call_count)
+                self.assertEqual(b'previous complete cast', out.read_bytes())
+                self.assertIn(reason, output.getvalue())
+                evidence = diagnostic.read_text(encoding='utf8')
+                self.assertNotIn(marker, output.getvalue() + evidence)
+                self.assertEqual(reason.replace(' ', '_'), json.loads(evidence.splitlines()[-1])['category'])
+                log = private.read_text(encoding='utf8')
+                self.assertEqual(3, log.count(excerpt))
+                self.assertNotIn('PRIVATE-TAIL', log)
+
+    def test_provider_status_and_transport_errors_are_safe_and_preserve_cast(self):
+        for failure, category in ((503, 'server_error'), ('connection', 'connection_error'),
+                                  ('timeout', 'timeout'), ('after-malformed', 'server_error')):
+            replies = iter([json.dumps(ALICE), 'private-malformed'] if failure == 'after-malformed' else [])
+
+            def respond(request, failure=failure, replies=replies):
+                content = next(replies, None)
+                if content is not None:
+                    return completion(content)
+                if failure in (503, 'after-malformed'):
+                    return httpx2.Response(503, json={'error': {'message': 'private-provider-body'}})
+                error = httpx2.ConnectError if failure == 'connection' else httpx2.ReadTimeout
+                raise error('private-provider-body')
+
+            handle = Mock(side_effect=respond)
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory, openai.OpenAI(
+                    api_key='synthetic', base_url='https://fixture.invalid/v1', max_retries=0,
+                    http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as client:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                source.write_text('a.\n\nb.\n\n', encoding='utf8')
+                out.write_bytes(b'previous complete cast')
+                output = io.StringIO()
+                mode = '--incremental' if category == 'server_error' else '--no-incremental'
+                private = Path(directory) / 'responses.log'
+                with patch('generate_script.get_response_log_path', return_value=str(private)):
+                    code = self.run_main(source, out, client, mode, '--source-chars', '4', output=output)
+                self.assertEqual(1, code)
+                self.assertEqual(3 if failure == 'after-malformed' else 1, handle.call_count)
+                if failure == 'after-malformed':
+                    calls = [call.args[0].content for call in handle.call_args_list]
+                    self.assertIn(b'THE PILOT', calls[1])
+                    self.assertEqual(calls[1], calls[2])
+                    self.assertIn('private-malformed', private.read_text(encoding='utf8'))
+                self.assertEqual(b'previous complete cast', out.read_bytes())
+                self.assertIn(category, output.getvalue())
+                if category == 'server_error':
+                    self.assertIn('HTTP 503', output.getvalue())
+                for forbidden in ('Traceback', 'private-provider-body', 'private-malformed', 'fixture.invalid'):
+                    self.assertNotIn(forbidden, output.getvalue())
+
+    def test_client_setup_refuses_without_disclosing_the_endpoint(self):
+        for endpoint, key, message in (
+                ('https://private-host.invalid/v1', '', 'API key'),
+                ('https://private-host.invalid：112/v1', '', 'base URL'),
+                ('https://private-host.invalid:bad/v1', 'synthetic', 'base URL')):
+            with self.subTest(endpoint=endpoint), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                source.write_text('Synthetic dialogue.', encoding='utf8')
+                out.write_bytes(b'previous complete cast')
+                output = io.StringIO()
+                profile = {'base_url': endpoint, 'model_name': 'fixture', 'api_key': key}
+                with patch('config_settings.load_app_config', return_value={}), \
+                        patch('lmstudio_settings.get_active_llm_config', return_value=profile), \
+                        patch('httpx2.Client.send', side_effect=AssertionError('unexpected request')), \
+                        contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                    self.assertEqual(1, cast_list.main([str(source), '--out', str(out)]))
+                self.assertEqual(b'previous complete cast', out.read_bytes())
+                self.assertNotIn('private-host', output.getvalue())
+                self.assertIn(message, output.getvalue())
+
+    def test_refused_model_labels_and_finish_metadata_stay_private(self):
+        name = 'PRIVATE-LABEL'
+        duplicate = [{'name': name, 'aliases': ['NARRATOR']}, {'name': name}]
+        for mode, replies, reason in (
+                ('--incremental', [('[]', 'interrupted:' + name)], 'did not complete'),
+                ('--incremental', [duplicate], 'names or aliases'),
+                ('--incremental', [duplicate[:1], duplicate], 'names or aliases'),
+                ('--no-incremental', [duplicate], 'names or aliases')):
+            with self.subTest(mode=mode, reason=reason, calls=len(replies)), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                source.write_text('a.\n\nb.\n\n', encoding='utf8')
+                out.write_bytes(b'previous complete cast')
+                private = Path(directory) / 'responses.log'
+                output = io.StringIO()
+                client = Client(replies)
+                with patch('generate_script.get_response_log_path', return_value=str(private)):
+                    self.assertEqual(1, self.run_main(source, out, client, mode, '--source-chars', '4', output=output))
+                self.assertEqual(len(replies), len(client.requests))
+                self.assertEqual(b'previous complete cast', out.read_bytes())
+                self.assertNotIn(name, output.getvalue())
+                self.assertIn(reason, output.getvalue())
+                self.assertIn(name, private.read_text(encoding='utf8'))
 
     def test_failure_cancellation_empty_result_and_stale_source_preserve_final(self):
         for failure in ('bad', 'truncated', 'cancel', 'empty', 'stale', 'identity'):
@@ -122,18 +326,19 @@ class IncrementalCastTests(unittest.TestCase):
                 source.write_text('Synthetic line.\n\n' * 5, encoding='utf8')
                 out.write_bytes(b'previous complete cast')
                 action = (lambda n: source.write_text('changed', encoding='utf8')) if failure == 'stale' else None
-                replies = {'bad': [ALICE, ('oops', 'stop')], 'truncated': [(json.dumps(ALICE), 'length')] * 3, 'cancel': [ALICE, KeyboardInterrupt()], 'empty': [[]] * 10, 'stale': [ALICE] * 10, 'identity': [ALICE] * 10}[failure]
+                replies = {'bad': [ALICE] + [('oops', 'stop')] * cast_list.MAX_ATTEMPTS, 'truncated': [(json.dumps(ALICE), 'length')] * 3, 'cancel': [ALICE, KeyboardInterrupt()], 'empty': [[]] * 10, 'stale': [ALICE] * 10, 'identity': [ALICE] * 10}[failure]
                 client = Client(replies, action)
                 extra = ['--incremental', '--source-chars', '20']
                 if failure == 'identity':
                     extra += ['--source-sha256', '0' * 64]
-                code = self.run_main(source, out, client, *extra)
+                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                    code = self.run_main(source, out, client, *extra)
                 self.assertNotEqual(0, code)
                 self.assertEqual(b'previous complete cast', out.read_bytes())
                 if failure == 'identity':
                     self.assertEqual([], client.requests)
                 else:
-                    self.assertEqual({'bad': 2, 'truncated': 3, 'cancel': 2,
+                    self.assertEqual({'bad': 1 + cast_list.MAX_ATTEMPTS, 'truncated': 3, 'cancel': 2,
                                       'empty': 5, 'stale': 5}[failure], len(client.requests))
 
     def test_opt_in_removes_whole_book_limit_and_records_complete_coverage(self):
@@ -223,7 +428,8 @@ class IncrementalCastTests(unittest.TestCase):
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
                 source.write_text('Synthetic dialogue.', encoding='utf8')
                 out.write_bytes(b'previous complete cast')
-                self.assertEqual(1, self.run_main(source, out, Client([(json.dumps(ALICE), reason)]), '--incremental'))
+                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                    self.assertEqual(1, self.run_main(source, out, Client([(json.dumps(ALICE), reason)]), '--incremental'))
                 self.assertEqual(b'previous complete cast', out.read_bytes())
 
     def test_conflict_diagnostic_reports_build_cause_without_blaming_json(self):
@@ -232,8 +438,8 @@ class IncrementalCastTests(unittest.TestCase):
             source.write_text('a.\n\nb.\n\n', encoding='utf8')
             output = io.StringIO()
             client = Client([ALICE, [{'name': 'BOB', 'aliases': ['THE PILOT']}]])
-            with patch('config_settings.load_app_config', return_value={}), patch('lmstudio_settings.get_active_llm_config', return_value={'model_name': 'fixture'}), patch('llm_provider.make_run_client', return_value=client), contextlib.redirect_stdout(output):
-                code = cast_list.main([str(source), '--out', str(out), '--incremental', '--source-chars', '4'])
+            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
             self.assertEqual(1, code)
             self.assertIn('cast build refused', output.getvalue())
             self.assertNotIn('reply was not the JSON', output.getvalue())

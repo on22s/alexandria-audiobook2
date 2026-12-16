@@ -112,7 +112,10 @@ assert.strictEqual(persisted.prompts.cast_preset,'default');assert.strictEqual(p
             self.assertTrue(evidence['complete'])
             self.assertTrue(all(r['messages'][0]['content'].startswith(PRESET['incremental_prompt']) for r in client.requests))
             previous = out.read_bytes()
-            self.assertEqual(1, self.run_main(source, out, fixtures.Client([fixtures.ALICE, 'malformed']), config=config))
+            client = fixtures.Client([fixtures.ALICE] + ['malformed'] * cast_list.MAX_ATTEMPTS)
+            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                self.assertEqual(1, self.run_main(source, out, client, config=config))
+            self.assertEqual(1 + cast_list.MAX_ATTEMPTS, len(client.requests))
             self.assertEqual(previous, out.read_bytes())
 
     def test_custom_manual_and_http_requests_match_with_complete_roster(self):
