@@ -505,6 +505,15 @@ class IncrementalCastTests(unittest.TestCase):
                      [{'Name': 'A', 'Aliases': False}], [{'Name': 'A', 'Aliases': [0]}]):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 cast_list.parse_cast_list(json.dumps(data))
+        # A repeated wrapper key carries two values for one list; main
+        # refuses these, so the wrapper shape must not unwrap either order.
+        for raw in ('{"people": [{"name": "Rill"}], "people": null}',
+                    '{"people": null, "people": [{"name": "Rill"}]}',
+                    '{"people": [{"name": "Rill"}], "People": []}'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                cast_list.parse_cast_list(raw)
+        self.assertEqual([{'name': 'RILL', 'aliases': []}],
+                         cast_list.parse_cast_list('{"people": [{"name": "Rill"}]}'))
 
     def test_partial_build_records_each_refusal_and_counts_only_accepted_usage(self):
         for failed in ({1}, {2}, {3}, {1, 3}, {1, 2, 3}):

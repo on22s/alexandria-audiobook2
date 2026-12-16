@@ -74,10 +74,15 @@ def parse_cast_list(content):
     # This also keeps two lists under the same wrapper key ambiguous.
     data = json.loads(text, object_pairs_hook=tuple)
     if isinstance(data, tuple):
-        lists = [value for _, value in data if isinstance(value, list)]
+        lists = [(key, value) for key, value in data if isinstance(value, list)]
         if len(lists) != 1 or any(key.lower() in ("name", "aliases") or isinstance(value, tuple)
                                   for key, value in data):
             raise ValueError("ambiguous cast wrapper")
+        # A repeated wrapper key ({"people": [...], "people": null}) gives
+        # the list two contradictory values; refuse it as main does.
+        if sum(key.lower() == lists[0][0].lower() for key, _ in data) != 1:
+            raise ValueError("ambiguous cast wrapper")
+        lists = [lists[0][1]]
         data = lists[0]
     if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
         if any(item.lstrip().startswith("{") for item in data):
