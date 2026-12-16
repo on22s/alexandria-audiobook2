@@ -29,6 +29,7 @@ import logging
 import re
 import unicodedata
 
+from speaker_identity import get_speaker_identity_key, is_speaker_merge_allowed
 from source_normalization import PARAGRAPH_BREAK as BLANK_LINE
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters)
@@ -2074,22 +2075,6 @@ def _get_low_high_pairs(text, closes, inches):
     return pairs
 
 
-def _has_reporting_clause(text, *, whole=False):
-    """Check the shared tag reader on the clause, including after a fronted phrase."""
-    # "With a sigh, Ada said." and "she murmured softly." have a
-    # reporting clause that the dash reader cannot take as a whole.
-    before, comma, after = text.partition(",")
-    if comma and before.startswith(("With ", "In ")) and not any(c in before for c in ".!?"):
-        text = after.strip()
-    if whole and _dash_tag_clause_end(text, 0, len(text))[0] != len(text):
-        return False
-    if is_quote_reporting_tag(text):
-        return True
-    parts = text.rstrip(".!?…").rsplit(None, 1)
-    return (len(parts) == 2 and parts[1].isalpha() and parts[1].endswith("ly")
-            and is_quote_reporting_tag(parts[0]))
-
-
 def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_starts):
     """Can the straight close stand despite the stray curly opener (#3092)?
 
@@ -2116,12 +2101,13 @@ def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_st
             and not _LINE_BREAK_RE.search(text, first_end + 1, start)
             and _is_closer_shaped(text, end) and text[end + 1].isspace()
             and tag.endswith((".", "!", "?", "…")) and not _LINE_BREAK_RE.search(tag)
-            and _has_reporting_clause(tag, whole=True)
+            and is_quote_reporting_tag(tag, whole=True)
             and is_speech_opener_shaped(text, following - 1) and text[following].isupper())
 
 
-def _paired_spans(text):
+def _paired_spans(text, *, release_mixed=True):
     spans = []
+    split_pairs = {}
     used_de = set()  # a `„` consumed by one closer convention is not reused
     guillemet_opener = get_guillemet_direction(text)[0]
     breaks = starts = marks = None
@@ -2327,11 +2313,13 @@ def _paired_spans(text):
             stops = sorted(blank_lines + crlf)
             pairs = pair(positions, reopens, stops,
                          sorted(runs + [at for at in crlf if not reopened.match(text, at)]))
-            if claimed:
-                for index, (_start, end) in enumerate(pairs):
+            if release_mixed and claimed:
+                for index, (start, end) in enumerate(pairs):
                     if end in claimed and _is_mixed_reprise_close(
                             text, pairs, index, get_marks(), line_starts, paragraph_starts):
-                        claimed.remove(end)
+                        # Save the two turns. Let the normal repairs and the
+                        # low-high vote see exactly the original pairs.
+                        split_pairs[start, pairs[index + 1][1]] = pairs[index:index + 2]
             if count_failures(pairs, positions, lambda position: 0):
                 # #2507 repairs only a paragraph whose marks main cannot all
                 # pair, or where an unpaired curly mark owns a straight one.
@@ -2477,12 +2465,15 @@ def _paired_spans(text):
                 return index >= 0 and pair[1] <= low_high[index][1]
 
             spans = [pair for pair in spans if not is_excluded(pair)]
+    if split_pairs:
+        # Only split a range that actually swallowed this report (#3092).
+        return [part for pair in spans for part in split_pairs.get(pair, (pair,))]
     return spans
 
 
 def _count_convention_pairs(text):
     """Give each outer speech one vote in detection and the weak dash veto."""
-    return sum(1 for _ in _get_convention_pairs(_paired_spans(text)))
+    return sum(1 for _ in _get_convention_pairs(_paired_spans(text, release_mixed=False)))
 
 
 def detect_convention(text):
@@ -2748,9 +2739,24 @@ def _dash_tag_evidence(text, pos, limit, introducer):
     return _get_dash_tag_verdict(text, pos, limit, introducer) == _DASH_TAG
 
 
-def is_quote_reporting_tag(tail, *, allow_bare=False):
-    """Check a clause beside a quote with the dash reader's verb and subject rules."""
+# Quote tags can carry a manner phrase. Restrict modifiers to known
+# readings so a direct object like "Sally" or "family" stays an object.
+_QUOTE_TAG_PREFIX = re.compile(r"(?:In|With) a (?:sigh|nod|whisper|murmur|low voice),\s+")
+_QUOTE_TAG_ADVERB = re.compile(
+    r"\s(?:quietly|softly|loudly|gently|hoarsely|drowsily|clearly|courteously)[.!?…]*$")
+
+
+def is_quote_reporting_tag(tail, *, allow_bare=False, whole=False):
+    """Check a quote tag. A whole tag cannot leave another clause behind."""
     clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—")
+    prefix = _QUOTE_TAG_PREFIX.match(clause)
+    if prefix:
+        clause = clause[prefix.end():]
+    if whole and _dash_tag_clause_end(clause, 0, len(clause))[0] != len(clause):
+        return False
+    adverb = _QUOTE_TAG_ADVERB.search(clause)
+    if adverb:
+        clause = clause[:adverb.start()].rstrip()
     if allow_bare and _DASH_VERB.fullmatch(clause.rstrip(".!?…")):
         # Polish can omit the subject. A bare verb adds doubt about a
         # missing closer, but cannot prove a digit-ended German close.
@@ -3290,6 +3296,26 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
             yield start + 1, end
 
 
+def _has_reporting_clause(text):
+    """A row can contain action and a separate tag in either order."""
+    start = 0
+    while start < len(text):
+        end, _ = _dash_tag_clause_end(text, start, len(text))
+        clause = text[start:end].strip()
+        if is_quote_reporting_tag(clause):
+            return True
+        if end == len(text):
+            # A subject followed by a Spanish compound such as "Rosa ha
+            # dicho con firmeza" has a reporting verb even when the extra
+            # words prevent the reader from certifying a tag.
+            words = _dash_tag_tokens(clause, 0, len(clause))
+            verb = _dash_tag_verb(words)
+            if verb and verb[0] and verb[1] == verb[0] + 2:
+                return _dash_preverb_is_subject([w.group() for w in words[:verb[0]]])
+        start = end
+    return False
+
+
 def _get_continuation_rows(text, marked, candidates):
     """Require one assigned voice and complete row evidence across the pair."""
     candidates = list(candidates)
@@ -3304,7 +3330,10 @@ def _get_continuation_rows(text, marked, candidates):
             continue
         cursor = start
         speaker = marked[located[first][2]].get("speaker")
-        if not isinstance(speaker, str) or speaker.strip().upper() in {"", "NARRATOR"}:
+        # All rows must match this exact label. A reserved label cannot
+        # identify a character even when every row has the same spelling.
+        if (not isinstance(speaker, str) or not get_speaker_identity_key(speaker)
+                or not is_speaker_merge_allowed(speaker, speaker)):
             continue
         for expected, (left, right, index) in enumerate(located[first:stop], located[first][2]):
             row = marked[index]
@@ -3329,7 +3358,8 @@ def _other_speech_spans(text, convention, weak_dash=None):
     """
     if convention is None:
         return [], [], []
-    pairs = sorted(_paired_spans(text))
+    pairs = sorted(_paired_spans(text) if convention == "paired_quotes"
+                   else _paired_spans(text, release_mixed=False))
     merged = _merge_sorted_ranges(pairs)
     starts = [begin for begin, _stop in merged]
 
