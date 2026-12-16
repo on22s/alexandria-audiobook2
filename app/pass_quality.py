@@ -5684,6 +5684,7 @@ def validate_segment_for_controls(
 _REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
 _REPLY_PAUSE = re.compile(
     r"(?:[?!？！]{1,2}[\s—–-]*|[—–-])?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
+_SINGLE_PAUSE_DASH = re.compile(r"([—–-])\s*’")
 
 
 def _get_pause_row_texts(rows, regions):
@@ -5796,7 +5797,12 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
                 if separate:
                     boundary = True
                     match = separate
-            for group in _get_pause_groups(match, windows.get(offset, ()), tails.get(offset), heads.get(offset)):
+            groups = _get_pause_groups(match, windows.get(offset, ()), tails.get(offset), heads.get(offset))
+            # A retained pair bounds this mark even inside a worded row.
+            # The ordinary scanner leaves a trailing dash for the next turn.
+            if gap.rstrip().endswith("‘") and (dash := _SINGLE_PAUSE_DASH.match(text, match.end())):
+                groups[-1] += dash[1]
+            for group in groups:
                 marks[offset].append((index, group, boundary))
                 boundary = False
             pos = match.end()
@@ -5985,10 +5991,26 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                         yield index, offset, label
                     offset += count
 
-            labels = {offset: label for _, offset, label in get_labels(regions)}
+            from three_pass_generate import get_deterministic_named_entry
+            from utils import is_nonverbal_text
+
+            labels = {offset: regions[i] for i, offset, _ in get_labels(regions)}
+            rows = list(rows)
             for index, offset, label in get_labels(rows):
-                if label != labels.pop(offset, None):
+                region = labels.pop(offset, None)
+                if region is None:
                     return index
+                printed = region["source_label"]
+                if label != printed:
+                    # Compare both cues on the same printed speech. Nonverbal
+                    # attribution ignores the cue, so it cannot prove a match.
+                    text = region["text"]
+                    if (not isinstance(label, str) or is_nonverbal_text(text)
+                            or get_deterministic_named_entry(dict(text=text, source_label=label))
+                            != get_deterministic_named_entry(dict(text=text, source_label=printed))):
+                        return index
+                    # Count the printed words without rewriting the saved row.
+                    rows[index] = dict(rows[index], source_label=printed)
     texts, label_words = _get_pause_row_texts(rows, regions)
     # A cut fixes the literal prefix or suffix. Keep its ellipsis in the
     # ordered walk, so it cannot double as a neighbour's mark. Consume

@@ -795,6 +795,41 @@ class AutoQuoteGateTests(unittest.TestCase):
             self.assert_cut_marks([dict(word, source_label="Una"), pause], True, system,
                                   label="Una: ", exact=False, counted=True)
 
+    def test_split_pause_preserves_printed_speaker_at_its_offset(self):
+        chunks = ["The brass dial stuck. 「-", "…」 Nia: “Turn it…?”‘...", "？’ A pin dropped."]
+        first = [*narrated("The brass dial stuck."), {"type": "SPOKEN", "text": "-"}]
+        last = [{"type": "SPOKEN", "text": "？’"}, *narrated("A pin dropped.")]
+        for system in (False, True):
+            for label in ("Nia:", "NIA", "Nia", "Bea", "Rin"):
+                turn = {"type": "SPOKEN", "text": "Turn it…?", "source_label": label}
+                middle = [{"type": "SPOKEN", "text": "…"}, turn, {"type": "SPOKEN", "text": "‘..."}]
+                accepted = label not in ("Bea", "Rin")
+                with self.subTest(system=system, label=label):
+                    self.assert_split_recovery(chunks, [first, middle, last], 1, accepted, system,
+                                               exact=False, counted=accepted)
+                    if accepted:
+                        saved, resolutions = self.get_worker_batches(chunks, [first, middle, last], system=system)
+                        self.assertEqual(saved[1], middle)
+                        self.assertEqual(worker.get_deterministic_named_entry(saved[1][1])["speaker"], "NIA")
+                        self.assert_worker_recovery(chunks, saved, resolutions, exact=False)
+            shifted = [{"type": "SPOKEN", "text": "…"}, {"type": "SPOKEN", "text": "Turn"},
+                       {"type": "SPOKEN", "text": "it…?", "source_label": "Nia"},
+                       {"type": "SPOKEN", "text": "‘..."}]
+            self.assert_split_recovery(chunks, [first, shifted, last], 1, False, system)
+
+    def test_complete_single_pause_keeps_its_dash_inside_worded_speech(self):
+        chunks = ["“Come…!”", "‘…—’ “Here.”"]
+        for system in (False, True):
+            for pause in ("‘…—’", "‘…’", "‘…–’", "‘…’—"):
+                batches = [[{"type": "SPOKEN", "text": "Come…!"}], [{"type": "SPOKEN", "text": pause + " Here."}]]
+                with self.subTest(system=system, pause=pause):
+                    accepted = pause == "‘…—’"
+                    self.assert_split_recovery(chunks, batches, 1, accepted, system)
+                    if accepted:
+                        saved, resolutions = self.get_worker_batches(chunks, batches, system=system)
+                        self.assertEqual(saved, batches)
+                        self.assert_worker_recovery(chunks, saved, resolutions)
+
     def test_counted_cut_requires_the_original_pause_order(self):
         for system in (False, True):
             for marks in ("…！？", "！？…", "…？！"):
