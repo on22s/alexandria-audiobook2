@@ -2540,21 +2540,37 @@ class MarkEntriesTest(_ScannerTestCase):
             warnings.simplefilter("error")
             compile(source.read_bytes(), str(source), "exec")
 
-    def test_two_paragraph_speech_keeps_both_speakers_and_raw_offsets(self):
-        for source in ("「最初の段落がここで終わる。\n\n次の段落も話が続いている。」",
-                       '"Check the new lock.\n\nBring the brass key."'):
-            with self.subTest(source=source):
-                regions = analyze_outer_quote_regions(source)["regions"]
-                self.assertEqual(["SPOKEN", "SPOKEN"], [r["type"] for r in regions])
-                rows = [dict(r, speaker="TARO") for r in regions]
-                marked = mark_entries(rows, source, "paired_quotes")
-                mapped, changes = apply_source_narration(marked)
-                self.assertEqual([], changes)
-                self.assertEqual(["TARO", "TARO"], [r["speaker"] for r in mapped])
-                for row in mapped:
-                    self.assertEqual(row["text"], source[slice(*row["source_span"])])
-                    self.assertNotIn("spoken", row)
-                    self.assertEqual("other_convention", row["dialogue_ambiguity"])
+    def test_two_row_speech_keeps_the_original_map_and_raw_offsets(self):
+        # Owner option B for #3048. The shared reader needs to distinguish
+        # a second speech paragraph from a report before we can keep both.
+        for pair, first, last, speakers in (
+                ("「」", "最初の段落がここで終わる。", "次の段落も話が続いている。", ["TARO", "NARRATOR"]),
+                ('""', "Check the new lock.", "Bring the brass key.", ["NARRATOR", "NARRATOR"])):
+            for gap in ("\n\n", "\r\n\r\n", "\n\n\n\n", "\r\n \r\n"):
+                source = pair[0] + first + gap + last + pair[1]
+                with self.subTest(source=source):
+                    regions = analyze_outer_quote_regions(source)["regions"]
+                    self.assertEqual(["SPOKEN", "SPOKEN"], [r["type"] for r in regions])
+                    rows = [dict(r, speaker="TARO") for r in regions]
+                    marked = mark_entries(rows, source, "paired_quotes")
+                    mapped, changes = apply_source_narration(marked)
+                    self.assertEqual(speakers, [r["speaker"] for r in mapped])
+                    reset = dict(type="source_narration", before="TARO", after="NARRATOR")
+                    self.assertEqual([reset] * speakers.count("NARRATOR"), changes)
+                    for row in mapped:
+                        self.assertEqual(row["text"], source[slice(*row["source_span"])])
+                        if row["speaker"] == "TARO":
+                            self.assertNotIn("spoken", row)
+                            self.assertEqual("other_convention", row["dialogue_ambiguity"])
+                        else:
+                            self.assertIs(row["spoken"], False)
+                            self.assertNotIn("dialogue_ambiguity", row)
+                    auto = apply_dialogue_map(rows, source + '\n\n"One." "Two." "Three." "Four." "Five."')
+                    self.assertEqual((mapped, changes), (auto["entries"], auto["narration_changes"]))
+
+        # Even two modal clauses lack the interior row that licenses a repair.
+        self._assert_continuation_map(("I can wait here.", "We can go now."), False)
+        self._assert_continuation_map(("I can wait here.", "We can stay.", "We can go now."), True)
 
     def test_only_plain_whole_paragraphs_extend_an_unreopened_speech(self):
         anchors = '\n\n"One." "Two." "Three." "Four." "Five." "Six."'
@@ -2633,13 +2649,14 @@ class MarkEntriesTest(_ScannerTestCase):
             self.assertIs(mark_entries(rows, source, "paired_quotes")[-1].get("spoken"), False)
 
     def test_continuation_needs_an_assigned_character(self):
-        source = "「First.\n\nSecond.」"
+        parts = ("First.", "I can wait.", "Second.")
+        source = "「" + "\n\n".join(parts) + "」"
         for speaker in ("UNKNOWN", "unknown", "UN-KNOWN", "NARRATION", "nar ration",
                         "NARRATIVE", "NARRATOR", "\u200b", "...", "TARO"):
             with self.subTest(speaker=speaker):
-                rows = [dict(text=t, speaker=speaker) for t in ("First.", "Second.")]
+                rows = [dict(text=t, speaker=speaker) for t in parts]
                 marked = mark_entries(rows, source, "paired_quotes")
-                self.assertEqual([9, 16], marked[-1]["source_span"])
+                self.assertEqual([source.index("Second."), len(source) - 1], marked[-1]["source_span"])
                 self.assertIs(marked[-1].get("spoken"), None if speaker == "TARO" else False)
                 after, _ = apply_source_narration(marked)
                 self.assertEqual("TARO" if speaker == "TARO" else "NARRATOR", after[-1]["speaker"])
@@ -2747,7 +2764,12 @@ class MarkEntriesTest(_ScannerTestCase):
                 after, _ = apply_source_narration(mark_entries(rows, intact, "paired_quotes"))
                 self.assertEqual("NARRATOR", after[1]["speaker"])
         self._assert_continuation_map((first, "We can wait.", last), True)
-        self._assert_continuation_map((first, last), True)
+        for report in ("と梢はつぶやいた。", "梁辰小声说道。", "민서가 조용히 답했다.",
+                       "Nils added flatly.", "murmurou o porteiro."):
+            for parts in ((report, "Carry the rope down."), ("Carry the rope down.", report)):
+                with self.subTest(parts=parts):
+                    self._assert_continuation_map(parts, False)
+        self._assert_continuation_map((first, last), False)
 
     def test_merging_a_report_into_an_outer_row_cannot_hide_it(self):
         first, tag, last = "Hold tight.", "と悠斗は答えた。", "Meet me there."
@@ -2757,16 +2779,22 @@ class MarkEntriesTest(_ScannerTestCase):
                 source = "「" + "\n\n".join(parts) + "」"
                 mapped, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
                 self.assertEqual("NARRATOR", mapped[-1]["speaker"])
-        self._assert_continuation_map((first, last), True)
+        self._assert_continuation_map((first, last), False)
+        self._assert_continuation_map((first, "I can wait.", last), True)
 
     def test_manner_phrase_still_hides_a_spanish_direct_object(self):
         first = "Escucha lo que pasó."
         self._assert_continuation_map((first, "Bruna ha dicho con firmeza la verdad."), False)
         self._assert_continuation_map((first, "Bruna ha dicho con firmeza."), False)
-        self._assert_continuation_map((first, "Bruna ha dicho la verdad."), True)
+        self._assert_continuation_map((first, "Bruna ha dicho la verdad."), False)
+        self._assert_continuation_map((first, "We can wait.", "Bruna ha dicho con firmeza la verdad."), False)
+        self._assert_continuation_map((first, "We can wait.", "Bruna ha dicho la verdad."), True)
 
     def test_earlier_printed_label_still_blocks_a_later_continuation(self):
         parts = ("Keep the ferry within sight.", "Meet me at the south landing.")
+        self._assert_continuation_map(parts, False, 'IVO: "A pebble."\n\n')
+        self._assert_continuation_map(parts, False, "A pebble fell.\n\n")
+        parts = (parts[0], "We can wait.", parts[1])
         self._assert_continuation_map(parts, False, 'IVO: "A pebble."\n\n')
         self._assert_continuation_map(parts, True, "A pebble fell.\n\n")
 
@@ -2815,18 +2843,18 @@ class MarkEntriesTest(_ScannerTestCase):
                                     ("", "「」", "とても静かな場所を選ぼう。"),
                                     ("", "「」", "とにかく裏口へ行こう。")):
             first = "庭の向こうに門がある。" if marks == "「」" else "The pier was quiet."
-            source = f"{prefix}{marks[0]}{first}\n\n{last}{marks[1]}"
-            rows = [dict(text=t, speaker="ADA") for t in (first, last)]
+            parts = (first, "I can wait.", last)
+            source = prefix + marks[0] + "\n\n".join(parts) + marks[1]
+            rows = [dict(text=t, speaker="ADA") for t in parts]
             mapped, changes = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
             self.assertEqual([], changes)
-            self.assertEqual(["ADA", "ADA"], [r["speaker"] for r in mapped])
-            self.assertEqual([source.index(last), len(source) - 1], mapped[1]["source_span"])
+            self.assertEqual(["ADA"] * 3, [r["speaker"] for r in mapped])
+            self.assertEqual([source.index(last), len(source) - 1], mapped[-1]["source_span"])
 
     def test_plain_speech_and_damaged_or_tagged_controls(self):
-        # The tagged and punctuated continuations retain main's known
-        # narrator resets. Only the first source meets #3048's narrow rule.
+        # Two-row, tagged and punctuated continuations keep main's narrator resets.
         for source, part, expected in (
-                ('"Open the hatch.\n\nKeep it level"', "Keep it level", "ADA"),
+                ('"Open the hatch.\n\nKeep it level"', "Keep it level", "NARRATOR"),
                 ('"Open the hatch.\n\nKeep it level"…', "Keep it level", "NARRATOR"),
                 ('“Stop near the ladder.\n\nJun set a 6” wide board over the gap.',
                  "Jun set a 6” wide board over the gap.", "NARRATOR"),
@@ -2850,7 +2878,9 @@ class MarkEntriesTest(_ScannerTestCase):
         # Known limits on main. Use complete rows so a coverage refusal
         # cannot hide a change to the punctuation or tag checks.
         for source, parts, speakers in (
-                ('"Go.\n\nStay."', ("Go.", "Stay."), ("ELI", "ELI")),
+                ('"Go.\n\nStay."', ("Go.", "Stay."), ("NARRATOR", "NARRATOR")),
+                ('"Go.\n\nWe can wait.\n\nStay."', ("Go.", "We can wait.", "Stay."), ("ELI",) * 3),
+                ('"Go.\n\nWe can wait.\n\nStay.".', ("Go.", "We can wait.", "Stay."), ("NARRATOR",) * 3),
                 ('"Go.\n\nStay.".', ("Go.", "Stay."), ("NARRATOR", "NARRATOR")),
                 ('"Go (now).\n\nStay."', ("Go (now).", "Stay."), ("NARRATOR", "NARRATOR")),
                 ('"Go.\n\nDon’t move."', ("Go.", "Don’t move."), ("NARRATOR", "NARRATOR")),

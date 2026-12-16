@@ -3426,7 +3426,9 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
     for start, end in candidates:
         first = bisect_left(located, (start,))
         stop = bisect_left(located, (end,))
-        if first == stop or (first and located[first - 1][1] > start):
+        # With only two edges, a missed report can look like a second
+        # speech paragraph. Require an interior row to check for speech.
+        if stop - first < 3 or (first and located[first - 1][1] > start):
             continue
         while spoken_end <= start:
             span = next(speech, None)
