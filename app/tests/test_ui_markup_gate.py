@@ -42,6 +42,8 @@ KEEP_ENGLISH = frozenset({
     'render-pending-label', 'DETAILS', 'button, input, select, textarea, a, summary, [tabindex]',
     # #2619 selected-line note element ID and the staged table's ARIA attribute name.
     'editor-line-clone-delivery', 'aria-busy',
+    # DOM attribute name used by the external clone delivery capability update.
+    'aria-describedby',
     # #2299 Audiobookshelf panel element ids its restore path looks up; wiring, not copy.
     'abs-server-url', 'abs-folder',
     # #2313 the saved-config read's own status line id; wiring, not copy.

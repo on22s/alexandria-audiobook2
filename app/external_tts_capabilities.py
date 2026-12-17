@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+import os
 import re
 from json_metadata import get_metadata_json_bytes
 
@@ -8,6 +9,8 @@ ADAPTER_VERSION = "external-tts-capabilities-v1"
 MAX_METADATA_BYTES = 128 * 1024
 MAX_PROTOCOL_RESPONSE_BYTES = 16 * 1024
 MAX_REPORT_BYTES = MAX_PROTOCOL_RESPONSE_BYTES - 256
+PROTOCOL_VERSION = 1
+_PROTOCOL_ID_PLACEHOLDER = "0" * 32  # Request IDs are always 32 hex digits.
 MAX_ENDPOINT_COUNT = 64
 MAX_PARAMETER_COUNT = 32
 CUSTOM_PARAMETERS = ("text", "language", "speaker", "instruct", "model_size", "seed")
@@ -40,6 +43,8 @@ def _operation_report(status, endpoint, parameters, missing, error):
 def _unknown_report(url, error):
     safe_error = error if error in (MALFORMED_ERROR, UNAVAILABLE_ERROR, LIMIT_ERROR) else UNAVAILABLE_ERROR
     operations = {name: _operation_report("unknown", None, [], [], safe_error) for name in ("custom", "clone")}
+    # An unknown envelope is main's report exactly: no design row. The
+    # preview reads its own design row (build_design_dispatch_report).
     return {"fingerprint": _fingerprint(url, None), "operations": operations, "unsupported_operations": list(UNSUPPORTED_OPERATIONS)}
 
 
@@ -239,14 +244,15 @@ def _analyze_metadata(url, metadata, include_fingerprint=True):
     return report, internals
 
 
-def build_capability_report(url, metadata):
+def _build_main_capability_report(url, metadata):
+    """Main's capability report for custom and clone, unchanged in behaviour."""
     try:
         report, _internals = _analyze_metadata(url, metadata)
     except ValueError as error:
-        return _unknown_report(url, str(error))
+        return _unknown_report(url, str(error)), None
     if len(json.dumps(report, ensure_ascii=True).encode("utf-8")) > MAX_REPORT_BYTES:
-        return _unknown_report(url, LIMIT_ERROR)
-    return report
+        return _unknown_report(url, LIMIT_ERROR), None
+    return report, _internals
 
 
 def _validate_value(value, parameter):
@@ -274,7 +280,8 @@ def _model_token(value, operation):
     return "1.7B" if value in ("1.7B", MODEL_IDS[operation]) else value
 
 
-def build_compatible_call(url, metadata, args, kwargs):
+def _build_main_compatible_call(url, metadata, args, kwargs):
+    """Main's custom and clone call builder, unchanged in behaviour (#3029 round 5)."""
     if not isinstance(args, (list, tuple)) or not isinstance(kwargs, dict):
         raise ValueError("External TTS submitted arguments are invalid.")
     api_name = kwargs.get("api_name")
@@ -379,3 +386,640 @@ def build_compatible_call(url, metadata, args, kwargs):
     if operation == "clone" and not has_extras:
         return tuple(call_args), {"api_name": endpoint}
     return (), call_kwargs
+
+
+# ---------------------------------------------------------------------------
+# Design preview (#3029). Everything below is design-only. Custom and clone are
+# inspected, selected, admitted and called by main's functions above, unchanged;
+# a design alias, however broken, never changes their rows or their calls. The
+# report only gains additive keys (`optional_parameters`, `features`) on the
+# custom and clone rows when the server declares design or new clone fields.
+# ---------------------------------------------------------------------------
+DESIGN_ENDPOINT_ALIASES = ("/generate_voice_design", "/voice_design")
+DESIGN_PARAMETERS = ("description", "sample_text", "language", "seed", "instruct", "model_size")
+DESIGN_MANDATORY_PARAMETERS = frozenset({"description", "sample_text"})
+DESIGN_PARAMETER_ALIASES = {"instruct_text": "instruct"}
+DESIGN_MODEL_ID = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+DESIGN_EXPECTED_KINDS = {"description": "str", "sample_text": "str", "language": "str", "seed": "int", "instruct": "str", "model_size": "str", "model_id": "str"}
+# The preview submission rule: an unset optional field is omitted, so the
+# server's declared default applies; a field the server requires without a
+# default receives this unset value. Inspection and call building share it.
+DESIGN_UNSET_VALUES = {"language": "", "instruct": ""}
+# Fields the Designer never supplies: inspection checks they can be filled.
+DESIGN_UNSUPPLIED_PARAMETERS = ("instruct",)
+# Clone fields from the #3029 contract. This build does not deliver them (the
+# dispatch lands with a separate tts.py change), so they are display-only.
+NEW_CLONE_PARAMETERS = ("speaker", "instruct", "character_style")
+DESIGN_LIMIT_ERROR = "External TTS design endpoint exceeds the inspection limit (32 parameters)."
+DESIGN_REPORT_SIZE_ERROR = "External TTS design endpoint details exceed the capability report size limit."
+# Structured reason on the compact design row, so Setup can translate it.
+DESIGN_REPORT_SIZE_REASON = "report_size_limited"
+DESIGN_CONFLICT_ERROR = "External TTS server exposes ambiguous known endpoint aliases. "
+DESIGN_UNAVAILABLE_ERROR = "External TTS design endpoint is not available."
+_DESIGN_LIMITED = object()
+
+
+def _empty_features(design_preview=False):
+    return {"design_preview": bool(design_preview), "per_line_instruct": False, "speaker_name": False}
+
+
+def _design_report(status, endpoint, parameters, missing, error, *, optional_parameters=(), features=None, alias_conflict=False):
+    report = _operation_report(status, endpoint, parameters, missing, error)
+    report["optional_parameters"] = list(optional_parameters)
+    report["features"] = dict(features if features is not None else _empty_features())
+    if alias_conflict:
+        report["alias_conflict"] = True
+    return report
+
+
+def _type_allows_null(declared_python_type, json_type):
+    if isinstance(declared_python_type, str):
+        if any(part.strip().lower() in ("none", "null") for part in declared_python_type.split("|")):
+            return True
+    if isinstance(json_type, dict):
+        if json_type.get("type") == "null" or json_type.get("nullable") is True:
+            return True
+        if isinstance(json_type.get("type"), list) and "null" in json_type["type"]:
+            return True
+        for key in ("anyOf", "oneOf"):
+            options = json_type.get(key)
+            if isinstance(options, list) and any(isinstance(option, dict) and option.get("type") == "null" for option in options):
+                return True
+    return False
+
+
+def _design_parameter_details(raw):
+    if not isinstance(raw, dict):
+        raise ValueError(MALFORMED_ERROR)
+    name = raw.get("parameter_name")
+    if not isinstance(name, str) or not _NAME_PATTERN.fullmatch(name):
+        raise ValueError(MALFORMED_ERROR)
+    python_type = raw.get("python_type")
+    if not isinstance(python_type, dict):
+        raise ValueError(MALFORMED_ERROR)
+    json_type = raw.get("type")
+    schema_type = json_type.get("type") if isinstance(json_type, dict) else None
+    declared_python_type = python_type.get('type')
+    type_value = declared_python_type if declared_python_type in ('file', 'filepath', 'FileData') else schema_type if schema_type in ("string", "integer", "number", "boolean") else declared_python_type
+    has_default = raw.get("parameter_has_default", False)
+    if not isinstance(has_default, bool):
+        raise ValueError(MALFORMED_ERROR)
+    if has_default and 'parameter_default' not in raw:
+        raise ValueError(MALFORMED_ERROR)
+    enum_values = json_type.get("enum") if isinstance(json_type, dict) else None
+    if enum_values is None:
+        enum_values = raw.get('enum')
+    if enum_values is None and raw.get('choices') is not None:
+        choices = raw['choices']
+        if not isinstance(choices, list):
+            raise ValueError(MALFORMED_ERROR)
+        enum_values = [choice[1] if isinstance(choice, (list, tuple)) and len(choice) == 2 else choice for choice in choices]
+    if enum_values is not None:
+        if not isinstance(enum_values, list) or not enum_values:
+            raise ValueError(MALFORMED_ERROR)
+    canonical_names = set(DESIGN_PARAMETERS) | set(DESIGN_PARAMETER_ALIASES) | {"model_id"}
+    kind = _kind_from_type(type_value) if name in canonical_names else None
+    default = raw.get("parameter_default", _MISSING) if has_default else _MISSING
+    # An optional field whose declared default is null is left out of the
+    # call, whatever its component: the SDK fills in the declared default.
+    omit_null_default = has_default and default is None
+    return {"name": name, "kind": kind, "nullable": _type_allows_null(declared_python_type, json_type), "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default, "default": default, "omit_null_default": omit_null_default}
+
+
+def _design_endpoints(metadata):
+    """Parse only the design aliases. Call after main's `_endpoints` accepted the envelope.
+
+    Each alias maps to its parameter list, None when its body cannot be read,
+    or `_DESIGN_LIMITED` when it exceeds the per-endpoint parameter limit.
+    Nothing here raises: a design alias never changes custom or clone.
+    """
+    endpoints = {}
+    named = metadata.get("named_endpoints") if isinstance(metadata, dict) else None
+    if not isinstance(named, dict):
+        return endpoints
+    for endpoint_name, endpoint_value in named.items():
+        if not isinstance(endpoint_name, str):
+            continue
+        normalized = endpoint_name.strip()
+        if not normalized.startswith("/"):
+            normalized = "/" + normalized
+        if normalized not in DESIGN_ENDPOINT_ALIASES:
+            continue
+        raw_parameters = endpoint_value.get("parameters") if isinstance(endpoint_value, dict) else None
+        if not isinstance(raw_parameters, list):
+            parameters = None
+        elif len(raw_parameters) > MAX_PARAMETER_COUNT:
+            parameters = _DESIGN_LIMITED
+        else:
+            try:
+                parameters = [_design_parameter_details(item) for item in raw_parameters]
+            except (ValueError, TypeError):
+                parameters = None
+            if parameters is not None:
+                names = [item["name"] for item in parameters]
+                if len(set(names)) != len(names):
+                    parameters = None
+        if normalized in endpoints and endpoints[normalized] != parameters:
+            parameters = None
+        endpoints[normalized] = parameters
+    return endpoints
+
+
+def _design_validate_value(value, parameter):
+    if value is None:
+        if not parameter.get("nullable"):
+            raise ValueError(_VALUE_ERROR)
+        if parameter["enum"] is not None and None not in parameter["enum"]:
+            raise ValueError('External TTS parameter ' + parameter['name'] + ' is not an allowed value for the declared schema.')
+        return
+    _validate_value(value, parameter)
+
+
+def _design_parameter_default(parameter):
+    """Return ("none"|"invalid"|"valid", value) for a declared default."""
+    if not parameter.get("has_default"):
+        return "none", _MISSING
+    if parameter.get("omit_null_default"):
+        return "omitted", None
+    try:
+        _design_validate_value(parameter["default"], parameter)
+    except ValueError:
+        return "invalid", _MISSING
+    return "valid", parameter["default"]
+
+
+def _design_parameter_policy(mapping, model_id_detail):
+    policy = {}
+    for name in DESIGN_PARAMETERS:
+        detail = mapping.get(name)
+        if name == "model_size" and detail is None:
+            detail = model_id_detail
+        if detail is None:
+            required = name in DESIGN_MANDATORY_PARAMETERS
+            policy[name] = {"declared": False, "required": required, "optional": False, "missing": required, "default": _MISSING, "invalid_default": False, "detail": None}
+            continue
+        state, value = _design_parameter_default(detail)
+        optional = state in ("valid", "omitted")
+        policy[name] = {"declared": True, "required": not optional, "optional": optional, "missing": False,
+                        "default": value, "omit_default": state == "omitted", "invalid_default": state == "invalid", "detail": detail}
+    return policy
+
+
+def _design_unsubmitted_value(name, entry):
+    """The one submission rule for a design field the caller did not send.
+
+    Returns (state, value): "omit" (undeclared, or a null default the SDK
+    fills in), "default" (declared valid default, sent explicitly),
+    "unset" (required without default and has an unset value that the schema
+    accepts), or "missing".
+    """
+    if not entry["declared"]:
+        return ("missing", _MISSING) if entry["required"] else ("omit", _MISSING)
+    if entry.get("omit_default"):
+        return "omit", _MISSING
+    if entry["optional"]:
+        return "default", entry["default"]
+    if name in DESIGN_UNSET_VALUES:
+        value = DESIGN_UNSET_VALUES[name]
+        try:
+            _design_validate_value(value, entry["detail"])
+        except ValueError:
+            return "missing", _MISSING
+        return "unset", value
+    return "missing", _MISSING
+
+
+def _design_preview_model(size_parameter, model_id_parameter, policy_model):
+    """The model a preview submits without an explicit choice: (mode, value)."""
+    if not policy_model["declared"]:
+        return "none", _MISSING
+    if policy_model.get("omit_default"):
+        return "omit", _MISSING
+    if policy_model["optional"]:
+        return "default", policy_model["default"]
+    if model_id_parameter is not None:
+        enum_values = model_id_parameter["enum"]
+        if enum_values is None or DESIGN_MODEL_ID in enum_values:
+            return "legacy", DESIGN_MODEL_ID
+        if "1.7B" in enum_values:
+            return "legacy", "1.7B"
+        return "unavailable", _MISSING
+    enum_values = size_parameter["enum"] if size_parameter is not None else None
+    if enum_values is None or "1.7B" in enum_values:
+        return "legacy", "1.7B"
+    return "unavailable", _MISSING
+
+
+def _design_analyze_single(endpoint, parameters):
+    if parameters is _DESIGN_LIMITED:
+        return _design_report("unsupported", endpoint, [], [], DESIGN_LIMIT_ERROR), None
+    if parameters is None:
+        return _design_report("unknown", endpoint, [], [], MALFORMED_ERROR), None
+    mapping = {}
+    extras = []
+    model_id_detail = None
+    ordered = []
+    ambiguous = False
+    for parameter in parameters:
+        name = parameter["name"]
+        if name == "model_id":
+            model_id_detail = parameter
+            ordered.append((name, "model_id"))
+            continue
+        canonical = name if name in DESIGN_PARAMETERS else DESIGN_PARAMETER_ALIASES.get(name)
+        if canonical not in DESIGN_PARAMETERS:
+            extras.append(parameter)
+            ordered.append((name, None))
+            continue
+        if canonical in mapping:
+            ambiguous = True
+            continue
+        mapping[canonical] = parameter
+        ordered.append((name, canonical))
+    if model_id_detail is not None and "model_size" in mapping:
+        ambiguous = True
+    present = [item for item in DESIGN_PARAMETERS if item in mapping or (item == "model_size" and model_id_detail is not None)]
+    policy = _design_parameter_policy(mapping, model_id_detail)
+    missing = [item for item in DESIGN_PARAMETERS if policy[item]["missing"]]
+    missing.extend(item["name"] for item in extras if not item["has_default"])
+    optional_parameters = [item for item in DESIGN_PARAMETERS if policy[item]["optional"]]
+
+    def unsupported(missing_fields, error):
+        # Diagnostic rows keep optional fields out of the required list.
+        return _design_report("unsupported", endpoint, present, missing_fields, error, optional_parameters=optional_parameters), None
+    if ambiguous:
+        return unsupported(missing, "External TTS endpoint has an ambiguous parameter alias.")
+    for canonical, parameter in mapping.items():
+        expected = DESIGN_EXPECTED_KINDS[canonical]
+        if parameter["kind"] != expected and not (expected == "int" and parameter["kind"] == "number"):
+            return unsupported(missing, "External TTS endpoint declares an incompatible type for a required parameter.")
+    if model_id_detail is not None and model_id_detail["kind"] != "str":
+        return unsupported(missing, "External TTS endpoint declares an incompatible type for a required parameter.")
+    if any(policy[item]["invalid_default"] for item in DESIGN_PARAMETERS):
+        return unsupported(missing, "External TTS endpoint declares a default value incompatible with its declared parameter schema.")
+    preview_mode, _value = _design_preview_model(mapping.get("model_size"), model_id_detail, policy["model_size"])
+    if preview_mode == "unavailable":
+        return unsupported(missing, 'This AA2 adapter requires a declared 1.7B model option.')
+    if missing:
+        return unsupported(missing, "External TTS endpoint is missing required parameters or has required unknown parameters.")
+    unfillable = [name for name in DESIGN_UNSUPPLIED_PARAMETERS if _design_unsubmitted_value(name, policy[name])[0] == "missing"]
+    if unfillable:
+        return unsupported(unfillable, "External TTS design endpoint requires a value the Designer does not supply: " + ", ".join(unfillable) + ".")
+    # Design only authors previews: instruct stays a listed parameter, but
+    # per-line instruct is reserved for actual line dispatch.
+    features = _empty_features(design_preview=True)
+    internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "policy": policy}
+    report = _design_report("supported", endpoint, present, [], None, optional_parameters=optional_parameters, features=features)
+    return report, internal
+
+
+def _design_analyze_operation(endpoints):
+    candidates = [alias for alias in DESIGN_ENDPOINT_ALIASES if alias in endpoints]
+    if not candidates:
+        missing = [item for item in DESIGN_PARAMETERS if item in DESIGN_MANDATORY_PARAMETERS]
+        return _design_report("unsupported", None, [], missing, "External TTS endpoint is not available for this operation."), None
+    results = [_design_analyze_single(alias, endpoints[alias]) for alias in candidates]
+    supported = [result for result in results if result[0]["status"] == "supported"]
+    if len(supported) == 1:
+        return supported[0]
+    if len(results) == 1:
+        return results[0]
+    present = list(dict.fromkeys(value for result, _internal in results for value in result['parameters']))
+    missing = list(dict.fromkeys(value for result, _internal in results for value in result['missing']))
+    details = '; '.join(alias + ': ' + (result['error'] or 'schema supported') for alias, (result, _internal) in zip(candidates, results, strict=True))
+    if len(supported) > 1:
+        optional_parameters = list(dict.fromkeys(value for result, _internal in results for value in result['optional_parameters']))
+        return _design_report('unsupported', None, present, missing, DESIGN_CONFLICT_ERROR + details, optional_parameters=optional_parameters, alias_conflict=True), None
+    # No usable alias: report each alias's own diagnostic, not a conflict.
+    status = 'unknown' if any(result['status'] == 'unknown' for result, _internal in results) else 'unsupported'
+    # A field is optional here only when every alias declaring it has it optional.
+    optional_parameters = [name for name in present
+                           if all(name not in result['parameters'] or name in result['optional_parameters'] for result, _internal in results)]
+    report = _design_report(status, None, present, missing, DESIGN_UNAVAILABLE_ERROR + ' ' + details, optional_parameters=optional_parameters)
+    # Declared aliases with no eligible one, unlike an absent design operation.
+    report["declared_aliases"] = list(candidates)
+    return report, None
+
+
+def _design_language_descriptor(entry):
+    """The language facts of one dispatch schema that the preview language rule needs."""
+    if not entry["declared"]:
+        return {"declared": False}
+    detail = entry["detail"]
+    state, value = _design_unsubmitted_value("language", entry)
+    return {"declared": True, "choices": list(detail["enum"]) if detail["enum"] is not None else None,
+            "fallback": state, "fallback_value": value if state in ("default", "unset") else None}
+
+
+class DesignLanguageError(ValueError):
+    """The design endpoint cannot take any language the preview could send."""
+
+    def __init__(self, message, *, language, choices, declared=True, truncated=False):
+        super().__init__(message)
+        self.language = language
+        self.choices = choices
+        self.declared = declared
+        # True when `choices` is only part of the server's list.
+        self.truncated = truncated
+
+
+class DesignLanguageSizeError(ValueError):
+    """The language the preview would submit cannot be recorded in the worker response."""
+
+
+def resolve_design_preview_language(descriptor, requested, hint):
+    """Choose the language value to submit for one dispatch schema, or None to submit none.
+
+    An explicit request language must be accepted by the server, and the
+    endpoint must still take a language. Without one, the saved engine
+    language is only a hint: it is sent when the server accepts it, and
+    otherwise the server's declared default is sent explicitly (or a null
+    default or unset value applies). Call only with the schema that dispatches.
+    """
+    requested = requested or None
+    hint = hint or None
+    if descriptor.get("declared") is not True:
+        if requested is not None:
+            raise DesignLanguageError("External TTS design endpoint takes no language.",
+                                      language=requested, choices=[], declared=False)
+        return None
+    choices = descriptor.get("choices")
+
+    def accepted(value):
+        return isinstance(value, str) and (choices is None or value in choices)
+    listed = [str(choice) for choice in choices if isinstance(choice, str) and choice] if isinstance(choices, list) else []
+    if requested is not None:
+        if accepted(requested):
+            return requested
+        raise DesignLanguageError("External TTS design endpoint does not accept the requested language.",
+                                  language=requested, choices=listed)
+    if hint is not None and accepted(hint):
+        return hint
+    fallback = descriptor.get("fallback")
+    if fallback == "default":
+        value = descriptor.get("fallback_value")
+        return value if isinstance(value, str) and value else None
+    if fallback in ("omit", "unset"):
+        return None
+    raise DesignLanguageError("External TTS design endpoint requires a language the preview cannot supply.",
+                              language=hint, choices=listed)
+
+
+def _declared_new_clone_fields(clone_internal):
+    """Clone fields from the #3029 contract on main's selected clone endpoint (display only)."""
+    if clone_internal is None:
+        return []
+    declared = []
+    for schema_name, marker in clone_internal["ordered"]:
+        if marker is not None:
+            continue
+        canonical = schema_name if schema_name in NEW_CLONE_PARAMETERS else PARAMETER_ALIASES.get(schema_name)
+        if canonical in NEW_CLONE_PARAMETERS and canonical not in declared:
+            declared.append(canonical)
+    return [name for name in NEW_CLONE_PARAMETERS if name in declared]
+
+
+def get_protocol_document_bytes(document):
+    """The byte size of `document` as the worker's atomic_json_write writes it.
+
+    utils.atomic_json_write uses indent=2, ensure_ascii=False and the
+    platform's line ending, so this counts the same encoding.
+    """
+    text = json.dumps(document, indent=2, ensure_ascii=False)
+    return len(text.encode("utf-8")) + text.count("\n") * (len(os.linesep) - 1)
+
+
+def get_protocol_response_bytes(fields):
+    """The bytes of a worker response carrying `fields` inside the protocol envelope."""
+    return get_protocol_document_bytes({"version": PROTOCOL_VERSION, "id": _PROTOCOL_ID_PLACEHOLDER, **fields})
+
+
+def _get_capability_response_bytes(report):
+    return get_protocol_response_bytes({"capabilities": report})
+
+
+def _design_size_limited_report(design_endpoints):
+    """The compact design row used when design details do not fit the worker response."""
+    declared_aliases = [alias for alias in DESIGN_ENDPOINT_ALIASES if alias in design_endpoints]
+    if not declared_aliases:
+        return _design_analyze_operation({})[0]
+    limited = _design_report("unsupported", None, [], [], DESIGN_REPORT_SIZE_ERROR
+                             + " Declared aliases: " + ", ".join(declared_aliases) + ".")
+    limited["declared_aliases"] = declared_aliases
+    limited["reason"] = DESIGN_REPORT_SIZE_REASON
+    return limited
+
+
+def build_capability_report(url, metadata):
+    report, internals = _build_main_capability_report(url, metadata)
+    if internals is None:
+        return report
+    design_endpoints = _design_endpoints(metadata)
+    clone_fields = _declared_new_clone_fields(internals.get("clone"))
+    if not design_endpoints and not clone_fields:
+        # A v1 server keeps main's report exactly.
+        return report
+    design_row, _design_internal = _design_analyze_operation(design_endpoints)
+    design_preview = design_row["status"] == "supported"
+    extended = {"fingerprint": report["fingerprint"], "operations": {}, "unsupported_operations": [name for name in UNSUPPORTED_OPERATIONS if not (name == "design" and design_preview)]}
+    for operation in ("custom", "clone"):
+        row = dict(report["operations"][operation])
+        supported = row["status"] == "supported"
+        row["optional_parameters"] = list(clone_fields) if operation == "clone" else []
+        features = _empty_features(design_preview)
+        # Clone delivery is not dispatched in this build, so clone stays false.
+        features["per_line_instruct"] = operation == "custom" and supported
+        features["speaker_name"] = operation == "custom" and supported
+        row["features"] = features
+        extended["operations"][operation] = row
+    extended["operations"]["design"] = design_row
+    # The budget is the response the worker actually writes. Design detail
+    # never costs custom and clone their main result: it shrinks to a compact
+    # counted row, and if even that does not fit, main's report goes out as is.
+    if _get_capability_response_bytes(extended) > MAX_PROTOCOL_RESPONSE_BYTES:
+        extended["operations"]["design"] = _design_size_limited_report(design_endpoints)
+        for operation in ("custom", "clone"):
+            extended["operations"][operation]["features"]["design_preview"] = False
+        extended["unsupported_operations"] = list(UNSUPPORTED_OPERATIONS)
+        if _get_capability_response_bytes(extended) > MAX_PROTOCOL_RESPONSE_BYTES:
+            return report
+    return extended
+
+
+def build_design_dispatch_report(url, metadata):
+    """The design row that gates a preview, read from the schema alone.
+
+    Preview dispatch does not depend on the Setup display report, so the size
+    of unrelated custom and clone diagnostics cannot hide a usable design
+    endpoint. The row is compacted only when it alone exceeds the worker
+    response limit, which is the one case where size prevents a preview.
+    """
+    try:
+        _analyze_metadata(url, metadata, include_fingerprint=False)
+    except ValueError as error:
+        return _design_report("unknown", None, [], [], str(error))
+    design_endpoints = _design_endpoints(metadata)
+    row = _design_analyze_operation(design_endpoints)[0]
+    if get_protocol_response_bytes({"design": row}) > MAX_PROTOCOL_RESPONSE_BYTES:
+        row = _design_size_limited_report(design_endpoints)
+    return row
+
+
+def is_design_report_size_limited(design_row):
+    """True for the compact design row that replaced details over the report size limit."""
+    if not isinstance(design_row, dict):
+        return False
+    error = design_row.get("error")
+    return (design_row.get("status") == "unsupported" and bool(design_row.get("declared_aliases"))
+            and design_row.get("reason") == DESIGN_REPORT_SIZE_REASON
+            and isinstance(error, str) and error.startswith(DESIGN_REPORT_SIZE_ERROR))
+
+
+def design_preview_kwargs(description, sample_text, language=None, seed=-1, instruct=None, model_size=None):
+    """The Designer's submission: unset optional fields are omitted (see DESIGN_UNSET_VALUES)."""
+    kwargs = {"api_name": DESIGN_ENDPOINT_ALIASES[0], "description": description, "sample_text": sample_text, "seed": seed}
+    for name, value in (("language", language), ("instruct", instruct), ("model_size", model_size)):
+        if value is not None and value != "":
+            kwargs[name] = value
+    return kwargs
+
+
+def _build_design_call(url, metadata, args, kwargs):
+    try:
+        _analyze_metadata(url, metadata, include_fingerprint=False)
+    except ValueError as error:
+        raise ValueError(str(error)) from error
+    design_row, internal = _design_analyze_operation(_design_endpoints(metadata))
+    if internal is None:
+        raise ValueError(design_row["error"] or "External TTS operation is not supported by the server schema.")
+    if len(args) > len(DESIGN_PARAMETERS):
+        raise ValueError("External TTS submitted arguments contain an unexpected positional parameter.")
+    submitted = dict(zip(DESIGN_PARAMETERS, args, strict=False))  # args may be shorter
+    submitted_model_id = _MISSING
+    for key, value in kwargs.items():
+        if key == "api_name":
+            continue
+        if key == "model_id":
+            submitted_model_id = value
+            continue
+        canonical = key if key in DESIGN_PARAMETERS else DESIGN_PARAMETER_ALIASES.get(key)
+        if canonical not in DESIGN_PARAMETERS:
+            raise ValueError("External TTS submitted parameters contain an unknown parameter.")
+        if canonical in submitted:
+            raise ValueError("External TTS submitted parameters are ambiguous.")
+        submitted[canonical] = value
+    policy = internal["policy"]
+    values = {}
+    for canonical in DESIGN_PARAMETERS:
+        if canonical == "model_size":
+            continue
+        if canonical in submitted:
+            values[canonical] = submitted[canonical]
+            continue
+        state, value = _design_unsubmitted_value(canonical, policy[canonical])
+        if state == "missing":
+            raise ValueError('External TTS submitted parameters are missing: ' + canonical)
+        if state != "omit":
+            values[canonical] = value
+    size_parameter = internal["mapping"].get("model_size")
+    model_id_parameter = internal["model_id_detail"]
+    size_value = submitted.get("model_size", _MISSING)
+    model_id_value = submitted_model_id
+    policy_model = policy["model_size"]
+
+    def token(value):
+        return "1.7B" if value in ("1.7B", DESIGN_MODEL_ID) else value
+    if size_value is not _MISSING and model_id_value is not _MISSING and token(size_value) != token(model_id_value):
+        raise ValueError("External TTS submitted model identifier and model size conflict.")
+    if size_parameter is not None:
+        if size_value is _MISSING:
+            if model_id_value == DESIGN_MODEL_ID:
+                size_value = "1.7B"
+            elif model_id_value is not _MISSING and size_parameter["enum"] is not None and model_id_value in size_parameter["enum"]:
+                size_value = model_id_value
+            elif model_id_value is _MISSING:
+                mode, preview_value = _design_preview_model(size_parameter, model_id_parameter, policy_model)
+                if mode not in ("default", "legacy", "omit"):
+                    raise ValueError("External TTS submitted parameters are missing: model_size")
+                size_value = preview_value
+            else:
+                raise ValueError("External TTS submitted parameters are missing: model_size")
+        if size_value is not _MISSING:
+            values["model_size"] = size_value
+    elif model_id_parameter is not None:
+        if model_id_value is _MISSING:
+            if size_value is _MISSING:
+                mode, preview_value = _design_preview_model(size_parameter, model_id_parameter, policy_model)
+                if mode not in ("default", "legacy", "omit"):
+                    raise ValueError("External TTS submitted parameters are missing: model_size")
+                model_id_value = preview_value
+            elif model_id_parameter["enum"] is not None and size_value in model_id_parameter["enum"]:
+                model_id_value = size_value
+            elif size_value in ("1.7B", DESIGN_MODEL_ID):
+                model_id_value = DESIGN_MODEL_ID
+            else:
+                raise ValueError("External TTS model size is not supported for the server model identifier.")
+    for canonical, value in values.items():
+        parameter = internal["mapping"].get(canonical)
+        if parameter is not None:
+            _design_validate_value(value, parameter)
+    if model_id_parameter is not None and model_id_value is not _MISSING:
+        _design_validate_value(model_id_value, model_id_parameter)
+    call_kwargs = {}
+    for schema_name, marker in internal["ordered"]:
+        if marker is None:
+            continue
+        if marker == "model_id":
+            if model_id_value is not _MISSING:
+                call_kwargs[schema_name] = model_id_value
+            continue
+        if marker in values:
+            call_kwargs[schema_name] = values[marker]
+    call_kwargs["api_name"] = internal["endpoint"]
+    return (), call_kwargs
+
+
+def build_design_preview_call(url, metadata, kwargs, *, language=None, language_hint=None):
+    """Build a design preview call from the schema that dispatches it.
+
+    Returns (args, kwargs, effective language). The language is resolved
+    against this schema only, and the effective language is the value the
+    call submits; None records that none is submitted (the field is absent,
+    or omitted so the SDK fills its null default, or sent unset).
+    Raises DesignLanguageError before any prediction when no language rule fits.
+    """
+    try:
+        _analyze_metadata(url, metadata, include_fingerprint=False)
+    except ValueError as error:
+        raise ValueError(str(error)) from error
+    design_row, internal = _design_analyze_operation(_design_endpoints(metadata))
+    if internal is None:
+        raise ValueError(design_row["error"] or "External TTS operation is not supported by the server schema.")
+    send = resolve_design_preview_language(_design_language_descriptor(internal["policy"]["language"]),
+                                           language, language_hint)
+    submitted = {key: value for key, value in kwargs.items() if key != "language"}
+    if send is not None:
+        submitted["language"] = send
+    call_args, call_kwargs = _build_design_call(url, metadata, (), submitted)
+    detail = internal["mapping"].get("language")
+    effective = None
+    if detail is not None:
+        # A declared non-null default is always sent explicitly; the only
+        # omitted declared field has a null default, which records as None.
+        sent = call_kwargs.get(detail["name"], _MISSING)
+        if isinstance(sent, str) and sent:
+            effective = sent
+    return call_args, call_kwargs, effective
+
+
+def build_compatible_call(url, metadata, args, kwargs):
+    """Design calls take the design path; every other call is main's builder unchanged."""
+    if isinstance(args, (list, tuple)) and isinstance(kwargs, dict):
+        api_name = kwargs.get("api_name")
+        explicit_design = isinstance(api_name, str) and api_name in DESIGN_ENDPOINT_ALIASES
+        # Without an alias only design-specific inputs select design; main
+        # refuses those keys, so no call main accepts is redirected.
+        inferred_design = api_name is None and any(key in kwargs for key in ("description", "sample_text"))
+        if explicit_design or inferred_design:
+            return _build_design_call(url, metadata, args, kwargs)
+    return _build_main_compatible_call(url, metadata, args, kwargs)

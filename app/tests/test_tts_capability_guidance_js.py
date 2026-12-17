@@ -75,6 +75,7 @@ function make_response(){return {server_index:0,settings:{mode:'external',url:'h
 const numericCore=fs.readFileSync(process.argv[1].replace('app-tts-capabilities.js','app-core.js'),'utf8'),numericStart=numericCore.indexOf('function getNumFieldValue(');
 vm.runInContext(numericCore.slice(numericStart,numericCore.indexOf('\n        }',numericStart)+10),context);
 load();
+if (typeof context.setTtsSavedMode === 'function') { context.setTtsSavedMode('external'); }
 '''
         code = DOM_FIXTURE + setup + '\n(async () => {\n' + script_body + '\n})().catch(error => { console.error(error); process.exitCode = 1; });'
         result = subprocess.run(['node', '-e', code, str(STATIC/'js/app-tts-capabilities.js')], capture_output=True, text=True, timeout=15)
@@ -173,6 +174,116 @@ for(const [status,pattern] of [[400,/Save Configuration/],[409,/running|changed/
 }
 ''')
 
+    def test_design_optional_features_are_validated_and_rendered_and_drive_clone_delivery(self):
+        script_body = r'''
+const modern=make_report();
+modern.operations.clone.parameters=['ref_audio','text','speaker','instruct','character_style'];
+modern.operations.clone.optional_parameters=['speaker','instruct','character_style'];
+modern.operations.clone.features={design_preview:true,per_line_instruct:true,speaker_name:true};
+modern.operations.design={status:'supported',endpoint:'/generate_voice_design',adapter:'adapter-d',parameters:['description','sample_text'],missing:[],optional_parameters:['language','seed','instruct'],features:{design_preview:true,per_line_instruct:true,speaker_name:false},error:null};
+modern.unsupported_operations=['ensemble'];
+assert.equal(context.validateTtsExternalCapabilitiesReport(make_report()),true);
+assert.equal(context.validateTtsExternalCapabilitiesReport(modern),true);
+context.API={post(){return Promise.resolve({server_index:0,settings:{mode:'external',url:'http://saved.example:7860',external_urls:[],external_timeout_seconds:300},capabilities:modern});}};
+await context.checkTtsExternalCapabilities();
+const results_text=rendered_text();
+assert.match(results_text,/design: status supported/);
+assert.match(results_text,/\/generate_voice_design/);
+assert.match(results_text,/optional fields speaker, instruct, character_style/);
+assert.match(results_text,/clone: status unsupported; endpoint not reported; adapter not reported; required fields ref_audio, text; missing fields ref_audio; optional fields speaker, instruct, character_style; design preview yes; per-line instruct no; speaker name no/);
+assert.match(results_text,/optional fields language, seed, instruct/);
+assert.match(results_text,/required fields description, sample_text; missing fields none reported/);
+const design_text=document.getElementById('tts-external-capabilities-results').children.map(child=>child.textContent).find(line=>line.startsWith('design:'));
+// The report claims per-line instruct for design; Setup still says no and labels instruct as a preview field.
+assert.match(design_text,/optional fields language, seed, instruct \(preview instruction\); design preview yes; per-line instruct no; speaker name no/);
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'unsupported');
+assert.equal(context.ttsExternalCloneSupportsInstruct(),false);
+assert.match(context.getCloneDeliveryNoteMarkup(),/This build cannot send clone delivery instructions to an external server/);
+context.clearTtsExternalCapabilitiesReport('Saved server check cleared because settings changed.');
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'unsupported');
+assert.match(context.getCloneDeliveryNoteMarkup(),/This build cannot send clone delivery instructions to an external server/);
+for(const broken of [
+ {operation:'clone',patch:{features:{design_preview:'yes',per_line_instruct:true,speaker_name:true}}},
+ {operation:'clone',patch:{optional_parameters:'speaker'}},
+ {operation:'design',patch:{features:{design_preview:true,per_line_instruct:'no',speaker_name:false}}},
+ {operation:'design',patch:{parameters:'description'}},
+]){
+ const report=make_report();report.operations[broken.operation]={...modern.operations[broken.operation],...broken.patch};
+ assert.equal(context.validateTtsExternalCapabilitiesReport(report),false,JSON.stringify(broken));
+}
+'''
+        self.run_external_capabilities_case(script_body)
+
+    def test_fresh_v1_report_renders_the_legacy_compatibility_panel(self):
+        from external_tts_capabilities import build_capability_report, EXPECTED_KINDS
+        custom_names = ("text", "language", "speaker", "instruct", "model_size", "seed")
+        clone_names = ("ref_audio", "ref_text", "text", "language", "use_xvector_only",
+                       "model_size", "max_chunk_chars", "chunk_gap", "seed")
+        def parameter(name, default=None, use_default=False):
+            entry = {"parameter_name": name, "python_type": {"type": EXPECTED_KINDS[name]},
+                     "parameter_has_default": use_default}
+            if use_default:
+                entry["parameter_default"] = default
+            return entry
+        cases = (
+            ("no-defaults", False, False),
+            ("legacy-defaults", True, False),
+            ("legacy-missing-model-size", False, True),
+        )
+        for case_name, with_defaults, omit_model in cases:
+            with self.subTest(case=case_name):
+                custom_present = [name for name in custom_names if not (omit_model and name == "model_size")]
+                clone_present = [name for name in clone_names if not (omit_model and name == "model_size")]
+                metadata = {"named_endpoints": {
+                    "/generate_custom_voice": {"parameters": [
+                        parameter(name, -1, with_defaults and name == "seed") for name in custom_present]},
+                    "/generate_voice_clone": {"parameters": [
+                        parameter(name, 5, with_defaults and name == "seed") for name in clone_present]},
+                }}
+                fresh = build_capability_report("http://fixture", metadata)
+                self.assertRegex(fresh["fingerprint"], r"^[0-9a-f]{64}$")
+                # Main's rows: an undeclared model_size is a missing required parameter.
+                status = "unsupported" if omit_model else "supported"
+                missing = ["model_size"] if omit_model else []
+                error = ("External TTS endpoint is missing required parameters or has required unknown parameters."
+                         if omit_model else None)
+                expected = {
+                    "fingerprint": fresh["fingerprint"],
+                    "operations": {
+                        "custom": {"status": status,
+                                   "endpoint": "/generate_custom_voice",
+                                   "adapter": "external-tts-capabilities-v1", "parameters": custom_present,
+                                   "missing": missing, "error": error},
+                        "clone": {"status": status,
+                                  "endpoint": "/generate_voice_clone",
+                                  "adapter": "external-tts-capabilities-v1", "parameters": clone_present,
+                                  "missing": missing, "error": error},
+                    },
+                    "unsupported_operations": ["design", "ensemble"],
+                }
+                self.assertEqual(expected, fresh)
+                script_body = ("const fresh=" + json.dumps(fresh) + ";\n"
+                               "const legacy=" + json.dumps(expected) + ";\n"
+                               "const omit=" + json.dumps(omit_model) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+function lines(value){results.children.length=0;results.textContent='';context.renderTtsExternalCapabilitiesReport(value);return results.children.map(child=>child.textContent);}
+assert.equal(context.validateTtsExternalCapabilitiesReport(fresh),true);
+const legacy_lines=lines(legacy);
+const fresh_lines=lines(fresh);
+assert.deepEqual(fresh_lines,legacy_lines);
+if(!omit){
+ assert(fresh_lines.some(line=>line.includes('required fields text, language, speaker, instruct, model_size, seed;')));
+ assert(fresh_lines.some(line=>line.includes('required fields ref_audio, ref_text, text, language, use_xvector_only, model_size, max_chunk_chars, chunk_gap, seed;')));
+}else{
+ assert(fresh_lines.some(line=>line.includes('required fields text, language, speaker, instruct, seed; missing fields model_size')));
+ assert(fresh_lines.some(line=>line.includes('required fields ref_audio, ref_text, text, language, use_xvector_only, max_chunk_chars, chunk_gap, seed; missing fields model_size')));
+}
+assert(!fresh_lines.some(line=>line.startsWith('design:')));
+assert(!fresh_lines.some(line=>line.includes('design preview')));
+assert(!fresh_lines.some(line=>line.includes('optional fields')));
+''')
+                self.run_external_capabilities_case(script_body)
+
     def test_external_capabilities_transport_failure_hides_raw_error(self):
         script_body = r'''
 context.API={post(){return Promise.reject(new Error('PRIVATE_TOKEN should not appear'));}};
@@ -183,6 +294,280 @@ assert(!status_text.includes('PRIVATE_TOKEN'));
 assert(!document.getElementById('tts-external-capabilities-results').textContent.includes('PRIVATE_TOKEN'));
 '''
         self.run_external_capabilities_case(script_body)
+
+    def test_two_malformed_design_aliases_keep_panel_diagnostic(self):
+        from external_tts_capabilities import build_capability_report
+        metadata = {"named_endpoints": {
+            "/generate_voice_design": {"parameters": None},
+            "/voice_design": {"parameters": None},
+        }}
+        report = build_capability_report("http://fixture", metadata)
+        script_body = "const report=" + json.dumps(report) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
+context.renderTtsExternalCapabilitiesReport(report);
+const lines=results.children.map(child=>child.textContent);
+const design_line=lines.find(line=>line.startsWith('design:'));
+assert(design_line,'declared design aliases must keep a visible diagnostic');
+assert.match(design_line,/^design: status unknown/);
+assert(design_line.includes('/generate_voice_design'));
+assert(design_line.includes('/voice_design'));
+assert.match(design_line,/malformed/);
+'''
+        self.run_external_capabilities_case(script_body)
+
+    def test_two_valid_design_aliases_render_diagnostic_and_absent_alias_stays_hidden(self):
+        from external_tts_capabilities import build_capability_report
+        from tests.test_external_tts_capabilities import (
+            clone_parameters, design_parameters, schema)
+        ambiguous = schema(design_endpoint="/voice_design", design_entries=design_parameters())
+        ambiguous["named_endpoints"]["/generate_voice_design"] = {"parameters": design_parameters()}
+        ambiguous_report = build_capability_report("http://fixture", ambiguous)
+        absent_metadata = schema(clone_entries=clone_parameters(optional_clone=True))
+        absent_report = build_capability_report("http://fixture", absent_metadata)
+        script_body = ("const ambiguous=" + json.dumps(ambiguous_report) + ";\n"
+                       "const absent=" + json.dumps(absent_report) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+function lines(value){results.children.length=0;results.textContent='';context.renderTtsExternalCapabilitiesReport(value);return results.children.map(child=>child.textContent);}
+assert.equal(context.validateTtsExternalCapabilitiesReport(ambiguous),true);
+const ambiguous_lines=lines(ambiguous);
+const design_line=ambiguous_lines.find(line=>line.startsWith('design:'));
+assert(design_line,'declared ambiguous design aliases must keep a visible diagnostic');
+assert(design_line.includes('/generate_voice_design'));
+assert(design_line.includes('/voice_design'));
+assert.match(design_line,/ambiguous/);
+assert.equal(context.validateTtsExternalCapabilitiesReport(absent),true);
+const absent_lines=lines(absent);
+assert(!absent_lines.some(line=>line.startsWith('design:')),'no declared design alias keeps the legacy panel');
+''')
+        self.run_external_capabilities_case(script_body)
+
+    def test_size_limited_design_alias_keeps_a_compact_size_diagnostic_row(self):
+        from external_tts_capabilities import build_capability_report
+        from tests.test_external_tts_capabilities import SIZE_ERROR_TEXT, design_parameters, parameter, schema
+        metadata = schema(design_endpoint="/voice_design", design_entries=design_parameters() + [
+            parameter("required_provider_field_%02d_" % index + "x" * 600, "str") for index in range(27)])
+        report = build_capability_report("http://fixture", metadata)
+        script_body = ("const report=" + json.dumps(report) + ";\n"
+                       "const size_error=" + json.dumps(SIZE_ERROR_TEXT) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
+context.renderTtsExternalCapabilitiesReport(report);
+const lines=results.children.map(child=>child.textContent);
+const design_line=lines.find(line=>line.startsWith('design:'));
+assert(design_line,'a declared design alias over the report size limit keeps a visible row');
+assert.match(design_line,/^design: status unsupported/);
+assert(design_line.includes(size_error));
+assert(design_line.includes('Declared aliases: /voice_design.'));
+assert(!design_line.includes('32 parameters'));
+assert(lines.some(line=>line.startsWith('custom: status supported')));
+''')
+        self.run_external_capabilities_case(script_body)
+
+    def test_size_limited_design_row_is_translated_with_its_aliases(self):
+        from external_tts_capabilities import build_capability_report
+        from tests.test_external_tts_capabilities import SIZE_ERROR_TEXT, design_parameters, parameter, schema
+        metadata = schema(design_endpoint="/voice_design", design_entries=design_parameters() + [
+            parameter("required_provider_field_%02d_" % index + "x" * 600, "str") for index in range(27)])
+        report = build_capability_report("http://fixture", metadata)
+        catalogs = {locale: json.loads((STATIC / "i18n" / ("ui.%s.json" % locale)).read_text(encoding="utf-8"))
+                    for locale in ("en", "es-419", "ja", "zh-CN")}
+        key = "setup.tts.cap.report.design-size-limited"
+        for locale, catalog in catalogs.items():
+            with self.subTest(locale=locale):
+                self.assertEqual(["{aliases}"], [token for token in ("{aliases}",) if token in catalog[key]])
+        expected = catalogs["ja"][key].replace("{aliases}", "/voice_design")
+        script_body = ("const report=" + json.dumps(report) + ";\n"
+                       "const catalog=" + json.dumps({key: catalogs["ja"][key]}, ensure_ascii=False) + ";\n"
+                       "const expected=" + json.dumps(expected, ensure_ascii=False) + ";\n"
+                       "const size_error=" + json.dumps(SIZE_ERROR_TEXT) + ";\n" + r'''
+context.t=(key,fallback,values={})=>(catalog[key]??fallback).replace(/\{(\w+)\}/g,(match,name)=>values[name]??match);
+const results=document.getElementById('tts-external-capabilities-results');
+context.renderTtsExternalCapabilitiesReport(report);
+const design_line=results.children.map(child=>child.textContent).find(line=>line.startsWith('design:')||line.includes('/voice_design'));
+assert(design_line,'the compact design row stays visible');
+assert(design_line.includes(expected),design_line);
+assert(!design_line.includes(size_error),'the English size diagnostic must not show in another locale');
+''')
+        self.run_external_capabilities_case(script_body)
+
+    def test_two_unsupported_design_aliases_show_each_reason_without_conflict_label(self):
+        from external_tts_capabilities import build_capability_report
+        from tests.test_external_tts_capabilities import design_parameters, parameter, schema
+        base = design_parameters(include_optional=False)
+        metadata = schema()
+        metadata["named_endpoints"]["/generate_voice_design"] = {"parameters": base + [parameter("mode_hint", "str")]}
+        metadata["named_endpoints"]["/voice_design"] = {"parameters": base + [parameter("voice_backend", "str")]}
+        report = build_capability_report("http://fixture", metadata)
+        script_body = "const report=" + json.dumps(report) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
+context.renderTtsExternalCapabilitiesReport(report);
+const design_line=results.children.map(child=>child.textContent).find(line=>line.startsWith('design:'));
+assert(design_line,'two declared but unusable design aliases keep a visible diagnostic');
+assert.match(design_line,/^design: status unsupported/);
+assert.match(design_line,/\/generate_voice_design: External TTS endpoint is missing/);
+assert.match(design_line,/\/voice_design: External TTS endpoint is missing/);
+assert.match(design_line,/missing fields mode_hint, voice_backend/);
+assert(!/ambiguous/.test(design_line));
+const broken={...report,operations:{...report.operations,design:{...report.operations.design,declared_aliases:'x'}}};
+assert.equal(context.validateTtsExternalCapabilitiesReport(broken),false);
+'''
+        self.run_external_capabilities_case(script_body)
+
+    def test_unknown_envelope_renders_mains_legacy_panel(self):
+        from external_tts_capabilities import build_capability_report, make_unknown_capability_report
+        malformed = build_capability_report("http://fixture", {"named_endpoints": {"/generate_custom_voice": None}})
+        outage = make_unknown_capability_report("http://fixture", "External TTS capabilities are unavailable; check that the server is running and exposes a Gradio schema.")
+        for label, report in (("malformed", malformed), ("outage", outage)):
+            with self.subTest(label=label):
+                legacy = {"fingerprint": report["fingerprint"], "unsupported_operations": ["design", "ensemble"],
+                          "operations": {name: dict(report["operations"][name]) for name in ("custom", "clone")}}
+                script_body = ("const report=" + json.dumps(report) + ";\n"
+                               "const legacy=" + json.dumps(legacy) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+function lines(value){results.children.length=0;results.textContent='';context.renderTtsExternalCapabilitiesReport(value);return results.children.map(child=>child.textContent);}
+assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
+const report_lines=lines(report);
+assert.deepEqual(report_lines,lines(legacy));
+assert.equal(report_lines.filter(line=>/^(custom|clone): status unknown/.test(line)).length,2);
+assert(!report_lines.some(line=>line.startsWith('design:')));
+assert(!report_lines.some(line=>line.includes('design preview')));
+''')
+                self.run_external_capabilities_case(script_body)
+
+    def test_saved_tts_mode_controls_clone_delivery_guidance_across_form_edit_save_and_load(self):
+        modes = get_tts_capability_modes()
+        script_body = r'''
+context.window=context;
+const modes=__MODES__;
+const core=fs.readFileSync(process.argv[1].replace('app-tts-capabilities.js','app-core.js'),'utf8');
+const field=body.appendChild(new Element('textarea',{id:'chunk-instruct-0',class:'chunk-instruct'}));
+Object.defineProperty(field,'disabled',{get(){return this.hasAttribute('disabled');},set(value){if(value){this.setAttribute('disabled','');}else{this.removeAttribute('disabled');}}});
+const note=body.appendChild(new Element('small',{id:'chunk-delivery-note-0',class:'chunk-delivery-note'}));
+const row=body.appendChild(new Element('tr',{class:'chunk-row','data-clone-ignores-delivery':'true'}));
+row.querySelector=selector=>selector==='.chunk-instruct'?field:selector==='.chunk-delivery-note'?note:null;
+if (typeof context.setTtsSavedMode === 'function') { context.setTtsSavedMode('local'); }
+context.setTtsCapabilityModes(modes);
+context.ttsExternalCapabilitiesReport={operations:{clone:{features:{design_preview:true,per_line_instruct:true,speaker_name:true}}}};
+context.applyCloneDeliveryCapabilityUi();
+assert.equal(field.disabled,false);
+assert.match(note.innerHTML,/Clone voices ignore per-line delivery instructions\./);
+vm.runInContext("var llmProfiles={}, currentLlmMode='local', savedLlmMode='local', currentIsRemote=false, failoverIsRemote=false, legacyChunkSize=3000, activePromptPreset='default', promptPresets=[], passPromptDefaults={}, savedConfigPromptSnapshot=null, configSavePending=false, maxPauseMs=null;", context);
+for(const name of ['renderConfigWarnings','applyPauseSupport','renderActiveLlmModeBadge','populateLlmInputs','onLlmModeChange','toggleSubBatchFields','renderPromptPresets','loadMissingPromptDefaults','applyCurrentBookFilename','renderReviewLabelsOnlyPointer']) {
+ context[name]=()=>{};
+}
+context.toggleTTSMode=()=>context.applyTtsCapabilityGuidance();
+const loadStart=core.indexOf('async function loadConfig()'), loadEnd=core.indexOf('// Reset prompts and generation settings to factory defaults',loadStart);
+assert(loadStart>=0 && loadEnd>loadStart);
+const lookup=document.getElementById;
+document.getElementById=id=>lookup(id)||body.appendChild(new Element('input',{id}));
+document.getElementById('config-form');
+Object.defineProperty(document.getElementById('config-form'),'elements',{get:()=>[]});
+const config={current_file:'', llm_mode:'local', is_remote:false, failover_is_remote:false,
+ tts:{mode:'external', url:'http://saved.example:7860', external_urls:[], external_timeout_seconds:300,
+  device:'auto', language:'English', parallel_workers:2, compile_codec:false, max_new_tokens:2048,
+  batch_group_by_type:false, sub_batch_enabled:true, reproducible_takes:false, sub_batch_min_size:4,
+  sub_batch_ratio:5, sub_batch_max_items:0, pause_between_speakers_ms:500, pause_same_speaker_ms:250,
+  design_text_min_chars:10, design_text_max_chars:200},
+ prompts:{system_prompt:'', user_prompt:'', review_system_prompt:'Synthetic review', review_user_prompt:'Synthetic user',
+  review_labels_only:false, persona_system_prompt:'Synthetic persona', persona_user_prompt:'Synthetic persona user',
+  persona_reference_chars:12000, persona_allow_unknown_network_context:false, attribution_preset:'default'},
+ prompt_presets:[], capabilities:{tts_modes:modes}};
+context.API.get=async path=>{assert.equal(path,'/api/config');return config;};
+vm.runInContext(core.slice(loadStart,loadEnd),context);
+await context.loadConfig();
+document.getElementById=lookup;
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'unsupported');
+assert.equal(field.disabled,true);
+assert.match(note.innerHTML,/This build cannot send clone delivery instructions to an external server\./);
+document.getElementById('tts-mode').value='local';
+context.toggleTTSMode();
+assert.equal(document.getElementById('tts-url-group').style.display,'none');
+assert.equal(field.disabled,true);
+assert.match(note.innerHTML,/This build cannot send clone delivery instructions to an external server\./);
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'unsupported');
+const saveStart=core.indexOf('async function saveConfigPayload('), saveEnd=core.indexOf('function applyPromptPresetSave(',saveStart);
+assert(saveStart>=0 && saveEnd>saveStart);
+vm.runInContext(core.slice(saveStart,saveEnd),context);
+await context.saveConfigPayload({tts:{mode:'local'}});
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'local');
+assert.equal(field.disabled,false);
+assert.match(note.innerHTML,/Clone voices ignore per-line delivery instructions\./);
+'''.replace('__MODES__', json.dumps(modes))
+        self.run_external_capabilities_case(script_body)
+
+    def test_generated_report_panel_and_real_clone_call_agree_on_inert_clone_delivery(self):
+        import tempfile
+        import threading
+        import wave
+        from unittest.mock import patch
+        import gradio_client
+        import tts
+        from external_tts_capabilities import build_capability_report
+        from tests.test_external_tts_capabilities import design_parameters, clone_parameters, schema
+        from tests.test_external_design_preview import RealWorkerClient, WorkerSdk
+        metadata = schema(clone_entries=clone_parameters(optional_clone=True),
+                          design_endpoint="/voice_design", design_entries=design_parameters())
+        report = build_capability_report("http://fixture", metadata)
+        clone_report = report["operations"]["clone"]
+        self.assertEqual("supported", clone_report["status"])
+        self.assertEqual(["speaker", "instruct", "character_style"], clone_report["optional_parameters"])
+        self.assertFalse(clone_report["features"]["per_line_instruct"])
+        self.assertFalse(clone_report["features"]["speaker_name"])
+        script_body = "const report=" + json.dumps(report) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
+context.renderTtsExternalCapabilitiesReport(report);
+const lines=results.children.map(child=>child.textContent);
+const clone_line=lines.find(line=>line.startsWith('clone:'));
+assert(clone_line);
+assert(clone_line.includes('optional fields speaker, instruct, character_style'));
+assert(clone_line.includes('per-line instruct no'));
+assert(!clone_line.includes('per-line instruct yes'));
+assert(clone_line.includes('speaker name no'));
+assert(!clone_line.includes('speaker name yes'));
+'''
+        self.run_external_capabilities_case(script_body)
+        class CloneEngine:
+            _language = "English"
+            def __init__(self, client):
+                self.client = client
+            def _external_endpoint(self, url=None):
+                return self.client, threading.Lock()
+            def _save_external_prediction(self, prediction, output, cancelled, text):
+                with prediction:
+                    return Path(prediction[0]).is_file()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reference = root / "reference.wav"
+            reference.write_bytes(b"synthetic reference bytes")
+            audio = root / "provider-response.wav"
+            with wave.open(str(audio), "wb") as handle:
+                handle.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+                handle.writeframes(b"\0\0" * 240)
+            sdk = WorkerSdk(metadata=metadata, audio_path=audio)
+            client = RealWorkerClient(sdk, root / "transport")
+            engine = CloneEngine(client)
+            config = {"Riley": {"ref_audio": str(reference), "ref_text": "Reference line.",
+                                "character_style": "Dry."}}
+            output = root / "clone-output.wav"
+            with patch.object(gradio_client, "handle_file", lambda path: {
+                    "path": path, "meta": {"_type": "gradio.FileData"}}):
+                success = tts.TTSEngine._external_generate_clone(
+                    engine, "Synthetic clone line.", "Riley", config, str(output))
+            self.assertTrue(success)
+            self.assertEqual(1, len(sdk.calls))
+            args, kwargs = sdk.calls[0]
+            # Main's clone call: declared extras make it keyword form, legacy fields
+            # only; the server's own defaults fill the delivery fields.
+            self.assertEqual((), args)
+            self.assertTrue(kwargs.pop("ref_audio")["path"].endswith("reference.wav"))
+            self.assertEqual({"api_name": "/generate_voice_clone", "ref_text": "Reference line.",
+                              "text": "Synthetic clone line.", "language": "English",
+                              "use_xvector_only": False, "model_size": "1.7B", "max_chunk_chars": 200,
+                              "chunk_gap": 0, "seed": -1}, kwargs)
+            self.assertNotIn("Dry.", kwargs.values())
 
     def load_external_capabilities_endpoint(self, config_results, client_class):
         system_path = Path(STATIC.parent / 'routers' / 'system.py')
