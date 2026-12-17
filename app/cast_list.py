@@ -216,10 +216,12 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
         raise ValueError("A cast request needs at least one attempt")
     for attempt in range(1, max_attempts + 1):
         r = client.chat.completions.create(model=model, temperature=0, **request)
-        choices = getattr(r, "choices", None) or []
-        # A provider can send "choices": [null]; read the first choice safely so
-        # it reaches the no-message refusal below instead of an AttributeError.
-        first = choices[0] if choices else None
+        choices = getattr(r, "choices", None)
+        # A provider can send "choices": [null], a number or an object; read the
+        # first choice only from a nonempty list so every malformed shape reaches
+        # the no-message refusal below instead of an AttributeError, TypeError
+        # or KeyError.
+        first = choices[0] if isinstance(choices, (list, tuple)) and choices else None
         finish_reason = getattr(first, "finish_reason", None)
         if finish_reason == "length":
             # Check the token cap first: a truncated reply is retried even when

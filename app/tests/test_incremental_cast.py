@@ -643,7 +643,7 @@ class IncrementalCastTests(unittest.TestCase):
                 self.assertIn(f'2 (invalid JSON), 3 ({reason})', output.getvalue())
 
     def test_null_or_empty_provider_choices_refuse_like_a_missing_reply(self):
-        """#3363: `"choices": [null]` takes the missing-reply path through the real SDK."""
+        """#3363: null, empty, numeric and object `choices` take the missing-reply path through the real SDK."""
         def reply(content=None, choices=None):
             if choices is None:
                 return completion(content)
@@ -654,8 +654,14 @@ class IncrementalCastTests(unittest.TestCase):
         for case, middle, choices, kept in (
                 ('null after refusal', malformed, [None], True),
                 ('empty after refusal', malformed, [], True),
+                ('number after refusal', malformed, 73, True),
+                ('object after refusal', malformed,
+                 {'first': {'index': 0, 'finish_reason': 'stop', 'message': None}}, True),
                 ('null standalone', [reply(json.dumps(BOB))], [None], False),
-                ('empty standalone', [reply(json.dumps(BOB))], [], False)):
+                ('empty standalone', [reply(json.dumps(BOB))], [], False),
+                ('number standalone', [reply(json.dumps(BOB))], 73, False),
+                ('object standalone', [reply(json.dumps(BOB))],
+                 {'first': {'index': 0, 'finish_reason': 'stop', 'message': None}}, False)):
             replies = iter([reply(json.dumps(ALICE)), *middle, reply(choices=choices)])
             handle = Mock(side_effect=lambda request, replies=replies: next(replies))
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory, openai.OpenAI(
