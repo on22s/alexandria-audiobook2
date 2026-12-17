@@ -1324,6 +1324,100 @@ class AutoQuoteGateTests(unittest.TestCase):
                 {"type": "SPOKEN", "text": "...", "source_label": "Mara"}]
         self.assertFalse(worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)["passed"])
 
+    def test_route_guard_keeps_the_neighbour_stop_with_its_word(self):
+        # R50. The pause may share the word's row or follow in its own row.
+        # A stop moved into the pause row changes the neighbour's spoken line.
+        for middle, word, pause in (("“Oren’s bolt.” ‘—…", "Oren’s bolt.", "‘—…"),
+                                    ("“Oren’s bolt.” ‘…", "Oren’s bolt.", "‘…"),
+                                    ("“Mira’s key!” ‘…", "Mira’s key!", "‘…")):
+            chunks = ["“Mind the shutter.”", middle, "!’ The glass held."]
+            bare, stop = word[:-1], word[-1]
+            for rows, accepted in (([word, pause], True), ([f"{word} {pause}"], True),
+                                   ([bare, stop + pause], False), ([bare, f"{stop} {pause}"], False),
+                                   ([bare, pause], False)):
+                batches = [[{"type": "SPOKEN", "text": "Mind the shutter."}],
+                           [{"type": "SPOKEN", "text": text} for text in rows],
+                           [{"type": "SPOKEN", "text": "!’"}, *narrated("The glass held.")]]
+                with self.subTest(middle=middle, rows=rows):
+                    self.assert_split_recovery(chunks, batches, 1, accepted, False)
+                    if accepted:
+                        saved, resolutions = self.get_worker_batches(chunks, batches, system=False)
+                        self.assertEqual(saved, batches)
+                        self.assert_worker_recovery(chunks, saved, resolutions)
+                        continue
+                    analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+                    decision = worker.get_step1_quote_decisions(chunks, self.params)[1]
+                    client = Mock()
+                    client.chat.completions.create.return_value = SimpleNamespace(choices=[SimpleNamespace(
+                        message=SimpleNamespace(content=json.dumps(batches[1])), finish_reason="stop")],
+                        usage=None)
+                    saved = worker.segment_chunk_adaptively(
+                        client, "mock", chunks[1], self.params, quote_analysis=analysis,
+                        quote_decision=decision[:2], resolution_sink=[])
+                    self.assertFalse(saved)
+
+    def assert_legacy_prefix(self, chunks, rows, accepted, system):
+        from fastapi import HTTPException
+        from routers import script
+
+        self.params.model_system = system
+        records = [{"text": text} for text in chunks]
+        spec = dict(chunk_digests=worker.get_segment_chunk_digests(records), params=vars(self.params),
+                    **worker.get_saved_plan_fields(worker.NATIVE_AUTO_QUOTE_PLAN, params=self.params))
+        with self.subTest(path="exact", rows=rows, system=system):
+            self.assertEqual(pq.is_completed_prefix_matching(
+                rows, chunks, len(chunks), auto_quote_roles=True, model_system=system), accepted)
+        checkpoint = dict(stage="segment", chunks_done=len(chunks), segmented=rows)
+        with self.subTest(path="legacy recovery", rows=rows, system=system):
+            try:
+                script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=True)
+            except HTTPException as exc:
+                self.assertEqual(exc.status_code, 409)
+                self.assertFalse(accepted)
+            else:
+                self.assertTrue(accepted)
+
+    def test_legacy_join_beside_a_split_pause_keeps_ordinary_alignment(self):
+        # R51. Main compares these chunks as words, so an older save may join
+        # rows across an ordinary boundary. Each pause half is still checked
+        # in its own chunk's rows.
+        def spoken(text):
+            return {"type": "SPOKEN", "text": text}
+
+        for chunks, rows, trail, lead, join in (
+                (["“Hold the handle.”", "“Turn it now.” ‘…", "?’ The door stuck."],
+                 [spoken("Hold the handle."), spoken("Turn it now."), spoken("‘…"), spoken("?’"),
+                  *narrated("The door stuck.")], 2, 3, 0),
+                (["The dial shifted.", "On the bench. “Turn it now.” ‘…", "?’ The door stuck."],
+                 [*narrated("The dial shifted.", "On the bench."), spoken("Turn it now."), spoken("‘…"),
+                  spoken("?’"), *narrated("The door stuck.")], 3, 4, 0),
+                (["“Hold the handle.” ‘…", "?’ “Turn it now.”", "“Turn it farther.”"],
+                 [spoken("Hold the handle."), spoken("‘…"), spoken("?’"), spoken("Turn it now."),
+                  spoken("Turn it farther.")], 1, 2, 3),
+                (["“Hold the handle.” ‘…", "?’ The dial shifted.", "The door stuck."],
+                 [spoken("Hold the handle."), spoken("‘…"), spoken("?’"),
+                  *narrated("The dial shifted.", "The door stuck.")], 1, 2, 3),
+                (["“Hold the handle.”", "“Turn it now.” ‘—…", "!’ The door stuck."],
+                 [spoken("Hold the handle."), spoken("Turn it now."), spoken("‘—…"), spoken("!’"),
+                  *narrated("The door stuck.")], 2, 3, 0)):
+            variants = [(rows, True)]
+            for index in (trail, lead):
+                text = rows[index]["text"]
+                variants += [
+                    ([*rows[:index], {"type": "NARRATOR", "text": text}, *rows[index + 1:]], False),
+                    ([*rows[:index], spoken(text.replace("…", "..").translate(str.maketrans("?!", "!?"))),
+                      *rows[index + 1:]], False),
+                    ([*rows[:index], spoken(text.strip("…—?!") or "‘"), *rows[index + 1:]], False),
+                    ([*rows[:index], *rows[index + 1:]], False)]
+            for saved, accepted in variants:
+                at = next(i for i, row in enumerate(saved) if row is rows[join])
+                joined = [*saved[:at], dict(saved[at], text=saved[at]["text"] + " " + saved[at + 1]["text"]),
+                          *saved[at + 2:]]
+                for system in (False, True):
+                    self.assert_legacy_prefix(chunks, saved, accepted, system)
+                    # The model path never offered this join, on main or here.
+                    self.assert_legacy_prefix(chunks, joined, accepted and not system, system)
+
     def test_retained_single_pause_keeps_the_dash_beside_a_second_pause(self):
         pair = [{"type": "SPOKEN", "text": text} for text in ("“–...”", "‘…—’")]
         chunk = "“–...”‘…—’ 黒猫が来た。"
