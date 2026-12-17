@@ -62,7 +62,7 @@ fi
 export AA2_MUTATION_TOOLS_PYTHON=$PY AA2_MUTATION_TEST_PYTHON=$PY AA2_MUTATION_JOBS=2
 unset AA2_MUTATION_TOOLS AA2_MUTATION_CR_WORKERS AA2_MUTATION_CR_MAX_SECS AA2_MUTATION_TMP AA2_MUTATION_REPORT_DIR \
     AA2_MUTATION_KEEP SELFTEST_MARK_DIR SELFTEST_SLOW SELFTEST_LOAD_FLAKE SELFTEST_RECHECK_SLOW \
-    SELFTEST_TIMEOUT_ONCE STUB_FERMUT STUB_CR_EXEC STUB_SLOW_WORKER STUB_DEAD_WORKER
+    SELFTEST_TIMEOUT_ONCE SELFTEST_FAIL_SECOND_BASELINE SELFTEST_FAIL_IN_WORKER STUB_FERMUT STUB_CR_EXEC STUB_SLOW_WORKER STUB_DEAD_WORKER
 
 # Exact counts of the control run (fermut 0.9.3, cosmic-ray 8.9.0).
 FERMUT_EXECUTED=${SELFTEST_FERMUT_EXECUTED:-24}
@@ -169,9 +169,22 @@ def _mark():
             f.write(str(os.getpid()))
         time.sleep(60)
     once = os.environ.get("SELFTEST_TIMEOUT_ONCE")
-    if once and not in_worker and _is_mutant(once) and not os.path.exists(os.path.join(once, "slept")):
-        open(os.path.join(once, "slept"), "w").close()
-        time.sleep(45)   # past the 30 s minimum timeout, once
+    if once and not in_worker:
+        first = not os.path.exists(os.path.join(once, "head"))
+        if _is_mutant(once):
+            if not os.path.exists(os.path.join(once, "slept")):
+                open(os.path.join(once, "slept"), "w").close()
+                time.sleep(50)   # past the first pass's timeout, once
+        elif first:
+            time.sleep(6)   # a slow first baseline: the recheck must measure its own
+    fail2 = os.environ.get("SELFTEST_FAIL_SECOND_BASELINE")
+    if fail2 and not in_worker:
+        first = not os.path.exists(os.path.join(fail2, "head"))
+        if not _is_mutant(fail2) and not first:
+            raise AssertionError("simulated failure of the baseline before the recheck")
+    if os.environ.get("SELFTEST_FAIL_IN_WORKER") and in_worker:
+        time.sleep(1)
+        raise AssertionError("simulated kill in a worker")
     if os.environ.get("SELFTEST_SLOW"):
         time.sleep(float(os.environ["SELFTEST_SLOW"]))
 
@@ -474,8 +487,28 @@ grep -q "^executed $cr_exec of $cr_exec planned  killed $cr_killed (of which by 
     fail "a timeout kill caused by a slow run was kept (want $cr_killed killed, 0 by timeout, $cr_surv survived)"
 grep -q '^kill recheck (every timeout kill of the serial pass), one mutant at a time after the first pass: rechecked 1,' "$T/rep3c/report.txt" || \
     fail "no recheck of the timeout kill"
+# The first baseline took about 6 s (timeout about 36 s); the one measured
+# before the recheck was fast, so the recheck uses the 30 s minimum.
+grep -q '^timeout = 3[6-9]\.' "$T/rep3c/cosmic-ray.toml" || fail "the first pass's timeout is not from the slow baseline"
+grep -q '^timeout = 30.0$' "$T/rep3c/cosmic-ray-recheck.toml" || fail "the recheck's timeout is not from a fresh baseline"
 grep -q 'cosmic_ray_recheck_timeout=30.0s' "$T/rep3c/report.txt" || fail "the recheck timeout is not recorded"
-note "serial: a load-length timeout kill is rerun with a fresh baseline; counts match"
+note "serial: a load-length timeout kill is rerun with a fresh baseline and timeout; counts match"
+
+# --- 3d. The baseline before the recheck fails. ---
+R=$T/repo3d
+make_repo "$R"
+mkdir -p "$T/fail3d"
+rc=0
+SELFTEST_FAIL_SECOND_BASELINE=$T/fail3d AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 \
+    AA2_MUTATION_TMP=$T/tmp3d AA2_MUTATION_REPORT_DIR=$T/rep3d \
+    "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run3d.err" || rc=$?
+[ "$rc" = 1 ] || { tail -n 20 "$T/run3d.err" >&2; fail "failed recheck baseline: exit $rc, want 1"; }
+grep -q '^WARNING: Cosmic Ray failed: the unittest baseline before the kill recheck failed; [0-9]* kills were not rechecked' \
+    "$T/rep3d/report.txt" || fail "no WARNING for the failed recheck baseline"
+grep -q 'simulated failure of the baseline before the recheck' "$T/rep3d/recheck_baseline_unittest.log" || \
+    fail "recheck_baseline_unittest.log was not kept"
+grep -q 'simulated failure of the baseline before the recheck' "$T/run3d.err" || fail "the baseline failure is not on stderr"
+note "recheck baseline fails: exit 1, WARNING, log kept"
 
 # --- 4. Wall-clock cap. ---
 R=$T/repo4
@@ -493,6 +526,19 @@ done_n=$(sed -n "s/^executed \([0-9]*\) of $cr_exec planned .*/\1/p" "$T/rep4/re
 groups_gone "$T/run4.err" || fail "the capped Cosmic Ray group survived"
 [ -z "$(ls -A "$T/tmp4")" ] || fail "the capped run left scratch behind"
 note "cap: stopped at 4 s with $done_n of $cr_exec executed, WARNING, exit 3"
+
+# --- 4b. The cap stops a parallel first pass: its kills are unrechecked. ---
+R=$T/repo4b
+make_repo "$R"
+rc=0
+SELFTEST_FAIL_IN_WORKER=1 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_CR_MAX_SECS=8 \
+    AA2_MUTATION_TMP=$T/tmp4b AA2_MUTATION_REPORT_DIR=$T/rep4b \
+    "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run4b.err" || rc=$?
+[ "$rc" = 3 ] || { tail -n 20 "$T/run4b.err" >&2; fail "capped parallel run exited $rc, want 3"; }
+grep -q '^WARNING: Cosmic Ray incomplete: stopped at the AA2_MUTATION_CR_MAX_SECS cap of 8s; its [1-9][0-9]* kills were not rechecked and may be false' \
+    "$T/rep4b/report.txt" || fail "a capped parallel pass does not say its kills were not rechecked"
+groups_gone "$T/run4b.err" || fail "a group survived the capped parallel run"
+note "cap in a parallel first pass: WARNING says the kills were not rechecked"
 
 # --- 5. Cosmic Ray finds nothing to mutate. ---
 R=$T/repo5
@@ -604,10 +650,12 @@ groups_gone "$T/run6e.err" || fail "a group survived the recheck crash"
 [ -z "$(ls -A "$T/tmp6e")" ] || fail "the recheck crash left scratch behind"
 note "recheck crash: exit 1, message shown, log kept"
 
-# 6f. A worker dies at start: the message names its log.
+# 6f. A worker dies at start: the message names its log, without waiting
+# out the 60 s listen deadline.
 R=$T/repo6f
 make_repo "$R"
 rc=0
+t6f=$SECONDS
 STUB_DEAD_WORKER=2 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_TOOLS_PYTHON=$S/python \
     AA2_MUTATION_TMP=$T/tmp6f AA2_MUTATION_REPORT_DIR=$T/rep6f \
     "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run6f.err" || rc=$?
@@ -615,6 +663,7 @@ STUB_DEAD_WORKER=2 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_M
 grep -q "Cosmic Ray worker 2 (port [0-9]*) exited or did not listen within 60s; log kept at $T/rep6f/cosmic_ray_worker2.log" "$T/run6f.err" || \
     { tail -n 5 "$T/run6f.err" >&2; fail "the message does not name worker 2's log"; }
 grep -q 'stub: this worker dies at start' "$T/rep6f/cosmic_ray_worker2.log" || fail "worker 2's log was not kept"
+[ $((SECONDS - t6f)) -lt 45 ] || fail "a dead worker was noticed only after $((SECONDS - t6f)) s"
 groups_gone "$T/run6f.err" || fail "a worker group survived the start failure"
 note "dead worker: named, its log kept"
 
