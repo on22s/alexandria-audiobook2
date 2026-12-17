@@ -277,9 +277,11 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
                     return super()._should_retry(response)
             if get_reasoning_effort_error(response):
                 return False
-        if response.status_code in (500, 502) and read_script_refusal(response):
-            return False
-        return super()._should_retry(response)
+        # Ask the SDK first. Reading for a refusal only when it would retry leaves
+        # a declined retry's unread body to the SDK's own error path.
+        should_retry = super()._should_retry(response)
+        return (should_retry
+                and not (response.status_code in (500, 502) and read_script_refusal(response)))
 
     def _prepare_url(self, url):
         base = self.base_url

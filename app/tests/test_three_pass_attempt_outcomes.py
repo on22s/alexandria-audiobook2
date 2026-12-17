@@ -373,6 +373,89 @@ class ProviderSplitTests(unittest.TestCase):
                 self._check_wire_refusal(502, raw, permanent=False, retry=True, sdk_retries=1,
                                          app_retries=0, broken_stage=stage)
 
+    def test_declined_sdk_retry_keeps_the_body_read_error(self):
+        # A failed refusal read must not replace the SDK's own body-read error.
+        expected = {
+            ('timeout', 'false'): ([2, 2, 1, 1], ['timeout', 'timeout']),
+            ('timeout', 'true'): ([2, 2, 2, 2, 1, 1], ['timeout', 'timeout']),
+            ('read', 'false'): ([2, 1, 1], ['content_policy']),
+            ('read', 'true'): ([2, 2, 1, 1], ['content_policy']),
+        }
+        failures = {'timeout': lambda: httpx2.ReadTimeout('Synthetic relay timed out while reading'),
+                    'read': lambda: httpx2.ReadError('Synthetic relay body failed its safety policy')}
+        for (failure, header), (sizes, categories) in expected.items():
+            for phase in ('segment', 'attribute'):
+                with self.subTest(failure=failure, header=header, phase=phase):
+                    calls, attempts = self._run_streamed_502(phase, header, failures[failure])
+                    self.assertEqual(sizes, calls)
+                    self.assertEqual(categories, [a['error_category'] for a in attempts
+                                                  if a['outcome'] != 'accepted'])
+        # Exact seed refusal still stops after one full-size request.
+        raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
+        for phase in ('segment', 'attribute'):
+            with self.subTest(phase=phase, control='seed'):
+                calls, _ = self._run_streamed_502(phase, None, None, raw=raw)
+                self.assertEqual([2], calls)
+
+    def _run_streamed_502(self, phase, header, failure, raw=None):
+        from tests.test_recovery_validation_matrix import _prompt_batch
+
+        class ErrorBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                if raw is not None:
+                    yield raw
+                    return
+                yield b'{"error":'
+                raise failure()
+
+        names = {'North.': 'NELL', 'South.': 'OMAR'}
+        calls = []
+        attempts = []
+
+        def respond(request):
+            messages = json.loads(request.content)['messages']
+            prompt = messages[-1]['content']
+            if phase == 'segment':
+                parts = [part for part in self.halves if part in prompt]
+                calls.append(len(parts))
+                reply = [{'type': 'NARRATOR', 'text': part} for part in parts]
+            else:
+                batch = _prompt_batch(prompt)
+                if 'instruct' in messages[0]['content'].lower():
+                    reply = [{'n': row['n'], 'instruct': 'Quiet.'} for row in batch]
+                else:
+                    calls.append(len(batch))
+                    reply = [{'n': row['n'], 'speaker': names[row.get('head', row.get('text'))]}
+                             for row in batch]
+            if calls[-1] == 2:
+                headers = {} if header is None else {'x-should-retry': header}
+                return httpx2.Response(502, headers=headers, stream=ErrorBody())
+            return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
+
+        params = LLMGenParams(max_tokens=500, segmentation='llm' if phase == 'segment' else 'quotes',
+                              structured_output='off', api_retry_limit=1, temperature=0.2,
+                              retry_initial_delay_seconds=0, retry_max_delay_seconds=0)
+        with patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()), \
+                OpenAI(api_key='fixture', max_retries=1, base_url='http://provider.test/v1',
+                       http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+            # Expose the unconsumed error stream to the retry decision.
+            client._should_stream_response_body = Mock(return_value=True)
+            if phase == 'segment':
+                try:
+                    tp.segment_chunk_adaptively(client, 'fixture', self.source, params, attempt_sink=attempts)
+                except tp.PassExhausted:
+                    pass
+            else:
+                try:
+                    tp.run_three_pass(client, 'fixture', '"North." "South."', params, 6000,
+                                      on_exhaustion='keep', attribute_batch_size=2,
+                                      attribution_attempt_sink=attempts,
+                                      cast=_load_orchestration_fixture_cast(tuple(names.values())))
+                except tp.PassExhausted:
+                    pass
+        return calls, attempts
+
     def _check_wire_refusal(self, status, raw, *, permanent, retry=False, sdk_retries=0,
                             app_retries=None, broken_stage=None):
         from tests.test_recovery_validation_matrix import _prompt_batch

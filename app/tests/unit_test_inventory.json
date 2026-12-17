@@ -21270,6 +21270,7 @@
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_attribution_http_history_survives_sdk_and_schema_retries"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_attribution_outage_after_an_accepted_window_keeps_the_prefix"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_attribution_size_errors_and_malformed_replies_recover_on_smaller_batches"
+    , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_declined_sdk_retry_keeps_the_body_read_error"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_diagnostic_fallback_records_every_affected_row"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_diagnostic_fallback_resume_retries_only_failed_speakers_and_instructions"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_diagnostic_fallback_retries_only_without_http"
