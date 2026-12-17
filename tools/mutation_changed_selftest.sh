@@ -57,7 +57,14 @@ FERMUT_EXECUTED=${SELFTEST_FERMUT_EXECUTED:-24}
 CR_EXECUTED=${SELFTEST_CR_EXECUTED:-39}
 
 T=$(mktemp -d "${AA2_SELFTEST_TMP:-/var/tmp}/aa2-mutchanged-selftest.XXXXXX")
-if [ "${AA2_SELFTEST_KEEP:-0}" = 1 ]; then trap 'echo "selftest: kept $T"' EXIT; else trap 'rm -rf "$T"' EXIT; fi
+# A small tmpfs dir for the parallel run: tmpfs has no reflink, so the
+# workers' hard-link copies are exercised. Falls back to $T.
+SHM=$(mktemp -d /dev/shm/aa2-mutchanged-selftest.XXXXXX 2>/dev/null || mktemp -d "$T/shm.XXXXXX")
+if [ "${AA2_SELFTEST_KEEP:-0}" = 1 ]; then
+    trap 'echo "selftest: kept $T $SHM"' EXIT
+else
+    trap 'rm -rf "$T" "$SHM"' EXIT
+fi
 
 # --- 0. The report writer's unit tests, against THIS copy of the writer. ---
 unit=$HERE/../app/tests/test_mutation_changed_report.py
@@ -231,13 +238,26 @@ make_repo "$R"
 before=$(snapshot "$R")
 mkdir -p "$T/mark3"
 rc=0
-SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 \
-    AA2_MUTATION_TMP=$T/tmp3 AA2_MUTATION_REPORT_DIR=$T/rep3 \
+SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
+    AA2_MUTATION_TMP=$SHM/tmp3 AA2_MUTATION_REPORT_DIR=$T/rep3 \
     "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py app/pkg/other.py test_calc > "$T/run3.out" 2> "$T/run3.err" || rc=$?
 [ "$rc" = 3 ] || { cat "$T/run3.err" >&2; fail "parallel run exited $rc, want 3 (fermut skipped)"; }
 [ "$(snapshot "$R")" = "$before" ] || fail "the checkout changed during the parallel run"
 groups_gone "$T/run3.err" || fail "a Cosmic Ray worker group survived the run"
-[ -z "$(ls -A "$T/tmp3")" ] || fail "the parallel run left scratch behind"
+scratch=$(find "$SHM/tmp3" -maxdepth 1 -name 'aa2-mutation-changed.*' -type d | head -n 1)
+[ -n "$scratch" ] || fail "AA2_MUTATION_KEEP=1 kept no parallel scratch"
+for w in worker1 worker2; do
+    # Cosmic Ray rewrites the module in place: a shared inode would leak
+    # one worker's mutant into the other copies.
+    [ "$(stat -c %i "$scratch/$w/app/pkg/calc.py")" != "$(stat -c %i "$scratch/repo/app/pkg/calc.py")" ] || \
+        fail "$w shares the mutated module's inode with the scratch"
+    cmp -s "$scratch/$w/app/pkg/calc.py" "$R/app/pkg/calc.py" || fail "$w's module is not the head version"
+done
+if [ "$(stat -f -c %T "$SHM")" = tmpfs ]; then
+    [ "$(stat -c %i "$scratch/worker1/app/tests/test_calc.py")" = "$(stat -c %i "$scratch/repo/app/tests/test_calc.py")" ] || \
+        fail "on tmpfs the worker copy should be hard links"
+fi
+rm -rf "$scratch"
 grep -q '^WARNING: fermut skipped: AA2_MUTATION_TOOLS=cosmic-ray' "$T/rep3/report.txt" || fail "no WARNING for the skipped tool"
 grep -q '^WARNING: app/pkg/other.py has no added or changed lines' "$T/rep3/report.txt" || \
     fail "no WARNING for the unchanged named module"

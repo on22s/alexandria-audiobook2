@@ -570,8 +570,18 @@ PY
         for port in $ports; do
             i=$((i + 1))
             wdir=$WORK/worker$i
-            cp -a --reflink=auto "$REPO" "$wdir"
+            # Copy-on-write where the filesystem has it, else hard links, so N
+            # copies cost no space. Cosmic Ray rewrites a module in place
+            # (open "wt"), so each named module is always a private copy.
+            if ! cp -a --reflink=always "$REPO" "$wdir" 2>/dev/null; then
+                rm -rf "$wdir"
+                cp -al "$REPO" "$wdir" || { keep_evidence; fatal "cannot copy the scratch for worker $i; logs kept in $report_dir"; }
+            fi
             rm -rf "$wdir/.git"
+            for m in "${modules[@]}"; do
+                rm -f "$wdir/app/$m"
+                cp -p "$WORK/head/$m" "$wdir/app/$m"
+            done
             mkdir -p "$wdir/tmp"
             start_group "$OUT/cosmic_ray_worker$i.log" "$wdir/app" \
                 env PYTHONPATH="$wdir/app:$wdir" TMPDIR="$wdir/tmp" "$TOOLS_PY" -c '
