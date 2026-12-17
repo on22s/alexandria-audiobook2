@@ -6027,7 +6027,7 @@ def _is_unmarked_skip_source(source):
                     return False
                 mark = None
             start = index + 1
-    return all(_has_consistent_skip_scripts(unicodedata.normalize(form, source)) for form in ("NFC", "NFKC"))
+    return _has_consistent_skip_scripts(unicodedata.normalize("NFC", source))
 
 
 def _get_skip_letter_script(char):
