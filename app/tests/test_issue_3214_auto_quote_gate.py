@@ -1277,6 +1277,50 @@ class AutoQuoteGateTests(unittest.TestCase):
                     # The verified pause also restores exactly; main has no pause rule.
                     self.assert_split_recovery(chunks, batches, 1, accepted, system)
 
+    def assert_trailing_cut(self, cut, replies, system):
+        """The middle chunk ends with the opening half of a split single-curly pause."""
+        chunks = ["“Check the dial.”", f"‘…—’ “Watch the lamp.” {cut}", "?’ The hall went dark."]
+        for first, reply, accepted, exact in replies:
+            batches = [[{"type": "SPOKEN", "text": "Check the dial."}],
+                       [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": f"Watch the lamp. {reply}"}],
+                       [{"type": "SPOKEN", "text": "?’"}, *narrated("The hall went dark.")]]
+            with self.subTest(cut=cut, first=first, reply=reply, system=system):
+                self.assert_split_recovery(chunks, batches, 1, accepted, system, exact=accepted and exact)
+                if accepted:
+                    saved, resolutions = self.get_worker_batches(chunks, batches, system=system)
+                    self.assertEqual(saved, batches)
+                    self.assert_worker_recovery(chunks, saved, resolutions, exact=exact)
+
+    def test_trailing_cut_half_keeps_its_normalized_spelling(self):
+        # R48. The cut check owns the opening half that the next chunk closes.
+        for cut, replies in (
+                ("‘...", (("‘…—’", "‘...", True, True), ("‘…—’", "‘…", True, True), ("‘…—’", "‘．．．", True, False),
+                          ("‘…—’", "...", True, True), ("‘…—’", "…", True, True),
+                          ("‘…—", "‘...", False, False), ("‘…—", "‘…", False, False))),
+                ("‘—…", (("‘…—’", "‘—…", True, True), ("‘…—’", "‘—...", True, True), ("‘…—’", "—...", True, True),
+                         ("‘…—’", "‘…", False, False), ("‘…—’", "‘...", False, False), ("‘…—’", "...", False, False)))):
+            self.assert_trailing_cut(cut, replies, True)
+
+    def test_route_guard_folds_only_the_verified_cut_spelling(self):
+        # R49. With SYSTEM off the pause alone routes this chunk to a model.
+        self.assert_trailing_cut("‘…", (
+            ("‘…—’", "‘…", True, True), ("‘…—’", "…", True, True), ("‘…—’", "...", True, False),
+            ("‘…—’", "‘...", True, False), ("‘…—’", "．．．", True, False),
+            # Neighbour text, stops and dashes stay exact.
+            ("‘…—’", "—...", False, False)), False)
+        chunks = ["“Check the dial.”", "‘…—’ “Watch the lamp.” ‘…", "?’ The hall went dark."]
+        self.params.model_system = False
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        for text in ("Watch the lamp ...", "Watch the lamp! ...", "Watch the lamp, ...",
+                     "Watch the lamp. ..!", "Watch the lamp. ... .", "Watch a lamp. ..."):
+            rows = [{"type": "SPOKEN", "text": "‘…—’"}, {"type": "SPOKEN", "text": text}]
+            with self.subTest(text=text):
+                report = worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)
+                self.assertFalse(report["passed"])
+        rows = [{"type": "SPOKEN", "text": "‘…—’"},
+                {"type": "SPOKEN", "text": "...", "source_label": "Mara"}]
+        self.assertFalse(worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)["passed"])
+
     def test_retained_single_pause_keeps_the_dash_beside_a_second_pause(self):
         pair = [{"type": "SPOKEN", "text": text} for text in ("“–...”", "‘…—’")]
         chunk = "“–...”‘…—’ 黒猫が来た。"
