@@ -206,21 +206,14 @@ class ExternalTTSClient:
         response, directory = self._dispatch("compatible_predict", args, kwargs, retire_worker=True)
         return self._prediction_from_response(response, directory)
 
-    def predict_design(self, description, sample_text, language="", seed=-1, instruct="", model_size=None):
+    def predict_design(self, description, sample_text, language=None, seed=-1, instruct=None, model_size=None):
         """Call the server's voice-design endpoint through schema negotiation.
 
-        When model_size is omitted the schema's declared default is used.
+        Unset optional fields are omitted so the server's declared defaults
+        apply (external_tts_capabilities.design_preview_kwargs).
         """
-        kwargs = {
-            "api_name": "/generate_voice_design",
-            "description": description,
-            "sample_text": sample_text,
-            "language": language,
-            "seed": seed,
-            "instruct": instruct,
-        }
-        if model_size is not None:
-            kwargs["model_size"] = model_size
+        kwargs = external_tts_capabilities.design_preview_kwargs(
+            description, sample_text, language=language, seed=seed, instruct=instruct, model_size=model_size)
         return self.predict_compatible(**kwargs)
 
     def _prediction_from_response(self, response, directory):

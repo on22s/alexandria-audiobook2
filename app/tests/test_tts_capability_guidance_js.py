@@ -240,17 +240,22 @@ for(const broken of [
                 }}
                 fresh = build_capability_report("http://fixture", metadata)
                 self.assertRegex(fresh["fingerprint"], r"^[0-9a-f]{64}$")
+                # Main's rows: an undeclared model_size is a missing required parameter.
+                status = "unsupported" if omit_model else "supported"
+                missing = ["model_size"] if omit_model else []
+                error = ("External TTS endpoint is missing required parameters or has required unknown parameters."
+                         if omit_model else None)
                 expected = {
                     "fingerprint": fresh["fingerprint"],
                     "operations": {
-                        "custom": {"status": "supported",
+                        "custom": {"status": status,
                                    "endpoint": "/generate_custom_voice",
                                    "adapter": "external-tts-capabilities-v1", "parameters": custom_present,
-                                   "missing": [], "error": None},
-                        "clone": {"status": "supported",
+                                   "missing": missing, "error": error},
+                        "clone": {"status": status,
                                   "endpoint": "/generate_voice_clone",
                                   "adapter": "external-tts-capabilities-v1", "parameters": clone_present,
-                                  "missing": [], "error": None},
+                                  "missing": missing, "error": error},
                     },
                     "unsupported_operations": ["design", "ensemble"],
                 }
@@ -268,8 +273,8 @@ if(!omit){
  assert(fresh_lines.some(line=>line.includes('required fields text, language, speaker, instruct, model_size, seed;')));
  assert(fresh_lines.some(line=>line.includes('required fields ref_audio, ref_text, text, language, use_xvector_only, model_size, max_chunk_chars, chunk_gap, seed;')));
 }else{
- assert(fresh_lines.some(line=>line.includes('required fields text, language, speaker, instruct, seed; missing fields none reported')));
- assert(fresh_lines.some(line=>line.includes('required fields ref_audio, ref_text, text, language, use_xvector_only, max_chunk_chars, chunk_gap, seed; missing fields none reported')));
+ assert(fresh_lines.some(line=>line.includes('required fields text, language, speaker, instruct, seed; missing fields model_size')));
+ assert(fresh_lines.some(line=>line.includes('required fields ref_audio, ref_text, text, language, use_xvector_only, max_chunk_chars, chunk_gap, seed; missing fields model_size')));
 }
 assert(!fresh_lines.some(line=>line.startsWith('design:')));
 assert(!fresh_lines.some(line=>line.includes('design preview')));
@@ -458,13 +463,14 @@ assert(!clone_line.includes('speaker name yes'));
             self.assertTrue(success)
             self.assertEqual(1, len(sdk.calls))
             args, kwargs = sdk.calls[0]
-            self.assertEqual({"api_name": "/generate_voice_clone"}, kwargs)
-            self.assertEqual(12, len(args))
-            self.assertTrue(args[0]["path"].endswith("reference.wav"))
-            self.assertEqual(("Reference line.", "Synthetic clone line.", "English", False,
-                              "1.7B", 200, 0, -1), args[1:9])
-            self.assertEqual(("", "", ""), args[9:12])
-            self.assertNotIn("Dry.", args)
+            # Main's clone call: declared extras make it keyword form, legacy fields
+            # only; the server's own defaults fill the delivery fields.
+            self.assertEqual((), args)
+            self.assertTrue(kwargs.pop("ref_audio")["path"].endswith("reference.wav"))
+            self.assertEqual({"api_name": "/generate_voice_clone", "ref_text": "Reference line.",
+                              "text": "Synthetic clone line.", "language": "English",
+                              "use_xvector_only": False, "model_size": "1.7B", "max_chunk_chars": 200,
+                              "chunk_gap": 0, "seed": -1}, kwargs)
             self.assertNotIn("Dry.", kwargs.values())
 
     def load_external_capabilities_endpoint(self, config_results, client_class):

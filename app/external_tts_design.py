@@ -92,7 +92,7 @@ def _open_design_client(engine):
 
 
 def generate_external_design(engine, *, description, sample_text, language="", seed=-1,
-                             instruct="", previews_dir):
+                             instruct=None, previews_dir):
     """Return the saved preview WAV path, or None when the server lacks design preview."""
     client, lock, owned = _open_design_client(engine)
     try:
@@ -123,9 +123,9 @@ def generate_external_design(engine, *, description, sample_text, language="", s
                 prediction = client.predict_design(
                     description=description,
                     sample_text=sample_text,
-                    language=language or "",
+                    language=language or None,
                     seed=seed,
-                    instruct=instruct or "",
+                    instruct=instruct or None,
                 )
             except Exception as error:
                 raise ExternalDesignAudioError(AUDIO_ERROR) from error

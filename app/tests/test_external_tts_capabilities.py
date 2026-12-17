@@ -160,7 +160,7 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         clone = report["operations"]["clone"]
         self.assertEqual("supported", clone["status"])
         self.assertEqual([], clone["missing"])
-        self.assertEqual(["speaker", "instruct", "character_style"], clone["parameters"][-3:])
+        self.assertEqual(["ref_audio", "ref_text", "text", "language", "use_xvector_only", "model_size", "max_chunk_chars", "chunk_gap", "seed"], clone["parameters"])
         self.assertEqual(["speaker", "instruct", "character_style"], clone["optional_parameters"])
         self.assertEqual({"design_preview": True, "per_line_instruct": False, "speaker_name": False}, clone["features"])
         design = report["operations"]["design"]
@@ -176,9 +176,12 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
                           clone_entries=clone_parameters(omit_model=True),
                           design_endpoint="/generate_voice_design", design_entries=design_parameters(include_model=False))
         report = capabilities.build_capability_report("http://fixture", metadata)
-        for operation in ("custom", "clone", "design"):
-            self.assertEqual("supported", report["operations"][operation]["status"], operation)
-            self.assertEqual([], report["operations"][operation]["missing"], operation)
+        # Custom and clone keep main's rule: model_size must be declared.
+        for operation in ("custom", "clone"):
+            self.assertEqual("unsupported", report["operations"][operation]["status"], operation)
+            self.assertEqual(["model_size"], report["operations"][operation]["missing"], operation)
+        self.assertEqual("supported", report["operations"]["design"]["status"])
+        self.assertEqual([], report["operations"]["design"]["missing"])
 
     def test_unknown_required_param_stays_unsupported(self):
         metadata = schema(custom_entries=custom_parameters() + [parameter("mystery", "str")],
@@ -188,7 +191,8 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         self.assertIn("mystery", report["operations"]["custom"]["missing"])
         self.assertEqual("unsupported", report["operations"]["clone"]["status"])
         self.assertIn("needed", report["operations"]["clone"]["missing"])
-        self.assertFalse(report["operations"]["clone"]["features"]["per_line_instruct"])
+        # No usable clone endpoint and no design alias: main's report shape.
+        self.assertNotIn("features", report["operations"]["clone"])
 
     def test_unknown_optional_param_is_ignored_and_not_forwarded(self):
         metadata = schema(clone_entries=clone_parameters(optional_clone=True)
@@ -202,12 +206,18 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         call_args, call_kwargs = capabilities.build_compatible_call(
             "http://fixture", metadata,
             (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3),
-            {"api_name": "/generate_voice_clone", "speaker": "Alice", "instruct": "Calm", "character_style": "dry"})
+            {"api_name": "/generate_voice_clone"})
+        # Main's call: extras present, so keyword form with only legacy fields.
         self.assertEqual((), call_args)
-        self.assertNotIn("advanced_options", call_kwargs)
-        self.assertEqual("Alice", call_kwargs["speaker"])
-        self.assertEqual("Calm", call_kwargs["instruct"])
-        self.assertEqual("dry", call_kwargs["character_style"])
+        self.assertEqual({"api_name": "/generate_voice_clone", "ref_audio": reference, "ref_text": "reference",
+                          "text": "target", "language": "English", "use_xvector_only": False,
+                          "model_size": "1.7B", "max_chunk_chars": 200, "chunk_gap": 0, "seed": 3}, call_kwargs)
+        # Clone delivery stays inert in this build: main refuses the new fields.
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            capabilities.build_compatible_call(
+                "http://fixture", metadata,
+                (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3),
+                {"api_name": "/generate_voice_clone", "speaker": "Alice"})
 
 
     def test_v1_custom_ignores_optional_field_name_from_another_operation(self):
@@ -257,47 +267,40 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         custom_report = capabilities.build_capability_report("http://fixture", custom_metadata)["operations"]["custom"]
         self.assertNotIn("optional_parameters", custom_report)
         self.assertNotIn("features", custom_report)
-        custom_args, custom_kwargs = capabilities.build_compatible_call(
-            "http://fixture", custom_metadata, (),
-            {"api_name": "/generate_custom_voice", "text": "hello", "language": "English",
-             "speaker": "Ryan", "instruct": "Quiet.", "model_size": "1.7B"})
-        self.assertEqual((), custom_args)
-        self.assertEqual(-1, custom_kwargs["seed"])
+        # Main requires the renderer to submit seed; the default is left to Gradio.
+        with self.assertRaisesRegex(ValueError, "missing: seed"):
+            capabilities.build_compatible_call(
+                "http://fixture", custom_metadata, (),
+                {"api_name": "/generate_custom_voice", "text": "hello", "language": "English",
+                 "speaker": "Ryan", "instruct": "Quiet.", "model_size": "1.7B"})
         clone_entries = clone_parameters()[:-1] + [parameter("seed", "int", default=4, use_default=True)]
         clone_metadata = schema(clone_entries=clone_entries)
         clone_report = capabilities.build_capability_report("http://fixture", clone_metadata)["operations"]["clone"]
         self.assertNotIn("optional_parameters", clone_report)
         self.assertIn("seed", clone_report["parameters"])
         reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
-        clone_args, clone_kwargs = capabilities.build_compatible_call(
-            "http://fixture", clone_metadata,
-            (reference, "reference", "target", "English", False, "1.7B", 200, 0),
-            {"api_name": "/generate_voice_clone"})
-        self.assertEqual(9, len(clone_args))
-        self.assertEqual(4, clone_args[-1])
-        self.assertEqual({"api_name": "/generate_voice_clone"}, clone_kwargs)
+        with self.assertRaisesRegex(ValueError, "missing: seed"):
+            capabilities.build_compatible_call(
+                "http://fixture", clone_metadata,
+                (reference, "reference", "target", "English", False, "1.7B", 200, 0),
+                {"api_name": "/generate_voice_clone"})
 
     def test_new_clone_field_without_default_is_reported_as_build_limitation(self):
         metadata = schema(clone_entries=clone_parameters() + [parameter("speaker", "str")])
         report = capabilities.build_capability_report("http://fixture", metadata)["operations"]["clone"]
+        # Main treats it as a required unknown parameter.
         self.assertEqual("unsupported", report["status"])
-        self.assertIn("speaker", report["parameters"])
-        self.assertIn("speaker", report["missing"])
-        self.assertNotIn("speaker", report["optional_parameters"])
-        self.assertIn("cannot supply", report["error"])
+        self.assertNotIn("speaker", report["parameters"])
+        self.assertEqual(["speaker"], report["missing"])
+        self.assertNotIn("optional_parameters", report)
+        self.assertIn("required unknown parameters", report["error"])
         reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
-        base = {"api_name": "/generate_voice_clone"}
-        with self.assertRaisesRegex(ValueError, "missing: speaker"):
-            capabilities.build_compatible_call(
-                "http://fixture", metadata,
-                (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3), base)
-        call_args, call_kwargs = capabilities.build_compatible_call(
-            "http://fixture", metadata,
-            (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3),
-            dict(base, speaker="Alice"))
-        self.assertEqual(10, len(call_args))
-        self.assertEqual("Alice", call_args[-1])
-        self.assertEqual({"api_name": "/generate_voice_clone"}, call_kwargs)
+        for extra in ({}, {"speaker": "Alice"}):
+            with self.assertRaisesRegex(ValueError, "required unknown parameters"):
+                capabilities.build_compatible_call(
+                    "http://fixture", metadata,
+                    (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3),
+                    dict({"api_name": "/generate_voice_clone"}, **extra))
 
     def test_clone_delivery_feature_stays_false_and_declared_fields_remain_listed(self):
         metadata = schema(clone_entries=clone_parameters(optional_clone=True),
@@ -306,7 +309,7 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         clone = report["operations"]["clone"]
         self.assertEqual("supported", clone["status"])
         self.assertEqual(["speaker", "instruct", "character_style"], clone["optional_parameters"])
-        self.assertEqual(["speaker", "instruct", "character_style"], clone["parameters"][-3:])
+        self.assertEqual(["ref_audio", "ref_text", "text", "language", "use_xvector_only", "model_size", "max_chunk_chars", "chunk_gap", "seed"], clone["parameters"])
         self.assertFalse(clone["features"]["per_line_instruct"])
         self.assertFalse(clone["features"]["speaker_name"])
         self.assertTrue(report["operations"]["custom"]["features"]["per_line_instruct"])
@@ -460,11 +463,11 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
             {"api_name": "/generate_custom_voice", "text": "Synthetic line.", "language": "English",
              "speaker": "Riley", "instruct": "Quiet.", "model_size": "1.7B", "seed": 0})
         self.assertEqual("English", nullable_kwargs["language"])
-        _, omitted_kwargs = capabilities.build_compatible_call(
-            "http://fixture", nullable_metadata, (),
-            {"api_name": "/generate_custom_voice", "text": "Synthetic line.", "speaker": "Riley",
-             "instruct": "Quiet.", "model_size": "1.7B", "seed": 0})
-        self.assertIsNone(omitted_kwargs["language"])
+        with self.assertRaisesRegex(ValueError, "missing: language"):
+            capabilities.build_compatible_call(
+                "http://fixture", nullable_metadata, (),
+                {"api_name": "/generate_custom_voice", "text": "Synthetic line.", "speaker": "Riley",
+                 "instruct": "Quiet.", "model_size": "1.7B", "seed": 0})
 
         invalid_design = schema(design_endpoint="/voice_design", design_entries=[
             parameter("description", "str"), parameter("sample_text", "str"),
@@ -511,17 +514,17 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         malformed_custom_sibling = schema(design_endpoint="/voice_design", design_entries=design_parameters())
         malformed_custom_sibling["named_endpoints"]["/custom_voice"] = None
         sibling_report = capabilities.build_capability_report("http://fixture", malformed_custom_sibling)
-        self.assertEqual("supported", sibling_report["operations"]["custom"]["status"], sibling_report)
-        self.assertEqual("/generate_custom_voice", sibling_report["operations"]["custom"]["endpoint"])
-        self.assertEqual("supported", sibling_report["operations"]["design"]["status"])
+        # A non-object custom alias body is main's whole-schema malformed report.
+        self.assertEqual({"unknown"}, {operation["status"] for operation in sibling_report["operations"].values()})
+        self.assertEqual(capabilities.MALFORMED_ERROR, sibling_report["operations"]["custom"]["error"])
         top_level = capabilities.build_capability_report("http://fixture", {"named_endpoints": None})
         self.assertEqual({"unknown"}, {operation["status"] for operation in top_level["operations"].values()})
 
     def test_required_design_model_uses_legacy_fallback_or_reports_route_unavailable(self):
         cases = (
             ("model_size", parameter("model_size", "str", enum=["1.7B"]), "model_size", "1.7B"),
-            ("model_id", parameter("model_id", "str", enum=[capabilities.MODEL_IDS["design"]]),
-             "model_id", capabilities.MODEL_IDS["design"]),
+            ("model_id", parameter("model_id", "str", enum=[capabilities.DESIGN_MODEL_ID]),
+             "model_id", capabilities.DESIGN_MODEL_ID),
         )
         for name, entry, expected_key, expected_value in cases:
             with self.subTest(name=name):
@@ -546,42 +549,27 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
                 {"api_name": "/generate_voice_design", "description": "Synthetic narrator",
                  "sample_text": "Synthetic line."})
 
-    def test_undeclared_model_size_is_optional_with_and_without_design_alias(self):
+    def test_undeclared_model_size_keeps_main_custom_clone_rule_with_and_without_design_alias(self):
         custom_entries = [item for item in custom_parameters() if item["parameter_name"] != "model_size"]
         clone_entries = clone_parameters(omit_model=True)
         legacy = schema(custom_entries=custom_entries, clone_entries=clone_entries)
         with_design = schema(custom_entries=custom_entries, clone_entries=clone_entries,
                              design_endpoint="/voice_design", design_entries=design_parameters())
-        for name, metadata, is_legacy in (("legacy-only", legacy, True), ("with-design", with_design, False)):
+        main_rows = capabilities.build_capability_report("http://fixture", legacy)["operations"]
+        for name, metadata in (("legacy-only", legacy), ("with-design", with_design)):
             with self.subTest(name=name):
                 report = capabilities.build_capability_report("http://fixture", metadata)
                 for operation in ("custom", "clone"):
                     operation_report = report["operations"][operation]
-                    self.assertEqual("supported", operation_report["status"], operation_report)
-                    self.assertEqual([], operation_report["missing"])
-                    self.assertNotIn("model_size", operation_report["parameters"])
-                    if is_legacy:
-                        self.assertEqual({"status", "endpoint", "adapter", "parameters", "missing", "error"},
-                                         set(operation_report))
-                    else:
-                        self.assertIn("optional_parameters", operation_report)
-                        self.assertIn("features", operation_report)
-                _, custom_kwargs = capabilities.build_compatible_call(
-                    "http://fixture", metadata, (),
-                    {"api_name": "/generate_custom_voice", "text": "Synthetic line.", "language": "English",
-                     "speaker": "Riley", "instruct": "Quiet.", "seed": 0})
-                self.assertEqual({"api_name": "/generate_custom_voice", "text": "Synthetic line.",
-                                  "language": "English", "speaker": "Riley", "instruct": "Quiet.",
-                                  "seed": 0}, custom_kwargs)
-                reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
-                clone_args, clone_kwargs = capabilities.build_compatible_call(
-                    "http://fixture", metadata, (),
-                    {"api_name": "/generate_voice_clone", "ref_audio": reference, "ref_text": "reference",
-                     "text": "target", "language": "English", "use_xvector_only": False,
-                     "max_chunk_chars": 200, "chunk_gap": 0, "seed": 3})
-                self.assertEqual(8, len(clone_args))
-                self.assertEqual(reference, clone_args[0])
-                self.assertEqual({"api_name": "/generate_voice_clone"}, clone_kwargs)
+                    self.assertEqual("unsupported", operation_report["status"], operation_report)
+                    self.assertEqual(["model_size"], operation_report["missing"])
+                    # The design alias adds keys; it never changes main's fields.
+                    self.assertEqual(main_rows[operation], {key: operation_report[key] for key in main_rows[operation]})
+                with self.assertRaisesRegex(ValueError, "missing required parameters"):
+                    capabilities.build_compatible_call(
+                        "http://fixture", metadata, (),
+                        {"api_name": "/generate_custom_voice", "text": "Synthetic line.", "language": "English",
+                         "speaker": "Riley", "instruct": "Quiet.", "seed": 0})
 
     def test_two_valid_design_aliases_report_alias_conflict_and_keep_other_operations(self):
         metadata = schema(design_endpoint="/voice_design", design_entries=design_parameters())
@@ -606,6 +594,177 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
             {"api_name": "/generate_custom_voice", "text": "Synthetic line.", "language": "English",
              "speaker": "Riley", "instruct": "Quiet.", "model_size": "1.7B", "seed": 0})
         self.assertEqual("/generate_custom_voice", custom_kwargs["api_name"])
+
+
+class Round5MainParityTests(unittest.TestCase):
+    """#3029 round 5: custom and clone follow main's code; design never changes them."""
+
+    REFERENCE = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
+    CUSTOM_CALL = {"api_name": "/generate_custom_voice", "text": "Synthetic line.", "language": "English",
+                   "speaker": "Riley", "instruct": "Quiet.", "model_size": "1.7B", "seed": 0}
+
+    def clone_args(self):
+        return (self.REFERENCE, "reference", "target", "English", False, "1.7B", 200, 0, 3)
+
+    def test_model_free_sibling_alias_keeps_main_custom_and_clone_selection(self):
+        custom_free = [item for item in custom_parameters() if item["parameter_name"] != "model_size"]
+        clone_free = clone_parameters(omit_model=True)
+        for toggled in (False, True):
+            with self.subTest(operation="custom", toggled=toggled):
+                metadata = schema(custom_entries=custom_free if toggled else custom_parameters())
+                metadata["named_endpoints"]["/custom_voice"] = {"parameters": custom_parameters() if toggled else custom_free}
+                endpoint = "/custom_voice" if toggled else "/generate_custom_voice"
+                report = capabilities.build_capability_report("http://fixture", metadata)["operations"]["custom"]
+                self.assertEqual(("supported", endpoint, []), (report["status"], report["endpoint"], report["missing"]))
+                self.assertEqual(((), dict(self.CUSTOM_CALL, api_name=endpoint)),
+                                 capabilities.build_compatible_call("http://fixture", metadata, (), dict(self.CUSTOM_CALL)))
+            with self.subTest(operation="clone", toggled=toggled):
+                metadata = schema(clone_entries=clone_free if toggled else clone_parameters(),
+                                  design_endpoint="/voice_design", design_entries=design_parameters())
+                metadata["named_endpoints"]["/voice_clone"] = {"parameters": clone_parameters() if toggled else clone_free}
+                endpoint = "/voice_clone" if toggled else "/generate_voice_clone"
+                report = capabilities.build_capability_report("http://fixture", metadata)["operations"]["clone"]
+                self.assertEqual(("supported", endpoint, []), (report["status"], report["endpoint"], report["missing"]))
+                self.assertEqual((self.clone_args(), {"api_name": endpoint}), capabilities.build_compatible_call(
+                    "http://fixture", metadata, self.clone_args(), {"api_name": "/generate_voice_clone"}))
+
+    def test_over_limit_design_alias_is_design_only_unavailable(self):
+        oversized = design_parameters() + [parameter("provider_option_%d" % index, "str", default="", use_default=True)
+                                           for index in range(capabilities.MAX_PARAMETER_COUNT)]
+        metadata = schema(design_endpoint="/voice_design", design_entries=oversized)
+        report = capabilities.build_capability_report("http://fixture", metadata)
+        self.assertEqual("supported", report["operations"]["custom"]["status"])
+        self.assertEqual("supported", report["operations"]["clone"]["status"])
+        design = report["operations"]["design"]
+        self.assertEqual("unsupported", design["status"])
+        self.assertEqual("External TTS design endpoint exceeds the inspection limit (32 parameters).", design["error"])
+        self.assertNotIn("alias_conflict", design)
+        self.assertFalse(report["operations"]["custom"]["features"]["design_preview"])
+        self.assertEqual(((), self.CUSTOM_CALL),
+                         capabilities.build_compatible_call("http://fixture", metadata, (), dict(self.CUSTOM_CALL)))
+        with self.assertRaisesRegex(ValueError, "32 parameters"):
+            capabilities.build_compatible_call("http://fixture", metadata, (), {
+                "api_name": "/voice_design", "description": "Synthetic narrator", "sample_text": "Synthetic line."})
+        # A capped design alias beside a usable one leaves the usable one selected.
+        metadata["named_endpoints"]["/generate_voice_design"] = {"parameters": design_parameters()}
+        sibling = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
+        self.assertEqual(("supported", "/generate_voice_design"), (sibling["status"], sibling["endpoint"]))
+
+    def test_two_unusable_design_aliases_are_not_an_alias_conflict(self):
+        metadata = schema(design_endpoint="/voice_design",
+                          design_entries=design_parameters() + [parameter("unknown_required", "str")])
+        metadata["named_endpoints"]["/generate_voice_design"] = {
+            "parameters": design_parameters() + [parameter("another_required", "str")]}
+        design = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
+        self.assertEqual("unsupported", design["status"])
+        self.assertNotIn("alias_conflict", design)
+        self.assertNotIn("ambiguous", design["error"])
+        self.assertIn("/voice_design: External TTS endpoint is missing required parameters", design["error"])
+        self.assertIn("/generate_voice_design: External TTS endpoint is missing required parameters", design["error"])
+        self.assertEqual({"unknown_required", "another_required"}, set(design["missing"]))
+        # Control: two usable aliases are the conflict.
+        usable = schema(design_endpoint="/voice_design", design_entries=design_parameters())
+        usable["named_endpoints"]["/generate_voice_design"] = {"parameters": design_parameters()}
+        self.assertTrue(capabilities.build_capability_report("http://fixture", usable)["operations"]["design"]["alias_conflict"])
+
+    def test_preview_submission_rule_is_shared_by_inspection_and_call(self):
+        unconstrained = [item for item in design_parameters() if item["parameter_name"] != "instruct"]
+        kwargs = capabilities.design_preview_kwargs("Synthetic narrator", "Synthetic line.", language="", instruct="")
+        self.assertEqual({"api_name": "/generate_voice_design", "description": "Synthetic narrator",
+                          "sample_text": "Synthetic line.", "seed": -1}, kwargs)
+        cases = (
+            ("provider-default", parameter("instruct", "str", default="neutral", use_default=True, enum=["neutral", "bright"]), "supported", "neutral"),
+            ("required-free-text", parameter("instruct", "str"), "supported", ""),
+            ("required-choices", parameter("instruct", "str", enum=["neutral", "bright"]), "unsupported", None),
+            ("undeclared", None, "supported", None),
+        )
+        for name, entry, status, sent in cases:
+            with self.subTest(name=name):
+                metadata = schema(design_endpoint="/voice_design",
+                                  design_entries=unconstrained + ([entry] if entry else []))
+                design = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
+                self.assertEqual(status, design["status"], design)
+                if status == "unsupported":
+                    self.assertEqual(["instruct"], design["missing"])
+                    with self.assertRaisesRegex(ValueError, "does not supply: instruct"):
+                        capabilities.build_compatible_call("http://fixture", metadata, (), dict(kwargs))
+                    continue
+                _, call = capabilities.build_compatible_call("http://fixture", metadata, (), dict(kwargs))
+                if sent is None:
+                    self.assertNotIn("instruct", call)
+                else:
+                    self.assertEqual(sent, call["instruct"])
+        explicit = schema(design_endpoint="/voice_design", design_entries=unconstrained + [cases[0][1]])
+        with self.assertRaisesRegex(ValueError, "not an allowed value"):
+            capabilities.build_compatible_call("http://fixture", explicit, (), dict(kwargs, instruct="loud"))
+        self.assertEqual("bright", capabilities.build_compatible_call(
+            "http://fixture", explicit, (), dict(kwargs, instruct="bright"))[1]["instruct"])
+
+    def test_gradio_optional_clone_fields_keep_main_sdk_call_through_real_clone_dispatch(self):
+        import threading
+        import tempfile
+        from pathlib import Path
+        import gradio as gr
+        import gradio_client
+        import tts
+        from tests.test_external_design_preview import RealWorkerClient, WorkerSdk, _tone
+
+        def blocks(extra_name, component):
+            namespace = {}
+            exec("def generate_voice_clone(ref_audio, ref_text, text, language, use_xvector_only, model_size, "
+                 "max_chunk_chars, chunk_gap, seed, %s=None):\n    raise AssertionError('not called')\n" % extra_name,
+                 namespace)
+            generate_voice_clone = namespace["generate_voice_clone"]
+            with gr.Blocks(analytics_enabled=False) as demo:
+                reference = gr.Audio(type="filepath")
+                ref_text, text, language = [gr.Textbox() for _ in range(3)]
+                gr.Button("Clone").click(generate_voice_clone, [
+                    reference, ref_text, text, language, gr.Checkbox(), gr.Dropdown(["1.7B"], value="1.7B"),
+                    gr.Number(), gr.Number(), gr.Number(value=-1, precision=0), component()], gr.File(),
+                    api_name="generate_voice_clone")
+            return demo.get_api_info()
+
+        class CloneEngine:
+            _language = "English"
+            def __init__(self, client):
+                self.client = client
+            def _external_endpoint(self, url=None):
+                return self.client, threading.Lock()
+            def _save_external_prediction(self, prediction, output, cancelled, text):
+                with prediction:
+                    return Path(prediction[0]).is_file()
+
+        cases = (("instruct-null", "instruct", lambda: gr.Textbox(), None),
+                 ("speaker-int", "speaker", lambda: gr.Number(value=7, precision=0), 7),
+                 ("speaker-string", "speaker", lambda: gr.Textbox(value="server default"), "server default"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reference = root / "reference.wav"
+            reference.write_bytes(b"synthetic reference bytes")
+            audio = _tone(root / "provider.wav", rate=24000, frames=240)
+            for name, extra_name, component, default in cases:
+                with self.subTest(name=name):
+                    metadata = blocks(extra_name, component)
+                    declared = metadata["named_endpoints"]["/generate_voice_clone"]["parameters"][-1]
+                    self.assertEqual((extra_name, True, default), (declared["parameter_name"],
+                                     declared["parameter_has_default"], declared["parameter_default"]))
+                    sdk = WorkerSdk(metadata=metadata, audio_path=audio)
+                    engine = CloneEngine(RealWorkerClient(sdk, root / ("transport-" + name)))
+                    with patch.object(gradio_client, "handle_file", lambda path: {
+                            "path": path, "meta": {"_type": "gradio.FileData"}}):
+                        self.assertTrue(tts.TTSEngine._external_generate_clone(
+                            engine, "Synthetic clone line.", "Riley",
+                            {"Riley": {"ref_audio": str(reference), "ref_text": "Reference line."}},
+                            str(root / (name + ".wav"))))
+                    self.assertEqual(1, len(sdk.calls))
+                    args, kwargs = sdk.calls[0]
+                    self.assertEqual((), args)
+                    self.assertTrue(kwargs.pop("ref_audio")["path"].endswith("reference.wav"))
+                    # Main's exact call: keyword form, legacy fields only; Gradio fills the extra.
+                    self.assertEqual({"api_name": "/generate_voice_clone", "ref_text": "Reference line.",
+                                      "text": "Synthetic clone line.", "language": "English",
+                                      "use_xvector_only": False, "model_size": "1.7B", "max_chunk_chars": 200,
+                                      "chunk_gap": 0, "seed": -1}, kwargs)
 
 
 class CompatibleCallTests(unittest.TestCase):
@@ -776,39 +935,27 @@ class CompatibleCallTests(unittest.TestCase):
         self.assertEqual((), call_args)
         self.assertEqual({"description": "warm narrator", "sample_text": "Synthetic line.", "api_name": "/generate_voice_design"}, call_kwargs)
 
-    def test_clone_optional_fields_only_sent_when_declared(self):
+    def test_declared_clone_delivery_fields_never_change_main_clone_call(self):
         reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
-        metadata = schema(clone_entries=clone_parameters(optional_clone=True))
-        base = {"api_name": "/generate_voice_clone", "speaker": "Alice", "instruct": "Calm", "character_style": "dry"}
-        call_args, call_kwargs = capabilities.build_compatible_call(
-            "http://fixture", metadata,
-            (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3), base)
-        self.assertEqual((reference, "reference", "target", "English", False, "1.7B", 200, 0, 3, "Alice", "Calm", "dry"), call_args)
-        self.assertEqual({"api_name": "/generate_voice_clone"}, call_kwargs)
+        legacy_args = (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3)
+        main_kwargs = {"ref_audio": reference, "ref_text": "reference", "text": "target", "language": "English",
+                       "use_xvector_only": False, "model_size": "1.7B", "max_chunk_chars": 200,
+                       "chunk_gap": 0, "seed": 3, "api_name": "/generate_voice_clone"}
+        for name, entries in (("all", clone_parameters(optional_clone=True)),
+                              ("speaker-only", clone_parameters() + [parameter("speaker", "str", default="", use_default=True)])):
+            with self.subTest(name=name):
+                metadata = schema(clone_entries=entries)
+                # Main sends declared extras as Gradio defaults: keyword form, legacy fields only.
+                self.assertEqual(((), main_kwargs), capabilities.build_compatible_call(
+                    "http://fixture", metadata, legacy_args, {"api_name": "/generate_voice_clone"}))
+                with self.assertRaisesRegex(ValueError, "unknown parameter"):
+                    capabilities.build_compatible_call(
+                        "http://fixture", metadata, legacy_args,
+                        {"api_name": "/generate_voice_clone", "speaker": "Alice"})
         v1_args, v1_kwargs = capabilities.build_compatible_call(
-            "http://fixture", schema(),
-            (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3),
-            {"api_name": "/generate_voice_clone", "speaker": "Alice", "instruct": "Calm", "character_style": "dry"})
-        self.assertEqual(9, len(v1_args))
+            "http://fixture", schema(), legacy_args, {"api_name": "/generate_voice_clone"})
+        self.assertEqual(legacy_args, v1_args)
         self.assertEqual({"api_name": "/generate_voice_clone"}, v1_kwargs)
-        partial = schema(clone_entries=clone_parameters() + [parameter("speaker", "str", default="", use_default=True)])
-        partial_args, _ = capabilities.build_compatible_call(
-            "http://fixture", partial,
-            (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3),
-            {"api_name": "/generate_voice_clone", "speaker": "Alice", "instruct": "Calm"})
-        self.assertEqual(10, len(partial_args))
-        self.assertEqual("Alice", partial_args[-1])
-
-    def test_clone_omitted_declared_optional_fields_use_schema_defaults(self):
-        reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
-        metadata = schema(clone_entries=clone_parameters(optional_clone=True))
-        call_args, call_kwargs = capabilities.build_compatible_call(
-            "http://fixture", metadata,
-            (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3),
-            {"api_name": "/generate_voice_clone"})
-        self.assertEqual(12, len(call_args))
-        self.assertEqual(("", "", ""), call_args[-3:])
-        self.assertEqual({"api_name": "/generate_voice_clone"}, call_kwargs)
 
     def test_optional_canonical_design_parameters_are_never_missing(self):
         metadata = schema(design_endpoint="/generate_voice_design",
@@ -819,7 +966,7 @@ class CompatibleCallTests(unittest.TestCase):
         self.assertEqual([], report["operations"]["design"]["optional_parameters"])
 
 
-    def test_inference_uses_operation_specific_inputs_before_shared_fields(self):
+    def test_inference_keeps_main_custom_clone_and_uses_design_only_inputs(self):
         metadata = schema(clone_entries=clone_parameters(optional_clone=True),
                           design_endpoint="/voice_design", design_entries=design_parameters())
         reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
@@ -827,11 +974,10 @@ class CompatibleCallTests(unittest.TestCase):
             "http://fixture", metadata, (),
             {"ref_audio": reference, "ref_text": "reference", "text": "target",
              "language": "English", "use_xvector_only": False, "model_size": "1.7B",
-             "max_chunk_chars": 200, "chunk_gap": 0, "seed": 3,
-             "speaker": "Alice", "instruct": "Calm", "character_style": "dry"})
-        self.assertEqual(12, len(clone_args))
-        self.assertEqual(reference, clone_args[0])
-        self.assertEqual({"api_name": "/generate_voice_clone"}, clone_kwargs)
+             "max_chunk_chars": 200, "chunk_gap": 0, "seed": 3})
+        self.assertEqual((), clone_args)
+        self.assertEqual("/generate_voice_clone", clone_kwargs["api_name"])
+        self.assertNotIn("speaker", clone_kwargs)
         design_args, design_kwargs = capabilities.build_compatible_call(
             "http://fixture", metadata, (),
             {"description": "warm narrator", "sample_text": "Synthetic line."})
@@ -842,6 +988,19 @@ class CompatibleCallTests(unittest.TestCase):
                 "http://fixture", metadata, (),
                 {"api_name": "/generate_custom_voice", "ref_audio": reference})
 
+    def test_design_endpoint_does_not_change_positional_custom_inference(self):
+        positional = ("Synthetic line.", "English", "Riley", "Quiet.", "1.7B", 0)
+        expected = ((), {"text": "Synthetic line.", "language": "English", "speaker": "Riley",
+                         "instruct": "Quiet.", "model_size": "1.7B", "seed": 0,
+                         "api_name": "/generate_custom_voice"})
+        # Only custom is usable on these servers, so main infers custom.
+        bad_clone = clone_parameters() + [parameter("needed", "str")]
+        for name, metadata in (
+                ("v1", schema(clone_entries=bad_clone)),
+                ("with-design", schema(clone_entries=bad_clone, design_endpoint="/voice_design",
+                                       design_entries=design_parameters()))):
+            with self.subTest(name=name):
+                self.assertEqual(expected, capabilities.build_compatible_call("http://fixture", metadata, positional, {}))
 
 class ClientDispatchTests(unittest.TestCase):
     def test_new_methods_retire_worker_before_request_and_generic_predict_does_not(self):

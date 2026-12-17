@@ -268,7 +268,8 @@ class ExternalDesignPreviewTests(unittest.TestCase):
         self.assertEqual("Synthetic sample line.", call["sample_text"])
         self.assertEqual("English", call["language"])
         self.assertEqual(733, call["seed"])
-        self.assertEqual("", call["instruct"])
+        # The Designer supplies no instruction; unset fields are not sent.
+        self.assertIsNone(call["instruct"])
         self.assertTrue(client.predictions[0].closed)
         receipt_path = self.root / "design_preview_receipts" / (filename + ".json")
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -485,14 +486,14 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 self.assertEqual([], engine.local_calls)
 
     def test_design_preview_submits_compatible_legacy_model_for_required_model_through_real_worker(self):
-        from external_tts_capabilities import MODEL_IDS
+        from external_tts_capabilities import DESIGN_MODEL_ID
         cases = (
             ("model_size", [_worker_parameter("description"), _worker_parameter("sample_text"),
                             _worker_parameter("model_size", enum=["1.7B"])],
              "model_size", "1.7B"),
             ("model_id", [_worker_parameter("description"), _worker_parameter("sample_text"),
-                          _worker_parameter("model_id", enum=[MODEL_IDS["design"]])],
-             "model_id", MODEL_IDS["design"]),
+                          _worker_parameter("model_id", enum=[DESIGN_MODEL_ID])],
+             "model_id", DESIGN_MODEL_ID),
         )
         for name, entries, expected_key, expected_value in cases:
             with self.subTest(name=name):
@@ -561,6 +562,55 @@ class ExternalDesignPreviewTests(unittest.TestCase):
         self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
         receipts = self.root / "design_preview_receipts"
         self.assertFalse(receipts.exists() and any(receipts.iterdir()))
+
+    def _assert_local_refusal_without_prediction(self, sdk, engine, response):
+        self.assertEqual(400, response.status_code, response.text)
+        self.assertIn("design voices require local TTS mode", response.json()["detail"])
+        self.assertEqual(1, sdk.inspections)
+        self.assertEqual(0, sdk.predictions)
+        self.assertEqual(1, len(engine.local_calls))
+
+    def test_provider_instruct_default_reaches_provider_through_real_worker(self):
+        entries = [_worker_parameter("description"), _worker_parameter("sample_text"),
+                   _worker_parameter("instruct", default="neutral", use_default=True, enum=["neutral", "bright"])]
+        sdk = WorkerSdk(metadata=_worker_schema(entries), audio_path=self.audio_source)
+        engine = FakeExternalEngine(RealWorkerClient(sdk, self.root / "transport-instruct-default"))
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(1, sdk.predictions)
+        self.assertEqual("neutral", sdk.calls[0][1]["instruct"])
+        self.assertEqual([], engine.local_calls)
+        # A required instruction with choices the Designer cannot fill is design-unavailable.
+        required = entries[:2] + [_worker_parameter("instruct", enum=["neutral", "bright"])]
+        sdk = WorkerSdk(metadata=_worker_schema(required), audio_path=self.audio_source)
+        engine = FakeExternalEngine(RealWorkerClient(sdk, self.root / "transport-instruct-required"))
+        self._assert_local_refusal_without_prediction(
+            sdk, engine, self._post(engine, "/api/voice_design/preview", self._payload()))
+
+    def test_over_limit_design_alias_is_unavailable_and_custom_still_inspects(self):
+        from tests.test_external_tts_capabilities import custom_parameters
+        entries = [_worker_parameter("description"), _worker_parameter("sample_text")] + [
+            _worker_parameter("provider_option_%d" % index, default="", use_default=True) for index in range(32)]
+        sdk = WorkerSdk(metadata=_worker_schema(entries, custom_entries=custom_parameters()), audio_path=self.audio_source)
+        client = RealWorkerClient(sdk, self.root / "transport-oversize")
+        report = client.get_capabilities()
+        self.assertEqual("supported", report["operations"]["custom"]["status"])
+        self.assertEqual("unsupported", report["operations"]["design"]["status"])
+        sdk.inspections = 0
+        engine = FakeExternalEngine(client)
+        self._assert_local_refusal_without_prediction(
+            sdk, engine, self._post(engine, "/api/voice_design/preview", self._payload()))
+
+    def test_two_unusable_design_aliases_keep_the_unsupported_refusal(self):
+        base = [_worker_parameter("description"), _worker_parameter("sample_text")]
+        metadata = {"named_endpoints": {
+            "/generate_voice_design": {"parameters": base + [_worker_parameter("unknown_required")]},
+            "/voice_design": {"parameters": base + [_worker_parameter("another_required")]},
+        }}
+        sdk = WorkerSdk(metadata=metadata, audio_path=self.audio_source)
+        engine = FakeExternalEngine(RealWorkerClient(sdk, self.root / "transport-two-unusable"))
+        self._assert_local_refusal_without_prediction(
+            sdk, engine, self._post(engine, "/api/voice_design/preview", self._payload()))
 
     def test_disk_full_at_wav_publication_returns_507_and_cleans_staging(self):
         client = FakeClient(make_report(), str(self.audio_source))
