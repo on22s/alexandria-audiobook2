@@ -2604,8 +2604,11 @@ class AutoQuoteGateTests(unittest.TestCase):
                 # no sentence end between the elided word and the pause: the pause may be its speech
                 ("‘Ello she turned ‘…?’ He left." + later, ""),
                 ("'Ello she turned '…?' He left." + later, ""),
-                # an opener whose 500-character range ends before the pause cannot wrap it
+                # an opener whose 500-character range ends before the pause cannot wrap it: the
+                # range of an opener at 0 ends at 501, so a pause at 500 is inside and one at 501 is not
                 ("‘Tis late. " + "x " * 260 + "She turned. ‘…?’ He left." + later, ""),
+                ("‘Tis late. " + "a" * 488 + " ‘…?’ He left." + later, "elided"),
+                ("‘Tis late. " + "a" * 489 + " ‘…?’ He left." + later, ""),
                 # a quote opened in the range may close past it, around the pause
                 ("‘Tis late. " + "x " * 235 + "She said ‘Hi ‘…?’ and left.’ He went." + later, "ambiguous"),
                 ("‘Tis late. She said ‘Hi ‘…?’ and left.’ He went." + later, "ambiguous"),
