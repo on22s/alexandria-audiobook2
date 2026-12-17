@@ -4,7 +4,8 @@ The writer is stdlib only, so these need neither fermut nor Cosmic Ray: the
 fermut JSON and the Cosmic Ray session are built here. They pin the rules a
 scorer relies on: survival over executed mutants only, Cosmic Ray's upper-case
 enum names, fermut's dict-item drop keyed on the dropped item's line, and the
-WARNING (exit 3) when a tool ran nothing, was skipped or stopped early.
+WARNING (exit 3) when a tool ran nothing, was skipped or stopped early, and
+the list of first-pass kills that the one-at-a-time recheck did not repeat.
 
 AA2_MUTATION_REPORT_PY may name another copy of the writer (the wrapper's
 self-test uses it to test the copy it was run with).
@@ -195,6 +196,67 @@ class CosmicRayTests(unittest.TestCase):
         self.assertEqual((c["executed"], c["killed"], c["pending"], c["planned"]), (1, 1, 1, 2))
 
 
+FAIL_310 = """..F
+======================================================================
+FAIL: test_checked (tests.test_calc.CalcTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/s/app/tests/test_calc.py", line 9, in test_checked
+    self.assertEqual(calc.checked(5), 6)
+AssertionError: 5 != 6
+
+======================================================================
+ERROR: test_table (tests.test_calc.CalcTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+KeyError: 'a'
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.001s
+
+FAILED (failures=1, errors=1)
+"""
+
+CHAINED_312 = """E
+======================================================================
+ERROR: test_load (tests.test_x.LoadTests.test_load)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/s/app/x.py", line 3, in load
+    return int(v)
+           ^^^^^^
+ValueError: invalid literal for int() with base 10: 'x'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/s/app/tests/test_x.py", line 5, in test_load
+    x.load("x")
+RuntimeError: cannot load 'x'
+
+----------------------------------------------------------------------
+Ran 1 test in 0.001s
+"""
+
+
+class FirstFailureTests(unittest.TestCase):
+    """The failing test a kill names: what the scorer reads for each flipped mutant."""
+
+    def test_first_failing_test_and_its_error_line(self):
+        self.assertEqual(report.first_failure(FAIL_310),
+                         "FAIL: test_checked (tests.test_calc.CalcTests): AssertionError: 5 != 6")
+
+    def test_chained_traceback_gives_the_last_exception(self):
+        self.assertEqual(report.first_failure(CHAINED_312),
+                         "ERROR: test_load (tests.test_x.LoadTests.test_load): RuntimeError: cannot load 'x'")
+
+    def test_timeout_and_output_without_a_unittest_failure(self):
+        self.assertEqual(report.first_failure("timeout\n"), "timeout")
+        self.assertEqual(report.first_failure("Segmentation fault\n\n"),
+                         "no unittest failure in the output; last line: Segmentation fault")
+        self.assertEqual(report.first_failure(""), "no output")
+
+
 class ReportTests(unittest.TestCase):
     """main() end to end: the merged list, the WARNING lines and the exit code."""
 
@@ -272,6 +334,52 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertIn("WARNING: Cosmic Ray failed: cosmic-ray exec exit 3", text)
         self.assertIn("executed 1  killed 0  survived 1", text)
+
+
+    def write_first_kills(self, scope, kills):
+        path = self.dir / "first_kills.json"
+        path.write_text(json.dumps({"scope": scope, "kills": kills}), encoding="utf-8")
+        return path
+
+    def test_flipped_kills_are_listed_with_the_first_failure(self):
+        # job0 killed again (confirmed), job1 passed on the recheck (a flip),
+        # job2 killed only once and never rechecked: no first-kills entry.
+        first = self.write_first_kills("parallel", {"job0": FAIL_310, "job1": FAIL_310})
+        rc, text, err = self.run_main(
+            [_fermut_outcome("killed", self.file)],
+            [(2, "NORMAL", "KILLED", ""), (4, "NORMAL", "SURVIVED", ""), (5, "NORMAL", "SURVIVED", "")],
+            "--cosmic-ray-first-kills", str(first))
+        self.assertEqual(rc, 0, text)  # the counts after the recheck are complete
+        self.assertIn("kill recheck (every kill of the parallel pass), one mutant at a time after the first pass: "
+                      "rechecked 2, confirmed 1, flipped to survived 1 (counted as survivors), not rerun 0", text)
+        flip = ("app/pkg/calc.py:4 [core/NumberReplacer #1] first run: "
+                "FAIL: test_checked (tests.test_calc.CalcTests): AssertionError: 5 != 6")
+        self.assertIn(f"FLIPPED {flip}", text)
+        self.assertNotIn("FLIPPED app/pkg/calc.py:5", text)
+        self.assertIn(f"mutation_changed: flipped on the kill recheck: {flip}", err)
+        self.assertIn("executed 3 of 3 planned  killed 1", text)
+        data = json.loads((self.dir / "survivors.json").read_text(encoding="utf-8"))
+        self.assertEqual([f["job"] for f in data["cosmic_ray"]["recheck"]["flipped"]], ["job1"])
+
+    def test_kills_the_recheck_never_reran_are_a_warning(self):
+        first = self.write_first_kills("timeouts", {"job0": "timeout", "job1": "timeout"})
+        rc, text, _ = self.run_main(
+            [_fermut_outcome("killed", self.file)],
+            [(2, "NORMAL", "KILLED", "timeout"), (4, None, None, None)],
+            "--cosmic-ray-first-kills", str(first),
+            "--cosmic-ray-status", "incomplete: stopped at the AA2_MUTATION_CR_MAX_SECS cap of 60s during the kill recheck")
+        self.assertEqual(rc, 3)
+        self.assertIn("kill recheck (every timeout kill of the serial pass)", text)
+        self.assertIn("rechecked 2, confirmed 1, flipped to survived 0 (counted as survivors), not rerun 1", text)
+        self.assertIn("WARNING: Cosmic Ray: 1 first-pass kills were not rerun by the recheck; "
+                      "they are counted as pending, not as killed", text)
+        self.assertIn("killed 1 (of which by timeout 1)", text)
+
+    def test_no_recheck_file_means_no_recheck_section(self):
+        rc, text, _ = self.run_main([_fermut_outcome("killed", self.file)], [(2, "NORMAL", "KILLED", "")],
+                                    "--cosmic-ray-first-kills", str(self.dir / "absent.json"))
+        self.assertEqual(rc, 0)
+        self.assertNotIn("kill recheck", text)
 
 
 if __name__ == "__main__":

@@ -54,13 +54,22 @@
 #                              This box: keep N within the process limit.
 #                              A many-core box (Thunder) can take 14.
 #                              Parallel load makes some tests fail now and
-#                              then, so every killed mutant runs once more and
-#                              counts as killed only if it is killed again.
-#   AA2_MUTATION_CR_MAX_SECS   wall-clock cap on Cosmic Ray exec (default 3600,
-#                              0 = none). At the cap the run stops, and the
-#                              report gives executed of planned and a WARNING.
-#                              Before exec the wrapper prints an estimate:
-#                              mutants x unittest baseline / workers.
+#                              then. So after the parallel pass the workers
+#                              stop and every kill runs again ON ITS OWN (local
+#                              distributor, nothing else of this run running),
+#                              with a timeout from a baseline measured at that
+#                              moment. Only a mutant killed again counts as
+#                              killed; the report lists every one that flipped,
+#                              with the test that failed it on the first pass.
+#   AA2_MUTATION_CR_MAX_SECS   wall-clock cap on Cosmic Ray exec, recheck
+#                              included (default 3600, 0 = none). At the cap
+#                              the run stops, and the report gives executed of
+#                              planned and a WARNING. Before exec the wrapper
+#                              prints an estimate: mutants x unittest baseline
+#                              / workers, plus the recheck's worst case. The
+#                              baseline is measured once, under whatever load
+#                              the box has then: on a shared box (Thunder),
+#                              check `uptime` before trusting the estimate.
 #   AA2_MUTATION_KEEP=1        keep the scratch tree for debugging
 #
 # Setup traps this script handles (each one failed in the 2026-12-17 trials):
@@ -77,7 +86,10 @@
 #     fermut, and the wrapper checks the named modules are back to the head
 #     version after each tool.
 #   * Cosmic Ray needs a fixed timeout: max(30 s, 6 x the measured unittest
-#     baseline).
+#     baseline). Load can still push a survivor past it, so a serial run reruns
+#     its timeout kills on their own with a timeout from a fresh baseline.
+#   * Cosmic Ray keeps only the test command's stdout: the test command is a
+#     script that runs unittest with 2>&1, so a kill names its failing test.
 #   * Cosmic Ray's survival rate counts executed mutants only (the git filter
 #     marks the rest SKIPPED).
 #   PYTHONDONTWRITEBYTECODE=1 and PYTHONHASHSEED=0 are exported; every tool run
@@ -382,7 +394,8 @@ run_group_capped() {
 keep_evidence() {
     mkdir -p "$report_dir"
     rm -f "$report_dir"/report.txt "$report_dir"/survivors.json "$report_dir"/*.log "$report_dir"/lane.diff \
-        "$report_dir"/fermut.json "$report_dir"/cosmic-ray.sqlite "$report_dir"/cosmic-ray.toml
+        "$report_dir"/fermut.json "$report_dir"/cosmic-ray.sqlite "$report_dir"/cosmic-ray.toml \
+        "$report_dir"/cosmic-ray-recheck.toml "$report_dir"/cosmic_ray_first_kills.json "$report_dir"/run_tests.sh
     cp -a "$OUT/." "$report_dir/"
 }
 
@@ -547,17 +560,154 @@ cr_rechecked=n/a
 cr_flips=n/a
 cr_timeout=n/a
 cr_estimate=n/a
+cr_recheck_baseline=n/a
+cr_recheck_timeout=n/a
+cr_recheck_secs=n/a
 cr_status="skipped: AA2_MUTATION_TOOLS=$tools_sel"
 CRDB=$OUT/cosmic-ray.sqlite
+FIRST_KILLS=$OUT/cosmic_ray_first_kills.json
+# The rows a recheck reruns: every kill of a parallel pass (load from the
+# other workers can fail a test), every timeout of a serial one (load from
+# outside can push a survivor past the timeout).
+if [ "$cr_workers" -gt 0 ]; then
+    recheck_scope=parallel
+    recheck_where="upper(test_outcome) = 'KILLED'"
+else
+    recheck_scope=timeouts
+    recheck_where="upper(test_outcome) = 'KILLED' and trim(output) = 'timeout'"
+fi
+
+# cr_count: how many result rows match $recheck_where.
+cr_count() {
+    "$TOOLS_PY" - "$CRDB" "$recheck_where" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+print(db.execute("select count(*) from work_results where " + sys.argv[2]).fetchone()[0])
+PY
+}
+
+# cr_left: seconds left under the cap (0 = no cap; -1 = spent).
+cr_left() {
+    if [ "$cr_cap" = 0 ]; then
+        echo 0
+    else
+        local left=$(( cr_cap - ($(date +%s) - t0) ))
+        [ "$left" -gt 0 ] || left=-1
+        echo "$left"
+    fi
+}
+
+# write_cr_toml <file> <timeout> <distributor block>
+write_cr_toml() {
+    cat > "$1" <<TOML
+[cosmic-ray]
+module-path = [${mod_list%, }]
+timeout = $2
+excluded-modules = []
+test-command = '$OUT/run_tests.sh'
+
+[cosmic-ray.distributor]
+$3
+
+[cosmic-ray.filters.git-filter]
+branch = 'mutation-base'
+TOML
+}
+
+# cr_recheck: rerun the first pass's kills in $recheck_where one at a time,
+# after the parallel workers have stopped: the local distributor in the
+# scratch, nothing else of this run running, and a timeout from a unittest
+# baseline measured now. A kill counts only if it repeats. Sets cr_status
+# when the recheck cannot finish.
+cr_recheck() {
+    local n left t1 rc=0
+    n=$(cr_count)
+    cr_rechecked=$n
+    cr_flips=0
+    [ "$n" -gt 0 ] || return 0
+    left=$(cr_left)
+    if [ "$left" = -1 ]; then
+        cr_status="incomplete: the AA2_MUTATION_CR_MAX_SECS cap of ${cr_cap}s was spent before the kill recheck; $n kills were not rechecked and may be false"
+        return 0
+    fi
+    modules_unchanged || fail_keep cosmic_ray_exec.log "Cosmic Ray left a named module mutated in the scratch"
+    t1=$(date +%s.%N)
+    if ! run_group "$OUT/recheck_baseline_unittest.log" "$REPO/app" "$TEST_PY" -m unittest "${test_modules[@]}"; then
+        tail -n 30 "$OUT/recheck_baseline_unittest.log" >&2
+        cr_status="failed: the unittest baseline before the kill recheck failed; $n kills were not rechecked; see recheck_baseline_unittest.log"
+        return 0
+    fi
+    cr_recheck_baseline=$(elapsed "$t1")
+    cr_recheck_timeout=$("$TOOLS_PY" -c "import sys; print(max(30.0, round(6 * float(sys.argv[1]), 1)))" "$cr_recheck_baseline")
+    left=$(cr_left)
+    if [ "$left" = -1 ]; then
+        cr_status="incomplete: the AA2_MUTATION_CR_MAX_SECS cap of ${cr_cap}s was spent before the kill recheck; $n kills were not rechecked and may be false"
+        return 0
+    fi
+    write_cr_toml "$OUT/cosmic-ray-recheck.toml" "$cr_recheck_timeout" 'name = "local"'
+    # Keep each first-pass kill's output (it names the failing test), then
+    # drop its result so exec runs it again.
+    "$TOOLS_PY" - "$CRDB" "$FIRST_KILLS" "$recheck_scope" "$recheck_where" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+rows = db.execute("select job_id, output from work_results where " + sys.argv[4]).fetchall()
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump({"scope": sys.argv[3], "kills": {job: output or "" for job, output in rows}}, f, indent=1)
+db.executemany("delete from work_results where job_id = ?", [(job,) for job, _ in rows])
+db.commit()
+PY
+    say "Cosmic Ray: rerunning the $n first-pass kills ($recheck_scope) one at a time; baseline now ${cr_recheck_baseline}s, timeout ${cr_recheck_timeout}s"
+    t1=$(date +%s)
+    run_group_capped "$left" "$OUT/cosmic_ray_recheck.log" "$REPO/app" \
+        "$TOOLS_BIN/cosmic-ray" exec "$OUT/cosmic-ray-recheck.toml" "$CRDB" || rc=$?
+    cr_recheck_secs=$(( $(date +%s) - t1 ))
+    if [ "$capped" = 1 ]; then
+        # Stopped mid-mutant: the local distributor may have left the module edited.
+        restore_modules
+        cr_status="incomplete: stopped at the AA2_MUTATION_CR_MAX_SECS cap of ${cr_cap}s during the kill recheck"
+    elif [ "$rc" != 0 ]; then
+        tail -n 30 "$OUT/cosmic_ray_recheck.log" >&2
+        cr_status="failed: cosmic-ray exec (kill recheck) exit $rc; see cosmic_ray_recheck.log"
+    fi
+    cr_flips=$("$TOOLS_PY" - "$CRDB" "$FIRST_KILLS" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+ids = list(json.load(open(sys.argv[2], encoding="utf-8"))["kills"])
+print(sum(1 for i in ids for (o,) in db.execute("select test_outcome from work_results where job_id = ?", (i,))
+          if (o or "").upper() == "SURVIVED"))
+PY
+)
+    say "Cosmic Ray: $cr_flips of $n first-pass kills survived the recheck; the report lists them"
+}
+
 if [ "$run_cr" = 1 ]; then
     cr_timeout=$("$TOOLS_PY" -c "import sys; print(max(30.0, round(6 * float(sys.argv[1]), 1)))" "$unittest_secs")
     mod_list=$(printf "'%s', " "${modules[@]}")
-    printf -v test_cmd '%q -m unittest' "$TEST_PY"
+    # The test command. Cosmic Ray keeps only stdout, so 2>&1 keeps the
+    # failing test's name and error. Cosmic Ray starts each test in a new
+    # session, outside the group the wrapper stops at the cap; the parent-death
+    # signal (Linux) ends the test when Cosmic Ray or its worker is gone.
+    {
+        echo '#!/usr/bin/env bash'
+        echo '# Written by tools/mutation_changed.sh: the Cosmic Ray test command.'
+        printf 'exec %q -c %q "$PPID" %q -m unittest %s 2>&1\n' "$TEST_PY" '
+import ctypes, os, signal, sys
+try:
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+except (AttributeError, OSError):
+    pass
+if os.getppid() != int(sys.argv[1]):
+    sys.exit("the Cosmic Ray process that started this test is gone")
+os.execv(sys.argv[2], sys.argv[2:])
+' "$TEST_PY" "${test_modules[*]}"
+    } > "$OUT/run_tests.sh"
+    chmod +x "$OUT/run_tests.sh"
     cr_status=ran
     t0=$(date +%s)
     # Parallel mode: one scratch copy per worker, each worker an http server
     # on 127.0.0.1 (cosmic-ray's own http-worker listens on every interface).
     worker_urls=
+    worker_specs=()
     if [ "$cr_workers" -gt 0 ]; then
         ports=$("$TOOLS_PY" - "$cr_workers" <<'PY'
 import socket, sys
@@ -598,23 +748,50 @@ app.add_routes([web.post("/", handle_mutate_and_test)])
 web.run_app(app, host="127.0.0.1", port=int(sys.argv[1]))
 ' "$port"
             groups+=("$child")
+            worker_specs+=("$port:$child")
             child=
             worker_urls="$worker_urls'http://127.0.0.1:$port', "
         done
-        # shellcheck disable=SC2086
-        "$TOOLS_PY" - $ports <<'PY' || { stop_workers; fail_keep cosmic_ray_worker1.log "a Cosmic Ray worker did not start"; }
-import socket, sys, time
+        # Wait until every worker listens; name the first one that exits or
+        # does not listen within 60 s.
+        bad_worker=$("$TOOLS_PY" - "${worker_specs[@]}" <<'PY'
+import os, socket, sys, time
+
+
+def alive(pid):
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return not os.path.isdir("/proc/self") and _signal_alive(pid)
+
+
+def _signal_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
 deadline = time.monotonic() + 60
-for port in map(int, sys.argv[1:]):
+for i, spec in enumerate(sys.argv[1:], 1):
+    port, pid = map(int, spec.split(":"))
     while True:
         try:
             socket.create_connection(("127.0.0.1", port), timeout=1).close()
             break
         except OSError:
-            if time.monotonic() > deadline:
-                sys.exit(f"worker on port {port} is not listening")
+            if not alive(pid) or time.monotonic() > deadline:
+                print(f"{i} {port}")
+                sys.exit(1)
             time.sleep(0.2)
 PY
+) || {
+            stop_workers
+            read -r bad_i bad_port <<< "${bad_worker:-? ?}"
+            fail_keep "cosmic_ray_worker$bad_i.log" "Cosmic Ray worker $bad_i (port $bad_port) exited or did not listen within 60s"
+        }
         distributor="name = \"http\"
 
 [cosmic-ray.distributor.http]
@@ -622,19 +799,7 @@ worker-urls = [${worker_urls%, }]"
     else
         distributor='name = "local"'
     fi
-    cat > "$OUT/cosmic-ray.toml" <<TOML
-[cosmic-ray]
-module-path = [${mod_list%, }]
-timeout = $cr_timeout
-excluded-modules = []
-test-command = '$test_cmd ${test_modules[*]}'
-
-[cosmic-ray.distributor]
-$distributor
-
-[cosmic-ray.filters.git-filter]
-branch = 'mutation-base'
-TOML
+    write_cr_toml "$OUT/cosmic-ray.toml" "$cr_timeout" "$distributor"
     if ! run_group "$OUT/cosmic_ray_init.log" "$REPO/app" "$TOOLS_BIN/cosmic-ray" init "$OUT/cosmic-ray.toml" "$CRDB"; then
         tail -n 30 "$OUT/cosmic_ray_init.log" >&2
         cr_status="failed: cosmic-ray init; see cosmic_ray_init.log"
@@ -651,60 +816,31 @@ PY
 )
         cr_estimate=$("$TOOLS_PY" -c "import sys; print(round(int(sys.argv[1]) * float(sys.argv[2]) / max(1, int(sys.argv[3]))))" \
             "$planned" "$unittest_secs" "$cr_workers")
-        say "Cosmic Ray: $planned mutants to run; estimate ${cr_estimate}s ($planned x ${unittest_secs}s baseline / $(( cr_workers > 0 ? cr_workers : 1 )) worker(s)); cap ${cr_cap}s (0 = none)"
+        recheck_note=
+        if [ "$cr_workers" -gt 0 ]; then
+            recheck_note="; the serial kill recheck adds up to $("$TOOLS_PY" -c "import sys; print(round(int(sys.argv[1]) * float(sys.argv[2])))" "$planned" "$unittest_secs")s more"
+        fi
+        say "Cosmic Ray: $planned mutants to run; estimate ${cr_estimate}s ($planned x ${unittest_secs}s baseline / $(( cr_workers > 0 ? cr_workers : 1 )) worker(s))$recheck_note; cap ${cr_cap}s (0 = none)"
         if [ "$cr_cap" -gt 0 ] && [ "$cr_estimate" -gt "$cr_cap" ]; then
             say "WARNING: the estimate is over the cap; Cosmic Ray will stop at ${cr_cap}s with partial counts. Set AA2_MUTATION_CR_WORKERS on a many-core box, raise AA2_MUTATION_CR_MAX_SECS, or use AA2_MUTATION_TOOLS=fermut"
         fi
         exec_rc=0
         run_group_capped "$cr_cap" "$OUT/cosmic_ray_exec.log" "$REPO/app" \
             "$TOOLS_BIN/cosmic-ray" exec "$OUT/cosmic-ray.toml" "$CRDB" || exec_rc=$?
+        stop_workers
         if [ "$capped" = 1 ]; then
             # Stopped mid-mutant: the local distributor may have left the module edited.
             [ "$cr_workers" -gt 0 ] || restore_modules
             cr_status="incomplete: stopped at the AA2_MUTATION_CR_MAX_SECS cap of ${cr_cap}s"
+            unchecked=$(cr_count)
+            if [ "$unchecked" -gt 0 ]; then
+                cr_status="$cr_status; its $unchecked $([ "$recheck_scope" = parallel ] && echo kills || echo 'timeout kills') were not rechecked and may be false"
+            fi
         elif [ "$exec_rc" != 0 ]; then
             tail -n 30 "$OUT/cosmic_ray_exec.log" >&2
             cr_status="failed: cosmic-ray exec exit $exec_rc; see cosmic_ray_exec.log"
-        elif [ "$cr_workers" -gt 0 ]; then
-            # Under N parallel test runs some tests fail now and then: on
-            # routers/script.py, 3 runs of 14 workers each killed 2-3 mutants
-            # that every serial run keeps, a different set each time. A false
-            # kill hides a survivor, so every kill is run once more and only
-            # a mutant killed twice counts as killed.
-            "$TOOLS_PY" - "$CRDB" "$WORK/first_kills" <<'PY'
-import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-ids = [r[0] for r in db.execute("select job_id from work_results where upper(test_outcome) = 'KILLED'")]
-db.executemany("delete from work_results where job_id = ?", [(i,) for i in ids])
-db.commit()
-open(sys.argv[2], "w").write("\n".join(ids))
-PY
-            cr_rechecked=$(grep -c . "$WORK/first_kills" || true)
-            say "Cosmic Ray: running the $cr_rechecked killed mutants once more (parallel runs give false kills)"
-            left=0
-            if [ "$cr_cap" -gt 0 ]; then
-                left=$(( cr_cap - ($(date +%s) - t0) ))
-                [ "$left" -gt 0 ] || left=1
-            fi
-            exec_rc=0
-            run_group_capped "$left" "$OUT/cosmic_ray_recheck.log" "$REPO/app" \
-                "$TOOLS_BIN/cosmic-ray" exec "$OUT/cosmic-ray.toml" "$CRDB" || exec_rc=$?
-            if [ "$capped" = 1 ]; then
-                cr_status="incomplete: stopped at the AA2_MUTATION_CR_MAX_SECS cap of ${cr_cap}s during the kill recheck"
-            elif [ "$exec_rc" != 0 ]; then
-                tail -n 30 "$OUT/cosmic_ray_recheck.log" >&2
-                cr_status="failed: cosmic-ray exec (kill recheck) exit $exec_rc; see cosmic_ray_recheck.log"
-            else
-                cr_flips=$("$TOOLS_PY" - "$CRDB" "$WORK/first_kills" <<'PY'
-import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-ids = [i for i in open(sys.argv[2]).read().split() if i]
-print(sum(1 for i in ids for (o,) in db.execute("select test_outcome from work_results where job_id = ?", (i,))
-          if (o or "").upper() == "SURVIVED"))
-PY
-)
-                say "Cosmic Ray: $cr_flips of $cr_rechecked first-run kills survived the recheck"
-            fi
+        else
+            cr_recheck
         fi
     fi
     stop_workers
@@ -721,9 +857,10 @@ report_rc=0
 "$TOOLS_PY" "$HERE/mutation_changed_report.py" \
     --repo "$REPO" --fermut-json "$WORK/fermut.json" --cosmic-ray-db "$CRDB" \
     --fermut-status "$fermut_status" --cosmic-ray-status "$cr_status" "${note_args[@]}" \
+    --cosmic-ray-first-kills "$FIRST_KILLS" \
     --base-ref "$BASE_REF" --merge-base "$merge_base" --head "$head_sha" \
     --tests "${test_modules[*]}" --fermut-version "$fermut_v" --cosmic-ray-version "$cr_v" \
-    --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs cosmic_ray_workers=$cr_workers cosmic_ray_estimate=${cr_estimate}s cosmic_ray_cap=${cr_cap}s cosmic_ray_kills_rechecked=$cr_rechecked cosmic_ray_recheck_flips=$cr_flips" \
+    --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs cosmic_ray_workers=$cr_workers cosmic_ray_estimate=${cr_estimate}s cosmic_ray_cap=${cr_cap}s cosmic_ray_recheck_scope=${recheck_scope:-n/a} cosmic_ray_kills_rechecked=$cr_rechecked cosmic_ray_recheck_flips=$cr_flips cosmic_ray_recheck_baseline=${cr_recheck_baseline}s cosmic_ray_recheck_timeout=${cr_recheck_timeout}s cosmic_ray_recheck=${cr_recheck_secs}s" \
     --out "$OUT/report.txt" --json-out "$OUT/survivors.json" \
     "${modules[@]}" || report_rc=$?
 case "$report_rc" in

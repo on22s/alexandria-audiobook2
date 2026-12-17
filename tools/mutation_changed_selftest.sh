@@ -18,17 +18,25 @@
 #   * the default scratch goes under /var/tmp even when TMPDIR is set;
 #   * refusals: a report or tmp path inside the checkout, a tests/ module, no
 #     changed lines;
+#   * a reused report directory loses the files of an earlier run;
 #   * AA2_MUTATION_TOOLS=cosmic-ray with AA2_MUTATION_CR_WORKERS=2 gives the
-#     serial counts even when every first run in a worker fails (a flaky
-#     test; each kill is rechecked), the tests ran in the workers' copies
-#     (module copies private, the rest hard links on tmpfs), workers listen on
-#     127.0.0.1, the skipped tool and an unchanged named module are WARNINGs
+#     serial counts although a test fails whenever another test run is active
+#     (a load-dependent flake): the kills are rerun one at a time after the
+#     workers stop, survivors are never rerun, and every flip is listed with
+#     the failing test. The tests ran in the workers' copies (module copies
+#     private, the rest hard links on tmpfs), each worker had its own TMPDIR,
+#     workers listen on 127.0.0.1 and are waited for, the estimate divides by
+#     the workers, the skipped tool and an unchanged named module are WARNINGs
 #     (exit 3), and no worker survives;
-#   * AA2_MUTATION_CR_MAX_SECS stops Cosmic Ray, reports executed of planned and
-#     exits 3; a run where Cosmic Ray finds no mutant warns and exits 3;
+#   * AA2_MUTATION_CR_MAX_SECS stops Cosmic Ray, in the first pass and in the
+#     kill recheck, reports executed of planned and exits 3; a run where
+#     Cosmic Ray finds no mutant warns and exits 3;
+#   * a serial run reruns a timeout kill with a fresh baseline;
 #   * with stub tools: a Cosmic Ray crash keeps its log, its message and
-#     fermut's finished results; a tool that leaves the module edited is
-#     fatal; SIGTERM reaches every process in the tool's group;
+#     fermut's finished results, in the first pass and in the recheck; a
+#     tool that leaves the module edited is fatal; SIGTERM reaches every
+#     process in the tool's group, and one that ignores TERM gets KILL; a
+#     worker that dies at start is named;
 #   * SIGINT during a real fermut run stops its group and removes the scratch;
 #   * the report writer's unit tests (app/tests/test_mutation_changed_report.py)
 #     pass against this copy of the writer, when that file is beside tools/.
@@ -53,7 +61,8 @@ if [ ! -x "$PY" ] || [ ! -x "$(dirname "$PY")/fermut" ] || [ ! -x "$(dirname "$P
 fi
 export AA2_MUTATION_TOOLS_PYTHON=$PY AA2_MUTATION_TEST_PYTHON=$PY AA2_MUTATION_JOBS=2
 unset AA2_MUTATION_TOOLS AA2_MUTATION_CR_WORKERS AA2_MUTATION_CR_MAX_SECS AA2_MUTATION_TMP AA2_MUTATION_REPORT_DIR \
-    AA2_MUTATION_KEEP SELFTEST_MARK_DIR SELFTEST_SLOW STUB_FERMUT STUB_CR_EXEC
+    AA2_MUTATION_KEEP SELFTEST_MARK_DIR SELFTEST_SLOW SELFTEST_LOAD_FLAKE SELFTEST_RECHECK_SLOW \
+    SELFTEST_TIMEOUT_ONCE STUB_FERMUT STUB_CR_EXEC STUB_SLOW_WORKER STUB_DEAD_WORKER
 
 # Exact counts of the control run (fermut 0.9.3, cosmic-ray 8.9.0).
 FERMUT_EXECUTED=${SELFTEST_FERMUT_EXECUTED:-24}
@@ -92,25 +101,77 @@ make_repo() {
     cat > "$r/app/tests/test_calc.py" <<'EOF'
 import hashlib
 import os
+import tempfile
 import time
 import unittest
 
 from pkg import calc
 
+# Scratch runs (not in a worker): the first one is the baseline, so its
+# module is the head; any other module version there is a recheck mutant.
+
+
+def _hash():
+    with open(calc.__file__, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _is_mutant(d):
+    head = os.path.join(d, "head")
+    if not os.path.exists(head):
+        with open(head, "w") as f:
+            f.write(_hash())
+        return False
+    with open(head) as f:
+        return f.read() != _hash()
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
 
 def _mark():
+    path = os.path.abspath(calc.__file__)
+    in_worker = "/worker" in path
     d = os.environ.get("SELFTEST_MARK_DIR")
     if d:
         with open(os.path.join(d, str(os.getpid())), "w") as f:
-            f.write(os.path.abspath(calc.__file__))
-    flaky = os.environ.get("SELFTEST_FLAKY_ONCE")
-    if flaky and "/worker" in os.path.abspath(calc.__file__):
-        # A flaky test: fails the first run of each module version in a worker.
-        with open(calc.__file__, "rb") as f:
-            seen = os.path.join(flaky, hashlib.sha256(f.read()).hexdigest())
-        if not os.path.exists(seen):
-            open(seen, "w").close()
-            raise AssertionError("simulated flaky failure")
+            f.write(path)
+        with open(os.path.join(d, f"tmp.{os.getpid()}"), "w") as f:
+            f.write(tempfile.gettempdir())
+    load = os.environ.get("SELFTEST_LOAD_FLAKE")
+    if load:
+        # Mutants with an odd hash are immune to the flake, so their first
+        # result is real: one rerun after the first pass means a survivor was
+        # rerun, and it fails here.
+        odd = int(_hash()[-1], 16) % 2 == 1
+        if not in_worker:
+            if _is_mutant(load) and odd:
+                raise AssertionError("recheck trap: a mutant immune to the load flake ran again")
+        elif not odd:
+            me = f"active.{os.getpid()}"
+            open(os.path.join(load, me), "w").close()
+            try:
+                time.sleep(0.4)
+                others = [n for n in os.listdir(load)
+                          if n.startswith("active.") and n != me and _alive(int(n.split(".")[1]))]
+            finally:
+                os.remove(os.path.join(load, me))
+            if others:
+                raise AssertionError("simulated load flake: another test run was active")
+    slow = os.environ.get("SELFTEST_RECHECK_SLOW")
+    if slow and not in_worker and _is_mutant(slow):
+        with open(os.path.join(slow, f"sleeper.{os.getpid()}"), "w") as f:
+            f.write(str(os.getpid()))
+        time.sleep(60)
+    once = os.environ.get("SELFTEST_TIMEOUT_ONCE")
+    if once and not in_worker and _is_mutant(once) and not os.path.exists(os.path.join(once, "slept")):
+        open(os.path.join(once, "slept"), "w").close()
+        time.sleep(45)   # past the 30 s minimum timeout, once
     if os.environ.get("SELFTEST_SLOW"):
         time.sleep(float(os.environ["SELFTEST_SLOW"]))
 
@@ -179,7 +240,11 @@ groups_gone() {
 R=$T/repo1
 make_repo "$R"
 before=$(snapshot "$R")
-mkdir -p "$T/ramlike"
+mkdir -p "$T/ramlike" "$T/rep1"
+# A reused report directory: an earlier parallel run's files must not survive.
+for stale in cosmic_ray_first_kills.json cosmic-ray-recheck.toml cosmic_ray_recheck.log run_tests.sh; do
+    echo stale > "$T/rep1/$stale"
+done
 rc=0
 TMPDIR=$T/ramlike AA2_MUTATION_TMP=$T/tmp1 AA2_MUTATION_REPORT_DIR=$T/rep1 AA2_MUTATION_KEEP=1 \
     "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > "$T/run1.out" 2> "$T/run1.err" || rc=$?
@@ -191,6 +256,10 @@ scratch=$(find "$T/tmp1" -maxdepth 1 -name 'aa2-mutation-changed.*' -type d | he
 cmp -s "$R/app/pkg/calc.py" "$scratch/repo/app/pkg/calc.py" || fail "scratch module is not the head version"
 rm -rf "$scratch"
 [ -z "$(ls -A "$T/ramlike")" ] || fail "the run wrote into TMPDIR"
+for stale in cosmic_ray_first_kills.json cosmic-ray-recheck.toml cosmic_ray_recheck.log; do
+    [ ! -e "$T/rep1/$stale" ] || fail "a stale $stale from an earlier run stayed in the reused report dir"
+done
+grep -q '2>&1' "$T/rep1/run_tests.sh" || fail "the kept test command does not capture stderr"
 got=$(merged_lines "$T/rep1/report.txt")
 [ "$got" = "app/pkg/calc.py:10 app/pkg/calc.py:16 " ] || fail "merged survivor lines '$got', want lines 10 and 16"
 grep -q '^app/pkg/calc.py:10 | [^-].* | [^-]' "$T/rep1/report.txt" || fail "line 10 is not a survivor of both tools"
@@ -244,14 +313,60 @@ leftover=$(sed -n 's/.*scratch: \(.*\)$/\1/p' "$T/run2.err")
 [ ! -e "$leftover" ] || fail "the no-changes refusal left scratch behind: $leftover"
 note "refusals: report/tmp inside the checkout, tests/ module, bad tool name, no changed lines; scratch under /var/tmp"
 
+# --- Stub tools for sections 3 and 6. ---
+REAL_BIN=$(dirname "$PY")
+S=$T/stubbin
+mkdir -p "$S"
+cat > "$S/python" <<EOF
+#!/usr/bin/env bash
+# Worker start: STUB_DEAD_WORKER=N makes worker N die, STUB_SLOW_WORKER=S delays each.
+case "\$*" in
+    *web.run_app*)
+        case "\${TMPDIR:-}" in
+            */worker\${STUB_DEAD_WORKER:-none}/tmp) echo "stub: this worker dies at start" >&2; exit 1 ;;
+        esac
+        sleep "\${STUB_SLOW_WORKER:-0}" ;;
+esac
+exec $(printf %q "$PY") "\$@"
+EOF
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$REAL_BIN/cr-filter-git" > "$S/cr-filter-git"
+cat > "$S/fermut" <<EOF
+#!/usr/bin/env bash
+case "\${STUB_FERMUT:-}:\${1:-}" in
+    *:--version|:*) exec $(printf %q "$REAL_BIN/fermut") "\$@" ;;
+    tamper:*) echo "# tampered" >> app/pkg/calc.py; exit 0 ;;
+    hang:*)
+        bash -c 'trap "echo got-term > \$STUB_MARK; exit 0" TERM; while :; do sleep 0.1; done' &
+        wait ;;
+    hang-noterm:*)
+        bash -c 'trap "" TERM; echo \$\$ > \$STUB_MARK; while :; do sleep 0.1; done' &
+        wait ;;
+esac
+EOF
+cat > "$S/cosmic-ray" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = exec ]; then
+    case "\${STUB_CR_EXEC:-}" in
+        crash) echo "simulated cosmic-ray crash" >&2; exit 3 ;;
+        crash2:*)
+            # Crash on the second exec: the kill recheck.
+            if [ -e "\${STUB_CR_EXEC#crash2:}" ]; then echo "simulated recheck crash" >&2; exit 4; fi
+            : > "\${STUB_CR_EXEC#crash2:}" ;;
+    esac
+fi
+exec $(printf %q "$REAL_BIN/cosmic-ray") "\$@"
+EOF
+chmod +x "$S"/*
+
 # --- 3. Parallel Cosmic Ray, fermut skipped, one unchanged named module. ---
 R=$T/repo3
 make_repo "$R"
 before=$(snapshot "$R")
 mkdir -p "$T/mark3" "$T/flaky3"
 rc=0
-SELFTEST_FLAKY_ONCE=$T/flaky3 SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
-    AA2_MUTATION_TMP=$SHM/tmp3 AA2_MUTATION_REPORT_DIR=$T/rep3 \
+# The stub python starts each worker 3 s late: exec must wait for them.
+SELFTEST_LOAD_FLAKE=$T/flaky3 SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
+    AA2_MUTATION_TOOLS_PYTHON=$S/python STUB_SLOW_WORKER=3 AA2_MUTATION_TMP=$SHM/tmp3 AA2_MUTATION_REPORT_DIR=$T/rep3 \
     "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py app/pkg/other.py test_calc > "$T/run3.out" 2> "$T/run3.err" || rc=$?
 [ "$rc" = 3 ] || { cat "$T/run3.err" >&2; fail "parallel run exited $rc, want 3 (fermut skipped)"; }
 [ "$(snapshot "$R")" = "$before" ] || fail "the checkout changed during the parallel run"
@@ -278,22 +393,89 @@ grep -q "^executed $cr_exec of $cr_exec planned  killed $cr_killed .* survived $
 got=$(merged_lines "$T/rep3/report.txt")
 [ "$got" = "app/pkg/calc.py:10 app/pkg/calc.py:16 " ] || fail "parallel survivor lines '$got'"
 grep -q 'cosmic_ray_workers=2' "$T/rep3/report.txt" || fail "report does not record the workers"
-# Every mutant's first run in a worker failed (a simulated flaky test): only
-# the recheck of each kill brings the counts back to the serial ones.
+# Tests failed whenever another test run was active: only rerunning each
+# kill on its own brings the counts back to the serial ones.
 rechecked=$(sed -n 's/.*cosmic_ray_kills_rechecked=\([0-9]*\).*/\1/p' "$T/rep3/report.txt")
 flips=$(sed -n 's/.*cosmic_ray_recheck_flips=\([0-9]*\).*/\1/p' "$T/rep3/report.txt")
 [ -n "$rechecked" ] && [ -n "$flips" ] && [ "$flips" -gt 0 ] && [ "$flips" = $((rechecked - cr_killed)) ] || \
     fail "kill recheck: rechecked '$rechecked', flipped '$flips', want flipped = rechecked - $cr_killed > 0"
+listed=$(grep -c '^FLIPPED app/pkg/calc.py:[0-9]* \[core/[A-Za-z_]* #[0-9]*\] first run: FAIL: test_checked (tests.test_calc.CalcTests[^)]*): AssertionError: simulated load flake' \
+    "$T/rep3/report.txt" || true)
+[ "$listed" = "$flips" ] || fail "the report lists $listed flipped mutants with their failing test, want $flips"
+grep -q "^kill recheck (every kill of the parallel pass), one mutant at a time after the first pass: rechecked $rechecked, confirmed $cr_killed, flipped to survived $flips" \
+    "$T/rep3/report.txt" || fail "no kill recheck summary"
+[ "$(grep -c '^mutation_changed: flipped on the kill recheck: ' "$T/run3.err")" = "$flips" ] || fail "the flips are not on stderr"
+[ -s "$T/rep3/cosmic_ray_first_kills.json" ] || fail "the first-pass kills were not kept"
+est=$(grep -o "estimate [0-9]*s ($cr_exec x [0-9.]*s baseline / 2 worker(s))" "$T/run3.err") || fail "no 2-worker estimate"
+"$PY" - "$est" "$cr_exec" <<'EOF' || fail "the estimate does not divide by the workers: $est"
+import re, sys
+e, b = re.match(r"estimate (\d+)s \(\d+ x ([\d.]+)s", sys.argv[1]).groups()
+assert int(e) == round(int(sys.argv[2]) * float(b) / 2), (e, b)
+EOF
+for f in "$T/mark3"/tmp.*; do
+    ran=$(cat "$T/mark3/${f##*/tmp.}")
+    case "$ran" in
+        */worker1/*) want=worker1/tmp ;;
+        */worker2/*) want=worker2/tmp ;;
+        *) continue ;;
+    esac
+    case "$(cat "$f")" in
+        */$want) ;;
+        *) fail "a test in ${want%/tmp} ran with TMPDIR $(cat "$f")" ;;
+    esac
+done
 for w in 1 2; do
     grep -q '^======== Running on http://127\.0\.0\.1:[0-9]* ========$' "$T/rep3/cosmic_ray_worker$w.log" || \
         fail "worker $w did not listen on 127.0.0.1 only"
 done
-ran_in=$(awk 1 "$T/mark3"/* | sed 's#.*/aa2-mutation-changed\.[^/]*/##' | sort | uniq -c | awk '{print $2"="$1}' | tr '\n' ' ')
+ran_in=$(awk 1 "$T/mark3"/[0-9]* | sed 's#.*/aa2-mutation-changed\.[^/]*/##' | sort | uniq -c | awk '{print $2"="$1}' | tr '\n' ' ')
 case "$ran_in" in
-    *repo/app/pkg/calc.py=1\ *worker1/app/pkg/calc.py=*worker2/app/pkg/calc.py=*) ;;
-    *) fail "tests did not run in both worker copies (baseline only in repo/): $ran_in" ;;
+    *repo/app/pkg/calc.py=*worker1/app/pkg/calc.py=*worker2/app/pkg/calc.py=*) ;;
+    *) fail "tests did not run in the scratch and both worker copies: $ran_in" ;;
 esac
-note "parallel: 2 workers match the serial counts after $flips of $rechecked flaky kills flipped on recheck; tests ran in the workers' copies; WARNINGs, exit 3"
+note "parallel: 2 workers match the serial counts after $flips of $rechecked load-flaked kills flipped on the one-at-a-time recheck, each listed; tests ran in the workers' copies with their own TMPDIR; WARNINGs, exit 3"
+
+# --- 3b. The cap falls inside the kill recheck. ---
+R=$T/repo3b
+make_repo "$R"
+mkdir -p "$T/slow3b"
+rc=0
+SELFTEST_RECHECK_SLOW=$T/slow3b AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_CR_MAX_SECS=40 \
+    AA2_MUTATION_TMP=$T/tmp3b AA2_MUTATION_REPORT_DIR=$T/rep3b \
+    timeout -s TERM 180 "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run3b.err" || rc=$?
+[ "$rc" = 3 ] || { tail -n 20 "$T/run3b.err" >&2; fail "cap during the recheck: exit $rc, want 3"; }
+grep -q '^WARNING: Cosmic Ray incomplete: stopped at the AA2_MUTATION_CR_MAX_SECS cap of 40s during the kill recheck' "$T/rep3b/report.txt" || \
+    fail "no WARNING for the cap during the kill recheck"
+grep -q '^WARNING: Cosmic Ray: [0-9]* first-pass kills were not rerun by the recheck' "$T/rep3b/report.txt" || \
+    fail "kills left unrechecked at the cap are not warned"
+groups_gone "$T/run3b.err" || fail "a group survived the cap in the recheck"
+# Cosmic Ray ran the slow test in its own session; it must end with Cosmic Ray.
+sleep 1
+for f in "$T/slow3b"/sleeper.*; do
+    [ -e "$f" ] || fail "no recheck mutant reached the slow test"
+    if kill -0 "$(cat "$f")" 2>/dev/null; then
+        kill -KILL "$(cat "$f")"
+        fail "the test Cosmic Ray was running at the cap outlived it"
+    fi
+done
+[ -z "$(ls -A "$T/tmp3b")" ] || fail "the cap in the recheck left scratch behind"
+note "cap inside the kill recheck: stopped, unrechecked kills warned, exit 3"
+
+# --- 3c. Serial: a timeout kill is rerun with a fresh baseline. ---
+R=$T/repo3c
+make_repo "$R"
+mkdir -p "$T/once3c"
+rc=0
+SELFTEST_TIMEOUT_ONCE=$T/once3c AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_TMP=$T/tmp3c AA2_MUTATION_REPORT_DIR=$T/rep3c \
+    "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run3c.err" || rc=$?
+[ "$rc" = 3 ] || { tail -n 20 "$T/run3c.err" >&2; fail "serial timeout recheck: exit $rc, want 3 (fermut skipped)"; }
+[ -e "$T/once3c/slept" ] || fail "no mutant ran into the timeout"
+grep -q "^executed $cr_exec of $cr_exec planned  killed $cr_killed (of which by timeout 0)  survived $cr_surv " "$T/rep3c/report.txt" || \
+    fail "a timeout kill caused by a slow run was kept (want $cr_killed killed, 0 by timeout, $cr_surv survived)"
+grep -q '^kill recheck (every timeout kill of the serial pass), one mutant at a time after the first pass: rechecked 1,' "$T/rep3c/report.txt" || \
+    fail "no recheck of the timeout kill"
+grep -q 'cosmic_ray_recheck_timeout=30.0s' "$T/rep3c/report.txt" || fail "the recheck timeout is not recorded"
+note "serial: a load-length timeout kill is rerun with a fresh baseline; counts match"
 
 # --- 4. Wall-clock cap. ---
 R=$T/repo4
@@ -324,31 +506,7 @@ AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_TMP=$T/tmp5 AA2_MUTATION_REPORT_DIR=$
 grep -q '^WARNING: Cosmic Ray executed no mutants' "$T/rep5/report.txt" || fail "no WARNING when Cosmic Ray ran nothing"
 note "zero mutants: WARNING, exit 3"
 
-# --- 6. Stub tools. ---
-REAL_BIN=$(dirname "$PY")
-S=$T/stubbin
-mkdir -p "$S"
-printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$PY" > "$S/python"
-printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$REAL_BIN/cr-filter-git" > "$S/cr-filter-git"
-cat > "$S/fermut" <<EOF
-#!/usr/bin/env bash
-case "\${STUB_FERMUT:-}:\${1:-}" in
-    *:--version|:*) exec $(printf %q "$REAL_BIN/fermut") "\$@" ;;
-    tamper:*) echo "# tampered" >> app/pkg/calc.py; exit 0 ;;
-    hang:*)
-        bash -c 'trap "echo got-term > \$STUB_MARK; exit 0" TERM; while :; do sleep 0.1; done' &
-        wait ;;
-esac
-EOF
-cat > "$S/cosmic-ray" <<EOF
-#!/usr/bin/env bash
-if [ "\${1:-}" = exec ] && [ "\${STUB_CR_EXEC:-}" = crash ]; then
-    echo "simulated cosmic-ray crash" >&2
-    exit 3
-fi
-exec $(printf %q "$REAL_BIN/cosmic-ray") "\$@"
-EOF
-chmod +x "$S"/*
+# --- 6. Stub tools (made before section 3). ---
 
 # 6a. Cosmic Ray crashes after fermut finished.
 R=$T/repo6
@@ -402,6 +560,63 @@ groups_gone "$T/run8.err" || fail "the tool's group survived SIGTERM"
 [ "$(cat "$T/term8" 2>/dev/null)" = got-term ] || fail "a process in the tool's group never got SIGTERM"
 [ -z "$(ls -A "$T/tmp8")" ] || fail "SIGTERM left scratch behind"
 note "SIGTERM: the whole group got TERM, scratch removed"
+
+# 6d. A process that ignores TERM gets KILL.
+R=$T/repo8b
+make_repo "$R"
+mkdir -p "$T/tmp8b"
+set -m
+STUB_FERMUT=hang-noterm STUB_MARK=$T/pid8b AA2_MUTATION_TOOLS=fermut AA2_MUTATION_TOOLS_PYTHON=$S/python \
+    AA2_MUTATION_TMP=$T/tmp8b AA2_MUTATION_REPORT_DIR=$T/rep8b \
+    "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run8b.err" &
+wpid=$!
+set +m
+end=$((SECONDS + 120))
+until [ -s "$T/pid8b" ] || ! kill -0 "$wpid" 2>/dev/null || [ $SECONDS -ge $end ]; do
+    sleep 0.2
+done
+[ -s "$T/pid8b" ] || fail "the TERM-ignoring stub never started"
+stubborn=$(cat "$T/pid8b")
+kill -TERM "$wpid"
+rc=0; wait "$wpid" || rc=$?
+sleep 0.5
+[ "$rc" = 143 ] || fail "SIGTERM with a TERM-ignoring child: wrapper exit $rc, want 143"
+if kill -0 "$stubborn" 2>/dev/null; then
+    kill -KILL "$stubborn"
+    fail "a process that ignores TERM survived: kill_group sent no KILL"
+fi
+groups_gone "$T/run8b.err" || fail "the TERM-ignoring group survived"
+note "SIGTERM: a process that ignores TERM got KILL"
+
+# 6e. The kill recheck's exec crashes.
+R=$T/repo6e
+make_repo "$R"
+rc=0
+STUB_CR_EXEC=crash2:$T/exec6e AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_TOOLS_PYTHON=$S/python \
+    AA2_MUTATION_TMP=$T/tmp6e AA2_MUTATION_REPORT_DIR=$T/rep6e \
+    "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run6e.err" || rc=$?
+[ "$rc" = 1 ] || { tail -n 20 "$T/run6e.err" >&2; fail "recheck crash: exit $rc, want 1"; }
+grep -q 'simulated recheck crash' "$T/run6e.err" || fail "the recheck crash message did not reach stderr"
+grep -q 'simulated recheck crash' "$T/rep6e/cosmic_ray_recheck.log" || fail "cosmic_ray_recheck.log was not kept"
+grep -q '^WARNING: Cosmic Ray failed: cosmic-ray exec (kill recheck) exit 4' "$T/rep6e/report.txt" || \
+    fail "report lacks the recheck crash WARNING"
+groups_gone "$T/run6e.err" || fail "a group survived the recheck crash"
+[ -z "$(ls -A "$T/tmp6e")" ] || fail "the recheck crash left scratch behind"
+note "recheck crash: exit 1, message shown, log kept"
+
+# 6f. A worker dies at start: the message names its log.
+R=$T/repo6f
+make_repo "$R"
+rc=0
+STUB_DEAD_WORKER=2 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_TOOLS_PYTHON=$S/python \
+    AA2_MUTATION_TMP=$T/tmp6f AA2_MUTATION_REPORT_DIR=$T/rep6f \
+    "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run6f.err" || rc=$?
+[ "$rc" = 1 ] || { tail -n 20 "$T/run6f.err" >&2; fail "dead worker: exit $rc, want 1"; }
+grep -q "Cosmic Ray worker 2 (port [0-9]*) exited or did not listen within 60s; log kept at $T/rep6f/cosmic_ray_worker2.log" "$T/run6f.err" || \
+    { tail -n 5 "$T/run6f.err" >&2; fail "the message does not name worker 2's log"; }
+grep -q 'stub: this worker dies at start' "$T/rep6f/cosmic_ray_worker2.log" || fail "worker 2's log was not kept"
+groups_gone "$T/run6f.err" || fail "a worker group survived the start failure"
+note "dead worker: named, its log kept"
 
 # --- 7. SIGINT during a real fermut run. ---
 R=$T/repo9

@@ -11,12 +11,18 @@ Each tool has a status from the wrapper: ``ran``, ``skipped: <why>``,
 ``failed: <why>`` or ``incomplete: <why>``. Anything but ``ran`` is a WARNING,
 and so is every wrapper note passed with ``--warn``. The exit code is 3 when
 the report has a WARNING (the counts are incomplete), else 0.
+
+The wrapper reruns some first-pass kills one at a time (every kill of a
+parallel run, every timeout of a serial one) and saves their first-pass output
+in ``--cosmic-ray-first-kills``. The report lists every mutant that survived
+that recheck, with the test that failed it on the first pass.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sqlite3
 import sys
 from collections import defaultdict
@@ -128,7 +134,36 @@ def _fermut_diff(path: Path, s: dict) -> tuple[str, int]:
     return f"{old_lines}\n{new_lines}", end_line
 
 
-def read_cosmic_ray(path: Path) -> dict:
+_UNITTEST_RULE = re.compile(r"^(=|-){20,}$")
+
+
+def first_failure(output: str) -> str:
+    """The first failing unittest test in ``output`` and its error line, or ``timeout``.
+
+    unittest prints ``FAIL: test (module.Class)``, a rule, the traceback, and
+    ends the block with the exception line; that last unindented line is the
+    error. Output with no such block gives its last line.
+    """
+    text = output or ""
+    if text.strip() == "timeout":
+        return "timeout"
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if not line.startswith(("FAIL: ", "ERROR: ")):
+            continue
+        error = ""
+        for body in lines[i + 2:]:
+            if _UNITTEST_RULE.match(body):
+                break
+            if body.strip() and not body[0].isspace() and not body.startswith(
+                    ("Traceback (most recent call last)", "During handling", "The above exception")):
+                error = body.strip()
+        return f"{line.strip()}: {error}"[:300] if error else line.strip()[:300]
+    tail = [ln.strip() for ln in lines if ln.strip()]
+    return f"no unittest failure in the output; last line: {tail[-1][:200]}" if tail else "no output"
+
+
+def read_cosmic_ray(path: Path, first_kills: Path | None = None) -> dict:
     # Not read-only: a run stopped at the cap can leave a hot journal, which
     # only a writable connection rolls back ("attempt to write a readonly
     # database" otherwise). The session is the wrapper's own copy.
@@ -143,10 +178,13 @@ def read_cosmic_ray(path: Path) -> dict:
         db.close()
     counts: dict[str, int] = defaultdict(int)
     survivors = []
+    final: dict[str, tuple[str, int, str, str | None]] = {}
     for module_path, op, occ, line, worker, test, output, diff, job in rows:
         # The session stores the enum NAMES (NORMAL, SKIPPED, KILLED, ...).
         worker = worker.lower() if worker else None
         test = test.lower() if test else None
+        file = "app/" + Path(module_path).as_posix().removeprefix("./")
+        final[job] = (file, int(line), f"{op} #{occ}", "pending" if worker is None else test or worker)
         if worker is None:
             counts["pending"] += 1
             continue
@@ -164,7 +202,7 @@ def read_cosmic_ray(path: Path) -> dict:
             counts["survived"] += 1
             survivors.append(
                 {
-                    "file": "app/" + Path(module_path).as_posix().removeprefix("./"),
+                    "file": file,
                     "line": int(line),
                     "operator": f"{op} #{occ}",
                     "diff": "\n".join(
@@ -177,7 +215,27 @@ def read_cosmic_ray(path: Path) -> dict:
             counts["incompetent"] += 1
     survivors.sort(key=lambda s: (s["file"], s["line"], s["operator"]))
     counts["planned"] = counts["executed"] + counts["pending"]
-    return {**counts, "survivors": survivors}
+    result: dict = {**counts, "survivors": survivors}
+    if first_kills is not None and first_kills.is_file():
+        result["recheck"] = _read_recheck(first_kills, final)
+    return result
+
+
+def _read_recheck(path: Path, final: dict) -> dict:
+    """Compare the first-pass kills the wrapper saved with their recheck results."""
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    flipped, other = [], defaultdict(int)
+    for job, output in sorted(saved.get("kills", {}).items()):
+        file, line, operator, outcome = final.get(job, ("?", 0, "?", "missing"))
+        if outcome == "survived":
+            flipped.append({"file": file, "line": line, "operator": operator, "job": job,
+                            "first_run": first_failure(output)})
+        else:
+            other[outcome] += 1
+    flipped.sort(key=lambda s: (s["file"], s["line"], s["operator"]))
+    return {"scope": saved.get("scope", "?"), "rechecked": len(saved.get("kills", {})),
+            "confirmed": other.pop("killed", 0), "not_rerun": other.pop("pending", 0),
+            "other": dict(other), "flipped": flipped}
 
 
 def _first_code_line(s: dict) -> int:
@@ -220,6 +278,12 @@ def warnings(fermut: dict | None, cr: dict | None, statuses: dict[str, str], not
                          f"{cr.get('incompetent', 0)} incompetent; see cosmic_ray_exec.log")
         if cr.get("executed", 0) == 0:
             found.append("Cosmic Ray executed no mutants")
+        recheck = cr.get("recheck") or {}
+        if recheck.get("not_rerun"):
+            found.append(f"Cosmic Ray: {recheck['not_rerun']} first-pass kills were not rerun by the recheck; "
+                         "they are counted as pending, not as killed")
+        if recheck.get("other"):
+            found.append(f"Cosmic Ray: kill recheck gave unexpected outcomes {recheck['other']}")
     return found
 
 
@@ -245,6 +309,12 @@ def _fermut_section(fermut: dict | None, status: str) -> list[str]:
     return out
 
 
+RECHECK_SCOPES = {
+    "parallel": "every kill of the parallel pass",
+    "timeouts": "every timeout kill of the serial pass",
+}
+
+
 def _cosmic_ray_section(cr: dict | None, status: str) -> list[str]:
     out = ["", "== Cosmic Ray (unittest runner, cr-filter-git) =="]
     if cr is None:
@@ -256,8 +326,16 @@ def _cosmic_ray_section(cr: dict | None, status: str) -> list[str]:
         f"survival {_rate(cr.get('survived', 0), cr.get('executed', 0))} of executed",
         f"skipped by the git filter {cr.get('skipped', 0)}; pending {cr.get('pending', 0)}; "
         f"abnormal workers {sum(v for k, v in cr.items() if k.startswith('worker_'))}",
-        "",
     ]
+    recheck = cr.get("recheck")
+    if recheck:
+        out.append(f"kill recheck ({RECHECK_SCOPES.get(recheck['scope'], recheck['scope'])}), one mutant at a time "
+                   f"after the first pass: rechecked {recheck['rechecked']}, confirmed {recheck['confirmed']}, "
+                   f"flipped to survived {len(recheck['flipped'])} (counted as survivors), "
+                   f"not rerun {recheck['not_rerun']}")
+        for s in recheck["flipped"]:
+            out.append(f"FLIPPED {s['file']}:{s['line']} [{s['operator']}] first run: {s['first_run']}")
+    out.append("")
     for s in cr["survivors"]:
         out.append(f"SURVIVED {s['file']}:{s['line']} [{s['operator']}]")
         out.append(s["diff"])
@@ -311,6 +389,8 @@ def main(argv=None) -> int:
     p.add_argument("--cosmic-ray-db", type=Path, required=True)
     p.add_argument("--fermut-status", default="ran")
     p.add_argument("--cosmic-ray-status", default="ran")
+    p.add_argument("--cosmic-ray-first-kills", type=Path,
+                   help="the first-pass kills the wrapper reran: {scope, kills: {job_id: output}}")
     p.add_argument("--warn", action="append", default=[], help="a wrapper note printed as a WARNING")
     p.add_argument("--base-ref", required=True)
     p.add_argument("--merge-base", required=True)
@@ -328,7 +408,7 @@ def main(argv=None) -> int:
         fermut = read_fermut(args.fermut_json, args.repo, args.modules)
     if _counted(args.cosmic_ray_status) and args.cosmic_ray_db.is_file():
         try:
-            cr = read_cosmic_ray(args.cosmic_ray_db)
+            cr = read_cosmic_ray(args.cosmic_ray_db, args.cosmic_ray_first_kills)
         except sqlite3.Error as exc:  # a session cut short before init finished
             args.warn.append(f"Cosmic Ray session unreadable ({exc})")
     statuses = {"fermut": args.fermut_status, "Cosmic Ray": args.cosmic_ray_status}
@@ -336,6 +416,9 @@ def main(argv=None) -> int:
     args.out.write_text(build_report(args, fermut, cr, found), encoding="utf-8")
     for w in found:
         print(f"mutation_changed: WARNING: {w}", file=sys.stderr)
+    for s in ((cr or {}).get("recheck") or {}).get("flipped", []):
+        print(f"mutation_changed: flipped on the kill recheck: {s['file']}:{s['line']} [{s['operator']}] "
+              f"first run: {s['first_run']}", file=sys.stderr)
     args.json_out.write_text(
         json.dumps({"fermut": fermut, "cosmic_ray": cr, "statuses": statuses, "warnings": found},
                    indent=1, sort_keys=True),

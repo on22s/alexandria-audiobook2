@@ -16,3 +16,5 @@ cosmic-ray==8.9.0
 pytest==9.0.3
 pytest-cov==7.1.0
 coverage==7.16.2
+# The wrapper's Cosmic Ray http workers import aiohttp directly (cosmic-ray pulls it in).
+aiohttp==3.14.5
