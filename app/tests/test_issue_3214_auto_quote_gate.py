@@ -24,8 +24,11 @@ PAUSE_CASES = (
         "...?", "...!", "—...", "……?", "…?!", "?…", "—…?", "…—", "–…", "-…", " …？！ ", "…？", "…！", "？…", "…–",
         "！…", "!…", "…-")),
     *((quote, True) for quote in ("「…？」", "「…！」", "『…？』", "『…！』", "‘…’", "‘…?’", "‘ …? ’")),
-    ("'…?'", False),
-    *((f"“{body}”", False) for body in (".", "?", "!", "?!", "..?", "....?", "…?!?", "Help!", "…A", "2…", "…? Later", "half-way…")),
+    # #3320: every listed spelling is a pause too.
+    *((quote, True) for quote in ("'…?'", "“– …”", "“- ...”", "“— …”", "“....?”", "“…...?”", "“?!…”", "“⋯？”",
+                                  "“⋯⋯”", "「・・・」", "「。。。」", "「‥」", "“。。。”", "『―…』")),
+    *((f"“{body}”", False) for body in (".", "?", "!", "?!", "..?", ". . ?", "…?!?", "Help!", "…A", "2…", "…? Later",
+                                        "half-way…", "・", "。", "—", "– ?", "?!?…", "⋯A")),
 )
 SPLIT_PAUSES = (("“…", "?”"), ("“—", "…”"), ("“.", "..!”"), ("「…", "！」"), ("‘…", "?’"),
                 ('"...', '?"'), ("『…", "？』"))
@@ -219,7 +222,7 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_pause_must_fill_the_whole_quote(self):
         for quote, accepted in (("‘ …? ’", False), ("‘ …? Later’", True), ("‘…? Later’", True),
-                                ("“…!”", False), ("“…? Later”", True), ("“....?”", True)):
+                                ("“…!”", False), ("“…? Later”", True), ("“..?”", True)):
             with self.subTest(quote=quote):
                 self.assert_resume([quote], [1], narrated(quote), accepted)
         chunk = "He waited. ‘ …? Later’ she said."
@@ -377,7 +380,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                              narrator("She left.")], False, True)]))
         for marks in ("！…", "!…", "…-"):
             cases.append((f"Tom looked over. “{marks}” he said.", twins([lead, speech(marks), tag], 1, True)))
-        for marks in ("…? Later", "…A", "....?"):
+        for marks in ("…? Later", "…A", "..?"):
             cases.append((f"“{marks}”", [(narrated(f"“{marks}”"), False, True)]))
         cases.append(("‘ …? Later’", [(narrated("‘ …? Later’"), True, True)]))
         for later in ("Go,", "Go…,"):
@@ -2108,3 +2111,72 @@ class AutoQuoteGateTests(unittest.TestCase):
                     rows, chunks, 2, auto_quote_roles=True, segment_controls=self.params,
                     quote_resolutions=[decision[1] for decision in decisions],
                     resolutions=[pq.QUOTE_PRESEGMENTED, "clean"], segment_chunk_counts=counts))
+
+    def test_listed_pause_spellings_stay_speech_on_every_recovery_path(self):
+        # #3320: each owner-listed spelling is a pause, live and on every recovery path.
+        lead, tag = "Tom looked over.", "he said."
+        for quote in ("“– …”", "“- ...”", "“— …”", "“....?”", "“…...?”", "“?!…”", "“⋯？”", "“⋯⋯”",
+                      "「・・・」", "「。。。」", "「‥」", "『―…』", "'…?'"):
+            # A bare pause beside another chunk keeps main's recovery rule (`“…”`).
+            bare = quote in ("“⋯⋯”", "「・・・」", "「。。。」", "「‥」")
+            chunks = [f"{lead} {quote} {tag}"] + ([] if bare else ["The watch continued."])
+            body = quote[1:-1].strip()
+            after = [] if bare else [narrated("The watch continued.")]
+            for system in (False, True):
+                with self.subTest(quote=quote, system=system):
+                    spoken = [*narrated(lead), {"type": "SPOKEN", "text": body}, *narrated(tag)]
+                    self.assert_split_recovery(chunks, [spoken, *after], 0, True, system)
+                    for rows in ([*narrated(lead), *narrated(quote), *narrated(tag)], narrated(chunks[0])):
+                        self.assert_split_recovery(chunks, [rows, *after], 0, False, system)
+
+    def test_listed_pause_spellings_split_at_a_cut_need_both_halves_spoken(self):
+        # #3320 at a chunk edge: a narrated half is refused on every path.
+        for left, right in (("“– ", "…”"), ("“....", "?”"), ("“?!", "…”"), ("“⋯", "？”"), ("「・", "・・」"),
+                            ("「。", "。。」"), ("『―", "…』")):
+            chunks = [left.strip(), right]
+            head, tail = [{"type": "SPOKEN", "text": left[1:].strip()}], [{"type": "SPOKEN", "text": right[:-1]}]
+            for system in (False, True):
+                with self.subTest(left=left, right=right, system=system):
+                    self.assert_split_recovery(chunks, [head, tail], 1, True, system)
+                    self.assert_split_recovery(chunks, [head, narrated(right)], 1, False, system)
+                    self.assert_split_recovery(chunks, [narrated(left.strip()), tail], 0, False, system)
+
+    def test_elided_word_does_not_open_a_quote_around_a_later_pause(self):
+        # #3322: `‘Tis` and `rock ‘n’ roll` no longer pair with the pause's closer.
+        for lead in ("‘Tis late.", "They played rock ‘n’ roll.", "Give ‘em room.", "At five o’clock it rang."):
+            for pause in ("‘…?’", "‘—…’"):
+                chunks = [f"{lead} She turned. {pause} He left.", "The watch continued."]
+                after = [narrated("The watch continued.")]
+                for system in (False, True):
+                    with self.subTest(lead=lead, pause=pause, system=system):
+                        spoken = [*narrated(f"{lead} She turned."), {"type": "SPOKEN", "text": pause[1:-1]},
+                                  *narrated("He left.")]
+                        self.assert_split_recovery(chunks, [spoken, *after], 0, True, system)
+                        for rows in ([*spoken[:1], *narrated(pause), spoken[2]], narrated(chunks[0])):
+                            self.assert_split_recovery(chunks, [rows, *after], 0, False, system)
+
+    def test_korean_particle_glued_to_a_closed_single_quote(self):
+        # #3054: `‘…했다.’라고` closes like the spaced form and does not swallow the next turn.
+        for thought in ("이상한 일인데.", "정말 그럴까?", "...", "…?"):
+            glued, spaced = (f"민수는 속으로 ‘{thought}’{gap}라고 생각했다. 곧 지영이가 물었다. “무슨 생각해?”"
+                             for gap in ("", " "))
+            with self.subTest(thought=thought):
+                analysis = pq.analyze_outer_quote_regions(glued, auto_quote_roles=True)
+                self.assertFalse(analysis["uncertain_single_quoted_speech"])
+                self.assertEqual(
+                    worker.quote_regions_decision("auto", spaced, pq.analyze_outer_quote_regions(spaced), with_reason=True),
+                    worker.quote_regions_decision("auto", glued, analysis, with_reason=True))
+            rows = [*narrated("민수는 속으로"), {"type": "SPOKEN", "text": thought},
+                    *narrated("라고 생각했다. 곧 지영이가 물었다."), {"type": "SPOKEN", "text": "무슨 생각해?"}]
+            after = [narrated("그날 밤은 조용했다.")]
+            chunks = [glued, "그날 밤은 조용했다."]
+            for system in (False, True):
+                with self.subTest(thought=thought, system=system):
+                    self.assert_split_recovery(chunks, [rows, *after], 0, True, system)
+                    swallowed = [*narrated(f"민수는 속으로 ‘{thought}’라고 생각했다. 곧 지영이가 물었다."), rows[-1]]
+                    self.assert_split_recovery(chunks, [swallowed, *after], 0, False, system)
+                    self.assert_split_recovery(chunks, [[rows[0], *narrated(f"‘{thought}’"), *rows[2:]], *after],
+                                               0, False, system)
+        # Without sentence punctuation the closer stays an apostrophe, as on main.
+        bare = "민수는 속으로 ‘이상한 일인데’라고 생각했다. 곧 지영이가 물었다. “무슨 생각해?”"
+        self.assertTrue(pq.analyze_outer_quote_regions(bare, auto_quote_roles=True)["uncertain_single_quoted_speech"])
