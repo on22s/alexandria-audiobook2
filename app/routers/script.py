@@ -5958,9 +5958,10 @@ def _is_skip_word_apostrophe(word, index):
 
 # Apostrophe look-alikes with no decomposition to a shared mark: comma
 # forms at any position, and accent forms only where they stand alone.
+# Equivalents such as Greek varia and oxia are reached through normal forms.
 _SKIP_COMMA_MARK_NAMES = ("COMMA ABOVE", "TURNED COMMA", "REVERSED COMMA", "KORONIS", "PSILI",
                           "DASIA", "HALF RING")
-_SKIP_ACCENT_MARK_NAMES = ("GRAVE ACCENT", "ACUTE ACCENT", "OXIA", "VARIA", "TONOS", "VERTICAL LINE")
+_SKIP_ACCENT_MARK_NAMES = ("GRAVE ACCENT", "ACUTE ACCENT", "TONOS", "DIALYTIKA", "VERTICAL LINE")
 
 
 def _get_skip_mark_kind(char):
