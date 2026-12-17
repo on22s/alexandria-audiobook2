@@ -2801,7 +2801,10 @@
     , "tests.test_bracket_html.BracketHtmlTests.test_optional_groups_need_their_own_parent"
   ]
   , "test_bracket_roles": [
-    "tests.test_bracket_roles.BatchSizingTests.test_sizing_counts_each_book_with_its_own_choice"
+    "tests.test_bracket_roles.BatchOutputTests.test_a_book_published_as_cancel_arrives_keeps_its_choice"
+    , "tests.test_bracket_roles.BatchOutputTests.test_damaged_metadata_is_left_as_found_and_reported"
+    , "tests.test_bracket_roles.BatchOutputTests.test_each_reloaded_book_returns_the_choice_it_ran_with"
+    , "tests.test_bracket_roles.BatchSizingTests.test_sizing_counts_each_book_with_its_own_choice"
     , "tests.test_bracket_roles.BatchTests.test_each_book_runs_with_its_own_choice"
     , "tests.test_bracket_roles.CheckpointTests.test_the_prefix_walk_reads_speech_rows_as_the_marks_do"
     , "tests.test_bracket_roles.DefaultParityTests.test_a_default_run_is_byte_identical_to_the_base"
@@ -11294,11 +11297,18 @@
     , "tests.test_llm_request_log.RequestLogTests.test_temperature_zero_duplicate_refusal_does_not_append_a_second_intent"
   ]
   , "test_llm_retry_delay_defaults": [
-    "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_changed_llm_config_default_reaches_the_helper"
+    "tests.test_llm_retry_delay_defaults.RetryDelayConsumerTest.test_configured_delays_set_each_wait"
+    , "tests.test_llm_retry_delay_defaults.RetryDelayConsumerTest.test_configured_retry_limit_sets_the_retry_count"
+    , "tests.test_llm_retry_delay_defaults.RetryDelayConsumerTest.test_configured_zero_limit_means_no_api_retry"
+    , "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_changed_llm_config_default_reaches_the_helper"
     , "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_configured_settings_pass_through_unchanged"
     , "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_omitted_settings_take_llm_config_defaults"
     , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_changed_llm_config_defaults_reach_the_run_params"
+    , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_configured_secondary_values_reach_the_failover_policy"
+    , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_configured_values_reach_every_site"
+    , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_configured_values_reach_the_recovery_retry_profile"
     , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_every_site_calls_the_helper_and_repeats_no_default"
+    , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_failover_run_params_take_the_secondary_configured_values"
     , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_no_app_module_repeats_a_retry_default"
   ]
   , "test_llm_review_regressions": [
@@ -21732,6 +21742,7 @@
     , "tests.test_three_pass_generate.ContextBleedTests.test_bleed_helper_flags_context_appended_inside_target_entry"
     , "tests.test_three_pass_generate.ContextBleedTests.test_bleed_helper_flags_context_only_entry"
     , "tests.test_three_pass_generate.ContextBleedTests.test_bleed_helper_ignores_short_generic_line"
+    , "tests.test_three_pass_generate.ContextBleedTests.test_bleed_helper_rule_table"
     , "tests.test_three_pass_generate.ContextBleedTests.test_context_bleed_is_not_captured_as_trigram_near_miss"
     , "tests.test_three_pass_generate.ContextBleedTests.test_context_rescue_rejects_bleeding_output"
     , "tests.test_three_pass_generate.DialogueMapFailureRetirementTests.test_a_crash_before_the_cleared_state_is_saved_keeps_the_failure"
