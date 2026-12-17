@@ -6933,7 +6933,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         lead = '"A\n"n" b," she said. '
         speech = '"The crane lurched.\n\n"Then I heard “Run!"'
         reply = '\n\n"Step back!" he said.'
-        tag = ' she murmured.'
+        tag = ' she whispered.'
         self.assertEqual(['A', 'b,', speech[1:-1], 'Step back!'], _spoken_texts(lead + speech + tag + reply))
         # Without the preceding line-start closer main still voices the tag.
         fronted = speech + ' In a whisper, Rosa replied.' + '\n\n"Step back!"'
@@ -6977,17 +6977,23 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         lead = '"A\n"n" b," she said. '
         speech = '"The tide was rising.\n\n"I could see the “reef"'
         for suffix, reply, release in (
-                ("she murmured softly.", "Turn north,", True),
-                ("she murmured quietly.", "Turn north,", True),
+                # Only a tabled pronoun and verb certify the report (#3092).
+                ("she whispered.", "Turn north,", True),
+                ("they asked.", "Turn north,", True),
+                ("she murmured softly.", "Turn north,", False),
+                ("she murmured quietly.", "Turn north,", False),
                 ("she called Sally.", "Turn north,", False),
                 ("she called family.", "Turn north,", False),
                 ("With a sigh, she called Lily.", "Turn north,", False),
                 # Main still voices tags before uncased turns and after stacked punctuation.
                 ("she said.", "快走。", False),
                 ("she said?!", "Turn north,", False),
-                ("With a sigh, Ada said.", "Turn north,", True),
-                ("With a nod, Nia replied.", "Turn north,", True),
-                ("In a whisper, Rosa replied.", "Turn north,", True),
+                ("With a sigh, Ada said.", "Turn north,", False),
+                ("With a nod, Nia replied.", "Turn north,", False),
+                ("In a whisper, Rosa replied.", "Turn north,", False),
+                ("Ada said.", "Turn north,", False),
+                ("sagte Nein.", "Turn north,", False),
+                ("In a whisper, repeated Password.", "Turn north,", False),
                 ("just off the bow.", "Turn north,", False),
                 ("very clearly,", "beneath the water,", False),
                 ("she said.", "beneath the water,", False),
@@ -7003,9 +7009,6 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                                       source, "paired_quotes")
                 self.assertIs(row["spoken"], not release)
                 self.assertEqual(source.rindex(suffix), row["source_span"][0])
-                if release:
-                    self.assertTrue(dialogue_spans.is_quote_reporting_tag(suffix, whole=True, allow_manner=True))
-                    self.assertFalse(dialogue_spans.is_quote_reporting_tag(suffix))
 
         for clause in ("she called Sally.", "she called family.", "In a whisper, she called Lily."):
             self.assertFalse(dialogue_spans.is_quote_reporting_tag(clause), clause)
@@ -7022,8 +7025,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ("she called 911.", "Lift the gate,", " Ora said.", False),
                 ("she called #.", "Lift the gate,", " Ora said.", False),
                 ("she called Sally.", "Lift the gate,", " Ora said.", False),
-                ("she called quietly.", "Lift the gate,", " Ora said.", True),
-                ("she said.", "Lift the gate,", " Ora said.", True),
+                ("she called quietly.", "Lift the gate,", " he said.", False),
+                ("she said.", "Lift the gate,", " Ora said.", False),
+                ("she said.", "Lift the gate,", " he said.", True),
                 ("she said.", "Lift the gate!", "", True),
                 ("she said.", "Lift the gate!", ' "Hurry!"', True)):
             with self.subTest(tag=tag, reply=reply, tail=tail):
@@ -7077,7 +7081,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ('"Look out!" "Frost Bell" was the title.', False),
                 ('"Look out!" "Take cover!" "Run!" were the labels.', False),
                 ('"Look out!" "Take cover!"', True),
+                # A turn that ends its line is complete before the name is read.
                 ('"Look out!"\n"Take cover!" "Run," Ada said.', True),
+                ('"Look out!"\n"Take cover!" "Run," she said.', True),
                 ('"Close the hatch," répondit-elle.', True),
                 ('"Close the hatch," she murmured softly.', False),
                 ('"Close the hatch,"', False),
@@ -7097,7 +7103,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
     def test_a_title_period_cannot_end_a_reply_attribution(self):
         from generate_script import _safe_cut_points
 
-        lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" Ava said.\n\n'
+        lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" she said.\n\n'
         anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
 
         def read_map(rows, source):
@@ -7112,12 +7118,11 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 reply = f'"Drop it!" said {title} Miller{ending}'
                 source = lead + reply
                 rows = [dict(text=t, speaker="AVA", type="SPOKEN") for t in
-                        ("The “chain", "Ava said.", "Drop it!", f"said {title} Miller{ending}")]
+                        ("The “chain", "she said.", "Drop it!", f"said {title} Miller{ending}")]
                 with self.subTest(reply=reply):
                     actual = read_map(rows, source)
-                    # Capt. is on no closed title list, so its period could end the tag
-                    # or belong to an abbreviation: main's map stays (#3092).
-                    release = title != "Capt." and ending in (".", ". Mira went home.")
+                    # An inverted name or title is never on the table: main's map stays (#3092).
+                    release = False
                     self.assertEqual("NARRATOR" if release else "AVA", actual[1]["entries"][1]["speaker"])
                     for cuts in actual[-2:]:
                         self.assertEqual([65, 66] if release else [], [c for c in cuts if c in (65, 66)])
@@ -7129,7 +7134,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
     def test_every_dotted_title_is_read_before_a_reply_attribution_ends(self):
         from generate_script import _safe_cut_points
 
-        lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" Ava said.\n\n'
+        lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" she said.\n\n'
         anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
 
         def read_map(rows, source):
@@ -7148,12 +7153,11 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 reply = f'"Drop it!" {tag}'
                 source = lead + reply
                 rows = [dict(text=t, speaker="AVA", type="SPOKEN") for t in
-                        ("The “chain", "Ava said.", "Drop it!", tag)]
+                        ("The “chain", "she said.", "Drop it!", tag)]
                 with self.subTest(reply=reply):
                     actual = read_map(rows, source)
-                    # Only titles on the closed list may carry a period inside the
-                    # attribution. Initials and other abbreviations keep main.
-                    release = title in ("Dr. St.", "Rev. Dr.") and ending in (".", ". Mira went home.")
+                    # No title, listed or not, can authorize the split (#3092).
+                    release = False
                     self.assertEqual("NARRATOR" if release else "AVA", actual[1]["entries"][1]["speaker"])
                     for cuts in actual[-2:]:
                         self.assertEqual([65, 66] if release else [], [c for c in cuts if c in (65, 66)])
@@ -7165,7 +7169,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
     def test_a_quote_that_is_the_subject_of_the_tail_keeps_the_mixed_span(self):
         from generate_script import _safe_cut_points
 
-        lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" Ava said.\n\n'
+        lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" she said.\n\n'
         anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
 
         def read_map(rows, source):
@@ -7185,15 +7189,17 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 # is not on the closed lists, so main's map stays.
                 ("answered the deckhand.", False), ("said the foreman.", False),
                 ("said he quietly.", False),
-                # A named or pronoun speaker still releases.
-                ("answered Noora.", True), ("said she.", True), ("répondit-elle.", True), ("dijo Ana.", True),
-                ("sagte sie.", True), ("Vale replied.", True), ("Ana dijo.", True),
-                ("Pierre répondit.", True)):
+                # Names and inverted or non-tabled pronouns keep main too.
+                ("answered Noora.", False), ("said she.", False), ("dijo Ana.", False),
+                ("sagte sie.", False), ("Vale replied.", False), ("Ana dijo.", False),
+                ("Pierre répondit.", False),
+                # Only a tabled pronoun and verb release.
+                ("répondit-elle.", True), ("she answered.", True), ("they replied.", True)):
             for quote in ('"Drop it!"', '"Did it move?"'):
                 reply = f"{quote} {tail}"
                 source = lead + reply
                 rows = [dict(text=t, speaker="AVA", type="SPOKEN") for t in
-                        ("The “chain", "Ava said.", quote[1:-1], tail)]
+                        ("The “chain", "she said.", quote[1:-1], tail)]
                 with self.subTest(reply=reply):
                     actual = read_map(rows, source)
                     self.assertEqual("NARRATOR" if release else "AVA", actual[1]["entries"][1]["speaker"])
@@ -7204,112 +7210,148 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                                           create=True):
                             self.assertEqual(read_map(rows, source), actual)
 
-    # Round 14 (#3092): the reply release needs closed-list evidence. Every
-    # tail here keeps main's map: a determiner or inanimate subject, a
-    # capitalized phrase with no listed title, an object or adjunct, an
-    # abbreviation off the title list, a name particle, or punctuation the
-    # reader does not account for.
+    # Round 15 (#3092): the release trusts only `_REPLY_ATTRIBUTIONS`, a
+    # tabled pronoun and verb that agree. Every tail here keeps main's map at
+    # either end of the split: names, titles, objects, inverted order, wrong
+    # agreement, extra words, other languages and unfinished punctuation.
+    _SCORE13_WITNESSES = (
+        "sagte Nein.", "Called Dispatch.", "repeated Password.", "Repeated Dr. Pepper.",
+        "repeated They.", "dijo Ellas.", "dijeron ellas.", "сказал Они.", "сказали они.",
+        "said Rev. Fr. Vale should chair the meeting.", 'said Inc. "Vale is available."',
+        "In a whisper, repeated Password.", "answered Noora.", "said Rev. Dr. Vale.",
+        "said Dr. St. Clair.", "said Dr. St. Clair. Noor read the gauge.", "said Noora.",
+    )
     _CLOSED_LIST_KEEPS = (
         # Determiners and role nouns, in several languages.
-        "said the wall.", "said The Notice.", "said THE NOTICE.", "The Notice said.",
-        "said a voice.", "said A Voice.", "said That Man.", "sagte der Bildschirm.",
-        "sagte der Aushang.", "Der Bildschirm sagte.", "sagte die Tafel.", "Die Tafel sagte.",
-        "sagte das Schild.", "sagte ein Mann.", "dit le panneau.", "Le Panneau dit.",
-        "répondit la radio.", "dijo el cartel.", "El Cartel dijo.", "disse il cartello.",
-        "zei het bord.", "Het Bord zei.", "disse a placa.", "said my brother.",
-        "said His Lordship.", "answered the deckhand.", "said the foreman.", "sagte der Vater.",
+        "said the wall.", "said The Notice.", "The Notice said.", "said a voice.",
+        "sagte der Bildschirm.", "Der Bildschirm sagte.", "dit le panneau.", "dijo el cartel.",
+        "zei het bord.", "said my brother.", "answered the deckhand.", "said the foreman.",
         # Places, labels, objects, numbers and days.
-        "said West Pier.", "said North Entrance.", "said Los Angeles.", "repeated Last Call.",
-        "answered Harbor Control.", "said DELAY.", "said UNDER NO CIRCUMSTANCES.",
-        "SIGN ONE said.", "EXIT said.", "said Nothing.", "repeated Tuesday.", "said Two.",
-        "said Yes.", "West Pier said.", "Los Angeles answered.", "repeated Red Alert.",
-        # Objects, adjuncts, adverbs and non-third-person pronouns.
-        "called Henrik to the wheel.", "called Henrik over.", "said Delia softly.",
-        "said Delia to the mate.", "said Delia, smiling.", "answered Noora quickly.",
-        "said he quietly.", "said she to the mate.", "Delia said softly.", "Delia quietly said.",
-        "said it.", "sagte es.", "said one thing.", "said they all.", "answered the question.",
-        "said I.", "I said.", "sagte Es.", "Es sagte.", "said It.", "said You.", "dijo Usted.",
-        "dijo Ana en voz baja.", "sagte Anna leise.", "dit Pierre doucement.",
-        # Abbreviations off the closed title list, and initials.
-        "said Adj. Jean de Vries, was the heading on the form.",
-        "said Esq. Vale to the mate, was the heading.",
-        "said Opp. Br. Salem, was the heading on the form.",
-        "said Adj. Van der Meer, was the heading on the form.",
-        "said Adj. Jean was the heading on the form.", "said Esq. Vale was the heading.",
-        "said Insp. Vale.", "said Insp. Vale. She left.", "said Capt. Vale.", "said Lt. Col. Vale.",
-        "said Sgt. Vale.", "said Mme. Vale.", "dijo Sra. Vale.", "sagte Hr. Vale.",
-        "said Dr. A. Vale.", "said J. Vale.", "said Vale Jr.", "said Adj. Jean.",
-        # A listed title, then text that could continue the sentence.
-        "said Dr. Vale, was the heading on the form.", "said Dr. Vale was the heading.",
-        "said Dr. Vale. Jean de Vries, was the heading.", "said Dr. Vale. Br. Salem left.",
-        "said Dr. Vale. Jean de Vries left.", "said Dr. Vale. Mira, Ana left.",
-        "said Dr. Vale. Jean Vries was the heading.",
-        # An untitled name's period could be an abbreviation's.
-        "said Noora. Mira went home.", "said Adj. De Vries. She pocketed the key.",
-        # Name particles.
-        "said Dr. van der Meer.", "said Jean de Vries.", "said de Vries.", "said von Trapp.",
-        "dijo Ana de León.", "sagte Karl von Moor.", "said Prof. van Dijk.",
+        "said West Pier.", "said Los Angeles.", "repeated Last Call.", "said DELAY.",
+        "SIGN ONE said.", "EXIT said.", "said Nothing.", "repeated Tuesday.", "said Yes.",
+        # Names and inverted pronouns, the earlier releases now given up.
+        "said Delia.", "said she.", "Vale replied.", "Ana dijo.", "dijo Ana.", "sagte sie.",
+        "said Mrs. Vale.", "said Dr. Vale. Noor left.", "said she. Noor left.", "called Henrik.",
+        "said I.", "sagte Es.", "Es sagte.", "said It.", "said You.", "dijo Usted.",
+        # Abbreviations and initials.
+        "said Adj. Jean de Vries, was the heading on the form.", "said Insp. Vale.",
+        "said Capt. Vale.", "said Dr. A. Vale.", "said J. Vale.", "said Vale Jr.",
+        "Dr. Vale said.", "Mr. Vale replied.", "she said Dr.", "she said Inc.",
         # Full-width, glued, stacked or unfinished punctuation.
-        "said Dr. Vale!Was the heading on the form.", "said Insp. Vale。 Was the heading on the form.",
-        "Delia said。A door slammed.", "Delia said！", "Delia said 829.", "Delia said...",
-        "said Noora…", "said Noora.Next.", "said Noora!?", "said Noora;", "said Noora,",
-        "said Noora —", "said Noora (aside).", "said Noora 2.", "said Noora．", "said Dr.Vale.",
-        "said she...",
+        "Delia said。A door slammed.", "she said。", "she said！", "she said 829.",
+        "she said.Next.", "she said;", "she said (aside).", "she said．",
     )
-    _CLOSED_LIST_RELEASES = (
-        "said Delia.", "said she.", "answered Noora.", "répondit-elle.", "said Rev. Dr. Vale.",
-        "said Dr. St. Clair. Noor read the gauge.", "Vale replied.", "Ana dijo.", "dijo Ana.",
-        "sagte sie.", "dit-il.", "She said.", "said Mrs. Vale.", "said Dr. Vale. Noor left.",
-        "said she. Noor left.", "called Henrik.",
-    )
+    _ENGLISH_PRONOUNS = ("he", "she", "they", "I", "we", "you")
+    _ENGLISH_VERBS = ("said", "asked", "answered", "replied", "called", "shouted",
+                      "whispered", "cried", "added")
 
-    def _read_closed_list_reply(self, tail, quote):
+    @classmethod
+    def _near_misses(cls):
+        """Near misses around the table: each differs from an entry in one way."""
+        tails = []
+        for verb in cls._ENGLISH_VERBS:
+            tails += [
+                f"She {verb}.", f"HE {verb.upper()}.", f"him {verb}.", f"them {verb}.", f"it {verb}.",
+                f"one {verb}.", f"i {verb}.", f"{verb} she.", f"{verb} they.", f"she {verb} it.",
+                f"he {verb} Dispatch.", f"they {verb} Password.", f"she {verb} softly.",
+                f"she quietly {verb}.", f"she {verb}, smiling.", f"she {verb}…", f"she {verb}...",
+                f"she {verb},", f"she {verb}?!", f"she  {verb}.", f"she\n{verb}.", f"she {verb}:",
+                f"she {verb} Dr. Vale.", f"Delia {verb}.", f"the pilot {verb}.",
+            ]
+        for verb in ("dit", "répondit", "reprit", "demanda-t", "cria-t", "ajouta-t",
+                     "murmura-t", "répliqua-t"):
+            tails += [f"{verb}-ils.", f"{verb}-elles.", f"{verb}-on.", f"{verb}-Il."]
+        for verb in ("dirent", "répondirent", "reprirent", "demandèrent", "crièrent",
+                     "ajoutèrent", "murmurèrent", "répliquèrent"):
+            tails += [f"{verb}-il.", f"{verb}-elle."]
+        tails += ["demanda-il.", "cria-elle.", "ajouta-il.", "murmura-elle.", "dit-t-il.",
+                  "Dit-il.", "DIT-IL.", "dit–il.", "dit‑il.", "dit -il.", "elle dit.", "il répondit.",
+                  "ella dijo.", "dijo ella.", "er sagte.", "sagte er.", "она сказала.",
+                  "сказала она.", "lei disse.", "disse ela.", "zij zei.", "ona powiedziała."]
+        return tuple(tails)
+
+    _CLOSED_LIST_RELEASES = (
+        "she said.", "they asked.", "he answered.", "I replied.", "we called.", "you shouted.",
+        "she whispered.", "they cried!", "he added?", "she said. Noor left.", "répondit-elle.",
+        "dit-il.", "demanda-t-elle.", "dirent-ils.", "répondirent-elles.",
+    )
+    _REPLY_LEAD = '"Ah\n"r" Yes," Delia said. "Wait by the sluice.\n\n"The “padlock" '
+    _ANCHORS = '\n\n"One." "Two." "Three." "Four." "Five."'
+
+    def _read_split(self, report, reply):
+        """The map, spans and cuts for one report and one reply paragraph."""
         from generate_script import _safe_cut_points
 
-        lead = '"Ah\n"r" Yes," Delia said. "Wait by the sluice.\n\n"The “padlock" Delia said.\n\n'
-        anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
-        source = f"{lead}{quote} {tail}"
+        quote, _, tail = reply.partition('" ')
+        source = f"{self._REPLY_LEAD}{report}\n\n{reply}"
         rows = [dict(text=t, speaker="MIKA", type="SPOKEN") for t in
-                ("The “padlock", "Delia said.", quote[1:-1], tail)]
+                ("The “padlock", report, quote[1:].rstrip('"'), tail)]
         return (apply_source_narration(mark_entries(rows, source, "paired_quotes")),
-                apply_dialogue_map(rows, source + anchors),
+                apply_dialogue_map(rows, source + self._ANCHORS),
                 spoken_spans(source, "paired_quotes", strip_edges=False),
-                _safe_cut_points(source, "paired_quotes"), _safe_cut_points(source + anchors))
+                _safe_cut_points(source, "paired_quotes"), _safe_cut_points(source + self._ANCHORS))
 
-    def test_reply_release_keeps_main_without_closed_list_evidence(self):
-        self.assertGreaterEqual(len(self._CLOSED_LIST_KEEPS), 100)
-        for tail in self._CLOSED_LIST_KEEPS:
+    def _assert_keeps_main(self, report, reply):
+        actual = self._read_split(report, reply)
+        self.assertEqual("MIKA", actual[0][0][1]["speaker"])
+        # Main's whole result: the mixed span is not split.
+        with patch.object(dialogue_spans, "_is_mixed_reprise_close", return_value=False, create=True):
+            self.assertEqual(self._read_split(report, reply), actual)
+
+    def _assert_releases(self, report, reply):
+        actual = self._read_split(report, reply)
+        self.assertEqual("NARRATOR", actual[0][0][1]["speaker"])
+        self.assertEqual("NARRATOR", actual[1]["entries"][1]["speaker"])
+        end = len(self._REPLY_LEAD) + len(report)
+        for cuts in actual[-2:]:
+            self.assertEqual([end, end + 1], [c for c in cuts if c in (end, end + 1)])
+
+    def test_reply_release_keeps_main_at_both_ends_without_a_tabled_attribution(self):
+        near = self._near_misses()
+        self.assertGreaterEqual(len(near), 150)
+        for tail in self._SCORE13_WITNESSES + self._CLOSED_LIST_KEEPS + near:
             for quote in ('"Hold the line!"', '"Hold the line,"'):
-                with self.subTest(tail=tail, quote=quote):
-                    actual = self._read_closed_list_reply(tail, quote)
-                    self.assertEqual("MIKA", actual[0][0][1]["speaker"])
-                    # Main's whole result: the mixed span is not split.
-                    with patch.object(dialogue_spans, "_is_independent_quote_turn", return_value=False,
-                                      create=True):
-                        self.assertEqual(self._read_closed_list_reply(tail, quote), actual)
+                with self.subTest(end="reply", tail=tail, quote=quote):
+                    self._assert_keeps_main("they asked.", f"{quote} {tail}")
+            with self.subTest(end="report", tail=tail):
+                self._assert_keeps_main(tail, '"Steady!" she said.')
 
-    def test_reply_release_with_a_closed_list_speaker_and_end(self):
+    def test_reply_release_with_a_tabled_pronoun_and_verb(self):
+        for report, reply in (("they asked.", '"Steady!" she said.'), ("they asked.", '"Steady!" they asked.'),
+                              ("she said.", '"Steady!" she said.')):
+            with self.subTest(report=report, reply=reply):
+                self._assert_releases(report, reply)
         for tail in self._CLOSED_LIST_RELEASES:
             for quote in ('"Hold the line!"', '"Hold the line,"'):
-                with self.subTest(tail=tail, quote=quote):
-                    actual = self._read_closed_list_reply(tail, quote)
-                    self.assertEqual("NARRATOR", actual[0][0][1]["speaker"])
-                    self.assertEqual("NARRATOR", actual[1]["entries"][1]["speaker"])
-                    for cuts in actual[-2:]:
-                        self.assertEqual([74, 75], [c for c in cuts if c in (74, 75)])
+                with self.subTest(end="reply", tail=tail, quote=quote):
+                    self._assert_releases("they asked.", f"{quote} {tail}")
+            with self.subTest(end="report", tail=tail):
+                if dialogue_spans._read_reply_attribution(tail, 0, len(tail)) == len(tail):
+                    self._assert_releases(tail, '"Steady!" she said.')
+                else:
+                    # A report is the whole clause before the next paragraph's
+                    # opener, so "she said. Noor left." keeps main there.
+                    self._assert_keeps_main(tail, '"Steady!" she said.')
 
-    def test_one_closed_list_holds_the_reply_titles(self):
-        # Rule 15: the reader takes its titles from this one list only.
-        self.assertEqual(frozenset({"dr", "mr", "mrs", "ms", "st", "rev", "prof"}),
-                         dialogue_spans._REPLY_DOTTED_TITLES)
-        # An unlisted abbreviation's period ends the reading at "said Insp.",
-        # so the caller must still check the "Vale." that follows.
-        for tail, end, found in (("said Rev. Dr. Vale.", 19, "titled"), ("said Vale.", 10, "untitled"),
-                                 ("said she.", 9, None), ("Vale said.", 10, None),
-                                 ("said Insp. Vale.", 10, "untitled")):
+    def test_score13_witnesses_keep_main_with_the_original_lead(self):
+        # The scorer's exact lead names "Delia said." in the report, which the
+        # table does not cover, so even a tabled reply keeps main.
+        for tail in self._SCORE13_WITNESSES + ("she said.",):
             with self.subTest(tail=tail):
-                self.assertEqual((end, found), dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
-        for tail in ("said Dr.", "said West Pier.", "said Vale softly.", "sagte der Vater."):
+                self._assert_keeps_main("Delia said.", f'"Steady!" {tail}')
+
+    def test_one_table_holds_the_reply_attributions(self):
+        # Rule 15: both ends of the split read this one table.
+        table = dialogue_spans._REPLY_ATTRIBUTIONS
+        self.assertEqual(6 * 9 + 8 * 2 + 8 * 2, len(table))
+        for entry in ("she said", "I replied", "you added", "dit-il", "demanda-t-elle", "dirent-elles"):
+            self.assertIn(entry, table)
+        for entry in ("said she", "Delia said", "She said", "dit-ils", "dirent-il", "demanda-il", "ella dijo"):
+            self.assertNotIn(entry, table)
+        for tail, end in (("she said.", 9), ("dit-il. Noor", 7), ("they asked!", 11)):
+            with self.subTest(tail=tail):
+                self.assertEqual(end, dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
+        for tail in ("said Rev. Dr. Vale.", "she said", "she said?!", "she said it.", "Vale said."):
             with self.subTest(tail=tail):
                 self.assertIsNone(dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
 
@@ -7324,8 +7366,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 quotes, = get_step1_quote_decisions([source], dict(controls, segmentation="quotes"))
                 self.assertEqual((None, None, "auto_quote_unverified"), auto)
                 self.assertEqual("quote_forced", quotes[1])
+                # A manner phrase is off the table, so main's map stays.
                 mixed = f'"A\n"n" b," she said. "C.\n\n"x “But" {tag}\n\n"Go," he said.'
-                self.assertEqual(["A", "b,", 'C.\n\n"x “But', "Go,"], _spoken_texts(mixed))
+                self.assertEqual(["A", "b,", f'C.\n\n"x “But" {tag}\n\n"Go,'], _spoken_texts(mixed))
 
     def test_damage_within_one_paragraph_leaves_its_verse_intact(self):
         # The paragraph starts with a curly quote, but the speech with

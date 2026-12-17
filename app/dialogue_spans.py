@@ -677,8 +677,6 @@ _DASH_TAG_STOPWORDS = frozenset(
 _DASH_THIRD_PERSON = frozenset(
     "he she it they one il elle on ils elles él ella ellos ellas "
     "lei egli loro ele ela eles elas он она они er sie es ona oni".split())
-# Neuter pronouns after a verb are usually its object ("said it").
-_DASH_NEUTER_PRONOUNS = frozenset({"it", "es"})
 _DASH_OTHER_PERSON = frozenset(
     "i we you je j nous vous tu yo nosotros nosotras tú vosotros vosotras "
     "usted ustedes io noi voi eu nós você vocês vós я мы ты вы "
@@ -2077,122 +2075,38 @@ def _get_low_high_pairs(text, closes, inches):
     return pairs
 
 
-# Positive evidence for a reply's attribution comes only from these closed
-# lists (#3092). Anything they do not cover keeps main's map. This is the one
-# list of titles whose period may sit inside a reply attribution
-# ("said Dr. St. Clair."); every other dotted word leaves the end unresolved.
-_REPLY_DOTTED_TITLES = frozenset({"dr", "mr", "mrs", "ms", "st", "rev", "prof"})
-# Personal subject pronouns a reply attribution may name, per language:
-# English, French, Spanish, Italian, Portuguese, German, Dutch, Russian, Polish.
-_REPLY_SUBJECT_PRONOUNS = frozenset(
-    "he she they il elle ils elles él ella ellos ellas lui lei egli "
-    "ele ela eles elas er sie hij zij он она они on ona oni".split())
-# Lower-case name particles ("Jean de Vries") and articles that make a
-# capitalized phrase a noun phrase rather than a name ("Der Bildschirm").
-_REPLY_NAME_PARTICLES = frozenset(
-    "de da di do du del della dei der den des van von ten ter zu bin ibn al el "
-    "la le y e of".split())
-# Capitalized words that are not a name: pronouns ("sagte Es."), articles the
-# stopword list lacks, objects, numbers, days and months ("said Nothing.").
-_REPLY_NON_NAME_WORDS = (_DASH_TAG_STOPWORDS | _DASH_TAG_OBJECTS | _REPLY_NAME_PARTICLES
-                         | _DASH_THIRD_PERSON | _DASH_OTHER_PERSON
-                         | frozenset("die das dem ein eine einen einem einer eines het een "
-                                     "les un une lo gli il i yes okay one two three four five "
-                                     "six seven eight nine ten monday tuesday wednesday thursday "
-                                     "friday saturday sunday january february march april may "
-                                     "june july august september october november december".split()))
-_REPLY_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
-_REPLY_SPACE = re.compile(r"[ \t]+|[ \t]*\r?\n[ \t]*")
-_REPLY_NEXT_SENTENCE = re.compile(
-    r"(?P<first>[^\W\d_]+)[ \t]+(?P<second>[^\W\d_]+)(?:[ \t]+[^\W\d_]+)*[.!?]")
-
-
-def _is_reply_name(words):
-    """Is every word a capitalized name word the shared reader accepts?"""
-    from pass_quality import _is_valid_tag_name
-
-    return (0 < len(words) <= 3
-            and all(word[:1].isupper() and any(ch.islower() for ch in word)
-                    and word.casefold() not in _REPLY_NON_NAME_WORDS for word in words)
-            and _is_valid_tag_name(" ".join(words)))
-
-
-def _is_plain_next_sentence(text, start, limit):
-    """Does a plain sentence start here ("Noor read the gauge.")?
-
-    Its second word is lower case and no particle, and nothing but words and
-    spaces comes before its end, so it cannot continue a name.
-    """
-    match = _REPLY_NEXT_SENTENCE.match(text, start, limit)
-    return bool(match and match.group("first")[:1].isupper()
-                and match.group("second").islower()
-                and match.group("second") not in _REPLY_NAME_PARTICLES
-                and (match.end() == limit or text[match.end()].isspace()))
+# The only attributions the #3092 release trusts (Rule 15: one table). Each
+# is a subject pronoun and a reporting verb that agree, written subject first
+# ("she said") or in the French verb-hyphen-pronoun form ("dit-il"). Names,
+# titles, inverted English, other languages and every other shape keep main.
+_REPLY_ENGLISH_VERBS = ("said", "asked", "answered", "replied", "called", "shouted",
+                        "whispered", "cried", "added")
+_REPLY_FRENCH_VERBS = {
+    # 3rd person singular takes il/elle; a vowel ending needs the -t- link.
+    "singular": ("dit", "répondit", "reprit", "demanda-t", "cria-t", "ajouta-t",
+                 "murmura-t", "répliqua-t"),
+    "plural": ("dirent", "répondirent", "reprirent", "demandèrent", "crièrent",
+               "ajoutèrent", "murmurèrent", "répliquèrent"),
+}
+_REPLY_ATTRIBUTIONS = frozenset(
+    [f"{pronoun} {verb}" for pronoun in ("he", "she", "they", "I", "we", "you")
+     for verb in _REPLY_ENGLISH_VERBS]
+    + [f"{verb}-{pronoun}" for verb in _REPLY_FRENCH_VERBS["singular"] for pronoun in ("il", "elle")]
+    + [f"{verb}-{pronoun}" for verb in _REPLY_FRENCH_VERBS["plural"] for pronoun in ("ils", "elles")])
+_REPLY_ATTRIBUTION = re.compile(r"[^\W\d_]+(?: |-t-|-)[^\W\d_]+[.!?]")
 
 
 def _read_reply_attribution(text, start, limit):
-    """-> (end, name_end) for a closed-list reply attribution, or None.
+    """-> the end of a tabled attribution starting at `start`, or None.
 
-    The attribution is a reporting verb and its complete subject, ending at a
-    sentence mark followed by space or the paragraph end. Only titles on
-    `_REPLY_DOTTED_TITLES` may carry a period inside it. The subject is a
-    pronoun from `_REPLY_SUBJECT_PRONOUNS` or a name with no determiner or
-    particle: one word, or up to three after a listed title. After an
-    inverted name ("said Vale."), the period could still belong to an
-    unlisted abbreviation, so `name_end` is "titled" or "untitled" there and
-    the caller must confirm what follows. It is None after a pronoun or a
-    verb.
+    The attribution is one entry of `_REPLY_ATTRIBUTIONS` with a single
+    final `.`, `!` or `?`, followed by whitespace or `limit`.
     """
-    pos, titles = start, 0
-    while True:
-        word = _REPLY_WORD.match(text, pos, limit)
-        if word is None:
-            return None
-        pos = word.end()
-        mark = text[pos:pos + 1]
-        if mark == "." and word.group().casefold() in _REPLY_DOTTED_TITLES:
-            space = _REPLY_SPACE.match(text, pos + 1, limit)
-            if space and text[space.end():space.end() + 1].isupper():
-                titles += 1
-                pos = space.end()
-                continue
-        if mark and mark in ".!?":
-            end = pos + 1
-            break
-        space = _REPLY_SPACE.match(text, pos, limit)
-        if space is None:
-            return None
-        pos = space.end()
-    if end < limit and not text[end].isspace():
+    match = _REPLY_ATTRIBUTION.match(text, start, limit)
+    if (match is None or match.group()[:-1] not in _REPLY_ATTRIBUTIONS
+            or (match.end() < limit and not text[match.end()].isspace())):
         return None
-    tokens = _dash_tag_tokens(text, start, end - 1)
-    found = _dash_tag_verb(tokens)
-    if found is None:
-        return None
-    verb, subject = found
-    if verb == 0:
-        # Inverted: the subject runs from the verb straight to the end.
-        if subject == len(tokens):
-            return None
-        words = text[tokens[subject].start():end - 1].split()
-        inverted = True
-    elif subject == len(tokens):
-        words = text[start:tokens[verb].start()].split()
-        inverted = False
-    else:
-        return None
-    if len(words) == 1 and words[0].casefold() in _REPLY_SUBJECT_PRONOUNS:
-        return end, None
-    # A capitalized phrase can be a place or a label ("said West Pier.").
-    # Without a listed title, the name is one word.
-    names = words[titles:]
-    if (not all(word.endswith(".") for word in words[:titles])
-            or (not titles and len(names) != 1)
-            or any(word.endswith(".") for word in names) or not _is_reply_name(names)):
-        return None
-    if not inverted:
-        return end, None
-    return end, "titled" if titles else "untitled"
+    return match.end()
 
 
 def _is_independent_quote_turn(text, pairs, index):
@@ -2218,21 +2132,15 @@ def _is_independent_quote_turn(text, pairs, index):
                 return False
             index += 1
             continue
-        # Release only an attribution the closed lists account for in full.
-        found = _read_reply_attribution(text, after, limit)
-        if found is None or not is_quote_reporting_tag(text[after:found[0]]):
+        # Release only an attribution the table accounts for in full.
+        stop = _read_reply_attribution(text, after, limit)
+        if stop is None:
             return False
-        stop, name_end = found
         while stop < limit and text[stop].isspace():
             stop += 1
-        if stop == limit:
+        if stop == limit or text[stop].isupper():
+            # A verb cannot be an abbreviation, so its mark ends the sentence.
             return True
-        if text[stop].isupper():
-            # "said Adj. Jean de Vries, was ..." may still be one sentence.
-            # After an inverted name, require a title before it and a plain
-            # next sentence; anything else keeps main's map.
-            return (name_end is None
-                    or (name_end == "titled" and _is_plain_next_sentence(text, stop, limit)))
         if index + 1 == len(pairs) or stop != pairs[index + 1][0] - 1:
             return False
         index += 1
@@ -2258,13 +2166,13 @@ def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_st
             or marks[at + 1:at + 3] != [following - 1, last]):
         return False
     reopen, curly = marks[at - 2:at]
-    tag = text[end + 1:following - 1].strip()
+    # The report is one tabled attribution after a single space (#3092).
+    report = _read_reply_attribution(text, end + 2, following - 1)
     return (text[reopen] == text[end] and reopen in paragraph_starts
             and text[curly] == "“" and curly not in paragraph_starts
             and not _LINE_BREAK_RE.search(text, first_end + 1, start)
-            and _is_closer_shaped(text, end) and text[end + 1].isspace()
-            and tag.endswith((".", "!", "?", "…")) and not _LINE_BREAK_RE.search(tag)
-            and is_quote_reporting_tag(tag, whole=True, allow_manner=True)
+            and _is_closer_shaped(text, end) and text[end + 1] == " "
+            and report is not None and not text[report:following - 1].strip()
             and _is_independent_quote_turn(text, pairs, index + 1))
 
 
@@ -2902,33 +2810,9 @@ def _dash_tag_evidence(text, pos, limit, introducer):
     return _get_dash_tag_verdict(text, pos, limit, introducer) == _DASH_TAG
 
 
-# Quote tags can carry a manner phrase. Restrict modifiers to known
-# readings so a direct object like "Sally" or "family" stays an object.
-_QUOTE_TAG_PREFIX = re.compile(r"(?:In|With) a (?:sigh|nod|whisper|murmur|low voice),\s+")
-_QUOTE_TAG_ADVERB = re.compile(
-    r"\s(?:quietly|softly|loudly|gently|hoarsely|drowsily|clearly|courteously)[.!?…]*$")
-
-
-def is_quote_reporting_tag(tail, *, allow_bare=False, whole=False, allow_manner=False):
-    """Check a quote tag. Mixed closes can require the entire clause."""
-    clause = tail.lstrip(HORIZONTAL_SPACE if whole else HORIZONTAL_SPACE + ",;:–—")
-    if allow_manner:
-        prefix = _QUOTE_TAG_PREFIX.match(clause)
-        if prefix:
-            clause = clause[prefix.end():]
-    if whole:
-        end, delimiter = _dash_tag_clause_end(clause, 0, len(clause), quote=True)
-        if end != len(clause):
-            return False
-        # The word tokenizer skips objects such as 911 and #. Account for
-        # the complete source before trusting its subject and verb reading.
-        clause = clause[:end - len(delimiter)].rstrip()
-        if any(not (ch.isalpha() or ch.isspace()) for ch in clause):
-            return False
-    if allow_manner:
-        adverb = _QUOTE_TAG_ADVERB.search(clause)
-        if adverb:
-            clause = clause[:adverb.start()].rstrip()
+def is_quote_reporting_tag(tail, *, allow_bare=False):
+    """Check a clause beside a quote with the dash reader's verb and subject rules."""
+    clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—")
     if allow_bare and _DASH_VERB.fullmatch(clause.rstrip(".!?…")):
         # Polish can omit the subject. A bare verb adds doubt about a
         # missing closer, but cannot prove a digit-ended German close.
