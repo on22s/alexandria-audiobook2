@@ -19,7 +19,8 @@ from config_settings import (AppConfig, GenerationConfig, LLMConfig, PromptConfi
                              TTSConfig, backup_damaged_app_config, load_app_config,
                              load_app_config_result)
 from export_limits import MAX_PAUSE_MS
-from external_tts_client import ExternalTTSClient, get_external_tts_urls, get_external_tts_settings
+from external_tts_client import (ExternalTTSClient, get_clone_delivery_state, get_external_tts_urls,
+                                 get_external_tts_settings)
 from external_tts_capabilities import make_unknown_capability_report, UNAVAILABLE_ERROR
 
 from default_prompts import load_default_prompts, load_instruct_prompts, load_segment_prompts
@@ -178,6 +179,20 @@ def get_tts_external_capabilities(request: ExternalCapabilitiesRequest):
     if current_settings != settings or current_urls != urls:
         raise HTTPException(status_code=409, detail="Saved TTS settings changed during the check. Run the check again.")
     return {"server_index": request.server_index, "settings": settings, "capabilities": report}
+
+
+@router.get("/api/tts/external-clone-delivery")
+def get_tts_external_clone_delivery():
+    """The editor's clone delivery state for the saved server pool. It reads the
+    record that every live schema check writes (the Setup check and each clone
+    request), so the box matches what clone requests send. No network call."""
+    try:
+        settings, urls = get_external_capability_settings()
+    except (ValueError, TypeError):
+        return {"mode": "unchecked"}
+    if settings["mode"] != "external":
+        return {"mode": "local"}
+    return {"mode": get_clone_delivery_state(urls)}
 
 
 def _builtin_prompt_presets() -> list[dict]:

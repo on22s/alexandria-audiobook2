@@ -264,7 +264,7 @@ function renderEditorLineInspector() {
         if (cloneMode === 'unsupported') {
             cloneDeliveryNode.innerHTML = typeof getCloneDeliveryNoteMarkup === 'function'
                 ? getCloneDeliveryNoteMarkup()
-                : uiMessageMarkup('voice.card.clone-delivery-external-unavailable', 'This build cannot send clone delivery instructions to an external server.');
+                : uiMessageMarkup('voice.card.clone-delivery-server-unsupported', 'The saved server does not accept clone delivery instructions.');
         } else if (typeof cloneDeliveryNote.innerHTML === 'string' && cloneDeliveryNote.innerHTML) {
             cloneDeliveryNode.innerHTML = cloneDeliveryNote.innerHTML;
         }
