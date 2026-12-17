@@ -5973,15 +5973,15 @@ def _get_skip_char_kinds(text, *, composed=False):
     """Classify each character for Skip: "plain", "apostrophe" or None.
 
     A combining mark is plain only on a letter. In the composed form it must
-    also belong to its letter's script: a generic combining mark that NFKC
-    could not fold into the letter stays None."""
+    also belong to its letter's script. A generic mark's name starts with
+    COMBINING, never a script, so one that NFKC could not fold into the
+    letter stays None."""
     kinds = []
     base = None
     for char in text:
         category = unicodedata.category(char)
         if category in ("Mn", "Mc"):
-            name = unicodedata.name(char, "")
-            same_script = base and not name.startswith("COMBINING ") and name.split(" ")[0] == base
+            same_script = base and unicodedata.name(char, "").split(" ")[0] == base
             kinds.append("plain" if base and (not composed or same_script) else None)
             continue
         if char in _SKIP_APOSTROPHES:
