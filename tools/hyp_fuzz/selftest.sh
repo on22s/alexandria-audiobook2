@@ -7,7 +7,7 @@
 #  1. only the module that imports hypothesis is fuzzed;
 #  2. the fuzz run finds the planted bug and the report shows the shrunk example
 #     ([1000]) and that it also fails under app/env;
-#  3. the passing property is not reported;
+#  3. neither the passing property nor a plain (non-Hypothesis) test is reported;
 #  4. `run.sh replay` reproduces the stored failure without fuzzing again;
 #  5. a fuzz run stopped with SIGTERM leaves no fuzz process and no scratch tree.
 # Exit 0 only if every check passes. Uses the real fuzz venv (built on first use).
@@ -49,7 +49,7 @@ cat > "$REPO/app/tests/test_property_planted.py" <<'PY'
 import unittest
 
 from tests import hypothesis_profile  # noqa: F401 - loads the shared profile
-from hypothesis import given, strategies as st
+from hypothesis import given, settings, strategies as st
 
 
 class PlantedTests(unittest.TestCase):
@@ -61,6 +61,11 @@ class PlantedTests(unittest.TestCase):
     @given(st.text())
     def test_utf8_round_trip(self, text):
         self.assertEqual(text.encode("utf-8").decode("utf-8"), text)
+
+    def test_ci_profile_is_derandomized(self):
+        # Like test_hypothesis_profile: true under the CI profile, false under
+        # the fuzz profile. The fuzz run must not report plain tests.
+        self.assertTrue(settings.default.derandomize)
 PY
 cat > "$REPO/app/tests/test_plain.py" <<'PY'
 import unittest
@@ -98,10 +103,11 @@ else
   fail "planted bug not reported as expected (${report:-no report})"
   [ -n "$report" ] && cat "$report"
 fi
-if [ -n "$report" ] && ! grep -q 'test_utf8_round_trip' "$report"; then
-  pass "the passing property is not reported"
+if [ -n "$report" ] && ! grep -q 'test_utf8_round_trip' "$report" \
+    && ! grep -q 'test_ci_profile_is_derandomized' "$report"; then
+  pass "neither the passing property nor the plain test is reported"
 else
-  fail "the passing property appears in the report"
+  fail "the passing property or the plain test appears in the report"
 fi
 
 echo "== replay"

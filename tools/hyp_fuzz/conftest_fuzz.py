@@ -109,9 +109,17 @@ def _picklable(value):
 def pytest_collection_modifyitems(session, config, items):
     if not _RECORD:
         return
+    kept, deselected = [], []
     for item in items:
         handle = getattr(getattr(item, "obj", None), "hypothesis", None)
-        if handle is None or getattr(handle.inner_test, "_aa2_hypfuzz_recorded", False):
+        if handle is None:
+            # HypoFuzz fuzzes only Hypothesis tests. Plain tests in the same
+            # modules (e.g. test_hypothesis_profile's checks of the CI profile)
+            # cannot hold under the replay profile and found nothing new.
+            deselected.append(item)
+            continue
+        kept.append(item)
+        if getattr(handle.inner_test, "_aa2_hypfuzz_recorded", False):
             continue
         original = handle.inner_test
         recorder = _recording(original, item.nodeid)
@@ -121,6 +129,9 @@ def pytest_collection_modifyitems(session, config, items):
         # plain pytest replay reads a different key and skips the saved failures.
         recorder._hypothesis_internal_add_digest = item.nodeid.encode()
         handle.inner_test = recorder
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = kept
 
 
 def _save_outcome(nodeid, when, outcome, longrepr):
