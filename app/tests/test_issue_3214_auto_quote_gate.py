@@ -887,7 +887,11 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("‘?It’s Jo’s turn.’", "?It’s Jo’s turn."),
                 ("‘?Mara’s lamp is lit.’", "?Mara’s lamp is lit."),
                 ("‘？門を開けろ。’", "？門を開けろ。")):
-            chunks = ["“Count the lamps.”", "‘…—’" + neighbour, "“Bring them here.”"]
+            source = "‘…—’" + neighbour
+            neighbour_span = pq._get_pause_neighbour(source, 0, 3)
+            self.assertEqual(neighbour_span.span(), (4, 4 + len(neighbour)))
+            self.assertEqual(neighbour_span.group(), neighbour)
+            chunks = ["“Count the lamps.”", source, "“Bring them here.”"]
             for system in (False, True):
                 for form, text, exact in (
                         ("joined", "…—" + body, False),
