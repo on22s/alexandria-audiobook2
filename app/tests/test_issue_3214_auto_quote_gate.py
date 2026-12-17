@@ -2577,6 +2577,10 @@ class AutoQuoteGateTests(unittest.TestCase):
                 # the pairing reads the whole range of an opener far from the chunk start
                 ("It rained all day long. ‘90s again. ‘…?’ He left.", "elided"),
                 ("It rained all day long. ‘90s again. '…?' He left.", "elided"),
+                # a listed elision needs no sentence end before the pause (a straight one is no opener)
+                ("‘Tis late, she said ‘…?’ He left.", "elided"),
+                ("So ‘Tis late, she said ‘…?’ He left.", "elided"),
+                ("'Tis late, she said '…?' He left.", ""),
                 ("‘Tis late. She turned. ‘…?’ He left.\n\n‘Then she came back.", "elided"),
                 # positive evidence: an unlisted elided word whose speech ends unclosed in this chunk
                 ("‘Ello. She turned. ‘…?’ He left." + later, "elided"),
@@ -2607,6 +2611,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                 # no sentence end between the elided word and the pause: the pause may be its speech
                 ("‘Ello she turned ‘…?’ He left." + later, ""),
                 ("'Ello she turned '…?' He left." + later, ""),
+                ("Rain fell. ‘Ello she turned ‘…?’ He left." + later, ""),
+                ("Rain fell. 'Ello she turned '…?' He left." + later, ""),
                 # an opener whose 500-character range ends before the pause cannot wrap it: the
                 # range of an opener at 0 ends at 501, so a pause at 500 is inside and one at 501 is not
                 ("‘Tis late. " + "x " * 260 + "She turned. ‘…?’ He left." + later, ""),
