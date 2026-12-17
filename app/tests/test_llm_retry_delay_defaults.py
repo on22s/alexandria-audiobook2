@@ -120,6 +120,26 @@ class RetryDelaySitesTest(unittest.TestCase):
         policy = generate_script.get_failover_request_policy(dict(CONFIGURED))
         self.assertEqual(CONFIGURED, {name: policy[name] for name in CONFIGURED})
 
+    def test_failover_run_params_take_the_secondary_configured_values(self):
+        # ensure_run_request_params is the runtime site that applies the
+        # failover policy once a FailoverClient switches to its secondary.
+        from openai import OpenAI
+        sdk = OpenAI(base_url="http://fixture.invalid/v1", api_key="fixture", max_retries=0)
+        self.addCleanup(sdk.close)
+        wrapped = llm_provider.ConfiguredOpenAI(sdk, {})
+        secondary = {"base_url": "http://local.invalid/v1", "model_name": "local",
+                     "api_key": "fixture", **CONFIGURED}
+        client = llm_provider.FailoverClient(wrapped, "remote", wrapped, "local",
+                                             secondary_label="local", secondary_config=secondary)
+        primary = generate_script.LLMGenParams(context_length=8192)
+        self.assertTrue(all(getattr(primary, name) != value for name, value in CONFIGURED.items()))
+        with redirect_stdout(io.StringIO()):
+            client.failover({"category": "rate_limited"})
+        with patch("lmstudio_settings.get_current_status", return_value={
+                "available": True, "loaded": True, "context_length": 8192, "parallel": 1}):
+            effective = generate_script.ensure_run_request_params(client, primary)
+        self.assertEqual(CONFIGURED, {name: getattr(effective, name) for name in CONFIGURED})
+
     def test_every_site_calls_the_helper_and_repeats_no_default(self):
         sites = {}
         stray = []

@@ -1451,6 +1451,27 @@ class ContextBleedTests(unittest.TestCase):
                 self.assertEqual(2, tp.get_context_bleed_entry_number(
                     entries, chunk, first + " " + second, ""))
 
+    def test_bleed_helper_length_rule_skips_a_line_that_is_also_in_the_chunk(self):
+        # A line in both the target chunk and the context (overlapping
+        # windows, a repeated line) is the chunk's own text, not a leak.
+        filler = " ".join(f"c{i}" for i in range(200))
+        line = "Extraordinarily magnificent circumstances unfolded there."
+        line_norm = tp.normalize_text(line)
+        self.assertLess(len(line_norm.split()), 8)
+        self.assertTrue(tp._CONTEXT_BLEED_MIN_CHARS <= len(line_norm) < 80)
+        chunk = filler + " " + line
+        entries = [{"type": "NARRATOR", "text": filler}, {"type": "SPOKEN", "text": line}]
+        self.assertIsNone(tp.get_context_bleed_entry_number(entries, chunk, line, ""))
+
+    def test_bleed_helper_flags_a_leak_from_the_following_context(self):
+        chunk = " ".join(f"c{i}" for i in range(200))
+        for leak in ("Extraordinarily magnificent circumstances unfolded there.",
+                     "the quiet harbor lay still under the morning fog and gulls"):
+            with self.subTest(leak=leak):
+                entries = [{"type": "NARRATOR", "text": chunk},
+                           {"type": "SPOKEN", "text": leak}]
+                self.assertEqual(2, tp.get_context_bleed_entry_number(entries, chunk, "", leak))
+
     def test_context_rescue_rejects_bleeding_output(self):
         chunk = " ".join(f"c{i}" for i in range(200))
         ctx = "the quiet harbor lay still under the morning fog and gulls"
