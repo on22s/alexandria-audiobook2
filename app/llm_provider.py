@@ -159,7 +159,7 @@ _EFFORT_REFUSAL = re.compile(
     rf"|Conflicting thinking settings: enable_thinking=false with reasoning_effort={_EFFORT_LEVEL}")
 
 
-def _get_script_response_body(response):
+def _read_script_response_body(response):
     # This extra read must never replace the SDK's retry decision. Any stream
     # or decoder failure leaves us without evidence of a permanent refusal.
     with suppress(Exception):
@@ -169,8 +169,10 @@ def _get_script_response_body(response):
     return None
 
 
-def get_script_refusal(error):
-    """Require one unambiguous cause across the original wire envelope."""
+def read_script_refusal(error):
+    """Require one unambiguous cause across the original wire envelope.
+
+    An unread HTTP response is read and closed to decode its body."""
     attempt = _script_attempt.get()
     status = getattr(error, "status_code", None)
     if attempt is None or attempt.requests > 1:
@@ -183,7 +185,7 @@ def get_script_refusal(error):
                 or response.headers.get("retry-after") not in (None, "0")
                 or response.headers.get("retry-after-ms") not in (None, "0")):
             return None
-        body = _get_script_response_body(response)
+        body = _read_script_response_body(response)
         if isinstance(error, httpx2.Response):
             # The effort diagnostic can reuse the checked envelope without
             # decoding the same response again during the retry decision.
@@ -250,7 +252,7 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
     4xx responses, which would repeat a bad request before the app ever
     classifies it. Invalid requests, auth/model mistakes and missing methods or
     resources are terminal here. Template conflicts can also be HTTP 500.
-    Segmentation and attribution also check get_script_refusal before a
+    Segmentation and attribution also check read_script_refusal before a
     server-error retry. Other callers keep the ordinary SDK policy.
     """
 
@@ -275,7 +277,7 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
                     return super()._should_retry(response)
             if get_reasoning_effort_error(response):
                 return False
-        if response.status_code in (500, 502) and get_script_refusal(response):
+        if response.status_code in (500, 502) and read_script_refusal(response):
             return False
         return super()._should_retry(response)
 

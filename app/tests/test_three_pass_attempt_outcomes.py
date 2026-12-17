@@ -184,6 +184,20 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertNotIn('private-marker', json.dumps(attempts))
                 self.assertEqual(self.halves, [row['text'] for row in rows])
 
+    def test_refusal_reader_names_its_stream_read(self):
+        """Rule 16: the helper that consumes an unread body is named read_, not get_."""
+        import llm_provider
+
+        self.assertFalse(hasattr(llm_provider, 'get_script_refusal'))
+        self.assertFalse(hasattr(llm_provider, '_get_script_response_body'))
+        body = json.dumps({'error': {'code': 'unsupported_parameter', 'param': 'seed'}}).encode()
+        response = httpx2.Response(502, stream=httpx2.ByteStream(body),
+                                   request=httpx2.Request('POST', 'http://provider.test/v1/chat/completions'))
+        self.assertFalse(response.is_closed)
+        with llm_provider.apply_script_split_policy():
+            self.assertEqual('unsupported_parameter', llm_provider.read_script_refusal(response))
+        self.assertTrue(response.is_closed)
+
     def test_shared_caller_keeps_failover_after_script_refusal(self):
         from generate_script import call_llm_for_entries
         from llm_provider import FailoverClient
@@ -580,6 +594,89 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual('incomplete', manifest['status'])
                 self.assertEqual(['UNKNOWN', 'UNKNOWN'], [row['speaker'] for row in rows])
                 self.assertEqual(len(failures) + 1, len(calls))
+
+    def test_raised_vote_keeps_main_subdivision(self):
+        """A vote that raises leaves later votes unrun, so it cannot prove an outage."""
+        for policy in ('keep', 'fail'):
+            for votes in (3, 5):
+                for position in range(votes):
+                    for diagnostics in (False, True):
+                        for sibling in ('accepted', 'busy', 'malformed', 'offline'):
+                            with self.subTest(policy=policy, votes=votes, position=position,
+                                              diagnostics=diagnostics, sibling=sibling):
+                                self._check_raised_vote(policy, votes, position, diagnostics, sibling)
+
+    def _check_raised_vote(self, policy, votes, position, diagnostics, sibling):
+        from tests.test_recovery_validation_matrix import _prompt_batch
+
+        seeds = tp.vote_seeds(votes)
+        names = {'North.': 'NELL', 'South.': 'OMAR'}
+        calls = []
+
+        def respond(request):
+            payload = json.loads(request.content)
+            batch = _prompt_batch(payload['messages'][-1]['content'])
+            texts = [row.get('head', row.get('text')) for row in batch]
+            if 'instruct' in payload['messages'][0]['content'].lower():
+                calls.append(('instruct', len(texts)))
+                content = json.dumps([{'n': row['n'], 'instruct': 'Even.'} for row in batch])
+            else:
+                calls.append((payload['seed'], len(texts)))
+                if len(texts) > 1 and (payload['seed'] == seeds[position] or sibling == 'offline'):
+                    raise httpx2.ConnectError('offline', request=request)
+                if len(texts) > 1 and sibling == 'busy':
+                    return httpx2.Response(400, json={'error': {'code': 'resource_busy'}})
+                if len(texts) > 1 and sibling == 'malformed':
+                    content = 'No array.'
+                else:
+                    content = json.dumps([{'n': row['n'], 'speaker': names[text]} for row, text in zip(batch, texts)])
+            return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                'message': {'role': 'assistant', 'content': content}}]})
+
+        with tempfile.TemporaryDirectory() as tmp, patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()), \
+                OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                       http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+            output = str(Path(tmp) / 'book.json')
+            params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+            rows = tp.run_three_pass(client, 'fixture', '"North." "South."', params, 6000,
+                                     on_exhaustion=policy, attribute_batch_size=2, attribution_votes=votes,
+                                     collect_all_failures=diagnostics, output_path=output,
+                                     cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')))
+            checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+            manifest = json.loads(Path(tp.three_pass_manifest_path(output)).read_text())
+        # Main's path: the window subdivides and each row gets every vote.
+        pairs = [call for call in calls if call[1] == 2 and call[0] != 'instruct']
+        self.assertEqual(seeds[:position + 1] if sibling == 'accepted' else seeds[:1],
+                         list(dict.fromkeys(seed for seed, _ in pairs)))
+        self.assertEqual(seeds * 2,
+                         [seed for seed, size in calls if size == 1])
+        self.assertEqual(('instruct', 2), calls[-1])
+        self.assertEqual([('North.', 'NELL'), ('South.', 'OMAR')],
+                         [(row['text'], row['speaker']) for row in rows])
+        self.assertEqual(('complete', 'done', None, []),
+                         (manifest['status'], checkpoint['stage'], checkpoint.get('failed'),
+                          checkpoint['diagnostic_failures']))
+
+    def test_raised_vote_reports_how_many_votes_ran(self):
+        """Only a failure on the last configured vote can cover every vote."""
+        params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+        for votes in (3, 5):
+            for position in range(votes):
+                calls = []
+
+                def fake(*args, calls=calls, position=position, **kwargs):
+                    calls.append(args[3].seed)
+                    if len(calls) == position + 1:
+                        raise tp.PassExhausted('offline')
+                    kwargs['exhaustion_sink'].append((0, None))
+                    return [{'type': 'dialogue', 'text': 'North.', 'speaker': 'UNKNOWN'}]
+
+                with self.subTest(votes=votes, position=position), patch.object(tp, 'attribute_batch', fake), \
+                        self.assertRaises(tp.PassExhausted) as caught:
+                    tp.attribute_batch_voted(None, 'fixture', [{'type': 'dialogue', 'text': 'North.'}],
+                                             params, [], votes=votes, exhaustion_sink=[])
+                self.assertEqual(position + 1, caught.exception.votes_observed)
+                self.assertEqual(tp.vote_seeds(votes)[:position + 1], calls)
 
     def test_voted_fallback_requeues_only_unanimous_outages(self):
         for reply in ('malformed', 'busy'):

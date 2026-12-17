@@ -4881,7 +4881,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 if failure or exhausted:
                     batch_attempts = attempts[attempt_start:]
                     api_only = batch_attempts and all(a.get("outcome") == "api_error" for a in batch_attempts)
-                    unavailable = is_attribution_outage(batch_attempts)
+                    # A raised vote stops the remaining votes; only a history
+                    # from every configured vote can prove an outage.
+                    unavailable = (is_attribution_outage(batch_attempts)
+                                   and getattr(failure, "votes_observed",
+                                               attribution_votes) >= attribution_votes)
                     if (failure and len(current) > 1 and not unavailable
                             and not is_permanent_script_failure(batch_attempts)):
                         midpoint = len(current) // 2
@@ -5246,13 +5250,19 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
     fallback = None
     fallback_exhausted = []
     outage_positions = set(range(len(frozen_batch)))
-    for seed in vote_seeds(votes):
+    for vote_number, seed in enumerate(vote_seeds(votes), 1):
         sampled = replace(params, seed=seed, temperature=vote_temperature,
                           attribute_temperature=vote_temperature)
         sample_exhausted = []
         sample_kwargs = {**kwargs, "exhaustion_sink": sample_exhausted}
-        result = attribute_batch(client, model_name, frozen_batch, sampled,
-                                 roster, **sample_kwargs)
+        try:
+            result = attribute_batch(client, model_name, frozen_batch, sampled,
+                                     roster, **sample_kwargs)
+        except PassExhausted as exc:
+            # Later votes never ran, so the caller cannot treat this
+            # history as proof that every vote was offline.
+            exc.votes_observed = vote_number
+            raise
         # A reply for a leaf in any vote rules out an outage for that leaf,
         # even when the first fallback supplies the rows we keep.
         outage_positions.intersection_update(
