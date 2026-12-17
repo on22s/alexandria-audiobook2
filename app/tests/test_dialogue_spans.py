@@ -7228,7 +7228,8 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         "said Delia to the mate.", "said Delia, smiling.", "answered Noora quickly.",
         "said he quietly.", "said she to the mate.", "Delia said softly.", "Delia quietly said.",
         "said it.", "sagte es.", "said one thing.", "said they all.", "answered the question.",
-        "said I.", "I said.", "dijo Ana en voz baja.", "sagte Anna leise.", "dit Pierre doucement.",
+        "said I.", "I said.", "sagte Es.", "Es sagte.", "said It.", "said You.", "dijo Usted.",
+        "dijo Ana en voz baja.", "sagte Anna leise.", "dit Pierre doucement.",
         # Abbreviations off the closed title list, and initials.
         "said Adj. Jean de Vries, was the heading on the form.",
         "said Esq. Vale to the mate, was the heading.",

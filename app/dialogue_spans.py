@@ -2092,10 +2092,10 @@ _REPLY_SUBJECT_PRONOUNS = frozenset(
 _REPLY_NAME_PARTICLES = frozenset(
     "de da di do du del della dei der den des van von ten ter zu bin ibn al el "
     "la le y e of".split())
-# Capitalized words that are not a person: articles the stopword list lacks,
-# objects, numbers, days and months ("repeated Tuesday.", "said Nothing.").
+# Capitalized words that are not a name: pronouns ("sagte Es."), articles the
+# stopword list lacks, objects, numbers, days and months ("said Nothing.").
 _REPLY_NON_NAME_WORDS = (_DASH_TAG_STOPWORDS | _DASH_TAG_OBJECTS | _REPLY_NAME_PARTICLES
-                         | _REPLY_SUBJECT_PRONOUNS
+                         | _DASH_THIRD_PERSON | _DASH_OTHER_PERSON
                          | frozenset("die das dem ein eine einen einem einer eines het een "
                                      "les un une lo gli il i yes okay one two three four five "
                                      "six seven eight nine ten monday tuesday wednesday thursday "
