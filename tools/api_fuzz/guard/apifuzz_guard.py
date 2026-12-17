@@ -2,30 +2,52 @@
 
 The static route scan in tools/api_fuzz/api_fuzz.py guesses which routes reach
 dangerous work. A guess can miss, so the server that Schemathesis fuzzes runs
-with this guard. It refuses, by raising UnsafeRouteRefused, and records with
-the route frames and the stack:
+with this guard. Most of it is one audit hook (sys.addaudithook), which sees
+the call whatever library made it. It refuses, by raising UnsafeRouteRefused,
+and records with the route frames and the stack:
 
-- a socket connect, sendto or name lookup to a host that is not loopback, and
-  a Unix socket connect outside AA2_APIFUZZ_LOCAL_DIR (the run's scratch
+- subprocess: any subprocess, os.system, os.posix_spawn, os.exec* or os.fork,
+  and any direct _posixsubprocess.fork_exec (multiprocessing's spawn and
+  forkserver start methods use it, and it raises no audit event on 3.10),
+  except the startup allow list below;
+- network: a socket connect, sendto, bind or name lookup to a host that is not
+  loopback, and a Unix socket outside AA2_APIFUZZ_LOCAL_DIR (the run's scratch
   folder), which would reach host services such as D-Bus and the OS keyring;
-- any subprocess, os.system, os.posix_spawn, os.exec* or os.fork (os.spawn*
-  forks), except the startup allow list below;
-- a thread start after startup, except the server's own pools: anyio's worker
-  threads (sync FastAPI handlers, run_in_threadpool) and the event loop's
-  default executor (asyncio.to_thread). Dangerous work inside them is still
+- write: opening a file for writing, or removing, renaming, linking, chmod-ing
+  or creating a directory, outside the allowed roots: the scratch folder, the
+  temp folder the server was given (TMPDIR), the guard log's folder, and
+  /dev/null. sqlite3.connect is held to the same roots;
+- signal: os.kill, os.killpg or signal.pthread_kill with any signal but 0
+  (signal 0 only asks whether a process exists);
+- ctypes: loading a library or looking up a symbol through ctypes once the
+  server is armed;
+- thread: a thread start after startup, except the server's own pools:
+  anyio's worker threads (sync FastAPI handlers, run_in_threadpool) and the
+  event loop's default executor (asyncio.to_thread). Work inside them is still
   refused, because every other check here is process-wide;
-- an asyncio task or Starlette/FastAPI background task started directly by app
-  code after startup (asyncio.gather and wait_for start tasks from asyncio's
-  own frames and stay allowed);
-- any call to a GPU-lock or task-claim entry point in GUARDED_NAMES, and the
+- task: an asyncio task, a loop callback (call_soon, call_later, call_at,
+  call_soon_threadsafe, run_in_executor), asyncio.shield,
+  run_coroutine_threadsafe, or a Starlette/FastAPI background task, started
+  directly by app code after startup (asyncio.gather and to_thread call these
+  from asyncio's own frames and stay allowed);
+- app-entry: any call to an app function in APP_ENTRY_POINTS, and the
   construction of a class named there.
+
+ENTRY_POINTS below is the one table of dangerous entry points. The scan in
+api_fuzz.py builds its regex from it, and the self-test fails if the guard
+refuses under a rule the table does not name, or the table names a rule the
+guard does not enforce.
+
+Threads, asyncio tasks and app entry points are patched rather than audited:
+Python 3.10 raises no audit event for them.
 
 Startup ends when run.sh creates the arm file (after /openapi.json answers).
 Before that, two things are allowed and recorded as "allowed": threads the
 server starts for itself, and subprocesses whose program is in
-STARTUP_SUBPROCESS_ALLOW (the app's read-only `git` version lookup). Everything
-else is refused at startup too, so a server that needs more fails to start and
-the run stops as a tool error.
+STARTUP_SUBPROCESS_ALLOW (the app's read-only `git` version lookup). ctypes
+loads are allowed at startup too (libraries load their C parts on import).
+Everything else is refused at startup as well, so a server that needs more
+fails to start and the run stops as a tool error.
 
 Each record is one JSON line in AA2_APIFUZZ_GUARD_LOG. api_fuzz.py triage turns
 any refused record into "unsafe route reached X" and exit 2.
@@ -44,24 +66,66 @@ import sys
 import threading
 import traceback
 
-GUARDED_NAMES = frozenset({
-    "check_global_gpu_lock",
-    "claim_gpu_task",
-    "reserve_background_task",
-    "activate_background_task_claim",
-    "register_claimed_background_task",
-    "schedule_claimed_background_task",
-    "run_claimed_task_worker",
-    "start_claimed_task_thread",
-    "_make_llm_client",
-    "get_engine",
-    "TTSEngine",
-})
+# The one table of dangerous entry points (Rule 15). Each rule is a check this
+# guard enforces; tools/api_fuzz/api_fuzz.py builds RISKY_CALLS from the scan
+# side of this table and nothing else.
+GUARD_RULES = frozenset({"app-entry", "subprocess", "network", "write", "signal", "ctypes", "thread", "task"})
+# App functions and classes the guard wraps by name: every call is refused.
+# The scan matches each name as text.
+APP_ENTRY_POINTS = {
+    "check_global_gpu_lock": "GPU lock",
+    "claim_gpu_task": "task claim",
+    "reserve_background_task": "task claim",
+    "activate_background_task_claim": "task claim",
+    "register_claimed_background_task": "task claim",
+    "schedule_claimed_background_task": "background task",
+    "run_claimed_task_worker": "background task",
+    "start_claimed_task_thread": "background thread",
+    "_make_llm_client": "LLM client",
+    "get_engine": "TTS engine",
+    "TTSEngine": "TTS engine",
+    "start_owned_subprocess": "the app's subprocess entry point",
+    "_stream_subprocess_to_logs": "subprocess with streamed logs",
+    "_ssh_run": "ssh to a remote host",
+}
+# Library calls the scan looks for in code: (regex, guard rule that refuses them at runtime).
+# "scan-only" rows name model work the guard has no single event for; GPUs are hidden,
+# Hugging Face is offline, and the engine and LLM entry points above are refused.
+PATTERN_ENTRY_POINTS = (
+    (r"subprocess|Popen|os\.system|os\.spawn|os\.fork|multiprocessing|ProcessPoolExecutor|rocm-smi|nvidia-smi",
+     "subprocess"),
+    (r"paramiko|OpenAI\(|requests\.(post|get)|httpx|urlopen|urllib\.request|socket\.create_connection|keyring"
+     r"|huggingface_hub|hf_hub_download|snapshot_download", "network"),
+    (r"Thread\(|ThreadPoolExecutor", "thread"),
+    (r"add_task|BackgroundTasks|create_task|ensure_future|run_in_executor|start_task", "task"),
+    (r"os\.kill|os\.killpg", "signal"),
+    (r"load_model|\b_?launch\w*\(|\.generate\(", "scan-only"),
+)
+# Rules with no scan pattern, and why. Measured on main 2026-12-17: a `ctypes`
+# scan pattern excluded 85 of 134 safe routes, all through Windows-only
+# branches (export_file_io, windows_export_staging_directory) never taken here.
+GUARD_ONLY_RULES = {
+    "write": "every route writes files; the guard confines writes to scratch",
+    "ctypes": "the app's ctypes calls on route paths are Windows-only branches; the guard refuses any after arming",
+}
+GUARDED_NAMES = frozenset(APP_ENTRY_POINTS)
 STARTUP_SUBPROCESS_ALLOW = frozenset({"git"})
 _SUBPROCESS_EVENTS = frozenset({
     "subprocess.Popen", "os.system", "os.posix_spawn", "os.exec", "os.spawn", "os.fork", "os.forkpty", "pty.spawn",
 })
-_NET_EVENTS = frozenset({"socket.connect", "socket.sendto", "socket.sendmsg"})
+_NET_EVENTS = frozenset({"socket.connect", "socket.sendto", "socket.sendmsg", "socket.bind"})
+_SIGNAL_EVENTS = frozenset({"os.kill", "os.killpg", "signal.pthread_kill"})
+_CTYPES_EVENTS = frozenset({"ctypes.dlopen", "ctypes.dlsym"})
+# File-system events and the positions of the arguments that name a path written to.
+# A link or symlink writes only its destination; a rename writes both ends.
+_FS_WRITE_EVENTS = {
+    "os.remove": (0,), "os.rmdir": (0,), "os.mkdir": (0,), "os.chmod": (0,), "os.chown": (0,),
+    "os.truncate": (0,), "os.utime": (0,), "os.chflags": (0,), "os.lchflags": (0,), "os.setxattr": (0,),
+    "os.removexattr": (0,), "shutil.rmtree": (0,), "os.rename": (0, 1), "os.link": (1,), "os.symlink": (1,),
+    "sqlite3.connect": (0,),
+}
+_SQLITE_MEMORY = (":memory:", b":memory:", "", b"")
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 # Third-party modules patched when they are imported: (module, class) whose add_task is refused.
 _BACKGROUND_TASK_CLASSES = {"starlette.background": "BackgroundTasks", "fastapi.background": "BackgroundTasks"}
 # Route classes whose handle() is patched to record the route being served.
@@ -81,6 +145,7 @@ class _State:
     log = ""
     app_dir = ""
     local_dir = ""
+    write_roots: tuple = ()
     arm_path = ""
     armed = False
 
@@ -121,7 +186,7 @@ def _stack(skip: int) -> list[tuple[str, int, str]]:
     return out
 
 
-def _record(kind: str, detail: str, refused: bool) -> None:
+def _record(kind: str, detail: str, refused: bool, rule: str = "") -> None:
     if getattr(_local, "busy", False):
         return
     _local.busy = True
@@ -129,6 +194,7 @@ def _record(kind: str, detail: str, refused: bool) -> None:
         frames = _stack(3)
         rec = {
             "kind": kind,
+            "rule": rule,
             "detail": detail[:300],
             "refused": refused,
             "phase": "request" if _S.armed else "startup",
@@ -157,9 +223,9 @@ def _record(kind: str, detail: str, refused: bool) -> None:
         _local.busy = False
 
 
-def _refuse(kind: str, detail: str):
+def _refuse(rule: str, kind: str, detail: str):
     try:
-        _record(kind, detail, True)
+        _record(kind, detail, True, rule)
     finally:
         raise UnsafeRouteRefused(f"api_fuzz guard refused {kind}: {detail}")
 
@@ -205,26 +271,83 @@ def _is_loopback_addr(addr) -> bool:
         path = os.fsdecode(addr)
         if not path or path.startswith("\0") or not _S.local_dir:
             return False
-        return os.path.realpath(path).startswith(_S.local_dir + os.sep)
+        return _under(path, (_S.local_dir,))
     if isinstance(addr, tuple) and addr:
         return _is_loopback_host(addr[0])
     return False
 
 
+def _under(path, roots) -> bool:
+    real = os.path.realpath(os.fsdecode(path))
+    return any(real == r or real.startswith(r + os.sep) for r in roots if r)
+
+
+def _is_allowed_write(path) -> bool:
+    if isinstance(path, int) or path is None:  # an already open descriptor
+        return True
+    try:
+        if os.fsdecode(path) == os.devnull:
+            return True
+        return _under(path, _S.write_roots)
+    except (TypeError, ValueError):
+        return False
+
+
+def _check_subprocess(kind: str, prog: str) -> None:
+    if not _armed() and os.path.basename(prog) in STARTUP_SUBPROCESS_ALLOW:
+        _record(kind, prog, False)
+        return
+    _refuse("subprocess", kind, prog or kind)
+
+
 def _audit(event: str, args) -> None:
-    if event in _SUBPROCESS_EVENTS:
-        prog = _program(event, args)
-        name = os.path.basename(prog)
-        if not _armed() and name in STARTUP_SUBPROCESS_ALLOW:
-            _record(event, prog, False)
-            return
-        _refuse(event, prog or event)
+    if getattr(_local, "busy", False):  # the guard writing its own record
+        return
+    if event == "open":
+        path, mode, flags = args
+        writing = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (
+            isinstance(flags, int) and flags & _WRITE_FLAGS)
+        if writing and not _is_allowed_write(path):
+            _refuse("write", event, repr(path))
+    elif event in _FS_WRITE_EVENTS:
+        for path in (args[i] for i in _FS_WRITE_EVENTS[event] if i < len(args)):
+            if event == "sqlite3.connect" and path in _SQLITE_MEMORY:
+                continue
+            if not _is_allowed_write(path):
+                _refuse("write", event, repr(path))
+    elif event in _SUBPROCESS_EVENTS:
+        _check_subprocess(event, _program(event, args))
     elif event in _NET_EVENTS:
         if len(args) > 1 and not _is_loopback_addr(args[1]):
-            _refuse(event, repr(args[1]))
+            _refuse("network", event, repr(args[1]))
     elif event == "socket.getaddrinfo":
         if not _is_loopback_host(args[0]):
-            _refuse(event, repr(args[0]))
+            _refuse("network", event, repr(args[0]))
+    elif event in _SIGNAL_EVENTS:
+        if args[-1] != 0:
+            _refuse("signal", event, repr(args))
+    elif event in _CTYPES_EVENTS:
+        if _armed():
+            _refuse("ctypes", event, repr(args)[:200])
+
+
+def _patch_fork_exec() -> None:
+    """Wrap _posixsubprocess.fork_exec, which raises no audit event on 3.10.
+
+    subprocess and multiprocessing.util (spawn and forkserver) look the
+    function up on the module at call time, so this wrap covers both.
+    """
+    import _posixsubprocess
+
+    orig = _posixsubprocess.fork_exec
+
+    @functools.wraps(orig)
+    def fork_exec(*args, **kwargs):
+        exe = args[1][0] if len(args) > 1 and args[1] else (args[0][0] if args and args[0] else b"")
+        _check_subprocess("_posixsubprocess.fork_exec", os.fsdecode(exe))
+        return orig(*args, **kwargs)
+
+    _posixsubprocess.fork_exec = fork_exec  # ty: ignore[invalid-assignment]
 
 
 # ------------------------------------------------------------ thread starts
@@ -259,7 +382,7 @@ def _on_thread(kind: str, owner_cls, label: str, thread=None) -> None:
     # default executor (asyncio.to_thread). Work inside them is still guarded.
     if owner_cls.__module__.startswith("anyio.") or (thread is not None and _is_loop_default_executor_thread(thread)):
         return
-    _refuse(kind, detail)
+    _refuse("thread", kind, detail)
 
 
 def _patch_threads() -> None:
@@ -298,7 +421,7 @@ def _task_guard(fn, label: str, method: bool = False):
     def wrapper(*args, **kwargs):
         if _armed() and _is_app_file(sys._getframe(skip).f_code.co_filename):
             _close_coro(args[1:] if method else args)
-            _refuse("task", label)
+            _refuse("task", "task", label)
         return fn(*args, **kwargs)
 
     wrapper.__apifuzz_guarded__ = True  # ty: ignore[missing-attribute]
@@ -310,12 +433,13 @@ def _patch_asyncio() -> None:
     import asyncio.base_events
     import asyncio.tasks
 
-    for name in ("create_task", "ensure_future"):
+    for name in ("create_task", "ensure_future", "shield", "run_coroutine_threadsafe"):
         wrapped = _task_guard(getattr(asyncio.tasks, name), f"asyncio.{name}")
         setattr(asyncio.tasks, name, wrapped)
         setattr(asyncio, name, wrapped)
     loop_cls = asyncio.base_events.BaseEventLoop
-    loop_cls.create_task = _task_guard(loop_cls.create_task, "loop.create_task", method=True)
+    for name in ("create_task", "call_soon", "call_later", "call_at", "call_soon_threadsafe", "run_in_executor"):
+        setattr(loop_cls, name, _task_guard(getattr(loop_cls, name), f"loop.{name}", method=True))
 
 
 # ------------------------------------------------------------ app entry points
@@ -326,13 +450,13 @@ def _guard_callable(fn, label: str):
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)
         async def async_wrapper(*args, **kwargs):
-            _refuse("call", label)
+            _refuse("app-entry", "call", label)
 
         wrapper = async_wrapper
     else:
         @functools.wraps(fn)
         def sync_wrapper(*args, **kwargs):
-            _refuse("call", label)
+            _refuse("app-entry", "call", label)
 
         wrapper = sync_wrapper
     wrapper.__apifuzz_guarded__ = True  # ty: ignore[invalid-assignment]
@@ -445,7 +569,16 @@ def install() -> None:
     _S.arm_path = os.environ.get("AA2_APIFUZZ_GUARD_ARM", "")
     local = os.environ.get("AA2_APIFUZZ_LOCAL_DIR")
     _S.local_dir = os.path.realpath(local) if local else ""
+    tmp = os.environ.get("TMPDIR")
+    _S.write_roots = tuple(r for r in (
+        _S.local_dir, os.path.realpath(tmp) if tmp else "", os.path.dirname(os.path.realpath(_S.log)),
+    ) if r)
+    # `import ctypes` itself loads the Python library (ctypes.pythonapi). Load it now,
+    # at startup, so a route that only imports a module using ctypes is not refused.
+    import ctypes  # noqa: F401
+
     _patch_threads()
+    _patch_fork_exec()
     _patch_asyncio()
     sys.meta_path.insert(0, _Finder())
     sys.addaudithook(_audit)

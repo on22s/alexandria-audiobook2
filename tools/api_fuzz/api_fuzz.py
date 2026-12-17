@@ -7,7 +7,8 @@ Subcommands:
   scan     APP_DIR OUT_JSON                  AST scan of app/routers/*.py
   changed  REPO BASE HEAD SCAN_JSON OUT_JSON routes whose handler changed BASE..HEAD
   filter   SCHEMA SCAN_JSON OUT_SCHEMA OUT_EXCLUDED [--only CHANGED_JSON]
-  triage   NDJSON SERVER_LOG OUT_DIR         report.md + summary.json; exit 1 on findings
+  triage   NDJSON SERVER_LOG OUT_DIR [--routes J] [--guard L] [--st-rc RC] [--kept N] [key=value...]
+                                             report.md + summary.json; exit 1 findings, 2 tool error
   selftest                                   offline checks of filter and triage
 """
 
@@ -16,6 +17,8 @@ from __future__ import annotations
 import ast
 import base64
 import collections
+import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -24,39 +27,66 @@ import shlex
 import subprocess  # nosec B404 - runs git with a fixed argument list
 import sys
 import tempfile
+import time
+import urllib.parse
 
 HTTP_METHODS = ("get", "post", "put", "delete", "patch", "head")
 
-# The exclusion rule lives here and nowhere else. A route is excluded when its
-# handler, or any app function or class it references (followed transitively
-# across app modules: calls to same-module names, `mod.func` and imported
-# names, and functions passed to a call), mentions
-# one of RISKY_CALLS (GPU lock, task claims, background tasks, threads,
-# subprocess and ssh, TTS, LLM clients, network, Hugging Face), when its path
-# matches PATH_WORDS, when it is in EXCLUDED_ROUTES, or when the scan did not
-# find it at all. The scan is only the first filter: the runtime guard in
+GUARD_DIR = pathlib.Path(__file__).resolve().parent / "guard"
+
+
+def _load_guard():
+    """The runtime guard module, loaded by path so its one table of entry points is shared (Rule 15)."""
+    spec = importlib.util.spec_from_file_location("apifuzz_guard", GUARD_DIR / "apifuzz_guard.py")
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {GUARD_DIR / 'apifuzz_guard.py'}")
+    module = importlib.util.module_from_spec(spec)
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True  # never leave a __pycache__ in the checkout
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def build_risky_calls(guard) -> re.Pattern:
+    """The scan regex: every APP_ENTRY_POINTS name as text, then every PATTERN_ENTRY_POINTS regex."""
+    parts = [re.escape(name) for name in guard.APP_ENTRY_POINTS]
+    parts += [pattern for pattern, _rule in guard.PATTERN_ENTRY_POINTS]
+    return re.compile("|".join(parts))
+
+
+GUARD = _load_guard()
+# The exclusion rule lives here and in the guard's ENTRY_POINTS table, nowhere
+# else. A route is excluded when its handler, or any app function, class or
+# method it references (followed transitively across app modules: calls to
+# same-module names, `mod.func` and imported names, `Cls(...)` into __init__,
+# methods called on an instance whose class the scan can tell, and functions
+# passed to a call), mentions one of RISKY_CALLS, when its path matches
+# PATH_WORDS, when it is in EXCLUDED_ROUTES, or when the scan did not find it
+# at all. The scan is only the first filter: the runtime guard in
 # guard/apifuzz_guard.py refuses whatever it misses.
-RISKY_CALLS = re.compile(
-    r"check_global_gpu_lock|claim_gpu_task|reserve_background_task|run_claimed_task_worker"
-    r"|schedule_claimed_background_task|register_claimed_background_task|start_claimed_task_thread"
-    r"|add_task|BackgroundTasks|Thread\(|ThreadPoolExecutor|ProcessPoolExecutor|multiprocessing"
-    r"|subprocess|Popen|os\.system|os\.spawn|os\.fork|_stream_subprocess|run_in_executor|_ssh_run|paramiko"
-    r"|TTSEngine|get_engine|load_model|_make_llm_client|OpenAI\(|requests\.(post|get)|httpx|urlopen|urllib\.request"
-    r"|socket\.create_connection|keyring|huggingface_hub|hf_hub_download|snapshot_download|rocm-smi|nvidia-smi"
-    r"|start_task|\b_?launch\w*\(|\.generate\(|create_task|ensure_future"
-)
+RISKY_CALLS = build_risky_calls(GUARD)
 PATH_WORDS = re.compile(
     r"/start\b|generat|/train|preview|design|/test\b|optimi|benchmark|suggest|/tts|transcri|asr|whisper"
     r"|render|voicelab|preparer|dataset_builder|lmstudio|/llm|/stream|gpu|/events|audition|/play"
     r"|translated_edition|/shutdown|/restart|/update|nickname|persona|cast_list|review_script|explain"
     r"|readalo|drift|outlier|merge|export|/download_model|/models/.*/(load|download)|ssh|thunder"
 )
+# Plain reads that PATH_WORDS would exclude by their path alone ("generat"); the
+# scan still applies to them. score2's red team fuzzed both with no guard refusal.
+PATH_WORD_EXCEPTIONS = {"GET /api/generate_script/bracket_roles", "GET /api/generate_script/preflight/{job_id}"}
 # Plain reads whose handler mentions a risky name only in a branch they never take.
 # The runtime guard still refuses the risky branch if one is ever taken.
 SAFE_GETS = {"/api/config", "/api/sound_design/candidates"}
 # Routes excluded by hand: add one here when the runtime guard reports
 # "unsafe route reached X" for a route the scan kept. "METHOD path": reason.
 EXCLUDED_ROUTES: dict[str, str] = {}
+# Files under app/ that no route reads, so a change to them never forces the full
+# run: tests, the frontend, and the API contract snapshots (read only by the
+# snapshot tools and tests; checked 2026-12-17). A route PR updates the snapshots.
+CHANGED_IGNORE_PREFIXES = ("app/tests/", "app/static/", "app/api_contract/")
 # Directories under app/ that hold no served code.
 SCAN_SKIP_DIRS = {"env", "tests", "__pycache__", "node_modules", "static"}
 
@@ -73,6 +103,8 @@ NOISE_CHECKS = {
 SERVER_ERROR_CHECK = "not_a_server_error"
 CONTRACT_CHECK = "response_schema_conformance"
 # The only 5xx answers that are not findings: (operation, status) -> why it is deliberate.
+# Unused while the Calibre routes are excluded by the scan (they reach `keyring`);
+# kept so the rule is ready if they are ever fuzzed.
 DELIBERATE_5XX = {
     ("POST /api/calibre/config", 503):
         "Calibre password store unavailable: the server has no OS keyring (JSON detail)",
@@ -129,11 +161,12 @@ def _strip_docstrings(tree: ast.AST) -> None:
 
 
 class _Module:
-    """One app module: its top-level functions, classes and methods, and what its imports bind.
+    """One app module: its functions, classes, methods, module-level instances, and what its imports bind.
 
     A class is entered through its constructor: calling `Cls(...)` follows
-    `Cls.__init__`. Methods called on an instance cannot be resolved
-    statically; the runtime guard covers them.
+    `Cls.__init__`. A method called on an instance is followed when the scan
+    can tell the instance's class (see AppIndex.types_of); otherwise the
+    runtime guard covers what it reaches.
     """
 
     def __init__(self, name: str, is_pkg: bool, src: str):
@@ -143,6 +176,11 @@ class _Module:
         _strip_docstrings(self.tree)
         self.units: dict[str, ast.AST] = {}
         self.classes: set[str] = set()
+        self.bases: dict[str, list] = {}
+        # name -> value expressions of a module-level `name = ...`
+        self.globals: dict[str, list] = collections.defaultdict(list)
+        # class -> attribute -> value expressions of `self.attr = ...` in its methods
+        self.attrs: dict[str, dict[str, list]] = {}
         self._collect_units(self.tree.body)
         self.imports: dict[str, tuple] = {}
 
@@ -152,9 +190,20 @@ class _Module:
                 self.units[node.name] = node  # a later definition wins, as at runtime
             elif isinstance(node, ast.ClassDef):
                 self.classes.add(node.name)
+                self.bases[node.name] = list(node.bases)
+                attrs = self.attrs.setdefault(node.name, collections.defaultdict(list))
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         self.units[f"{node.name}.{item.name}"] = item
+                        for n in ast.walk(item):
+                            for target, value in _assignments(n):
+                                if (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
+                                        and target.value.id == "self"):
+                                    attrs[target.attr].append(value)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                for target, value in _assignments(node):
+                    if isinstance(target, ast.Name):
+                        self.globals[target.id].append(value)
             elif isinstance(node, ast.If):
                 self._collect_units(node.body)
                 self._collect_units(node.orelse)
@@ -162,16 +211,32 @@ class _Module:
                 for part in (node.body, node.orelse, node.finalbody, *[h.body for h in node.handlers]):
                     self._collect_units(part)
 
-    def unit_name(self, name: str) -> str | None:
-        """The unit a bare name calls: a function, or a class's constructor."""
-        if name in self.classes:
-            return f"{name}.__init__" if f"{name}.__init__" in self.units else None
-        return name if name in self.units else None
-
     @staticmethod
     def code(node) -> str:
         """The unit's code without comments and docstrings, for the RISKY_CALLS match."""
         return ast.unparse(node)
+
+
+def _assignments(node):
+    """(target, value) pairs bound by one statement: `x = v`, `x: T = v` (value T if no v), `with v as x`."""
+    if isinstance(node, ast.Assign):
+        return [(t, node.value) for t in node.targets]
+    if isinstance(node, ast.AnnAssign):
+        return [(node.target, node.value if node.value is not None else node.annotation)]
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        return [(item.optional_vars, item.context_expr) for item in node.items if item.optional_vars is not None]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        args = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+        return [(ast.Name(id=a.arg), _Annotation(a.annotation)) for a in args if a.annotation is not None]
+    return []
+
+
+class _Annotation(ast.expr):
+    """Marks a parameter or variable annotation, so its class names are read as types, not calls."""
+
+    def __init__(self, expr):
+        super().__init__()
+        self.expr = expr
 
 
 class AppIndex:
@@ -222,52 +287,164 @@ class AppIndex:
                     else:
                         mod.imports[a.asname or a.name] = ("sym", base, a.name)
 
-    def _resolve_name(self, mod: _Module, name: str):
-        unit = mod.unit_name(name)
-        if unit:
-            return (mod.name, unit)
-        imp = mod.imports.get(name)
-        if imp and imp[0] == "sym" and imp[1] in self.mods:
-            unit = self.mods[imp[1]].unit_name(imp[2])
-            if unit:
-                return (imp[1], unit)
+    # ---- classes and methods
+
+    def class_ref(self, mod: _Module, expr):
+        """(module, class) an expression names, or None: `Cls`, an imported `Cls`, `mod.Cls`, or "Cls"."""
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            try:
+                expr = ast.parse(expr.value, mode="eval").body
+            except SyntaxError:
+                return None
+        if isinstance(expr, ast.Name):
+            if expr.id in mod.classes:
+                return (mod.name, expr.id)
+            imp = mod.imports.get(expr.id)
+            if imp and imp[0] == "sym" and imp[1] in self.mods and imp[2] in self.mods[imp[1]].classes:
+                return (imp[1], imp[2])
+        elif isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+            imp = mod.imports.get(expr.value.id)
+            target = (imp[1] if imp[0] == "mod" else f"{imp[1]}.{imp[2]}") if imp else None
+            if target in self.mods and expr.attr in self.mods[target].classes:
+                return (target, expr.attr)
         return None
 
-    def _resolve_attr(self, mod: _Module, base: str, attr: str):
-        if base in mod.classes and f"{base}.{attr}" in mod.units:  # Cls.static_or_class_method()
-            return (mod.name, f"{base}.{attr}")
-        imp = mod.imports.get(base)
-        if not imp:
+    def method(self, cls: tuple, name: str, seen=None):
+        """The unit `cls.name` runs: the class's own method, else the first base class (in app code) that has it."""
+        seen = set() if seen is None else seen
+        if cls in seen:
             return None
-        target = imp[1] if imp[0] == "mod" else f"{imp[1]}.{imp[2]}"
-        if target in self.mods:
-            unit = self.mods[target].unit_name(attr)
-            if unit:
-                return (target, unit)
+        seen.add(cls)
+        mod = self.mods[cls[0]]
+        if f"{cls[1]}.{name}" in mod.units:
+            return (cls[0], f"{cls[1]}.{name}")
+        for base in mod.bases.get(cls[1], []):
+            ref = self.class_ref(mod, base)
+            found = ref and self.method(ref, name, seen)
+            if found:
+                return found
+        return None
+
+    def _class_attrs(self, cls: tuple, attr: str, seen=None) -> list:
+        """(module, value) of every `self.attr = value` in the class or its app base classes."""
+        seen = set() if seen is None else seen
+        if cls in seen:
+            return []
+        seen.add(cls)
+        mod = self.mods[cls[0]]
+        out = [(mod, v) for v in mod.attrs.get(cls[1], {}).get(attr, [])]
+        for base in mod.bases.get(cls[1], []):
+            ref = self.class_ref(mod, base)
+            if ref:
+                out += self._class_attrs(ref, attr, seen)
+        return out
+
+    def _global_values(self, mod_name: str, name: str, seen: set) -> list:
+        """(module, value) of a module-level `name = value`, following `from m import name`."""
+        if (mod_name, name) in seen or mod_name not in self.mods:
+            return []
+        seen.add((mod_name, name))
+        mod = self.mods[mod_name]
+        if name in mod.globals:
+            return [(mod, v) for v in mod.globals[name]]
+        imp = mod.imports.get(name)
+        if imp and imp[0] == "sym":
+            return self._global_values(imp[1], imp[2], seen)
+        return []
+
+    def types_of(self, mod: _Module, expr, local: dict, cls, seen=None) -> set:
+        """App classes an expression's value can be an instance of, as far as the scan can tell.
+
+        Known: `Cls(...)`, a local bound to one (`x = Cls(...)`, `with Cls() as x`,
+        `x: Cls`), an annotated parameter, `self`/`cls` in a method, `self.attr`
+        set in the class, and a module-level instance (`pm = Cls(...)`), also
+        through `from m import pm` and `m.pm`.
+        """
+        seen = set() if seen is None else seen
+        if isinstance(expr, _Annotation):
+            return {ref for n in ast.walk(expr.expr) if (ref := self.class_ref(mod, n))}
+        if isinstance(expr, ast.Call):
+            ref = self.class_ref(mod, expr.func)
+            return {ref} if ref else set()
+        values: list = []
+        if isinstance(expr, ast.Name):
+            if expr.id in ("self", "cls") and cls:
+                return {cls}
+            if expr.id in local:
+                values = [(mod, v) for v in local[expr.id]]
+            else:
+                values = self._global_values(mod.name, expr.id, seen)
+        elif isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+            if expr.value.id == "self" and cls:
+                values = self._class_attrs(cls, expr.attr)
+            else:
+                imp = mod.imports.get(expr.value.id)
+                if imp and imp[0] == "mod":
+                    values = self._global_values(imp[1], expr.attr, seen)
+        out: set = set()
+        for vmod, value in values:
+            if id(value) not in seen:
+                seen.add(id(value))
+                out |= self.types_of(vmod, value, {} if vmod is not mod else local, cls if vmod is mod else None, seen)
+        return out
+
+    # ---- references
+
+    def _resolve_name(self, mod: _Module, name: str):
+        if name in mod.units:
+            return (mod.name, name)
+        imp = mod.imports.get(name)
+        if imp and imp[0] == "sym" and imp[1] in self.mods and imp[2] in self.mods[imp[1]].units:
+            return (imp[1], imp[2])
+        return None
+
+    def _resolve(self, mod: _Module, expr, local: dict, cls):
+        """The unit an expression calls or passes: a function, `Cls(...)`'s __init__, or a method."""
+        ref = self.class_ref(mod, expr)
+        if ref:
+            return self.method(ref, "__init__")
+        if isinstance(expr, ast.Name):
+            return self._resolve_name(mod, expr.id)
+        if not isinstance(expr, ast.Attribute):
+            return None
+        owner = self.class_ref(mod, expr.value)  # Cls.static_or_class_method
+        if owner:
+            return self.method(owner, expr.attr)
+        if isinstance(expr.value, ast.Name):
+            imp = mod.imports.get(expr.value.id)
+            if imp:
+                target = imp[1] if imp[0] == "mod" else f"{imp[1]}.{imp[2]}"
+                if target in self.mods and expr.attr in self.mods[target].units:
+                    return (target, expr.attr)
+        for typ in sorted(self.types_of(mod, expr.value, local, cls)):  # obj.method()
+            found = self.method(typ, expr.attr)
+            if found:
+                return found
         return None
 
     def node_of(self, key: tuple):
         mod_name, unit = key[0], key[1]
         return key[2] if len(key) > 2 else self.mods[mod_name].units[unit]
 
-    def _resolve(self, mod: _Module, expr):
-        if isinstance(expr, ast.Name):
-            return self._resolve_name(mod, expr.id)
-        if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
-            return self._resolve_attr(mod, expr.value.id, expr.attr)
-        return None
-
     def edges(self, key: tuple) -> set:
-        """App functions and classes the unit calls, or passes to a call (callbacks, thread targets)."""
+        """App functions, classes and methods the unit calls, or passes to a call (callbacks, thread targets)."""
         if key in self._edges:
             return self._edges[key]
         mod = self.mods[key[0]]
+        node = self.node_of(key)
+        owner = key[1].rsplit(".", 1)[0] if "." in key[1] else ""
+        cls = (mod.name, owner) if owner in mod.classes else None
+        local: dict[str, list] = collections.defaultdict(list)
+        for n in ast.walk(node):
+            for target, value in _assignments(n):
+                if isinstance(target, ast.Name):
+                    local[target.id].append(value)
         out = set()
-        for n in ast.walk(self.node_of(key)):
+        for n in ast.walk(node):
             if not isinstance(n, ast.Call):
                 continue
             for expr in [n.func, *n.args, *[k.value for k in n.keywords]]:
-                ref = self._resolve(mod, expr)
+                ref = self._resolve(mod, expr, local, cls)
                 if ref is not None and ref[:2] != key[:2]:
                     out.add(ref)
         self._edges[key] = out
@@ -402,8 +579,9 @@ def plan_changed(routes: list[dict], changed: dict[str, set[int]]) -> tuple[list
 
     Only a diff confined to route handlers can be checked route by route. A
     change to any other served app module, to a router module outside its
-    handlers (a shared helper, an import), a deleted file, or a diff that
-    selects no route at all falls back to the full check.
+    handlers (a shared helper, an import), a data file under app/ that routes
+    may read (anything but .py and CHANGED_IGNORE_PREFIXES), a deleted file, or a diff that selects no route at all falls back to the
+    full check.
     """
     selected = select_changed(routes, changed)
     spans = collections.defaultdict(list)
@@ -411,10 +589,12 @@ def plan_changed(routes: list[dict], changed: dict[str, set[int]]) -> tuple[list
         spans[r["file"]].append((r["start"], r["end"]))
     reasons = []
     for fname in sorted(changed):
-        if not fname.startswith("app/") or not fname.endswith(".py") or fname.startswith("app/tests/"):
+        if not fname.startswith("app/") or fname.startswith(CHANGED_IGNORE_PREFIXES):
             continue
         lines = changed[fname]
-        if not lines:
+        if not fname.endswith(".py"):
+            reasons.append(f"{fname} is a data file routes may read")
+        elif not lines:
             reasons.append(f"{fname} was deleted")
         elif not fname.startswith("app/routers/"):
             reasons.append(f"{fname} is not a route module (a helper routes may share)")
@@ -429,7 +609,7 @@ def plan_changed(routes: list[dict], changed: dict[str, set[int]]) -> tuple[list
 
 def git_changed_lines(repo: str, base: str, head: str) -> dict[str, set[int]]:
     diff = subprocess.run(  # nosec B603 B607 - fixed git argv, no shell
-        ["git", "-C", repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", base, head, "--", "app"],
+        ["git", "-C", repo, "diff", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-renames", base, head, "--", "app"],
         check=True, capture_output=True, text=True,
     ).stdout
     return parse_changed_lines(diff)
@@ -459,7 +639,7 @@ def filter_schema(schema: dict, routes: list[dict], only: set[tuple[str, str]] |
                 reason = "not found by the route scan"
             elif route["hits"] and not (key[0] == "GET" and path in SAFE_GETS):
                 reason = f"reaches {', '.join(route['hits'])} via {route.get('via', '')}"
-            elif PATH_WORDS.search(path):
+            elif PATH_WORDS.search(path) and label not in PATH_WORD_EXCEPTIONS:
                 reason = "path word"
             else:
                 reason = ""
@@ -593,12 +773,76 @@ def triage_guard(records: list[dict] | None, routes: list[dict]) -> dict:
     }
 
 
-def triage(events, log_text: str, routes: list[dict] | None = None) -> dict:
+# Schemathesis phases that run every selected operation once each (stateful runs links, not operations).
+PER_OPERATION_PHASES = ("examples", "coverage", "fuzzing")
+
+
+def check_run_complete(events, st_rc: str | None = None, kept: int | None = None) -> list[str]:
+    """Reasons the Schemathesis run is not a complete result. Empty when it is.
+
+    A run that exits early, crashes, is killed, or finishes fewer scenarios
+    than its own plan (operations selected x per-operation phases started) is
+    not a clean pass, whatever its findings say.
+    """
+    if kept == 0:
+        return []  # nothing was fuzzed, by plan
+    reasons = []
+    if st_rc is not None and st_rc not in ("0", "1"):
+        reasons.append(f"Schemathesis exited {st_rc} (only 0 and 1 mean it finished)")
+    counts: collections.Counter = collections.Counter()
+    selected = None
+    phases_on = []
+    stop = None
+    per_phase: collections.Counter = collections.Counter()
+    for ev in events:
+        kind = next(iter(ev), "")
+        counts[kind] += 1
+        body = ev.get(kind) or {}
+        if kind == "LoadingFinished":
+            selected = ((body.get("statistic") or {}).get("operations") or {}).get("selected")
+        elif kind == "PhaseStarted":
+            phase = body.get("phase") or {}
+            if phase.get("is_enabled") and phase.get("name") in PER_OPERATION_PHASES:
+                phases_on.append(phase["name"])
+        elif kind == "ScenarioFinished":
+            per_phase[body.get("phase")] += 1
+        elif kind == "EngineFinished":
+            stop = body.get("stop_reason")
+        elif kind == "FatalError":
+            exc = body.get("exception") or {}
+            reasons.append(f"Schemathesis FatalError: {exc.get('type', '?')}: {str(exc.get('message', ''))[:200]}")
+    if not counts["EngineFinished"]:
+        reasons.append("no EngineFinished event: Schemathesis stopped before it finished")
+    elif stop != "completed":
+        reasons.append(f"Schemathesis stopped early (stop_reason {stop})")
+    if counts["ScenarioStarted"] != counts["ScenarioFinished"]:
+        reasons.append(f"{counts['ScenarioStarted'] - counts['ScenarioFinished']} scenarios started and never finished")
+    if selected is None:
+        reasons.append("no LoadingFinished event: the plan (operations selected) is unknown")
+    else:
+        if kept is not None and selected != kept:
+            reasons.append(f"Schemathesis selected {selected} operations, the filtered schema has {kept}")
+        for phase in phases_on:
+            if per_phase[phase] < selected:
+                reasons.append(f"phase {phase} finished {per_phase[phase]} of {selected} operations")
+    return reasons
+
+
+def _path_ids(uri: str) -> set[str]:
+    """The diagnostics resource_id the app would log for this request (sha256 of the path, 16 hex)."""
+    path = urllib.parse.urlsplit(uri).path
+    return {hashlib.sha256(os.fsencode(p)).hexdigest()[:16] for p in (path, urllib.parse.unquote(path))}
+
+
+def triage(events, log_text: str, routes: list[dict] | None = None,
+           st_rc: str | None = None, kept: int | None = None) -> dict:
     findings: dict[tuple, dict] = {}
     noise: collections.Counter = collections.Counter()
     noise_ops: dict[str, set] = collections.defaultdict(set)
     deliberate: dict[tuple, dict] = {}
     errored = []
+    untested = []
+    labels_by_path_id: dict[str, set] = collections.defaultdict(set)
     cases_total = 0
 
     def add_finding(kind, op, title, case_id, interaction, status=None, count=1):
@@ -613,6 +857,14 @@ def triage(events, log_text: str, routes: list[dict] | None = None) -> dict:
             f["statuses"].add(status)
 
     for ev in events:
+        err = ev.get("NonFatalError")
+        if err:
+            value = err.get("value") or {}
+            untested.append({"operation": err.get("label") or "?", "phase": err.get("phase"),
+                             "error": f"{value.get('type', '?')}: {str(value.get('message', ''))[:200]}"})
+            add_finding("untested (Schemathesis error)", err.get("label") or "?",
+                        str(value.get("type") or "error"), "", None)
+            continue
         s = ev.get("ScenarioFinished")
         if not s:
             continue
@@ -627,6 +879,9 @@ def triage(events, log_text: str, routes: list[dict] | None = None) -> dict:
             label = f"{value.get('method')} {value.get('path')}"
             case_checks = checks.get(cid) or []
             inter = inters.get(cid)
+            if inter is not None:
+                for pid in _path_ids((inter.get("request") or {}).get("uri", "")):
+                    labels_by_path_id[pid].add(label)
             resp = _response_of(inter)
             status = resp.get("status_code") if resp else None
             failed = [c for c in case_checks if c.get("status") == "failure"]
@@ -642,8 +897,20 @@ def triage(events, log_text: str, routes: list[dict] | None = None) -> dict:
                 })
                 if inter is not None and resp is None:
                     add_finding("no response (request sent)", label, description or "no response", cid, inter)
-                elif resp is not None and not failed:
+                elif resp is not None and not failed and not (isinstance(status, int) and status >= 500):
                     add_finding("check errored", label, f"a check errored on a {status} response", cid, inter, status)
+            # Any 5xx is a finding unless its (operation, status) pair is listed as deliberate,
+            # whichever checks Schemathesis ran on the case.
+            server_error = isinstance(status, int) and status >= 500
+            if server_error:
+                se = next((c for c in failed if c.get("name") == SERVER_ERROR_CHECK), None)
+                title = (((se or {}).get("failure_info") or {}).get("failure") or {}).get("title") or "Server error"
+                if is_deliberate_5xx(label, status, _body_bytes((resp or {}).get("content"))):
+                    d = deliberate.setdefault((label, status), {
+                        "operation": label, "status": status, "cases": 0, "why": DELIBERATE_5XX[(label, status)]})
+                    d["cases"] += 1
+                else:
+                    add_finding("server error", label, title, cid, inter, status)
             for c in failed:
                 name = c.get("name", "")
                 failure = ((c.get("failure_info") or {}).get("failure") or {})
@@ -652,11 +919,7 @@ def triage(events, log_text: str, routes: list[dict] | None = None) -> dict:
                     noise[NOISE_CHECKS[name]] += 1
                     noise_ops[NOISE_CHECKS[name]].add(op)
                 elif name == SERVER_ERROR_CHECK:
-                    if status is not None and is_deliberate_5xx(op, status, _body_bytes((resp or {}).get("content"))):
-                        d = deliberate.setdefault((op, status), {
-                            "operation": op, "status": status, "cases": 0, "why": DELIBERATE_5XX[(op, status)]})
-                        d["cases"] += 1
-                    else:
+                    if not server_error:  # a server error check that failed on a non-5xx (or missing) status
                         add_finding("server error", op, failure.get("title") or "Server error", cid, inter, status)
                 elif name == CONTRACT_CHECK:
                     add_finding("contract", op, failure.get("title") or "Response violates schema", cid, inter, status)
@@ -669,27 +932,38 @@ def triage(events, log_text: str, routes: list[dict] | None = None) -> dict:
     answered = {f["operation"] for f in findings.values() if f["kind"] == "server error"}
     diag = collections.Counter()
     diag_where = {}
+    log_only: collections.Counter = collections.Counter()
     for rec in read_diagnostics(log_text):
-        key = (rec.get("operation", "?"), rec.get("error_type", "?"), int(rec.get("status_code") or 0))
+        status = int(rec.get("status_code") or 0)
+        key = (rec.get("operation", "?"), rec.get("error_type", "?"), status)
         diag[key] += 1
         diag_where.setdefault(key, _app_frame(rec))
-    for (op, err, status), n in sorted(diag.items()):
-        labels = labels_by_func.get(op, set())
+        # The request path the app logged (as resource_id) names the route exactly; the
+        # handler name alone can be shared by several routes (voices.py has five `update`s).
+        by_name = labels_by_func.get(key[0], set())
+        by_path = labels_by_path_id.get(rec.get("resource_id") or "", set())
+        labels = (by_path & by_name) or by_path or by_name
         allowed = {d["operation"] for d in deliberate.values() if d["status"] == status}
-        if labels & (answered | allowed):
+        if labels and labels <= (answered | allowed):
             continue
-        # The app logged a 5xx that no failed check reported (for example a streaming
-        # response that failed after its headers were sent).
-        name = " | ".join(sorted(labels)) or f"operation {op}"
-        add_finding("server error (log only)", name, f"{err} ({status})", "", None, status, count=n)
+        # The app logged a 5xx that no case reported for that route (for example a
+        # streaming response that failed after its headers were sent).
+        log_only[(" | ".join(sorted(labels)) or f"operation {key[0]}", key[1], status)] += 1
+    for (name, err_type, status), n in sorted(log_only.items()):
+        add_finding("server error (log only)", name, f"{err_type} ({status})", "", None, status, count=n)
 
     result_findings = []
     for f in sorted(findings.values(), key=lambda f: (f["kind"], f["operation"], f["title"])):
         f = dict(f)
         f["statuses"] = sorted(f["statuses"])
         result_findings.append(f)
+    incomplete = check_run_complete(events, st_rc, kept)
+    if kept and not cases_total:
+        incomplete.append(f"no cases ran for {kept} kept operations")
     return {
         "cases": cases_total,
+        "incomplete": incomplete,
+        "untested": untested,
         "findings": result_findings,
         "server_error_groups": [
             {"operation": k[0], "error_type": k[1], "status": k[2], "log_entries": n, "where": diag_where[k]}
@@ -714,6 +988,11 @@ def render_report(res: dict, meta: dict) -> str:
             lines.append(f"- `{u['route']}` reached {'; '.join(u['reached'])} ({u['count']} refusals). "
                          "Add it to `EXCLUDED_ROUTES` in `tools/api_fuzz/api_fuzz.py`.")
         lines += ["", "The guard refused each one, so nothing ran. The findings below are not a full result."]
+    if res.get("incomplete"):
+        lines += ["", "## Tool error: the Schemathesis run is incomplete", ""]
+        lines += [f"- {r}" for r in res["incomplete"]]
+        lines += ["", "The findings below cover only the cases that ran. Read `schemathesis.log`, fix the cause "
+                  "and run again; this is not a pass."]
     n = len(res["findings"])
     lines += ["", f"## Findings: {n}", ""]
     if n:
@@ -742,6 +1021,9 @@ def render_report(res: dict, meta: dict) -> str:
         lines.append("- none")
     lines += ["", "Deliberate 5xx (only the pairs listed in `DELIBERATE_5XX`):", ""]
     lines += [f"- `{d['operation']}`: {d['status']} x{d['cases']} ({d['why']})" for d in res["deliberate_5xx"]] or ["- none"]
+    if res.get("untested"):
+        lines += ["", "Operations Schemathesis could not test (each is also a finding):", ""]
+        lines += [f"- `{u['operation']}` phase {u['phase']}: {u['error']}" for u in res["untested"]]
     lines += ["", f"Errored cases: {len(res['errored'])}", ""]
     for e in res["errored"]:
         if not e["request_sent"]:
@@ -758,8 +1040,13 @@ def render_report(res: dict, meta: dict) -> str:
 
 
 def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.Path, meta: dict,
-               routes_json: pathlib.Path | None = None, guard_log: pathlib.Path | None = None) -> int:
-    """Write report.md and summary.json. Exit 0 clean, 1 findings, 2 unsafe route or inactive guard."""
+               routes_json: pathlib.Path | None = None, guard_log: pathlib.Path | None = None,
+               st_rc: str | None = None, kept: int | None = None) -> int:
+    """Write report.md and summary.json.
+
+    Exit 0 clean, 1 findings, 2 tool error: an unsafe route, an inactive guard,
+    or an incomplete Schemathesis run.
+    """
     events = []
     with ndjson.open(encoding="utf-8") as fh:
         for line in fh:
@@ -767,7 +1054,7 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
                 events.append(json.loads(line))
     log_text = server_log.read_text(encoding="utf-8", errors="replace") if server_log.exists() else ""
     routes = json.loads(routes_json.read_text(encoding="utf-8")) if routes_json else []
-    res = triage(events, log_text, routes)
+    res = triage(events, log_text, routes, st_rc, kept)
     if guard_log is not None:
         res["guard"] = triage_guard(read_guard_log(guard_log), routes)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -778,6 +1065,9 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
         f"deliberate 5xx {sum(d['cases'] for d in res['deliberate_5xx'])}; errored {len(res['errored'])}; "
         f"cases {res['cases']}"
     )
+    for reason in res["incomplete"]:
+        print(f"api_fuzz: tool error: incomplete Schemathesis run: {reason}", file=sys.stderr)
+    tool_error = bool(res["incomplete"])
     guard = res.get("guard")
     if guard is not None:
         if not guard["active"]:
@@ -788,6 +1078,8 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
                   "add it to EXCLUDED_ROUTES in tools/api_fuzz/api_fuzz.py", file=sys.stderr)
         if guard["unsafe"]:
             return 2
+    if tool_error:
+        return 2
     return 1 if res["findings"] else 0
 
 
@@ -853,6 +1145,14 @@ async def documented():
     # a comment that names subprocess.Popen and hf_hub_download
     return 1
 
+@router.get("/api/generate_script/bracket_roles")
+async def bracket_roles():
+    return []
+
+@router.get("/api/generate_script/status")
+async def generate_status():
+    return []
+
 @router.get("/api/plain")
 async def plain():
     def task():
@@ -891,6 +1191,9 @@ class TTSEngine:
     def __init__(self): self.ok = True
 class Project:
     def get_engine(self): return "ran"
+def start_owned_subprocess(*a, **k): return "ran"
+def _stream_subprocess_to_logs(*a, **k): return "ran"
+def _ssh_run(*a, **k): return "ran"
 '''
 _GUARD_ROUTES = '''
 import asyncio, os, socket, subprocess, threading
@@ -919,6 +1222,9 @@ def r_start_claimed_task_thread(): core.start_claimed_task_thread("x", 1, print)
 def r_make_llm_client(): core._make_llm_client()
 def r_tts_engine(): core.TTSEngine()
 def r_get_engine(): core.Project().get_engine()
+def r_start_owned_subprocess(): core.start_owned_subprocess(["true"])
+def r_stream_subprocess_to_logs(): core._stream_subprocess_to_logs(["true"], ".", {})
+def r_ssh_run(): core._ssh_run("host", "true", 1)
 async def r_create_task(): asyncio.create_task(asyncio.sleep(0))
 async def r_ensure_future(): asyncio.ensure_future(asyncio.sleep(0))
 async def r_loop_create_task(): asyncio.get_running_loop().create_task(asyncio.sleep(0))
@@ -956,13 +1262,91 @@ async def ctx_route(request): await asyncio.to_thread(subprocess.run, ["true"], 
 async def ctx_api(): await asyncio.to_thread(subprocess.run, ["true"], check=False)
 def ctx_api_sync(): subprocess.run(["true"], check=False)
 
+def r_git_after_arm(): subprocess.run(["git", "--version"], capture_output=True, check=False)
+def r_fork_exec_direct():
+    import _posixsubprocess
+    r, w = os.pipe()
+    _posixsubprocess.fork_exec([b"/bin/true"], [b"/bin/true"], True, (r, w), None, None, -1, -1, -1, -1, -1, -1,
+                               r, w, True, False, None, None, None, -1, None)
+def r_mp_spawn():
+    import multiprocessing
+    p = multiprocessing.get_context("spawn").Process(target=os.getpid)
+    p.start(); p.join(10)
+def r_mp_fork():
+    import multiprocessing
+    p = multiprocessing.get_context("fork").Process(target=os.getpid)
+    p.start(); p.join(10)
+def r_kill(): os.kill(os.getpid(), __import__("signal").SIGCONT)
+def r_killpg(): os.killpg(os.getpgid(0), __import__("signal").SIGCONT)
+def ok_kill_zero(): os.kill(os.getpid(), 0)
+def r_ctypes_dlopen():
+    import ctypes
+    ctypes.CDLL(None)
+def r_ctypes_dlsym():
+    import ctypes
+    ctypes.pythonapi["Py_GetVersion"]
+def _outside():
+    import pathlib
+    return pathlib.Path(os.environ["AA2_APIFUZZ_LOCAL_DIR"]).parent / f"apifuzz-selftest-outside-{os.getpid()}"
+def r_write_outside():
+    with open(_outside(), "w") as fh:
+        fh.write("x")
+def r_os_open_outside(): os.close(os.open(_outside(), os.O_WRONLY | os.O_CREAT, 0o600))
+def r_append_outside():
+    with open(_outside(), "a") as fh:
+        fh.write("x")
+def r_remove_outside(): os.remove(_outside())
+def r_mkdir_outside(): os.mkdir(_outside())
+def r_rename_outside():
+    inside = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "rename-me")
+    open(inside, "w").close()
+    os.rename(inside, _outside())
+def r_sqlite_outside():
+    import sqlite3
+    sqlite3.connect(str(_outside())).close()
+def r_bind_public():
+    with socket.socket() as s:
+        s.bind(("0.0.0.0", 0))
+def ok_write_scratch():
+    path = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "inside.txt")
+    with open(path, "w") as fh:
+        fh.write("x")
+    os.rename(path, path + ".2"); os.remove(path + ".2")
+def ok_write_tmpdir():
+    import tempfile
+    fd, path = tempfile.mkstemp(); os.close(fd); os.remove(path)
+def ok_write_devnull():
+    with open(os.devnull, "w") as fh:
+        fh.write("x")
+def ok_sqlite_memory():
+    import sqlite3
+    sqlite3.connect(":memory:").close()
+def ok_read_outside():
+    with open(os.__file__, "rb") as fh:
+        fh.read(1)
+def r_unix_sibling():
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(os.environ["AA2_APIFUZZ_LOCAL_DIR"] + "-other/s.sock")
+async def r_call_soon(): asyncio.get_running_loop().call_soon(print)
+async def r_call_later(): asyncio.get_running_loop().call_later(0, print)
+async def r_call_at(): asyncio.get_running_loop().call_at(0, print)
+async def r_call_soon_threadsafe(): asyncio.get_running_loop().call_soon_threadsafe(print)
+async def r_run_in_executor(): await asyncio.get_running_loop().run_in_executor(None, print)
+async def r_shield(): asyncio.shield(asyncio.sleep(0))
+async def r_run_coroutine_threadsafe(): asyncio.run_coroutine_threadsafe(asyncio.sleep(0), asyncio.get_running_loop())
+
 def startup_git(): subprocess.run(["git", "--version"], capture_output=True, check=False)
+def startup_ctypes():
+    import ctypes
+    ctypes.CDLL(None)
 def startup_true(): subprocess.run(["true"], check=False)
 def startup_thread():
     t = threading.Thread(target=lambda: None); t.start(); t.join()
 '''
 _GUARD_DRIVER = '''
 import asyncio, inspect, json, pathlib, sys
+if __name__ != "__main__":  # a multiprocessing spawn child that got past the guard must not rerun this
+    raise SystemExit(0)
 sys.path.insert(0, sys.argv[1])
 import routers.fake as fake
 
@@ -976,7 +1360,7 @@ def call(fn):
         return "refused" if type(exc).__name__ == "UnsafeRouteRefused" else f"error {type(exc).__name__}: {exc}"
 
 out = {}
-for name in ("startup_git", "startup_true", "startup_thread"):
+for name in ("startup_git", "startup_true", "startup_thread", "startup_ctypes"):
     out[name] = call(getattr(fake, name))
 pathlib.Path(sys.argv[2]).write_text("armed", encoding="utf-8")
 for name in sorted(vars(fake)):
@@ -1014,9 +1398,6 @@ out["ctx_api"] = call(lambda: served_fastapi("/api/ctx_api"))
 out["ctx_api_sync"] = call(lambda: served_fastapi("/api/ctx_api_sync"))
 print(json.dumps(out))
 '''
-GUARD_DIR = pathlib.Path(__file__).resolve().parent / "guard"
-
-
 def run_guard_selftest(tmp: pathlib.Path) -> tuple[dict, list[dict]]:
     """Run the fake routes under the guard in a child Python. Returns (driver result, guard records)."""
     app = tmp / "app"
@@ -1027,9 +1408,11 @@ def run_guard_selftest(tmp: pathlib.Path) -> tuple[dict, list[dict]]:
     (tmp / "driver.py").write_text(_GUARD_DRIVER, encoding="utf-8")
     log = tmp / "guard.jsonl"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("AA2_APIFUZZ_", "PYTHON"))}
+    (tmp / "tmp").mkdir()
     env.update({
         "PYTHONPATH": str(GUARD_DIR), "PYTHONDONTWRITEBYTECODE": "1", "AA2_APIFUZZ_GUARD_LOG": str(log),
         "AA2_APIFUZZ_APP_DIR": str(app), "AA2_APIFUZZ_GUARD_ARM": str(tmp / "armed"), "AA2_APIFUZZ_LOCAL_DIR": str(tmp),
+        "TMPDIR": str(tmp / "tmp"),
     })
     proc = subprocess.run(  # nosec B603 - our own interpreter and a driver we just wrote
         [sys.executable, str(tmp / "driver.py"), str(app), str(tmp / "armed")],
@@ -1041,6 +1424,38 @@ def run_guard_selftest(tmp: pathlib.Path) -> tuple[dict, list[dict]]:
         print(proc.stdout[-2000:], proc.stderr[-2000:], file=sys.stderr)
         result = {}
     return result, read_guard_log(log) or []
+
+
+_FAKE_ST = '''
+import json, sys, time
+lines = [{"Initialize": {}}, {"LoadingFinished": {"statistic": {"operations": {"total": 3, "selected": 3}}}},
+         {"EngineStarted": {}}, {"PhaseStarted": {"phase": {"name": "fuzzing", "is_enabled": True}}},
+         {"ScenarioStarted": {}}, {"ScenarioFinished": {"phase": "fuzzing", "recorder": {}}}, {"ScenarioStarted": {}}]
+with open(sys.argv[1], "w") as fh:
+    for ev in lines:
+        fh.write(json.dumps(ev) + "\\n")
+    fh.flush()
+    time.sleep(60)
+    fh.write(json.dumps({"EngineFinished": {"stop_reason": "completed"}}) + "\\n")
+'''
+
+
+def run_killed_st_selftest(tmp: pathlib.Path) -> tuple[int, str]:
+    """Start a stand-in for `st` that writes part of its event stream, SIGKILL it partway, and triage the result."""
+    tmp.mkdir()
+    (tmp / "fake_st.py").write_text(_FAKE_ST, encoding="utf-8")
+    nd = tmp / "events.ndjson"
+    proc = subprocess.Popen([sys.executable, str(tmp / "fake_st.py"), str(nd)])  # nosec B603 - our own script
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and (not nd.exists() or nd.read_text().count("\n") < 7):
+            time.sleep(0.05)
+    finally:
+        proc.kill()
+        proc.wait(10)
+    st_rc = str(128 - proc.returncode if proc.returncode < 0 else proc.returncode)  # bash's 137 for SIGKILL
+    rc = run_triage(nd, tmp / "none.log", tmp / "out", {}, st_rc=st_rc, kept=3)
+    return rc, (tmp / "out" / "report.md").read_text(encoding="utf-8")
 
 
 def _case(cid, method, path, checks, status, body, sent=True, response=True):
@@ -1064,6 +1479,138 @@ def _scenario(*cases):
 
 def _fail(name, op, title="t"):
     return {"name": name, "status": "failure", "failure_info": {"failure": {"operation": op, "title": title}}}
+
+
+def _run(*scenarios, selected=1, phases=(), engine=True, stop="completed"):
+    """A Schemathesis event stream around scenarios: plan, phases, and (unless engine=False) EngineFinished."""
+    out = [{"Initialize": {}}, {"LoadingFinished": {"statistic": {"operations": {"total": selected, "selected": selected}}}},
+           {"EngineStarted": {}}]
+    out += [{"PhaseStarted": {"phase": {"name": ph, "is_enabled": True}}} for ph in phases]
+    for sc in scenarios:
+        out += [{"ScenarioStarted": {}}, sc]
+    if engine:
+        out.append({"EngineFinished": {"stop_reason": stop}})
+    return out
+
+
+# Scan fixtures shaped like the two routes score2 H1 found: a method called on an
+# instance the handler (or a helper) builds or imports.
+_SELFTEST_METHODS = {
+    "routers.m": '''
+from fastapi import APIRouter
+import takes
+from state import manager
+from history import History, Child
+from widgets import Widget
+import cbmod
+import functools
+router = APIRouter()
+
+@router.post("/api/m/snapshot")
+async def snapshot():
+    return takes.capture(1)
+
+@router.post("/api/m/cancel")
+async def cancel():
+    manager.update_fields(1)
+
+@router.post("/api/m/direct")
+async def direct():
+    return History(1).capture()
+
+@router.post("/api/m/inherit")
+async def inherit():
+    return Child(1).base_work()
+
+@router.post("/api/m/annotated")
+async def annotated():
+    return takes.annotated(None)
+
+@router.post("/api/m/attr")
+async def attr():
+    return takes.Owner().go()
+
+@router.post("/api/m/callback")
+async def callback():
+    return functools.partial(cbmod.worker)
+
+@router.post("/api/m/ctor")
+async def ctor():
+    return Widget()
+
+@router.post("/api/m/unknown")
+async def unknown(thing):
+    return thing.capture()
+
+@router.post("/api/m/safe_method")
+async def safe_method():
+    return History(1).safe()
+''',
+    "takes": '''
+from history import History
+import history
+def capture(root):
+    h = History(root)
+    return h.capture()
+def annotated(h: "history.History"):
+    return h.capture()
+class Owner:
+    def __init__(self):
+        self.h = History(0)
+    def go(self):
+        return self.h.capture()
+''',
+    "history": '''
+import decoder
+class Base:
+    def base_work(self):
+        return decoder.decode()
+class History(Base):
+    def __init__(self, root):
+        self.root = root
+    def capture(self):
+        return self._decode()
+    def _decode(self):
+        return decoder.decode()
+    def safe(self):
+        return 1
+class Child(History):
+    pass
+''',
+    "decoder": '''
+from media import run_check
+def decode():
+    return run_check(["ffmpeg"])
+''',
+    "media": '''
+import subprocess
+def run_check(cmd):
+    return subprocess.Popen(cmd)
+''',
+    "state": '''
+from project import Manager
+manager = Manager("/data")
+''',
+    "project": '''
+import decoder
+class Manager:
+    def __init__(self, root):
+        self.root = root
+    def update_fields(self, n):
+        return decoder.decode()
+''',
+    "cbmod": '''
+import media
+def worker():
+    return media.run_check(["x"])
+''',
+    "widgets": '''
+import media
+class Widget:
+    def __init__(self):
+        media.run_check(["x"])
+''',
+}
 
 
 def selftest() -> int:
@@ -1104,6 +1651,8 @@ def selftest() -> int:
         "/api/files/{name}": {"get": {}},
         "/api/config": {"get": {}, "post": {}},
         "/api/unscanned": {"get": {}},
+        "/api/generate_script/bracket_roles": {"get": {}},
+        "/api/generate_script/status": {"get": {}},
     }}
     filtered, excluded, kept, _, reasons = filter_schema(schema, routes)
     check("POST /api/audio/run" in excluded, "filter: excludes the GPU route")
@@ -1115,8 +1664,11 @@ def selftest() -> int:
     check("GET /api/unscanned" in excluded and reasons["GET /api/unscanned"] == "not found by the route scan",
           "filter: a schema operation the scan did not find is excluded (fail closed)")
     check("GET /api/config" in kept and "POST /api/config" in excluded, "filter: SAFE_GETS spares only the GET")
-    check(sorted(kept) == ["GET /api/books", "GET /api/config", "GET /api/files/{name}"] and "/api/books" in filtered["paths"],
+    check(sorted(kept) == ["GET /api/books", "GET /api/config", "GET /api/files/{name}",
+                           "GET /api/generate_script/bracket_roles"] and "/api/books" in filtered["paths"],
           "filter: keeps exactly the safe routes")
+    check(reasons.get("GET /api/generate_script/status") == "path word",
+          "filter: PATH_WORD_EXCEPTIONS spares only the listed reads; other generat paths stay excluded")
     _, _, kept_only, not_sel, _ = filter_schema(schema, routes, only={("GET", "/api/books")})
     check(kept_only == ["GET /api/books"] and "GET /api/config" in not_sel, "filter --only: unselected safe routes are dropped")
     EXCLUDED_ROUTES["GET /api/books"] = "selftest"
@@ -1205,27 +1757,136 @@ def selftest() -> int:
     check(kinds_of(_case("S4", "GET", "/api/w", [_fail(sc, "GET /api/w"), _fail(SERVER_ERROR_CHECK, "GET /api/w")],
                          500, b"Internal Server Error")) == [("server error", "GET /api/w")],
           "triage: a 500 that also fails a noise check stays a finding")
+    # L3: a 5xx is a finding whatever checks ran.
+    check(kinds_of(_case("N1", "GET", "/api/n", [_fail(sc, "GET /api/n")], 500, b"x"))
+          == [("server error", "GET /api/n")], "triage: a 500 whose only failed check is a noise check is a finding")
+    check(kinds_of(_case("N2", "GET", "/api/n", [{"name": SERVER_ERROR_CHECK, "status": "success"}], 502, b"x"))
+          == [("server error", "GET /api/n")], "triage: a 502 with no failed check at all is a finding")
+    # K10: a log-only 5xx other than 500.
+    check(kinds_of(_case("K10", "GET", "/api/z", [], 200, b"{}"),
+                   log_text=s3_log.replace("500", "503"), rts=s3_routes) == [("server error (log only)", "GET /api/z")],
+          "triage: a 503 seen only in the server log is a finding")
+    # L2: two routes share a handler name; the log entry's resource_id names the route.
+    upd_routes = [{"method": "POST", "path": "/api/a/{x}", "file": "app/routers/a.py", "func": "update"},
+                  {"method": "POST", "path": "/api/b/{x}", "file": "app/routers/b.py", "func": "update"}]
+    rid_b = sorted(_path_ids("http://127.0.0.1:1/api/b/q%20r"))[0]
+    rid_a = sorted(_path_ids("http://127.0.0.1:1/api/a/1"))[0]
+    a500 = _case("L1", "POST", "/api/a/{x}", [_fail(SERVER_ERROR_CHECK, "POST /api/a/{x}")], 500, b"x")
+    a500[3]["request"]["uri"] = "http://127.0.0.1:1/api/a/1"
+    b200 = _case("L2", "POST", "/api/b/{x}", [], 200, b"{}")
+    b200[3]["request"]["uri"] = "http://127.0.0.1:1/api/b/q%20r"
+    log_b = '\n'.join(
+        f'ERROR:AlexandriaDiagnostics:{{"operation": "update", "error_type": "KeyError", "status_code": 500, '
+        f'"resource_id": "{rid}"}}' for rid in (rid_a, rid_b))
+    check(sorted(kinds_of(a500, b200, log_text=log_b, rts=upd_routes))
+          == [("server error", "POST /api/a/{x}"), ("server error (log only)", "POST /api/b/{x}")],
+          "triage: a log-only 500 is matched to its route by the logged path, not the shared handler name")
+    log_noid = 'ERROR:AlexandriaDiagnostics:{"operation": "update", "error_type": "KeyError", "status_code": 500}'
+    check(sorted(kinds_of(a500, b200, log_text=log_noid, rts=upd_routes))
+          == [("server error", "POST /api/a/{x}"), ("server error (log only)", "POST /api/a/{x} | POST /api/b/{x}")],
+          "triage: a log-only 500 with no path is reported unless every route with that name has a finding")
+
+    # ---- M1: an incomplete Schemathesis run is a tool error, never a pass
+    sc_ok = _scenario(_case("C1", "GET", "/api/v", [], 200, b"{}"))
+    check(check_run_complete(_run(sc_ok), "1", 1) == [], "complete: a finished run with its plan met is complete")
+    for name, evs, rc, kept_n, want in (
+        ("E1 only a FatalError", [{"FatalError": {"exception": {"type": "X", "message": "boom"}}}], "1", 1, "FatalError"),
+        ("E2 an empty event stream", [], "1", 1, "EngineFinished"),
+        ("E3 no EngineFinished", _run(sc_ok, engine=False), "1", 1, "EngineFinished"),
+        ("st exited 137", _run(sc_ok), "137", 1, "exited 137"),
+        ("stopped early", _run(sc_ok, stop="interrupted"), "1", 1, "stopped early"),
+        ("fewer scenarios than the plan", _run(sc_ok, selected=2, phases=("fuzzing",)), "1", 2, "phase fuzzing"),
+        ("a started scenario never finished", _run(sc_ok) + [{"ScenarioStarted": {}}], "0", 1, "never finished"),
+        ("selected differs from kept", _run(sc_ok, selected=1), "0", 3, "selected 1"),
+    ):
+        reasons = check_run_complete(evs, rc, kept_n)
+        check(any(want in r for r in reasons), f"complete: {name} is incomplete ({reasons})")
+    check(check_run_complete([], "skipped", 0) == [], "complete: a run with nothing kept is not checked")
+    nf = {"NonFatalError": {"label": "GET /api/bad", "phase": "fuzzing", "value": {"type": "InvalidSchema", "message": "m"}}}
+    res_nf = triage(_run(sc_ok) + [nf], "", [], "1", 1)
+    check(("untested (Schemathesis error)", "GET /api/bad") in [(f["kind"], f["operation"]) for f in res_nf["findings"]]
+          and res_nf["untested"][0]["operation"] == "GET /api/bad",
+          "triage: E4 an operation Schemathesis could not test is a finding and listed")
+    check(triage(_run(), "", [], "1", 2)["incomplete"] != [], "complete: kept > 0 with no cases is incomplete")
+
+    # ---- changed: K18 and N4
+    _, why = plan_changed(routes, {"app/core.py": set(), "app/routers/x.py": {books["start"]}})
+    check(bool(why) and "app/core.py was deleted" in why, "changed: a deleted app module falls back to a full run")
+    _, why = plan_changed(routes, {"app/voice_presets.json": {3}, "app/routers/x.py": {books["start"]}})
+    check(bool(why) and "data file" in why, "changed: a changed data file under app/ falls back to a full run")
+    sel, why = plan_changed(routes, {"app/static/js/x.js": {3}, "app/tests/t.py": {1}, "app/api_contract/openapi.json": {9},
+                                     "app/routers/x.py": {books["start"]}})
+    check(why is None and [r["func"] for r in sel] == ["list_books"],
+          "changed: frontend, test and contract-snapshot files do not force a full run")
+
+    # ---- H1, K11, K12: methods on instances, callbacks and constructors are followed
+    mroutes = scan_source(_SELFTEST_METHODS["routers.m"], "app/routers/m.py",
+                          {k: v for k, v in _SELFTEST_METHODS.items() if k != "routers.m"})
+    mby = {r["path"]: r for r in mroutes}
+    for path, why_ in (
+        ("/api/m/snapshot", "a local built by a constructor in a helper (AudioTakeHistory(...).capture shape)"),
+        ("/api/m/cancel", "an imported module-level instance (project_manager.method shape)"),
+        ("/api/m/direct", "Cls(...).method()"),
+        ("/api/m/inherit", "a method found on a base class"),
+        ("/api/m/annotated", "an annotated parameter"),
+        ("/api/m/attr", "self.attr set in __init__"),
+        ("/api/m/callback", "a function passed as an argument (callback)"),
+        ("/api/m/ctor", "Cls() into __init__ in another module"),
+    ):
+        check("Popen" in mby[path]["hits"], f"scan: follows {why_} ({mby[path]['via']})")
+    check("history.History.capture -> history.History._decode" in mby["/api/m/snapshot"]["via"],
+          "scan: the chain names the instance method and the self method it calls")
+    check(not mby["/api/m/unknown"]["hits"], "scan: a method on an object of unknown class is not matched by name")
+    check(not mby["/api/m/safe_method"]["hits"], "scan: a safe method of a risky class is not risky")
+
+    # ---- L4: one table of entry points, shared by the scan and the guard
+    check(RISKY_CALLS.pattern == "|".join([re.escape(n) for n in GUARD.APP_ENTRY_POINTS]
+                                          + [pat for pat, _ in GUARD.PATTERN_ENTRY_POINTS]),
+          "table: the scan regex is exactly the guard table's names and patterns")
+    check(set(GUARD.GUARDED_NAMES) == set(GUARD.APP_ENTRY_POINTS), "table: the guard wraps exactly the table's app names")
+    named = {rule for _, rule in GUARD.PATTERN_ENTRY_POINTS if rule != "scan-only"} | set(GUARD.GUARD_ONLY_RULES)
+    check(named | {"app-entry"} == set(GUARD.GUARD_RULES),
+          f"table: every rule the table names is a guard rule and every guard rule is named "
+          f"({sorted((named | {'app-entry'}) ^ set(GUARD.GUARD_RULES))})")
+    check(all(RISKY_CALLS.fullmatch(n) for n in GUARD.APP_ENTRY_POINTS), "table: the scan matches every app name")
+    real_app = pathlib.Path(__file__).resolve().parents[2] / "app"
+    if (real_app / "routers").is_dir():
+        defined = set()
+        for f in real_app.rglob("*.py"):
+            if not set(f.relative_to(real_app).parts) & SCAN_SKIP_DIRS:
+                defined |= set(re.findall(r"^\s*(?:async\s+)?(?:def|class)\s+(\w+)", f.read_text(encoding="utf-8"), re.M))
+        missing = sorted(set(GUARD.APP_ENTRY_POINTS) - defined)
+        check(not missing, f"table: every app entry point is defined in app/ ({missing})")
+        # H1 pin on the real tree: both routes reach ffmpeg through instance methods.
+        real = {(r["method"], r["path"]): r for r in scan_app(real_app)}
+        for route, via in ((("POST", "/api/chunks/{index}/take_snapshots"), "audio_take_history.AudioTakeHistory.capture"),
+                           (("POST", "/api/cancel_audio"), "project.ProjectManager._update_chunk_fields_by_uid")):
+            r = real.get(route)
+            check(r is not None and r["hits"] and via in r["via"],
+                  f"scan (real app): {route[0]} {route[1]} is risky via {via} ({(r or {}).get('via', 'not found')[:160]})")
 
     with tempfile.TemporaryDirectory() as tmp:
         p = pathlib.Path(tmp)
-        (p / "r.ndjson").write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+        (p / "r.ndjson").write_text("\n".join(json.dumps(e) for e in _run(*events)) + "\n", encoding="utf-8")
         (p / "server.log").write_text(log + "\n", encoding="utf-8")
         (p / "routes.json").write_text(json.dumps(vroutes), encoding="utf-8")
         rc = run_triage(p / "r.ndjson", p / "server.log", p / "out", {"commit": "selftest"}, p / "routes.json")
         check(rc == 1 and "## Findings: 2" in (p / "out" / "report.md").read_text(), "triage: exits 1 and writes report")
-        clean = [_scenario(_case("B1", "GET", "/api/v", [_fail(sc, "GET /api/v")], 404, b'{"detail":"no"}'))]
-        (p / "c.ndjson").write_text(json.dumps(clean[0]) + "\n", encoding="utf-8")
+        clean = _run(_scenario(_case("B1", "GET", "/api/v", [_fail(sc, "GET /api/v")], 404, b'{"detail":"no"}')))
+        (p / "c.ndjson").write_text("".join(json.dumps(e) + "\n" for e in clean), encoding="utf-8")
         check(run_triage(p / "c.ndjson", p / "none.log", p / "out2", {}) == 0, "triage: exits 0 on noise only")
         check(_main_exit_code(["triage", str(p / "missing.ndjson"), str(p / "none.log"), str(p / "o3")]) == 2,
               "cli: a helper crash exits 2, not 1 (findings)")
         check(run_triage(p / "c.ndjson", p / "none.log", p / "out4", {}, guard_log=p / "no-guard.jsonl") == 2,
               "triage: a run whose guard log is missing exits 2")
+        rc, report = run_killed_st_selftest(p / "killed")
+        check(rc == 2 and "incomplete" in report, f"triage: a Schemathesis killed partway exits 2, not 0 (rc {rc})")
 
         # ---- runtime guard
         result, records = run_guard_selftest(p / "guard")
         refused = {n for n, v in result.items() if v == "refused"}
         names = sorted(n for n in result if n.startswith("r_"))
-        check(len(names) == 26, f"guard: the fake app has 26 refused-thing routes ({len(names)})")
+        check(len(names) == 53, f"guard: the fake app has 53 refused-thing routes ({len(names)})")
         for n in names:
             frames_hit = any(r.get("refused") and any(f.endswith(f":{n}") for f in r.get("route_frames", []))
                              for r in records)
@@ -1234,6 +1895,13 @@ def selftest() -> int:
             check(result[n] == "ok", f"guard: {n} is allowed ({result[n]})")
         check(result.get("startup_git") == "ok" and result.get("startup_thread") == "ok",
               "guard: startup git and a startup thread are allowed")
+        check(result.get("startup_ctypes") == "ok", "guard: a ctypes load at startup is allowed")
+        rules_hit = {str(r.get("rule") or "") for r in records if r.get("refused")}
+        check(rules_hit == set(GUARD.GUARD_RULES),
+              f"table: every guard rule refuses something in the fake app, and no refusal names another rule "
+              f"({sorted(rules_hit ^ set(GUARD.GUARD_RULES))})")
+        leftovers = [x.name for x in p.iterdir() if x.name.startswith("apifuzz-selftest-outside-")]
+        check(not leftovers, f"guard: nothing was written outside scratch ({leftovers})")
         check(result.get("startup_true") == "refused", "guard: a startup subprocess not on the allow list is refused")
         check(result.get("ctx_route") == "refused" and any(
             r.get("refused") and r.get("route") == "GET /api/ctx" and not r.get("route_frames") for r in records),
@@ -1324,22 +1992,28 @@ def main(argv: list[str]) -> int:
         ndjson, server_log, out_dir = args[:3]
         meta: dict[str, str] = {}
         routes_json = guard_log = None
+        st_rc: str | None = None
+        kept: int | None = None
         rest = args[3:]
         while rest:
             a = rest.pop(0)
-            if a in ("--routes", "--guard"):
+            if a in ("--routes", "--guard", "--st-rc", "--kept"):
                 if not rest:
                     raise ValueError(f"{a} needs a value")
-                value = pathlib.Path(rest.pop(0))
+                value = rest.pop(0)
                 if a == "--routes":
-                    routes_json = value
+                    routes_json = pathlib.Path(value)
+                elif a == "--guard":
+                    guard_log = pathlib.Path(value)
+                elif a == "--st-rc":
+                    st_rc = value
                 else:
-                    guard_log = value
+                    kept = int(value)
                 continue
             key, sep, value = a.partition("=")
             meta[key if sep else "note"] = value if sep else a
         return run_triage(pathlib.Path(ndjson), pathlib.Path(server_log), pathlib.Path(out_dir), meta,
-                          routes_json, guard_log)
+                          routes_json, guard_log, st_rc, kept)
     print(__doc__)
     return USAGE_EXIT
 

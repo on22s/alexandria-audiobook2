@@ -29,23 +29,29 @@ What `run.sh` does:
    under `/var/tmp/aa2-apifuzz-scratch.*`.
 2. Scans the routes (`api_fuzz.py scan`). For each handler it follows every call into
    other app modules, transitively: same-module functions, `module.func()`, imported
-   names, constructors (`Cls.__init__`) and functions passed to a call. A route is
-   risky when anything it reaches mentions a `RISKY_CALLS` name (GPU lock, task claims,
-   background tasks, threads, subprocess, TTS, LLM clients, network, Hugging Face).
-   Comments and docstrings are ignored.
+   names, constructors (`Cls.__init__`), functions passed to a call, and methods called
+   on an instance whose class the scan can tell: `x = Cls(...)` then `x.m()`,
+   `Cls(...).m()`, `self.m()`, `self.attr.m()` when `__init__` sets `self.attr = Cls(...)`,
+   an annotated parameter, and a module-level instance such as `core.project_manager`.
+   Methods are looked up through app base classes. A route is risky when anything it
+   reaches mentions a `RISKY_CALLS` name. Comments and docstrings are ignored.
 3. Runs `serve.sh`, inside `unshare -rn` when the machine allows it (no network at
    all, only loopback). It starts `app.py` on a free `127.0.0.1` port at `nice 19` with:
    - `HIP_VISIBLE_DEVICES`, `ROCR_VISIBLE_DEVICES` and `CUDA_VISIBLE_DEVICES` empty;
    - `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and `HF_HOME`, `XDG_CACHE_HOME`,
-     `TORCH_HOME` in the scratch folder;
+     `TORCH_HOME`, `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and
+     `XDG_STATE_HOME` in the scratch folder;
    - the runtime guard (`guard/`) on `PYTHONPATH`. See "Runtime guard" below.
 4. Filters `/openapi.json` (`api_fuzz.py filter`). An operation is left out when the
-   scan found it risky, its path matches `PATH_WORDS`, it is listed in `EXCLUDED_ROUTES`,
-   or the scan did not find it at all. `excluded_routes.txt` gives each reason.
+   scan found it risky, its path matches `PATH_WORDS` (except the two plain reads in
+   `PATH_WORD_EXCEPTIONS`), it is listed in `EXCLUDED_ROUTES`, or the scan did not find
+   it at all. `excluded_routes.txt` gives each reason.
 5. With `--changed-against`, keeps only routes whose handler (decorators included) has a
    changed line. It runs the full check instead, and says why in the report's `mode`
    line, when the diff changes an app module that is not a router, changes a router
-   outside its handlers (a shared helper or an import), deletes an app file, selects no
+   outside its handlers (a shared helper or an import), changes a data file under `app/`
+   (anything but `.py`, `app/tests/`, `app/static/` and the contract snapshots in
+   `app/api_contract/`), deletes an app file, selects no
    route, or selects only routes the safety rule excludes.
 6. Runs `st run` with `--seed 1217 --max-examples 25 --request-timeout 30 --workers 1
    --continue-on-failure`, stops the server by PID, then writes `report.md` and
@@ -55,34 +61,66 @@ The server and the scratch worktree are removed on exit, Ctrl-C and `kill`. Only
 run's own worktree is removed; other worktree records are left alone.
 
 Exit codes: 0 no findings, 1 findings, 2 the tool failed (read the console, `server.log`
-and the report), 64 a usage error such as a missing option value.
+and the report), 64 a usage error such as a missing option value. A Schemathesis run
+that did not finish is exit 2, never 0: Schemathesis exited with anything but 0 or 1,
+logged a `FatalError`, has no `EngineFinished` event or stopped early, left a scenario
+unfinished, selected a different number of operations than the filter kept, or ran
+fewer scenarios in a phase than it planned.
 
 ## Runtime guard
 
 The scan is a static guess and can miss a path. `guard/sitecustomize.py` loads
-`guard/apifuzz_guard.py` into the scratch server only (never into app code). It refuses,
-raising `UnsafeRouteRefused`, and records with the route frames and the stack in
-`guard.jsonl`:
+`guard/apifuzz_guard.py` into the scratch server only (never into app code). Most of the
+guard is one audit hook (`sys.addaudithook`), so it sees a call whichever library makes
+it. It refuses, raising `UnsafeRouteRefused`, and records with the rule, the route frames
+and the stack in `guard.jsonl`:
 
-- a socket connect, `sendto` or name lookup to a host that is not loopback;
-- any subprocess, `os.system`, `os.posix_spawn`, `os.exec*` or `os.fork` (`os.spawn*`);
-- a thread start, except the server's own pools: anyio's workers and the event loop's
-  default executor (`asyncio.to_thread`);
-- an asyncio task (`create_task`, `ensure_future`, `loop.create_task`) or a
-  Starlette/FastAPI `BackgroundTasks.add_task` started directly by app code;
-- any call to `check_global_gpu_lock`, `claim_gpu_task`, `reserve_background_task`,
-  `activate_background_task_claim`, `register_claimed_background_task`,
-  `schedule_claimed_background_task`, `run_claimed_task_worker`,
-  `start_claimed_task_thread`, `_make_llm_client`, `get_engine`, or `TTSEngine()`.
+- **subprocess:** any subprocess, `os.system`, `os.posix_spawn`, `os.exec*` or `os.fork`,
+  and any direct `_posixsubprocess.fork_exec`. That last one has no audit event on Python
+  3.10, so it is wrapped; `multiprocessing`'s spawn and forkserver start methods go
+  through it.
+- **network:** a socket connect, `sendto`, `bind` or name lookup to a host that is not
+  loopback, and a Unix socket outside the scratch folder.
+- **write:** opening a file for writing, and removing, renaming, linking, `chmod`-ing or
+  creating a directory, outside the scratch folder, the server's `TMPDIR` (inside
+  scratch), the out folder that holds `guard.jsonl`, and `/dev/null`. `sqlite3.connect`
+  follows the same rule.
+- **signal:** `os.kill`, `os.killpg` or `signal.pthread_kill` with any signal but 0.
+- **ctypes:** loading a library or looking up a symbol through `ctypes` after startup.
+- **thread:** a thread start, except the server's own pools: anyio's workers and the
+  event loop's default executor (`asyncio.to_thread`).
+- **task:** an asyncio task (`create_task`, `ensure_future`, `loop.create_task`), a loop
+  callback (`call_soon`, `call_later`, `call_at`, `call_soon_threadsafe`,
+  `run_in_executor`), `asyncio.shield`, `run_coroutine_threadsafe`, or a
+  Starlette/FastAPI `BackgroundTasks.add_task`, started directly by app code.
+- **app-entry:** any call to a function or class in `APP_ENTRY_POINTS`: the GPU lock, the
+  task claims, the LLM client, the TTS engine, and the app's subprocess and ssh helpers.
+
+`ENTRY_POINTS` in `guard/apifuzz_guard.py` is the one table of dangerous entry points.
+`api_fuzz.py` builds `RISKY_CALLS` from it (`APP_ENTRY_POINTS` names plus
+`PATTERN_ENTRY_POINTS` regexes), and the self-test fails if the scan or the guard names
+a rule or an entry point the table does not. Two rules have no scan pattern
+(`GUARD_ONLY_RULES`): `write`, because every route writes files, and `ctypes`, because
+the app's `ctypes` calls on route paths are Windows-only branches that 85 safe routes
+pass through.
 
 Startup ends when `/openapi.json` answers. Before that the guard allows, and records as
-"allowed", the threads the server starts for itself and the `git` subprocess the app
-uses to read its version (`STARTUP_SUBPROCESS_ALLOW`). Everything else is refused at
-startup too.
+"allowed", the threads the server starts for itself, the `git` subprocess the app uses
+to read its version (`STARTUP_SUBPROCESS_ALLOW`), and `ctypes` loads (libraries load
+their C parts on import). Everything else is refused at startup too.
 
 Any refusal makes the run exit 2 with `unsafe route reached <what>: <route>`. That is a
 tool error, not an app finding: add the route to `EXCLUDED_ROUTES` in `api_fuzz.py` and
 run again. The run also exits 2 if the guard did not record that it was installed.
+
+Limits:
+
+- A function pointer that a library resolved through `ctypes` before startup ended can
+  still be called; only new loads and lookups are refused.
+- The loop patches apply to asyncio's own event loop. The app runs on it today (no
+  uvloop in `app/env`).
+- Work scheduled from asyncio's or a library's own frames (not app code) is allowed, but
+  everything it does is still checked by the process-wide rules above.
 
 A scorer can chain an audit hook into the server with
 `AA2_APIFUZZ_CHAIN_SITE=/path/to/sitecustomize.py`; it runs before the guard installs.
@@ -90,12 +128,15 @@ A scorer can chain an audit hook into the server with
 ## Read the report
 
 - **Findings** fail the run:
-  - `server error`: a 5xx. Each row names the operation, the number of cases, and the
-    first case ID; a `curl` line under the table replays it against a server you start
-    the same way.
+  - `server error`: a response with status 500 or more, whichever Schemathesis checks
+    ran on it. Each row names the operation, the number of cases, and the first case
+    ID; a `curl` line under the table replays it against a server you start the same way.
   - `server error (log only)`: the app logged a 5xx in `AlexandriaDiagnostics` that no
-    failed check reported, for example a streaming response that failed after its
-    headers were sent.
+    case reported for that route, for example a streaming response that failed after
+    its headers were sent. The route is found from the logged request path
+    (`resource_id`), so two handlers with the same name are told apart.
+  - `untested (Schemathesis error)`: Schemathesis could not test the operation (a
+    `NonFatalError`). The report lists the error.
   - `contract`: a response that does not match the published schema (for example a
     422 whose `detail` is a string where the schema says a list).
   - `no response (request sent)`: the request reached the server and timed out or the

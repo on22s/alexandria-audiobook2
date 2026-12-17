@@ -31,13 +31,16 @@ if [ "$APIFUZZ_NETNS" = 1 ]; then
 fi
 port="$("$APIFUZZ_PY" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 cache="$scratch/cache"
-mkdir -p "$cache/hf" "$cache/torch"
+mkdir -p "$cache/hf" "$cache/torch" "$scratch/home" "$scratch/tmp" "$scratch/xdg/config" "$scratch/xdg/data" \
+    "$scratch/xdg/state"
 (
     cd "$tree/app"
     exec env -u DBUS_SESSION_BUS_ADDRESS -u DBUS_SYSTEM_BUS_ADDRESS -u SSH_AUTH_SOCK -u GNOME_KEYRING_CONTROL \
         HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= CUDA_VISIBLE_DEVICES= \
         HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
         HF_HOME="$cache/hf" XDG_CACHE_HOME="$cache" TORCH_HOME="$cache/torch" \
+        HOME="$scratch/home" TMPDIR="$scratch/tmp" XDG_CONFIG_HOME="$scratch/xdg/config" \
+        XDG_DATA_HOME="$scratch/xdg/data" XDG_STATE_HOME="$scratch/xdg/state" \
         PYTHONPATH="$APIFUZZ_GUARD_DIR" PYTHONPYCACHEPREFIX="$cache/pycache" AA2_APIFUZZ_GUARD_LOG="$out/guard.jsonl" \
         AA2_APIFUZZ_APP_DIR="$tree/app" AA2_APIFUZZ_GUARD_ARM="$scratch/guard.armed" AA2_APIFUZZ_LOCAL_DIR="$scratch" \
         ALEXANDRIA_DATA_DIR="$scratch/data" ALEXANDRIA_HOST=127.0.0.1 ALEXANDRIA_PORT="$port" \

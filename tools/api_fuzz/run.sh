@@ -130,9 +130,11 @@ meta=("commit=$sha" "base=${base:-none (full run)}" "$(sed -n 's/^mode: /mode=/p
       "network=$network")
 while IFS= read -r line; do meta+=("$line"); done <"$out/serve.result"
 meta+=("total_seconds=$((SECONDS - t0))")
+st_rc="$(sed -n 's/^schemathesis_rc=//p' "$out/serve.result")"
+kept="$(sed -n 's/^excluded [0-9]* kept \([0-9]*\).*/\1/p' "$out/filter.log")"
 set +e
 "$PY" "$HELPER" triage "$out/schemathesis.ndjson" "$out/server.log" "$out" \
-    --routes "$out/routes.json" --guard "$out/guard.jsonl" "${meta[@]}"
+    --routes "$out/routes.json" --guard "$out/guard.jsonl" --st-rc "$st_rc" --kept "$kept" "${meta[@]}"
 rc=$?
 set -e
 [ "$rc" -le 2 ] || rc=2
