@@ -1414,6 +1414,40 @@ class ContextBleedTests(unittest.TestCase):
         entries = [{"type": "NARRATOR", "text": chunk + " " + ctx}]
         self.assertEqual(1, tp.get_context_bleed_entry_number(entries, chunk, ctx, ""))
 
+    def test_bleed_helper_length_rule_alone_flags_a_short_leak(self):
+        # #3165: fewer than 8 words, so only the length rule can flag it.
+        chunk = " ".join(f"c{i}" for i in range(200))
+        leak = "Extraordinarily magnificent circumstances unfolded there."
+        leak_norm = tp.normalize_text(leak)
+        self.assertLess(len(leak_norm.split()), 8)
+        self.assertTrue(tp._CONTEXT_BLEED_MIN_CHARS <= len(leak_norm) < 80)
+        entries = [{"type": "NARRATOR", "text": chunk}, {"type": "SPOKEN", "text": leak}]
+        self.assertEqual(2, tp.get_context_bleed_entry_number(entries, chunk, leak, ""))
+
+    def test_bleed_helper_length_rule_starts_at_forty_characters(self):
+        chunk = " ".join(f"c{i}" for i in range(200))
+        # Three words each, so the 8-word span rule cannot flag either one.
+        for leak, expected in (("Extraordinarily magnificent circumstance.", 2),
+                               ("Extraordinary magnificent circumstances.", None)):
+            with self.subTest(leak=leak):
+                self.assertEqual(40 if expected else 39, len(tp.normalize_text(leak)))
+                entries = [{"type": "NARRATOR", "text": chunk},
+                           {"type": "SPOKEN", "text": leak}]
+                self.assertEqual(expected,
+                                 tp.get_context_bleed_entry_number(entries, chunk, leak, ""))
+
+    def test_bleed_helper_names_the_first_of_two_leaked_entries(self):
+        chunk = " ".join(f"c{i}" for i in range(200))
+        short = "Extraordinarily magnificent circumstances unfolded there."
+        long = "the quiet harbor lay still under the morning fog and gulls"
+        for first, second in ((short, long), (long, short)):
+            with self.subTest(first=first):
+                entries = [{"type": "NARRATOR", "text": chunk},
+                           {"type": "SPOKEN", "text": first},
+                           {"type": "SPOKEN", "text": second}]
+                self.assertEqual(2, tp.get_context_bleed_entry_number(
+                    entries, chunk, first + " " + second, ""))
+
     def test_context_rescue_rejects_bleeding_output(self):
         chunk = " ".join(f"c{i}" for i in range(200))
         ctx = "the quiet harbor lay still under the morning fog and gulls"

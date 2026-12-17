@@ -4,13 +4,22 @@ Six call sites used to repeat 1, 2, 30 and 0.2 as ``llm.get(...)``
 fallbacks, so a change to one copy left the others behind.
 """
 import ast
+import io
+import json
+import sys
+import tempfile
 import unittest
+from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import find_nicknames
 import generate_personas
+import generate_script
+import review_script
 import three_pass_generate
 from config_settings import LLMConfig, get_llm_retry_delay_settings
+from routers import script as script_routes
 from tests.test_support import app_python_files
 
 APP = Path(__file__).resolve().parent.parent
@@ -23,6 +32,9 @@ SITES = (("three_pass_generate.py", "get_three_pass_run_params", "llm"),
          ("find_nicknames.py", "main", "llm"),
          ("generate_personas.py", "_persona_params", "llm_config"),
          ("routers/script.py", "build_recovery_detail", "llm"))
+# Configured values that differ from every LLMConfig default and from each other.
+CONFIGURED = {"retry_initial_delay_seconds": 7, "retry_multiplier": 3,
+              "retry_max_delay_seconds": 40, "retry_jitter": 0.5, "api_retry_limit": 5}
 
 
 def _patched_defaults(values):
@@ -74,6 +86,38 @@ class RetryDelaySitesTest(unittest.TestCase):
             with self.subTest(site=label):
                 self.assertEqual(new, {name: getattr(params, name) for name in FIELDS})
 
+    def test_configured_values_reach_every_site(self):
+        # #3164: the syntax-tree test below sees only the argument's name. A
+        # site that rebinds its config first (llm = {}) must fail here.
+        llm = {"model_name": "fixture-model", "base_url": "http://localhost:1234/v1",
+               "api_key": "local", **CONFIGURED}
+        config = {"llm_mode": "local", "generation": {}, "llm": llm, "llm_local": llm}
+        for label, get_params in (
+                ("three_pass_generate.get_three_pass_run_params",
+                 lambda: three_pass_generate.get_three_pass_run_params(config, {})),
+                ("generate_personas._persona_params",
+                 lambda: generate_personas._persona_params("sys", 8192, llm, 500, 0.4)),
+                ("generate_script.main", lambda: _get_main_params(generate_script, config)),
+                ("review_script.main", lambda: _get_main_params(review_script, config)),
+                ("find_nicknames.main", lambda: _get_main_params(find_nicknames, config))):
+            with self.subTest(site=label):
+                params = get_params()
+                self.assertEqual(CONFIGURED,
+                                 {name: getattr(params, name) for name in CONFIGURED})
+
+    def test_configured_values_reach_the_recovery_retry_profile(self):
+        llm = {"model_name": "fixture-model", "base_url": "http://localhost:1234/v1",
+               **CONFIGURED}
+        checkpoint = {"failed": {"pass": "attribute", "entries": [], "attempts": []}}
+        with patch.object(script_routes, "load_app_config",
+                          return_value={"llm_mode": "local", "llm": llm, "llm_local": llm}):
+            profile = script_routes.build_recovery_detail(checkpoint)["retry_profile"]
+        self.assertEqual(CONFIGURED, {name: profile[name] for name in CONFIGURED})
+
+    def test_configured_secondary_values_reach_the_failover_policy(self):
+        policy = generate_script.get_failover_request_policy(dict(CONFIGURED))
+        self.assertEqual(CONFIGURED, {name: policy[name] for name in CONFIGURED})
+
     def test_every_site_calls_the_helper_and_repeats_no_default(self):
         sites = {}
         stray = []
@@ -124,6 +168,60 @@ class RetryDelaySitesTest(unittest.TestCase):
             if fallbacks:
                 found[str(relative)] = fallbacks
         self.assertEqual({}, found)
+
+
+class _ParamsBuilt(Exception):
+    pass
+
+
+def _get_main_params(module, config):
+    """Run ``module.main`` until it builds its LLMGenParams, and return them.
+
+    The real config loader reads ``config`` from disk, so a value it drops or
+    a site that ignores the loaded config both show up as a wrong field.
+    """
+    built = []
+
+    class RecordedParams(generate_script.LLMGenParams):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            built.append(self)
+            raise _ParamsBuilt
+
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+        root = Path(tmp)
+        (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        if module is generate_script:
+            source = root / "input.txt"
+            source.write_text("Anne waited for the boat. Then she went back to town.",
+                              encoding="utf-8")
+            argv = ["generate_script.py", str(source), "--output", str(root / "out.json")]
+        else:
+            source = root / "script.json"
+            source.write_text(json.dumps([{"speaker": "ALICE", "text": "Synthetic line.",
+                                           "instruct": "calm"}]), encoding="utf-8")
+            argv = [f"{module.__name__}.py", "--input", str(source)]
+            if module is find_nicknames:
+                argv += ["--aliases-file", str(root / "aliases.json")]
+        stack.enter_context(redirect_stdout(io.StringIO()))
+        stack.enter_context(patch.object(sys, "argv", argv))
+        stack.enter_context(patch.object(module, "get_runtime_data_dir", return_value=tmp))
+        stack.enter_context(patch.object(module, "get_app_config_path",
+                                         return_value=str(root / "config.json")))
+        stack.enter_context(patch.object(module, "ensure_ideal_settings",
+                                         return_value=(False, {}, "fixture")))
+        stack.enter_context(patch.object(module, "make_run_client", return_value=None))
+        stack.enter_context(patch.object(module, "LLMGenParams", RecordedParams))
+        if module is find_nicknames:
+            stack.enter_context(patch.object(module, "ensure_cached_or_benchmarked_concurrency",
+                                             return_value=1))
+        try:
+            module.main()
+        except _ParamsBuilt:
+            pass
+    if len(built) != 1:
+        raise AssertionError(f"{module.__name__}.main built {len(built)} LLMGenParams")
+    return built[0]
 
 
 def _get_calls(node, function=None):
