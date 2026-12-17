@@ -5965,6 +5965,9 @@ def _get_pause_sequence(source, spans, first=0):
         hi += 1
     delimiters = {pos for span in spans for pos in span}
     own = {start for start, _ in spans}
+    # Only a pair with both delimiters in this chunk can be half kept. The
+    # cut check owns a trailing cut half, including its spelling (R48).
+    cut = {start for start, end in spans if end >= len(source)}
     owners = {}
     for start, end in spans:
         owners.update(dict.fromkeys(range(start + 1, end), (start, source[start + 1:end])))
@@ -5991,7 +5994,7 @@ def _get_pause_sequence(source, spans, first=0):
     while pieces and pieces[-1][0] == " ":
         pieces.pop()
     return [(_get_compact_marks(text) or text, name,
-             bool(owner) and owner[0] in own and (owner[0] < 0 or source[owner[0]]))
+             bool(owner) and owner[0] in own and (owner[0] < 0 or owner[0] in cut or source[owner[0]]))
             for text, name, owner in pieces]
 
 
@@ -6230,22 +6233,45 @@ def _matches_pause_route(rows, chunk, analysis, model_system):
     delimiters = {pos for left, right, _ in pauses for pos in (left, right)
                   if 0 <= pos < len(chunk) and chunk[pos] in "‘’"}
 
+    def inside(pos):
+        return any(left < pos < right for left, right, _ in pauses)
+
     def parts(entries, *, literal=False):
         pos = 0
         for row in entries:
             if row.get("source_label"):
-                yield ("label", row["source_label"]), False
+                yield ("label", row["source_label"]), False, False
             text = row["text"]
             start = chunk.find(text, pos) if literal else -1
             for match in _AUTO_WORDS.finditer(text):
                 if not _CHECKPOINT_QUOTE_MARK.fullmatch(match[0]):
-                    yield match[0], start >= 0 and start + match.start() in delimiters
+                    at = start + match.start()
+                    yield (match[0], start >= 0 and at in delimiters,
+                           start >= 0 and not match[0][0].isalnum() and inside(at))
             if start >= 0:
                 pos = start + len(text)
 
-    reply = (part for part, _ in parts(rows))
+    reply = (part for part, _, _ in parts(rows))
     current = next(reply, None)
-    for part, optional in parts(regions, literal=True):
+    expected = ""
+    for part, optional, pause in itertools.chain(parts(regions, literal=True), ((None, False, False),)):
+        if pause:
+            expected += _get_compact_marks(part)
+            continue
+        if expected:
+            # The pause itself was verified with the cut check's spelling
+            # equivalence (R49). Neighbour text, stops and cues stay exact.
+            spelled = ""
+            while isinstance(current, str) and expected.startswith(spelled + _get_compact_marks(current)):
+                spelled += _get_compact_marks(current)
+                current = next(reply, None)
+                if spelled == expected:
+                    break
+            if spelled != expected:
+                return False
+            expected = ""
+        if part is None:
+            break
         if current == part:
             current = next(reply, None)
         elif not optional:
