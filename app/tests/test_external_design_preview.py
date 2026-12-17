@@ -944,8 +944,16 @@ class ExternalDesignPreviewTests(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.text)
         return response.json()["capabilities"]
 
+    def _written_bytes(self, document):
+        """The size of `document` as the worker's own writer puts it on disk."""
+        from utils import atomic_json_write
+        path = Path(tempfile.mkdtemp(dir=self.root)) / "response.json"
+        atomic_json_write(document, str(path), allow_nonatomic_fallback=False)
+        return path.stat().st_size
+
     def test_real_worker_design_row_never_costs_custom_and_clone_their_main_result(self):
         import external_tts_capabilities as capabilities
+        from external_tts_client import MAX_RESPONSE_BYTES
         url = "http://fixture.invalid"
         enum_language = _transport_optional("language", "Auto", type={"type": "string", "enum": ["Auto"]})
         # (suffix length, design language entry, worker writes main's report, design row shown)
@@ -956,8 +964,8 @@ class ExternalDesignPreviewTests(unittest.TestCase):
             with self.subTest(suffix_length=suffix_length, enumerated=language_entry is not None):
                 metadata = _transport_schema(suffix_length, language_entry)
                 main_report = capabilities._build_main_capability_report(url, metadata)[0]
-                main_bytes = capabilities.get_protocol_response_bytes({"capabilities": main_report})
-                self.assertEqual(main_fits, main_bytes <= capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
+                main_bytes = self._written_bytes({"version": 1, "id": "0" * 32, "capabilities": main_report})
+                self.assertEqual(main_fits, main_bytes <= MAX_RESPONSE_BYTES)
                 fixture, environment = self._subprocess_fixture(metadata)
                 report = self._setup_report(environment, url)
                 statuses = {name: row["status"] for name, row in report["operations"].items()}
@@ -984,13 +992,13 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 self.assertEqual([{"api_name": "/voice_design", "language": expected}], self._subprocess_predictions(fixture))
 
     def test_real_worker_records_long_language_defaults_up_to_the_response_budget(self):
-        import external_tts_capabilities as capabilities
+        from external_tts_client import MAX_RESPONSE_BYTES
         url = "http://fixture.invalid"
-
-        def response_bytes(length):
-            return capabilities.get_protocol_response_bytes({"audio": "audio.wav", "language": "L" * length})
-        # The longest value whose success response fits the worker limit, found from the real encoding.
-        fitting = max(length for length in range(16000, 16400) if response_bytes(length) <= capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
+        # The longest value whose success response fits the worker limit, measured as written.
+        overhead = self._written_bytes({"version": 1, "id": "0" * 32, "audio": "audio.wav", "language": ""})
+        fitting = MAX_RESPONSE_BYTES - overhead
+        self.assertEqual(MAX_RESPONSE_BYTES, self._written_bytes(
+            {"version": 1, "id": "0" * 32, "audio": "audio.wav", "language": "L" * fitting}))
         for length, fits in ((257, True), (fitting, True), (fitting + 1, False)):
             with self.subTest(length=length):
                 value = "L" * length
