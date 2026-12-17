@@ -663,7 +663,7 @@ def _design_analyze_operation(endpoints):
         return results[0]
     present = list(dict.fromkeys(value for result, _internal in results for value in result['parameters']))
     missing = list(dict.fromkeys(value for result, _internal in results for value in result['missing']))
-    details = '; '.join(alias + ': ' + (result['error'] or 'schema supported') for alias, (result, _internal) in zip(candidates, results))
+    details = '; '.join(alias + ': ' + (result['error'] or 'schema supported') for alias, (result, _internal) in zip(candidates, results, strict=True))
     if len(supported) > 1:
         optional_parameters = list(dict.fromkeys(value for result, _internal in results for value in result['optional_parameters']))
         return _design_report('unsupported', None, present, missing, DESIGN_CONFLICT_ERROR + details, optional_parameters=optional_parameters, alias_conflict=True), None
@@ -758,7 +758,7 @@ def _build_design_call(url, metadata, args, kwargs):
         raise ValueError(design_row["error"] or "External TTS operation is not supported by the server schema.")
     if len(args) > len(DESIGN_PARAMETERS):
         raise ValueError("External TTS submitted arguments contain an unexpected positional parameter.")
-    submitted = dict(zip(DESIGN_PARAMETERS, args))
+    submitted = dict(zip(DESIGN_PARAMETERS, args, strict=False))  # args may be shorter
     submitted_model_id = _MISSING
     for key, value in kwargs.items():
         if key == "api_name":
