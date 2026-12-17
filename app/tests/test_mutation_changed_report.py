@@ -27,6 +27,8 @@ def _load_writer():
     path = os.environ.get("AA2_MUTATION_REPORT_PY") or str(
         Path(__file__).resolve().parents[2] / "tools" / "mutation_changed_report.py")
     spec = importlib.util.spec_from_file_location("mutation_changed_report_under_test", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load the report writer from {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -180,12 +182,14 @@ class CosmicRayTests(unittest.TestCase):
             "    c.execute('insert into work_results values (?, ?, ?, ?, randomblob(200))', (f'x{i}', 'NORMAL', 'KILLED', ''))\n"
             "print('ready', flush=True)\n"
             "time.sleep(60)\n"), str(self.db)], stdout=subprocess.PIPE, text=True)
+        stdout = writer.stdout
+        assert stdout is not None
         try:
-            self.assertEqual(writer.stdout.readline().strip(), "ready")
+            self.assertEqual(stdout.readline().strip(), "ready")
         finally:
             writer.kill()
             writer.wait()
-            writer.stdout.close()
+            stdout.close()
         self.assertTrue(Path(str(self.db) + "-journal").exists(), "the killed writer left no hot journal")
         c = report.read_cosmic_ray(self.db)
         self.assertEqual((c["executed"], c["killed"], c["pending"], c["planned"]), (1, 1, 1, 2))
