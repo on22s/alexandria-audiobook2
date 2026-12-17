@@ -111,7 +111,8 @@ class _ScriptAttempt:
         self.received = False
 
 
-_script_attempt = ContextVar("script_attempt", default=None)
+_script_attempt: ContextVar[_ScriptAttempt | None] = ContextVar(
+    "script_attempt", default=None)
 
 
 @contextmanager
