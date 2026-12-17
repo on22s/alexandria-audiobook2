@@ -53,6 +53,9 @@
 #                              its own scratch copy, bound to 127.0.0.1 only.
 #                              This box: keep N within the process limit.
 #                              A many-core box (Thunder) can take 14.
+#                              Parallel load makes some tests fail now and
+#                              then, so every killed mutant runs once more and
+#                              counts as killed only if it is killed again.
 #   AA2_MUTATION_CR_MAX_SECS   wall-clock cap on Cosmic Ray exec (default 3600,
 #                              0 = none). At the cap the run stops, and the
 #                              report gives executed of planned and a WARNING.
@@ -540,6 +543,8 @@ fi
 
 # --- Cosmic Ray. Its timeout is fixed, so derive it from the baseline. ---
 cr_secs=0
+cr_rechecked=n/a
+cr_flips=n/a
 cr_timeout=n/a
 cr_estimate=n/a
 cr_status="skipped: AA2_MUTATION_TOOLS=$tools_sel"
@@ -660,6 +665,46 @@ PY
         elif [ "$exec_rc" != 0 ]; then
             tail -n 30 "$OUT/cosmic_ray_exec.log" >&2
             cr_status="failed: cosmic-ray exec exit $exec_rc; see cosmic_ray_exec.log"
+        elif [ "$cr_workers" -gt 0 ]; then
+            # Under N parallel test runs some tests fail now and then: on
+            # routers/script.py, 3 runs of 14 workers each killed 2-3 mutants
+            # that every serial run keeps, a different set each time. A false
+            # kill hides a survivor, so every kill is run once more and only
+            # a mutant killed twice counts as killed.
+            "$TOOLS_PY" - "$CRDB" "$WORK/first_kills" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+ids = [r[0] for r in db.execute("select job_id from work_results where upper(test_outcome) = 'KILLED'")]
+db.executemany("delete from work_results where job_id = ?", [(i,) for i in ids])
+db.commit()
+open(sys.argv[2], "w").write("\n".join(ids))
+PY
+            cr_rechecked=$(grep -c . "$WORK/first_kills" || true)
+            say "Cosmic Ray: running the $cr_rechecked killed mutants once more (parallel runs give false kills)"
+            left=0
+            if [ "$cr_cap" -gt 0 ]; then
+                left=$(( cr_cap - ($(date +%s) - t0) ))
+                [ "$left" -gt 0 ] || left=1
+            fi
+            exec_rc=0
+            run_group_capped "$left" "$OUT/cosmic_ray_recheck.log" "$REPO/app" \
+                "$TOOLS_BIN/cosmic-ray" exec "$OUT/cosmic-ray.toml" "$CRDB" || exec_rc=$?
+            if [ "$capped" = 1 ]; then
+                cr_status="incomplete: stopped at the AA2_MUTATION_CR_MAX_SECS cap of ${cr_cap}s during the kill recheck"
+            elif [ "$exec_rc" != 0 ]; then
+                tail -n 30 "$OUT/cosmic_ray_recheck.log" >&2
+                cr_status="failed: cosmic-ray exec (kill recheck) exit $exec_rc; see cosmic_ray_recheck.log"
+            else
+                cr_flips=$("$TOOLS_PY" - "$CRDB" "$WORK/first_kills" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+ids = [i for i in open(sys.argv[2]).read().split() if i]
+print(sum(1 for i in ids for (o,) in db.execute("select test_outcome from work_results where job_id = ?", (i,))
+          if (o or "").upper() == "SURVIVED"))
+PY
+)
+                say "Cosmic Ray: $cr_flips of $cr_rechecked first-run kills survived the recheck"
+            fi
         fi
     fi
     stop_workers
@@ -678,7 +723,7 @@ report_rc=0
     --fermut-status "$fermut_status" --cosmic-ray-status "$cr_status" "${note_args[@]}" \
     --base-ref "$BASE_REF" --merge-base "$merge_base" --head "$head_sha" \
     --tests "${test_modules[*]}" --fermut-version "$fermut_v" --cosmic-ray-version "$cr_v" \
-    --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs cosmic_ray_workers=$cr_workers cosmic_ray_estimate=${cr_estimate}s cosmic_ray_cap=${cr_cap}s" \
+    --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs cosmic_ray_workers=$cr_workers cosmic_ray_estimate=${cr_estimate}s cosmic_ray_cap=${cr_cap}s cosmic_ray_kills_rechecked=$cr_rechecked cosmic_ray_recheck_flips=$cr_flips" \
     --out "$OUT/report.txt" --json-out "$OUT/survivors.json" \
     "${modules[@]}" || report_rc=$?
 case "$report_rc" in

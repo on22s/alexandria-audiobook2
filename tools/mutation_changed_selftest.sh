@@ -19,8 +19,11 @@
 #   * refusals: a report or tmp path inside the checkout, a tests/ module, no
 #     changed lines;
 #   * AA2_MUTATION_TOOLS=cosmic-ray with AA2_MUTATION_CR_WORKERS=2 gives the
-#     serial counts, the tests ran in the workers' copies, the skipped tool and
-#     an unchanged named module are WARNINGs (exit 3), and no worker survives;
+#     serial counts even when every first run in a worker fails (a flaky
+#     test; each kill is rechecked), the tests ran in the workers' copies
+#     (module copies private, the rest hard links on tmpfs), workers listen on
+#     127.0.0.1, the skipped tool and an unchanged named module are WARNINGs
+#     (exit 3), and no worker survives;
 #   * AA2_MUTATION_CR_MAX_SECS stops Cosmic Ray, reports executed of planned and
 #     exits 3; a run where Cosmic Ray finds no mutant warns and exits 3;
 #   * with stub tools: a Cosmic Ray crash keeps its log, its message and
@@ -87,6 +90,7 @@ make_repo() {
     printf 'def checked(x):\n    return x\n\n\ndef noise(x):\n    return x * 7\n' > "$r/app/pkg/calc.py"
     printf 'def other(x):\n    return x - 1\n' > "$r/app/pkg/other.py"
     cat > "$r/app/tests/test_calc.py" <<'EOF'
+import hashlib
 import os
 import time
 import unittest
@@ -99,6 +103,14 @@ def _mark():
     if d:
         with open(os.path.join(d, str(os.getpid())), "w") as f:
             f.write(os.path.abspath(calc.__file__))
+    flaky = os.environ.get("SELFTEST_FLAKY_ONCE")
+    if flaky and "/worker" in os.path.abspath(calc.__file__):
+        # A flaky test: fails the first run of each module version in a worker.
+        with open(calc.__file__, "rb") as f:
+            seen = os.path.join(flaky, hashlib.sha256(f.read()).hexdigest())
+        if not os.path.exists(seen):
+            open(seen, "w").close()
+            raise AssertionError("simulated flaky failure")
     if os.environ.get("SELFTEST_SLOW"):
         time.sleep(float(os.environ["SELFTEST_SLOW"]))
 
@@ -236,9 +248,9 @@ note "refusals: report/tmp inside the checkout, tests/ module, bad tool name, no
 R=$T/repo3
 make_repo "$R"
 before=$(snapshot "$R")
-mkdir -p "$T/mark3"
+mkdir -p "$T/mark3" "$T/flaky3"
 rc=0
-SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
+SELFTEST_FLAKY_ONCE=$T/flaky3 SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
     AA2_MUTATION_TMP=$SHM/tmp3 AA2_MUTATION_REPORT_DIR=$T/rep3 \
     "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py app/pkg/other.py test_calc > "$T/run3.out" 2> "$T/run3.err" || rc=$?
 [ "$rc" = 3 ] || { cat "$T/run3.err" >&2; fail "parallel run exited $rc, want 3 (fermut skipped)"; }
@@ -266,6 +278,12 @@ grep -q "^executed $cr_exec of $cr_exec planned  killed $cr_killed .* survived $
 got=$(merged_lines "$T/rep3/report.txt")
 [ "$got" = "app/pkg/calc.py:10 app/pkg/calc.py:16 " ] || fail "parallel survivor lines '$got'"
 grep -q 'cosmic_ray_workers=2' "$T/rep3/report.txt" || fail "report does not record the workers"
+# Every mutant's first run in a worker failed (a simulated flaky test): only
+# the recheck of each kill brings the counts back to the serial ones.
+rechecked=$(sed -n 's/.*cosmic_ray_kills_rechecked=\([0-9]*\).*/\1/p' "$T/rep3/report.txt")
+flips=$(sed -n 's/.*cosmic_ray_recheck_flips=\([0-9]*\).*/\1/p' "$T/rep3/report.txt")
+[ -n "$rechecked" ] && [ -n "$flips" ] && [ "$flips" -gt 0 ] && [ "$flips" = $((rechecked - cr_killed)) ] || \
+    fail "kill recheck: rechecked '$rechecked', flipped '$flips', want flipped = rechecked - $cr_killed > 0"
 for w in 1 2; do
     grep -q '^======== Running on http://127\.0\.0\.1:[0-9]* ========$' "$T/rep3/cosmic_ray_worker$w.log" || \
         fail "worker $w did not listen on 127.0.0.1 only"
@@ -275,7 +293,7 @@ case "$ran_in" in
     *repo/app/pkg/calc.py=1\ *worker1/app/pkg/calc.py=*worker2/app/pkg/calc.py=*) ;;
     *) fail "tests did not run in both worker copies (baseline only in repo/): $ran_in" ;;
 esac
-note "parallel: 2 workers match the serial counts, tests ran in the workers' copies; skip and unchanged-module WARNINGs, exit 3"
+note "parallel: 2 workers match the serial counts after $flips of $rechecked flaky kills flipped on recheck; tests ran in the workers' copies; WARNINGs, exit 3"
 
 # --- 4. Wall-clock cap. ---
 R=$T/repo4
