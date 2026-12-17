@@ -9512,6 +9512,7 @@
     , "tests.test_incremental_cast.IncrementalCastTests.test_nonstandard_json_constants_are_bare_names"
     , "tests.test_incremental_cast.IncrementalCastTests.test_nontext_sdk_replies_keep_distinct_private_evidence_and_safe_reasons"
     , "tests.test_incremental_cast.IncrementalCastTests.test_null_and_empty_alias_variants_agree"
+    , "tests.test_incremental_cast.IncrementalCastTests.test_null_or_empty_provider_choices_refuse_like_a_missing_reply"
     , "tests.test_incremental_cast.IncrementalCastTests.test_only_fold_cast_fields_when_lowercase_name_is_missing"
     , "tests.test_incremental_cast.IncrementalCastTests.test_opt_in_removes_whole_book_limit_and_records_complete_coverage"
     , "tests.test_incremental_cast.IncrementalCastTests.test_partial_build_records_each_refusal_and_counts_only_accepted_usage"

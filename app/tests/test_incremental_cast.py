@@ -642,6 +642,51 @@ class IncrementalCastTests(unittest.TestCase):
                 self.assertEqual('length' if reason == 'length' else None, terminal['finish_reason'])
                 self.assertIn(f'2 (invalid JSON), 3 ({reason})', output.getvalue())
 
+    def test_null_or_empty_provider_choices_refuse_like_a_missing_reply(self):
+        """#3363: `"choices": [null]` takes the missing-reply path through the real SDK."""
+        def reply(content=None, choices=None):
+            if choices is None:
+                return completion(content)
+            return httpx2.Response(200, json={'id': 'fixture', 'object': 'chat.completion', 'created': 0,
+                                              'model': 'fixture', 'choices': choices})
+
+        malformed = [reply('private-invalid')] * 3
+        for case, middle, choices, kept in (
+                ('null after refusal', malformed, [None], True),
+                ('empty after refusal', malformed, [], True),
+                ('null standalone', [reply(json.dumps(BOB))], [None], False),
+                ('empty standalone', [reply(json.dumps(BOB))], [], False)):
+            replies = iter([reply(json.dumps(ALICE)), *middle, reply(choices=choices)])
+            handle = Mock(side_effect=lambda request, replies=replies: next(replies))
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory, openai.OpenAI(
+                    api_key='synthetic', base_url='https://fixture.invalid/v1', max_retries=0,
+                    http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as client:
+                source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+                source.write_text('a.\n\nb.\n\nc.\n\n', encoding='utf8')
+                previous = b'{ "cast": [{"name": "PRIOR", "aliases": []}] }\n'
+                out.write_bytes(previous)
+                partial = Path(str(out) + '.partial.json')
+                output = io.StringIO()
+                with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
+                        patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
+                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+                self.assertEqual(1, code)
+                self.assertEqual(2 + len(middle), handle.call_count)
+                self.assertEqual(previous, out.read_bytes())
+                self.assertNotIn('Traceback', output.getvalue())
+                self.assertNotIn('private-', output.getvalue())
+                if not kept:
+                    self.assertFalse(partial.exists())
+                    continue
+                saved = json.loads(partial.read_bytes())
+                self.assertEqual(ALICE, saved['accepted_rows'])
+                accepted, bad, terminal = saved['provenance']['windows']
+                self.assertEqual('completed', accepted['status'])
+                self.assertEqual([(2, 'refused', 'invalid JSON', 3), (3, 'refused', 'no choices or message', 1)],
+                                 [(w['window'], w['status'], w['reason'], w['attempts']) for w in (bad, terminal)])
+                self.assertIsNone(terminal['finish_reason'])
+                self.assertIn('2 (invalid JSON), 3 (no choices or message)', output.getvalue())
+
     def test_partial_report_refuses_nonatomic_replacement(self):
         import errno
         import os

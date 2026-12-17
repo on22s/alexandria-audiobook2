@@ -217,7 +217,10 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
     for attempt in range(1, max_attempts + 1):
         r = client.chat.completions.create(model=model, temperature=0, **request)
         choices = getattr(r, "choices", None) or []
-        finish_reason = choices[0].finish_reason if choices else None
+        # A provider can send "choices": [null]; read the first choice safely so
+        # it reaches the no-message refusal below instead of an AttributeError.
+        first = choices[0] if choices else None
+        finish_reason = getattr(first, "finish_reason", None)
         if finish_reason == "length":
             # Check the token cap first: a truncated reply is retried even when
             # it carries no message, so a provider that drops the message on a
@@ -225,13 +228,13 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
             reason = "length"
             on_discard(finish_reason)
             if attempt == max_attempts:
-                cutoff = getattr(getattr(choices[0], "message", None), "content", None)
+                cutoff = getattr(getattr(first, "message", None), "content", None)
                 if cutoff is not None:
                     log_malformed_cast_reply(cutoff, window_label, attempt, max_attempts, reason)
             print(f"attempt {attempt}/{max_attempts}: reply hit max_tokens={max_tokens}; discarded",
                   file=sys.stderr)
             continue
-        message = getattr(choices[0], "message", None) if choices else None
+        message = getattr(first, "message", None)
         if message is None:
             # A provider can answer with no choices at all, or with a choice
             # holding no message; indexing or reading .content would crash with
