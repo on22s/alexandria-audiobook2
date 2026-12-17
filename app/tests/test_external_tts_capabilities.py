@@ -1,4 +1,5 @@
 """Synthetic external schema discovery and validated adapter tests."""
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -900,6 +901,13 @@ class Round5MainParityTests(unittest.TestCase):
                 path = os.path.join(folder, "response.json")
                 atomic_json_write(document, path, allow_nonatomic_fallback=False)
                 self.assertEqual(os.path.getsize(path), capabilities.get_protocol_document_bytes(document))
+        # Windows text streams write CRLF, one more byte for each line break.
+        document = {"rows": [1, 2], "name": "line\nbreak"}
+        lines = json.dumps(document, indent=2).count("\n")
+        with patch.object(capabilities.os, "linesep", "\n"):
+            unix = capabilities.get_protocol_document_bytes(document)
+        with patch.object(capabilities.os, "linesep", "\r\n"):
+            self.assertEqual(unix + lines, capabilities.get_protocol_document_bytes(document))
         fields = {"audio": "audio.wav", "language": "Auto"}
         self.assertEqual(capabilities.get_protocol_document_bytes({"version": 1, "id": "f" * 32, **fields}),
                          capabilities.get_protocol_response_bytes(fields))
