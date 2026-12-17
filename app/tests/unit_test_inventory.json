@@ -8375,11 +8375,14 @@
     , "tests.test_external_batch_deadlines.ExternalBatchDeadlineTests.test_pending_cleanup_denial_keeps_timeout_and_later_success"
   ]
   , "test_external_clone_delivery": [
-    "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_a_clone_request_corrects_a_stale_record"
+    "tests.test_external_clone_delivery.CloneDeliveryRecordTests.test_a_failed_setup_check_forgets_the_servers_record"
+    , "tests.test_external_clone_delivery.CloneDeliveryRecordTests.test_a_worker_answer_is_recorded_only_when_well_formed"
+    , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_a_clone_request_corrects_a_stale_record"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_clone_style_is_the_voices_active_character_style"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_declaring_server_receives_line_delivery_on_single_and_batch_paths"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_every_synthesis_window_of_a_line_carries_its_delivery"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_instruct_text_server_receives_delivery_under_its_own_name"
+    , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_non_text_line_instruct_renders_without_it"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_non_text_style_renders_without_it"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_v1_server_receives_mains_positional_request"
   ]

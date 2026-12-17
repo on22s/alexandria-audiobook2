@@ -182,6 +182,16 @@ class ExternalCloneDeliveryTests(unittest.TestCase):
                             self.assertEqual(('Riley', 'Whispering.'), (
                                 calls[0]['kwargs']['speaker'], calls[0]['kwargs']['instruct']))
 
+    def test_non_text_line_instruct_renders_without_it(self):
+        for server in ('v1', 'delivery'):
+            engine = self.engine(server)
+            for path in ('single', 'batch'):
+                with self.subTest(server=server, path=path):
+                    self.assertTrue(self.render(engine, path, 5))
+                    calls = self.calls()
+                    self.assertEqual(1, len(calls))
+                    self.assertNotIn('instruct', calls[0]['kwargs'])
+
     def test_a_clone_request_corrects_a_stale_record(self):
         engine = self.engine('delivery')
         self.assertTrue(self.render(engine, 'single', 'Whispering.'))
@@ -222,6 +232,36 @@ class ExternalCloneDeliveryTests(unittest.TestCase):
                 self.assertEqual({'api_name': '/generate_voice_clone'}, calls[0]['kwargs'])
                 self.assertEqual([REFERENCE] + LEGACY_TAIL, calls[0]['args'])
                 self.assertEqual('unsupported', self.state('v1'))
+
+
+class CloneDeliveryRecordTests(unittest.TestCase):
+    def setUp(self):
+        external_tts_client._clone_delivery_observations.clear()
+        self.addCleanup(external_tts_client._clone_delivery_observations.clear)
+
+    def test_a_worker_answer_is_recorded_only_when_well_formed(self):
+        read = external_tts_client._get_clone_delivery_observation
+        self.assertEqual(('speaker', 'instruct'), read({'clone_delivery': ['speaker', 'instruct']}))
+        self.assertEqual((), read({'clone_delivery': []}))
+        for broken in ({}, {'clone_delivery': None}, {'clone_delivery': 'instruct'},
+                       {'clone_delivery': ['instruct', 'instruct']}, {'clone_delivery': ['tone']},
+                       {'clone_delivery': [['instruct']]}):
+            with self.subTest(broken=broken):
+                self.assertIsNone(read(broken))
+
+    def test_a_failed_setup_check_forgets_the_servers_record(self):
+        url = 'http://fixture/delivery'
+        class FailingClient(external_tts_client.ExternalTTSClient):
+            def _dispatch(self, operation, args, kwargs, retire_worker):
+                raise TimeoutError('synthetic outage')
+        external_tts_client._save_clone_delivery_observation(url, ('instruct',))
+        self.assertEqual('supported', external_tts_client.get_clone_delivery_state([url]))
+        client = FailingClient(url, timeout=1)
+        self.addCleanup(client.close)
+        with self.assertRaises(TimeoutError):
+            client.get_capabilities()
+        self.assertEqual('unchecked', external_tts_client.get_clone_delivery_state([url]))
+        self.assertEqual('unchecked', external_tts_client.get_clone_delivery_state([]))
 
 
 if __name__ == '__main__':

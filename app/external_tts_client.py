@@ -51,8 +51,10 @@ _clone_delivery_observations = {}
 def _get_clone_delivery_observation(response):
     """A worker response's clone delivery fields, or None when it has none or they are invalid."""
     fields = response.get("clone_delivery")
-    if (not isinstance(fields, list) or len(set(fields)) != len(fields)
-            or not all(field in external_tts_capabilities.NEW_CLONE_PARAMETERS for field in fields)):
+    if (not isinstance(fields, list)
+            or not all(isinstance(field, str) and field in external_tts_capabilities.NEW_CLONE_PARAMETERS
+                       for field in fields)
+            or len(set(fields)) != len(fields)):
         return None
     return tuple(fields)
 
