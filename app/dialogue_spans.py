@@ -677,6 +677,8 @@ _DASH_TAG_STOPWORDS = frozenset(
 _DASH_THIRD_PERSON = frozenset(
     "he she it they one il elle on ils elles él ella ellos ellas "
     "lei egli loro ele ela eles elas он она они er sie es ona oni".split())
+# Neuter pronouns after a verb are usually its object ("said it").
+_DASH_NEUTER_PRONOUNS = frozenset({"it", "es"})
 _DASH_OTHER_PERSON = frozenset(
     "i we you je j nous vous tu yo nosotros nosotras tú vosotros vosotras "
     "usted ustedes io noi voi eu nós você vocês vós я мы ты вы "
@@ -2075,6 +2077,55 @@ def _get_low_high_pairs(text, closes, inches):
     return pairs
 
 
+def _is_unresolved_name_period(text, stop, limit):
+    """Can the period before `stop` be an abbreviation inside a name?
+
+    It can when a capitalized name follows and the clause after that name
+    does not end a sentence ("said Insp. Vale, was the heading").
+    """
+    from pass_quality import _is_valid_tag_name
+
+    start = stop
+    while start < limit and text[start] in HORIZONTAL_SPACE:
+        start += 1
+    if start == limit or not text[start].isupper():
+        return False
+    end, delimiter = _dash_tag_clause_end(text, start, limit, quote=True)
+    if delimiter in _DASH_SENTENCE_END and delimiter not in ("…", "..."):
+        return False
+    return _is_valid_tag_name(text[start:end - len(delimiter)].strip())
+
+
+def _has_reply_speaker(tail, prior_context):
+    """Does a reply's reporting tail name its speaker?
+
+    The inverted reader also accepts a quote used as a subject
+    ("answered the question", "said enough"). After a leading verb, require
+    the human-speaker reader or the inverted subject reader.
+    """
+    from pass_quality import _is_mixed_sibling_reporting_tag
+
+    if _is_mixed_sibling_reporting_tag(tail, prior_context):
+        return True
+    words = _dash_tag_tokens(tail, 0, len(tail))
+    found = _dash_tag_verb(words)
+    if found is None:
+        return False
+    verb, subject = found
+    before = [word.group() for word in words[:verb]]
+    if before and _dash_preverb_is_subject(before):
+        return True
+    after = [word.group() for word in words[subject:]]
+    if not _is_inverted_tag_subject(after):
+        return False
+    # A lowercase pronoun after the verb can be its object ("said it all").
+    # Accept only a personal pronoun that ends the tag ("said she").
+    first = after[0].lower()
+    if first not in _DASH_THIRD_PERSON:
+        return True
+    return len(after) == 1 and first not in _DASH_NEUTER_PRONOUNS
+
+
 def _is_independent_quote_turn(text, pairs, index):
     """Check each adjacent reply through to its attribution or paragraph end."""
     from pass_quality import DOTTED_TITLE_PREFIXES, _TAG_ABBREVIATIONS, _is_valid_tag_name
@@ -2100,16 +2151,26 @@ def _is_independent_quote_turn(text, pairs, index):
                 return False
             index += 1
             continue
-        # Read "said Dr. Miller" through the name before deciding whether
-        # the attribution ends here or interrupts the surrounding sentence.
+        # Read "said Dr. St. Miller" through each title before deciding
+        # whether the attribution ends here or interrupts the surrounding
+        # sentence.
         stop, delimiter = _dash_tag_clause_end(text, after, limit, quote=True)
-        if delimiter == ".":
+        name_start = None
+        while delimiter == ".":
             words = _dash_tag_tokens(text, after, stop)
-            if words and words[-1].group().casefold() in DOTTED_TITLE_PREFIXES | _TAG_ABBREVIATIONS:
+            if not words or words[-1].group().casefold() not in DOTTED_TITLE_PREFIXES | _TAG_ABBREVIATIONS:
+                break
+            if name_start is None:
                 name_start = stop
-                stop, delimiter = _dash_tag_clause_end(text, name_start, limit, quote=True)
-                if not _is_valid_tag_name(text[name_start:stop - len(delimiter)].strip()):
-                    return False
+            stop, delimiter = _dash_tag_clause_end(text, stop, limit, quote=True)
+        if name_start is not None and not _is_valid_tag_name(
+                text[name_start:stop - len(delimiter)].strip()):
+            return False
+        # An unfamiliar abbreviation ("said Insp. Vale, was ...") also ends
+        # in a period before a capital. When a name and an unfinished clause
+        # follow, the period may belong to a title, so keep the mixed span.
+        if delimiter == "." and _is_unresolved_name_period(text, stop, limit):
+            return False
         # A parenthetical tag can interrupt a title used as the subject
         # of the surrounding sentence. Require a completed attribution.
         if not delimiter or delimiter in ("…", "...") or delimiter not in _DASH_SENTENCE_END:
@@ -2118,7 +2179,10 @@ def _is_independent_quote_turn(text, pairs, index):
         # inverted tags and dots in initials, but account for objects.
         if not (all(ch.isalpha() or ch.isspace() or ch in ".-"
                     for ch in text[after:stop - len(delimiter)])
-                and is_quote_reporting_tag(text[after:stop])):
+                and is_quote_reporting_tag(text[after:stop])
+                # The quote can be the subject of "answered the question".
+                # Release only a tail that names a speaker.
+                and _has_reply_speaker(text[after:stop - len(delimiter)], text[:start])):
             return False
         while stop < limit and text[stop].isspace():
             stop += 1

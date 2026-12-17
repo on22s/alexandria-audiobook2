@@ -7124,6 +7124,78 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                                           create=True):
                             self.assertEqual(read_map(rows, source), actual)
 
+    def test_every_dotted_title_is_read_before_a_reply_attribution_ends(self):
+        from generate_script import _safe_cut_points
+
+        lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" Ava said.\n\n'
+        anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
+
+        def read_map(rows, source):
+            return (mark_entries(rows, source, "paired_quotes"), apply_dialogue_map(rows, source + anchors),
+                    spoken_spans(source, "paired_quotes", strip_edges=False),
+                    _safe_cut_points(source, "paired_quotes"), _safe_cut_points(source + anchors))
+
+        # Known titles in a row, initials, and abbreviations no shared list names.
+        for verb, title in (("said", "Dr. St."), ("said", "Rev. Dr."), ("said", "Lt. Col."),
+                            ("said", "Dr. A."), ("said", "Insp."), ("said", "Det."), ("said", "Msgr."),
+                            ("said", "Comdr."), ("said", "Sen."), ("said", "Insp. J."),
+                            ("dijo", "Sra."), ("sagte", "Hr."), ("répondit", "Mme. Ste.")):
+            for ending in (", was the label on the gate.", " — was the label on the gate.",
+                           "… was the label on the gate.", ", fue el lema.", ". Mira went home.", "."):
+                tag = f"{verb} {title} Miller{ending}"
+                reply = f'"Drop it!" {tag}'
+                source = lead + reply
+                rows = [dict(text=t, speaker="AVA", type="SPOKEN") for t in
+                        ("The “chain", "Ava said.", "Drop it!", tag)]
+                with self.subTest(reply=reply):
+                    actual = read_map(rows, source)
+                    release = ending in (".", ". Mira went home.")
+                    self.assertEqual("NARRATOR" if release else "AVA", actual[1]["entries"][1]["speaker"])
+                    for cuts in actual[-2:]:
+                        self.assertEqual([65, 66] if release else [], [c for c in cuts if c in (65, 66)])
+                    if not release:
+                        with patch.object(dialogue_spans, "_is_independent_quote_turn", return_value=False,
+                                          create=True):
+                            self.assertEqual(read_map(rows, source), actual)
+
+    def test_a_quote_that_is_the_subject_of_the_tail_keeps_the_mixed_span(self):
+        from generate_script import _safe_cut_points
+
+        lead = '"Hm\n"g" Sure," Ava said. "Watch the gate.\n\n"The “chain" Ava said.\n\n'
+        anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
+
+        def read_map(rows, source):
+            return (mark_entries(rows, source, "paired_quotes"), apply_dialogue_map(rows, source + anchors),
+                    spoken_spans(source, "paired_quotes", strip_edges=False),
+                    _safe_cut_points(source, "paired_quotes"), _safe_cut_points(source + anchors))
+
+        for tail, release in (
+                # The quotation answers, says or adds something: no speaker is named.
+                ("answered the question.", False), ("answered their doubts.", False),
+                ("called attention to the frayed rope.", False), ("said enough.", False),
+                ("said it all.", False), ("said it.", False), ("repeated the order.", False),
+                ("added a new condition.", False), ("sagte es laut.", False),
+                # The shared readers do not know this role noun, so main's map stays.
+                ("answered the deckhand.", False),
+                # A named, pronoun or known-role speaker still releases.
+                ("answered Noora.", True), ("said she.", True), ("said the foreman.", True),
+                ("said he quietly.", True), ("répondit-elle.", True), ("dijo Ana.", True),
+                ("sagte sie.", True), ("Vale replied.", True)):
+            for quote in ('"Drop it!"', '"Did it move?"'):
+                reply = f"{quote} {tail}"
+                source = lead + reply
+                rows = [dict(text=t, speaker="AVA", type="SPOKEN") for t in
+                        ("The “chain", "Ava said.", quote[1:-1], tail)]
+                with self.subTest(reply=reply):
+                    actual = read_map(rows, source)
+                    self.assertEqual("NARRATOR" if release else "AVA", actual[1]["entries"][1]["speaker"])
+                    for cuts in actual[-2:]:
+                        self.assertEqual([65, 66] if release else [], [c for c in cuts if c in (65, 66)])
+                    if not release:
+                        with patch.object(dialogue_spans, "_is_independent_quote_turn", return_value=False,
+                                          create=True):
+                            self.assertEqual(read_map(rows, source), actual)
+
     def test_manner_tags_do_not_certify_a_digit_ended_german_quote(self):
         from three_pass_generate import get_step1_quote_decisions
 
