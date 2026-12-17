@@ -10470,6 +10470,7 @@
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_bracketed_paragraphs_under_every_bracket_role"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_dash_marked_dialogue_and_saves_plain_controls"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_delimiters_outside_the_allow_list"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_letters_of_another_script_drawn_as_marks"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_lone_and_paired_primes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_modifier_primes_and_hebrew_quote_marks"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_rejects_multiple_apostrophes_across_the_chunk"
@@ -10482,7 +10483,9 @@
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_translates_book_faults_at_read_and_recovery"
     , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_a_generic_combining_mark_must_fold_into_its_letter"
     , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_a_hyphen_is_plain_only_between_two_letters"
-    , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_every_rejected_bmp_character_keeps_the_refusal"
+    , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_every_rejected_character_keeps_the_refusal"
+    , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_every_script_needs_a_word_of_its_own"
+    , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_look_alikes_inside_a_run_of_their_own_script_stay_excluded"
     , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_quote_like_letters_and_marks_are_refused"
   ]
   , "test_issue_3269_retry_direction": [

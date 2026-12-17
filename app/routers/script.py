@@ -5964,9 +5964,11 @@ _SKIP_PLAIN_PUNCTUATION = frozenset(".,!?;:()\u2026")
 _SKIP_PLAIN_WHITESPACE = frozenset(" \t\n\r")
 _SKIP_APOSTROPHES = frozenset("'\u2019")
 _SKIP_LETTERS = ("Lu", "Ll", "Lt", "Lo")
-# Letters drawn like quote marks or dashes: the saltillo pair and the
-# Canadian syllabics finals U+141E-U+142A (acute, grave, half rings,
-# double strokes, a horizontal stroke) and the Devanagari headstroke.
+# Letters drawn like quote marks or dashes inside a run of their own
+# script, which the script rule below cannot see: the Latin saltillo pair,
+# the Canadian syllabics finals U+141E-U+142A (acute, grave, half rings,
+# double strokes, a horizontal stroke) and the Devanagari headstroke. A
+# look-alike from another script is the script rule's job; don't add it here.
 _SKIP_QUOTE_LIKE_LETTERS = frozenset(
     "\ua78b\ua78c\ua8fb" + "".join(chr(code) for code in range(0x141E, 0x142B)))
 
@@ -6025,7 +6027,43 @@ def _is_unmarked_skip_source(source):
                     return False
                 mark = None
             start = index + 1
-    return True
+    return all(_has_consistent_skip_scripts(unicodedata.normalize(form, source)) for form in ("NFC", "NFKC"))
+
+
+def _get_skip_letter_script(char):
+    """Return a letter's script, the first word of its name, or None for Hangul jamo."""
+    name = unicodedata.name(char, "")
+    if name.startswith(("HANGUL ", "HALFWIDTH HANGUL ")) and not name.startswith("HANGUL SYLLABLE "):
+        return None
+    return name.split(" ")[0]
+
+
+def _has_consistent_skip_scripts(text):
+    """Check that each letter run is one script and each script has a word.
+
+    A letter of another script drawn like a quote mark or a dash (a Duployan
+    affix, CJK "one", a Runic twig) stands alone or sticks to a word of the
+    text's own script, or is doubled like a dash. Every script in the text
+    must therefore appear in a run of two or more different letters, and a
+    run must not mix scripts. Combining marks stay in their run but are not
+    counted; anything else ends it. Korean prose is written in syllables,
+    so a Hangul jamo letter refuses."""
+    has_word = {}
+    run = []
+    for char in text + " ":
+        category = unicodedata.category(char)
+        if category in _SKIP_LETTERS:
+            letter_script = _get_skip_letter_script(char)
+            if letter_script is None:
+                return False
+            run.append((letter_script, char))
+        elif run and not category.startswith("M"):
+            scripts = {letter_script for letter_script, _ in run}
+            if len(scripts) > 1:
+                return False
+            has_word[run[0][0]] = has_word.get(run[0][0], False) or len({char for _, char in run}) > 1
+            run = []
+    return all(has_word.values())
 
 
 def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,

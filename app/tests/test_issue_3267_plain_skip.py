@@ -198,7 +198,8 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
             for text in ("It's late.", "Don't wait.", "We're here.", "They've left.", "We'll go.",
                          "I'd say so.", "I'm ready.",
                          "O'Brien", "d'Artagnan", "D'Arcy", "l'homme", "L'été", "qu'il",
-                         "j'aime", "n'est", "s'il", "c'est", "m'aide", "t'aime", "O'Άρης", "d'Иван"):
+                         "j'aime", "n'est", "s'il", "c'est", "m'aide", "t'aime", "O'Άρης waited.",
+                         "d'Иван waited."):
                 source = text.replace("'", mark)
                 with self.subTest(source=source):
                     if mark in script._SKIP_APOSTROPHES:
@@ -462,6 +463,37 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
 
+    def test_skip_refuses_letters_of_another_script_drawn_as_marks(self):
+        # Rounds 11 and 12: letters drawn like quote marks or a dash (Duployan
+        # affixes, Hangul EU, CJK "one", a Runic twig, syllabics finals). Each
+        # stands alone or sticks to a word of another script, so it keeps
+        # main's refusal with the three files unchanged.
+        call = "Nia called {0}Bring the rope.{0} The shutters rattled."
+        sources = [call.format(mark) for mark in ("\U0001bc80", "\U0001bc82", "\U0001bc88", "\u16cc", "\u18df",
+                                                  "\u1426", "\u141f", "\u1420", "\u1425")]
+        sources += ["Nia turned.\n\U0001bc86 Bring the rope.", "Nia turned.\n\u3161 Bring the rope.",
+                    "Nia called, \u3161Bring the rope\u3161 and left.", "Nia called, \uffdaBring the rope\uffda and left.",
+                    "\ubbf8\ub77c\uac00 \ub3cc\uc544\uc130\ub2e4.\n\u3161 \ubc27\uc904 \uac00\uc838\uc640.",
+                    "Nia called, \u4e00Bring the rope\u4e00 and left.", "Nia turned.\n\u1428 Bring the rope.",
+                    # Spaced, so no run mixes scripts: the lone letter still refuses.
+                    "Nia called, \u4e00 Bring the rope \u4e00 and left.", "Nia called \u16cc Bring the rope. \u16cc",
+                    # Doubled like a dash, the look-alike is still no word.
+                    "Nia called, \u4e00\u4e00 Bring the rope \u4e00\u4e00 and left."]
+        for source in sources:
+            with self.subTest(source=source):
+                self._assert_missing_entries(source)
+                self.doCleanups()
+        # Elided names of another script, polytonic Greek, Korean syllables
+        # and plain English still save exactly (round 12's historical saves).
+        for source in ("O\u2019\u0386\u03c1\u03b7\u03c2 walked home through the mist.",
+                       "D\u2019\u0418\u0432\u0430\u043d left quietly through the side door.",
+                       "\u1f08\u03b8\u03b7\u03bd\u1fb6 waited.",
+                       "\ube44\uac00 \uadf8\ucce4\ub2e4. \ubbf8\ub77c\ub294 \uc9d1\uc73c\ub85c \uac78\uc5b4\uac14\ub2e4.",
+                       "The rain stopped. Mara walked home.", "I saw a cat. J. R. Smith waited."):
+            with self.subTest(source=source):
+                self._assert_saved_and_published(*self._failed_segment(source), source)
+                self.doCleanups()
+
 class SkipAllowListTests(unittest.TestCase):
     # An independent copy of the allow list in #3267, by Unicode category.
     @staticmethod
@@ -471,18 +503,20 @@ class SkipAllowListTests(unittest.TestCase):
         return (category in ("Lu", "Ll", "Lt", "Lo", "Nd", "Mn", "Mc")
                 or char in " \t\n\r.,!?;:-()\u2026'\u2019")
 
-    def test_every_rejected_bmp_character_keeps_the_refusal(self):
-        # Walk the whole BMP, so the next quote look-alike cannot slip in:
+    def test_every_rejected_character_keeps_the_refusal(self):
+        # Walk every plane, so the next quote look-alike cannot slip in:
         # as a spaced pair, a pair inside words, and alone inside a word.
+        # An unassigned, private or surrogate code point gets the short form.
         templates = ("Nia called {0}Bring the rope.{0} The rain intensified.",
                      "Nia called{0}Bring the rope{0}and left.", "It{0}s late.")
         saved = []
-        for code_point in range(0x10000):
+        for code_point in range(0x110000):
             char = chr(code_point)
             if self._is_allowed(char) and unicodedata.category(char) not in ("Mn", "Mc"):
                 continue
             # A combining mark is tested off a letter only; on a letter it may be part of the word.
-            for template in templates[:1] if self._is_allowed(char) else templates:
+            unassigned = unicodedata.category(char) in ("Cn", "Co", "Cs")
+            for template in templates[:1] if self._is_allowed(char) else templates[2:] if unassigned else templates:
                 if script._is_unmarked_skip_source(template.format(char)):
                     saved.append(f"U+{code_point:04X}")
         self.assertEqual([], saved)
@@ -493,7 +527,7 @@ class SkipAllowListTests(unittest.TestCase):
         shape = re.compile(r"QUOTATION|APOSTROPHE|COMMA|PRIME|SALTILLO|GERESH|GERSHAYIM|HALF RING"
                            r"|ACUTE|GRAVE|STROKE")
         saved = []
-        for code_point in range(0x10000):
+        for code_point in range(0x110000):
             char = chr(code_point)
             if shape.search(unicodedata.name(char, "").split(" WITH ")[0]):
                 if code_point in (0x2c, 0x2019, 0x27):
@@ -507,6 +541,29 @@ class SkipAllowListTests(unittest.TestCase):
         self.assertEqual([], saved)
         for source in ("Ştefan waited.", "Șerban waited.", "Zoë met José."):
             self.assertTrue(script._is_unmarked_skip_source(source), source)
+
+    def test_every_script_needs_a_word_of_its_own(self):
+        # A run of letters must be one script, and each script in the text
+        # must have a run of two or more letters. Hangul jamo always refuse.
+        for source in ("I saw a cat.", "J. R. Smith waited.", "\u03bf \u03b4\u03c1\u03cc\u03bc\u03bf\u03c2.",
+                       "\u0928\u0940\u0930\u093e \u0928\u0947 \u0926\u0947\u0916\u093e.",
+                       "\u1401\u1403 \u1405\u1406.", unicodedata.normalize("NFD", "\ube44\uac00 \uadf8\ucce4\ub2e4."), "\uff2e\uff49\uff41 waited."):
+            self.assertTrue(script._is_unmarked_skip_source(source), source)
+        for source in ("I.", "The sign said \u5c71 and nothing more.", "\u732b\u304c\u6765\u305f",
+                       "Nia\u0391 waited.", "Nia waited \u03b1.", "\u3131\u314f waited.",
+                       "\u1173 waited.", "\uffa1 waited.", "Nia waited \U0001bc80\U0001bc80.",
+                       "Nia waited \u4e00\u4e00 then left.",
+                       # An elided letter is no word of its script on its own.
+                       "O\u2019\u0386\u03c1\u03b7\u03c2", "d\u2019\u0418\u0432\u0430\u043d"):
+            self.assertFalse(script._is_unmarked_skip_source(source), source)
+
+    def test_look_alikes_inside_a_run_of_their_own_script_stay_excluded(self):
+        # The script rule cannot see a look-alike inside a word of its own
+        # script; the closed exclusion list keeps these refused.
+        for source in ("Nia called \ua78cBring the rope.\ua78c The rain.",
+                       "\u14c0\u1426\u14c2\u152d\u1426 \u1431\u14a7\u1426.",
+                       "\u092e\u0940\u0930\u093e\ua8fb\u0928\u0947 \u0926\u0947\u0916\u093e."):
+            self.assertFalse(script._is_unmarked_skip_source(source), source)
 
     def test_a_generic_combining_mark_must_fold_into_its_letter(self):
         # Composed forms are plain; a comma-like mark with no precomposed
