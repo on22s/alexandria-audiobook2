@@ -2503,6 +2503,16 @@ class AutoQuoteGateTests(unittest.TestCase):
                                 ("'Ello. 'Hi,' she said. She turned. '…?' He left.", "elided"),
                                 # only the pause's own paragraph counts
                                 ("‘Tis late.\n\n‘— ‘…?’ He left.", ""),
+                                ("Rain fell.\n\n‘Tis late.\n\n‘— ‘…?’ He left.", ""),
+                                # a closed quote before the elided word is skipped, not the end of the search
+                                ("‘Hi,’ she said. ‘Ello. She turned. ‘…?’ He left.", "elided"),
+                                # a one-letter word glued to the closer is the typo shape too
+                                ("‘Hi,’I said. She turned. ‘…?’ He left.", "ambiguous"),
+                                # a comma and a space inside the elided word's sentence are no typo
+                                ("'Scuse me, sir. She turned. '…?' He left.", "elided"),
+                                ("‘Scuse me, sir. She turned. ‘…?’ He left.", "elided"),
+                                # the crossing quote is found away from the chunk start, close to the pause
+                                ("He sat down by the fire. ‘Ello. She said ‘no ‘…?’ she left.’ He nodded.", "ambiguous"),
                                 # an ambiguous mark in a later paragraph does not reach this one
                                 ("‘Ello. She turned. ‘…?’ He left.\n\n‘Ello. ‘Yes’ she said. ‘run’ “go” She went.", "elided"),
                                 ("‘Ello. ‘Yes’ she said. ‘run’ “go” She turned. ‘…?’ He left.", "ambiguous"),
@@ -2528,7 +2538,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         # #3322: a listed elision with a digit (`‘90s`, `‘74`) and an elided word after other text
         # free a later pause, curly or straight.
         for lead in ("He sat. ‘90s were wild.", "Back then. ‘74 was hot.", "He sat down by the fire. ‘Ello.",
-                     "Rain fell. ‘Scuse me.", "Rain fell. 'Scuse me."):
+                     "Rain fell. ‘Scuse me.", "Rain fell. 'Scuse me.", "'Scuse me, sir.", "‘Scuse me, sir."):
             for pause in ("‘…?’", "'…?'", "‘— …’"):
                 for system in (False, True):
                     with self.subTest(lead=lead, pause=pause, system=system):
