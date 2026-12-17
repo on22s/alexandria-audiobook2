@@ -650,6 +650,20 @@ class Round5MainParityTests(unittest.TestCase):
         sibling = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
         self.assertEqual(("supported", "/generate_voice_design"), (sibling["status"], sibling["endpoint"]))
 
+    def test_oversized_design_diagnostics_never_turn_main_rows_unknown(self):
+        long_names = ["required_provider_field_%02d_" % index + "x" * 400 for index in range(30)]
+        metadata = schema()
+        for alias, prefix in (("/voice_design", "a"), ("/generate_voice_design", "b")):
+            metadata["named_endpoints"][alias] = {"parameters": design_parameters() + [
+                parameter(prefix + name, "str") for name in long_names[:capabilities.MAX_PARAMETER_COUNT - 5]]}
+        report = capabilities.build_capability_report("http://fixture", metadata)
+        self.assertLessEqual(len(__import__("json").dumps(report).encode("utf-8")), capabilities.MAX_REPORT_BYTES)
+        self.assertEqual("supported", report["operations"]["custom"]["status"])
+        self.assertEqual("supported", report["operations"]["clone"]["status"])
+        self.assertEqual(("unsupported", "External TTS design endpoint exceeds the inspection limit (32 parameters)."),
+                         (report["operations"]["design"]["status"], report["operations"]["design"]["error"]))
+        self.assertEqual(["design", "ensemble"], report["unsupported_operations"])
+
     def test_two_unusable_design_aliases_are_not_an_alias_conflict(self):
         metadata = schema(design_endpoint="/voice_design",
                           design_entries=design_parameters() + [parameter("unknown_required", "str")])

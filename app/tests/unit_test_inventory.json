@@ -8447,6 +8447,7 @@
     , "tests.test_external_tts_capabilities.Round5MainParityTests.test_gradio_optional_clone_fields_keep_main_sdk_call_through_real_clone_dispatch"
     , "tests.test_external_tts_capabilities.Round5MainParityTests.test_model_free_sibling_alias_keeps_main_custom_and_clone_selection"
     , "tests.test_external_tts_capabilities.Round5MainParityTests.test_over_limit_design_alias_is_design_only_unavailable"
+    , "tests.test_external_tts_capabilities.Round5MainParityTests.test_oversized_design_diagnostics_never_turn_main_rows_unknown"
     , "tests.test_external_tts_capabilities.Round5MainParityTests.test_preview_submission_rule_is_shared_by_inspection_and_call"
     , "tests.test_external_tts_capabilities.Round5MainParityTests.test_two_unusable_design_aliases_are_not_an_alias_conflict"
   ]
