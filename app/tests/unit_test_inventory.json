@@ -21296,6 +21296,7 @@
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_unreadable_refusal_is_not_evidence_for_stopping"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_unsupported_parameter_requires_a_name"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_voted_fallback_requeues_only_unanimous_outages"
+    , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_voted_full_outage_still_subdivides_like_main"
     , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_accepted_regex_salvage_clears_rejection_even_if_a_sibling_fails"
     , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_attempt_limit_reports_dropped_history"
     , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_both_failed_halves_contribute_chunk_relative_evidence"

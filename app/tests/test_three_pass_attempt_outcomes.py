@@ -657,6 +657,35 @@ class ProviderSplitTests(unittest.TestCase):
                          (manifest['status'], checkpoint['stage'], checkpoint.get('failed'),
                           checkpoint['diagnostic_failures']))
 
+    def test_voted_full_outage_still_subdivides_like_main(self):
+        """Pins main: a voted keep/fail window spends one split on a dead provider."""
+        from tests.test_recovery_validation_matrix import _prompt_batch
+
+        seeds = tp.vote_seeds(3)
+        for policy, expected in (('keep', [(seeds[0], 2)] + [(seed, 1) for seed in seeds]),
+                                 ('fail', [(seeds[0], 2), (seeds[0], 1)])):
+            calls = []
+
+            def respond(request, calls=calls):
+                payload = json.loads(request.content)
+                calls.append((payload.get('seed'), len(_prompt_batch(payload['messages'][-1]['content']))))
+                raise httpx2.ConnectError('offline', request=request)
+
+            with self.subTest(policy=policy), tempfile.TemporaryDirectory() as tmp, patch('time.sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                output = str(Path(tmp) / 'book.json')
+                params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off',
+                                      api_retry_limit=0)
+                with self.assertRaises((RuntimeError, tp.PassExhausted)):
+                    tp.run_three_pass(client, 'fixture', '"North." "South."', params, 6000,
+                                      on_exhaustion=policy, attribute_batch_size=2, attribution_votes=3,
+                                      output_path=output, cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')))
+                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+                self.assertEqual(expected, calls)
+                self.assertEqual(('attribute_failed', [0]), (checkpoint['stage'], checkpoint['failed']['indices']))
+
     def test_raised_vote_reports_how_many_votes_ran(self):
         """Only a failure on the last configured vote can cover every vote."""
         params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
