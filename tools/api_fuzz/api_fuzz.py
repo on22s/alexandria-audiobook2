@@ -17,6 +17,7 @@ import ast
 import base64
 import collections
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -27,13 +28,22 @@ import tempfile
 HTTP_METHODS = ("get", "post", "put", "delete", "patch", "head")
 
 # The exclusion rule lives here and nowhere else. A route is excluded when its
-# handler, or a same-module function it calls by name, mentions one of these
-# (GPU lock, background tasks, threads, subprocess, TTS, LLM clients, network,
-# ssh), or when its path matches PATH_WORDS. Taken from the 2026-12-17 trial.
+# handler, or any app function or class it references (followed transitively
+# across app modules: calls to same-module names, `mod.func` and imported
+# names, and functions passed to a call), mentions
+# one of RISKY_CALLS (GPU lock, task claims, background tasks, threads,
+# subprocess and ssh, TTS, LLM clients, network, Hugging Face), when its path
+# matches PATH_WORDS, when it is in EXCLUDED_ROUTES, or when the scan did not
+# find it at all. The scan is only the first filter: the runtime guard in
+# guard/apifuzz_guard.py refuses whatever it misses.
 RISKY_CALLS = re.compile(
-    r"check_global_gpu_lock|reserve_background_task|add_task|BackgroundTasks|threading\.Thread"
-    r"|subprocess|Popen|_stream_subprocess|run_in_executor|TTSEngine|get_engine|load_model"
-    r"|_make_llm_client|OpenAI\(|requests\.(post|get)|httpx|ssh|start_task|launch|\.generate\(|create_task"
+    r"check_global_gpu_lock|claim_gpu_task|reserve_background_task|run_claimed_task_worker"
+    r"|schedule_claimed_background_task|register_claimed_background_task|start_claimed_task_thread"
+    r"|add_task|BackgroundTasks|Thread\(|ThreadPoolExecutor|ProcessPoolExecutor|multiprocessing"
+    r"|subprocess|Popen|os\.system|os\.spawn|os\.fork|_stream_subprocess|run_in_executor|_ssh_run|paramiko"
+    r"|TTSEngine|get_engine|load_model|_make_llm_client|OpenAI\(|requests\.(post|get)|httpx|urlopen|urllib\.request"
+    r"|socket\.create_connection|keyring|huggingface_hub|hf_hub_download|snapshot_download|rocm-smi|nvidia-smi"
+    r"|start_task|\b_?launch\w*\(|\.generate\(|create_task|ensure_future"
 )
 PATH_WORDS = re.compile(
     r"/start\b|generat|/train|preview|design|/test\b|optimi|benchmark|suggest|/tts|transcri|asr|whisper"
@@ -42,7 +52,13 @@ PATH_WORDS = re.compile(
     r"|readalo|drift|outlier|merge|export|/download_model|/models/.*/(load|download)|ssh|thunder"
 )
 # Plain reads whose handler mentions a risky name only in a branch they never take.
+# The runtime guard still refuses the risky branch if one is ever taken.
 SAFE_GETS = {"/api/config", "/api/sound_design/candidates"}
+# Routes excluded by hand: add one here when the runtime guard reports
+# "unsafe route reached X" for a route the scan kept. "METHOD path": reason.
+EXCLUDED_ROUTES: dict[str, str] = {}
+# Directories under app/ that hold no served code.
+SCAN_SKIP_DIRS = {"env", "tests", "__pycache__", "node_modules", "static"}
 
 # Schemathesis checks whose failures are expected for this app (report "S-FA"):
 # FastAPI routes do not declare the HTTPExceptions they raise, HEAD has no Allow
@@ -56,6 +72,11 @@ NOISE_CHECKS = {
 }
 SERVER_ERROR_CHECK = "not_a_server_error"
 CONTRACT_CHECK = "response_schema_conformance"
+# The only 5xx answers that are not findings: (operation, status) -> why it is deliberate.
+DELIBERATE_5XX = {
+    ("POST /api/calibre/config", 503):
+        "Calibre password store unavailable: the server has no OS keyring (JSON detail)",
+}
 
 
 # ---------------------------------------------------------------- scan
@@ -90,15 +111,202 @@ def _route_methods(dec: ast.Call) -> list[str]:
     return ["GET"]
 
 
-def scan_source(src: str, file_name: str) -> list[dict]:
-    """Return one record per (method, path) route defined in one router module."""
-    tree = ast.parse(src)
-    prefixes = _router_prefixes(tree)
-    funcs = {
-        n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
+def normalize_path(path: str) -> str:
+    """`/x/{name:path}` -> `/x/{name}`, the form the OpenAPI schema uses."""
+    return re.sub(r"\{([^}:]+):[^}]*\}", r"{\1}", path)
+
+
+def _strip_docstrings(tree: ast.AST) -> None:
+    """Replace docstrings with `pass`, so words in them are not read as calls."""
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if (
+            isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and body and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str)
+        ):
+            body[0] = ast.copy_location(ast.Pass(), body[0])
+
+
+class _Module:
+    """One app module: its top-level functions, classes and methods, and what its imports bind.
+
+    A class is entered through its constructor: calling `Cls(...)` follows
+    `Cls.__init__`. Methods called on an instance cannot be resolved
+    statically; the runtime guard covers them.
+    """
+
+    def __init__(self, name: str, is_pkg: bool, src: str):
+        self.name = name
+        self.is_pkg = is_pkg
+        self.tree = ast.parse(src)
+        _strip_docstrings(self.tree)
+        self.units: dict[str, ast.AST] = {}
+        self.classes: set[str] = set()
+        self._collect_units(self.tree.body)
+        self.imports: dict[str, tuple] = {}
+
+    def _collect_units(self, body) -> None:
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.units[node.name] = node  # a later definition wins, as at runtime
+            elif isinstance(node, ast.ClassDef):
+                self.classes.add(node.name)
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        self.units[f"{node.name}.{item.name}"] = item
+            elif isinstance(node, ast.If):
+                self._collect_units(node.body)
+                self._collect_units(node.orelse)
+            elif isinstance(node, ast.Try):
+                for part in (node.body, node.orelse, node.finalbody, *[h.body for h in node.handlers]):
+                    self._collect_units(part)
+
+    def unit_name(self, name: str) -> str | None:
+        """The unit a bare name calls: a function, or a class's constructor."""
+        if name in self.classes:
+            return f"{name}.__init__" if f"{name}.__init__" in self.units else None
+        return name if name in self.units else None
+
+    @staticmethod
+    def code(node) -> str:
+        """The unit's code without comments and docstrings, for the RISKY_CALLS match."""
+        return ast.unparse(node)
+
+
+class AppIndex:
+    """Every module under app/, so a handler's references can be followed across modules."""
+
+    def __init__(self, app_dir: pathlib.Path):
+        self.mods: dict[str, _Module] = {}
+        for root, dirs, files in os.walk(app_dir):
+            dirs[:] = sorted(d for d in dirs if d not in SCAN_SKIP_DIRS and not d.startswith("."))
+            for fname in sorted(files):
+                if not fname.endswith(".py"):
+                    continue
+                path = pathlib.Path(root, fname)
+                parts = list(path.relative_to(app_dir).with_suffix("").parts)
+                is_pkg = parts[-1] == "__init__"
+                if is_pkg:
+                    parts = parts[:-1]
+                if not parts:
+                    continue
+                try:
+                    mod = _Module(".".join(parts), is_pkg, path.read_text(encoding="utf-8"))
+                except (SyntaxError, UnicodeDecodeError, ValueError):
+                    continue
+                self.mods[mod.name] = mod
+        for mod in self.mods.values():
+            self._bind_imports(mod)
+        self._edges: dict[tuple, set] = {}
+        self._hits: dict[tuple, list] = {}
+
+    def _bind_imports(self, mod: _Module) -> None:
+        for node in ast.walk(mod.tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.asname:
+                        mod.imports[a.asname] = ("mod", a.name)
+                    else:
+                        mod.imports[a.name.split(".")[0]] = ("mod", a.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    pkg = mod.name.split(".") if mod.is_pkg else mod.name.split(".")[:-1]
+                    pkg = pkg[:len(pkg) - (node.level - 1)] if node.level > 1 else pkg
+                    base = ".".join(pkg + ([node.module] if node.module else []))
+                for a in node.names:
+                    full = f"{base}.{a.name}" if base else a.name
+                    if full in self.mods:
+                        mod.imports[a.asname or a.name] = ("mod", full)
+                    else:
+                        mod.imports[a.asname or a.name] = ("sym", base, a.name)
+
+    def _resolve_name(self, mod: _Module, name: str):
+        unit = mod.unit_name(name)
+        if unit:
+            return (mod.name, unit)
+        imp = mod.imports.get(name)
+        if imp and imp[0] == "sym" and imp[1] in self.mods:
+            unit = self.mods[imp[1]].unit_name(imp[2])
+            if unit:
+                return (imp[1], unit)
+        return None
+
+    def _resolve_attr(self, mod: _Module, base: str, attr: str):
+        if base in mod.classes and f"{base}.{attr}" in mod.units:  # Cls.static_or_class_method()
+            return (mod.name, f"{base}.{attr}")
+        imp = mod.imports.get(base)
+        if not imp:
+            return None
+        target = imp[1] if imp[0] == "mod" else f"{imp[1]}.{imp[2]}"
+        if target in self.mods:
+            unit = self.mods[target].unit_name(attr)
+            if unit:
+                return (target, unit)
+        return None
+
+    def node_of(self, key: tuple):
+        mod_name, unit = key[0], key[1]
+        return key[2] if len(key) > 2 else self.mods[mod_name].units[unit]
+
+    def _resolve(self, mod: _Module, expr):
+        if isinstance(expr, ast.Name):
+            return self._resolve_name(mod, expr.id)
+        if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+            return self._resolve_attr(mod, expr.value.id, expr.attr)
+        return None
+
+    def edges(self, key: tuple) -> set:
+        """App functions and classes the unit calls, or passes to a call (callbacks, thread targets)."""
+        if key in self._edges:
+            return self._edges[key]
+        mod = self.mods[key[0]]
+        out = set()
+        for n in ast.walk(self.node_of(key)):
+            if not isinstance(n, ast.Call):
+                continue
+            for expr in [n.func, *n.args, *[k.value for k in n.keywords]]:
+                ref = self._resolve(mod, expr)
+                if ref is not None and ref[:2] != key[:2]:
+                    out.add(ref)
+        self._edges[key] = out
+        return out
+
+    def hits(self, key: tuple) -> list:
+        if key not in self._hits:
+            code = _Module.code(self.node_of(key))
+            self._hits[key] = sorted({m.group(0) for m in RISKY_CALLS.finditer(code)})
+        return self._hits[key]
+
+    def reach(self, start: tuple) -> tuple[list, str]:
+        """Risky names reachable from `start`, and the shortest chain to the first one."""
+        seen = {start[:2]: [start]}
+        frontier = [start]
+        hits: set = set()
+        via = ""
+        while frontier:
+            nxt = []
+            for key in frontier:
+                h = self.hits(key)
+                if h:
+                    hits.update(h)
+                    if not via:
+                        via = " -> ".join(f"{k[0]}.{k[1]}" for k in seen[key[:2]]) + f" [{h[0]}]"
+                for ref in sorted(self.edges(key)):
+                    if ref not in seen:
+                        seen[ref] = seen[key[:2]] + [ref]
+                        nxt.append(ref)
+            frontier = nxt
+        return sorted(hits), via
+
+
+def _scan_module(index: AppIndex, mod: _Module, file_name: str) -> list[dict]:
+    prefixes = _router_prefixes(mod.tree)
     out = []
-    for n in funcs.values():
+    for n in ast.walk(mod.tree):
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
         for dec in n.decorator_list:
             if not (
                 isinstance(dec, ast.Call)
@@ -108,32 +316,45 @@ def scan_source(src: str, file_name: str) -> list[dict]:
                 and isinstance(dec.args[0], ast.Constant)
             ):
                 continue
-            body = ast.get_source_segment(src, n) or ""
-            called = {
-                c.func.id for c in ast.walk(n) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
-            }
-            body += "".join(ast.get_source_segment(src, funcs[c]) or "" for c in sorted(called) if c in funcs)
-            hits = sorted({m.group(0) for m in RISKY_CALLS.finditer(body)})
+            # Keyed by module, name and line, so same-named functions never share a body.
+            hits, via = index.reach((mod.name, n.name, n))
             start = min([n.lineno] + [d.lineno for d in n.decorator_list])
             owner = dec.func.value
             prefix = prefixes.get(owner.id, "") if isinstance(owner, ast.Name) else ""
             for method in _route_methods(dec):
                 out.append({
                     "method": method,
-                    "path": prefix + str(dec.args[0].value),
+                    "path": normalize_path(prefix + str(dec.args[0].value)),
                     "file": file_name,
                     "func": n.name,
                     "start": start,
                     "end": n.end_lineno or n.lineno,
                     "hits": hits,
+                    "via": via,
                 })
     return out
 
 
+def scan_source(src: str, file_name: str, extra: dict[str, str] | None = None) -> list[dict]:
+    """Scan one router module given as text; `extra` adds other app modules by dotted name."""
+    with tempfile.TemporaryDirectory() as tmp:
+        app = pathlib.Path(tmp)
+        target = app / file_name.removeprefix("app/")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(src, encoding="utf-8")
+        for name, text in (extra or {}).items():
+            p = app / (name.replace(".", "/") + ".py")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+        return scan_app(app)
+
+
 def scan_app(app_dir: pathlib.Path) -> list[dict]:
+    index = AppIndex(app_dir)
     routes = []
-    for f in sorted((app_dir / "routers").glob("*.py")):
-        routes += scan_source(f.read_text(encoding="utf-8"), f"app/routers/{f.name}")
+    for name in sorted(index.mods):
+        if name.startswith("routers."):
+            routes += _scan_module(index, index.mods[name], f"app/routers/{name.split('.', 1)[1]}.py")
     return routes
 
 
@@ -144,13 +365,20 @@ def parse_changed_lines(diff_text: str) -> dict[str, set[int]]:
 
     A pure deletion touches no new line, so it is recorded as the line it sits
     after (and the one following), which is inside the handler it was cut from.
+    A deleted file maps to an empty set.
     """
     changed: dict[str, set[int]] = collections.defaultdict(set)
     current = None
+    old = None
     for line in diff_text.splitlines():
+        if line.startswith("--- "):
+            old = line[6:] if line.startswith("--- a/") else None
+            continue
         if line.startswith("+++ "):
             target = line[4:]
             current = target[2:] if target.startswith("b/") else None
+            if current is None and old:
+                changed[old] = set()  # deleted file: no new-side line
             continue
         m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
         if m and current:
@@ -169,9 +397,39 @@ def select_changed(routes: list[dict], changed: dict[str, set[int]]) -> list[dic
     ]
 
 
+def plan_changed(routes: list[dict], changed: dict[str, set[int]]) -> tuple[list[dict], str | None]:
+    """Routes to fuzz for a diff, or a reason to run the full check instead.
+
+    Only a diff confined to route handlers can be checked route by route. A
+    change to any other served app module, to a router module outside its
+    handlers (a shared helper, an import), a deleted file, or a diff that
+    selects no route at all falls back to the full check.
+    """
+    selected = select_changed(routes, changed)
+    spans = collections.defaultdict(list)
+    for r in routes:
+        spans[r["file"]].append((r["start"], r["end"]))
+    reasons = []
+    for fname in sorted(changed):
+        if not fname.startswith("app/") or not fname.endswith(".py") or fname.startswith("app/tests/"):
+            continue
+        lines = changed[fname]
+        if not lines:
+            reasons.append(f"{fname} was deleted")
+        elif not fname.startswith("app/routers/"):
+            reasons.append(f"{fname} is not a route module (a helper routes may share)")
+        else:
+            outside = sorted(ln for ln in lines if not any(a <= ln <= b for a, b in spans.get(fname, ())))
+            if outside:
+                reasons.append(f"{fname} changed outside a route handler (line {outside[0]})")
+    if not reasons and not selected:
+        reasons.append("the diff changes no route handler")
+    return selected, ("; ".join(reasons) if reasons else None)
+
+
 def git_changed_lines(repo: str, base: str, head: str) -> dict[str, set[int]]:
     diff = subprocess.run(  # nosec B603 B607 - fixed git argv, no shell
-        ["git", "-C", repo, "diff", "-U0", "--no-color", "--no-ext-diff", base, head, "--", "app/routers"],
+        ["git", "-C", repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", base, head, "--", "app"],
         check=True, capture_output=True, text=True,
     ).stdout
     return parse_changed_lines(diff)
@@ -180,20 +438,34 @@ def git_changed_lines(repo: str, base: str, head: str) -> dict[str, set[int]]:
 # ---------------------------------------------------------------- filter
 
 def filter_schema(schema: dict, routes: list[dict], only: set[tuple[str, str]] | None = None):
-    """Drop risky operations (and, with `only`, everything not in it) from an OpenAPI schema.
+    """Drop unsafe operations (and, with `only`, everything not in it) from an OpenAPI schema.
 
-    Returns (filtered_schema, excluded, kept, not_selected): lists of "METHOD path".
+    Returns (filtered_schema, excluded, kept, not_selected, reasons): lists of
+    "METHOD path", and the reason each excluded operation was dropped. An
+    operation the scan did not find is excluded: the rule fails closed.
     """
-    risky = {(r["method"], r["path"]) for r in routes if r["hits"]}
+    scanned = {(r["method"], normalize_path(r["path"])): r for r in routes}
     schema = json.loads(json.dumps(schema))
     excluded, kept, not_selected = [], [], []
+    reasons: dict[str, str] = {}
     for path, ops in list(schema.get("paths", {}).items()):
         for m in [k for k in ops if k in HTTP_METHODS]:
             key = (m.upper(), path)
             label = f"{key[0]} {path}"
-            is_risky = key in risky and not (key[0] == "GET" and path in SAFE_GETS)
-            if is_risky or PATH_WORDS.search(path):
+            route = scanned.get(key)
+            if label in EXCLUDED_ROUTES:
+                reason = f"EXCLUDED_ROUTES: {EXCLUDED_ROUTES[label]}"
+            elif route is None:
+                reason = "not found by the route scan"
+            elif route["hits"] and not (key[0] == "GET" and path in SAFE_GETS):
+                reason = f"reaches {', '.join(route['hits'])} via {route.get('via', '')}"
+            elif PATH_WORDS.search(path):
+                reason = "path word"
+            else:
+                reason = ""
+            if reason:
                 excluded.append(label)
+                reasons[label] = reason
                 del ops[m]
             elif only is not None and key not in only:
                 not_selected.append(label)
@@ -202,7 +474,7 @@ def filter_schema(schema: dict, routes: list[dict], only: set[tuple[str, str]] |
                 kept.append(label)
         if not any(k in ops for k in HTTP_METHODS):
             del schema["paths"][path]
-    return schema, sorted(excluded), sorted(kept), sorted(not_selected)
+    return schema, sorted(excluded), sorted(kept), sorted(not_selected), reasons
 
 
 # ---------------------------------------------------------------- triage
@@ -219,9 +491,9 @@ def _body_bytes(blob) -> bytes:
     return b""
 
 
-def is_deliberate_5xx(status: int, body: bytes) -> bool:
-    """A non-500 5xx that the app raised on purpose (JSON with `detail`), e.g. Calibre's 503."""
-    if status == 500:
+def is_deliberate_5xx(operation: str, status: int, body: bytes) -> bool:
+    """Only an (operation, status) pair in DELIBERATE_5XX, answered with JSON `detail`."""
+    if (operation, status) not in DELIBERATE_5XX:
         return False
     try:
         data = json.loads(body)
@@ -267,22 +539,76 @@ def _app_frame(rec: dict) -> str:
     return " > ".join(f"{f.get('file')}:{f.get('line')} {f.get('function')}" for f in frames)
 
 
-def triage(events, log_text: str) -> dict:
+def read_guard_log(path: pathlib.Path) -> list[dict] | None:
+    """The runtime guard's records, or None when the file is missing."""
+    if not path.exists():
+        return None
+    out = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def _guard_route(rec: dict, routes: list[dict]) -> str:
+    """The route a guard record came from: the route being served, else the outermost handler frame."""
+    if rec.get("route"):
+        return normalize_path(rec["route"])
+    by_func = collections.defaultdict(list)
+    for r in routes:
+        by_func[(r["file"], r["func"])].append(f"{r['method']} {r['path']}")
+    for frame in rec.get("route_frames") or []:
+        fname, _, func = frame.rsplit(":", 2)
+        labels = by_func.get((f"app/{fname}", func))
+        if labels:
+            return " | ".join(sorted(labels))
+    where = (rec.get("app_frames") or rec.get("stack") or ["?"])[-1]
+    return f"no route handler on the stack (innermost app frame {where}, phase {rec.get('phase')})"
+
+
+def triage_guard(records: list[dict] | None, routes: list[dict]) -> dict:
+    if records is None:
+        return {"active": False, "unsafe": [], "allowed": []}
+    active = any(r.get("kind") == "installed" for r in records)
+    unsafe: dict[str, dict] = {}
+    allowed = collections.Counter()
+    for rec in records:
+        if rec.get("kind") == "installed":
+            continue
+        if not rec.get("refused"):
+            allowed[(rec.get("kind"), rec.get("detail"), rec.get("phase"))] += 1
+            continue
+        route = _guard_route(rec, routes)
+        u = unsafe.setdefault(route, {"route": route, "reached": set(), "count": 0, "example_stack": rec.get("stack")})
+        u["reached"].add(f"{rec.get('kind')} {rec.get('detail')}")
+        u["count"] += 1
+    return {
+        "active": active,
+        "unsafe": [dict(u, reached=sorted(u["reached"])) for _, u in sorted(unsafe.items())],
+        "allowed": [{"kind": k[0], "detail": k[1], "phase": k[2], "count": n} for k, n in sorted(allowed.items(), key=str)],
+    }
+
+
+def triage(events, log_text: str, routes: list[dict] | None = None) -> dict:
     findings: dict[tuple, dict] = {}
     noise: collections.Counter = collections.Counter()
     noise_ops: dict[str, set] = collections.defaultdict(set)
-    deliberate: dict[str, dict] = {}
+    deliberate: dict[tuple, dict] = {}
     errored = []
     cases_total = 0
 
-    def add_finding(kind, op, title, case_id, interaction, status=None):
+    def add_finding(kind, op, title, case_id, interaction, status=None, count=1):
         key = (kind, op, title)
         f = findings.setdefault(key, {
             "kind": kind, "operation": op, "title": title, "cases": 0,
             "statuses": set(), "example_case": case_id,
             "example_curl": curl_for(interaction) if interaction else "",
         })
-        f["cases"] += 1
+        f["cases"] += count
         if status is not None:
             f["statuses"].add(status)
 
@@ -302,31 +628,33 @@ def triage(events, log_text: str) -> dict:
             case_checks = checks.get(cid) or []
             inter = inters.get(cid)
             resp = _response_of(inter)
+            status = resp.get("status_code") if resp else None
+            failed = [c for c in case_checks if c.get("status") == "failure"]
             # Same rule as schemathesis.engine.statistic: these are the "errored" cases.
             if any(c.get("status") == "error" for c in case_checks) or (
                 not case_checks and (scenario_errored or resp is None)
             ):
                 phase = (value.get("meta") or {}).get("phase") or {}
+                description = (phase.get("data") or {}).get("description", "")
                 errored.append({
                     "case": cid, "operation": label, "phase": phase.get("name"),
-                    "description": (phase.get("data") or {}).get("description", ""),
-                    "request_sent": inter is not None,
-                    "response": resp.get("status_code") if resp else None,
+                    "description": description, "request_sent": inter is not None, "response": status,
                 })
-                continue
-            for c in case_checks:
-                if c.get("status") != "failure":
-                    continue
+                if inter is not None and resp is None:
+                    add_finding("no response (request sent)", label, description or "no response", cid, inter)
+                elif resp is not None and not failed:
+                    add_finding("check errored", label, f"a check errored on a {status} response", cid, inter, status)
+            for c in failed:
                 name = c.get("name", "")
                 failure = ((c.get("failure_info") or {}).get("failure") or {})
                 op = failure.get("operation") or label
-                status = resp.get("status_code") if resp else None
                 if name in NOISE_CHECKS:
                     noise[NOISE_CHECKS[name]] += 1
                     noise_ops[NOISE_CHECKS[name]].add(op)
                 elif name == SERVER_ERROR_CHECK:
-                    if status is not None and is_deliberate_5xx(status, _body_bytes((resp or {}).get("content"))):
-                        d = deliberate.setdefault(op, {"operation": op, "status": status, "cases": 0})
+                    if status is not None and is_deliberate_5xx(op, status, _body_bytes((resp or {}).get("content"))):
+                        d = deliberate.setdefault((op, status), {
+                            "operation": op, "status": status, "cases": 0, "why": DELIBERATE_5XX[(op, status)]})
                         d["cases"] += 1
                     else:
                         add_finding("server error", op, failure.get("title") or "Server error", cid, inter, status)
@@ -335,18 +663,25 @@ def triage(events, log_text: str) -> dict:
                 else:
                     add_finding(f"check {name}", op, failure.get("title") or name, cid, inter, status)
 
-    for e in errored:
-        if e["request_sent"]:
-            add_finding("errored (sent, no response)", e["operation"], e["description"] or "no response", e["case"], None)
-
+    labels_by_func = collections.defaultdict(set)
+    for r in routes or []:
+        labels_by_func[r["func"]].add(f"{r['method']} {r['path']}")
+    answered = {f["operation"] for f in findings.values() if f["kind"] == "server error"}
     diag = collections.Counter()
     diag_where = {}
     for rec in read_diagnostics(log_text):
-        if rec.get("status_code") != 500:
-            continue
-        key = (rec.get("operation", "?"), rec.get("error_type", "?"))
+        key = (rec.get("operation", "?"), rec.get("error_type", "?"), int(rec.get("status_code") or 0))
         diag[key] += 1
         diag_where.setdefault(key, _app_frame(rec))
+    for (op, err, status), n in sorted(diag.items()):
+        labels = labels_by_func.get(op, set())
+        allowed = {d["operation"] for d in deliberate.values() if d["status"] == status}
+        if labels & (answered | allowed):
+            continue
+        # The app logged a 5xx that no failed check reported (for example a streaming
+        # response that failed after its headers were sent).
+        name = " | ".join(sorted(labels)) or f"operation {op}"
+        add_finding("server error (log only)", name, f"{err} ({status})", "", None, status, count=n)
 
     result_findings = []
     for f in sorted(findings.values(), key=lambda f: (f["kind"], f["operation"], f["title"])):
@@ -357,11 +692,11 @@ def triage(events, log_text: str) -> dict:
         "cases": cases_total,
         "findings": result_findings,
         "server_error_groups": [
-            {"operation": k[0], "error_type": k[1], "log_entries": n, "where": diag_where[k]}
+            {"operation": k[0], "error_type": k[1], "status": k[2], "log_entries": n, "where": diag_where[k]}
             for k, n in sorted(diag.items())
         ],
         "noise": {k: {"failures": noise[k], "operations": len(noise_ops[k])} for k in sorted(noise)},
-        "deliberate_5xx": sorted(deliberate.values(), key=lambda d: d["operation"]),
+        "deliberate_5xx": sorted(deliberate.values(), key=lambda d: (d["operation"], d["status"])),
         "errored": errored,
     }
 
@@ -370,6 +705,15 @@ def render_report(res: dict, meta: dict) -> str:
     lines = ["# Schemathesis route check", ""]
     for k, v in meta.items():
         lines.append(f"- {k}: {v}")
+    guard = res.get("guard") or {}
+    if guard.get("unsafe") or not guard.get("active", True):
+        lines += ["", "## Tool error: unsafe route reached dangerous work", ""]
+        if not guard.get("active", True):
+            lines.append("The runtime guard did not record that it was installed. The run is not safe to trust.")
+        for u in guard.get("unsafe", []):
+            lines.append(f"- `{u['route']}` reached {'; '.join(u['reached'])} ({u['count']} refusals). "
+                         "Add it to `EXCLUDED_ROUTES` in `tools/api_fuzz/api_fuzz.py`.")
+        lines += ["", "The guard refused each one, so nothing ran. The findings below are not a full result."]
     n = len(res["findings"])
     lines += ["", f"## Findings: {n}", ""]
     if n:
@@ -383,11 +727,11 @@ def render_report(res: dict, meta: dict) -> str:
         for f in res["findings"]:
             if f["example_curl"]:
                 lines += [f"- `{f['operation']}` ({f['kind']}):", "", "  ```", f"  {f['example_curl']}", "  ```"]
-    lines += ["", "## Server errors by app diagnostics (operation, error_type)", ""]
+    lines += ["", "## Server errors by app diagnostics (operation, error_type, status)", ""]
     if res["server_error_groups"]:
-        lines += ["| operation | error_type | log entries | where |", "|---|---|---:|---|"]
+        lines += ["| operation | error_type | status | log entries | where |", "|---|---|---:|---:|---|"]
         for g in res["server_error_groups"]:
-            lines.append(f"| {g['operation']} | {g['error_type']} | {g['log_entries']} | {g['where']} |")
+            lines.append(f"| {g['operation']} | {g['error_type']} | {g['status']} | {g['log_entries']} | {g['where']} |")
     else:
         lines.append("None.")
     lines += ["", "## Not findings", "", "Expected for this app (FastAPI does not declare raised HTTPExceptions):", ""]
@@ -396,23 +740,36 @@ def render_report(res: dict, meta: dict) -> str:
             lines.append(f"- {k}: {v['failures']} failures on {v['operations']} operations")
     else:
         lines.append("- none")
-    lines += ["", "Deliberate 5xx (JSON `detail`, not 500):", ""]
-    lines += [f"- `{d['operation']}`: {d['status']} x{d['cases']}" for d in res["deliberate_5xx"]] or ["- none"]
+    lines += ["", "Deliberate 5xx (only the pairs listed in `DELIBERATE_5XX`):", ""]
+    lines += [f"- `{d['operation']}`: {d['status']} x{d['cases']} ({d['why']})" for d in res["deliberate_5xx"]] or ["- none"]
     lines += ["", f"Errored cases: {len(res['errored'])}", ""]
     for e in res["errored"]:
-        sent = "request sent, no response" if e["request_sent"] else "never sent (client could not build the request)"
-        lines.append(f"- {e['case']} `{e['operation']}` phase {e['phase']}: {e['description']} ({sent})")
+        if not e["request_sent"]:
+            how = "never sent (client could not build the request)"
+        elif e["response"] is None:
+            how = "request sent, no response"
+        else:
+            how = f"a check errored on a {e['response']} response"
+        lines.append(f"- {e['case']} `{e['operation']}` phase {e['phase']}: {e['description']} ({how})")
+    if guard.get("allowed"):
+        lines += ["", "Runtime guard: allowed startup work", ""]
+        lines += [f"- {a['kind']} {a['detail']} ({a['phase']}) x{a['count']}" for a in guard["allowed"]]
     return "\n".join(lines) + "\n"
 
 
-def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.Path, meta: dict) -> int:
+def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.Path, meta: dict,
+               routes_json: pathlib.Path | None = None, guard_log: pathlib.Path | None = None) -> int:
+    """Write report.md and summary.json. Exit 0 clean, 1 findings, 2 unsafe route or inactive guard."""
     events = []
     with ndjson.open(encoding="utf-8") as fh:
         for line in fh:
             if line.strip():
                 events.append(json.loads(line))
     log_text = server_log.read_text(encoding="utf-8", errors="replace") if server_log.exists() else ""
-    res = triage(events, log_text)
+    routes = json.loads(routes_json.read_text(encoding="utf-8")) if routes_json else []
+    res = triage(events, log_text, routes)
+    if guard_log is not None:
+        res["guard"] = triage_guard(read_guard_log(guard_log), routes)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "summary.json").write_text(json.dumps(res, indent=1, default=list), encoding="utf-8")
     (out_dir / "report.md").write_text(render_report(res, meta), encoding="utf-8")
@@ -421,6 +778,16 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
         f"deliberate 5xx {sum(d['cases'] for d in res['deliberate_5xx'])}; errored {len(res['errored'])}; "
         f"cases {res['cases']}"
     )
+    guard = res.get("guard")
+    if guard is not None:
+        if not guard["active"]:
+            print("api_fuzz: tool error: the runtime guard was not active in the server", file=sys.stderr)
+            return 2
+        for u in guard["unsafe"]:
+            print(f"api_fuzz: tool error: unsafe route reached {'; '.join(u['reached'])}: {u['route']}; "
+                  "add it to EXCLUDED_ROUTES in tools/api_fuzz/api_fuzz.py", file=sys.stderr)
+        if guard["unsafe"]:
+            return 2
     return 1 if res["findings"] else 0
 
 
@@ -429,6 +796,8 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
 _SELFTEST_ROUTER = '''
 from fastapi import APIRouter
 from core import check_global_gpu_lock
+import helpers
+from helpers import fetch_manifest as fm
 router = APIRouter()
 pref = APIRouter(prefix="/api/pref")
 
@@ -446,13 +815,238 @@ async def list_books():
 @pref.get("/thing")
 async def pref_thing():
     check_global_gpu_lock("x")
+
+@router.get("/api/lora/models")
+async def lora_models():
+    return helpers.load_manifest()
+
+@router.get("/api/lora/imported")
+async def lora_imported():
+    return fm()
+
+@router.get("/api/files/{name:path}")
+async def get_file(name: str):
+    return name
+
+@router.api_route("/api/any")
+async def any_route():
+    return 1
+
+@router.get("/api/config")
+async def get_config():
+    return 1
+
+@router.post("/api/config")
+async def set_config():
+    check_global_gpu_lock("x")
+
+def task():
+    return 1
+
+@router.get("/api/export/plain")
+async def export_plain():
+    return 1
+
+@router.get("/api/documented")
+async def documented():
+    """Never calls subprocess or check_global_gpu_lock; a launcher does."""
+    # a comment that names subprocess.Popen and hf_hub_download
+    return 1
+
+@router.get("/api/plain")
+async def plain():
+    def task():
+        return check_global_gpu_lock("nested")
+    return 1
+'''
+_SELFTEST_HELPERS = '''
+import hub
+
+def load_manifest():
+    return hub.download()
+
+def fetch_manifest():
+    return hub.download()
+'''
+_SELFTEST_HUB = '''
+from huggingface_hub import hf_hub_download
+
+def download():
+    return hf_hub_download("repo", "file")
 '''
 
+# The runtime guard self-test: a fake app with one "route" per refused thing.
+_GUARD_CORE = '''
+GUARDED = 1
+def check_global_gpu_lock(*a, **k): return "ran"
+def claim_gpu_task(*a, **k): return "ran"
+def reserve_background_task(*a, **k): return "ran"
+def activate_background_task_claim(*a, **k): return "ran"
+def register_claimed_background_task(*a, **k): return "ran"
+def schedule_claimed_background_task(*a, **k): return "ran"
+async def run_claimed_task_worker(*a, **k): return "ran"
+def start_claimed_task_thread(*a, **k): return "ran"
+def _make_llm_client(*a, **k): return "ran"
+class TTSEngine:
+    def __init__(self): self.ok = True
+class Project:
+    def get_engine(self): return "ran"
+'''
+_GUARD_ROUTES = '''
+import asyncio, os, socket, subprocess, threading
+import anyio
+import core
+from core import check_global_gpu_lock
 
-def _case(cid, method, path, checks, status, body, sent=True):
+def r_subprocess(): subprocess.run(["true"], check=False)
+def r_system(): os.system("true")
+def r_spawn(): os.spawnv(os.P_WAIT, "/bin/true", ["true"])
+def r_posix_spawn(): os.posix_spawn("/bin/true", ["true"], {})
+def r_connect(): socket.create_connection(("192.0.2.1", 9), timeout=0.2)
+def r_getaddrinfo(): socket.getaddrinfo("192.0.2.1", 80)
+def r_sendto():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.sendto(b"x", ("192.0.2.1", 9))
+def r_thread(): threading.Thread(target=lambda: None).start()
+def r_gpu_lock_imported(): check_global_gpu_lock("x")
+def r_claim_gpu_task(): core.claim_gpu_task("x")
+def r_reserve_background_task(): core.reserve_background_task("x")
+def r_activate_background_task_claim(): core.activate_background_task_claim("x", 1)
+def r_register_claimed_background_task(): core.register_claimed_background_task(None, "x", 1, print)
+def r_schedule_claimed_background_task(): core.schedule_claimed_background_task(None, "x", print)
+async def r_run_claimed_task_worker(): await core.run_claimed_task_worker("x", print)
+def r_start_claimed_task_thread(): core.start_claimed_task_thread("x", 1, print)
+def r_make_llm_client(): core._make_llm_client()
+def r_tts_engine(): core.TTSEngine()
+def r_get_engine(): core.Project().get_engine()
+async def r_create_task(): asyncio.create_task(asyncio.sleep(0))
+async def r_ensure_future(): asyncio.ensure_future(asyncio.sleep(0))
+async def r_loop_create_task(): asyncio.get_running_loop().create_task(asyncio.sleep(0))
+def r_background_tasks():
+    from fastapi import BackgroundTasks
+    BackgroundTasks().add_task(print)
+
+def ok_plain(): return 1
+def ok_loopback():
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0)); srv.listen()
+        socket.create_connection(srv.getsockname(), timeout=2).close()
+async def ok_gather(): await asyncio.gather(asyncio.sleep(0))
+async def ok_anyio_worker(): await anyio.to_thread.run_sync(lambda: 1)
+async def ok_asyncio_to_thread(): await asyncio.to_thread(lambda: 1)
+def r_unix_outside():
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect("/run/user/0/apifuzz-selftest-missing")
+def r_unix_abstract():
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect("\\0apifuzz-selftest")
+def ok_unix_local():
+    import os, tempfile
+    path = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "s.sock")
+    with socket.socket(socket.AF_UNIX) as srv:
+        srv.bind(path); srv.listen()
+        with socket.socket(socket.AF_UNIX) as c:
+            c.connect(path)
+    os.unlink(path)
+def r_private_executor():
+    import concurrent.futures
+    concurrent.futures.ThreadPoolExecutor(1).submit(print)
+
+async def ctx_route(request): await asyncio.to_thread(subprocess.run, ["true"], check=False)
+async def ctx_api(): await asyncio.to_thread(subprocess.run, ["true"], check=False)
+def ctx_api_sync(): subprocess.run(["true"], check=False)
+
+def startup_git(): subprocess.run(["git", "--version"], capture_output=True, check=False)
+def startup_true(): subprocess.run(["true"], check=False)
+def startup_thread():
+    t = threading.Thread(target=lambda: None); t.start(); t.join()
+'''
+_GUARD_DRIVER = '''
+import asyncio, inspect, json, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import routers.fake as fake
+
+def call(fn):
+    try:
+        res = fn()
+        if inspect.iscoroutine(res):
+            asyncio.run(res)
+        return "ok"
+    except Exception as exc:
+        return "refused" if type(exc).__name__ == "UnsafeRouteRefused" else f"error {type(exc).__name__}: {exc}"
+
+out = {}
+for name in ("startup_git", "startup_true", "startup_thread"):
+    out[name] = call(getattr(fake, name))
+pathlib.Path(sys.argv[2]).write_text("armed", encoding="utf-8")
+for name in sorted(vars(fake)):
+    if name.startswith(("r_", "ok_")):
+        out[name] = call(getattr(fake, name))
+
+async def served_route():
+    from starlette.routing import Route
+    scope = {"type": "http", "method": "GET", "path": "/api/ctx", "headers": [], "query_string": b""}
+    async def receive():
+        return {"type": "http.request", "body": b""}
+    async def send(message):
+        pass
+    await Route("/api/ctx", fake.ctx_route, methods=["GET"]).handle(scope, receive, send)
+
+out["ctx_route"] = call(served_route)
+
+async def served_fastapi(path):
+    from fastapi import APIRouter, FastAPI
+    app = FastAPI()
+    router = APIRouter(prefix="/api")
+    router.add_api_route("/ctx_api", fake.ctx_api, methods=["GET"])
+    router.add_api_route("/ctx_api_sync", fake.ctx_api_sync, methods=["GET"])
+    app.include_router(router)
+    scope = {"type": "http", "method": "GET", "path": path, "raw_path": path.encode(), "root_path": "",
+             "scheme": "http", "headers": [], "query_string": b"", "server": ("127.0.0.1", 1),
+             "client": ("127.0.0.1", 2), "http_version": "1.1", "asgi": {"version": "3.0"}}
+    async def receive():
+        return {"type": "http.request", "body": b""}
+    async def send(message):
+        pass
+    await app(scope, receive, send)
+
+out["ctx_api"] = call(lambda: served_fastapi("/api/ctx_api"))
+out["ctx_api_sync"] = call(lambda: served_fastapi("/api/ctx_api_sync"))
+print(json.dumps(out))
+'''
+GUARD_DIR = pathlib.Path(__file__).resolve().parent / "guard"
+
+
+def run_guard_selftest(tmp: pathlib.Path) -> tuple[dict, list[dict]]:
+    """Run the fake routes under the guard in a child Python. Returns (driver result, guard records)."""
+    app = tmp / "app"
+    (app / "routers").mkdir(parents=True)
+    (app / "routers" / "__init__.py").write_text("", encoding="utf-8")
+    (app / "core.py").write_text(_GUARD_CORE, encoding="utf-8")
+    (app / "routers" / "fake.py").write_text(_GUARD_ROUTES, encoding="utf-8")
+    (tmp / "driver.py").write_text(_GUARD_DRIVER, encoding="utf-8")
+    log = tmp / "guard.jsonl"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AA2_APIFUZZ_", "PYTHON"))}
+    env.update({
+        "PYTHONPATH": str(GUARD_DIR), "PYTHONDONTWRITEBYTECODE": "1", "AA2_APIFUZZ_GUARD_LOG": str(log),
+        "AA2_APIFUZZ_APP_DIR": str(app), "AA2_APIFUZZ_GUARD_ARM": str(tmp / "armed"), "AA2_APIFUZZ_LOCAL_DIR": str(tmp),
+    })
+    proc = subprocess.run(  # nosec B603 - our own interpreter and a driver we just wrote
+        [sys.executable, str(tmp / "driver.py"), str(app), str(tmp / "armed")],
+        cwd=tmp, env=env, capture_output=True, text=True, timeout=120, check=False,
+    )
+    try:
+        result = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        print(proc.stdout[-2000:], proc.stderr[-2000:], file=sys.stderr)
+        result = {}
+    return result, read_guard_log(log) or []
+
+
+def _case(cid, method, path, checks, status, body, sent=True, response=True):
     inter = {
         "request": {"method": method, "uri": f"http://127.0.0.1:1{path}", "headers": {}},
-        "response": {"status_code": status, "content": {"$base64": base64.b64encode(body).decode()}},
+        "response": {"status_code": status, "content": {"$base64": base64.b64encode(body).decode()}} if response else None,
     }
     return cid, {"value": {"method": method, "path": path, "id": cid}}, checks, inter if sent else None
 
@@ -480,31 +1074,79 @@ def selftest() -> int:
         if not cond:
             errors.append(msg)
 
-    routes = scan_source(_SELFTEST_ROUTER, "app/routers/x.py")
+    # ---- scan
+    routes = scan_source(_SELFTEST_ROUTER, "app/routers/x.py",
+                         {"helpers": _SELFTEST_HELPERS, "hub": _SELFTEST_HUB, "core": "def check_global_gpu_lock(n):\n    pass\n"})
     by = {(r["method"], r["path"]): r for r in routes}
-    check(bool(by[("POST", "/api/audio/run")]["hits"]), "scan: a handler whose helper takes the GPU lock is risky")
+    check(bool(by[("POST", "/api/audio/run")]["hits"]), "scan: a handler whose same-module helper takes the GPU lock is risky")
     check(not by[("GET", "/api/books")]["hits"], "scan: a plain read route has no risky hits")
     check(("GET", "/api/pref/thing") in by, "scan: APIRouter(prefix=...) is applied to the path")
+    check("hf_hub_download" in by[("GET", "/api/lora/models")]["hits"],
+          "scan: follows mod.func() into another module, transitively (Hugging Face download)")
+    check("hf_hub_download" in by[("GET", "/api/lora/imported")]["hits"],
+          "scan: follows an imported name (from helpers import fetch_manifest as fm) transitively")
+    check("x.lora_models -> helpers.load_manifest -> hub.download" in by[("GET", "/api/lora/models")]["via"],
+          "scan: records the chain that reaches the risky call")
+    check(("GET", "/api/files/{name}") in by, "scan: strips a :converter from a path parameter")
+    check(by[("GET", "/api/documented")]["hits"] == [], "scan: words in docstrings and comments are not calls")
+    check(("GET", "/api/any") in by, "scan: api_route without methods is a GET")
+    check(not by[("GET", "/api/plain")]["hits"] or by[("GET", "/api/plain")]["hits"] == ["check_global_gpu_lock"],
+          "scan: a nested def is part of its handler")
+    check(not by[("GET", "/api/books")]["hits"],
+          "scan: functions are keyed by module and name; a nested same-named def is not a module function")
     schema = {"paths": {
         "/api/audio/run": {"post": {}},
         "/api/books": {"get": {}},
         "/api/pref/thing": {"get": {}},
         "/api/export/zip": {"get": {}},
+        "/api/export/plain": {"get": {}},
+        "/api/lora/models": {"get": {}},
+        "/api/files/{name}": {"get": {}},
+        "/api/config": {"get": {}, "post": {}},
+        "/api/unscanned": {"get": {}},
     }}
-    filtered, excluded, kept, _ = filter_schema(schema, routes)
+    filtered, excluded, kept, _, reasons = filter_schema(schema, routes)
     check("POST /api/audio/run" in excluded, "filter: excludes the GPU route")
     check("GET /api/pref/thing" in excluded, "filter: excludes the prefixed GPU route")
     check("GET /api/export/zip" in excluded, "filter: excludes a path-word route")
-    check(kept == ["GET /api/books"] and "/api/books" in filtered["paths"], "filter: keeps the plain read route")
-    _, _, kept_only, not_sel = filter_schema(schema, routes, only=set())
-    check(kept_only == [] and not_sel == ["GET /api/books"], "filter --only: unselected safe routes are dropped")
+    check(reasons.get("GET /api/export/plain") == "path word",
+          "filter: a scanned route with no risky hits is still excluded by a path word")
+    check("GET /api/lora/models" in excluded, "filter: excludes a route that reaches Hugging Face through two modules")
+    check("GET /api/unscanned" in excluded and reasons["GET /api/unscanned"] == "not found by the route scan",
+          "filter: a schema operation the scan did not find is excluded (fail closed)")
+    check("GET /api/config" in kept and "POST /api/config" in excluded, "filter: SAFE_GETS spares only the GET")
+    check(sorted(kept) == ["GET /api/books", "GET /api/config", "GET /api/files/{name}"] and "/api/books" in filtered["paths"],
+          "filter: keeps exactly the safe routes")
+    _, _, kept_only, not_sel, _ = filter_schema(schema, routes, only={("GET", "/api/books")})
+    check(kept_only == ["GET /api/books"] and "GET /api/config" in not_sel, "filter --only: unselected safe routes are dropped")
+    EXCLUDED_ROUTES["GET /api/books"] = "selftest"
+    try:
+        _, excl_hand, _, _, _ = filter_schema(schema, routes)
+        check("GET /api/books" in excl_hand, "filter: EXCLUDED_ROUTES excludes a route the scan kept")
+    finally:
+        del EXCLUDED_ROUTES["GET /api/books"]
 
-    diff = "+++ b/app/routers/x.py\n@@ -14,0 +15,2 @@\n+    x\n+    y\n"
-    lines = parse_changed_lines(diff)
-    check(lines == {"app/routers/x.py": {15, 16}}, "changed: parses new-side hunk lines")
-    sel = {(r["method"], r["path"]) for r in select_changed(routes, lines)}
-    check(sel == {("GET", "/api/books")}, "changed: maps changed lines to the handler that holds them")
+    # ---- changed
+    books = by[("GET", "/api/books")]
+    diff = "--- a/app/routers/x.py\n+++ b/app/routers/x.py\n@@ -14,0 +15,2 @@\n+    x\n+    y\n"
+    check(parse_changed_lines(diff) == {"app/routers/x.py": {15, 16}}, "changed: parses new-side hunk lines")
+    check(parse_changed_lines("--- a/app/routers/x.py\n+++ b/app/routers/x.py\n@@ -20,2 +19,0 @@\n")
+          == {"app/routers/x.py": {19, 20}}, "changed: a pure deletion maps to the lines around it")
+    check(parse_changed_lines("--- a/app/core.py\n+++ /dev/null\n@@ -1,3 +0,0 @@\n") == {"app/core.py": set()},
+          "changed: a deleted file is recorded")
+    sel, why = plan_changed(routes, {"app/routers/x.py": {books["start"]}})
+    check([r["func"] for r in sel] == ["list_books"] and why is None, "changed: a change on the decorator line selects the route")
+    sel, why = plan_changed(routes, {"app/routers/x.py": {books["end"]}})
+    check([r["func"] for r in sel] == ["list_books"] and why is None, "changed: a change on the last line selects the route")
+    _, why = plan_changed(routes, {"app/routers/x.py": {books["start"], 2}})
+    check(bool(why) and "outside a route handler" in why, "changed: a router change outside a handler falls back to a full run")
+    _, why = plan_changed(routes, {"app/core.py": {10}, "app/routers/x.py": {books["start"]}})
+    check(bool(why) and "app/core.py is not a route module" in why,
+          "changed: a shared helper module change falls back to a full run")
+    _, why = plan_changed(routes, {"app/tests/test_x.py": {3}, "README.md": {1}})
+    check(why == "the diff changes no route handler", "changed: a diff that selects nothing falls back to a full run")
 
+    # ---- triage
     sc = "status_code_conformance"
     events = [_scenario(
         _case("A1", "DELETE", "/api/v/{x}", [_fail(SERVER_ERROR_CHECK, "DELETE /api/v/{x}", "Server error")],
@@ -517,39 +1159,115 @@ def selftest() -> int:
         _case("A5", "POST", "/api/q", [], 0, b"", sent=False),
     )]
     log = 'ERROR:AlexandriaDiagnostics:{"operation": "delete_v", "error_type": "FileNotFoundError", "status_code": 500}'
-    res = triage(events, log)
+    vroutes = [{"method": "DELETE", "path": "/api/v/{x}", "file": "app/routers/v.py", "func": "delete_v"}]
+    res = triage(events, log, vroutes)
     kinds = {(f["kind"], f["operation"]) for f in res["findings"]}
     check(("server error", "DELETE /api/v/{x}") in kinds, "triage: a 500 is a finding")
     check(("contract", "POST /api/v") in kinds, "triage: a schema violation is a contract finding")
     check(res["noise"].get(NOISE_CHECKS[sc], {}).get("failures") == 1, "triage: an undocumented 409 counts as noise")
-    check(not any(f["operation"].endswith("calibre/config") for f in res["findings"]), "triage: deliberate 503 is not a finding")
-    check(res["deliberate_5xx"] and res["deliberate_5xx"][0]["status"] == 503, "triage: deliberate 503 is listed")
+    check(not any(f["operation"].endswith("calibre/config") for f in res["findings"]), "triage: the Calibre 503 is not a finding")
+    check(bool(res["deliberate_5xx"]) and res["deliberate_5xx"][0]["status"] == 503, "triage: the Calibre 503 is listed")
     check(len(res["findings"]) == 2, "triage: exactly the 500 and the contract violation are findings")
     check([e["case"] for e in res["errored"]] == ["A5"] and not res["errored"][0]["request_sent"],
           "triage: names the errored case and that it was never sent")
-    check(res["server_error_groups"] == [{"operation": "delete_v", "error_type": "FileNotFoundError",
+    check(res["server_error_groups"] == [{"operation": "delete_v", "error_type": "FileNotFoundError", "status": 500,
                                           "log_entries": 1, "where": ""}], "triage: groups diagnostics by operation and error_type")
+
+    def kinds_of(*cases, log_text="", rts=None):
+        return [(f["kind"], f["operation"]) for f in triage([_scenario(*cases)], log_text, rts)["findings"]]
+
+    check(kinds_of(_case("S1", "GET", "/api/export/readiness", [_fail(SERVER_ERROR_CHECK, "GET /api/export/readiness")],
+                         503, b'{"detail":"Export readiness unavailable"}')) == [("server error", "GET /api/export/readiness")],
+          "triage: a 503 with JSON detail on an unlisted operation is a finding")
+    check(kinds_of(_case("S2", "POST", "/api/y", [_fail(SERVER_ERROR_CHECK, "POST /api/y")], 502,
+                         b'{"detail":"\'NoneType\' object has no attribute \'get\'"}')) == [("server error", "POST /api/y")],
+          "triage: a 502 with JSON detail is a finding")
+    check(kinds_of(_case("S6", "POST", "/api/calibre/config", [_fail(SERVER_ERROR_CHECK, "POST /api/calibre/config")],
+                         500, b'{"detail":"corrupt"}')) == [("server error", "POST /api/calibre/config")],
+          "triage: a 500 with JSON detail is a finding, even on the Calibre operation")
+    check(kinds_of(_case("S7", "POST", "/api/calibre/config", [_fail(SERVER_ERROR_CHECK, "POST /api/calibre/config")],
+                         503, b"Service Unavailable")) == [("server error", "POST /api/calibre/config")],
+          "triage: a plain-text 503 is a finding, even on the Calibre operation")
+    check(kinds_of(_case("S9", "POST", "/api/calibre/config", [_fail(SERVER_ERROR_CHECK, "POST /api/calibre/config")],
+                         503, b'{"error":"x"}')) == [("server error", "POST /api/calibre/config")],
+          "triage: a JSON 503 without detail is a finding, even on the Calibre operation")
+    check(kinds_of(_case("S8", "GET", "/api/slow", [{"name": SERVER_ERROR_CHECK, "status": "error"}], 0, b"",
+                         response=False)) == [("no response (request sent)", "GET /api/slow")],
+          "triage: a sent case with no response is a finding")
+    check(kinds_of(_case("S5", "GET", "/api/v", [_fail(SERVER_ERROR_CHECK, "GET /api/v"),
+                                                 {"name": CONTRACT_CHECK, "status": "error"}], 500, b"x"))
+          == [("server error", "GET /api/v")], "triage: a 500 with an errored check is labelled a server error")
+    s3_log = 'ERROR:AlexandriaDiagnostics:{"operation": "stream_thing", "error_type": "KeyError", "status_code": 500}'
+    s3_routes = [{"method": "GET", "path": "/api/z", "file": "app/routers/z.py", "func": "stream_thing"}]
+    check(kinds_of(_case("S3", "GET", "/api/z", [{"name": SERVER_ERROR_CHECK, "status": "success"}], 200, b"{}"),
+                   log_text=s3_log, rts=s3_routes) == [("server error (log only)", "GET /api/z")],
+          "triage: a 500 seen only in the server log is a finding")
+    check(kinds_of(_case("S4", "GET", "/api/w", [_fail(sc, "GET /api/w"), _fail(SERVER_ERROR_CHECK, "GET /api/w")],
+                         500, b"Internal Server Error")) == [("server error", "GET /api/w")],
+          "triage: a 500 that also fails a noise check stays a finding")
+
     with tempfile.TemporaryDirectory() as tmp:
         p = pathlib.Path(tmp)
         (p / "r.ndjson").write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
         (p / "server.log").write_text(log + "\n", encoding="utf-8")
-        rc = run_triage(p / "r.ndjson", p / "server.log", p / "out", {"commit": "selftest"})
+        (p / "routes.json").write_text(json.dumps(vroutes), encoding="utf-8")
+        rc = run_triage(p / "r.ndjson", p / "server.log", p / "out", {"commit": "selftest"}, p / "routes.json")
         check(rc == 1 and "## Findings: 2" in (p / "out" / "report.md").read_text(), "triage: exits 1 and writes report")
         clean = [_scenario(_case("B1", "GET", "/api/v", [_fail(sc, "GET /api/v")], 404, b'{"detail":"no"}'))]
         (p / "c.ndjson").write_text(json.dumps(clean[0]) + "\n", encoding="utf-8")
         check(run_triage(p / "c.ndjson", p / "none.log", p / "out2", {}) == 0, "triage: exits 0 on noise only")
         check(_main_exit_code(["triage", str(p / "missing.ndjson"), str(p / "none.log"), str(p / "o3")]) == 2,
               "cli: a helper crash exits 2, not 1 (findings)")
+        check(run_triage(p / "c.ndjson", p / "none.log", p / "out4", {}, guard_log=p / "no-guard.jsonl") == 2,
+              "triage: a run whose guard log is missing exits 2")
+
+        # ---- runtime guard
+        result, records = run_guard_selftest(p / "guard")
+        refused = {n for n, v in result.items() if v == "refused"}
+        names = sorted(n for n in result if n.startswith("r_"))
+        check(len(names) == 26, f"guard: the fake app has 26 refused-thing routes ({len(names)})")
+        for n in names:
+            frames_hit = any(r.get("refused") and any(f.endswith(f":{n}") for f in r.get("route_frames", []))
+                             for r in records)
+            check(n in refused and frames_hit, f"guard: {n} is refused and recorded with its route frame ({result.get(n)})")
+        for n in sorted(k for k in result if k.startswith("ok_")):
+            check(result[n] == "ok", f"guard: {n} is allowed ({result[n]})")
+        check(result.get("startup_git") == "ok" and result.get("startup_thread") == "ok",
+              "guard: startup git and a startup thread are allowed")
+        check(result.get("startup_true") == "refused", "guard: a startup subprocess not on the allow list is refused")
+        check(result.get("ctx_route") == "refused" and any(
+            r.get("refused") and r.get("route") == "GET /api/ctx" and not r.get("route_frames") for r in records),
+            f"guard: a refusal in an asyncio.to_thread worker names the route being served ({result.get('ctx_route')})")
+        for name, label in (("ctx_api", "GET /api/ctx_api"), ("ctx_api_sync", "GET /api/ctx_api_sync")):
+            check(result.get(name) == "refused" and any(r.get("refused") and r.get("route") == label for r in records),
+                  f"guard: a FastAPI route ({name}, in a worker thread) is named in the refusal ({result.get(name)})")
+        check(not any(r.get("refused") and any(":ok_" in f for f in r.get("route_frames", [])) for r in records),
+              "guard: no refusal is recorded for an allowed route")
+        fake_routes = [{"method": "POST", "path": f"/api/fake/{n}", "file": "app/routers/fake.py", "func": n} for n in names]
+        ctx_only = [{"kind": "installed"}, {"kind": "subprocess.Popen", "detail": "true", "refused": True,
+                                            "route": "GET /api/x/{name:path}", "route_frames": [], "stack": []}]
+        check([u["route"] for u in triage_guard(ctx_only, [])["unsafe"]] == ["GET /api/x/{name}"],
+              "guard triage: a refusal with no handler frame is named by the route being served")
+        g = triage_guard(records, fake_routes)
+        check(g["active"] and {u["route"] for u in g["unsafe"]} >= {f"POST /api/fake/{n}" for n in names},
+              "guard triage: every refused route is named")
+        check(run_triage(p / "c.ndjson", p / "none.log", p / "out5", {}, guard_log=p / "guard" / "guard.jsonl") == 2,
+              "triage: an unsafe route exits 2 (tool error), not 1")
+        report = (p / "out5" / "report.md").read_text()
+        check("unsafe route reached" in report and "EXCLUDED_ROUTES" in report, "triage: the report names the unsafe route")
     print("selftest:", "FAILED" if errors else "passed", f"({len(errors)} failures)")
     return 1 if errors else 0
 
 
 # ---------------------------------------------------------------- cli
 
+USAGE_EXIT = 64
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
-        return 2
+        return USAGE_EXIT
     cmd, args = argv[0], argv[1:]
     if cmd == "selftest":
         return selftest()
@@ -561,39 +1279,69 @@ def main(argv: list[str]) -> int:
     if cmd == "changed":
         repo, base, head, scan_json, out = args
         routes = json.loads(pathlib.Path(scan_json).read_text(encoding="utf-8"))
-        sel = select_changed(routes, git_changed_lines(repo, base, head))
-        pathlib.Path(out).write_text(json.dumps(sel, indent=0), encoding="utf-8")
+        sel, why = plan_changed(routes, git_changed_lines(repo, base, head))
+        pathlib.Path(out).write_text(json.dumps({"selected": sel, "full_run_reason": why}, indent=0), encoding="utf-8")
         print(f"changed routes: {len(sel)}")
         for r in sel:
             print(f"  {r['method']} {r['path']}  ({r['file']}:{r['func']})")
+        if why:
+            print(f"full run instead: {why}")
         return 0
     if cmd == "filter":
-        only = None
+        plan = None
         if "--only" in args:
             i = args.index("--only")
-            only = {(r["method"], r["path"]) for r in json.loads(pathlib.Path(args[i + 1]).read_text(encoding="utf-8"))}
+            plan = json.loads(pathlib.Path(args[i + 1]).read_text(encoding="utf-8"))
             args = args[:i] + args[i + 2:]
         schema_p, scan_json, out_schema, out_excluded = args
         schema = json.loads(pathlib.Path(schema_p).read_text(encoding="utf-8"))
         routes = json.loads(pathlib.Path(scan_json).read_text(encoding="utf-8"))
-        filtered, excluded, kept, not_selected = filter_schema(schema, routes, only)
-        pathlib.Path(out_schema).write_text(json.dumps(filtered), encoding="utf-8")
-        pathlib.Path(out_excluded).write_text("\n".join(excluded) + "\n", encoding="utf-8")
-        print(f"excluded {len(excluded)} kept {len(kept)}" + (f" not-selected {len(not_selected)}" if only is not None else ""))
+        only = None
+        mode = "full run"
+        if plan is not None:
+            if plan["full_run_reason"]:
+                mode = f"full run, because {plan['full_run_reason']}"
+            else:
+                only = {(r["method"], normalize_path(r["path"])) for r in plan["selected"]}
+                mode = "changed routes only"
+        filtered, excluded, kept, not_selected, reasons = filter_schema(schema, routes, only)
+        lines = []
         if only is not None:
             for label in sorted(f"{m} {p}" for m, p in only):
                 state = "fuzzed" if label in kept else "EXCLUDED by the safety rule" if label in excluded else "not in schema"
-                print(f"  {label}: {state}")
+                lines.append(f"  {label}: {state}")
+            if not kept:
+                mode = "full run, because every changed route is excluded by the safety rule"
+                filtered, excluded, kept, not_selected, reasons = filter_schema(schema, routes)
+        pathlib.Path(out_schema).write_text(json.dumps(filtered), encoding="utf-8")
+        pathlib.Path(out_excluded).write_text("".join(f"{e}\t{reasons[e]}\n" for e in excluded), encoding="utf-8")
+        print(f"excluded {len(excluded)} kept {len(kept)}" + (f" not-selected {len(not_selected)}" if not_selected else ""))
+        print(f"mode: {mode}")
+        for line in lines:
+            print(line)
         return 0
     if cmd == "triage":
         ndjson, server_log, out_dir = args[:3]
-        meta = {}
-        for a in args[3:]:
+        meta: dict[str, str] = {}
+        routes_json = guard_log = None
+        rest = args[3:]
+        while rest:
+            a = rest.pop(0)
+            if a in ("--routes", "--guard"):
+                if not rest:
+                    raise ValueError(f"{a} needs a value")
+                value = pathlib.Path(rest.pop(0))
+                if a == "--routes":
+                    routes_json = value
+                else:
+                    guard_log = value
+                continue
             key, sep, value = a.partition("=")
             meta[key if sep else "note"] = value if sep else a
-        return run_triage(pathlib.Path(ndjson), pathlib.Path(server_log), pathlib.Path(out_dir), meta)
+        return run_triage(pathlib.Path(ndjson), pathlib.Path(server_log), pathlib.Path(out_dir), meta,
+                          routes_json, guard_log)
     print(__doc__)
-    return 2
+    return USAGE_EXIT
 
 
 def _main_exit_code(argv: list[str]) -> int:
