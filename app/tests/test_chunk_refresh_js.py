@@ -98,34 +98,52 @@ assert.notStrictEqual(body.children[0], row);
 assert(body.innerHTML.includes('Changed server text.'));
 ''')
 
-    def test_clone_delivery_box_stays_inert_for_external_server_declaring_all_clone_fields(self):
+    def test_clone_delivery_box_follows_the_servers_clone_delivery_record(self):
         self.run_js(r'''
 const capabilities=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-tts-capabilities.js'),'utf8');
 run(capabilities);
 element('tts-mode').value='external';
-run("if(typeof setTtsSavedMode==='function'){setTtsSavedMode('external');}");
 const rows=[{...chunk(0),instruct:'Softly.',clone_ignores_delivery:true}];
-ctx.API.get=async()=>rows;
-run("ttsExternalCapabilitiesReport={operations:{clone:{parameters:['ref_audio','ref_text','text','language','use_xvector_only','model_size','max_chunk_chars','chunk_gap','seed','speaker','instruct','character_style'],optional_parameters:['speaker','instruct','character_style'],features:{design_preview:false,per_line_instruct:true,speaker_name:true}}}}");
-await ctx.loadChunks(true);
-let html=body.innerHTML;
+let delivery={mode:'supported'};
+ctx.API.get=async path=>path==='/api/tts/external-clone-delivery'?delivery:rows;
+async function show(state){
+ delivery=state;
+ await ctx.loadTtsExternalCloneDeliveryState();
+ await ctx.loadChunks(true);
+ return body.innerHTML;
+}
+run("setTtsSavedMode('external');");
+// A report left in the page by an old Setup check is not what the box reads.
+run("ttsExternalCapabilitiesReport={operations:{clone:{status:'unsupported',features:{design_preview:false,per_line_instruct:false,speaker_name:false}}}}");
+let html=await show({mode:'supported'});
 assert(html.includes('Softly.'));
-assert(/<textarea id="chunk-instruct-0"[^>]*disabled/.test(html));
-assert(html.includes('This build cannot send clone delivery instructions to an external server.'));
+assert(!/<textarea id="chunk-instruct-0"[^>]*(?:disabled|readonly)/.test(html));
+assert(!html.includes('The saved server'));
+assert(!html.includes('Only some saved servers'));
 assert(!html.includes('Clone voices ignore per-line delivery instructions.'));
-assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'unsupported');
-assert.equal(ctx.ttsExternalCloneSupportsInstruct(),false);
-run("ttsExternalCapabilitiesReport={operations:{clone:{features:{design_preview:false,per_line_instruct:false,speaker_name:false}}}}");
-await ctx.loadChunks(true);
-html=body.innerHTML;
-assert(html.includes('This build cannot send clone delivery instructions to an external server.'));
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'supported');
+assert.equal(ctx.ttsExternalCloneSupportsInstruct(),true);
+html=await show({mode:'unsupported'});
+assert(html.includes('The saved server does not accept clone delivery instructions.'));
 assert(/<textarea id="chunk-instruct-0"[^>]*disabled/.test(html));
+// Unchecked, partial, a failed or malformed answer: editable, and never "cannot send".
+for(const [state,text] of [[{mode:'unchecked'},'The saved server has not been checked yet.'],
+                           [{mode:'partial'},'Only some saved servers accept clone delivery instructions.'],
+                           [{mode:'yes'},'The saved server has not been checked yet.'],
+                           [null,'The saved server has not been checked yet.']]){
+ html=await show(state);
+ assert(html.includes(text),JSON.stringify(state));
+ assert(!/<textarea id="chunk-instruct-0"[^>]*disabled/.test(html),JSON.stringify(state));
+ assert(!html.includes('This build cannot send'),JSON.stringify(state));
+}
+html=await show({mode:'unsupported'});
 element('tts-mode').value='local';
 await ctx.loadChunks(true);
 html=body.innerHTML;
-assert(html.includes('This build cannot send clone delivery instructions to an external server.'));
+// An unsaved form edit keeps the saved server's state.
+assert(html.includes('The saved server does not accept clone delivery instructions.'));
 assert(/<textarea id="chunk-instruct-0"[^>]*disabled/.test(html));
-run("if(typeof setTtsSavedMode==='function'){setTtsSavedMode('local');}");
+run("setTtsSavedMode('local');");
 await ctx.loadChunks(true);
 html=body.innerHTML;
 assert(html.includes('Clone voices ignore per-line delivery instructions.'));
