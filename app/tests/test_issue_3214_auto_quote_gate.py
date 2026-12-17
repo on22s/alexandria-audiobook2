@@ -1362,6 +1362,16 @@ class AutoQuoteGateTests(unittest.TestCase):
                         client, "mock", chunks[1], self.params, quote_analysis=analysis,
                         quote_decision=decision[:2], resolution_sink=[])
                     self.assertFalse(saved)
+        # Only a stop is tied to its word. A spaced dash may open the next
+        # row with the words it introduces.
+        chunks = ["“Mind the shutter.”", "“Oren’s bolt — the latch.” ‘…", "!’ The glass held."]
+        batches = [[{"type": "SPOKEN", "text": "Mind the shutter."}],
+                   [{"type": "SPOKEN", "text": text} for text in ("Oren’s bolt", "— the latch.", "‘…")],
+                   [{"type": "SPOKEN", "text": "!’"}, *narrated("The glass held.")]]
+        self.assert_split_recovery(chunks, batches, 1, True, False)
+        saved, resolutions = self.get_worker_batches(chunks, batches, system=False)
+        self.assertEqual(saved, batches)
+        self.assert_worker_recovery(chunks, saved, resolutions)
 
     def assert_legacy_prefix(self, chunks, rows, accepted, system):
         from fastapi import HTTPException

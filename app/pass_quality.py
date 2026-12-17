@@ -6251,13 +6251,12 @@ def _matches_pause_route(rows, chunk, analysis, model_system):
                 adjacent = match.start() == end
                 end = match.end()
                 if _CHECKPOINT_QUOTE_MARK.fullmatch(token):
-                    after = after and adjacent
                     continue
                 at = start + match.start()
                 optional = start >= 0 and at in delimiters
                 pause = start >= 0 and not token[0].isalnum() and inside(at)
                 stop = after and (adjacent or unicodedata.normalize("NFKC", token) in ".,!?;:…。、") and not (
-                    token[0].isalnum() or optional or pause)
+                    token[0].isalnum() or pause)
                 after = token[0].isalnum() or stop
                 yield token, optional, pause, stop, number
             if start >= 0:
@@ -6426,8 +6425,8 @@ def _get_split_checkpoint_rows(rows, cursor, source):
 
     A spanless chunk was compared as words across row boundaries. Its last
     word may end inside a row that the next chunk continues. Return a copy
-    of the rows with that row split at the space, and the end index, so
-    each cut pause half is checked in its own chunk's rows."""
+    of the rows with that row split at the space, so each cut pause half
+    is checked in its own chunk's rows."""
     for get_words, target in _iter_checkpoint_word_variants(source):
         consumed = 0
         for pos in range(cursor, len(rows)):
@@ -6444,11 +6443,11 @@ def _get_split_checkpoint_rows(rows, cursor, source):
             if words[:len(need)] != need:
                 break
             for space in re.finditer(r"\s+", text):
-                head, tail = text[:space.start()], text[space.end():]
-                if get_words(head) == need and get_words(tail) == words[len(need):]:
+                if get_words(text[:space.start()]) == need:
                     split = list(rows)
-                    split[pos:pos + 1] = [dict(rows[pos], text=head), dict(rows[pos], text=tail)]
-                    return split, pos + 1
+                    split[pos:pos + 1] = [dict(rows[pos], text=text[:space.start()]),
+                                          dict(rows[pos], text=text[space.end():])]
+                    return split
             break
     return None
 
@@ -6486,15 +6485,14 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
             pauses = analysis.get("auto_quote_pauses") if pause_reading and not model_system else None
             spanless = bool(pauses) and not _get_original_analysis(analysis).get("auto_quote_spans")
             if not model_system and ordinary_start < index:
-                range_source = " ".join(admitted_chunks[ordinary_start:index])
                 start = _get_ordinary_range_end(segmented, cursor, admitted_chunks[ordinary_start:index], ordinary)
                 if start is None and spanless:
-                    split = _get_split_checkpoint_rows(segmented, cursor, range_source)
+                    split = _get_split_checkpoint_rows(
+                        segmented, cursor, " ".join(admitted_chunks[ordinary_start:index]))
                     if split is not None:
+                        segmented = split
                         start = _get_ordinary_range_end(
-                            split[0], cursor, admitted_chunks[ordinary_start:index], ordinary)
-                        if start is not None:
-                            segmented = split[0]
+                            segmented, cursor, admitted_chunks[ordinary_start:index], ordinary)
                 if start is None:
                     return False
             end = None
@@ -6504,10 +6502,9 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 if end is None and spanless:
                     split = _get_split_checkpoint_rows(segmented, start, chunk)
                     if split is not None:
-                        end = _get_exact_chunk_end(split[0], start, chunk, analysis,
+                        segmented = split
+                        end = _get_exact_chunk_end(segmented, start, chunk, analysis,
                                                    auto_quote_roles=True, model_system=model_system)
-                        if end is not None:
-                            segmented = split[0]
                 if end is None:
                     return False
             elif spans:
