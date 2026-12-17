@@ -6744,6 +6744,7 @@
   "editor.review.queue.delivery-orphans": "存在しない行に割り当てられた演技クリップ：{counts}。",
   "error.book.busy": "書籍を処理中です。しばらくしてから再試行してください。",
   "error.voice.delivery_clip_invalid_file": "有効な音声データが入った演技クリップを選択してください。",
+  "error.voice.design.external_conflict": "外部音声デザインのプレビューに失敗しました: {reason}",
   "error.voice.design.external_failed": "外部音声デザインのプレビューに失敗しました。TTS サーバーのログを確認してから再試行してください。",
   "error.voice.design.busy": "音声デザイナーは使用中です。しばらくしてから再試行してください。",
   "error.voice.disk_full": "ディスクがいっぱいです。空き容量を確保して再試行してください。",

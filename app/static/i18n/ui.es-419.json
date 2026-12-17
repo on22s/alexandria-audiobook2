@@ -6744,6 +6744,7 @@
   "editor.review.queue.delivery-orphans": "Clips de actuación asignados a líneas que ya no existen: {counts}.",
   "error.book.busy": "El libro está ocupado. Vuelve a intentarlo en un momento.",
   "error.voice.delivery_clip_invalid_file": "Elige un clip de actuación que contenga audio válido.",
+  "error.voice.design.external_conflict": "Falló la vista previa de diseño de voz externa: {reason}",
   "error.voice.design.external_failed": "Falló la vista previa de diseño de voz externa. Revisa los registros del servidor TTS y vuelve a intentarlo.",
   "error.voice.design.busy": "El Diseñador de voces está ocupado. Vuelve a intentarlo en un momento.",
   "error.voice.disk_full": "El disco está lleno. Libera espacio y vuelve a intentarlo.",

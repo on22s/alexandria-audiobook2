@@ -779,6 +779,7 @@
     "f'Entry {i + 1}: type must be {labels} and text non-empty.'",
     "f'Evaluation audio is missing: {probe_id}'",
     "f'Export readiness unavailable: voice config for {speaker} must be an object'",
+    "f'External voice design preview failed: {error}'",
     "f'Failed to process EPUB: {redact_text(str(error))}'",
     "f'Folder not found: {root}'",
     "f'Insufficient disk space ({free_gb} GB free, 2 GB required).'",

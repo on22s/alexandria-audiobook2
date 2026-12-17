@@ -190,7 +190,7 @@ const results_text=rendered_text();
 assert.match(results_text,/design: status supported/);
 assert.match(results_text,/\/generate_voice_design/);
 assert.match(results_text,/optional fields speaker, instruct, character_style/);
-assert.match(results_text,/clone: status unsupported; endpoint not reported; adapter not reported; required fields ref_audio, text; missing fields ref_audio; optional fields speaker, instruct, character_style; design preview yes; per-line instruct no; speaker name yes/);
+assert.match(results_text,/clone: status unsupported; endpoint not reported; adapter not reported; required fields ref_audio, text; missing fields ref_audio; optional fields speaker, instruct, character_style; design preview yes; per-line instruct no; speaker name no/);
 assert.match(results_text,/optional fields language, seed, instruct/);
 assert.match(results_text,/required fields description, sample_text; missing fields none reported/);
 assert.match(results_text,/design preview yes; per-line instruct yes; speaker name no/);
@@ -240,20 +240,17 @@ for(const broken of [
                 }}
                 fresh = build_capability_report("http://fixture", metadata)
                 self.assertRegex(fresh["fingerprint"], r"^[0-9a-f]{64}$")
-                missing = ["model_size"] if omit_model else []
-                error = ("External TTS endpoint is missing required parameters or has required unknown parameters."
-                         if omit_model else None)
                 expected = {
                     "fingerprint": fresh["fingerprint"],
                     "operations": {
-                        "custom": {"status": "unsupported" if omit_model else "supported",
+                        "custom": {"status": "supported",
                                    "endpoint": "/generate_custom_voice",
                                    "adapter": "external-tts-capabilities-v1", "parameters": custom_present,
-                                   "missing": missing, "error": error},
-                        "clone": {"status": "unsupported" if omit_model else "supported",
+                                   "missing": [], "error": None},
+                        "clone": {"status": "supported",
                                   "endpoint": "/generate_voice_clone",
                                   "adapter": "external-tts-capabilities-v1", "parameters": clone_present,
-                                  "missing": missing, "error": error},
+                                  "missing": [], "error": None},
                     },
                     "unsupported_operations": ["design", "ensemble"],
                 }
@@ -271,8 +268,8 @@ if(!omit){
  assert(fresh_lines.some(line=>line.includes('required fields text, language, speaker, instruct, model_size, seed;')));
  assert(fresh_lines.some(line=>line.includes('required fields ref_audio, ref_text, text, language, use_xvector_only, model_size, max_chunk_chars, chunk_gap, seed;')));
 }else{
- assert(fresh_lines.some(line=>line.includes('required fields text, language, speaker, instruct, seed; missing fields model_size;')));
- assert(fresh_lines.some(line=>line.includes('required fields ref_audio, ref_text, text, language, use_xvector_only, max_chunk_chars, chunk_gap, seed; missing fields model_size;')));
+ assert(fresh_lines.some(line=>line.includes('required fields text, language, speaker, instruct, seed; missing fields none reported')));
+ assert(fresh_lines.some(line=>line.includes('required fields ref_audio, ref_text, text, language, use_xvector_only, max_chunk_chars, chunk_gap, seed; missing fields none reported')));
 }
 assert(!fresh_lines.some(line=>line.startsWith('design:')));
 assert(!fresh_lines.some(line=>line.includes('design preview')));
@@ -310,6 +307,32 @@ assert(design_line.includes('/generate_voice_design'));
 assert(design_line.includes('/voice_design'));
 assert.match(design_line,/malformed/);
 '''
+        self.run_external_capabilities_case(script_body)
+
+    def test_two_valid_design_aliases_render_diagnostic_and_absent_alias_stays_hidden(self):
+        from external_tts_capabilities import build_capability_report
+        from tests.test_external_tts_capabilities import (
+            clone_parameters, design_parameters, schema)
+        ambiguous = schema(design_endpoint="/voice_design", design_entries=design_parameters())
+        ambiguous["named_endpoints"]["/generate_voice_design"] = {"parameters": design_parameters()}
+        ambiguous_report = build_capability_report("http://fixture", ambiguous)
+        absent_metadata = schema(clone_entries=clone_parameters(optional_clone=True))
+        absent_report = build_capability_report("http://fixture", absent_metadata)
+        script_body = ("const ambiguous=" + json.dumps(ambiguous_report) + ";\n"
+                       "const absent=" + json.dumps(absent_report) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+function lines(value){results.children.length=0;results.textContent='';context.renderTtsExternalCapabilitiesReport(value);return results.children.map(child=>child.textContent);}
+assert.equal(context.validateTtsExternalCapabilitiesReport(ambiguous),true);
+const ambiguous_lines=lines(ambiguous);
+const design_line=ambiguous_lines.find(line=>line.startsWith('design:'));
+assert(design_line,'declared ambiguous design aliases must keep a visible diagnostic');
+assert(design_line.includes('/generate_voice_design'));
+assert(design_line.includes('/voice_design'));
+assert.match(design_line,/ambiguous/);
+assert.equal(context.validateTtsExternalCapabilitiesReport(absent),true);
+const absent_lines=lines(absent);
+assert(!absent_lines.some(line=>line.startsWith('design:')),'no declared design alias keeps the legacy panel');
+''')
         self.run_external_capabilities_case(script_body)
 
     def test_saved_tts_mode_controls_clone_delivery_guidance_across_form_edit_save_and_load(self):
@@ -390,6 +413,7 @@ assert.match(note.innerHTML,/Clone voices ignore per-line delivery instructions\
         self.assertEqual("supported", clone_report["status"])
         self.assertEqual(["speaker", "instruct", "character_style"], clone_report["optional_parameters"])
         self.assertFalse(clone_report["features"]["per_line_instruct"])
+        self.assertFalse(clone_report["features"]["speaker_name"])
         script_body = "const report=" + json.dumps(report) + ";\n" + r'''
 const results=document.getElementById('tts-external-capabilities-results');
 assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
@@ -400,6 +424,8 @@ assert(clone_line);
 assert(clone_line.includes('optional fields speaker, instruct, character_style'));
 assert(clone_line.includes('per-line instruct no'));
 assert(!clone_line.includes('per-line instruct yes'));
+assert(clone_line.includes('speaker name no'));
+assert(!clone_line.includes('speaker name yes'));
 '''
         self.run_external_capabilities_case(script_body)
         class CloneEngine:

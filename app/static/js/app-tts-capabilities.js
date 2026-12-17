@@ -191,6 +191,7 @@ function validateTtsExternalCapabilitiesReport(report_value) {
         if (!Array.isArray(design_value.parameters) || !design_value.parameters.every(entry => typeof entry === 'string')) { return false; }
         if (!Array.isArray(design_value.missing) || !design_value.missing.every(entry => typeof entry === 'string')) { return false; }
         if (design_value.optional_parameters !== undefined && (!Array.isArray(design_value.optional_parameters) || !design_value.optional_parameters.every(entry => typeof entry === 'string'))) { return false; }
+        if (design_value.alias_conflict !== undefined && typeof design_value.alias_conflict !== 'boolean') { return false; }
         if (design_value.features !== undefined) {
             if (!design_value.features || typeof design_value.features !== 'object') { return false; }
             for (const feature_key of TTS_EXTERNAL_FEATURE_KEYS) {
@@ -213,7 +214,8 @@ function renderTtsExternalCapabilitiesReport(report_value) {
     fingerprint_element.textContent = t('setup.tts.cap.report.fingerprint', 'Fingerprint: {fingerprint}', {fingerprint: report_value.fingerprint});
     results_element.appendChild(fingerprint_element);
     const design_operation = report_value.operations.design;
-    const design_missing_endpoint = !!design_operation && design_operation.status === 'unsupported' && design_operation.endpoint === null;
+    const design_alias_conflict = !!design_operation && design_operation.alias_conflict === true;
+    const design_missing_endpoint = !!design_operation && !design_alias_conflict && design_operation.status === 'unsupported' && design_operation.endpoint === null;
     const report_has_new_capabilities = Boolean(
         (design_operation && !design_missing_endpoint)
         || Object.values(report_value.operations).some(operation_value => operation_value && typeof operation_value === 'object'
@@ -243,10 +245,11 @@ function renderTtsExternalCapabilitiesReport(report_value) {
             const yes_text = t('setup.tts.cap.report.yes', 'yes');
             const no_text = t('setup.tts.cap.report.no', 'no');
             const per_line_instruct = operation_name === 'clone' ? false : operation_value.features.per_line_instruct === true;
+            const speaker_name = operation_name === 'clone' ? false : operation_value.features.speaker_name === true;
             operation_element.textContent += '; ' + t('setup.tts.cap.report.features', 'design preview {design_preview}; per-line instruct {per_line_instruct}; speaker name {speaker_name}', {
                 design_preview: operation_value.features.design_preview === true ? yes_text : no_text,
                 per_line_instruct: per_line_instruct ? yes_text : no_text,
-                speaker_name: operation_value.features.speaker_name === true ? yes_text : no_text,
+                speaker_name: speaker_name ? yes_text : no_text,
             });
         }
         if (operation_value.error) { operation_element.textContent += '; ' + operation_value.error; }

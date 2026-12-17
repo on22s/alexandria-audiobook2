@@ -19,6 +19,10 @@ class ExternalDesignCapabilityError(RuntimeError):
     """The server schema could not be inspected or identified."""
 
 
+class ExternalDesignConflictError(RuntimeError):
+    """The server declares design aliases but none can be selected."""
+
+
 def _require_finite_samples(samples):
     import numpy as np
     if getattr(samples, "size", 0) == 0 or not np.all(np.isfinite(samples)):
@@ -104,6 +108,9 @@ def generate_external_design(engine, *, description, sample_text, language="", s
                 return None
             if not isinstance(design_report, dict):
                 raise ExternalDesignCapabilityError("External TTS server schema could not be identified.")
+            if design_report.get("alias_conflict") is True:
+                raise ExternalDesignConflictError(
+                    design_report.get("error") or "External TTS server exposes ambiguous known endpoint aliases.")
             status = design_report.get("status")
             if status == "unsupported":
                 return None

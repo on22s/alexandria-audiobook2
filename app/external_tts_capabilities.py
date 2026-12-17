@@ -48,12 +48,14 @@ def _empty_features(design_preview=False):
     return {"design_preview": bool(design_preview), "per_line_instruct": False, "speaker_name": False}
 
 
-def _operation_report(status, endpoint, parameters, missing, error, *, optional_parameters=(), features=None, legacy=False):
+def _operation_report(status, endpoint, parameters, missing, error, *, optional_parameters=(), features=None, legacy=False, alias_conflict=False):
     report = {"status": status, "endpoint": endpoint, "adapter": ADAPTER_VERSION, "parameters": list(parameters), "missing": list(missing), "error": error}
     if legacy:
         return report
     report["optional_parameters"] = list(optional_parameters)
     report["features"] = dict(features if features is not None else _empty_features())
+    if alias_conflict:
+        report["alias_conflict"] = True
     return report
 
 
@@ -86,6 +88,22 @@ def _kind_from_type(type_value):
     return kinds.pop()
 
 
+def _type_allows_null(declared_python_type, json_type):
+    if isinstance(declared_python_type, str):
+        if any(part.strip().lower() in ("none", "null") for part in declared_python_type.split("|")):
+            return True
+    if isinstance(json_type, dict):
+        if json_type.get("type") == "null" or json_type.get("nullable") is True:
+            return True
+        if isinstance(json_type.get("type"), list) and "null" in json_type["type"]:
+            return True
+        for key in ("anyOf", "oneOf"):
+            options = json_type.get(key)
+            if isinstance(options, list) and any(isinstance(option, dict) and option.get("type") == "null" for option in options):
+                return True
+    return False
+
+
 def _parameter_details(raw):
     if not isinstance(raw, dict):
         raise ValueError(MALFORMED_ERROR)
@@ -99,6 +117,7 @@ def _parameter_details(raw):
     schema_type = json_type.get("type") if isinstance(json_type, dict) else None
     declared_python_type = python_type.get('type')
     type_value = declared_python_type if declared_python_type in ('file', 'filepath', 'FileData') else schema_type if schema_type in ("string", "integer", "number", "boolean") else declared_python_type
+    nullable = _type_allows_null(declared_python_type, json_type)
     has_default = raw.get("parameter_has_default", False)
     if not isinstance(has_default, bool):
         raise ValueError(MALFORMED_ERROR)
@@ -116,7 +135,7 @@ def _parameter_details(raw):
         if not isinstance(enum_values, list) or not enum_values:
             raise ValueError(MALFORMED_ERROR)
     default = raw.get("parameter_default", _MISSING) if has_default else _MISSING
-    return {"name": name, "type_value": type_value, "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default, "default": default}
+    return {"name": name, "type_value": type_value, "nullable": nullable, "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default, "default": default}
 
 
 def _endpoints(metadata):
@@ -148,7 +167,10 @@ def _endpoints(metadata):
         if normalized not in ALL_ENDPOINT_ALIASES:
             continue
         if not isinstance(endpoint_value, dict):
-            raise ValueError(MALFORMED_ERROR)
+            # An invalid body is one unknown alias; a valid sibling can still
+            # satisfy the operation, and other operations stay inspectable.
+            endpoints[normalized] = None
+            continue
         raw_parameters = endpoint_value.get("parameters")
         if not isinstance(raw_parameters, list):
             endpoints[normalized] = None
@@ -181,14 +203,15 @@ def _operation_parameter_policy(operation, mapping, model_id_detail):
     Declared canonical parameters with a schema-valid server default are
     optional and their default is forwarded when omitted. `_parameter_default`
     is the single default contract: a default that violates its own declared
-    schema type or choices is not usable, and inspection surfaces that
-    incompatibility instead of labelling the operation supported.
-    Other declared canonical parameters are required, including new clone
-    fields declared without a default (the issue contract requires such
+    schema type or choices is not usable. The design operation surfaces that
+    incompatibility in its report; for custom and clone, whose callers supply
+    the canonical fields explicitly, an unusable default only leaves the field
+    required. Other declared canonical parameters are required, including new
+    clone fields declared without a default (the issue contract requires such
     declarations to carry defaults). Mandatory legacy schema fields must be
-    declared; the operation's optional fields and model_size may be absent and
-    are then omitted. ref_audio is always required so a remote FileData default
-    cannot choose an upload.
+    declared; the operation's optional fields and undeclared model_size may be
+    absent and are then omitted. ref_audio is always required so a remote
+    FileData default cannot choose an upload.
     """
     policy = {}
     for name in OPERATION_PARAMETERS[operation]:
@@ -214,6 +237,31 @@ def _operation_parameter_policy(operation, mapping, model_id_detail):
             "invalid_default": default_state == "invalid" and deliverable_default,
         }
     return policy
+
+
+def _design_preview_model(operation, size_parameter, model_id_parameter, policy_model):
+    """One rule for the model a design preview submits without an explicit choice.
+
+    Returns (mode, value): "none" when no model parameter is declared,
+    "default" when a schema-valid declared default is used, "legacy" when a
+    required model without a default accepts a compatible legacy value, and
+    "unavailable" when this route cannot run that schema.
+    """
+    if not policy_model["declared"]:
+        return "none", _MISSING
+    if policy_model["optional"]:
+        return "default", policy_model["default"]
+    if model_id_parameter is not None:
+        enum_values = model_id_parameter["enum"]
+        if enum_values is None or MODEL_IDS[operation] in enum_values:
+            return "legacy", MODEL_IDS[operation]
+        if "1.7B" in enum_values:
+            return "legacy", "1.7B"
+        return "unavailable", _MISSING
+    enum_values = size_parameter["enum"] if size_parameter is not None else None
+    if enum_values is None or "1.7B" in enum_values:
+        return "legacy", "1.7B"
+    return "unavailable", _MISSING
 
 
 def _analyze_single(operation, endpoint, parameters, *, legacy=False):
@@ -254,7 +302,8 @@ def _analyze_single(operation, endpoint, parameters, *, legacy=False):
     policy = _operation_parameter_policy(operation, mapping, model_id_detail)
     if legacy:
         # A legacy-only report keeps main's exact operation shape and missing list.
-        missing = [item for item in LEGACY_OPERATION_PARAMETERS[operation] if item not in present]
+        # An undeclared model_size is optional in both report shapes.
+        missing = [item for item in LEGACY_OPERATION_PARAMETERS[operation] if item not in present and item != "model_size"]
     else:
         missing = [item for item in canonical_parameters if policy[item]["missing"]]
     missing.extend(item["name"] for item in extras if not item["has_default"])
@@ -270,15 +319,18 @@ def _analyze_single(operation, endpoint, parameters, *, legacy=False):
     if model_id_detail is not None and model_id_detail["kind"] != "str":
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint declares an incompatible type for a required parameter.", legacy=legacy), None
     invalid_defaults = [item for item in canonical_parameters if policy[item]["declared"] and policy[item]["invalid_default"]]
-    if invalid_defaults:
+    if operation == "design" and invalid_defaults:
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint declares a default value incompatible with its declared parameter schema.", legacy=legacy), None
     model_parameter = model_id_detail or mapping.get('model_size')
-    if model_parameter is not None and model_parameter['enum'] is not None:
+    if operation == "design":
+        preview_mode, _preview_value = _design_preview_model(
+            operation, mapping.get("model_size"), model_id_detail, policy["model_size"])
+        if preview_mode == "unavailable":
+            return _operation_report('unsupported', endpoint, present, missing, 'This AA2 adapter requires a declared 1.7B model option.', legacy=legacy), None
+    elif model_parameter is not None and model_parameter['enum'] is not None:
         accepted = ('1.7B', MODEL_IDS[operation]) if model_id_detail is not None else ('1.7B',)
         if not any(value in model_parameter['enum'] for value in accepted):
-            default_state, _default_value = _parameter_default(model_parameter)
-            if operation != 'design' or default_state != 'valid':
-                return _operation_report('unsupported', endpoint, present, missing, 'This AA2 adapter requires a declared 1.7B model option.', legacy=legacy), None
+            return _operation_report('unsupported', endpoint, present, missing, 'This AA2 adapter requires a declared 1.7B model option.', legacy=legacy), None
     if missing:
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint is missing required parameters or has required unknown parameters.", legacy=legacy), None
     if operation == "clone":
@@ -292,9 +344,9 @@ def _analyze_single(operation, endpoint, parameters, *, legacy=False):
     optional_parameters = [item for item in canonical_parameters if policy[item]["optional"]]
     features = _empty_features()
     # Clone delivery dispatch is not wired in this build, so the effective
-    # clone feature stays false whatever the server declares.
+    # clone features stay false whatever the server declares.
     features["per_line_instruct"] = operation != "clone" and "instruct" in mapping
-    features["speaker_name"] = "speaker" in mapping
+    features["speaker_name"] = operation != "clone" and "speaker" in mapping
     internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "canonical": canonical_parameters, "policy": policy}
     return _operation_report("supported", endpoint, present, [], None, optional_parameters=optional_parameters, features=features, legacy=legacy), internal
 
@@ -330,7 +382,7 @@ def _analyze_operation(operation, endpoints, *, legacy=False):
     statuses = {result['status'] for result, _internal in results}
     if 'unknown' in statuses:
         return _operation_report('unknown', None, present, missing, 'External TTS server could not establish compatible known endpoint aliases. ' + details, optional_parameters=optional_parameters, legacy=legacy), None
-    return _operation_report('unsupported', None, present, missing, 'External TTS server exposes ambiguous known endpoint aliases. ' + details, optional_parameters=optional_parameters, legacy=legacy), None
+    return _operation_report('unsupported', None, present, missing, 'External TTS server exposes ambiguous known endpoint aliases. ' + details, optional_parameters=optional_parameters, legacy=legacy, alias_conflict=True), None
 
 
 def _analyze_metadata(url, metadata, include_fingerprint=True):
@@ -388,7 +440,11 @@ def build_capability_report(url, metadata):
 
 def _validate_value(value, parameter):
     if value is None:
-        raise ValueError(_VALUE_ERROR)
+        if not parameter.get("nullable"):
+            raise ValueError(_VALUE_ERROR)
+        if parameter["enum"] is not None and None not in parameter["enum"]:
+            raise ValueError('External TTS parameter ' + parameter['name'] + ' is not an allowed value for the declared schema.')
+        return
     kind = parameter["kind"]
     if kind == "str" and not isinstance(value, str):
         raise ValueError(_VALUE_ERROR)
@@ -512,6 +568,11 @@ def build_compatible_call(url, metadata, args, kwargs):
                 size_value = model_id_value
             elif model_id_value is _MISSING and policy_model["optional"]:
                 size_value = policy_model["default"]
+            elif model_id_value is _MISSING and operation == "design":
+                preview_mode, preview_value = _design_preview_model(operation, size_parameter, model_id_parameter, policy_model)
+                if preview_mode != "legacy":
+                    raise ValueError("External TTS submitted parameters are missing: model_size")
+                size_value = preview_value
             else:
                 raise ValueError("External TTS submitted parameters are missing: model_size")
         values["model_size"] = size_value
@@ -520,6 +581,11 @@ def build_compatible_call(url, metadata, args, kwargs):
             if size_value is _MISSING:
                 if policy_model["optional"]:
                     model_id_value = policy_model["default"]
+                elif operation == "design":
+                    preview_mode, preview_value = _design_preview_model(operation, size_parameter, model_id_parameter, policy_model)
+                    if preview_mode != "legacy":
+                        raise ValueError("External TTS submitted parameters are missing: model_size")
+                    model_id_value = preview_value
                 else:
                     raise ValueError("External TTS submitted parameters are missing: model_size")
             elif model_id_parameter["enum"] is not None and size_value in model_id_parameter["enum"]:

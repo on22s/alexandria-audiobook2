@@ -6744,6 +6744,7 @@
   "editor.review.queue.delivery-orphans": "分配给已不存在的行的演绎片段：{counts}。",
   "error.book.busy": "本书正在处理中，请稍后重试。",
   "error.voice.delivery_clip_invalid_file": "请选择包含有效音频的演绎片段。",
+  "error.voice.design.external_conflict": "外部声音设计预览失败：{reason}",
   "error.voice.design.external_failed": "外部声音设计预览失败。请查看 TTS 服务器日志后重试。",
   "error.voice.design.busy": "声音设计器正忙，请稍后重试。",
   "error.voice.disk_full": "磁盘已满。请释放空间后重试。",

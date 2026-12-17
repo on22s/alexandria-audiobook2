@@ -241,7 +241,7 @@ def _render_voice_design_preview(request):
     # effective language, so the engine falls back to its configured one.
     effective_language = request.language or getattr(engine, "_language", None)
     if getattr(engine, "mode", None) == "external":
-        from external_tts_design import generate_external_design
+        from external_tts_design import generate_external_design, ExternalDesignConflictError
         previews_dir = os.path.join(DESIGNED_VOICES_DIR, "previews")
         try:
             wav_path = generate_external_design(
@@ -254,6 +254,13 @@ def _render_voice_design_preview(request):
             )
         except AppError:
             raise
+        except ExternalDesignConflictError as error:
+            raise AppError(
+                502,
+                f"External voice design preview failed: {error}",
+                key="error.voice.design.external_conflict",
+                values={"reason": str(error)},
+            ) from error
         except Exception as error:
             if isinstance(error, OSError) and error.errno == errno.ENOSPC:
                 # Let the route's existing disk-full translator return 507.

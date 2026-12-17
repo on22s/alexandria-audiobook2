@@ -156,6 +156,15 @@ def _worker_schema(entries, custom_entries=None, clone_entries=None):
     return {"named_endpoints": named, "unnamed_endpoints": {}}
 
 
+def _worker_parameter(name, kind="str", default=None, use_default=False, enum=None):
+    entry = {"parameter_name": name, "python_type": {"type": kind}, "parameter_has_default": use_default}
+    if use_default:
+        entry["parameter_default"] = default
+    if enum is not None:
+        entry["type"] = {"enum": enum}
+    return entry
+
+
 class RealWorkerClient(ExternalTTSClient):
     """Drive the real external TTS worker in-process with a fake SDK."""
     def __init__(self, sdk, root):
@@ -474,6 +483,84 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 if not (expected_key == "model_size" and expected_value == "1.7B"):
                     self.assertNotIn("1.7B", kwargs.values())
                 self.assertEqual([], engine.local_calls)
+
+    def test_design_preview_submits_compatible_legacy_model_for_required_model_through_real_worker(self):
+        from external_tts_capabilities import MODEL_IDS
+        cases = (
+            ("model_size", [_worker_parameter("description"), _worker_parameter("sample_text"),
+                            _worker_parameter("model_size", enum=["1.7B"])],
+             "model_size", "1.7B"),
+            ("model_id", [_worker_parameter("description"), _worker_parameter("sample_text"),
+                          _worker_parameter("model_id", enum=[MODEL_IDS["design"]])],
+             "model_id", MODEL_IDS["design"]),
+        )
+        for name, entries, expected_key, expected_value in cases:
+            with self.subTest(name=name):
+                sdk = WorkerSdk(metadata=_worker_schema(entries), audio_path=self.audio_source)
+                client = RealWorkerClient(sdk, self.root / ("transport-required-model-" + name))
+                engine = FakeExternalEngine(client)
+                response = self._post(engine, "/api/voice_design/preview", self._payload())
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(1, sdk.predictions)
+                self.assertEqual(1, len(sdk.calls))
+                self.assertEqual(expected_value, sdk.calls[0][1][expected_key])
+                self.assertEqual([], engine.local_calls)
+        unavailable = _worker_schema([
+            _worker_parameter("description"), _worker_parameter("sample_text"),
+            _worker_parameter("model_size", enum=["medium", "large"]),
+        ])
+        sdk = WorkerSdk(metadata=unavailable, audio_path=self.audio_source)
+        client = RealWorkerClient(sdk, self.root / "transport-unavailable-model")
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(400, response.status_code, response.text)
+        self.assertIn("design voices require local TTS mode", response.json()["detail"])
+        self.assertEqual(1, sdk.inspections)
+        self.assertEqual(0, sdk.predictions)
+        self.assertEqual([], sdk.calls)
+        self.assertEqual(1, len(engine.local_calls))
+
+    def test_malformed_design_alias_body_preserves_valid_sibling_through_worker(self):
+        entries = [_worker_parameter("description"), _worker_parameter("sample_text")]
+        metadata = {"named_endpoints": {
+            "/generate_voice_design": None,
+            "/voice_design": {"parameters": entries},
+        }}
+        sdk = WorkerSdk(metadata=metadata, audio_path=self.audio_source)
+        client = RealWorkerClient(sdk, self.root / "transport-malformed-design-body")
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(2, sdk.inspections)
+        self.assertEqual(1, sdk.predictions)
+        self.assertEqual(1, len(sdk.calls))
+        self.assertEqual("/voice_design", sdk.calls[0][1]["api_name"])
+        self.assertEqual([], engine.local_calls)
+        self.assertTrue(any(self.previews.iterdir()))
+
+    def test_two_valid_design_aliases_return_keyed_conflict_error_through_worker(self):
+        entries = [_worker_parameter("description"), _worker_parameter("sample_text")]
+        metadata = {"named_endpoints": {
+            "/generate_voice_design": {"parameters": entries},
+            "/voice_design": {"parameters": entries},
+        }}
+        sdk = WorkerSdk(metadata=metadata, audio_path=self.audio_source)
+        client = RealWorkerClient(sdk, self.root / "transport-ambiguous-design")
+        engine = FakeExternalEngine(client)
+        response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(502, response.status_code, response.text)
+        self.assertEqual("error.voice.design.external_conflict", response.json()["message_key"])
+        self.assertIn("/generate_voice_design", response.json()["detail"])
+        self.assertIn("/voice_design", response.json()["detail"])
+        self.assertIn("ambiguous", response.json()["detail"])
+        self.assertIn(response.json()["message_values"]["reason"], response.json()["detail"])
+        self.assertEqual(1, sdk.inspections)
+        self.assertEqual(0, sdk.predictions)
+        self.assertEqual([], sdk.calls)
+        self.assertEqual([], engine.local_calls)
+        self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+        receipts = self.root / "design_preview_receipts"
+        self.assertFalse(receipts.exists() and any(receipts.iterdir()))
 
     def test_disk_full_at_wav_publication_returns_507_and_cleans_staging(self):
         client = FakeClient(make_report(), str(self.audio_source))
