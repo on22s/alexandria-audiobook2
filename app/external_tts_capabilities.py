@@ -86,6 +86,12 @@ def _parameter_details(raw):
     type_value = declared_python_type if declared_python_type in ('file', 'filepath', 'FileData') else schema_type if schema_type in ("string", "integer", "number", "boolean") else declared_python_type
     canonical_names = set(CUSTOM_PARAMETERS + CLONE_PARAMETERS) | set(PARAMETER_ALIASES) | {'model_id'}
     kind = _kind_from_type(type_value) if name in canonical_names else None
+    if name in NEW_CLONE_PARAMETERS and kind is None:
+        # Read for delivery only; an odd type here never rejects the endpoint.
+        try:
+            kind = _kind_from_type(type_value)
+        except ValueError:
+            kind = None
     has_default = raw.get("parameter_has_default", False)
     if not isinstance(has_default, bool):
         raise ValueError(MALFORMED_ERROR)
@@ -205,7 +211,7 @@ def _analyze_single(operation, endpoint, parameters):
             return _operation_report('unsupported', endpoint, present, missing, 'This AA2 adapter requires a declared 1.7B model option.'), None
     if missing:
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint is missing required parameters or has required unknown parameters."), None
-    internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "canonical": canonical_parameters}
+    internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "canonical": canonical_parameters, "extras": extras}
     return _operation_report("supported", endpoint, present, [], None), internal
 
 
@@ -322,11 +328,17 @@ def _build_main_compatible_call(url, metadata, args, kwargs):
     for canonical, value in zip(canonical_parameters, args):
         submitted[canonical] = value
     submitted_model_id = _MISSING
+    delivery = {}
     for key, value in kwargs.items():
         if key == "api_name":
             continue
         if key == "model_id":
             submitted_model_id = value
+            continue
+        if operation == "clone" and key in NEW_CLONE_PARAMETERS:
+            if not isinstance(value, str):
+                raise ValueError(_VALUE_ERROR)
+            delivery[key] = value
             continue
         canonical = key if key in canonical_parameters else PARAMETER_ALIASES.get(key)
         if canonical not in canonical_parameters:
@@ -376,8 +388,14 @@ def _build_main_compatible_call(url, metadata, args, kwargs):
     call_kwargs = {}
     call_args = []
     has_extras = any(marker is None for _name, marker in internal["ordered"])
+    accepted_delivery = get_clone_delivery_parameters(internal) if operation == "clone" else {}
     for schema_name, marker in internal["ordered"]:
         if marker is None:
+            # A declared delivery field gets the line's value; every other
+            # extra keeps the server's default, as on main.
+            delivery_field = accepted_delivery.get(schema_name)
+            if delivery_field in delivery:
+                call_kwargs[schema_name] = delivery[delivery_field]
             continue
         forwarded = model_id_value if marker == "model_id" else values[marker]
         call_kwargs[schema_name] = forwarded
@@ -407,8 +425,8 @@ DESIGN_EXPECTED_KINDS = {"description": "str", "sample_text": "str", "language":
 DESIGN_UNSET_VALUES = {"language": "", "instruct": ""}
 # Fields the Designer never supplies: inspection checks they can be filled.
 DESIGN_UNSUPPLIED_PARAMETERS = ("instruct",)
-# Clone fields from the #3029 contract. This build does not deliver them (the
-# dispatch lands with a separate tts.py change), so they are display-only.
+# Clone delivery fields from the #3029 contract. get_clone_delivery_parameters
+# decides which ones a server accepts, for Setup's report and for dispatch.
 NEW_CLONE_PARAMETERS = ("speaker", "instruct", "character_style")
 DESIGN_LIMIT_ERROR = "External TTS design endpoint exceeds the inspection limit (32 parameters)."
 DESIGN_REPORT_SIZE_ERROR = "External TTS design endpoint details exceed the capability report size limit."
@@ -765,18 +783,32 @@ def resolve_design_preview_language(descriptor, requested, hint):
                               language=hint, choices=listed)
 
 
-def _declared_new_clone_fields(clone_internal):
-    """Clone fields from the #3029 contract on main's selected clone endpoint (display only)."""
+def get_clone_delivery_parameters(clone_internal):
+    """Schema name -> #3029 delivery field, for each field main's selected clone endpoint accepts.
+
+    The one answer shared by the capability report (and so the editor's
+    delivery box) and the clone call builder. A field counts only when the
+    server declares it as free text: a string type and no choice list. (It
+    has a default, or the endpoint would not be supported.) An alias repeating
+    a field already accepted is left alone.
+    """
     if clone_internal is None:
-        return []
-    declared = []
-    for schema_name, marker in clone_internal["ordered"]:
-        if marker is not None:
+        return {}
+    accepted = {}
+    for parameter in clone_internal["extras"]:
+        name = parameter["name"]
+        canonical = name if name in NEW_CLONE_PARAMETERS else PARAMETER_ALIASES.get(name)
+        if canonical not in NEW_CLONE_PARAMETERS or canonical in accepted.values():
             continue
-        canonical = schema_name if schema_name in NEW_CLONE_PARAMETERS else PARAMETER_ALIASES.get(schema_name)
-        if canonical in NEW_CLONE_PARAMETERS and canonical not in declared:
-            declared.append(canonical)
-    return [name for name in NEW_CLONE_PARAMETERS if name in declared]
+        if parameter["kind"] == "str" and parameter["enum"] is None:
+            accepted[name] = canonical
+    return accepted
+
+
+def _declared_new_clone_fields(clone_internal):
+    """The accepted clone delivery fields, in contract order."""
+    accepted = set(get_clone_delivery_parameters(clone_internal).values())
+    return [name for name in NEW_CLONE_PARAMETERS if name in accepted]
 
 
 def get_protocol_document_bytes(document):
@@ -827,9 +859,9 @@ def build_capability_report(url, metadata):
         supported = row["status"] == "supported"
         row["optional_parameters"] = list(clone_fields) if operation == "clone" else []
         features = _empty_features(design_preview)
-        # Clone delivery is not dispatched in this build, so clone stays false.
-        features["per_line_instruct"] = operation == "custom" and supported
-        features["speaker_name"] = operation == "custom" and supported
+        delivery_fields = clone_fields if operation == "clone" else ("instruct", "speaker")
+        features["per_line_instruct"] = supported and "instruct" in delivery_fields
+        features["speaker_name"] = supported and "speaker" in delivery_fields
         row["features"] = features
         extended["operations"][operation] = row
     extended["operations"]["design"] = design_row

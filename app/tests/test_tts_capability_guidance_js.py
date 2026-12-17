@@ -497,38 +497,40 @@ assert.match(note.innerHTML,/Clone voices ignore per-line delivery instructions\
 '''.replace('__MODES__', json.dumps(modes))
         self.run_external_capabilities_case(script_body)
 
-    def test_generated_report_panel_and_real_clone_call_agree_on_inert_clone_delivery(self):
+    def test_route_report_box_and_real_clone_call_agree_on_clone_delivery(self):
         import tempfile
         import threading
         import wave
-        from unittest.mock import patch
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
         import gradio_client
         import tts
+        from routers import system
         from external_tts_capabilities import build_capability_report
-        from tests.test_external_tts_capabilities import design_parameters, clone_parameters, schema
+        from tests.test_external_tts_capabilities import (design_parameters, clone_parameters, custom_parameters,
+                                                          parameter, schema)
         from tests.test_external_design_preview import RealWorkerClient, WorkerSdk
-        metadata = schema(clone_entries=clone_parameters(optional_clone=True),
-                          design_endpoint="/voice_design", design_entries=design_parameters())
-        report = build_capability_report("http://fixture", metadata)
-        clone_report = report["operations"]["clone"]
-        self.assertEqual("supported", clone_report["status"])
-        self.assertEqual(["speaker", "instruct", "character_style"], clone_report["optional_parameters"])
-        self.assertFalse(clone_report["features"]["per_line_instruct"])
-        self.assertFalse(clone_report["features"]["speaker_name"])
-        script_body = "const report=" + json.dumps(report) + ";\n" + r'''
-const results=document.getElementById('tts-external-capabilities-results');
-assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
-context.renderTtsExternalCapabilitiesReport(report);
-const lines=results.children.map(child=>child.textContent);
-const clone_line=lines.find(line=>line.startsWith('clone:'));
-assert(clone_line);
-assert(clone_line.includes('optional fields speaker, instruct, character_style'));
-assert(clone_line.includes('per-line instruct no'));
-assert(!clone_line.includes('per-line instruct yes'));
-assert(clone_line.includes('speaker name no'));
-assert(!clone_line.includes('speaker name yes'));
-'''
-        self.run_external_capabilities_case(script_body)
+        def optional(name):
+            return parameter(name, "str", default="", use_default=True)
+        all_fields = {"speaker": "Riley", "instruct": "Whispering.", "character_style": "Dry."}
+        # name, schema, delivery box mode, delivery fields the server receives
+        # (None: main's positional v1 call; False: no call reaches the server).
+        cases = (
+            ("all-fields", schema(clone_entries=clone_parameters(optional_clone=True),
+                                  design_endpoint="/voice_design", design_entries=design_parameters()),
+             "supported", all_fields),
+            ("instruct-only", schema(clone_entries=clone_parameters() + [optional("instruct")]),
+             "supported", {"instruct": "Whispering."}),
+            ("speaker-only", schema(clone_entries=clone_parameters() + [optional("speaker")]),
+             "unsupported", {"speaker": "Riley"}),
+            ("instruct-choices", schema(clone_entries=clone_parameters() + [
+                parameter("instruct", "str", default="calm", use_default=True, enum=["calm", "loud"])]),
+             "unsupported", {}),
+            ("v1", schema(), "unsupported", None),
+            ("malformed-clone", {"named_endpoints": {
+                "/generate_custom_voice": {"parameters": custom_parameters()},
+                "/generate_voice_clone": {"parameters": None}}}, "unsupported", False),
+        )
         class CloneEngine:
             _language = "English"
             def __init__(self, client):
@@ -546,28 +548,64 @@ assert(!clone_line.includes('speaker name yes'));
             with wave.open(str(audio), "wb") as handle:
                 handle.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
                 handle.writeframes(b"\0\0" * 240)
-            sdk = WorkerSdk(metadata=metadata, audio_path=audio)
-            client = RealWorkerClient(sdk, root / "transport")
-            engine = CloneEngine(client)
-            config = {"Riley": {"ref_audio": str(reference), "ref_text": "Reference line.",
-                                "character_style": "Dry."}}
-            output = root / "clone-output.wav"
-            with patch.object(gradio_client, "handle_file", lambda path: {
-                    "path": path, "meta": {"_type": "gradio.FileData"}}):
-                success = tts.TTSEngine._external_generate_clone(
-                    engine, "Synthetic clone line.", "Riley", config, str(output))
-            self.assertTrue(success)
-            self.assertEqual(1, len(sdk.calls))
-            args, kwargs = sdk.calls[0]
-            # Main's clone call: declared extras make it keyword form, legacy fields
-            # only; the server's own defaults fill the delivery fields.
-            self.assertEqual((), args)
-            self.assertTrue(kwargs.pop("ref_audio")["path"].endswith("reference.wav"))
-            self.assertEqual({"api_name": "/generate_voice_clone", "ref_text": "Reference line.",
-                              "text": "Synthetic clone line.", "language": "English",
-                              "use_xvector_only": False, "model_size": "1.7B", "max_chunk_chars": 200,
-                              "chunk_gap": 0, "seed": -1}, kwargs)
-            self.assertNotIn("Dry.", kwargs.values())
+            for name, metadata, box_mode, delivery in cases:
+                with self.subTest(name=name):
+                    class Client:
+                        served = metadata
+                        def __init__(self, url, timeout):
+                            self.url = url
+                        def get_capabilities(self):
+                            return build_capability_report(self.url, self.served)
+                        def close(self):
+                            pass
+                    app = FastAPI()
+                    app.include_router(system.router)
+                    with TestClient(app) as http, patch.object(system, 'ExternalTTSClient', Client), \
+                            patch.object(system, 'load_app_config_result', return_value=self.make_config_result()):
+                        response = http.post('/api/tts/external-capabilities', json={'server_index': 0})
+                    self.assertEqual(200, response.status_code)
+                    script_body = ("const response=" + json.dumps(response.json()) + ";\nconst box_mode="
+                                   + json.dumps(box_mode) + ";\n" + r'''
+context.API={post(){return Promise.resolve(response);}};
+await context.checkTtsExternalCapabilities();
+assert.equal(context.getTtsExternalCloneDeliveryMode(),box_mode);
+assert.equal(context.ttsExternalCloneSupportsInstruct(),box_mode==='supported');
+const clone_line=document.getElementById('tts-external-capabilities-results').children.map(child=>child.textContent).find(line=>line.startsWith('clone:'));
+assert(clone_line);
+if(response.capabilities.operations.clone.features){assert(clone_line.includes('per-line instruct '+(box_mode==='supported'?'yes':'no')),clone_line);}
+const note=context.getCloneDeliveryNoteMarkup();
+if(box_mode==='unsupported'){assert.match(note,/This build cannot send clone delivery instructions to an external server/);}
+''')
+                    self.run_external_capabilities_case(script_body)
+                    sdk = WorkerSdk(metadata=metadata, audio_path=audio)
+                    engine = CloneEngine(RealWorkerClient(sdk, root / ("transport-" + name)))
+                    config = {"Riley": {"ref_audio": str(reference), "ref_text": "Reference line.",
+                                        "character_style": " Dry. "}}
+                    with patch.object(gradio_client, "handle_file", lambda path: {
+                            "path": path, "meta": {"_type": "gradio.FileData"}}):
+                        success = tts.TTSEngine._external_generate_clone(
+                            engine, "Synthetic clone line.", "Riley", config, str(root / (name + ".wav")),
+                            instruct_text="  Whispering. ")
+                    if delivery is False:
+                        self.assertFalse(success)
+                        self.assertEqual([], sdk.calls)
+                        continue
+                    self.assertTrue(success)
+                    self.assertEqual(1, len(sdk.calls))
+                    args, kwargs = sdk.calls[0]
+                    if delivery is None:
+                        # Main's v1 request: nine positional fields, nothing else.
+                        self.assertEqual({"api_name": "/generate_voice_clone"}, kwargs)
+                        self.assertTrue(args[0]["path"].endswith("reference.wav"))
+                        self.assertEqual(("Reference line.", "Synthetic clone line.", "English", False, "1.7B",
+                                          200, 0, -1), args[1:])
+                        continue
+                    self.assertEqual((), args)
+                    self.assertTrue(kwargs.pop("ref_audio")["path"].endswith("reference.wav"))
+                    self.assertEqual({"api_name": "/generate_voice_clone", "ref_text": "Reference line.",
+                                      "text": "Synthetic clone line.", "language": "English",
+                                      "use_xvector_only": False, "model_size": "1.7B", "max_chunk_chars": 200,
+                                      "chunk_gap": 0, "seed": -1, **delivery}, kwargs)
 
     def load_external_capabilities_endpoint(self, config_results, client_class):
         system_path = Path(STATIC.parent / 'routers' / 'system.py')
