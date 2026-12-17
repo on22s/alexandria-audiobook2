@@ -206,8 +206,14 @@ const unusable=make_report();
 unusable.operations.clone={status:'supported',endpoint:'/generate_voice_clone',adapter:'adapter-b',parameters:['ref_audio','text'],missing:[],optional_parameters:[],unusable_parameters:['instruct','character_style'],features:{design_preview:false,per_line_instruct:false,speaker_name:false}};
 unusable.operations.custom.features={design_preview:false,per_line_instruct:true,speaker_name:true};
 assert.equal(context.validateTtsExternalCapabilitiesReport(unusable),true);
-context.API={post(){return Promise.resolve({server_index:0,settings:{mode:'external',url:'http://saved.example:7860',external_urls:[],external_timeout_seconds:300},capabilities:unusable});}};
+const record_gets=[];
+context.API={post(){return Promise.resolve({server_index:0,settings:{mode:'external',url:'http://saved.example:7860',external_urls:[],external_timeout_seconds:300},capabilities:unusable});},
+ get(path){record_gets.push(path);return Promise.resolve({mode:'partial'});}};
 await context.checkTtsExternalCapabilities();
+await new Promise(resolve=>setTimeout(resolve,0));
+// The check wrote the server's record, so the box reloads it.
+assert.deepEqual(record_gets,['/api/tts/external-clone-delivery']);
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'partial');
 assert.match(rendered_text(),/clone: status supported; endpoint \/generate_voice_clone; adapter adapter-b; required fields ref_audio, text; missing fields none reported; declared but not usable instruct, character_style; design preview no; per-line instruct no; speaker name no/);
 // Custom dispatches its per-line fields, so Setup reports them.
 const custom_line=document.getElementById('tts-external-capabilities-results').children.map(child=>child.textContent).filter(line=>line.startsWith('custom:')).pop();
@@ -490,7 +496,8 @@ const gets=[];
 context.API.get=async path=>{gets.push(path);if(path==='/api/tts/external-clone-delivery'){return {mode:'unsupported'};}assert.equal(path,'/api/config');return config;};
 vm.runInContext(core.slice(loadStart,loadEnd),context);
 await context.loadConfig();
-await context.loadTtsExternalCloneDeliveryState();
+// setTtsSavedMode, called by loadConfig, asks for the record on its own.
+await new Promise(resolve=>setTimeout(resolve,0));
 document.getElementById=lookup;
 // Loading a saved external configuration asks the server's record.
 assert.deepEqual(gets.slice(0,2),['/api/config','/api/tts/external-clone-delivery']);
