@@ -44,7 +44,7 @@ from xml.sax.saxutils import quoteattr
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from review_startup import (ReviewStartupTrace, CURRENT as REVIEW_STARTUP, read_trace, get_failure_log_path,
-                            record_failure, record_run_event, report_diagnostic_sink_failure)
+                            get_path_free_text, record_failure, record_run_event, report_diagnostic_sink_failure)
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, create_model
 
 from speaker_identity import get_normalized_speaker_label, get_saveable_alias_graph
@@ -7971,6 +7971,34 @@ def _run_claimed_batch_script_job(job, state, log_path, total):
         _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest)
 
 
+def save_batch_bracket_choice(job):
+    """Record a published batch book's admitted bracket choice in its .meta.json (#2987).
+
+    Save As and the running snapshot write the same keys, and loading the book
+    restores them. Other keys of a replaced book's metadata are kept. A default
+    choice on a book without metadata writes nothing. Damaged metadata raises
+    ValueError (or RecursionError when nested too deeply) and is left as found.
+    """
+    path = _saved_book_meta_path(job["safe_stem"])
+    roles = get_bracket_roles(job.get("bracket_roles"))
+    model_system = is_model_system_allowed(job)
+    with file_lock(path):
+        try:
+            meta = json.loads(Path(path).read_bytes())
+        except FileNotFoundError:
+            meta = None
+        if meta is not None and not isinstance(meta, dict):
+            raise ValueError("Saved book metadata is not an object")
+        updated = {key: value for key, value in (meta or {}).items()
+                   if key not in (BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY)}
+        if roles:
+            updated[BRACKET_ROLES_KEY] = roles
+        if model_system:
+            updated[MODEL_SYSTEM_KEY] = True
+        if updated != (meta if meta is not None else {}):
+            atomic_json_write(updated, path, allow_nonatomic_fallback=False)
+
+
 def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest):
     from script_selection_binding import require_unchanged_source
     index = job["index"]
@@ -8018,6 +8046,13 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
     rc, _ = _stream_subprocess_to_logs(
         command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
         log_file=log_path, env=env)
+    if rc == 0:
+        # The child published the script, so its metadata must name the choice it ran with.
+        try:
+            save_batch_bracket_choice(job)
+        except (OSError, ValueError, RecursionError) as error:
+            state["logs"].append(f"[{index + 1}] '{job['safe_stem']}' was saved, but its bracket choice "
+                                 f"was not recorded: {get_path_free_text(error)}")
     if state.get("cancel"):
         state["tasks"][index]["status"] = "cancelled"
     elif rc == 0:

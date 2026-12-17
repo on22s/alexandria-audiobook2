@@ -1057,6 +1057,151 @@ class BatchTests(unittest.TestCase):
                           "book-3.txt": None}, chosen)
 
 
+class BatchOutputTests(unittest.TestCase):
+    """A batch book reloads with the choice it ran with (#2987)."""
+    SCRIPT = [{"speaker": "NARRATOR", "text": "[Hello?]", "instruct": "Read."}]
+    OLD = [{"speaker": "Old", "text": "Old book.", "instruct": "Read."}]
+
+    @contextlib.contextmanager
+    def fixture(self, failing=(), cancelling=()):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            root = Path(tmp)
+            scripts, uploads = root / "scripts", root / "uploads"
+            scripts.mkdir()
+            uploads.mkdir()
+            (root / "api-logs").mkdir()
+            (root / "state.json").write_text('{"active_book_id": "start"}')
+            states = copy.deepcopy(core.process_state)
+            for value in states.values():
+                value["running"] = False
+            paths = {"DATA_DIR": root, "SCRIPTS_DIR": scripts, "UPLOADS_DIR": uploads,
+                     "SCRIPT_PATH": root / "annotated_script.json",
+                     "VOICE_CONFIG_PATH": root / "voice_config.json"}
+            for owner in (core, script, scripts_library):
+                for name, value in paths.items():
+                    if hasattr(owner, name):
+                        stack.enter_context(patch.object(owner, name, str(value)))
+            for key in ("AUDIOBOOK_PATH", "M4B_PATH", "CHUNKS_PATH"):
+                stack.enter_context(patch.object(scripts_library, key, str(
+                    root / Path(getattr(scripts_library, key)).name)))
+            for owner, name, value in (
+                    (core, "process_state", states), (script, "process_state", states),
+                    (scripts_library, "process_state", states),
+                    (core, "_task_claims", {}), (core, "_gpu_leases", {}),
+                    (core, "RUN_HISTORY_DIR", str(root / "run_history")),
+                    (core, "API_LOG_DIR", str(root / "api-logs"))):
+                stack.enter_context(patch.object(owner, name, value))
+
+            def stream(command, *args, **kwargs):
+                if any(name in " ".join(command) for name in failing):
+                    return 1, []
+                Path(command[command.index("--output") + 1]).write_text(json.dumps(self.SCRIPT))
+                if any(name in " ".join(command) for name in cancelling):
+                    states["batch_script"]["cancel"] = True
+                return 0, []
+
+            stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
+            stack.enter_context(patch.object(script, "three_pass_refusal", return_value=None))
+            stack.enter_context(patch.object(script, "load_app_config", return_value={}))
+            stack.enter_context(patch.object(script, "get_active_reasoning_effort", return_value=None))
+            stack.enter_context(patch.object(script, "_get_batch_script_workers", return_value=(1, 100, 4096)))
+            stack.enter_context(patch.object(script, "ensure_ideal_settings",
+                                             return_value=(True, {}, "CPU test provider")))
+            stack.enter_context(patch.object(script, "_stream_subprocess_to_logs", side_effect=stream))
+            api = FastAPI()
+            api.include_router(script.router)
+            api.include_router(scripts_library.router)
+            try:
+                with TestClient(api) as client:
+                    yield root, client, states
+            finally:
+                core.release_pending_task_claims()
+
+    def saved(self, root, name, meta):
+        (root / "scripts" / f"{name}.json").write_text(json.dumps(self.OLD))
+        if meta is not None:
+            (root / "scripts" / f"{name}.meta.json").write_text(
+                meta if isinstance(meta, str) else json.dumps(meta))
+
+    def family(self, root, name):
+        return {path.name: path.read_bytes() for path in (root / "scripts").glob(f"{name}.*")
+                if path.suffix != ".lock"}
+
+    def run_batch(self, client, root, tasks):
+        for task in tasks:
+            (root / "uploads" / task["filename"]).write_text("He waited.\n\n[Hello?]\n\nNothing moved.")
+        response = client.post("/api/generate_script/batch/start",
+                               json={"tasks": tasks, "collision_policy": "replace"})
+        self.assertEqual(200, response.status_code, response.text)
+
+    def view(self, client, name):
+        loaded = client.post("/api/scripts/load", json={"name": name})
+        self.assertEqual(200, loaded.status_code, loaded.text)
+        return client.get("/api/generate_script/bracket_roles").json()
+
+    def test_each_reloaded_book_returns_the_choice_it_ran_with(self):
+        narration = dict.fromkeys(br.BRACKET_SHAPES, "narration")
+        with self.fixture(failing=("fails.txt",)) as (root, client, states):
+            self.saved(root, "replaced", {"book_id": "old", br.BRACKET_ROLES_KEY: {"angle": "system"},
+                                          br.MODEL_SYSTEM_KEY: True})
+            self.saved(root, "cleared", {"book_id": "kept", br.BRACKET_ROLES_KEY: {"square": "speech"}})
+            failed_meta = {"book_id": "old-failed", br.BRACKET_ROLES_KEY: {"double_angle": "speech"}}
+            self.saved(root, "fails", failed_meta)
+            before = self.family(root, "fails")
+            self.run_batch(client, root, [
+                {"filename": "replaced.txt", "bracket_roles": {"square": "speech"}},
+                {"filename": "fresh.txt", "bracket_roles": {"lenticular": "system"}, "model_system": True},
+                {"filename": "cleared.txt"},
+                {"filename": "fails.txt", "bracket_roles": {"square": "system"}},
+                {"filename": "plain.txt"}])
+            self.assertEqual(["done", "done", "done", "failed", "done"],
+                             [task["status"] for task in states["batch_script"]["tasks"]])
+            meta = {path.name: json.loads(path.read_text()) for path in (root / "scripts").glob("*.meta.json")}
+            self.assertEqual({"book_id": "old", br.BRACKET_ROLES_KEY: br.get_bracket_roles({"square": "speech"})},
+                             meta["replaced.meta.json"])
+            self.assertEqual({"book_id": "kept"}, meta["cleared.meta.json"])
+            self.assertNotIn("plain.meta.json", meta)
+            self.assertEqual(before, self.family(root, "fails"))
+            expected = {"replaced": ({**narration, "square": "speech"}, False),
+                        "fresh": ({**narration, "lenticular": "system"}, True),
+                        "cleared": (narration, False),
+                        "fails": ({**narration, "double_angle": "speech"}, False),
+                        "plain": (narration, False)}
+            for name, (roles, model_system) in expected.items():
+                with self.subTest(book=name):
+                    view = self.view(client, name)
+                    self.assertEqual(roles, view["bracket_roles"])
+                    self.assertEqual(model_system, view.get(br.MODEL_SYSTEM_KEY, False))
+
+    def test_a_book_published_as_cancel_arrives_keeps_its_choice(self):
+        with self.fixture(cancelling=("late.txt",)) as (root, client, states):
+            self.run_batch(client, root, [{"filename": "late.txt", "bracket_roles": {"angle": "speech"}}])
+            self.assertEqual(["cancelled"], [task["status"] for task in states["batch_script"]["tasks"]])
+            states["batch_script"]["cancel"] = False
+            self.assertEqual({**dict.fromkeys(br.BRACKET_SHAPES, "narration"), "angle": "speech"},
+                             self.view(client, "late")["bracket_roles"])
+
+    def test_damaged_metadata_is_left_as_found_and_reported(self):
+        with self.fixture() as (root, client, states):
+            self.saved(root, "damaged", "not json")
+            self.saved(root, "listed", '["not", "an", "object"]')
+            self.saved(root, "folder", None)
+            (root / "scripts" / "folder.meta.json").mkdir()
+            self.saved(root, "nested", "[" * 100000 + "]" * 100000)
+            self.run_batch(client, root, [{"filename": f"{name}.txt", "bracket_roles": {"square": "speech"}}
+                                          for name in ("damaged", "listed", "folder", "nested")])
+            self.assertEqual(["done"] * 4, [task["status"] for task in states["batch_script"]["tasks"]])
+            self.assertEqual("not json", (root / "scripts" / "damaged.meta.json").read_text())
+            self.assertEqual('["not", "an", "object"]', (root / "scripts" / "listed.meta.json").read_text())
+            self.assertEqual([], list((root / "scripts" / "folder.meta.json").iterdir()))
+            logs = "\n".join(states["batch_script"]["logs"])
+            self.assertEqual("[" * 100000 + "]" * 100000,
+                             (root / "scripts" / "nested.meta.json").read_text())
+            for name in ("damaged", "listed", "folder", "nested"):
+                self.assertIn(f"'{name}' was saved, but its bracket choice was not recorded", logs)
+            self.assertNotIn(str(root), logs)
+
+
 class BatchSizingTests(unittest.TestCase):
     def test_sizing_counts_each_book_with_its_own_choice(self):
         source = ("He waited by the door.\n\n[Hello?]\n\nNothing moved.\n\n"
