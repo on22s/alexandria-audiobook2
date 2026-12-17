@@ -7977,7 +7977,7 @@ def save_batch_bracket_choice(job):
     Save As and the running snapshot write the same keys, and loading the book
     restores them. Other keys of a replaced book's metadata are kept. A default
     choice on a book without metadata writes nothing. Damaged metadata raises
-    ValueError and is left as found.
+    ValueError (or RecursionError when nested too deeply) and is left as found.
     """
     path = _saved_book_meta_path(job["safe_stem"])
     roles = get_bracket_roles(job.get("bracket_roles"))
@@ -8050,7 +8050,7 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
         # The child published the script, so its metadata must name the choice it ran with.
         try:
             save_batch_bracket_choice(job)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, RecursionError) as error:
             state["logs"].append(f"[{index + 1}] '{job['safe_stem']}' was saved, but its bracket choice "
                                  f"was not recorded: {get_path_free_text(error)}")
     if state.get("cancel"):

@@ -1187,14 +1187,17 @@ class BatchOutputTests(unittest.TestCase):
             self.saved(root, "listed", '["not", "an", "object"]')
             self.saved(root, "folder", None)
             (root / "scripts" / "folder.meta.json").mkdir()
+            self.saved(root, "nested", "[" * 100000 + "]" * 100000)
             self.run_batch(client, root, [{"filename": f"{name}.txt", "bracket_roles": {"square": "speech"}}
-                                          for name in ("damaged", "listed", "folder")])
-            self.assertEqual(["done"] * 3, [task["status"] for task in states["batch_script"]["tasks"]])
+                                          for name in ("damaged", "listed", "folder", "nested")])
+            self.assertEqual(["done"] * 4, [task["status"] for task in states["batch_script"]["tasks"]])
             self.assertEqual("not json", (root / "scripts" / "damaged.meta.json").read_text())
             self.assertEqual('["not", "an", "object"]', (root / "scripts" / "listed.meta.json").read_text())
             self.assertEqual([], list((root / "scripts" / "folder.meta.json").iterdir()))
             logs = "\n".join(states["batch_script"]["logs"])
-            for name in ("damaged", "listed", "folder"):
+            self.assertEqual("[" * 100000 + "]" * 100000,
+                             (root / "scripts" / "nested.meta.json").read_text())
+            for name in ("damaged", "listed", "folder", "nested"):
                 self.assertIn(f"'{name}' was saved, but its bracket choice was not recorded", logs)
             self.assertNotIn(str(root), logs)
 
