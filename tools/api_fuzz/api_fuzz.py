@@ -1850,6 +1850,10 @@ def run_sandbox_selftest(check) -> None:
             s_.close()
         import shutil
         for d in (base, *hidden_dirs):
+            try:
+                sb._make_removable(str(d))  # a failed cleanup case can leave locked folders behind
+            except OSError:
+                pass
             shutil.rmtree(d, ignore_errors=True)
 
 
