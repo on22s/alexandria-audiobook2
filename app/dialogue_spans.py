@@ -2092,9 +2092,15 @@ _REPLY_SUBJECT_PRONOUNS = frozenset(
 _REPLY_NAME_PARTICLES = frozenset(
     "de da di do du del della dei der den des van von ten ter zu bin ibn al el "
     "la le y e of".split())
-_REPLY_NON_NAME_WORDS = (_DASH_TAG_STOPWORDS | _REPLY_NAME_PARTICLES | _REPLY_SUBJECT_PRONOUNS
+# Capitalized words that are not a person: articles the stopword list lacks,
+# objects, numbers, days and months ("repeated Tuesday.", "said Nothing.").
+_REPLY_NON_NAME_WORDS = (_DASH_TAG_STOPWORDS | _DASH_TAG_OBJECTS | _REPLY_NAME_PARTICLES
+                         | _REPLY_SUBJECT_PRONOUNS
                          | frozenset("die das dem ein eine einen einem einer eines het een "
-                                     "les un une lo gli il i".split()))
+                                     "les un une lo gli il i yes okay one two three four five "
+                                     "six seven eight nine ten monday tuesday wednesday thursday "
+                                     "friday saturday sunday january february march april may "
+                                     "june july august september october november december".split()))
 _REPLY_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 _REPLY_SPACE = re.compile(r"[ \t]+|[ \t]*\r?\n[ \t]*")
 _REPLY_NEXT_SENTENCE = re.compile(
@@ -2132,10 +2138,11 @@ def _read_reply_attribution(text, start, limit):
     sentence mark followed by space or the paragraph end. Only titles on
     `_REPLY_DOTTED_TITLES` may carry a period inside it. The subject is a
     pronoun from `_REPLY_SUBJECT_PRONOUNS` or a name with no determiner or
-    particle. After an inverted name ("said Vale."), the period could still
-    belong to an unlisted abbreviation, so `name_end` is "titled" or
-    "untitled" there and the caller must confirm what follows. It is None
-    after a pronoun or a verb.
+    particle: one word, or up to three after a listed title. After an
+    inverted name ("said Vale."), the period could still belong to an
+    unlisted abbreviation, so `name_end` is "titled" or "untitled" there and
+    the caller must confirm what follows. It is None after a pronoun or a
+    verb.
     """
     pos, titles = start, 0
     while True:
@@ -2177,8 +2184,11 @@ def _read_reply_attribution(text, start, limit):
         return None
     if len(words) == 1 and words[0].casefold() in _REPLY_SUBJECT_PRONOUNS:
         return end, None
+    # A capitalized phrase can be a place or a label ("said West Pier.").
+    # Without a listed title, the name is one word.
     names = words[titles:]
     if (not all(word.endswith(".") for word in words[:titles])
+            or (not titles and len(names) != 1)
             or any(word.endswith(".") for word in names) or not _is_reply_name(names)):
         return None
     if not inverted:
