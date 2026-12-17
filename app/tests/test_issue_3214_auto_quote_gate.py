@@ -2495,6 +2495,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                                 ("‘Hi,’she said. She turned. ‘…?’ He left.", "ambiguous"),
                                 ("'Hi,'she said. She turned. '…?' He left.", "ambiguous"),
                                 ("‘— ‘Ello. She said ‘no ‘…?’ He left.", "ambiguous"),
+                                # one candidate is ambiguous and a later one is a sure elision
+                                ("‘— ‘Ello. She said ‘no. ‘…?’ He left.", "ambiguous"),
                                 ("‘Ello. ‘Yes’ she said. ‘run’ “go” She turned. ‘…?’ He left.", "ambiguous"),
                                 ("‘Scuse me. She said ‘…?’s all.", ""),
                                 ("'Scuse me. She said '…?'s all.", "")):

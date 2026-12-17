@@ -3497,20 +3497,23 @@ def _get_auto_pause_singles(text, singles):
 def _get_pause_elision(text, start, end):
     """-> "elided", "ambiguous" or "": does an elided word (`‘Tis`, `'Scuse`) open no quote around the single pause at `start`..`end` (#3322)?
 
-    One decision, made from the scanner's own pairing of the whole chunk
-    (Rule 15). The pause is masked and `_scan_single_quoted_speech_spans`
-    pairs every other mark, before and after it. A mark glued to a word in
-    the pause's paragraph is an elided word only if that scan leaves it
-    unpaired: a closer after the pause (`'Listen … '…?' and left.'`) pairs it
-    and the scanner's reading stands. "ambiguous" means more than one pairing
-    fits, so the caller keeps the ordinary reading of everything but the pause:
-    - the scan skipped the mark inside another failed range;
+    One decision, made from the scanner's own pairing (Rule 15). The pause is
+    masked, and `_scan_single_quoted_speech_spans` pairs each opener in the
+    pause's paragraph as a top-level quote over the rest of the chunk, before
+    and after the pause. A closer after the pause (`'Listen … '…?' and
+    left.'`) pairs the opener, and the scanner's reading stands. A mark glued
+    to a word (a listed elision, or a Latin letter with a sentence end before
+    the pause) that stays unpaired is an elided word. "ambiguous" means more
+    than one pairing fits, so the caller keeps the ordinary reading of
+    everything but the pause:
     - the scan recorded an ambiguous mark (a possessive) in its range;
     - a quote opened after the mark and before the pause closes after it, so
       the mark could close there instead (`‘Ello. She said ‘no. ‘…?’ she left.’`);
     - a mark of its kind after `,`, `!` or `?` is glued to the next word,
       a closer typo or an apostrophe (`‘Hi,’she`, and the straight `'she`
-      of `'Hi,'she` as the candidate itself).
+      of `'Hi,'she` as the candidate itself);
+    - another opener that is no elided word also stays unpaired, so the pause
+      may sit in its speech (`‘— ‘Ello. She said ‘no ‘…?’`).
     A pause whose closer the scanner would not close (`'…?'s`) is no pause here.
     """
     if not _record_single_quote_closer(text, end):
@@ -3518,29 +3521,34 @@ def _get_pause_elision(text, start, end):
     paragraphs = [m.end() for m in _BLANK_LINE.finditer(text, 0, start)]
     first = paragraphs[-1] if paragraphs else 0
     masked = text[:start] + "…" * (end + 1 - start) + text[end + 1:]
-    spans, failed, ambiguous, _elisions, _settled = _scan_single_quoted_speech_spans(masked)
-    paired = {span[0] for span in spans}
-    ranges = dict(failed)
-    verdict = ""
+    verdicts = set()
     for position in range(first, start):
         mark = text[position]
-        if (mark not in _SINGLE_QUOTE_OPEN_CLOSE or position in paired
-                or not _is_single_quote_opener(masked, position)
-                or not (_STRAIGHT_SINGLE_ELISION.match(text, position + 1)
-                        or (_ELIDED_WORD_START.match(text, position + 1)
-                            and _ELIDED_SENTENCE_END.search(text, position + 1, start)))):
+        if mark not in _SINGLE_QUOTE_OPEN_CLOSE or not _is_single_quote_opener(masked, position):
             continue
-        limit = ranges.get(position)
+        _spans, failed, ambiguous, _elisions, _settled = _scan_single_quoted_speech_spans(
+            " " * position + masked[position:])
+        limit = dict(failed).get(position)
+        if limit is None:
+            continue
+        if not (_STRAIGHT_SINGLE_ELISION.match(text, position + 1)
+                or (_ELIDED_WORD_START.match(text, position + 1)
+                    and _ELIDED_SENTENCE_END.search(text, position + 1, start))):
+            verdicts.add("open")
+            continue
         closer = _SINGLE_QUOTE_OPEN_CLOSE[mark]
-        if (limit is None or any(position < index < limit for index in ambiguous)
+        if (any(position < index < limit for index in ambiguous)
                 or any(text[index - 1] in ",!?" and text[index + 1:index + 2].isalpha()
                        for index in range(position, start) if text[index] == closer)
                 or any(position < span[0] < start and span[3] > end for span in
-                       _scan_single_quoted_speech_spans(masked[:position] + " " + masked[position + 1:limit])[0])):
-            verdict = "ambiguous"
-            continue
-        return "elided"
-    return verdict
+                       _scan_single_quoted_speech_spans(" " * (position + 1) + masked[position + 1:limit])[0])):
+            verdicts.add("ambiguous")
+        else:
+            verdicts.add("elided")
+    # One ambiguous reading leaves the whole decision to main, whatever the order.
+    if "ambiguous" in verdicts or {"open", "elided"} <= verdicts:
+        return "ambiguous"
+    return "elided" if "elided" in verdicts else ""
 
 
 def _get_complete_pause_reading(text, ordinary, singles, before, after):
