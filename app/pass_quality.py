@@ -3623,9 +3623,9 @@ def _get_pause_elisions(text):
                 continue
             limit, ambiguous = pairing
             closer = _SINGLE_QUOTE_OPEN_CLOSE[text[position]]
-            if not (_STRAIGHT_SINGLE_ELISION.match(text, position + 1)
-                    or (_ELIDED_WORD_START.match(text, position + 1)
-                        and _ELIDED_SENTENCE_END.search(text, position + 1, start) and is_ended(limit, closer))):
+            # `hoped` already holds the listed words and the ended speeches.
+            if position not in hoped or not (_STRAIGHT_SINGLE_ELISION.match(text, position + 1)
+                                             or _ELIDED_SENTENCE_END.search(text, position + 1, start)):
                 verdicts.add("open")
             elif (ambiguous
                   or any(masked[index] == closer for index in glued[
