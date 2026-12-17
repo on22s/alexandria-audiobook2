@@ -931,9 +931,12 @@ class EndToEndTests(unittest.TestCase):
         # Step 1's real total (1) is known from the start, Steps 2/3 still the
         # plan's 9 each; Step 2's real total (1) replaces its 9 when it starts;
         # Step 3's likewise
-        self.assertIn("(Step 1 of 3, 1 of 19 model calls done)", etas[0])
-        self.assertIn("(Step 2 of 3, 2 of 11 model calls done)", etas[1])
-        self.assertIn("(Step 3 of 3, 3 of 3 model calls done)", etas[2])
+        # Each line counts its own step's units; provider requests are a
+        # separate number (#3337). The tail's fraction still spans all steps.
+        self.assertIn("(Step 1 of 3, 1 of 1 chunk done, 1 provider request this run)", etas[0])
+        self.assertIn("(Step 2 of 3, 1 of 1 window done, 2 provider requests this run)", etas[1])
+        self.assertIn("(Step 3 of 3, 1 of 1 window done, 3 provider requests this run)", etas[2])
+        self.assertEqual(["0.053", "0.182", "1.000"], [tail.group(2) for tail in tails])
         self.assertEqual("1.000", tails[2].group(2))
         self.assertEqual("0", tails[2].group(1))
         no_plan = io.StringIO()
@@ -945,12 +948,12 @@ class EndToEndTests(unittest.TestCase):
 
     def test_eta_line_is_what_the_endpoint_parses(self):
         p = tp.RunProgress({1: 2, 2: 4, 3: 4})
-        p.set_total(1, 2); p.note_call_started(); p.started -= 30; p.note_done(1)
-        line = p.eta_line(1, now=p.started + 30)
+        p.set_total(1, 2); p.note_call_started(1); p.step_started[1] -= 30; p.note_done(1)
+        line = p.eta_line(1, now=p.step_started[1] + 30)
         import core
         m = core._ETA_LINE_RE.match(line)
         self.assertIsNotNone(m, line)
-        self.assertEqual("about 4m 30s left (Step 1 of 3, 1 of 10 model calls done)", m.group(1))
+        self.assertEqual("about 4m 30s left (Step 1 of 3, 1 of 2 chunks done)", m.group(1))
         self.assertEqual(("270", "0.100"), (m.group(2), m.group(3)))
         self.assertEqual({1: 3, 2: 5, 3: 4}, tp.planned_calls_from_preflight({"requests": [
             {"stage": "segment"}] * 3 + [{"stage": "segment_context_rescue"}] * 2

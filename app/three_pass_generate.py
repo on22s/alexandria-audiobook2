@@ -42,7 +42,8 @@ from generate_script import (call_llm_for_entries, get_chunk_rejection_evidence,
                              split_into_chunk_records,
                              get_preprocessed_source, LLMGenParams,
                              split_failed_chunk, is_trigram_only_near_miss,
-                             ensure_run_request_params, validate_generation_output_path)
+                             ensure_run_request_params, validate_generation_output_path,
+                             print_pronunciation_rule_losses)
 from dialogue_spans import PAIRED, apply_dialogue_map, is_inch_mark
 from bracket_roles import (MODEL_SYSTEM_KEY, SYSTEM_SPEAKER, get_bracket_paragraphs,
                            get_bracket_role_rows, get_bracket_roles, is_bracket_system_row,
@@ -2214,7 +2215,7 @@ def planned_calls_from_preflight(report):
 
 
 def plan_line(planned):
-    return (f"Plan: Step 1 ~ {planned[1]} model calls, Step 2 ~ {planned[2]} windows, "
+    return (f"Plan: Step 1 ~ {planned[1]} chunks, Step 2 ~ {planned[2]} windows, "
             f"Step 3 ~ {planned[3]} windows")
 
 
@@ -2228,24 +2229,33 @@ def format_duration(seconds):
 
 
 class RunProgress:
-    """Where the run is in model calls, and the ETA it prints after every
-    finished unit. One estimate for the whole job (Rule 15): the pipeline is
-    the only thing that knows the plan, the actual counts as each pass
-    starts, and when the first call went out. Average seconds per call so
-    far, over the calls left - an estimate, and the line says "about".
-    Restored work counts toward completion, but only newly completed work is
-    paired with this run's elapsed interval to estimate its rate.
+    """Where the run is, and the ETA it prints after every finished unit.
+    One estimate for the whole job (Rule 15): the pipeline is the only thing
+    that knows the plan, the actual counts as each pass starts, and when each
+    step's first request went out. A unit is a Step 1 chunk or a Step 2/3
+    window, not a provider request: a retried unit is still one unit, so the
+    line reports this run's provider requests as a separate number (#3337).
 
-    `planned` = {step: predicted calls} from the preflight; each step's actual
+    Each step has its own rate, seconds per unit measured on units finished
+    in this run, because a Step 3 window costs a different amount than a
+    Step 2 window. A step with no measured unit yet borrows the rate of the
+    step being reported, else the latest measured one: an estimate, and the
+    line says "about". Restored work counts toward completion but never
+    toward a rate.
+
+    `planned` = {step: predicted units} from the preflight; each step's actual
     total replaces its estimate when known (set_total). Quote-mark chunks are
-    not calls. The machine-readable tail is what core._compute_eta reads."""
+    not units. The machine-readable tail is what core._compute_eta reads."""
+
+    UNITS = {1: ("chunk", "chunks"), 2: ("window", "windows"), 3: ("window", "windows")}
 
     def __init__(self, planned):
         self.planned = dict(planned)
         self.totals = {}
         self.done = {1: 0, 2: 0, 3: 0}
         self.restored_done = {1: 0, 2: 0, 3: 0}
-        self.started = None
+        self.step_started = {}
+        self.last_done_at = {}
 
     def set_total(self, step, total):
         self.totals[step] = total
@@ -2254,26 +2264,46 @@ class RunProgress:
         self.done[step] = count
         self.restored_done[step] = count
 
-    def note_call_started(self):
-        if self.started is None:
-            self.started = time.time()
+    def note_call_started(self, step):
+        self.step_started.setdefault(step, time.time())
 
     def note_done(self, step):
         self.done[step] += 1
+        self.last_done_at[step] = time.time()
+
+    def total_for(self, step):
+        return max(self.totals.get(step, self.planned.get(step, 0)), self.done[step])
 
     def total_calls(self):
-        return sum(self.totals.get(step, self.planned.get(step, 0)) for step in (1, 2, 3))
+        return sum(self.total_for(step) for step in (1, 2, 3))
 
-    def eta_line(self, step, now=None):
+    def get_step_rate(self, step, now, current):
+        """Seconds per unit finished in this run, or None before the first.
+        The current step is timed to now; any other to its last finished unit."""
+        measured = self.done[step] - self.restored_done[step]
+        if not measured or step not in self.step_started:
+            return None
+        until = now if step == current else self.last_done_at[step]
+        return max(0.0, until - self.step_started[step]) / measured
+
+    def eta_line(self, step, now=None, requests=None):
+        now = now if now is not None else time.time()
         done = sum(self.done.values())
         total = max(self.total_calls(), done)
         fraction = done / total if total else 1.0
-        elapsed = ((now if now is not None else time.time()) - self.started
-                   if self.started is not None else 0.0)
-        measured_done = done - sum(self.restored_done.values())
-        remaining = (elapsed / measured_done) * (total - done) if measured_done else 0.0
+        rates = {s: self.get_step_rate(s, now, step) for s in (1, 2, 3)}
+        fallback = rates[step]
+        if fallback is None:
+            fallback = next((rates[s] for s in (3, 2, 1) if rates[s] is not None), 0.0)
+        remaining = sum((rates[s] if rates[s] is not None else fallback)
+                        * (self.total_for(s) - self.done[s]) for s in (1, 2, 3))
+        singular, plural = self.UNITS[step]
+        step_total = self.total_for(step)
+        counts = f"{self.done[step]} of {step_total} {singular if step_total == 1 else plural} done"
+        if requests is not None:
+            counts += f", {requests} provider request{'' if requests == 1 else 's'} this run"
         return (f"ETA: about {format_duration(remaining)} left "
-                f"(Step {step} of 3, {done} of {total} model calls done) "
+                f"(Step {step} of 3, {counts}) "
                 f"[eta_seconds={int(round(remaining))} fraction={fraction:.3f}]")
 
 
@@ -4560,6 +4590,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     model_number = sum(needs_model[:chunks_done])
     bracket_totals = {"applied": 0, "unapplied": 0}
     for i in range(chunks_done, len(chunks)):
+        chunk_start = time.time()
         sink = []
         failures = []
         blockers = []
@@ -4574,7 +4605,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         if not source_cut and not by_marks:
             announce_step(1, "chunk", model_number, model_total)
             if progress:
-                progress.note_call_started()
+                progress.note_call_started(1)
         seg = []
         if source_cut:
             failures.append({source_cut["code"]})
@@ -4610,13 +4641,6 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                   flush=True)
         if source_cut:
             print(f"Step 1 (split): chunk {i + 1}: {source_cut['message']}", flush=True)
-        elif by_marks:
-            print(f"Step 1 ({STEP_NAMES[1]}): chunk {i + 1} resolved from quote marks", flush=True)
-        else:
-            finish_step(1, "chunk", model_number, model_total, "from the model")
-        if progress and not source_cut and not by_marks:
-            progress.note_done(1)
-            print(progress.eta_line(1), flush=True)
         for attempt in attempts[observed_attempts:]:
             attempt.setdefault("pass", "segment")
         observed_attempts = len(attempts)
@@ -4635,6 +4659,19 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 blockers = [attempts[-1]]
             # Rescue observers already updated the reasoning allowance live.
             observed_attempts = len(attempts)
+        # A chunk is done only once its rows are accepted, after any rescue (#3297).
+        if source_cut:
+            pass
+        elif not seg:
+            print(f"Step 1 ({STEP_NAMES[1]}): chunk {f'{model_number}/{model_total}' if not by_marks else i + 1} "
+                  f"failed after {time.time() - chunk_start:.1f}s; not counted as done", flush=True)
+        elif by_marks:
+            print(f"Step 1 ({STEP_NAMES[1]}): chunk {i + 1} resolved from quote marks", flush=True)
+        else:
+            finish_step(1, "chunk", model_number, model_total, "from the model")
+            if progress:
+                progress.note_done(1)
+                print(progress.eta_line(1, requests=len(attempts)), flush=True)
         resolutions.append(sink[-1] if sink else ("clean" if seg else "fail"))
         if not seg:
             if not blockers:
@@ -4856,7 +4893,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 part += 1
                 announce_step(2, "window", window_number, window_total, part)
                 if progress:
-                    progress.note_call_started()
+                    progress.note_call_started(2)
                 try:
                     attempt_start = len(attempts)
                     in_flight["current"], in_flight["attempt_start"] = current, attempt_start
@@ -4949,7 +4986,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             finish_step(2, "window", window_number, window_total, "speakers assigned")
             if progress:
                 progress.note_done(2)
-                print(progress.eta_line(2), flush=True)
+                print(progress.eta_line(2, requests=len(attempts)), flush=True)
     except PassExhausted as exc:
         elapsed_s["attribute"] = attr_base + time.time() - attr_start
         passes["attribute"] = {"elapsed_s": round(elapsed_s["attribute"], 3),
@@ -5046,7 +5083,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             part += 1
             announce_step(3, "window", window_number, window_total, part)
             if progress:
-                progress.note_call_started()
+                progress.note_call_started(3)
             new_annotated = instruct_batch(
                 client, model_name, batch, request_params, neighbor_contexts=contexts,
                 exhaustion_sink=exhausted,
@@ -5092,10 +5129,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         finish_step(3, "window", window_number, window_total, "delivery notes written")
         if progress:
             progress.note_done(3)
-            print(progress.eta_line(3), flush=True)
+            print(progress.eta_line(3, requests=len(attempts)), flush=True)
             instruction_progress_reported = True
     if progress and not instruction_progress_reported:
-        print(progress.eta_line(3), flush=True)
+        print(progress.eta_line(3, requests=len(attempts)), flush=True)
     elapsed_s["instruct"] = inst_base + time.time() - inst_start
     passes["instruct"] = {"elapsed_s": round(elapsed_s["instruct"], 3),
                           "status": ("incomplete" if any(
@@ -6288,11 +6325,12 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         refuse(blocker)
     if active_run_id is not None:
         from script_selection_binding import publish_generated_script
-        publish_generated_script(data_dir, args.active_book_token, args.input_file,
-                                 args.active_source_sha256, script_bytes,
-                                 expected_run_id=args.active_run_id,
-                                 complete_manifest=True,
-                                 before_replace=require_source_unchanged)
+        published = publish_generated_script(data_dir, args.active_book_token, args.input_file,
+                                             args.active_source_sha256, script_bytes,
+                                             expected_run_id=args.active_run_id,
+                                             complete_manifest=True,
+                                             before_replace=require_source_unchanged)
+        print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
     else:
         if args.batch_backup_output and os.path.exists(output_path):
             backup = backup_file_with_timestamp(output_path)
@@ -6306,10 +6344,11 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             manifest_bytes = json.dumps(
                 get_completed_three_pass_manifest(manifest, run_id, script_bytes),
                 ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
-            publish_active_cli_generation(
+            published = publish_active_cli_generation(
                 data_dir, script_bytes, args.input_file, publish_source_sha256,
                 expected_token=cli_token, before_replace=require_source_unchanged,
                 extra_replacements={manifest_rel: manifest_bytes})
+            print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
         else:
             atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
                               newline="\n", before_replace=require_source_unchanged)
