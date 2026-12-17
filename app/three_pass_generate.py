@@ -2239,9 +2239,8 @@ class RunProgress:
     Each step has its own rate, seconds per unit measured on units finished
     in this run, because a Step 3 window costs a different amount than a
     Step 2 window. A step with no measured unit yet borrows the rate of the
-    step being reported, else the latest measured one: an estimate, and the
-    line says "about". Restored work counts toward completion but never
-    toward a rate.
+    step being reported: an estimate, and the line says "about". Restored
+    work counts toward completion but never toward a rate.
 
     `planned` = {step: predicted units} from the preflight; each step's actual
     total replaces its estimate when known (set_total). Quote-mark chunks are
@@ -2296,9 +2295,9 @@ class RunProgress:
         total = max(self.total_calls(), done)
         fraction = done / total if total else 1.0
         rates = {s: self.get_step_rate(s, now, step) for s in (1, 2, 3)}
-        fallback = rates[step]
-        if fallback is None:
-            fallback = next((rates[s] for s in (3, 2, 1) if rates[s] is not None), 0.0)
+        # Every line follows a unit finished in this run, except the final
+        # one, which has nothing left to price.
+        fallback = rates[step] if rates[step] is not None else 0.0
         remaining = sum((rates[s] if rates[s] is not None else fallback)
                         * (self.total_for(s) - self.done[s]) for s in (1, 2, 3))
         singular, plural = self.UNITS[step]
@@ -4665,7 +4664,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             observed_attempts = len(attempts)
         # A chunk is done only once its rows are accepted, after any rescue (#3297).
         if source_cut:
-            pass
+            pass  # The cut plan's message above already says why.
         elif not seg:
             print(f"Step 1 ({STEP_NAMES[1]}): chunk {f'{model_number}/{model_total}' if not by_marks else i + 1} "
                   f"failed after {time.time() - chunk_start:.1f}s; not counted as done", flush=True)
