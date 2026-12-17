@@ -5964,8 +5964,11 @@ _SKIP_PLAIN_PUNCTUATION = frozenset(".,!?;:()\u2026")
 _SKIP_PLAIN_WHITESPACE = frozenset(" \t\n\r")
 _SKIP_APOSTROPHES = frozenset("'\u2019")
 _SKIP_LETTERS = ("Lu", "Ll", "Lt", "Lo")
-# Letters drawn as an apostrophe or a raised half ring.
-_SKIP_QUOTE_LIKE_LETTERS = frozenset("\ua78b\ua78c\u1421\u1422\u1423")
+# Letters drawn like quote marks or dashes: the saltillo pair and the
+# Canadian syllabics finals U+141E-U+142A (acute, grave, half rings,
+# double strokes, a horizontal stroke) and the Devanagari headstroke.
+_SKIP_QUOTE_LIKE_LETTERS = frozenset(
+    "\ua78b\ua78c\ua8fb" + "".join(chr(code) for code in range(0x141E, 0x142B)))
 
 
 def _get_skip_char_kinds(text, *, composed=False):

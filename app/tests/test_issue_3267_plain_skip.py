@@ -448,6 +448,12 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
             with self.subTest(source=source):
                 self._assert_missing_entries(source)
                 self.doCleanups()
+        # Round 11: Canadian syllabics finals drawn like quote marks or a dash.
+        for mark in ("\u1426", "\u141f", "\u1420", "\u1425", "\u1428"):
+            source = f"Nia called {mark}Bring the rope.{mark} The shutters rattled."
+            with self.subTest(source=source):
+                self._assert_missing_entries(source)
+                self.doCleanups()
         # A hyphen inside a word, an explanatory colon and a parenthetical
         # aside still save exactly.
         for source in ("The well-known road was empty.", "Mira said nothing: the house was empty.",
@@ -484,7 +490,8 @@ class SkipAllowListTests(unittest.TestCase):
     def test_quote_like_letters_and_marks_are_refused(self):
         # Letters whose names describe a quote, apostrophe or comma shape are
         # refused even though they are letters; letters only carrying a comma are not.
-        shape = re.compile(r"QUOTATION|APOSTROPHE|COMMA|PRIME|SALTILLO|GERESH|GERSHAYIM|HALF RING")
+        shape = re.compile(r"QUOTATION|APOSTROPHE|COMMA|PRIME|SALTILLO|GERESH|GERSHAYIM|HALF RING"
+                           r"|ACUTE|GRAVE|STROKE")
         saved = []
         for code_point in range(0x10000):
             char = chr(code_point)
