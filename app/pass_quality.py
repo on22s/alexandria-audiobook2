@@ -3634,16 +3634,15 @@ def _get_pause_elisions(text):
     breaks = [m.end() for m in _BLANK_LINE.finditer(text)]
     for start, end in pauses:
         first = breaks[bisect.bisect_right(breaks, start) - 1] if breaks and breaks[0] <= start else 0
-        # Only an opener whose range reaches the pause could wrap it, and no
-        # range runs past 500 characters.
+        # Only an opener whose range reaches the pause could wrap it. No range
+        # runs past 500 characters or past its paragraph.
         first = max(first, start - _SINGLE_QUOTE_MAX_SPAN)
-        sure = [position for position in hopeful[bisect.bisect_left(hopeful, first):bisect.bisect_left(hopeful, start)]
-                if start < get_limit(position)]
+        sure = hopeful[bisect.bisect_left(hopeful, first):bisect.bisect_left(hopeful, start)]
         if not sure:
             continue
         hoped = set(sure)
         others = [position for position in openers[bisect.bisect_left(openers, first):bisect.bisect_left(openers, start)]
-                  if position not in hoped and start < get_limit(position)]
+                  if position not in hoped]
         verdicts = set()
         # The hopeful openers first: the others only add "open", which matters
         # only beside an elided word. Stop once the result is settled.
