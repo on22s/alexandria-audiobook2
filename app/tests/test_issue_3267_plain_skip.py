@@ -355,8 +355,11 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                          ("\ua78c", "'"), ("\u02ca", "´"), ("\u02cb", "`"), ("\u0384", "´"), ("\u02c8", "'"))
 
     def test_skip_counts_unicode_equivalents_of_known_marks(self):
+        # The last template has two marks that each pass word evidence alone:
+        # only the count refuses it, as it refuses two canonical contractions.
         templates = ("The log reads it{0}Stop now. Stay here{1}ll be written below.",
-                     "Mira said {0}Turn at the signal.{1} Dan walked away.")
+                     "Mira said {0}Turn at the signal.{1} Dan walked away.",
+                     "We{0}ll stop here if you{1}re ready.")
         for equivalent, canonical in self._EQUIVALENT_MARKS:
             for template in templates:
                 # The canonical spelling already refuses; each alias must too.
