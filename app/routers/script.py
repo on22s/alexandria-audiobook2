@@ -69,7 +69,7 @@ from bracket_roles import (BRACKET_ROLES, BRACKET_ROLES_KEY, BRACKET_SHAPES, MOD
                            get_bracket_role_rows, get_bracket_roles,
                            get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
                            is_model_system_allowed, is_segment_type_allowed)
-from script_preflight import _APOSTROPHE_VARIANTS, audit_unicode_text
+from script_preflight import audit_unicode_text
 from source_normalization import normalize_known_source_corruptions
 from three_pass_generate import (_load_three_pass_checkpoint,
                                   build_attribute_request,
@@ -118,7 +118,7 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (_PAIRED_QUOTE_CHARS, analyze_outer_quote_regions, get_checkpoint_segment_cut,
+from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut,
                           get_segment_chunk_quality, get_system_mask_views,
                           get_system_quote_analysis,
                           index_head_check,
@@ -5956,56 +5956,69 @@ def _is_skip_word_apostrophe(word, index):
                 or _SKIP_ELISION.fullmatch(stem))
 
 
-# Apostrophe look-alikes with no decomposition to a shared mark: comma
-# forms at any position, and accent forms only where they stand alone.
-# Equivalents such as Greek varia and oxia are reached through normal forms.
-_SKIP_COMMA_MARK_NAMES = ("COMMA ABOVE", "TURNED COMMA", "REVERSED COMMA", "KORONIS", "PSILI",
-                          "DASIA", "HALF RING")
-_SKIP_ACCENT_MARK_NAMES = ("GRAVE ACCENT", "ACUTE ACCENT", "TONOS", "DIALYTIKA", "VERTICAL LINE")
+# Skip may save unmarked text as one narration row (#3267). This is an allow
+# list, not a list of quote look-alikes: any other character, in the source
+# or its NFKC form, keeps the gate's refusal.
+_SKIP_PLAIN_PUNCTUATION = frozenset(".,!?;:-()\u2026\u2013\u2014")
+_SKIP_PLAIN_CONTROLS = frozenset("\t\n\r\f\v")
+_SKIP_APOSTROPHES = frozenset("'\u2019")
+_SKIP_LETTERS = ("Lu", "Ll", "Lt", "Lo")
+# Letters drawn as an apostrophe or a raised half ring.
+_SKIP_QUOTE_LIKE_LETTERS = frozenset("\ua78b\ua78c\u1421\u1422\u1423")
+# A dash that opens a line can introduce dialogue.
+_SKIP_DIALOGUE_DASH = re.compile(r"^[^\S\n]*[-\u2013\u2014]", re.MULTILINE)
 
 
-def _get_skip_mark_kind(char):
-    """Classify one source character for Skip: "quote", "mark" or None."""
-    if char in _APOSTROPHE_VARIANTS:
-        return "quote" if char == "‘" else "mark"
-    # Also keep the old result for primes and quotation forms the
-    # dialogue splitter does not pair, including vertical text.
-    name = unicodedata.name(char, "")
-    if (char in _PAIRED_QUOTE_CHARS or char in "ʹʺ׳״′″‴‵‶‷⁗﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
-            or "QUOTATION MARK" in name or name.endswith("APOSTROPHE")):
-        return "quote"
-    # Canonical and width equivalents count as the mark they stand for.
-    # A letter that carries a breathing mark is still only a letter.
-    category = unicodedata.category(char)
-    forms = "".join(unicodedata.normalize(form, char) for form in ("NFC", "NFD", "NFKC", "NFKD"))
-    if (any(c in _APOSTROPHE_VARIANTS for c in forms) or "SALTILLO" in name
-            or (category not in ("Lu", "Ll", "Lt", "Lo") and any(k in name for k in _SKIP_COMMA_MARK_NAMES))
-            or (category in ("Sk", "Lm") and any(k in name for k in _SKIP_ACCENT_MARK_NAMES))):
-        return "mark"
-    return None
+def _get_skip_char_kinds(text, *, composed=False):
+    """Classify each character for Skip: "plain", "apostrophe" or None.
+
+    A combining mark is plain only on a letter. In the composed form it must
+    also belong to its letter's script: a generic combining mark that NFKC
+    could not fold into the letter stays None."""
+    kinds = []
+    base = None
+    for char in text:
+        category = unicodedata.category(char)
+        if category in ("Mn", "Mc"):
+            name = unicodedata.name(char, "")
+            same_script = base and not name.startswith("COMBINING ") and name.split(" ")[0] == base
+            kinds.append("plain" if base and (not composed or same_script) else None)
+            continue
+        if char in _SKIP_APOSTROPHES:
+            kind = "apostrophe"
+        elif ((category in _SKIP_LETTERS and char not in _SKIP_QUOTE_LIKE_LETTERS) or category == "Nd"
+              or category in ("Zs", "Zl", "Zp") or char in _SKIP_PLAIN_CONTROLS
+              or char in _SKIP_PLAIN_PUNCTUATION):
+            kind = "plain"
+        else:
+            kind = None
+        base = unicodedata.name(char, "").split(" ")[0] if kind and category in _SKIP_LETTERS else None
+        kinds.append(kind)
+    return kinds
 
 
 def _is_unmarked_skip_source(source):
-    if not source.strip():
+    if not source.strip() or _SKIP_DIALOGUE_DASH.search(source):
         return False
-    # Classify every character once, before any word evidence. Even two
-    # apparent contractions can delimit speech across words.
-    kinds = [_get_skip_mark_kind(c) for c in source]
-    if "quote" in kinds or kinds.count("mark") > 1:
-        return False
-    start = 0
-    mark = None
-    for index, char in enumerate(source + " "):
-        if index < len(source) and kinds[index] == "mark":
-            mark = index - start
-            continue
-        if char.isalnum() or char == "_" or unicodedata.category(char).startswith("M"):
-            continue
-        if mark is not None:
-            if not _is_skip_word_apostrophe(source[start:index], mark):
-                return False
-            mark = None
-        start = index + 1
+    for composed, text in ((False, source), (True, unicodedata.normalize("NFKC", source))):
+        # Classify every character before any word evidence. Even two
+        # apparent contractions can delimit speech across words.
+        kinds = _get_skip_char_kinds(text, composed=composed)
+        if None in kinds or kinds.count("apostrophe") > 1:
+            return False
+        start = 0
+        mark = None
+        for index, char in enumerate(text + " "):
+            if index < len(text) and kinds[index] == "apostrophe":
+                mark = index - start
+                continue
+            if char.isalnum() or unicodedata.category(char).startswith("M"):
+                continue
+            if mark is not None:
+                if not _is_skip_word_apostrophe(text[start:index], mark):
+                    return False
+                mark = None
+            start = index + 1
     return True
 
 

@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import unicodedata
 import unittest
 from functools import partial
@@ -67,7 +68,9 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         self.assertIn("SPOKEN", [row["type"] for row in checkpoint["segmented"]])
         self._assert_saved_and_published(harness, path, checkpoint, source)
 
-    def test_skip_keeps_an_unmarked_chunk_intact_under_bracket_roles(self):
+    def test_skip_refuses_bracketed_paragraphs_under_every_bracket_role(self):
+        # Brackets other than ( ) are outside Skip's allow list, so every
+        # role keeps main's refusal with the checkpoint, manifest and journal intact.
         for shape, paragraph in (("square", "[Stay here.]"), ("angle", "<Stay here.>"),
                                  ("lenticular", "【Stay here.】")):
             for role in ("speech", "system"):
@@ -83,7 +86,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                     path = Path(three_pass_checkpoint_path(str(harness.script_path)))
                     checkpoint = json.loads(path.read_bytes())
                     self.assertEqual("segment", checkpoint["failed"]["pass"])
-                    self._assert_saved_and_published(harness, path, checkpoint, source)
+                    self._assert_refused_unchanged(harness, checkpoint)
 
     def test_skip_translates_book_faults_at_read_and_recovery(self):
         harness, _, checkpoint = self._failed_segment("The rain stopped. Mara walked home.")
@@ -145,6 +148,9 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
     def _assert_missing_entries(self, source):
         harness, _, checkpoint = self._failed_segment(source)
         self.assertEqual(source, checkpoint["failed"]["source"])
+        self._assert_refused_unchanged(harness, checkpoint)
+
+    def _assert_refused_unchanged(self, harness, checkpoint):
         before = harness.snapshot()
         journal = harness.root / books.JOURNAL
         self.assertFalse(journal.exists())
@@ -166,11 +172,13 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self._assert_missing_entries(source)
                 self.doCleanups()
 
-        for mark in ("'", "’", "ʼ"):
+        for mark in ("'", "’"):
             source = f"O{mark}Brien stayed."
             with self.subTest(source=source):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
+        # U+02BC is a modifier letter, outside the two allowed apostrophes.
+        self._assert_missing_entries("OʼBrien stayed.")
 
     def test_skip_requires_word_evidence_for_letter_adjacent_quotes(self):
         for mark in ("'", "’", "ʼ"):
@@ -190,23 +198,31 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
             for text in ("It's late.", "Don't wait.", "We're here.", "They've left.", "We'll go.",
                          "I'd say so.", "I'm ready.",
                          "O'Brien", "d'Artagnan", "D'Arcy", "l'homme", "L'été", "qu'il",
-                         "j'aime", "n'est", "s'il", "c'est", "m'aide", "t'aime", "O'Άρης", "d'Иван",
-                         "雨が降った。 O'Neil stayed."):
+                         "j'aime", "n'est", "s'il", "c'est", "m'aide", "t'aime", "O'Άρης", "d'Иван"):
                 source = text.replace("'", mark)
                 with self.subTest(source=source):
-                    self._assert_saved_and_published(*self._failed_segment(source), source)
+                    if mark in script._SKIP_APOSTROPHES:
+                        self._assert_saved_and_published(*self._failed_segment(source), source)
+                    else:
+                        self._assert_missing_entries(source)
                     self.doCleanups()
+            # The ideographic full stop is outside the allow list.
+            self._assert_missing_entries(f"雨が降った。 O{mark}Neil stayed.")
+            self.doCleanups()
 
     def test_skip_preserves_combining_marks_on_letters_next_to_apostrophes(self):
         for mark in ("'", "’", "ʼ"):
             for source in (f"Rene\u0301{mark}s bicycle stood near the gate.",
-                           f"Rene\u0301\u0323{mark}s bicycle stood near the gate.",
                            f"L{mark}e\u0301cole was closed."):
                 with self.subTest(source=source):
-                    self._assert_saved_and_published(*self._failed_segment(source), source)
+                    if mark in script._SKIP_APOSTROPHES:
+                        self._assert_saved_and_published(*self._failed_segment(source), source)
+                    else:
+                        self._assert_missing_entries(source)
                     self.doCleanups()
             # The ending requires a Latin base even when a combining mark precedes it.
-            for source in (f"मीरा{mark}s coat was dry.", f"\u1112\u1161\u11ab{mark}s scarf was blue.",
+            # So does a generic combining mark that NFKC cannot fold into its letter.
+            for source in (f"Rene\u0301\u0323{mark}s bicycle stood near the gate.", f"मीरा{mark}s coat was dry.", f"\u1112\u1161\u11ab{mark}s scarf was blue.",
                            f"The bicycle was Rene\u0301{mark}.", f"Rene\u0301{mark} stood there.",
                            f"Label 2\u0301{mark}s box.", f"A{mark}\u0301s box.",
                            f"Label 👍🏽{mark}s box.", f"Label A{mark}👍🏽."):
@@ -284,7 +300,10 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
             for name in ("Ṫoole", "T\u0307oole"):
                 source = f"O{mark}{name} closed the door quietly."
                 with self.subTest(source=source):
-                    self._assert_saved_and_published(*self._failed_segment(source), source)
+                    if mark in script._SKIP_APOSTROPHES:
+                        self._assert_saved_and_published(*self._failed_segment(source), source)
+                    else:
+                        self._assert_missing_entries(source)
                     self.doCleanups()
 
     def test_skip_requires_zero_depth_and_a_vouched_context_for_an_empty_split(self):
@@ -378,7 +397,8 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
     def test_skip_saves_single_contractions_and_names_in_either_normal_form(self):
         names = ("José met Zoë and Ștefan at the café.", "Άρης waited.", "Đorđe read Le Mañana.",
                  "René’s map was dry.")
-        sources = ["It's late.", "It’s late.", "Don't wait.", "O’Brien stayed.", "Ἀθηνᾶ waited."]
+        sources = ["It's late.", "It’s late.", "Don't wait.", "O’Brien stayed.", "Ἀθηνᾶ waited.",
+                   unicodedata.normalize("NFD", "Ἀθηνᾶ waited.")]
         sources += [unicodedata.normalize(form, text) for text in names for form in ("NFC", "NFD")]
         self.assertEqual(len(sources), len(set(sources)))
         for source in sources:
@@ -386,24 +406,86 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
 
-        # Conservative default: a decomposed breathing mark is the combining
-        # comma above, so it counts as a mark and keeps main's refusal.
-        self._assert_missing_entries(unicodedata.normalize("NFD", "Ἀθηνᾶ waited."))
+    def test_skip_refuses_delimiters_outside_the_allow_list(self):
+        # Round 9 look-alikes, each beside the recognized spelling it stands
+        # for. All keep main's exact refusal and leave the three files alone.
+        log = "The dispatch log places it{0}Stop at the arch. Wait here{1}ll be copied later."
+        call = "Nia called {0}Bring the rope.{1} The rain intensified."
+        cases = {
+            "angle": [call.format("\u2329", "\u232a"), call.format("\u3008", "\u3009")],
+            "greek numeral sign": [log.format("\u0374", "\u2019"), log.format("\u02b9", "\u2019")],
+            "raised comma": [call.format("\u2e34 ", " \u2e34"), call.format("' ", " '"),
+                             log.format("\u2e34", "\u2e34"), log.format("'", "'")],
+            "armenian comma": [call.format("\u055d", "\u055d"), log.format("\u055d", "\u2019"),
+                               call.format("\u2019", "\u2019"), log.format("\u2019", "\u2019")],
+            # Main already splits en and em dash dialogue; a hyphen gives no region.
+            "dialogue dash": ["Nia waited.\n- Bring the rope.", "- Bring the rope.\nNia waited."],
+        }
+        for kind, sources in cases.items():
+            for source in sources:
+                with self.subTest(kind=kind, source=source):
+                    self._assert_missing_entries(source)
+                    self.doCleanups()
+
+        for source in ("Nia waited by the door. The rain intensified.",
+                       "The rain stopped.  Mara walked home.\n\nShe went inside.",
+                       "We'll stop here.", "Zoë met Ștefan at the café.",
+                       "Room 12, floor 3: open (mostly) - at 9.30; really? Yes! Wait\u2026 then \u2013 or \u2014 go."):
+            with self.subTest(source=source):
+                self._assert_saved_and_published(*self._failed_segment(source), source)
+                self.doCleanups()
 
 
-class SkipMarkClassificationTests(unittest.TestCase):
-    def test_every_equivalent_of_a_shared_mark_counts(self):
-        # Scan all of Unicode, so a character whose normal form holds a shared
-        # mark cannot slip past Skip as a plain word separator.
-        missed = []
-        for code_point in range(0x110000):
+class SkipAllowListTests(unittest.TestCase):
+    # An independent copy of the allow list in #3267, by Unicode category.
+    @staticmethod
+    def _is_allowed(char):
+        category = unicodedata.category(char)
+        return (category in ("Lu", "Ll", "Lt", "Lo", "Nd", "Zs", "Zl", "Zp", "Mn", "Mc")
+                or char in "\t\n\r\f\v.,!?;:-()\u2026\u2013\u2014'\u2019")
+
+    def test_every_rejected_bmp_character_keeps_the_refusal(self):
+        # Walk the whole BMP, so the next quote look-alike cannot slip in:
+        # as a spaced pair, a pair inside words, and alone inside a word.
+        templates = ("Nia called {0}Bring the rope.{0} The rain intensified.",
+                     "Nia called{0}Bring the rope{0}and left.", "It{0}s late.")
+        saved = []
+        for code_point in range(0x10000):
             char = chr(code_point)
-            forms = "".join(unicodedata.normalize(form, char) for form in ("NFC", "NFD", "NFKC", "NFKD"))
-            if any(c in script._APOSTROPHE_VARIANTS for c in forms) and script._get_skip_mark_kind(char) is None:
-                missed.append(f"U+{code_point:04X}")
-        self.assertEqual([], missed)
-        for char in "\u1fef\u1ffd\uff40\u02bb\u0313\u02cb\ua78c":
-            self.assertEqual("mark", script._get_skip_mark_kind(char), f"U+{ord(char):04X}")
-        # Combining accents of decomposed names and precomposed letters stay letters.
-        for char in "\u0300\u0301\u0326\u0308\u1f08\u1f00e":
-            self.assertIsNone(script._get_skip_mark_kind(char), f"U+{ord(char):04X}")
+            if self._is_allowed(char) and unicodedata.category(char) not in ("Mn", "Mc"):
+                continue
+            # A combining mark is tested off a letter only; on a letter it may be part of the word.
+            for template in templates[:1] if self._is_allowed(char) else templates:
+                if script._is_unmarked_skip_source(template.format(char)):
+                    saved.append(f"U+{code_point:04X}")
+        self.assertEqual([], saved)
+
+    def test_quote_like_letters_and_marks_are_refused(self):
+        # Letters whose names describe a quote, apostrophe or comma shape are
+        # refused even though they are letters; letters only carrying a comma are not.
+        shape = re.compile(r"QUOTATION|APOSTROPHE|COMMA|PRIME|SALTILLO|GERESH|GERSHAYIM|HALF RING")
+        saved = []
+        for code_point in range(0x10000):
+            char = chr(code_point)
+            if shape.search(unicodedata.name(char, "").split(" WITH ")[0]):
+                if code_point in (0x2c, 0x2019, 0x27):
+                    continue
+                # A combining mark only joins a word through the letter it sits on (tested below).
+                spaced = unicodedata.category(char) in ("Mn", "Mc")
+                for template in (("Nia called {0}Bring the rope.{0} The rain.",) if spaced
+                                 else ("Nia called{0}Bring the rope{0}and left.", "It{0}s late.")):
+                    if script._is_unmarked_skip_source(template.format(char)):
+                        saved.append(f"U+{code_point:04X}")
+        self.assertEqual([], saved)
+        for source in ("Ştefan waited.", "Șerban waited.", "Zoë met José."):
+            self.assertTrue(script._is_unmarked_skip_source(source), source)
+
+    def test_a_generic_combining_mark_must_fold_into_its_letter(self):
+        # Composed forms are plain; a comma-like mark with no precomposed
+        # letter keeps the refusal, while a script's own vowel signs do not.
+        for source in ("Rene\u0301 waited.", "T\u0307oole waited.", unicodedata.normalize("NFD", "Ἀθηνᾶ waited."),
+                       "मीरा ने दरवाज़ा खोला", "Nia waited\tthere."):
+            self.assertTrue(script._is_unmarked_skip_source(source), source)
+        for source in ("The log reads it\u0313Stop now.", "Nia called\u0315Bring it.", "Rene\u0301\u0323 waited.",
+                       "Nia waited \u0301there.", "\u0301Nia waited."):
+            self.assertFalse(script._is_unmarked_skip_source(source), source)

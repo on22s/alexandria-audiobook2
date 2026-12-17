@@ -10350,9 +10350,10 @@
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_only_an_unmarked_chunk_without_partial_entries_can_supply_a_missing_row"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_checks_the_whole_letter_after_an_elision"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_counts_unicode_equivalents_of_known_marks"
-    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_keeps_an_unmarked_chunk_intact_under_bracket_roles"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_preserves_combining_marks_on_letters_next_to_apostrophes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_preserves_the_accepted_dialogue_prefix"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_bracketed_paragraphs_under_every_bracket_role"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_delimiters_outside_the_allow_list"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_lone_and_paired_primes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_modifier_primes_and_hebrew_quote_marks"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_rejects_multiple_apostrophes_across_the_chunk"
@@ -10363,7 +10364,9 @@
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_saves_single_contractions_and_names_in_either_normal_form"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_saves_the_whole_unmarked_chunk"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_translates_book_faults_at_read_and_recovery"
-    , "tests.test_issue_3267_plain_skip.SkipMarkClassificationTests.test_every_equivalent_of_a_shared_mark_counts"
+    , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_a_generic_combining_mark_must_fold_into_its_letter"
+    , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_every_rejected_bmp_character_keeps_the_refusal"
+    , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_quote_like_letters_and_marks_are_refused"
   ]
   , "test_issue_3269_retry_direction": [
     "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_context_bleed_alone_calls_for_removal"
