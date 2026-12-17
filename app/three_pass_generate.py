@@ -2271,6 +2271,10 @@ class RunProgress:
         self.done[step] += 1
         self.last_done_at[step] = time.time()
 
+    def note_dropped(self, step):
+        """A unit this run gave up on: neither done nor left to do (#3297)."""
+        self.totals[step] = self.totals.get(step, self.planned.get(step, 0)) - 1
+
     def total_for(self, step):
         return max(self.totals.get(step, self.planned.get(step, 0)), self.done[step])
 
@@ -4698,6 +4702,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                             "source": chunks[i], **details})
                 if segment_chunk_counts is not None:
                     segment_chunk_counts.append(0)
+                if progress and not by_marks:
+                    progress.note_dropped(1)
                 chunks_done = i + 1
                 elapsed_s["segment"] = seg_base + time.time() - seg_start
                 save("segment_incomplete")
