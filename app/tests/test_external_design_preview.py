@@ -192,7 +192,7 @@ class GradioWorkerSdk(WorkerSdk):
         from gradio_client.utils import construct_args
         super().predict(*args, **kwargs)
         assembled = construct_args(self.entries, args, {k: v for k, v in kwargs.items() if k != "api_name"})
-        values = [component.preprocess(value) for component, value in zip(self.inputs, assembled)]
+        values = [component.preprocess(value) for component, value in zip(self.inputs, assembled, strict=True)]
         self.received.append(values)
         self.handler(*values)
         return str(self.audio_path)

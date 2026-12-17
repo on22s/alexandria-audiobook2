@@ -801,7 +801,7 @@
     "f'Saved publication provenance requires review: {error}'",
     "f'Setup changed after this run started: {settings}. Restore those settings to resume, or click Start over. The checkpoint was preserved.'",
     "f'Signal failed: {e}'",
-    "f'The external TTS server does not accept the voice design language {error.language}. Choose one of: {choices}.'",
+    "f'The external TTS server does not accept the voice design language {language}. Choose one of: {choices}.'",
     "f'The external TTS server needs a voice design language. Choose one of: {choices}.'",
     "f'These cast members are now one speaker: {members}. Remove the ones you do not want from the cast, then try again.'",
     "f'Unknown built-in adapter: {adapter_id}'",
