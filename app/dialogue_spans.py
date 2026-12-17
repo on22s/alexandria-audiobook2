@@ -2182,7 +2182,7 @@ def _is_independent_quote_turn(text, pairs, index):
                 and is_quote_reporting_tag(text[after:stop])
                 # The quote can be the subject of "answered the question".
                 # Release only a tail that names a speaker.
-                and _has_reply_speaker(text[after:stop - len(delimiter)], text[:start])):
+                and _has_reply_speaker(text[after:stop], text[:start])):
             return False
         while stop < limit and text[stop].isspace():
             stop += 1

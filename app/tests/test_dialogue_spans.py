@@ -7174,13 +7174,16 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ("answered the question.", False), ("answered their doubts.", False),
                 ("called attention to the frayed rope.", False), ("said enough.", False),
                 ("said it all.", False), ("said it.", False), ("repeated the order.", False),
-                ("added a new condition.", False), ("sagte es laut.", False),
+                ("added a new condition.", False), ("sagte es laut.", False), ("sagte es.", False),
+                # A pronoun followed by more words may be an object, not the speaker.
+                ("said one thing.", False), ("said they all.", False),
                 # The shared readers do not know this role noun, so main's map stays.
                 ("answered the deckhand.", False),
                 # A named, pronoun or known-role speaker still releases.
                 ("answered Noora.", True), ("said she.", True), ("said the foreman.", True),
                 ("said he quietly.", True), ("répondit-elle.", True), ("dijo Ana.", True),
-                ("sagte sie.", True), ("Vale replied.", True)):
+                ("sagte sie.", True), ("Vale replied.", True), ("Ana dijo.", True),
+                ("Pierre répondit.", True)):
             for quote in ('"Drop it!"', '"Did it move?"'):
                 reply = f"{quote} {tail}"
                 source = lead + reply
