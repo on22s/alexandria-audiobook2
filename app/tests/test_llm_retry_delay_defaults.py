@@ -37,6 +37,14 @@ SITES = (("three_pass_generate.py", "get_three_pass_run_params", "llm"),
 # Configured values that differ from every LLMConfig default and from each other.
 CONFIGURED = {"retry_initial_delay_seconds": 7, "retry_multiplier": 3,
               "retry_max_delay_seconds": 40, "retry_jitter": 0.5, "api_retry_limit": 5}
+# Configured zeros (no retry, no wait, no jitter): a site that writes
+# ``value or default`` replaces them. The multiplier's floor is 1.
+ZEROS = {"retry_initial_delay_seconds": 0, "retry_multiplier": 1,
+         "retry_max_delay_seconds": 0, "retry_jitter": 0, "api_retry_limit": 0}
+# A stale ``llm`` mirror that differs from both, so a site that reads the
+# mirror instead of the active profile reports the wrong values.
+STALE = {"retry_initial_delay_seconds": 2, "retry_multiplier": 4,
+         "retry_max_delay_seconds": 50, "retry_jitter": 0.1, "api_retry_limit": 1}
 
 
 def _patched_defaults(values):
@@ -90,35 +98,43 @@ class RetryDelaySitesTest(unittest.TestCase):
 
     def test_configured_values_reach_every_site(self):
         # #3164: the syntax-tree test below sees only the argument's name. A
-        # site that rebinds its config first (llm = {}) must fail here.
-        llm = {"model_name": "fixture-model", "base_url": "http://localhost:1234/v1",
-               "api_key": "local", **CONFIGURED}
-        config = {"llm_mode": "local", "generation": {}, "llm": llm, "llm_local": llm}
-        for label, get_params in (
-                ("three_pass_generate.get_three_pass_run_params",
-                 lambda: three_pass_generate.get_three_pass_run_params(config, {})),
-                ("generate_personas._persona_params",
-                 lambda: generate_personas._persona_params("sys", 8192, llm, 500, 0.4)),
-                ("generate_script.main", lambda: _get_main_params(generate_script, config)),
-                ("review_script.main", lambda: _get_main_params(review_script, config)),
-                ("find_nicknames.main", lambda: _get_main_params(find_nicknames, config))):
-            with self.subTest(site=label):
-                params = get_params()
-                self.assertEqual(CONFIGURED,
-                                 {name: getattr(params, name) for name in CONFIGURED})
+        # site that rebinds its config first (llm = {}), reads the stale
+        # ``llm`` mirror instead of the active profile, or replaces a
+        # configured 0 with a default must fail here.
+        for values in (CONFIGURED, ZEROS):
+            llm = {"model_name": "fixture-model", "base_url": "http://localhost:1234/v1",
+                   "api_key": "local", **values}
+            config = {"llm_mode": "local", "generation": {}, "llm": {**llm, **STALE},
+                      "llm_local": llm}
+            for label, get_params, args in (
+                    ("three_pass_generate.get_three_pass_run_params",
+                     three_pass_generate.get_three_pass_run_params, (config, {})),
+                    # Its caller picks the profile; this site reads what it is given.
+                    ("generate_personas._persona_params",
+                     generate_personas._persona_params, ("sys", 8192, llm, 500, 0.4)),
+                    ("generate_script.main", _get_main_params, (generate_script, config)),
+                    ("review_script.main", _get_main_params, (review_script, config)),
+                    ("find_nicknames.main", _get_main_params, (find_nicknames, config))):
+                with self.subTest(site=label, values=values):
+                    params = get_params(*args)
+                    self.assertEqual(values, {name: getattr(params, name) for name in values})
 
     def test_configured_values_reach_the_recovery_retry_profile(self):
-        llm = {"model_name": "fixture-model", "base_url": "http://localhost:1234/v1",
-               **CONFIGURED}
         checkpoint = {"failed": {"pass": "attribute", "entries": [], "attempts": []}}
-        with patch.object(script_routes, "load_app_config",
-                          return_value={"llm_mode": "local", "llm": llm, "llm_local": llm}):
-            profile = script_routes.build_recovery_detail(checkpoint)["retry_profile"]
-        self.assertEqual(CONFIGURED, {name: profile[name] for name in CONFIGURED})
+        for values in (CONFIGURED, ZEROS):
+            llm = {"model_name": "fixture-model", "base_url": "http://localhost:1234/v1",
+                   **values}
+            config = {"llm_mode": "local", "llm": {**llm, **STALE}, "llm_local": llm}
+            with self.subTest(values=values), \
+                    patch.object(script_routes, "load_app_config", return_value=config):
+                profile = script_routes.build_recovery_detail(checkpoint)["retry_profile"]
+                self.assertEqual(values, {name: profile[name] for name in values})
 
     def test_configured_secondary_values_reach_the_failover_policy(self):
-        policy = generate_script.get_failover_request_policy(dict(CONFIGURED))
-        self.assertEqual(CONFIGURED, {name: policy[name] for name in CONFIGURED})
+        for values in (CONFIGURED, ZEROS):
+            with self.subTest(values=values):
+                policy = generate_script.get_failover_request_policy(dict(values))
+                self.assertEqual(values, {name: policy[name] for name in values})
 
     def test_failover_run_params_take_the_secondary_configured_values(self):
         # ensure_run_request_params is the runtime site that applies the
@@ -127,18 +143,24 @@ class RetryDelaySitesTest(unittest.TestCase):
         sdk = OpenAI(base_url="http://fixture.invalid/v1", api_key="fixture", max_retries=0)
         self.addCleanup(sdk.close)
         wrapped = llm_provider.ConfiguredOpenAI(sdk, {})
-        secondary = {"base_url": "http://local.invalid/v1", "model_name": "local",
-                     "api_key": "fixture", **CONFIGURED}
-        client = llm_provider.FailoverClient(wrapped, "remote", wrapped, "local",
-                                             secondary_label="local", secondary_config=secondary)
-        primary = generate_script.LLMGenParams(context_length=8192)
-        self.assertTrue(all(getattr(primary, name) != value for name, value in CONFIGURED.items()))
-        with redirect_stdout(io.StringIO()):
-            client.failover({"category": "rate_limited"})
-        with patch("lmstudio_settings.get_current_status", return_value={
-                "available": True, "loaded": True, "context_length": 8192, "parallel": 1}):
-            effective = generate_script.ensure_run_request_params(client, primary)
-        self.assertEqual(CONFIGURED, {name: getattr(effective, name) for name in CONFIGURED})
+        # The primary's own values differ from both secondaries in every field.
+        primary = generate_script.LLMGenParams(context_length=8192, **STALE)
+        for values in (CONFIGURED, ZEROS):
+            with self.subTest(values=values):
+                self.assertTrue(all(getattr(primary, name) != value
+                                    for name, value in values.items()))
+                secondary = {"base_url": "http://local.invalid/v1", "model_name": "local",
+                             "api_key": "fixture", **values}
+                client = llm_provider.FailoverClient(
+                    wrapped, "remote", wrapped, "local",
+                    secondary_label="local", secondary_config=secondary)
+                with redirect_stdout(io.StringIO()):
+                    client.failover({"category": "rate_limited"})
+                with patch("lmstudio_settings.get_current_status", return_value={
+                        "available": True, "loaded": True, "context_length": 8192,
+                        "parallel": 1}):
+                    effective = generate_script.ensure_run_request_params(client, primary)
+                self.assertEqual(values, {name: getattr(effective, name) for name in values})
 
     def test_every_site_calls_the_helper_and_repeats_no_default(self):
         sites = {}
@@ -195,7 +217,7 @@ class RetryDelaySitesTest(unittest.TestCase):
 class RetryDelayConsumerTest(unittest.TestCase):
     """call_llm_for_entries turns the params' retry values into real waits (#3164)."""
 
-    def _get_sleeps(self, api_retry_limit, failures):
+    def _get_sleeps(self, api_retry_limit, failures, max_retries=0):
         params = generate_script.LLMGenParams(
             system_prompt="s", user_prompt_template="{batch}", temperature=0.0, max_tokens=64,
             api_retry_limit=api_retry_limit, retry_initial_delay_seconds=7, retry_multiplier=3,
@@ -225,7 +247,7 @@ class RetryDelayConsumerTest(unittest.TestCase):
                 patch.object(llm_provider.random, "uniform", uniform), \
                 redirect_stdout(io.StringIO()):
             outcome = generate_script.call_llm_for_entries(
-                client, "m", "sys", "user", params, log_name="t.log", label="T", max_retries=0)
+                client, "m", "sys", "user", params, log_name="t.log", label="T", max_retries=max_retries)
         return sleeps, spreads, len(calls), outcome
 
     def test_configured_delays_set_each_wait(self):
@@ -242,6 +264,16 @@ class RetryDelayConsumerTest(unittest.TestCase):
         self.assertEqual(2, calls)
         # on_api_exhaustion="fail" gives up with no entries.
         self.assertEqual([], outcome)
+
+    def test_configured_zero_limit_means_no_api_retry(self):
+        # A configured 0 is "don't retry", not "unset": the run's own
+        # max_retries applies only when the limit is None.
+        for limit, sleeps_expected, calls_expected in ((0, [], 1), (None, [10.5, 31.5], 3)):
+            with self.subTest(api_retry_limit=limit):
+                sleeps, _, calls, _ = self._get_sleeps(api_retry_limit=limit, failures=2,
+                                                       max_retries=2)
+                self.assertEqual(sleeps_expected, sleeps)
+                self.assertEqual(calls_expected, calls)
 
 
 class RateLimited(Exception):

@@ -1463,6 +1463,40 @@ class ContextBleedTests(unittest.TestCase):
         entries = [{"type": "NARRATOR", "text": filler}, {"type": "SPOKEN", "text": line}]
         self.assertIsNone(tp.get_context_bleed_entry_number(entries, chunk, line, ""))
 
+    def test_bleed_helper_span_rule_skips_a_span_that_is_also_in_the_chunk(self):
+        # The 8-word span rule's twin of the length-rule skip above: an
+        # 8-word span in both the chunk and the context is the chunk's own text.
+        filler = " ".join(f"c{i}" for i in range(200))
+        line = "So we all sat by the old red door."
+        line_norm = tp.normalize_text(line)
+        self.assertGreaterEqual(len(line_norm.split()), 8)
+        self.assertLess(len(line_norm), tp._CONTEXT_BLEED_MIN_CHARS)
+        entries = [{"type": "NARRATOR", "text": filler}, {"type": "SPOKEN", "text": line}]
+        # Control: the same line absent from the chunk is flagged by the span rule.
+        self.assertEqual(2, tp.get_context_bleed_entry_number(entries, filler, line, ""))
+        self.assertIsNone(tp.get_context_bleed_entry_number(
+            entries, filler + " " + line, line, ""))
+
+    def test_bleed_helper_finds_no_leak_without_context(self):
+        chunk = " ".join(f"c{i}" for i in range(200))
+        leak = "the quiet harbor lay still under the morning fog and gulls"
+        entries = [{"type": "NARRATOR", "text": chunk}, {"type": "SPOKEN", "text": leak}]
+        for before, after in (("", ""), (None, None), ("  ", "\n")):
+            with self.subTest(before=before, after=after):
+                self.assertIsNone(tp.get_context_bleed_entry_number(
+                    entries, chunk, before, after))
+
+    def test_bleed_helper_reads_text_only_from_dict_entries(self):
+        chunk = " ".join(f"c{i}" for i in range(200))
+        leak = "the quiet harbor lay still under the morning fog and gulls"
+        # A non-dict entry, an empty entry and a missing text are never a leak,
+        # even when their string form is the context.
+        entries = [{"type": "NARRATOR", "text": chunk}, leak, None, {},
+                   {"type": "SPOKEN", "text": None}]
+        self.assertIsNone(tp.get_context_bleed_entry_number(entries, chunk, leak, ""))
+        self.assertEqual(6, tp.get_context_bleed_entry_number(
+            entries + [{"type": "SPOKEN", "text": leak}], chunk, leak, ""))
+
     def test_bleed_helper_flags_a_leak_from_the_following_context(self):
         chunk = " ".join(f"c{i}" for i in range(200))
         for leak in ("Extraordinarily magnificent circumstances unfolded there.",
