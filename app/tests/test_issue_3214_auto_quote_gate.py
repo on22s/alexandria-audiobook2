@@ -1308,6 +1308,9 @@ class AutoQuoteGateTests(unittest.TestCase):
             ("‘…—’", "‘...", True, False), ("‘…—’", "．．．", True, False),
             # Neighbour text, stops and dashes stay exact.
             ("‘…—’", "—...", False, False)), False)
+        self.assert_trailing_cut("‘—…", (
+            ("‘…—’", "‘—…", True, True), ("‘…—’", "—…", True, True), ("‘…—’", "‘—...", True, False),
+            ("‘…—’", "—...", True, False), ("‘…—’", "...", False, False), ("‘…—’", "‘…", False, False)), False)
         chunks = ["“Check the dial.”", "‘…—’ “Watch the lamp.” ‘…", "?’ The hall went dark."]
         self.params.model_system = False
         analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
