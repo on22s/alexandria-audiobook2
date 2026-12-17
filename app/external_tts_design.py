@@ -4,7 +4,8 @@ import threading
 import uuid
 
 from external_tts_client import ExternalTTSClient
-from external_tts_capabilities import is_legacy_capability_report
+from external_tts_capabilities import (is_legacy_capability_report, is_unknown_envelope_report,
+                                       resolve_design_preview_language)
 from audio_validation import validate_generated_audio
 
 DESIGN_PREVIEW_RATE = 24000
@@ -91,9 +92,14 @@ def _open_design_client(engine):
     return client, threading.Lock(), client
 
 
-def generate_external_design(engine, *, description, sample_text, language="", seed=-1,
-                             instruct=None, previews_dir):
-    """Return the saved preview WAV path, or None when the server lacks design preview."""
+def generate_external_design(engine, *, description, sample_text, language=None, language_hint=None,
+                             seed=-1, instruct=None, previews_dir):
+    """Return (saved preview WAV path, effective language), or None without design preview.
+
+    `language` is the request's explicit choice; `language_hint` is the saved
+    engine language, sent only when the server accepts it. A language the
+    server cannot take raises DesignLanguageError before any prediction.
+    """
     client, lock, owned = _open_design_client(engine)
     try:
         with lock:
@@ -103,6 +109,9 @@ def generate_external_design(engine, *, description, sample_text, language="", s
                 raise ExternalDesignCapabilityError("External TTS server schema could not be inspected.") from error
             operations = report.get("operations") if isinstance(report, dict) else None
             design_report = operations.get("design") if isinstance(operations, dict) else None
+            if design_report is None and is_unknown_envelope_report(report):
+                # Main's unknown report: the schema could not be read at all.
+                raise ExternalDesignCapabilityError("External TTS server schema could not be inspected.")
             if design_report is None and is_legacy_capability_report(report):
                 # A legacy v1 report omits the design operation: known unavailable.
                 return None
@@ -119,11 +128,12 @@ def generate_external_design(engine, *, description, sample_text, language="", s
             features = design_report.get("features")
             if not isinstance(features, dict) or features.get("design_preview") is not True:
                 return None
+            send_language, effective_language = resolve_design_preview_language(design_report, language, language_hint)
             try:
                 prediction = client.predict_design(
                     description=description,
                     sample_text=sample_text,
-                    language=language or None,
+                    language=send_language,
                     seed=seed,
                     instruct=instruct or None,
                 )
@@ -138,7 +148,7 @@ def generate_external_design(engine, *, description, sample_text, language="", s
                 close = getattr(prediction, "close", None)
                 if callable(close):
                     close()
-            return _write_design_preview(audio, previews_dir)
+            return _write_design_preview(audio, previews_dir), effective_language
     finally:
         if owned is not None:
             owned.close()

@@ -40,8 +40,8 @@ def _operation_report(status, endpoint, parameters, missing, error):
 def _unknown_report(url, error):
     safe_error = error if error in (MALFORMED_ERROR, UNAVAILABLE_ERROR, LIMIT_ERROR) else UNAVAILABLE_ERROR
     operations = {name: _operation_report("unknown", None, [], [], safe_error) for name in ("custom", "clone")}
-    # Design is reported beside main's custom and clone rows; the rows themselves are main's.
-    operations["design"] = _design_report("unknown", None, [], [], safe_error)
+    # An unknown envelope is main's report exactly: no design row (see
+    # is_unknown_envelope_report for how the preview route tells it apart).
     return {"fingerprint": _fingerprint(url, None), "operations": operations, "unsupported_operations": list(UNSUPPORTED_OPERATIONS)}
 
 
@@ -474,7 +474,10 @@ def _design_parameter_details(raw):
     canonical_names = set(DESIGN_PARAMETERS) | set(DESIGN_PARAMETER_ALIASES) | {"model_id"}
     kind = _kind_from_type(type_value) if name in canonical_names else None
     default = raw.get("parameter_default", _MISSING) if has_default else _MISSING
-    return {"name": name, "kind": kind, "nullable": _type_allows_null(declared_python_type, json_type), "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default, "default": default}
+    # Gradio fills an omitted Textbox input with its null default and the
+    # Textbox accepts it, so that default is honoured by omitting the field.
+    omit_null_default = has_default and default is None and kind == "str" and enum_values is None and raw.get("component") == "Textbox"
+    return {"name": name, "kind": kind, "nullable": _type_allows_null(declared_python_type, json_type), "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default, "default": default, "omit_null_default": omit_null_default}
 
 
 def _design_endpoints(metadata):
@@ -530,6 +533,8 @@ def _design_parameter_default(parameter):
     """Return ("none"|"invalid"|"valid", value) for a declared default."""
     if not parameter.get("has_default"):
         return "none", _MISSING
+    if parameter.get("omit_null_default"):
+        return "omitted", None
     try:
         _design_validate_value(parameter["default"], parameter)
     except ValueError:
@@ -548,20 +553,24 @@ def _design_parameter_policy(mapping, model_id_detail):
             policy[name] = {"declared": False, "required": required, "optional": False, "missing": required, "default": _MISSING, "invalid_default": False, "detail": None}
             continue
         state, value = _design_parameter_default(detail)
-        policy[name] = {"declared": True, "required": state != "valid", "optional": state == "valid", "missing": False,
-                        "default": value, "invalid_default": state == "invalid", "detail": detail}
+        optional = state in ("valid", "omitted")
+        policy[name] = {"declared": True, "required": not optional, "optional": optional, "missing": False,
+                        "default": value, "omit_default": state == "omitted", "invalid_default": state == "invalid", "detail": detail}
     return policy
 
 
 def _design_unsubmitted_value(name, entry):
     """The one submission rule for a design field the caller did not send.
 
-    Returns (state, value): "omit" (undeclared), "default" (declared valid
-    default, sent explicitly), "unset" (required without default and has an
-    unset value that the schema accepts), or "missing".
+    Returns (state, value): "omit" (undeclared, or a Textbox null default the
+    SDK fills in), "default" (declared valid default, sent explicitly),
+    "unset" (required without default and has an unset value that the schema
+    accepts), or "missing".
     """
     if not entry["declared"]:
         return ("missing", _MISSING) if entry["required"] else ("omit", _MISSING)
+    if entry.get("omit_default"):
+        return "omit", _MISSING
     if entry["optional"]:
         return "default", entry["default"]
     if name in DESIGN_UNSET_VALUES:
@@ -578,6 +587,8 @@ def _design_preview_model(size_parameter, model_id_parameter, policy_model):
     """The model a preview submits without an explicit choice: (mode, value)."""
     if not policy_model["declared"]:
         return "none", _MISSING
+    if policy_model.get("omit_default"):
+        return "omit", _MISSING
     if policy_model["optional"]:
         return "default", policy_model["default"]
     if model_id_parameter is not None:
@@ -644,10 +655,14 @@ def _design_analyze_single(endpoint, parameters):
     if unfillable:
         return _design_report("unsupported", endpoint, present, unfillable, "External TTS design endpoint requires a value the Designer does not supply: " + ", ".join(unfillable) + "."), None
     optional_parameters = [item for item in DESIGN_PARAMETERS if policy[item]["optional"]]
+    language_descriptor = _design_language_descriptor(policy["language"])
+    # Design only authors previews: instruct stays a listed parameter, but
+    # per-line instruct is reserved for actual line dispatch.
     features = _empty_features(design_preview=True)
-    features["per_line_instruct"] = "instruct" in mapping
     internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "policy": policy}
-    return _design_report("supported", endpoint, present, [], None, optional_parameters=optional_parameters, features=features), internal
+    report = _design_report("supported", endpoint, present, [], None, optional_parameters=optional_parameters, features=features)
+    report["language"] = language_descriptor
+    return report, internal
 
 
 def _design_analyze_operation(endpoints):
@@ -669,7 +684,71 @@ def _design_analyze_operation(endpoints):
         return _design_report('unsupported', None, present, missing, DESIGN_CONFLICT_ERROR + details, optional_parameters=optional_parameters, alias_conflict=True), None
     # No usable alias: report each alias's own diagnostic, not a conflict.
     status = 'unknown' if any(result['status'] == 'unknown' for result, _internal in results) else 'unsupported'
-    return _design_report(status, None, present, missing, DESIGN_UNAVAILABLE_ERROR + ' ' + details), None
+    report = _design_report(status, None, present, missing, DESIGN_UNAVAILABLE_ERROR + ' ' + details)
+    # Declared aliases with no eligible one, unlike an absent design operation.
+    report["declared_aliases"] = list(candidates)
+    return report, None
+
+
+def _design_language_descriptor(entry):
+    """The language facts the preview route needs to choose a value before dispatch."""
+    if not entry["declared"]:
+        return {"declared": False}
+    detail = entry["detail"]
+    state, value = _design_unsubmitted_value("language", entry)
+    return {"declared": True, "choices": list(detail["enum"]) if detail["enum"] is not None else None,
+            "fallback": state, "fallback_value": value if state in ("default", "unset") else None}
+
+
+class DesignLanguageError(ValueError):
+    """The design endpoint cannot take any language the preview could send."""
+
+    def __init__(self, message, *, language, choices):
+        super().__init__(message)
+        self.language = language
+        self.choices = choices
+
+
+def resolve_design_preview_language(design_row, requested, hint):
+    """Choose the preview language before dispatch: (value to send or None, effective language).
+
+    An explicit request language must be accepted by the server. Without one,
+    the saved engine language is only a hint: it is sent when the server
+    accepts it, and otherwise the server's own default (or unset value) applies.
+    """
+    requested = requested or None
+    hint = hint or None
+    descriptor = design_row.get("language") if isinstance(design_row, dict) else None
+    if not isinstance(descriptor, dict) or descriptor.get("declared") is not True:
+        # The endpoint takes no language; keep the request or hint as the record.
+        return requested or hint, requested or hint
+    choices = descriptor.get("choices")
+
+    def accepted(value):
+        return isinstance(value, str) and (choices is None or value in choices)
+    listed = [str(choice) for choice in choices if isinstance(choice, str) and choice] if isinstance(choices, list) else []
+    if requested is not None:
+        if accepted(requested):
+            return requested, requested
+        raise DesignLanguageError("External TTS design endpoint does not accept the requested language.",
+                                  language=requested, choices=listed)
+    if hint is not None and accepted(hint):
+        return hint, hint
+    fallback = descriptor.get("fallback")
+    if fallback == "default":
+        value = descriptor.get("fallback_value")
+        return None, value if isinstance(value, str) and value else None
+    if fallback in ("omit", "unset"):
+        return None, None
+    raise DesignLanguageError("External TTS design endpoint requires a language the preview cannot supply.",
+                              language=hint, choices=listed)
+
+
+def is_unknown_envelope_report(report):
+    """True for main's unknown report: every legacy row unknown with no endpoint read."""
+    if not is_legacy_capability_report(report):
+        return False
+    return all(row.get("status") == "unknown" and row.get("endpoint") is None for row in report["operations"].values())
 
 
 def _declared_new_clone_fields(clone_internal):
@@ -803,17 +882,18 @@ def _build_design_call(url, metadata, args, kwargs):
                 size_value = model_id_value
             elif model_id_value is _MISSING:
                 mode, preview_value = _design_preview_model(size_parameter, model_id_parameter, policy_model)
-                if mode not in ("default", "legacy"):
+                if mode not in ("default", "legacy", "omit"):
                     raise ValueError("External TTS submitted parameters are missing: model_size")
                 size_value = preview_value
             else:
                 raise ValueError("External TTS submitted parameters are missing: model_size")
-        values["model_size"] = size_value
+        if size_value is not _MISSING:
+            values["model_size"] = size_value
     elif model_id_parameter is not None:
         if model_id_value is _MISSING:
             if size_value is _MISSING:
                 mode, preview_value = _design_preview_model(size_parameter, model_id_parameter, policy_model)
-                if mode not in ("default", "legacy"):
+                if mode not in ("default", "legacy", "omit"):
                     raise ValueError("External TTS submitted parameters are missing: model_size")
                 model_id_value = preview_value
             elif model_id_parameter["enum"] is not None and size_value in model_id_parameter["enum"]:

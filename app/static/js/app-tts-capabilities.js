@@ -192,6 +192,7 @@ function validateTtsExternalCapabilitiesReport(report_value) {
         if (!Array.isArray(design_value.missing) || !design_value.missing.every(entry => typeof entry === 'string')) { return false; }
         if (design_value.optional_parameters !== undefined && (!Array.isArray(design_value.optional_parameters) || !design_value.optional_parameters.every(entry => typeof entry === 'string'))) { return false; }
         if (design_value.alias_conflict !== undefined && typeof design_value.alias_conflict !== 'boolean') { return false; }
+        if (design_value.declared_aliases !== undefined && (!Array.isArray(design_value.declared_aliases) || !design_value.declared_aliases.every(entry => typeof entry === 'string'))) { return false; }
         if (design_value.features !== undefined) {
             if (!design_value.features || typeof design_value.features !== 'object') { return false; }
             for (const feature_key of TTS_EXTERNAL_FEATURE_KEYS) {
@@ -215,7 +216,10 @@ function renderTtsExternalCapabilitiesReport(report_value) {
     results_element.appendChild(fingerprint_element);
     const design_operation = report_value.operations.design;
     const design_alias_conflict = !!design_operation && design_operation.alias_conflict === true;
-    const design_missing_endpoint = !!design_operation && !design_alias_conflict && design_operation.status === 'unsupported' && design_operation.endpoint === null;
+    // Declared aliases with no eligible one keep their per-alias diagnostic;
+    // only an absent design operation hides the row.
+    const design_declared_aliases = design_operation && Array.isArray(design_operation.declared_aliases) ? design_operation.declared_aliases : [];
+    const design_missing_endpoint = !!design_operation && !design_alias_conflict && !design_declared_aliases.length && design_operation.status === 'unsupported' && design_operation.endpoint === null;
     const report_has_new_capabilities = Boolean(
         (design_operation && !design_missing_endpoint)
         || Object.values(report_value.operations).some(operation_value => operation_value && typeof operation_value === 'object'
@@ -227,8 +231,10 @@ function renderTtsExternalCapabilitiesReport(report_value) {
         if (operation_name === 'design' && design_missing_endpoint) { continue; }
         const operation_element = document.createElement('p');
         const optional_parameters = Array.isArray(operation_value.optional_parameters) ? operation_value.optional_parameters : [];
+        // Design's instruct only shapes the preview; label it so it is not read as per-line instruct.
+        const field_label = name => (operation_name === 'design' && name === 'instruct' ? t('setup.tts.cap.report.preview-instruct', 'instruct (preview instruction)') : name);
         const required_fields = operation_value.parameters.filter(name => !optional_parameters.includes(name));
-        const required_text = required_fields.length ? required_fields.join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
+        const required_text = required_fields.length ? required_fields.map(field_label).join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
         const missing_text = operation_value.missing.length ? operation_value.missing.join(', ') : t('setup.tts.cap.report.none-reported', 'none reported');
         operation_element.textContent = t('setup.tts.cap.report.operation', '{operation}: status {status}; endpoint {endpoint}; adapter {adapter}; required fields {required}; missing fields {missing}', {
             operation: operation_name,
@@ -239,13 +245,14 @@ function renderTtsExternalCapabilitiesReport(report_value) {
             missing: missing_text,
         });
         if (optional_parameters.length) {
-            operation_element.textContent += '; ' + t('setup.tts.cap.report.optional', 'optional fields {optional}', {optional: optional_parameters.join(', ')});
+            operation_element.textContent += '; ' + t('setup.tts.cap.report.optional', 'optional fields {optional}', {optional: optional_parameters.map(field_label).join(', ')});
         }
         if (report_has_new_capabilities && operation_value.features && typeof operation_value.features === 'object') {
             const yes_text = t('setup.tts.cap.report.yes', 'yes');
             const no_text = t('setup.tts.cap.report.no', 'no');
-            const per_line_instruct = operation_name === 'clone' ? false : operation_value.features.per_line_instruct === true;
-            const speaker_name = operation_name === 'clone' ? false : operation_value.features.speaker_name === true;
+            // Only custom dispatches per-line fields; clone and design never do in this build.
+            const per_line_instruct = operation_name !== 'custom' ? false : operation_value.features.per_line_instruct === true;
+            const speaker_name = operation_name !== 'custom' ? false : operation_value.features.speaker_name === true;
             operation_element.textContent += '; ' + t('setup.tts.cap.report.features', 'design preview {design_preview}; per-line instruct {per_line_instruct}; speaker name {speaker_name}', {
                 design_preview: operation_value.features.design_preview === true ? yes_text : no_text,
                 per_line_instruct: per_line_instruct ? yes_text : no_text,

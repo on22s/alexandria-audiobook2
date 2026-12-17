@@ -193,7 +193,9 @@ assert.match(results_text,/optional fields speaker, instruct, character_style/);
 assert.match(results_text,/clone: status unsupported; endpoint not reported; adapter not reported; required fields ref_audio, text; missing fields ref_audio; optional fields speaker, instruct, character_style; design preview yes; per-line instruct no; speaker name no/);
 assert.match(results_text,/optional fields language, seed, instruct/);
 assert.match(results_text,/required fields description, sample_text; missing fields none reported/);
-assert.match(results_text,/design preview yes; per-line instruct yes; speaker name no/);
+const design_text=document.getElementById('tts-external-capabilities-results').children.map(child=>child.textContent).find(line=>line.startsWith('design:'));
+// The report claims per-line instruct for design; Setup still says no and labels instruct as a preview field.
+assert.match(design_text,/optional fields language, seed, instruct \(preview instruction\); design preview yes; per-line instruct no; speaker name no/);
 assert.equal(context.getTtsExternalCloneDeliveryMode(),'unsupported');
 assert.equal(context.ttsExternalCloneSupportsInstruct(),false);
 assert.match(context.getCloneDeliveryNoteMarkup(),/This build cannot send clone delivery instructions to an external server/);
@@ -339,6 +341,51 @@ const absent_lines=lines(absent);
 assert(!absent_lines.some(line=>line.startsWith('design:')),'no declared design alias keeps the legacy panel');
 ''')
         self.run_external_capabilities_case(script_body)
+
+    def test_two_unsupported_design_aliases_show_each_reason_without_conflict_label(self):
+        from external_tts_capabilities import build_capability_report
+        from tests.test_external_tts_capabilities import design_parameters, parameter, schema
+        base = design_parameters(include_optional=False)
+        metadata = schema()
+        metadata["named_endpoints"]["/generate_voice_design"] = {"parameters": base + [parameter("mode_hint", "str")]}
+        metadata["named_endpoints"]["/voice_design"] = {"parameters": base + [parameter("voice_backend", "str")]}
+        report = build_capability_report("http://fixture", metadata)
+        script_body = "const report=" + json.dumps(report) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
+context.renderTtsExternalCapabilitiesReport(report);
+const design_line=results.children.map(child=>child.textContent).find(line=>line.startsWith('design:'));
+assert(design_line,'two declared but unusable design aliases keep a visible diagnostic');
+assert.match(design_line,/^design: status unsupported/);
+assert.match(design_line,/\/generate_voice_design: External TTS endpoint is missing/);
+assert.match(design_line,/\/voice_design: External TTS endpoint is missing/);
+assert.match(design_line,/missing fields mode_hint, voice_backend/);
+assert(!/ambiguous/.test(design_line));
+const broken={...report,operations:{...report.operations,design:{...report.operations.design,declared_aliases:'x'}}};
+assert.equal(context.validateTtsExternalCapabilitiesReport(broken),false);
+'''
+        self.run_external_capabilities_case(script_body)
+
+    def test_unknown_envelope_renders_mains_legacy_panel(self):
+        from external_tts_capabilities import build_capability_report, make_unknown_capability_report
+        malformed = build_capability_report("http://fixture", {"named_endpoints": {"/generate_custom_voice": None}})
+        outage = make_unknown_capability_report("http://fixture", "External TTS capabilities are unavailable; check that the server is running and exposes a Gradio schema.")
+        for label, report in (("malformed", malformed), ("outage", outage)):
+            with self.subTest(label=label):
+                legacy = {"fingerprint": report["fingerprint"], "unsupported_operations": ["design", "ensemble"],
+                          "operations": {name: dict(report["operations"][name]) for name in ("custom", "clone")}}
+                script_body = ("const report=" + json.dumps(report) + ";\n"
+                               "const legacy=" + json.dumps(legacy) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+function lines(value){results.children.length=0;results.textContent='';context.renderTtsExternalCapabilitiesReport(value);return results.children.map(child=>child.textContent);}
+assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
+const report_lines=lines(report);
+assert.deepEqual(report_lines,lines(legacy));
+assert.equal(report_lines.filter(line=>/^(custom|clone): status unknown/.test(line)).length,2);
+assert(!report_lines.some(line=>line.startsWith('design:')));
+assert(!report_lines.some(line=>line.includes('design preview')));
+''')
+                self.run_external_capabilities_case(script_body)
 
     def test_saved_tts_mode_controls_clone_delivery_guidance_across_form_edit_save_and_load(self):
         modes = get_tts_capability_modes()

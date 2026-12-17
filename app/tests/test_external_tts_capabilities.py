@@ -167,7 +167,9 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         self.assertEqual("supported", design["status"])
         self.assertEqual("/voice_design", design["endpoint"])
         self.assertEqual(["language", "seed", "instruct"], design["optional_parameters"])
-        self.assertEqual({"design_preview": True, "per_line_instruct": True, "speaker_name": False}, design["features"])
+        # Design authors previews only: instruct is listed, per-line instruct is not claimed.
+        self.assertEqual({"design_preview": True, "per_line_instruct": False, "speaker_name": False}, design["features"])
+        self.assertIn("instruct", design["parameters"])
         self.assertEqual([], design["missing"])
         self.assertEqual(["ensemble"], report["unsupported_operations"])
 
@@ -314,7 +316,7 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         self.assertFalse(clone["features"]["speaker_name"])
         self.assertTrue(report["operations"]["custom"]["features"]["per_line_instruct"])
         self.assertTrue(report["operations"]["custom"]["features"]["speaker_name"])
-        self.assertTrue(report["operations"]["design"]["features"]["per_line_instruct"])
+        self.assertFalse(report["operations"]["design"]["features"]["per_line_instruct"])
 
     def test_two_malformed_design_aliases_are_unknown_and_one_valid_alias_falls_back(self):
         malformed = {"named_endpoints": {
@@ -595,6 +597,83 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
              "speaker": "Riley", "instruct": "Quiet.", "model_size": "1.7B", "seed": 0})
         self.assertEqual("/generate_custom_voice", custom_kwargs["api_name"])
 
+
+    def test_unknown_envelope_report_is_mains_report_exactly(self):
+        def main_shape(error):
+            return {"fingerprint": capabilities._fingerprint("http://fixture", None),
+                    "operations": {name: {"status": "unknown", "endpoint": None, "adapter": capabilities.ADAPTER_VERSION,
+                                          "parameters": [], "missing": [], "error": error} for name in ("custom", "clone")},
+                    "unsupported_operations": ["design", "ensemble"]}
+        design_schema = schema(design_endpoint="/voice_design", design_entries=design_parameters())
+        design_schema["named_endpoints"]["/generate_custom_voice"] = None
+        for label, report, error in (
+                ("malformed-v1", capabilities.build_capability_report("http://fixture", {"named_endpoints": {"/generate_custom_voice": None}}), capabilities.MALFORMED_ERROR),
+                ("malformed-with-design", capabilities.build_capability_report("http://fixture", design_schema), capabilities.MALFORMED_ERROR),
+                ("not-a-schema", capabilities.build_capability_report("http://fixture", None), capabilities.MALFORMED_ERROR),
+                ("inspection-failed", capabilities.make_unknown_capability_report("http://fixture", capabilities.UNAVAILABLE_ERROR), capabilities.UNAVAILABLE_ERROR)):
+            with self.subTest(label=label):
+                self.assertEqual(main_shape(error), report)
+                self.assertTrue(capabilities.is_unknown_envelope_report(report))
+        # A readable v1 schema is legacy, not an unknown envelope.
+        valid = capabilities.build_capability_report("http://fixture", schema())
+        self.assertTrue(capabilities.is_legacy_capability_report(valid))
+        self.assertFalse(capabilities.is_unknown_envelope_report(valid))
+
+    def test_two_unsupported_design_aliases_are_declared_without_conflict(self):
+        base = design_parameters(include_optional=False)
+        metadata = schema()
+        metadata["named_endpoints"]["/generate_voice_design"] = {"parameters": base + [parameter("mode_hint", "str")]}
+        metadata["named_endpoints"]["/voice_design"] = {"parameters": base + [parameter("voice_backend", "str")]}
+        design = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
+        self.assertEqual("unsupported", design["status"])
+        self.assertIsNone(design["endpoint"])
+        self.assertNotIn("alias_conflict", design)
+        self.assertEqual(["/generate_voice_design", "/voice_design"], design["declared_aliases"])
+        self.assertIn("/generate_voice_design: External TTS endpoint is missing", design["error"])
+        self.assertIn("/voice_design: External TTS endpoint is missing", design["error"])
+        self.assertNotIn("ambiguous", design["error"])
+        self.assertEqual(["mode_hint", "voice_backend"], design["missing"])
+        absent = capabilities.build_capability_report("http://fixture", schema(clone_entries=clone_parameters(optional_clone=True)))["operations"]["design"]
+        self.assertNotIn("declared_aliases", absent)
+        single = schema(design_endpoint="/voice_design", design_entries=base + [parameter("mode_hint", "str")])
+        self.assertEqual("/voice_design", capabilities.build_capability_report("http://fixture", single)["operations"]["design"]["endpoint"])
+
+    def test_design_language_descriptor_and_preview_language_resolution(self):
+        def row(language_entry):
+            entries = design_parameters(include_optional=False) + ([language_entry] if language_entry else [])
+            return capabilities.build_capability_report("http://fixture", schema(design_endpoint="/voice_design", design_entries=entries))["operations"]["design"]
+        resolve = capabilities.resolve_design_preview_language
+        dropdown = row(parameter("language", "str", default="Auto", use_default=True, enum=["Auto", "Spanish"]))
+        self.assertEqual({"declared": True, "choices": ["Auto", "Spanish"], "fallback": "default", "fallback_value": "Auto"}, dropdown["language"])
+        self.assertEqual((None, "Auto"), resolve(dropdown, None, "English"))
+        self.assertEqual(("Spanish", "Spanish"), resolve(dropdown, "", "Spanish"))
+        self.assertEqual(("Spanish", "Spanish"), resolve(dropdown, "Spanish", "English"))
+        with self.assertRaises(capabilities.DesignLanguageError) as raised:
+            resolve(dropdown, "English", "Spanish")
+        self.assertEqual(("English", ["Auto", "Spanish"]), (raised.exception.language, raised.exception.choices))
+        required = row(parameter("language", "str", enum=["Auto", "Spanish"]))
+        self.assertEqual("missing", required["language"]["fallback"])
+        with self.assertRaises(capabilities.DesignLanguageError) as raised:
+            resolve(required, None, "English")
+        self.assertEqual("English", raised.exception.language)
+        with self.assertRaises(capabilities.DesignLanguageError) as raised:
+            resolve(required, None, None)
+        self.assertIsNone(raised.exception.language)
+        unset = row(parameter("language", "str", enum=["", "Spanish"]))
+        self.assertEqual((None, None), resolve(unset, None, "English"))
+        free = row(parameter("language", "str"))
+        self.assertEqual(("English", "English"), resolve(free, None, "English"))
+        undeclared = row(None)
+        self.assertEqual({"declared": False}, undeclared["language"])
+        self.assertEqual(("English", "English"), resolve(undeclared, None, "English"))
+
+    def test_design_row_does_not_claim_per_line_instruct(self):
+        metadata = schema(design_endpoint="/voice_design", design_entries=design_parameters())
+        design = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
+        self.assertEqual("supported", design["status"])
+        self.assertIn("instruct", design["parameters"])
+        self.assertFalse(design["features"]["per_line_instruct"])
+        self.assertTrue(design["features"]["design_preview"])
 
 class Round5MainParityTests(unittest.TestCase):
     """#3029 round 5: custom and clone follow main's code; design never changes them."""

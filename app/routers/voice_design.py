@@ -242,18 +242,35 @@ def _render_voice_design_preview(request):
     effective_language = request.language or getattr(engine, "_language", None)
     if getattr(engine, "mode", None) == "external":
         from external_tts_design import generate_external_design, ExternalDesignConflictError
+        from external_tts_capabilities import DesignLanguageError
         previews_dir = os.path.join(DESIGNED_VOICES_DIR, "previews")
         try:
-            wav_path = generate_external_design(
+            design_result = generate_external_design(
                 engine,
                 description=request.description,
                 sample_text=request.sample_text,
-                language=effective_language or "",
+                language=request.language or None,
+                language_hint=getattr(engine, "_language", None),
                 seed=request.seed,
                 previews_dir=previews_dir,
             )
         except AppError:
             raise
+        except DesignLanguageError as error:
+            choices = ", ".join(error.choices)
+            if error.language:
+                raise AppError(
+                    400,
+                    f"The external TTS server does not accept the voice design language {error.language}. Choose one of: {choices}.",
+                    key="error.voice.design.external_language_unsupported",
+                    values={"language": error.language, "choices": choices},
+                ) from error
+            raise AppError(
+                400,
+                f"The external TTS server needs a voice design language. Choose one of: {choices}.",
+                key="error.voice.design.external_language_required",
+                values={"choices": choices},
+            ) from error
         except ExternalDesignConflictError as error:
             raise AppError(
                 502,
@@ -271,6 +288,10 @@ def _render_voice_design_preview(request):
                 "External voice design preview failed. Check the TTS server logs, then try again.",
                 key="error.voice.design.external_failed",
             ) from error
+        wav_path = None
+        if design_result is not None:
+            # The server may replace an unaccepted saved hint with its default.
+            wav_path, effective_language = design_result
         if wav_path is None:
             # No design preview feature: keep the existing clear refusal from the
             # engine ('design voices require local TTS mode').
