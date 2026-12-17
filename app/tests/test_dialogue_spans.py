@@ -7242,6 +7242,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         "said Dr. Vale, was the heading on the form.", "said Dr. Vale was the heading.",
         "said Dr. Vale. Jean de Vries, was the heading.", "said Dr. Vale. Br. Salem left.",
         "said Dr. Vale. Jean de Vries left.", "said Dr. Vale. Mira, Ana left.",
+        "said Dr. Vale. Jean Vries was the heading.",
         # An untitled name's period could be an abbreviation's.
         "said Noora. Mira went home.", "said Adj. De Vries. She pocketed the key.",
         # Name particles.

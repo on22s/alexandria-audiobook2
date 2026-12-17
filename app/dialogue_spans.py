@@ -2113,8 +2113,7 @@ def _is_reply_name(words):
 
     return (0 < len(words) <= 3
             and all(word[:1].isupper() and any(ch.islower() for ch in word)
-                    and word.casefold() not in _REPLY_NON_NAME_WORDS
-                    and _is_valid_tag_name(word) for word in words)
+                    and word.casefold() not in _REPLY_NON_NAME_WORDS for word in words)
             and _is_valid_tag_name(" ".join(words)))
 
 
