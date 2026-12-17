@@ -2180,6 +2180,9 @@ class AutoQuoteGateTests(unittest.TestCase):
         # Without sentence punctuation the closer stays an apostrophe, as on main.
         bare = "민수는 속으로 ‘이상한 일인데’라고 생각했다. 곧 지영이가 물었다. “무슨 생각해?”"
         self.assertTrue(pq.analyze_outer_quote_regions(bare, auto_quote_roles=True)["uncertain_single_quoted_speech"])
+        # A jamo laugh glued after the closer (`’ㅋㅋ`) closes like a syllable.
+        laugh = "민수는 ‘진짜?’ㅋㅋ 하고 웃었다. 곧 지영이가 물었다. “뭐?”"
+        self.assertFalse(pq.analyze_outer_quote_regions(laugh, auto_quote_roles=True)["uncertain_single_quoted_speech"])
         # A Latin letter after the stop is still a possessive inside the speech.
         self.assertEqual([(0, 1, 24, 24)], pq.get_single_quoted_speech_spans("‘It was the U.S.’s idea,’ she said."))
 
@@ -2222,11 +2225,76 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_bare_new_ellipsis_beside_another_chunk_matches_the_old_bare_rule(self):
         # #3320: `⋯⋯` and `‥` follow main's lone-ellipsis rule (`……`) beside another chunk.
-        for quote in ("“……”", "“⋯⋯”", "「‥」", "“‥”"):
+        for quote in ("“……”", "“⋯⋯”", "「‥」", "“‥”", "“ ・・・ ”", "「 。。。 」"):
             chunks = [f"Tom looked over. {quote} he said.", "The watch continued."]
-            spoken = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": quote[1:-1]}, *narrated("he said.")]
+            spoken = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": quote[1:-1].strip()},
+                      *narrated("he said.")]
             for system in (False, True):
                 with self.subTest(quote=quote, system=system):
                     self.assert_split_recovery(chunks, [spoken, narrated("The watch continued.")], 0, True, system)
                     self.assert_split_recovery(chunks, [narrated(chunks[0]), narrated("The watch continued.")],
                                                0, False, system, exact=True, counted=True)
+
+    def test_listed_pause_cut_after_a_narrated_lead_needs_both_halves_spoken(self):
+        # #3320: a cut inside `— ...` or `…....` leaves a half (`— .`, `….`) that folds only as a whole.
+        for lead, left, right, trail in (("Wait...", "“— .", "..”", "Then... he went."),
+                                         ("Wait...", "“– .", "..”", "Then... he went."),
+                                         ("Wait...", "“- .", "..”", "Then... he went."),
+                                         ("Wait...", "“….", "..?”", "Then... he went."),
+                                         ("Wait.", "“— .", "..”", "Then he went."),
+                                         ("Wait...", "‘— .", "..’", "Then... he went.")):
+            chunks = [f"{lead} {left}", f"{right} {trail}"]
+            head = [*narrated(lead), {"type": "SPOKEN", "text": left[1:]}]
+            tail = [{"type": "SPOKEN", "text": right[:-1]}, *narrated(trail)]
+            for system in (False, True):
+                with self.subTest(left=left, right=right, system=system):
+                    for target in (0, 1):
+                        self.assert_split_recovery(chunks, [head, tail], target, True, system)
+                    self.assert_split_recovery(chunks, [narrated(chunks[0]), tail], 0, False, system)
+                    self.assert_split_recovery(chunks, [head, narrated(chunks[1])], 1, False, system)
+
+    def test_unlisted_elided_word_does_not_open_a_quote_around_a_later_pause(self):
+        # #3322: a `‘` glued to any word that nothing closes before the pause is an elision,
+        # also with a real quote in between (`‘Hi,’`), which closes only itself.
+        for lead in ("‘Tisn’t so.", "‘Scuse the mess.", "‘Fraid so.", "‘Nuff said.", "‘Gainst the wall.",
+                     "‘Ello there.", "‘Specially now.", "Nor ‘ere nor there.", "‘Scuse me; ‘Hi,’ she said.",
+                     "‘Tis late; ‘Hi,’ she said.", "‘Twas cold. She hummed ‘Home’ low."):
+            for pause in ("‘…?’", "‘—…’", "‘⋯’"):
+                chunks = [f"{lead} She turned. {pause} He left.", "The watch continued."]
+                after = [narrated("The watch continued.")]
+                spoken = [*narrated(f"{lead} She turned."), {"type": "SPOKEN", "text": pause[1:-1]},
+                          *narrated("He left.")]
+                for system in (False, True):
+                    with self.subTest(lead=lead, pause=pause, system=system):
+                        self.assert_split_recovery(chunks, [spoken, *after], 0, True, system)
+                        for rows in ([*spoken[:1], *narrated(pause), spoken[2]], narrated(chunks[0])):
+                            self.assert_split_recovery(chunks, [rows, *after], 0, False, system)
+
+    def test_closed_speech_that_starts_like_an_elision_still_pairs(self):
+        # #3322: `‘Scuse me,’` and `‘Tis late,’` close their own speech; the later pause stays a pause.
+        for words in ("Scuse me,", "Tis late,", "Fraid so,"):
+            for pause in ("‘…?’", "‘—…’"):
+                chunks = [f"‘{words}’ she said. She turned. {pause} He left.", "The watch continued."]
+                after = [narrated("The watch continued.")]
+                spoken = [{"type": "SPOKEN", "text": words}, *narrated("she said. She turned."),
+                          {"type": "SPOKEN", "text": pause[1:-1]}, *narrated("He left.")]
+                for system in (False, True):
+                    with self.subTest(words=words, pause=pause, system=system):
+                        self.assert_split_recovery(chunks, [spoken, *after], 0, True, system)
+                        self.assert_split_recovery(chunks, [[*spoken[:2], *narrated(f"{pause} He left.")], *after],
+                                                   0, False, system)
+                        self.assert_split_recovery(chunks, [[*narrated(f"‘{words}’"), *spoken[1:]], *after],
+                                                   0, False, system)
+
+    def test_elision_check_skips_known_quotes_and_earlier_paragraphs(self):
+        # #3322: only an unpaired `‘` in the pause's own paragraph counts. `‘…?’s`, closed by an
+        # apostrophe, stays narration unless such an elision made the scan miss it.
+        after = [narrated("The watch continued.")]
+        for lead, rows, rest in (("‘Tis late,’ she said. ", [{"type": "SPOKEN", "text": "Tis late,"}, *narrated("she said.")],
+                                  "She turned. ‘…?’s were long."),
+                                 ("‘Tis late.\n\n", narrated("‘Tis late."), "She turned. ‘…?’s were long."),
+                                 ("‘Scuse me.\n\n", narrated("‘Scuse me."), "She turned. ‘—…’s were long.")):
+            chunks = [lead + rest, "The watch continued."]
+            for system in (False, True):
+                with self.subTest(chunk=chunks[0], system=system):
+                    self.assert_split_recovery(chunks, [[*rows, *narrated(rest)], *after], 0, True, system)

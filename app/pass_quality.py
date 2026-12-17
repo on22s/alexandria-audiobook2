@@ -85,6 +85,9 @@ _SINGLE_QUOTE_OPEN_CLOSE = {"\u2018": "\u2019", "'": "'"}
 _STRAIGHT_SINGLE_ELISION = re.compile(
     r"(?:\d|tis|twas|twere|twill|em|cause|cos|round|bout|til|till|n)(?![A-Za-z])",
     re.IGNORECASE)
+# A curly `‘` before a Latin letter may elide a word (`‘Scuse`, `‘Tisn’t`, #3322).
+_ELIDED_WORD_START = re.compile(r"[A-Za-z]")
+_ELIDED_SENTENCE_END = re.compile(r"[.!?…]\s")
 # Words whose final apostrophe is a dialect elision as well as a closer: `an’`
 # (and), `o’` (of), `ol’`, `wi’`, `th’`, and the dropped g of common verbs
 # (`goin’`, `nothin’`). It is a closed list because no word shape separates a
@@ -3484,17 +3487,44 @@ def _get_auto_pause_singles(text, singles):
 
 
 def _has_elided_opener_before(text, start, known):
-    """Does an elided word (`‘Tis`, `rock ‘n’ roll`) open no quote earlier in this paragraph (#3322)?
+    """Does an elided word (`‘Tis`, `‘Scuse`, `rock ‘n’ roll`) open no quote earlier in this paragraph (#3322)?
 
     The scan reads its `‘` as an opener and pairs it with the pause's closer.
+    A listed elision counts wherever it stands. Any other `‘` glued to a word
+    counts only while nothing before the pause can close it.
     """
     paragraphs = [m.end() for m in _BLANK_LINE.finditer(text, 0, start)]
     position = text.rfind("‘", paragraphs[-1] if paragraphs else 0, start)
     while position >= 0:
-        if position not in known and _STRAIGHT_SINGLE_ELISION.match(text, position + 1):
+        if position not in known and (_STRAIGHT_SINGLE_ELISION.match(text, position + 1)
+                                      or _is_unclosed_word_opener(text, position, start)):
             return True
         position = text.rfind("‘", paragraphs[-1] if paragraphs else 0, position)
     return False
+
+
+def _is_unclosed_word_opener(text, position, start):
+    """Is the `‘` at `position` glued to a word, with no closer for it before `start`?
+
+    Marks between two letters (`‘Tisn’t`) are apostrophes. Each other `’`
+    closes the nearest open `‘`, so a real quote in between (`‘Hi,’`) does not
+    close the elided word. Without a sentence end before the pause, the `‘`
+    may open the speech the pause sits in (`‘Let us say ‘…?’`).
+    """
+    if (not _ELIDED_WORD_START.match(text, position + 1) or (position and text[position - 1].isalnum())
+            or not _ELIDED_SENTENCE_END.search(text, position + 1, start)):
+        return False
+    depth = 0
+    for index in range(position + 1, start):
+        if text[index] not in "‘’" or text[index - 1].isalpha() and text[index + 1:index + 2].isalpha():
+            continue
+        if text[index] == "‘":
+            depth += 1
+        elif not depth:
+            return False
+        else:
+            depth -= 1
+    return True
 
 
 def _get_complete_pause_reading(text, ordinary, singles, before, after):
@@ -5705,7 +5735,7 @@ def validate_segment_for_controls(
 # One ellipsis can itself contain spaced periods or several glyphs.
 _REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
 _REPLY_PAUSE = re.compile(
-    r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–―-]*[?!？！]{1,2})?")
+    r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 _SINGLE_PAUSE_DASH = re.compile(r"([—–-])\s*’")
 
 
@@ -6094,7 +6124,10 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
         if folded(part) != half:
             # A cut inside `…...?` or `— ...` (#3320) leaves a half that
             # folds only as a whole (`….`, `— .`). Take the longest edge
-            # of the row with the same folded spelling.
+            # of the row with the same folded spelling. Folding drops spaces,
+            # so edges that fold alike differ only by spaces beside the half.
+            # The longest also takes those spaces, which lets a retained
+            # delimiter after them be removed below.
             size = next((k for k in range(len(text), 0, -1)
                          if folded(text[:k] if leading else text[-k:]) == half), 0)
             if not size:
