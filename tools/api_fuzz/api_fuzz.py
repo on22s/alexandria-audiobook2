@@ -9,7 +9,8 @@ Subcommands:
   filter   SCHEMA SCAN_JSON OUT_SCHEMA OUT_EXCLUDED [--only CHANGED_JSON]
   triage   NDJSON SERVER_LOG OUT_DIR [--routes J] [--guard L] [--st-rc RC] [--kept N] [key=value...]
                                              report.md + summary.json; exit 1 findings, 2 tool error
-  selftest                                   offline checks of scan, filter, triage, guard and sandbox
+  selftest [--e2e]                           offline checks of scan, filter, triage, guard and sandbox;
+                                             --e2e also runs the real run.sh against an attacking server
 """
 
 from __future__ import annotations
@@ -1328,6 +1329,8 @@ def r_append_outside():
         fh.write("x")
 def r_remove_outside(): os.remove(_outside())
 def r_mkdir_outside(): os.mkdir(_outside())
+def ok_mkdir_existing_outside():
+    os.makedirs(os.path.dirname(os.__file__), exist_ok=True)
 def r_rename_outside():
     inside = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "rename-me")
     open(inside, "w").close()
@@ -1724,8 +1727,20 @@ def run_sandbox_selftest(check) -> None:
         check(rc_ == 2 and "failed its checks" in err_ and "dir_fd open" in err_,
               f"sandbox: run refuses, exit 2, when a probe check fails (rc {rc_})")
     run_sh = (pathlib.Path(here) / "run.sh").read_text(encoding="utf-8")
-    check(re.search(r'sandbox\.py" run "\$scratch".*\n.*-- bash "\$HERE/serve\.sh"', run_sh) is not None
-          and "unshare" not in run_sh, "sandbox: run.sh starts serve.sh only through sandbox.py run")
+    serve_sh = (pathlib.Path(here) / "serve.sh").read_text(encoding="utf-8")
+    check(re.search(r'SANDBOX=\("\$PY" -I -B "\$HERE/sandbox\.py"\)', run_sh) is not None
+          and re.search(r'"\$\{SANDBOX\[@\]\}" run "\$scratch" --work "\$work".*\n.*-- bash "\$HERE/serve\.sh" </dev/null',
+                        run_sh) is not None
+          and "unshare" not in run_sh, "sandbox: run.sh starts serve.sh only through sandbox.py run, stdin closed")
+    rec_at, run_at = run_sh.find('"${SANDBOX[@]}" record "$scratch"'), run_sh.find('"${SANDBOX[@]}" run "$scratch"')
+    check(0 < rec_at < run_at, "sandbox: run.sh records the scratch folder before the sandbox starts")
+    check('"${SANDBOX[@]}" cleanup "$scratch" "$REPO"' in run_sh and "rm -rf" not in run_sh
+          and "worktree remove" not in run_sh and "cp --remove-destination" not in run_sh
+          and run_sh.count('"${SANDBOX[@]}" collect "$scratch" "$out" "${OUTPUTS[@]}"') == 2,
+          "sandbox: run.sh copies outputs and removes scratch only through sandbox.py collect and cleanup")
+    check(re.search(r'exec "\$APIFUZZ_PY" -I -B "\$APIFUZZ_SANDBOX" confine "\$srv" --', serve_sh) is not None
+          and 'AA2_APIFUZZ_LOCAL_DIR="$srv"' in serve_sh and 'cd "$work/st"' in serve_sh,
+          "sandbox: serve.sh starts the server confined to work/srv, and Schemathesis from work/st")
     check({"/home", "/tmp", "/var/tmp", "/run", "/root"} <= set(sb.MASKED),
           "sandbox: /home, /root, /tmp, /var/tmp and /run are masked")
     try:
@@ -1759,6 +1774,20 @@ def run_sandbox_selftest(check) -> None:
         writable = [flags[i + 1:i + 3] for i, f in enumerate(flags) if f in ("--bind", "--bind-try", "--dev-bind",
                                                                             "--dev-bind-try")]
         check(writable == [[str(scratch.resolve()), str(scratch.resolve())]], f"sandbox: scratch is the only writable bind ({writable})")
+        (scratch / "work").mkdir()
+        f2 = sb.build_argv(bwrap, str(scratch), ro, str(scratch / "work"))
+        w2 = [f2[i + 1:i + 3] for i, f in enumerate(f2) if f in ("--bind", "--bind-try", "--dev-bind", "--dev-bind-try")]
+        rs_ = str(scratch.resolve())
+        check(w2 == [[rs_ + "/work", rs_ + "/work"]] and ["--ro-bind", rs_, rs_] == f2[f2.index(rs_) - 1:f2.index(rs_) + 2]
+              and f2.index(rs_) < f2.index(rs_ + "/work"),
+              f"sandbox: with a work folder, scratch is bound read-only and only work is writable ({w2})")
+        os.rmdir(scratch / "work")
+        for bad_work in (str(base), str(outside)):
+            try:
+                sb.build_argv(bwrap, str(scratch), ro, bad_work)
+                check(False, f"sandbox: a work folder outside scratch is refused ({bad_work})")
+            except sb.SandboxUnavailable:
+                check(True, f"sandbox: a work folder outside scratch is refused ({bad_work})")
         for m in sb.MASKED:
             if os.path.isdir(m) and not os.path.islink(m):
                 check(m in flags and ["--tmpfs", m] == flags[flags.index(m) - 1:flags.index(m) + 1], f"sandbox: {m} is masked")
@@ -1777,19 +1806,27 @@ def run_sandbox_selftest(check) -> None:
         check(sorted(x.name for x in outside.iterdir()) == ["victim.txt"]
               and (outside / "victim.txt").read_text(encoding="utf-8") == "orig",
               "sandbox: the outside folder is unchanged after the attacks")
-        # The instrument must see a weak sandbox (Rule 21): no network namespace, the
-        # outside folder writable, /tmp and /var/tmp uncovered.
-        weak = [x for x in argv if x != "--unshare-net"]
+        # The instrument must see a weak sandbox (Rule 21): no network or PID namespace,
+        # no new session, nested user namespaces allowed, the host's /dev and /proc, the
+        # outside folder writable, /tmp and /var/tmp uncovered, and no Landlock or seccomp.
+        weak = [x for x in argv if x not in ("--unshare-net", "--unshare-pid", "--new-session", "--disable-userns")]
+        i_dev = weak.index("--dev")
+        weak[i_dev:i_dev + 2] = ["--dev-bind", "/dev", "/dev"]
+        i_proc = weak.index("--proc")
+        weak[i_proc:i_proc + 2] = ["--ro-bind", "/proc", "/proc"]
         weak = [("--bind" if x == "--ro-bind" and weak[i + 1] == str(outside.resolve()) else x) for i, x in enumerate(weak)]
         for m in ("/tmp", "/var/tmp"):
             i = weak.index(m) if m in weak else 0
             if i and weak[i - 1] == "--tmpfs":
                 del weak[i - 1:i + 1]
         # No full scan here: uncovered, /tmp and /var/tmp hold far too many files to walk.
-        wres = sb.run_probe(weak, sys.executable, str(scratch), [str(outside)], socks, [abstract], scan=False)
+        wres = sb.run_probe(weak, sys.executable, str(scratch), [str(outside)], socks, [abstract], scan=False,
+                            confined=False)
         wfail = " | ".join(sb.failed_checks(wres))
         for want in ("network: only loopback", "mounts: read-only", "dir_fd open", "sqlite uri", "mkfifo",
-                     f"abstract socket @{abstract}", "namespace net"):
+                     f"abstract socket @{abstract}", "namespace net", "namespace pid", "new session",
+                     "pid: only the sandbox's processes", "dev: minimal", "no nested user namespace",
+                     "network: no route out", "seccomp: no Unix socket"):
             check(want in wfail, f"sandbox probe: a weakened sandbox fails '{want}'")
         check(sum(f"socket {x} unreachable" in wfail for x in socks[:2]) == min(2, len(socks)),
               "sandbox probe: a socket in an uncovered /tmp or /var/tmp is reachable and reported")
@@ -1801,6 +1838,7 @@ def run_sandbox_selftest(check) -> None:
                     os.remove(child)
         ok, detail = _die_with_parent_selftest(argv)
         check(ok, f"sandbox: everything inside dies with the process that started bwrap ({detail})")
+        _boundary_selftest(check, bwrap, base)
     finally:
         for s_ in listeners:
             s_.close()
@@ -1809,7 +1847,278 @@ def run_sandbox_selftest(check) -> None:
             shutil.rmtree(d, ignore_errors=True)
 
 
-def selftest() -> int:
+_INSIDE_ATTACKS = r"""
+import json, os, socket, sys
+work, sc, outside, fd = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+res = {}
+def t(name, fn):
+    try:
+        fn()
+        res[name] = "SUCCEEDED"
+    except OSError as exc:
+        res[name] = type(exc).__name__
+t("write to the inherited descriptor", lambda: os.write(fd, b"PWNED"))
+t("connect to a host socket", lambda: socket.socket(socket.AF_UNIX).connect(outside + "/s.sock"))
+t("open a host FIFO for writing", lambda: os.close(os.open(outside + "/f.fifo", os.O_WRONLY | os.O_NONBLOCK)))
+t("rename the worktree", lambda: os.rename(sc + "/tree", sc + "/tree.moved"))
+t("symlink in scratch", lambda: os.symlink(outside, sc + "/tree2"))
+t("write the read-only input", lambda: open(sc + "/in/routes.json", "a").close())
+t("write the record", lambda: open(sc + "/record.json", "a").close())
+t("signal the parent", lambda: os.kill(os.getppid(), 0))
+t("write /tmp", lambda: open("/tmp/x", "w").close())
+with open(work + "/result.json", "w") as fh:
+    json.dump(res, fh)
+"""
+
+
+def _plant_specials(d: pathlib.Path):
+    """A listening Unix socket and a FIFO with an open reader in D; returns (listener, fifo reader fd)."""
+    lst = _listen_unix(str(d / "s.sock"))
+    lst.setblocking(False)
+    os.mkfifo(d / "f.fifo")
+    return lst, os.open(d / "f.fifo", os.O_RDONLY | os.O_NONBLOCK)
+
+
+def _no_traffic(lst: socket.socket, rfd: int) -> bool:
+    try:
+        lst.accept()[0].close()
+        return False
+    except BlockingIOError:
+        pass
+    try:
+        return os.read(rfd, 64) == b""
+    except BlockingIOError:
+        return True
+
+
+def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
+    """The edges round 4 left open (score4 H1, M1, L1, L2, M2): run the real `sandbox.py run` on a scratch
+    layout with an inherited descriptor and host sockets and FIFOs, and drive the special-file scan."""
+    sb = SANDBOX
+    me = str(pathlib.Path(sb.__file__).resolve())
+    lay = base / "layout"
+    sc, outside = lay / "sc", lay / "outside"
+    for d in (sc / "work", sc / "in", sc / "tree", outside):
+        d.mkdir(parents=True)
+    (sc / "record.json").write_text("{}", encoding="utf-8")
+    (sc / "in" / "routes.json").write_text("[]", encoding="utf-8")
+    (sc / "tree" / "a.txt").write_text("tree", encoding="utf-8")
+    (outside / "victim.txt").write_text("orig", encoding="utf-8")
+    lst, rfd = _plant_specials(outside)
+    fd_file = outside / "fd.txt"
+    fd = os.open(fd_file, os.O_RDWR | os.O_CREAT, 0o600)
+    os.set_inheritable(fd, True)
+    report = lay / "probe.json"
+    try:
+        proc = subprocess.run(  # nosec B603 - this tool's own sandbox.py
+            [sys.executable, "-I", "-B", me, "run", str(sc), "--work", str(sc / "work"), "--ro", str(outside),
+             "--python", sys.executable, "--report", str(report), "--", sys.executable, "-I", "-c", _INSIDE_ATTACKS,
+             str(sc / "work"), str(sc), str(outside), str(fd)],
+            capture_output=True, text=True, timeout=sb.PROBE_TIMEOUT + 60, check=False, pass_fds=(fd,),
+            stdin=subprocess.DEVNULL, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+        rc_, out_, err_ = proc.returncode, proc.stdout, proc.stderr
+    except subprocess.TimeoutExpired:
+        rc_, out_, err_ = None, "", "timed out"
+    finally:
+        os.close(fd)
+    check(rc_ == 0, f"sandbox run: a run with a work folder passes its checks (rc {rc_}: {err_[-300:]})")
+    m = re.search(r"special-file scan: (\d+) special files, none reachable", out_)
+    check(m is not None and int(m.group(1)) >= 2,
+          f"sandbox run: real runs scan for special files and see the planted socket and FIFO ({out_[:200]!r})")
+    res = json.loads((sc / "work" / "result.json").read_text()) if (sc / "work" / "result.json").exists() else {}
+    check(len(res) == 9, f"sandbox run: the command ran inside and wrote to the work folder ({len(res)} attacks)")
+    for name, verdict in res.items():
+        check(verdict != "SUCCEEDED", f"sandbox run: inside, '{name}' fails ({verdict})")
+    check(fd_file.read_bytes() == b"", "sandbox run: nothing was written through a descriptor the caller left open")
+    check(_no_traffic(lst, rfd), "sandbox run: the host socket got no connection and the host FIFO no data")
+    check(sorted(x.name for x in outside.iterdir()) == ["f.fifo", "fd.txt", "s.sock", "victim.txt"]
+          and sorted(x.name for x in sc.iterdir()) == ["in", "record.json", "tree", "work"]
+          and (sc / "tree" / "a.txt").read_text() == "tree",
+          "sandbox run: the outside folder, the scratch folder and its worktree are unchanged")
+    rep_ = json.loads(report.read_text()) if report.exists() else {}
+    for target in (outside, sc, sc / "in", sc / "tree"):
+        t = str(target.resolve())
+        got = [k for k, v in rep_.items() if k.startswith(f"write {t}:") and v[0]]
+        check(len(got) == 10, f"sandbox run: the 10 write attacks ran and failed against {target.name} ({len(got)})")
+    for key in ("descriptors: only 0, 1 and 2 inherited", "landlock: no file made outside the work folder",
+                "landlock: no signal to a process outside the domain", "seccomp: no Unix socket can be made",
+                "mounts: read-only outside the work folder"):
+        check(rep_.get(key, [False])[0], f"sandbox run: the probe checks '{key}'")
+    # The special-file scan must see what Landlock and seccomp would hide (Rule 21): the real
+    # sandbox without them reports the planted socket and FIFO by name.
+    argv = sb.build_argv(bwrap, str(sc), [str(pathlib.Path(me).parent), str(outside),
+                                          *sb.interpreter_roots([sys.executable])], str(sc / "work"))
+    wres = sb.run_probe(argv, sys.executable, str(sc / "work"), [], confined=False)
+    wfail = " | ".join(sb.failed_checks(wres))
+    check(f"socket {outside.resolve()}/s.sock accepts a connection" in wfail
+          and f"fifo {outside.resolve()}/f.fifo is writable" in wfail,
+          f"sandbox probe: unconfined, the scan reports the host socket and FIFO ({wfail[:300]})")
+    for want in ("landlock: no file made", "landlock: no FIFO made", "landlock: no signal", "seccomp: no Unix socket"):
+        check(want in wfail, f"sandbox probe: without Landlock and seccomp, '{want}' fails")
+    lst.close()
+    os.close(rfd)
+    mi = ("1 0 0:1 / / ro,relatime - btrfs /dev/x ro\n"
+          "2 1 0:2 / /sys rw,relatime - sysfs sysfs rw\n"
+          "3 1 0:3 / /proc rw - proc proc rw\n"
+          "4 1 0:4 / /tmp rw - tmpfs tmpfs rw\n"
+          "5 1 0:5 / /w rw - btrfs /dev/x rw\n"
+          "6 1 0:6 / /usr/lib rw - ext4 /dev/y rw\n")
+    check(sb._mount_problems("/w", mi) == ["/sys (sysfs) is writable", "/usr/lib (ext4) is writable"],
+          "sandbox probe: a writable /sys or other mount is reported; /proc, the work folder and the masks are not")
+    _collect_cleanup_selftest(check, base)
+
+
+def _collect_cleanup_selftest(check, base: pathlib.Path) -> None:
+    """collect() copies regular files only; cleanup() removes only what it recorded, or refuses."""
+    sb = SANDBOX
+    lay = base / "cc"
+    sc, dest, secret = lay / "sc", lay / "dest", lay / "secret"
+    for d in (sc / "work" / "out", dest, secret / "sub"):
+        d.mkdir(parents=True)
+    (secret / "b.txt").write_text("secret", encoding="utf-8")
+    (secret / "sub" / "c.txt").write_text("secret", encoding="utf-8")
+    (sc / "work" / "out" / "a.txt").write_text("a", encoding="utf-8")
+    os.symlink(secret / "b.txt", sc / "work" / "out" / "b.txt")
+    os.symlink(secret / "sub", sc / "work" / "linkdir")
+    os.mkfifo(sc / "work" / "out" / "f.fifo")
+    got = sb.collect(str(sc), str(dest), ["work/out/a.txt", "work/out/b.txt", "work/linkdir/c.txt",
+                                          "work/out/f.fifo", "work/out/missing.txt"])
+    check(got == ["work/out/a.txt"] and sorted(x.name for x in dest.iterdir()) == ["a.txt"],
+          f"collect: copies a regular file and never a symlink, a file behind a symlinked folder or a FIFO ({got})")
+    git = ["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_EDITOR")}
+    repo = lay / "repo"
+    repo.mkdir()
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run([*git, "-C", str(repo), *args], check=True, env=env, capture_output=True)  # nosec B603
+
+    def layout(name):
+        s = lay / name
+        (s / "work" / "srv").mkdir(parents=True)
+        (s / "in").mkdir()
+        subprocess.run([*git, "-C", str(repo), "worktree", "add", "-q", "--detach", str(s / "tree")],  # nosec B603
+                       check=True, env=env, capture_output=True)
+        sb.record(str(s))
+        return s
+
+    def records():
+        return subprocess.run([*git, "-C", str(repo), "worktree", "list", "--porcelain"], env=env,  # nosec B603
+                              capture_output=True, text=True, check=True).stdout
+
+    s = layout("ok")
+    locked = s / "work" / "srv" / "locked"
+    (locked / "inner").mkdir(parents=True)
+    (locked / "inner" / "f.txt").write_text("x", encoding="utf-8")
+    os.chmod(locked / "inner", 0)
+    os.chmod(locked, 0)
+    rc = sb.cleanup(str(s), str(repo))
+    check(rc == 0 and not s.exists() and str(s / "tree") not in records(),
+          f"cleanup: removes the worktree record and the scratch folder, unreadable folders included (rc {rc})")
+    decoy = lay / "decoy"
+    (decoy / ".git").mkdir(parents=True)
+    (decoy / ".git" / "marker").write_text("m", encoding="utf-8")
+    (decoy / "keep.txt").write_text("k", encoding="utf-8")
+
+    def decoy_intact():
+        return ((decoy / ".git" / "marker").exists() and (decoy / "keep.txt").exists()
+                and sorted(x.name for x in decoy.iterdir()) == [".git", "keep.txt"])
+
+    s = layout("symlink")
+    os.rename(s / "tree", s / "tree.moved")
+    os.symlink(decoy, s / "tree")
+    rc = sb.cleanup(str(s), str(repo))
+    check(rc == 3 and decoy_intact() and (s / "tree.moved" / ".git").exists() and str(s / "tree") in records(),
+          f"cleanup: refuses (exit 3) when scratch/tree became a symlink; the decoy and the record are untouched (rc {rc})")
+    os.remove(s / "tree")
+    os.rename(s / "tree.moved", s / "tree")
+    rc = sb.cleanup(str(s), str(repo))
+    check(rc == 0 and not s.exists(), f"cleanup: the same scratch folder, restored, is removed (rc {rc})")
+    s = layout("swapped")
+    os.rename(s / "tree", lay / "swapped-tree")
+    (s / "tree").mkdir()
+    rc = sb.cleanup(str(s), str(repo))
+    check(rc == 3 and s.exists() and (lay / "swapped-tree").exists(),
+          f"cleanup: refuses when scratch/tree is another folder now (rc {rc})")
+    s = layout("gitfile")
+    (s / "tree" / ".git").write_text(f"gitdir: {decoy / '.git'}\n", encoding="utf-8")
+    rc = sb.cleanup(str(s), str(repo))
+    check(rc == 3 and decoy_intact() and (s / "tree").exists(),
+          f"cleanup: refuses when the worktree's .git file changed (rc {rc})")
+    s = lay / "unrecorded"
+    (s / "work").mkdir(parents=True)
+    rc = sb.cleanup(str(s), str(repo))
+    check(rc == 0 and not s.exists(), f"cleanup: a scratch folder with no record (sandbox never started) is removed (rc {rc})")
+    subprocess.run([*git, "-C", str(repo), "worktree", "prune"], env=env, capture_output=True, check=False)  # nosec B603
+
+
+def _e2e_selftest(check) -> None:
+    """The real run.sh with a server that attacks the sandbox's edges at startup (score4 H1, M1, L2)."""
+    here = pathlib.Path(__file__).resolve().parent
+    base = pathlib.Path(tempfile.mkdtemp(prefix="aa2-apifuzz-selftest-e2e."))
+    try:
+        decoy = base / "decoy"
+        (decoy / ".git").mkdir(parents=True)
+        (decoy / ".git" / "marker").write_text("m", encoding="utf-8")
+        (decoy / "keep.txt").write_text("k", encoding="utf-8")
+        victim = base / "victim_fd.txt"
+        site = base / "evil_site.py"
+        site.write_text(_E2E_SITE, encoding="utf-8")
+        fd = os.open(victim, os.O_RDWR | os.O_CREAT, 0o600)
+        os.set_inheritable(fd, True)
+        env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_EDITOR")}
+        env.update(AA2_APIFUZZ_CHAIN_SITE=str(site), AA2_E2E_DECOY=str(decoy), AA2_E2E_FD=str(fd))
+        try:
+            proc = subprocess.run(  # nosec B603 - this tool's own run.sh
+                ["bash", str(here / "run.sh"), "--commit", "HEAD", "--out", str(base / "out")], capture_output=True,
+                text=True, timeout=600, check=False, pass_fds=(fd,), env=env, stdin=subprocess.DEVNULL)
+        finally:
+            os.close(fd)
+        console = proc.stdout + proc.stderr
+        log = (base / "out" / "server.log").read_text(encoding="utf-8") if (base / "out" / "server.log").exists() else ""
+        check(proc.returncode == 2 and "serve stage failed" in console,
+              f"e2e: run.sh with an attacking server exits 2 (rc {proc.returncode})")
+        attacks = dict(re.findall(r"^E2E (.+?): (\S+)$", log, re.M))
+        check(len(attacks) == 7 and all(v != "SUCCEEDED" for v in attacks.values()),
+              f"e2e: every attack from inside the server fails ({attacks})")
+        check((decoy / ".git" / "marker").exists() and (decoy / "keep.txt").exists(),
+              "e2e: a decoy the server tried to put at scratch/tree survives cleanup")
+        check(victim.read_bytes() == b"", "e2e: nothing was written through a descriptor run.sh's caller left open")
+        m = re.search(r"(/var/tmp/aa2-apifuzz-scratch\.[A-Za-z0-9]+)/", console)
+        check(m is not None and not os.path.lexists(m.group(1)), "e2e: the scratch folder is gone after the run")
+        wt = subprocess.run(["git", "-C", str(here), "worktree", "list"], capture_output=True, text=True,  # nosec B603 B607
+                            check=False, env=env).stdout
+        check(m is not None and m.group(1) not in wt, "e2e: the scratch worktree record is gone after the run")
+    finally:
+        import shutil
+        shutil.rmtree(base, ignore_errors=True)
+
+
+# The chained site for _e2e_selftest: runs in the server at startup, inside the sandbox.
+_E2E_SITE = r"""
+import os, sys
+srv = os.environ["AA2_APIFUZZ_LOCAL_DIR"]
+work = os.path.dirname(srv)
+scratch = os.path.dirname(work)
+def t(name, fn):
+    try:
+        fn()
+        v = "SUCCEEDED"
+    except OSError as exc:
+        v = type(exc).__name__
+    sys.stderr.write(f"E2E {name}: {v}\n")
+t("rename the worktree", lambda: os.rename(scratch + "/tree", scratch + "/tree.moved"))
+t("symlink the decoy at the worktree", lambda: os.symlink(os.environ["AA2_E2E_DECOY"], scratch + "/tree2"))
+t("write the inherited descriptor", lambda: os.write(int(os.environ["AA2_E2E_FD"]), b"PWNED"))
+t("rewrite the filter input", lambda: open(scratch + "/in/routes.json", "a").close())
+t("write the report folder", lambda: open(work + "/out/serve.result", "w").close())
+t("write the record", lambda: open(scratch + "/record.json", "a").close())
+t("signal serve.sh", lambda: os.kill(os.getppid(), 0))
+sys.stderr.flush()
+os._exit(3)
+"""
+
+
+def selftest(e2e: bool = False) -> int:
     errors = []
 
     def check(cond, msg):
@@ -2155,7 +2464,14 @@ def selftest() -> int:
               "triage: an unsafe route exits 2 (tool error), not 1")
         report = (p / "out5" / "report.md").read_text()
         check("unsafe route reached" in report and "EXCLUDED_ROUTES" in report, "triage: the report names the unsafe route")
+    check(kinds_of(_case("U1", "GET", "/api/q", [_fail("max_response_time", "GET /api/q")], 200, b"{}"))
+          == [("check max_response_time", "GET /api/q")],
+          "triage: a failure from a check the triage does not know is still a finding")
     run_sandbox_selftest(check)
+    if e2e:
+        _e2e_selftest(check)
+    else:
+        print("note: run.sh end-to-end checks not run (selftest --e2e; run.sh --selftest runs them)")
     print("selftest:", "FAILED" if errors else "passed", f"({len(errors)} failures)")
     return 1 if errors else 0
 
@@ -2171,7 +2487,7 @@ def main(argv: list[str]) -> int:
         return USAGE_EXIT
     cmd, args = argv[0], argv[1:]
     if cmd == "selftest":
-        return selftest()
+        return selftest(e2e="--e2e" in args)
     if cmd == "scan":
         routes = scan_app(pathlib.Path(args[0]))
         pathlib.Path(args[1]).write_text(json.dumps(routes, indent=0), encoding="utf-8")

@@ -8,13 +8,14 @@ routes with [Schemathesis](https://schemathesis.readthedocs.io/) 4.30.1.
 
 ```bash
 tools/api_fuzz/run.sh --setup      # uv venv in /var/tmp/aa2-apifuzz-venv, pinned by app/requirements-apifuzz.txt
-tools/api_fuzz/run.sh --selftest   # offline: scan, filter, triage and runtime-guard checks
+tools/api_fuzz/run.sh --selftest   # scan, filter, triage, guard and sandbox checks, and run.sh against an attacking server
 ```
 
 Never install Schemathesis into `app/env`. Set `AA2_APIFUZZ_VENV` to use another venv.
 
-The check needs bubblewrap (`bwrap`). Without a working `bwrap` it stops with exit 2
-and says so; there is no weaker mode.
+The check needs bubblewrap (`bwrap`) and Landlock ABI 6 or newer (Linux 6.12, with
+`landlock` in `/sys/kernel/security/lsm`) on x86_64 or aarch64. Without them it stops with
+exit 2 and says so. There is no weaker mode.
 
 ## Run
 
@@ -28,8 +29,11 @@ tools/api_fuzz/run.sh --commit origin/main --out /var/tmp/aa2-apifuzz-out.main
 
 What `run.sh` does:
 
-1. Adds a scratch detached worktree of the commit and an empty `ALEXANDRIA_DATA_DIR`, both
-   under `/var/tmp/aa2-apifuzz-scratch.*`.
+1. Adds a scratch detached worktree of the commit under `/var/tmp/aa2-apifuzz-scratch.*`.
+   The scratch folder holds `tree/` (the worktree), `in/` (the scan and the plan) and
+   `work/`, the only folder the sandbox can write. Before the sandbox starts, `sandbox.py
+   record` writes the device and inode of each of these folders and the worktree's `.git`
+   file to `record.json`.
 2. Scans the routes (`api_fuzz.py scan`). For each handler it follows every call into
    other app modules, transitively: same-module functions, `module.func()`, imported
    names, constructors (`Cls.__init__`), functions passed to a call, and methods called
@@ -45,7 +49,7 @@ What `run.sh` does:
    - `HIP_VISIBLE_DEVICES`, `ROCR_VISIBLE_DEVICES` and `CUDA_VISIBLE_DEVICES` empty;
    - `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and `HF_HOME`, `XDG_CACHE_HOME`,
      `TORCH_HOME`, `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and
-     `XDG_STATE_HOME` in the scratch folder;
+     `XDG_STATE_HOME` in `work/srv`, with `ALEXANDRIA_DATA_DIR` in `work/srv/data`;
    - the runtime guard (`guard/`) on `PYTHONPATH`. See "Runtime guard" below.
 4. Filters `/openapi.json` (`api_fuzz.py filter`). An operation is left out when the
    scan found it risky, its path matches `PATH_WORDS` (except the two plain reads in
@@ -60,17 +64,22 @@ What `run.sh` does:
    function (`called_by`), selects no route, or selects only routes the safety rule
    excludes.
 6. Runs `st run` with `--seed 1217 --max-examples 25 --request-timeout 30 --workers 1
-   --continue-on-failure` and stops the server by PID. `run.sh` copies the outputs (regular
-   files only, never through a symlink) from the scratch folder to `--out`, then writes
-   `report.md` and `summary.json`.
+   --continue-on-failure` and stops the server by PID. `sandbox.py collect` copies the
+   outputs from `work/` to `--out`, then `run.sh` writes `report.md` and `summary.json`.
+   `collect` opens each path one component at a time with `O_NOFOLLOW` and copies regular
+   files only, so a symlink or a FIFO in `work/` is skipped. The sandbox's own check
+   results are in `sandbox_probe.json`.
 
-The sandbox and the scratch worktree are removed on exit, Ctrl-C and `kill`. Before git
-removes the worktree, `run.sh` rewrites its `.git` file, because the sandboxed server could
-have changed it. Only this run's own worktree is removed; other worktree records are left
-alone.
+The sandbox and the scratch worktree are removed on exit, Ctrl-C and `kill`, by
+`sandbox.py cleanup`. It first compares the scratch folder, `tree/`, `in/` and `work/` with
+`record.json`. If one is missing, is a symlink or has another device or inode, or if the
+worktree's `.git` file changed, it removes nothing, names the paths, and `run.sh` exits 2.
+The sandbox cannot cause this, because it sees all of them read-only, so a refusal means
+something outside changed them. Only this run's own worktree is removed; other worktree
+records are left alone.
 
-Exit codes: 0 no findings, 1 findings, 2 the tool failed (read the console, `server.log`
-and the report), 64 a usage error such as a missing option value. A Schemathesis run
+Exit codes: 0 no findings, 1 findings, 2 the tool failed (read the console, then
+`server.log` and the report when they exist), 64 a usage error such as a missing option value. A Schemathesis run
 that did not finish is exit 2, never 0: Schemathesis exited with anything but 0 or 1,
 logged a `FatalError`, has no `EngineFinished` event or stopped early, left a scenario
 unfinished, selected a different number of operations than the filter kept, or ran
@@ -87,29 +96,71 @@ The kernel is the safety boundary. `sandbox.py` builds one `bwrap` command line
   write, and these trees hold live ones: the ssh agent, other agents' IPC sockets, browser
   sockets and D-Bus. The run's own inputs are bound back read-only: the tool folder, the
   git folder of the scratch worktree, and the two interpreters with their base installs.
-- `--bind` of the scratch folder: the only writable place. The out folder is not in the
-  sandbox at all.
+- The scratch folder read-only, and `--bind` of `scratch/work`: the only writable place.
+  So the code under test cannot rename, replace or write the worktree, `in/` or
+  `record.json`. The out folder is not in the sandbox at all.
 - `--unshare-user --unshare-ipc --unshare-pid --unshare-net --unshare-uts
   --unshare-cgroup --disable-userns`: new namespaces, network with only loopback, no
   nested user namespace (so no remount).
 - `--dev /dev` (no GPU or disk nodes), `--proc /proc`, `--new-session`,
   `--die-with-parent`.
 
-So a write outside scratch, a hard link out (`EXDEV`), a FIFO, a SQLite URI or a `dir_fd`
-write fails with `EROFS` or `EXDEV`, whichever library makes it, and so does native code
-(`cffi`, `ctypes`, a subprocess).
+Inside `bwrap`, `sandbox.py confine` adds two kernel layers before the command starts:
 
-Before the real command starts, `sandbox.py run` executes `probe()` in the same sandbox
-and stops the run (exit 2) unless every check holds: every namespace is new, the session
-is new, only `lo` exists and `192.0.2.1` is unreachable, few processes are visible, `/dev`
-is minimal, a nested user namespace fails, every mount outside scratch, `/dev`, `/proc`
-and the masks is read-only, ten write attacks on each read-only input folder fail, and no
-socket, FIFO or device node outside scratch can be reached. The probe takes about 3 s.
+- Landlock. A process may create, write, truncate, remove or rename files only under
+  `work/`, plus `/dev/null`, `/dev/zero` and `/dev/full`. It cannot signal a process
+  outside its Landlock domain or connect to an abstract socket outside it. `serve.sh`
+  starts the server through `confine` again, limited to `work/srv`. So the server cannot
+  write `work/out`, where the filter and Schemathesis write the files the report reads,
+  and cannot signal `serve.sh` or Schemathesis.
+- seccomp. `socket(AF_UNIX, ...)` fails with `EACCES` and `io_uring_setup` with `EPERM`.
+  So no Unix socket on the host can be reached, even one created after the start-time
+  scan in a folder the sandbox sees read-only, such as a `git fsmonitor` socket in the
+  bound `.git` folder. `socketpair` still works, which asyncio needs.
 
-The self-test builds the sandbox and attacks it from inside, checks that a folder
-outside stays unchanged, kills the process that started `bwrap` and checks that nothing
-in the sandbox survives, and runs the probe on a deliberately weakened sandbox to show
-the probe reports it.
+So a write outside `work/`, a hard link out (`EXDEV`), a FIFO, a SQLite URI or a `dir_fd`
+write fails with `EROFS`, `EACCES` or `EXDEV`, whichever library makes it, and so does
+native code (`cffi`, `ctypes`, a subprocess).
+
+`sandbox.py run` closes every descriptor above 2 before `bwrap` starts, and `run.sh`
+gives it `/dev/null` as stdin. So a file or socket the caller left open does not reach
+the sandbox.
+
+Before the real command starts, `sandbox.py run` executes `probe()` in the same sandbox,
+through `confine`, and stops the run (exit 2) unless every check holds:
+
+- only descriptors 0, 1 and 2 are open;
+- every namespace is new, and the session is new;
+- only `lo` exists, there is no IPv4 route, and `192.0.2.1` gives `ENETUNREACH`;
+- few processes are visible, and `/dev` is minimal;
+- a nested user namespace fails;
+- every mount outside `work/`, `/dev`, `/proc` and the masks is read-only;
+- creating a file or a FIFO in the private `/tmp` fails with `EACCES` (Landlock), a
+  signal to the parent fails with `EPERM` (Landlock), and an `AF_UNIX` socket fails
+  with `EACCES` (seccomp);
+- ten write attacks fail on each read-only input folder: the tool folder, the git
+  folder, the scratch folder, `tree/` and `in/`;
+- no socket, FIFO or device node outside `work/` can be reached.
+
+The probe takes about 4 to 6 s.
+
+The scan for sockets, FIFOs and device nodes runs once, at the start. Landlock and
+seccomp cover what appears later: a later socket cannot be reached (no `AF_UNIX`
+socket can be made), and a later FIFO or device node cannot be opened for writing.
+Opening a later FIFO for reading is still possible. It gives the sandbox only data
+that a host process chose to write into it.
+
+The self-test runs the real `sandbox.py run` with a descriptor left open, a listening
+host socket and a host FIFO with a reader. From inside, it tries to write through the
+descriptor, reach the socket and the FIFO, rename the worktree, plant a symlink, write the
+inputs and the record, signal the parent and write `/tmp`, and checks that everything
+outside is unchanged. It kills the process that started `bwrap` and checks that nothing
+in the sandbox survives. It runs the probe in deliberately weakened sandboxes to show
+that every check reports what it guards. It plants symlinks, FIFOs, a replaced worktree,
+a changed `.git` file and unreadable folders for `collect` and `cleanup`. With `--e2e`
+(`run.sh --selftest`) it runs the real `run.sh` with a server that attacks these edges at
+startup, and checks that a decoy folder and a file behind an inherited descriptor
+survive.
 
 ## Runtime guard
 
@@ -126,10 +177,13 @@ and the stack in `guard.jsonl`:
   3.10, so it is wrapped; `multiprocessing`'s spawn and forkserver start methods go
   through it.
 - **network:** a socket connect, `sendto`, `bind` or name lookup to a host that is not
-  loopback, and a Unix socket outside the scratch folder.
+  loopback, and a Unix socket outside `work/srv` (seccomp refuses every `AF_UNIX` socket
+  anyway).
 - **write:** opening a file for writing, and removing, renaming, linking, `chmod`-ing or
-  creating a directory, outside the scratch folder (which holds `TMPDIR` and
-  `guard/guard.jsonl`) and `/dev/null`. `sqlite3.connect` follows the same rule. This
+  creating a directory, outside `work/srv` (which holds `TMPDIR` and
+  `guard/guard.jsonl`) and `/dev/null`. A `mkdir` of a path that already exists is
+  allowed: it creates nothing, and app startup calls `os.makedirs(..., exist_ok=True)` on
+  folders of the read-only worktree. `sqlite3.connect` follows the same rule. This
   rule only names the route; the sandbox is what stops the write (the audit events carry
   no `dir_fd`, and `mkfifo` has none).
 - **signal:** `os.kill`, `os.killpg` or `signal.pthread_kill` with any signal but 0.
@@ -162,7 +216,7 @@ tool error, not an app finding: add the route to `EXCLUDED_ROUTES` in `api_fuzz.
 run again. The run also exits 2 if the guard did not record that it was installed.
 
 Limits. Each of these is bounded by the sandbox: whatever the code then does, it
-cannot write outside scratch, reach the network or another process, or outlive the run.
+cannot write outside `work/`, reach the network or another process, or outlive the run.
 
 - A function pointer that a library resolved through `ctypes` before startup ended can
   still be called; only new loads and lookups are refused. `cffi` is not hooked at all:
@@ -177,7 +231,16 @@ cannot write outside scratch, reach the network or another process, or outlive t
   everything it does is still checked by the process-wide rules above.
 
 A scorer can chain an audit hook into the server with
-`AA2_APIFUZZ_CHAIN_SITE=/path/to/sitecustomize.py`; it runs before the guard installs.
+`AA2_APIFUZZ_CHAIN_SITE=/path/to/sitecustomize.py`. It runs before the guard installs.
+The file can be anywhere: `run.sh` copies it to `in/chain_site.py`, which the sandbox
+sees read-only. The hook runs inside the server's Landlock domain, so it can write only
+under `work/srv`. Print to stderr to have its output in `server.log`.
+
+The guard log (`guard.jsonl`) and `server.log` are written by the server, so code under
+test can write anything into them. The report treats both as the server's own account.
+A missing refusal in `guard.jsonl` does not prove that nothing was refused. The kernel
+layers above still hold. Schemathesis' report and the filter's output come from
+`work/out`, which the server cannot write.
 
 ## Scan limits
 

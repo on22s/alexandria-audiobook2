@@ -3,9 +3,12 @@
 # runtime guard, filter the schema, run Schemathesis, stop the server.
 # run.sh runs this inside its bwrap sandbox (sandbox.py), so the server and
 # Schemathesis share a network namespace with only loopback, and the only
-# writable folder is the scratch folder. Inputs come from the APIFUZZ_*
-# variables run.sh exports; outputs go to APIFUZZ_OUT inside scratch. Exit 0
-# when the stage finished (whatever Schemathesis found), 2 on a tool error.
+# writable folder is APIFUZZ_WORK. The server runs confined once more
+# (sandbox.py confine) to its own folder, work/srv: it cannot write work/out,
+# where the filter and Schemathesis write, nor signal this script or
+# Schemathesis. Inputs come from the APIFUZZ_* variables run.sh exports and the
+# read-only APIFUZZ_IN. Exit 0 when the stage finished (whatever Schemathesis
+# found), 2 on a tool error.
 set -euo pipefail
 
 server_pid=""
@@ -26,22 +29,29 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-out="$APIFUZZ_OUT" scratch="$APIFUZZ_SCRATCH" tree="$APIFUZZ_TREE"
+work="$APIFUZZ_WORK" tree="$APIFUZZ_TREE"
+out="$work/out" srv="$work/srv"
+# This stage (curl, the filter, Schemathesis) keeps its own files in work too.
+export HOME="$work/home" TMPDIR="$work/tmp" XDG_CACHE_HOME="$work/cache" XDG_CONFIG_HOME="$work/xdg/config" \
+    XDG_DATA_HOME="$work/xdg/data" XDG_STATE_HOME="$work/xdg/state"
+cache="$srv/cache"
+mkdir -p "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$work/st" \
+    "$cache/hf" "$cache/torch" "$srv/home" "$srv/tmp" "$srv/xdg/config" "$srv/xdg/data" "$srv/xdg/state" \
+    "$srv/data" "$srv/guard"
 port="$("$APIFUZZ_PY" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-cache="$scratch/cache"
-mkdir -p "$cache/hf" "$cache/torch" "$scratch/home" "$scratch/tmp" "$scratch/xdg/config" "$scratch/xdg/data" \
-    "$scratch/xdg/state"
 (
     cd "$tree/app"
-    exec env -u DBUS_SESSION_BUS_ADDRESS -u DBUS_SYSTEM_BUS_ADDRESS -u SSH_AUTH_SOCK -u GNOME_KEYRING_CONTROL \
+    exec "$APIFUZZ_PY" -I -B "$APIFUZZ_SANDBOX" confine "$srv" -- \
+        env -u DBUS_SESSION_BUS_ADDRESS -u DBUS_SYSTEM_BUS_ADDRESS -u SSH_AUTH_SOCK -u GNOME_KEYRING_CONTROL \
         HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= CUDA_VISIBLE_DEVICES= \
         HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
         HF_HOME="$cache/hf" XDG_CACHE_HOME="$cache" TORCH_HOME="$cache/torch" \
-        HOME="$scratch/home" TMPDIR="$scratch/tmp" XDG_CONFIG_HOME="$scratch/xdg/config" \
-        XDG_DATA_HOME="$scratch/xdg/data" XDG_STATE_HOME="$scratch/xdg/state" \
-        PYTHONPATH="$APIFUZZ_GUARD_DIR" PYTHONPYCACHEPREFIX="$cache/pycache" AA2_APIFUZZ_GUARD_LOG="$APIFUZZ_GUARD_LOG" \
-        AA2_APIFUZZ_APP_DIR="$tree/app" AA2_APIFUZZ_GUARD_ARM="$scratch/guard.armed" AA2_APIFUZZ_LOCAL_DIR="$scratch" \
-        ALEXANDRIA_DATA_DIR="$scratch/data" ALEXANDRIA_HOST=127.0.0.1 ALEXANDRIA_PORT="$port" \
+        HOME="$srv/home" TMPDIR="$srv/tmp" XDG_CONFIG_HOME="$srv/xdg/config" \
+        XDG_DATA_HOME="$srv/xdg/data" XDG_STATE_HOME="$srv/xdg/state" \
+        PYTHONPATH="$APIFUZZ_GUARD_DIR" PYTHONPYCACHEPREFIX="$cache/pycache" \
+        AA2_APIFUZZ_GUARD_LOG="$srv/guard/guard.jsonl" \
+        AA2_APIFUZZ_APP_DIR="$tree/app" AA2_APIFUZZ_GUARD_ARM="$out/guard.armed" AA2_APIFUZZ_LOCAL_DIR="$srv" \
+        ALEXANDRIA_DATA_DIR="$srv/data" ALEXANDRIA_HOST=127.0.0.1 ALEXANDRIA_PORT="$port" \
         nice -n 19 "$APIFUZZ_PY" app.py
 ) >"$out/server.log" 2>&1 &
 server_pid=$!
@@ -53,7 +63,7 @@ until curl -sf --max-time 5 -o "$out/openapi.json" "$url/openapi.json"; do
     sleep 0.5
 done
 # Startup is over: from here the guard refuses threads, subprocesses and task starts.
-echo "armed $(date +%s)" >"$scratch/guard.armed"
+echo "armed $(date +%s)" >"$out/guard.armed"
 echo "api_fuzz: server PID $server_pid on $url ($((SECONDS - t0)) s); guard armed"
 
 only=()
@@ -68,9 +78,9 @@ if [ "$kept" = "0" ]; then
 else
     st_t0=$SECONDS
     set +e
-    # From the scratch folder, so Hypothesis's example database starts empty every
+    # From work/st, so Hypothesis's example database starts empty every
     # run and is never written into the caller's checkout.
-    cd "$scratch"
+    cd "$work/st"
     nice -n 19 "$APIFUZZ_ST" run "$out/openapi_filtered.json" --url "$url" \
         --max-examples "$APIFUZZ_MAX_EXAMPLES" --seed "$APIFUZZ_SEED" --request-timeout 30 --continue-on-failure \
         --workers 1 --report ndjson,junit --report-dir "$out/st-report" --no-color >"$out/schemathesis.log" 2>&1 &

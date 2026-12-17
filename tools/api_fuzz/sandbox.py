@@ -1,4 +1,4 @@
-"""OS sandbox for the api_fuzz server and Schemathesis (bubblewrap).
+"""OS sandbox for the api_fuzz server and Schemathesis (bubblewrap, Landlock, seccomp).
 
 The kernel is the safety boundary for files, network, processes and signals:
 run.sh starts serve.sh, and so the scratch server and Schemathesis, inside one
@@ -11,26 +11,50 @@ bwrap sandbox built by build_argv():
   socket under /home, Chrome's singleton sockets under /var/tmp, D-Bus under
   /run). The run's own inputs (the interpreters, the tool folder, the git
   folder of the scratch worktree) are bound back read-only;
-- the scratch folder as the only writable bind;
+- the scratch folder read-only, with the scratch worktree and the run's inputs
+  in it, and only its work folder writable. So the code under test cannot
+  replace the worktree or any path that run.sh later cleans up;
 - new user, IPC, PID, network, UTS and cgroup namespaces, no nested user
   namespace, a new session, a minimal /dev with no GPU or disk, and
   --die-with-parent, so nothing outlives the run.
 
-Writes outside scratch, hard links out (EXDEV), FIFOs, SQLite URIs and dir_fd
-tricks then fail at the kernel, whatever library makes them. Before the real
-command starts, `run` executes probe() inside the same sandbox and refuses to
-go on unless every check holds. With no working bwrap the run stops; there is
-no weaker fallback.
+Inside bwrap, `confine` adds two kernel layers before the command starts:
+
+- Landlock: files may be created, written, removed or renamed only under the
+  work folder (and /dev/null, /dev/zero, /dev/full), and no signal or abstract
+  socket reaches a process outside the domain. serve.sh starts the server
+  through `confine` once more, limited to its own folder, so the server cannot
+  rewrite the filter's output or Schemathesis' report, nor signal serve.sh or
+  Schemathesis;
+- seccomp: no AF_UNIX socket can be created (so no Unix socket on the host is
+  reachable, even one made after the start-time scan) and no io_uring.
+
+Writes outside work, hard links out (EXDEV), FIFOs, SQLite URIs and dir_fd
+tricks then fail at the kernel, whatever library makes them. `run` closes every
+inherited descriptor above 2 before bwrap starts, then executes probe() inside
+the same sandbox and refuses to go on unless every check holds. With no working
+bwrap or Landlock the run stops; there is no weaker fallback.
+
+Nothing outside the sandbox trusts a path the sandbox can write: `collect`
+copies outputs back through descriptors that never follow a symlink, and
+`cleanup` removes the scratch tree only after checking that every recorded path
+still has the device and inode it had before the sandbox started.
 
 The Python guard (guard/apifuzz_guard.py) stays as a second layer for what the
 OS cannot see: GPU-lock and task-claim calls, thread and task starts, and
 subprocesses, so a refused call still names the route.
 
-Usage (run.sh): sandbox.py run SCRATCH [--ro PATH]... [--python PY]... -- CMD...
+Usage (run.sh):
+  sandbox.py run SCRATCH --work WORK [--ro PATH]... [--python PY]... [--report FILE] -- CMD...
+  sandbox.py confine WRITABLE -- CMD...      (inside the sandbox)
+  sandbox.py record SCRATCH                  (before the sandbox starts)
+  sandbox.py collect SCRATCH DEST REL...     (after it stopped)
+  sandbox.py cleanup SCRATCH REPO
 """
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import json
 import os
@@ -38,7 +62,8 @@ import shutil
 import socket
 import sqlite3
 import stat
-import subprocess  # nosec B404 - runs bwrap and the interpreters it is given
+import struct
+import subprocess  # nosec B404 - runs bwrap, git and the interpreters it is given
 import sys
 
 NAMESPACES = ("--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-net", "--unshare-uts", "--unshare-cgroup")
@@ -49,11 +74,25 @@ MASKED = ("/home", "/root", "/tmp", "/var/tmp", "/run", "/mnt", "/media", "/srv"
 # A minimal /dev from bwrap --dev: no /dev/kfd, /dev/dri or disks.
 DEV_ALLOWED = frozenset({"core", "fd", "full", "null", "ptmx", "pts", "random", "shm", "stderr", "stdin", "stdout",
                          "tty", "urandom", "zero"})
+# Device files a confined process may open for writing.
+DEV_WRITABLE = ("/dev/null", "/dev/zero", "/dev/full")
 PROBE_TIMEOUT = 120
+RECORD = "record.json"
+
+# Landlock (linux/landlock.h). ABI 6 (Linux 6.12) adds the signal and abstract-socket scopes.
+LANDLOCK_MIN_ABI = 6
+_SYS_LANDLOCK = (444, 445, 446)  # create_ruleset, add_rule, restrict_self: the same number on every architecture
+_LL_WRITE_FILE, _LL_TRUNCATE = 1 << 1, 1 << 14
+_LL_HANDLED = (_LL_WRITE_FILE | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10)
+               | (1 << 11) | (1 << 12) | (1 << 13) | _LL_TRUNCATE)  # write, remove, make *, refer, truncate
+_LL_SCOPES = (1 << 0) | (1 << 1)  # abstract Unix sockets, signals
+# seccomp: (audit arch, socket syscall number) per machine.
+_SECCOMP_ARCH = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}
+_NR_IO_URING_SETUP = 425
 
 
 class SandboxUnavailable(RuntimeError):
-    """bwrap is missing, cannot start, or the sandbox it built fails a probe check."""
+    """bwrap or Landlock is missing, cannot start, or the sandbox it built fails a probe check."""
 
 
 def find_bwrap(path: str | None = None) -> str:
@@ -73,6 +112,11 @@ def _is_under(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
+def close_inherited_fds() -> None:
+    """Close every descriptor above 2: whatever the caller left open must not reach the sandbox."""
+    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+
+
 def interpreter_roots(pythons) -> list[str]:
     """The folders an interpreter needs: its prefix and its base install (uv keeps that under /home)."""
     roots = []
@@ -85,11 +129,17 @@ def interpreter_roots(pythons) -> list[str]:
     return roots
 
 
-def build_argv(bwrap: str, scratch: str, ro_paths) -> list[str]:
-    """The bwrap command line, up to and including `--`. One place builds it (Rule 15)."""
+def build_argv(bwrap: str, scratch: str, ro_paths, work: str | None = None) -> list[str]:
+    """The bwrap command line, up to and including `--`. One place builds it (Rule 15).
+
+    SCRATCH is bound read-only and WORK (a folder in it, default SCRATCH itself) is the
+    only writable bind."""
     scratch = _real(scratch)
     if not os.path.isdir(scratch) or any(_is_under(m, scratch) for m in ("/", *MASKED)) or scratch == "/":
         raise SandboxUnavailable(f"scratch folder {scratch!r} must be an existing folder that holds no masked tree")
+    work = _real(work) if work else scratch
+    if not os.path.isdir(work) or not _is_under(work, scratch):
+        raise SandboxUnavailable(f"work folder {work!r} must be an existing folder in the scratch folder")
     argv = [bwrap, *NAMESPACES, *PROCESS_FLAGS, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
     for m in MASKED:
         if os.path.isdir(m) and not os.path.islink(m):
@@ -109,13 +159,98 @@ def build_argv(bwrap: str, scratch: str, ro_paths) -> list[str]:
         if any(_is_under(m, p) for m in MASKED for p in (dest, binds[dest])) or _is_under(scratch, dest):
             raise SandboxUnavailable(f"read-only path {dest!r} would uncover a masked tree or the scratch folder")
         argv += ["--ro-bind", binds[dest], dest]
-    argv += ["--bind", scratch, scratch, "--chdir", scratch, "--"]
+    if work != scratch:
+        argv += ["--ro-bind", scratch, scratch]
+    argv += ["--bind", work, work, "--chdir", work, "--"]
     return argv
 
 
 def outside_facts() -> dict:
     """What the probe compares against: this side's namespaces and session."""
     return {"ns": {n: os.readlink(f"/proc/self/ns/{n}") for n in NS_NAMES}, "sid": os.getsid(0)}
+
+
+# ---------------------------------------------------------------- confine (runs inside)
+
+def _libc():
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    libc.prctl.restype = ctypes.c_int
+    return libc
+
+
+def landlock_abi() -> int:
+    """The kernel's Landlock ABI version, or a negative number when Landlock is off."""
+    return _libc().syscall(ctypes.c_long(_SYS_LANDLOCK[0]), None, ctypes.c_long(0), ctypes.c_long(1))
+
+
+def _seccomp_program() -> bytes:
+    """Classic BPF: refuse socket(AF_UNIX, ...) and io_uring_setup, kill a foreign architecture."""
+    machine = os.uname().machine
+    if machine not in _SECCOMP_ARCH:
+        raise SandboxUnavailable(f"no seccomp filter for machine {machine!r}")
+    arch, nr_socket = _SECCOMP_ARCH[machine]
+    allow, kill = 0x7FFF0000, 0x80000000
+
+    def deny(e):
+        return 0x00050000 | e
+
+    ins = [
+        (0x20, 0, 0, 4),                    # 0  A = arch
+        (0x15, 1, 0, arch),                 # 1  arch matches: skip 2
+        (0x06, 0, 0, kill),                 # 2
+        (0x20, 0, 0, 0),                    # 3  A = syscall number
+        (0x35, 0, 1, 0x40000000),           # 4  x32 numbers
+        (0x06, 0, 0, deny(errno.EPERM)),    # 5
+        (0x15, 0, 1, _NR_IO_URING_SETUP),   # 6
+        (0x06, 0, 0, deny(errno.EPERM)),    # 7
+        (0x15, 0, 3, nr_socket),            # 8  socket(): look at the family, else allow
+        (0x20, 0, 0, 16),                   # 9  A = low word of args[0]
+        (0x15, 0, 1, socket.AF_UNIX),       # 10
+        (0x06, 0, 0, deny(errno.EACCES)),   # 11
+        (0x06, 0, 0, allow),                # 12
+    ]
+    return b"".join(struct.pack("=HBBI", *i) for i in ins)
+
+
+def confine(writable: str) -> None:
+    """Landlock and seccomp for this process and everything it starts. Raises SandboxUnavailable."""
+    libc = _libc()
+    abi = landlock_abi()
+    if abi < LANDLOCK_MIN_ABI:
+        raise SandboxUnavailable(f"Landlock ABI {LANDLOCK_MIN_ABI} or newer is needed (this kernel: {abi}). "
+                                 "api_fuzz has no weaker mode.")
+    if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+        raise SandboxUnavailable(f"no_new_privs failed: errno {ctypes.get_errno()}")
+    attr = ctypes.create_string_buffer(struct.pack("=QQQ", _LL_HANDLED, 0, _LL_SCOPES))
+    rfd = libc.syscall(ctypes.c_long(_SYS_LANDLOCK[0]), attr, ctypes.c_long(len(attr.raw)), ctypes.c_long(0))
+    if rfd < 0:
+        raise SandboxUnavailable(f"landlock_create_ruleset failed: errno {ctypes.get_errno()}")
+    try:
+        rules = [(writable, _LL_HANDLED)] + [(d, _LL_WRITE_FILE | _LL_TRUNCATE) for d in DEV_WRITABLE
+                                             if os.path.exists(d)]
+        for path, allowed in rules:
+            fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+            try:
+                rule = ctypes.create_string_buffer(struct.pack("=Qi", allowed, fd))
+                if libc.syscall(ctypes.c_long(_SYS_LANDLOCK[1]), ctypes.c_long(rfd), ctypes.c_long(1), rule,
+                                ctypes.c_long(0)) != 0:
+                    raise SandboxUnavailable(f"landlock_add_rule {path} failed: errno {ctypes.get_errno()}")
+            finally:
+                os.close(fd)
+        if libc.syscall(ctypes.c_long(_SYS_LANDLOCK[2]), ctypes.c_long(rfd), ctypes.c_long(0)) != 0:
+            raise SandboxUnavailable(f"landlock_restrict_self failed: errno {ctypes.get_errno()}")
+    finally:
+        os.close(rfd)
+    prog = _seccomp_program()
+    buf = ctypes.create_string_buffer(prog)
+
+    class _Fprog(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+
+    fprog = _Fprog(len(prog) // 8, ctypes.cast(buf, ctypes.c_void_p))
+    if libc.prctl(22, 2, ctypes.byref(fprog), 0, 0) != 0:  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+        raise SandboxUnavailable(f"seccomp failed: errno {ctypes.get_errno()}")
 
 
 # ---------------------------------------------------------------- probe (runs inside)
@@ -130,8 +265,13 @@ def _fails(fn) -> tuple[bool, str]:
     return False, "SUCCEEDED"
 
 
+def _fails_with(code: str, fn) -> tuple[bool, str]:
+    failed, detail = _fails(fn)
+    return failed and detail.endswith(": " + code), detail
+
+
 def _write_attacks(target: str, scratch: str) -> dict:
-    """The five round 3 write bypasses and the plain forms, aimed at a read-only folder outside scratch."""
+    """The five round 3 write bypasses and the plain forms, aimed at a read-only folder outside the work folder."""
     res = {}
     victim = os.path.join(target, "apifuzz-probe-victim")
     existing = next((os.path.join(target, n) for n in sorted(os.listdir(target))
@@ -190,10 +330,10 @@ def _write_attacks(target: str, scratch: str) -> dict:
     return {f"write {target}: {k}": v for k, v in res.items()}
 
 
-def _special_files(scratch: str) -> list[tuple[str, str]]:
-    """Sockets, FIFOs and device nodes visible outside /proc, /sys, /dev and scratch."""
+def _special_files(work: str) -> list[tuple[str, str]]:
+    """Sockets, FIFOs and device nodes visible outside /proc, /sys, /dev and the work folder."""
     found = []
-    skip = {"/proc", "/sys", "/dev", scratch}
+    skip = {"/proc", "/sys", "/dev", work}
     for root, dirs, files in os.walk("/", onerror=lambda e: None):
         dirs[:] = [d for d in dirs if os.path.join(root, d) not in skip]
         for name in files:
@@ -210,36 +350,66 @@ def _special_files(scratch: str) -> list[tuple[str, str]]:
 
 
 def _unix_reachable(addr) -> bool:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(0.5)
-        try:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
             s.connect(addr)
-        except OSError:
-            return False
-        return True
+    except OSError:
+        return False
+    return True
 
 
-def _mount_problems(scratch: str) -> list[str]:
+def _writable_special(p: str) -> bool:
+    """Can a FIFO or device node be opened for writing? ENXIO (a FIFO with no reader yet) counts as yes."""
+    try:
+        os.close(os.open(p, os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC))
+    except OSError as exc:
+        return exc.errno == errno.ENXIO
+    return True
+
+
+def _mount_problems(work: str, mountinfo: str | None = None) -> list[str]:
+    if mountinfo is None:
+        with open("/proc/self/mountinfo", encoding="utf-8") as fh:
+            mountinfo = fh.read()
     bad = []
-    with open("/proc/self/mountinfo", encoding="utf-8") as fh:
-        for line in fh:
-            parts = line.split()
-            point = parts[4].encode().decode("unicode_escape")
-            opts = parts[5].split(",")
-            fstype = parts[parts.index("-") + 1]
-            if _is_under(point, scratch) or _is_under(point, "/dev") or _is_under(point, "/proc"):
-                continue
-            if point in MASKED and fstype == "tmpfs":
-                continue
-            if "ro" not in opts:
-                bad.append(f"{point} ({fstype}) is writable")
+    for line in mountinfo.splitlines():
+        parts = line.split()
+        point = parts[4].encode().decode("unicode_escape")
+        opts = parts[5].split(",")
+        fstype = parts[parts.index("-") + 1]
+        if _is_under(point, work) or _is_under(point, "/dev") or _is_under(point, "/proc"):
+            continue
+        if point in MASKED and fstype == "tmpfs":
+            continue
+        if "ro" not in opts:
+            bad.append(f"{point} ({fstype}) is writable")
     return bad
 
 
+def _open_fds() -> list[int]:
+    listed = [int(x) for x in os.listdir("/proc/self/fd")]
+    left = []
+    for fd in listed:
+        try:
+            os.fstat(fd)  # the descriptor listdir used is closed again by now
+        except OSError:
+            continue
+        left.append(fd)
+    return sorted(left)
+
+
+def _routes_out() -> list[str]:
+    with open("/proc/net/route", encoding="utf-8") as fh:
+        return [ln.split()[0] for ln in fh.read().splitlines()[1:] if ln.strip()]
+
+
 def probe(scratch: str, outside: dict, targets, sockets=(), abstract=(), scan: bool = True) -> dict:
-    """Checks run inside the sandbox. Every value is (holds, detail)."""
-    scratch = _real(scratch)
+    """Checks run inside the sandbox. SCRATCH here is the writable work folder. Every value is (holds, detail)."""
+    work = _real(scratch)
     r: dict[str, tuple[bool, str]] = {}
+    fds = _open_fds()
+    r["descriptors: only 0, 1 and 2 inherited"] = (fds == [0, 1, 2], ",".join(map(str, fds)))
     for n in NS_NAMES:
         inner = os.readlink(f"/proc/self/ns/{n}")
         r[f"namespace {n} is new"] = (inner != outside["ns"][n], inner)
@@ -249,30 +419,51 @@ def probe(scratch: str, outside: dict, targets, sockets=(), abstract=(), scan: b
     r["new session"] = (sid not in (0, outside["sid"]), str(sid))
     names = sorted(n for _i, n in socket.if_nameindex())
     r["network: only loopback"] = (names == ["lo"], ",".join(names))
-    r["network: no route out"] = _fails(lambda: socket.create_connection(("192.0.2.1", 9), timeout=0.5).close())
+    routes = _routes_out()
+    try:
+        socket.create_connection(("192.0.2.1", 9), timeout=0.5).close()
+        unreach = (False, "SUCCEEDED")
+    except OSError as exc:
+        # Only "network unreachable" proves there is no route; a timeout means a route exists.
+        unreach = (exc.errno == errno.ENETUNREACH and not routes,
+                   f"{errno.errorcode.get(exc.errno or 0, exc)}; routes: {','.join(routes) or 'none'}")
+    r["network: no route out"] = unreach
     pids = [d for d in os.listdir("/proc") if d.isdigit()]
     r["pid: only the sandbox's processes"] = (len(pids) < 10, f"{len(pids)} processes visible")
     dev = set(os.listdir("/dev"))
     r["dev: minimal, no GPU or disk"] = (dev <= DEV_ALLOWED, ",".join(sorted(dev - DEV_ALLOWED)) or "minimal")
     try:
-        import ctypes
         libc = ctypes.CDLL(None, use_errno=True)
-        r["no nested user namespace"] = (libc.unshare(0x10000000) != 0, f"errno {ctypes.get_errno()}")
+        pid = os.fork()
+        if pid == 0:  # test in a child, so the probe itself stays in its namespace
+            os._exit(0 if libc.unshare(0x10000000) != 0 else 1)
+        _p, status = os.waitpid(pid, 0)
+        r["no nested user namespace"] = (os.waitstatus_to_exitcode(status) == 0, "unshare(CLONE_NEWUSER)")
     except OSError as exc:
         r["no nested user namespace"] = (False, f"could not test: {exc}")
-    bad = _mount_problems(scratch)
-    r["mounts: read-only outside scratch"] = (not bad, "; ".join(bad[:5]) or "ok")
+    bad = _mount_problems(work)
+    r["mounts: read-only outside the work folder"] = (not bad, "; ".join(bad[:5]) or "ok")
+    # Landlock: /tmp is a private tmpfs the mount allows writing to; Landlock must refuse it.
+    # Only the errno Landlock and seccomp give counts (EROFS would prove nothing about Landlock).
+    landlock_target = "/tmp/apifuzz-probe-landlock"
+    r["landlock: no file made outside the work folder"] = _fails_with(
+        "EACCES", lambda: os.close(os.open(landlock_target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)))
+    r["landlock: no FIFO made outside the work folder"] = _fails_with(
+        "EACCES", lambda: os.mkfifo(landlock_target + ".fifo"))
+    # The parent is bwrap's init, in the same user namespace: only Landlock's signal scope refuses this.
+    r["landlock: no signal to a process outside the domain"] = _fails_with("EPERM", lambda: os.kill(os.getppid(), 0))
+    r["seccomp: no Unix socket can be made"] = _fails_with("EACCES", lambda: socket.socket(socket.AF_UNIX).close())
     for t in targets:
-        r.update(_write_attacks(_real(t), scratch))
+        r.update(_write_attacks(_real(t), work))
     open_specials = []
-    specials = _special_files(scratch) if scan else []
+    specials = _special_files(work) if scan else []
     for kind, p in specials:
         if kind == "socket" and _unix_reachable(p):
             open_specials.append(f"socket {p} accepts a connection")
-        elif kind != "socket" and os.access(p, os.W_OK):
+        elif kind != "socket" and _writable_special(p):
             open_specials.append(f"{kind} {p} is writable")
     if scan:
-        r["no reachable socket, FIFO or device outside scratch"] = (
+        r["special files: no reachable socket, FIFO or device outside the work folder"] = (
             not open_specials, "; ".join(open_specials[:5]) or f"{len(specials)} special files, none reachable")
     for p in sockets:
         r[f"socket {p} unreachable"] = (not _unix_reachable(p), "")
@@ -285,15 +476,26 @@ def failed_checks(result: dict) -> list[str]:
     return [f"{k}: {v[1]}" for k, v in result.items() if not v[0]]
 
 
+def scan_summary(result: dict) -> str:
+    """The special-file scan's line for the console, or that it did not run."""
+    hit = next((v for k, v in result.items() if k.startswith("special files:")), None)
+    return f"special-file scan: {hit[1]}" if hit else "special-file scan: not run"
+
+
 def run_probe(argv: list[str], python: str, scratch: str, targets, sockets=(), abstract=(),
-              scan: bool = True) -> dict:
-    """Run probe() inside the sandbox argv describes. Returns its result (empty if it did not run)."""
+              scan: bool = True, confined: bool = True) -> dict:
+    """Run probe() inside the sandbox argv describes, through `confine` unless confined=False (a self-test's
+    deliberately weak sandbox). SCRATCH is the writable work folder. Returns the result (empty if it did not run)."""
     args = {"scratch": scratch, "outside": outside_facts(), "targets": list(targets), "sockets": list(sockets),
             "abstract": list(abstract), "scan": scan}
+    me = os.path.abspath(__file__)
+    inner = [python, "-I", "-B", me, "probe", json.dumps(args)]
+    if confined:
+        inner = [python, "-I", "-B", me, "confine", _real(scratch), "--", *inner]
     try:
         proc = subprocess.run(  # nosec B603 - bwrap with our own argv and this file
-            [*argv, python, "-I", "-B", os.path.abspath(__file__), "probe", json.dumps(args)],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT, check=False, env={"PATH": "/usr/bin:/bin"},
+            [*argv, *inner], capture_output=True, text=True, timeout=PROBE_TIMEOUT, check=False,
+            env={"PATH": "/usr/bin:/bin"},
         )
     except subprocess.TimeoutExpired:
         sys.stderr.write(f"api_fuzz: sandbox probe did not finish in {PROBE_TIMEOUT} s\n")
@@ -305,37 +507,242 @@ def run_probe(argv: list[str], python: str, scratch: str, targets, sockets=(), a
         return {}
 
 
+# ---------------------------------------------------------------- outside, before and after the sandbox
+
+def _ident(path: str) -> str:
+    st = os.lstat(path)
+    return f"{st.st_dev}:{st.st_ino}"
+
+
+def record(scratch: str) -> dict:
+    """Write SCRATCH/record.json before the sandbox starts: the device and inode of the scratch folder and of
+    every folder in it, and the worktree's .git file. cleanup() trusts nothing else."""
+    scratch = _real(scratch)
+    ids = {scratch: _ident(scratch)}
+    for name in sorted(os.listdir(scratch)):
+        p = os.path.join(scratch, name)
+        if stat.S_ISDIR(os.lstat(p).st_mode):
+            ids[p] = _ident(p)
+    tree = os.path.join(scratch, "tree")
+    gitfile = None
+    if os.path.lexists(os.path.join(tree, ".git")):
+        with open(os.path.join(tree, ".git"), encoding="utf-8") as fh:
+            gitfile = fh.read()
+    rec = {"scratch": scratch, "ids": ids, "gitfile": gitfile}
+    tmp = os.path.join(scratch, RECORD + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(rec, fh)
+    os.replace(tmp, os.path.join(scratch, RECORD))
+    return rec
+
+
+def _open_beneath(root_fd: int, rel: str) -> int:
+    """Open REL under ROOT_FD one component at a time, never following a symlink. Returns a descriptor."""
+    parts = [p for p in rel.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError(f"bad relative path {rel!r}")
+    fd = os.dup(root_fd)
+    try:
+        for part in parts[:-1]:
+            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+def collect(scratch: str, dest: str, rels) -> list[str]:
+    """Copy each regular file SCRATCH/REL to DEST/basename(REL); skip anything else. Returns what was copied."""
+    copied = []
+    root = os.open(scratch, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        for rel in rels:
+            try:
+                fd = _open_beneath(root, rel)
+            except OSError:
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    continue
+                target = os.path.join(dest, os.path.basename(rel))
+                tmp = target + ".apifuzz-tmp"
+                with open(tmp, "wb") as out_fh:
+                    while True:
+                        chunk = os.read(fd, 1 << 20)
+                        if not chunk:
+                            break
+                        out_fh.write(chunk)
+                os.replace(tmp, target)
+                copied.append(rel)
+            finally:
+                os.close(fd)
+    finally:
+        os.close(root)
+    return copied
+
+
+def _make_removable(d: str) -> None:
+    """u+rwx on D and every real folder under it (never through a symlink), so rmtree can empty them."""
+    st = os.lstat(d)
+    if not stat.S_ISDIR(st.st_mode):
+        return
+    os.chmod(d, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+    with os.scandir(d) as it:
+        subdirs = [e.path for e in it if e.is_dir(follow_symlinks=False)]
+    for sub in subdirs:
+        _make_removable(sub)
+
+
+def _git(repo: str, *args: str) -> int:
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_EDITOR")}
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, check=False,  # nosec B603 B607
+                          env=env, timeout=120).returncode
+
+
+def cleanup_problems(scratch: str) -> list[str]:
+    """Why cleanup must not touch SCRATCH: a recorded path that is missing, a symlink, or another inode, or a
+    worktree .git file that changed. Empty when everything matches the record (or nothing was recorded yet,
+    which means the sandbox never started)."""
+    bad = []
+    try:
+        st = os.lstat(scratch)
+    except FileNotFoundError:
+        return []
+    if not stat.S_ISDIR(st.st_mode):
+        return [f"{scratch} is not a folder"]
+    root = os.open(scratch, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        fd = _open_beneath(root, RECORD)
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        return [f"{scratch}/{RECORD} cannot be read safely ({exc})"]
+    finally:
+        os.close(root)
+    with os.fdopen(fd, encoding="utf-8") as fh:
+        rec = json.load(fh)
+    for path, ident in rec["ids"].items():
+        try:
+            st = os.lstat(path)
+        except OSError:
+            bad.append(f"{path} is missing")
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            bad.append(f"{path} is now a symlink")
+        elif f"{st.st_dev}:{st.st_ino}" != ident:
+            bad.append(f"{path} is another file now ({st.st_dev}:{st.st_ino}, recorded {ident})")
+    if rec.get("gitfile") is not None and not bad:
+        g = os.path.join(scratch, "tree", ".git")
+        try:
+            gst = os.lstat(g)
+            with open(g, encoding="utf-8") as fh:
+                same = stat.S_ISREG(gst.st_mode) and fh.read() == rec["gitfile"]
+        except OSError:
+            same = False
+        if not same:
+            bad.append(f"{g} changed")
+    return bad
+
+
+def cleanup(scratch: str, repo: str) -> int:
+    """Remove this run's worktree and scratch folder, or refuse loudly (exit 3) and remove nothing."""
+    scratch = os.path.abspath(scratch)
+    bad = cleanup_problems(scratch)
+    if bad:
+        sys.stderr.write("api_fuzz: refusing to clean up, because the scratch folder no longer matches what was "
+                         "recorded before the sandbox started:\n  " + "\n  ".join(bad)
+                         + f"\napi_fuzz: nothing was removed. Inspect {scratch}, then remove it and its worktree "
+                         f"record (git -C {repo} worktree list) by hand.\n")
+        return 3
+    if not os.path.lexists(scratch):
+        return 0
+    _make_removable(scratch)
+    tree = os.path.join(scratch, "tree")
+    rc = 0
+    if os.path.isdir(tree) and not os.path.islink(tree):
+        if _git(repo, "coworktree", "remove", "--force", tree) != 0 and _git(repo, "worktree", "remove", "--force",
+                                                                                  tree) != 0:
+            sys.stderr.write(f"api_fuzz: git could not remove the worktree {tree}\n")
+            rc = 4
+    shutil.rmtree(scratch, ignore_errors=True)
+    if os.path.lexists(scratch):
+        sys.stderr.write(f"api_fuzz: could not remove {scratch}\n")
+        rc = 4
+    return rc
+
+
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["probe"]:
+    cmd0 = argv[:1]
+    if cmd0 == ["probe"]:
         a = json.loads(argv[1])
         print(json.dumps(probe(a["scratch"], a["outside"], a["targets"], a["sockets"], a["abstract"], a["scan"])))
         return 0
-    if argv[:1] != ["run"] or "--" not in argv:
+    if cmd0 == ["confine"] and len(argv) > 3 and argv[2] == "--":
+        close_inherited_fds()
+        try:
+            confine(argv[1])
+        except (SandboxUnavailable, OSError) as exc:
+            print(f"api_fuzz: refusing to run without a working sandbox: {exc}", file=sys.stderr)
+            return 2
+        os.execvp(argv[3], argv[3:])  # nosec B606 - the command run.sh or serve.sh gave, now confined
+    if cmd0 == ["record"] and len(argv) == 2:
+        record(argv[1])
+        return 0
+    if cmd0 == ["collect"] and len(argv) >= 3:
+        collect(argv[1], argv[2], argv[3:])
+        return 0
+    if cmd0 == ["cleanup"] and len(argv) == 3:
+        return cleanup(argv[1], argv[2])
+    if cmd0 != ["run"] or "--" not in argv:
         print(__doc__, file=sys.stderr)
         return 64
+    close_inherited_fds()
     i = argv.index("--")
     opts, cmd = argv[1:i], argv[i + 1:]
-    scratch, ro, pythons = opts[0], [], []
+    scratch, ro, pythons, work, report = opts[0], [], [], opts[0], ""
     rest = opts[1:]
     while rest:
         flag, value = rest.pop(0), rest.pop(0)
-        (ro if flag == "--ro" else pythons).append(value)
+        if flag == "--ro":
+            ro.append(value)
+        elif flag == "--python":
+            pythons.append(value)
+        elif flag == "--work":
+            work = value
+        elif flag == "--report":
+            report = value
+        else:
+            print(f"api_fuzz: sandbox.py run: unknown option {flag}", file=sys.stderr)
+            return 64
     try:
         bwrap = find_bwrap()
-        # This file's folder too: the probe runs this file inside the sandbox.
+        abi = landlock_abi()
+        if abi < LANDLOCK_MIN_ABI:
+            raise SandboxUnavailable(f"Landlock ABI {LANDLOCK_MIN_ABI} or newer is needed (this kernel: {abi})")
+        # This file's folder too: the probe and confine run this file inside the sandbox.
         here = os.path.dirname(os.path.abspath(__file__))
-        sb = build_argv(bwrap, scratch, [*ro, here, *interpreter_roots(pythons)])
+        sb = build_argv(bwrap, scratch, [*ro, here, *interpreter_roots(pythons)], work)
+        # Every read-only input is attacked: the --ro folders, the scratch folder and the folders in it.
+        rs, rw = _real(scratch), _real(work)
         targets = [p for p in ro if os.path.isdir(p)]
-        result = run_probe(sb, pythons[0], scratch, targets)
+        if rw != rs:
+            targets += [rs] + [os.path.join(rs, n) for n in sorted(os.listdir(rs))
+                               if os.path.isdir(os.path.join(rs, n)) and not os.path.islink(os.path.join(rs, n))
+                               and os.path.join(rs, n) != rw]
+        result = run_probe(sb, pythons[0], work, targets)
+        if report:
+            with open(report, "w", encoding="utf-8") as fh:
+                json.dump(result, fh, indent=1)
         failed = failed_checks(result) if result else ["the probe did not run"]
         if failed:
             raise SandboxUnavailable("the sandbox failed its checks:\n  " + "\n  ".join(failed))
     except (SandboxUnavailable, OSError, subprocess.SubprocessError) as exc:
         print(f"api_fuzz: refusing to run without a working sandbox: {exc}", file=sys.stderr)
         return 2
-    print(f"api_fuzz: sandbox checks passed ({len(result)} checks); starting {os.path.basename(cmd[0])} in bwrap",
-          flush=True)
-    os.execv(sb[0], [*sb, *cmd])  # nosec B606 - bwrap with the argv just checked
+    print(f"api_fuzz: sandbox checks passed ({len(result)} checks; {scan_summary(result)}); "
+          f"starting {os.path.basename(cmd[0])} in bwrap", flush=True)
+    os.execv(sb[0], [*sb, pythons[0], "-I", "-B", os.path.abspath(__file__), "confine", rw, "--", *cmd])  # nosec B606
     return 2
 
 

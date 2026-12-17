@@ -318,6 +318,10 @@ def _audit(event: str, args) -> None:
         for path in (args[i] for i in _FS_WRITE_EVENTS[event] if i < len(args)):
             if event == "sqlite3.connect" and path in _SQLITE_MEMORY:
                 continue
+            # mkdir of a path that exists creates nothing (EEXIST): app startup's
+            # os.makedirs(..., exist_ok=True) on folders of the read-only tree.
+            if event == "os.mkdir" and isinstance(path, (str, bytes, os.PathLike)) and os.path.lexists(path):
+                continue
             if not _is_allowed_write(path):
                 _refuse("write", event, repr(path))
     elif event in _SUBPROCESS_EVENTS:
