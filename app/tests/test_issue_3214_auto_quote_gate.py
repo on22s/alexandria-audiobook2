@@ -1209,8 +1209,10 @@ class AutoQuoteGateTests(unittest.TestCase):
         # sign are the ordinary gate's to judge. Only the pause's own
         # marks, at the pause's own position, can refuse a reply.
         def changed(rest):
+            # Omitted, replaced and reordered marks, and either half of the
+            # pause's own pair kept alone.
             return [("…" + rest, False, False), ("…–" + rest, False, False), ("—…" + rest, False, False),
-                    ("‘…—" + rest, False, False)]
+                    ("‘…—" + rest, False, False), ("…—’" + rest, False, False)]
 
         for chunks, systems, replies in (
                 # Without SYSTEM, main presegments these two chunks. The
@@ -1255,6 +1257,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 (["‘…", "—’‘…—’‘?!…Lift it.’", "“Bring them in.”"], None,
                  [("—’‘…—’Lift it.", True, False), ("—’‘…—’?!…Lift it.", True, False),
                   ("—’…—Lift it.", True, False), ("—’‘…—Lift it.", False, False), ("—’‘…–’Lift it.", False, False)]),
+                (["‘…", "—’‘…！’‘?Jo’s lamp is lit.’", "“Bring them in.”"], None,
+                 [("—’…！?Jo’s lamp is lit.", True, False), ("—’‘…！’‘?Jo’s lamp is lit.", True, False),
+                  ("—’‘…！‘?Jo’s lamp is lit.", False, False), ("—’…！’?Jo’s lamp is lit.", False, False)]),
         ):
             with self.subTest(chunk=chunks[1]):
                 self.assert_pause_beside_next_quote(chunks, replies, last=last)

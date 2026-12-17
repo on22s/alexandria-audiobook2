@@ -5777,6 +5777,7 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
         matches.append((index, None))
     words = pos = 0
     early = set()
+    partial = {}
     for (index, run), count in zip(matches, _get_pause_word_counts(gaps), strict=True):
         words += count
         if run is None:
@@ -5826,8 +5827,15 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
                     if piece == " ":
                         rest.popleft()
                     continue
-                # A single-curly pause may keep both of its own delimiters.
+                # A single-curly pause may keep both of its own delimiters,
+                # never just one of them.
                 kept = mine == "‘" and re.compile("‘ ?" + re.escape(piece) + " ?’").match(literal, pos)
+                if mine == "‘" and not kept and (
+                        literal[pos] == "‘" or literal.startswith(piece, pos)
+                        and literal[pos + len(piece):].lstrip(" ").startswith("’")
+                        and not (len(rest) > 1 and rest[1][0] == "’")):
+                    partial.setdefault(words, index)
+                    break
                 if piece == " " or not (kept or literal.startswith(piece, pos)):
                     break
                 rest.popleft()
@@ -5872,7 +5880,7 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
         else:
             if len(split) == len(original):
                 marks[words] = split
-    return offsets, marks, early
+    return offsets, marks, early, partial
 
 
 def _get_pause_word_roles(regions):
@@ -6078,13 +6086,15 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
 
     narration, heads, tails = _get_pause_word_roles(regions)
     windows, adjacent, sequences = _get_pause_windows(source, required, first, heads)
-    offsets, marks, early = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
+    offsets, marks, early, partial = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
     positions = iter(required)
     compact_rows = {}
     cursor = int(first and not texts[0].strip())
     for words, window in windows.items():
         if not any(window):
             continue
+        if words in partial:
+            return partial[words]
         candidates = marks[words]
         count = len(window) - window.count(None)
         # A neighbour's ellipsis is a separate source mark beside the
