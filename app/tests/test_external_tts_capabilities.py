@@ -386,7 +386,7 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
     def test_invalid_declared_default_is_incompatible_at_inspection_and_call_time(self):
         invalid = schema(design_endpoint="/voice_design", design_entries=[
             parameter("description", "str"), parameter("sample_text", "str"),
-            parameter("language", "str", default=None, use_default=True)])
+            parameter("language", "str", default="Klingon", use_default=True, enum=["Auto", "Spanish"])])
         report = capabilities.build_capability_report("http://fixture", invalid)["operations"]["design"]
         self.assertEqual("unsupported", report["status"])
         self.assertIn("default", report["error"])
@@ -471,17 +471,19 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
                 {"api_name": "/generate_custom_voice", "text": "Synthetic line.", "speaker": "Riley",
                  "instruct": "Quiet.", "model_size": "1.7B", "seed": 0})
 
-        invalid_design = schema(design_endpoint="/voice_design", design_entries=[
+        # An optional design field with a null default is left out of the
+        # call, so the SDK fills in the declared default.
+        null_design = schema(design_endpoint="/voice_design", design_entries=[
             parameter("description", "str"), parameter("sample_text", "str"),
             parameter("language", "str", default=None, use_default=True)])
-        invalid_report = capabilities.build_capability_report("http://fixture", invalid_design)["operations"]["design"]
-        self.assertEqual("unsupported", invalid_report["status"])
-        self.assertIn("incompatible", invalid_report["error"])
-        with self.assertRaisesRegex(ValueError, "incompatible with its declared parameter schema"):
-            capabilities.build_compatible_call(
-                "http://fixture", invalid_design, (),
-                {"api_name": "/generate_voice_design", "description": "Synthetic narrator",
-                 "sample_text": "Synthetic line."})
+        null_report = capabilities.build_capability_report("http://fixture", null_design)["operations"]["design"]
+        self.assertEqual("supported", null_report["status"], null_report)
+        self.assertIn("language", null_report["optional_parameters"])
+        _, null_kwargs = capabilities.build_compatible_call(
+            "http://fixture", null_design, (),
+            {"api_name": "/generate_voice_design", "description": "Synthetic narrator",
+             "sample_text": "Synthetic line."})
+        self.assertNotIn("language", null_kwargs)
         valid_design = schema(design_endpoint="/voice_design", design_entries=[
             parameter("description", "str"), parameter("sample_text", "str"),
             parameter("language", "str", default="Auto", use_default=True)])
@@ -643,6 +645,72 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         single = schema(design_endpoint="/voice_design", design_entries=base + [parameter("mode_hint", "str")])
         self.assertEqual("/voice_design", capabilities.build_capability_report("http://fixture", single)["operations"]["design"]["endpoint"])
 
+    def test_generated_null_defaults_are_omitted_for_any_component(self):
+        import gradio as gr
+
+        def generated(name, component):
+            def handler(description, sample_text, value=None):
+                raise AssertionError("schema generation must not call the handler")
+            with gr.Blocks(analytics_enabled=False) as demo:
+                gr.Button("Preview").click(handler, [gr.Textbox(), gr.Textbox(), component()], gr.File(),
+                                           api_name="voice_design")
+            entries = demo.get_api_info()["named_endpoints"]["/voice_design"]["parameters"]
+            entries[-1]["parameter_name"] = name
+            return schema(design_endpoint="/voice_design", design_entries=entries), entries[-1]
+        request = {"api_name": "/voice_design", "description": "Synthetic narrator", "sample_text": "Synthetic line."}
+        for label, name, component in (
+                ("textbox-instruct", "instruct", gr.Textbox),
+                ("dropdown-instruct", "instruct", lambda: gr.Dropdown(["neutral", "warm"], value=None)),
+                ("dropdown-model", "model_size", lambda: gr.Dropdown(["small", "large"], value=None))):
+            with self.subTest(label=label):
+                metadata, entry = generated(name, component)
+                self.assertEqual((True, None), (entry["parameter_has_default"], entry["parameter_default"]))
+                design = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
+                self.assertEqual("supported", design["status"], design)
+                self.assertIn(name, design["optional_parameters"])
+                _, kwargs = capabilities.build_compatible_call("http://fixture", metadata, (), dict(request))
+                self.assertNotIn(name, kwargs)
+        # Explicit values are still validated against the generated Dropdown.
+        metadata, _entry = generated("instruct", lambda: gr.Dropdown(["neutral", "warm"], value=None))
+        _, kwargs = capabilities.build_compatible_call("http://fixture", metadata, (), dict(request, instruct="warm"))
+        self.assertEqual("warm", kwargs["instruct"])
+        with self.assertRaisesRegex(ValueError, "not an allowed value"):
+            capabilities.build_compatible_call("http://fixture", metadata, (), dict(request, instruct="shouting"))
+        # A required generated Dropdown with no value is still refused.
+        def required(description, sample_text, instruct):
+            raise AssertionError("schema generation must not call the handler")
+        with gr.Blocks(analytics_enabled=False) as demo:
+            gr.Button("Preview").click(required, [gr.Textbox(), gr.Textbox(), gr.Dropdown(["neutral", "warm"], value=None)],
+                                       gr.File(), api_name="voice_design")
+        entries = demo.get_api_info()["named_endpoints"]["/voice_design"]["parameters"]
+        self.assertFalse(entries[-1]["parameter_has_default"])
+        metadata = schema(design_endpoint="/voice_design", design_entries=entries)
+        design = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
+        self.assertEqual("unsupported", design["status"])
+        self.assertEqual(["instruct"], design["missing"])
+        with self.assertRaises(ValueError):
+            capabilities.build_compatible_call("http://fixture", metadata, (), dict(request))
+
+    def test_unusable_design_aliases_keep_optional_fields_out_of_required(self):
+        base = design_parameters(include_optional=False)
+        optional = [parameter("seed", "int", default=-1, use_default=True),
+                    parameter("instruct", "str", default="", use_default=True)]
+        metadata = schema()
+        metadata["named_endpoints"]["/generate_voice_design"] = {"parameters": base + optional + [parameter("mode_hint", "str")]}
+        metadata["named_endpoints"]["/voice_design"] = {"parameters": base + optional + [parameter("voice_backend", "str")]}
+        design = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
+        self.assertEqual("unsupported", design["status"])
+        self.assertEqual(["seed", "instruct"], design["optional_parameters"])
+        self.assertEqual(["description", "sample_text"], [name for name in design["parameters"] if name not in design["optional_parameters"]])
+        # A field required by one alias is not listed as optional.
+        metadata["named_endpoints"]["/voice_design"] = {"parameters": base + [parameter("seed", "int"), optional[1], parameter("voice_backend", "str")]}
+        design = capabilities.build_capability_report("http://fixture", metadata)["operations"]["design"]
+        self.assertEqual(["instruct"], design["optional_parameters"])
+        single = schema(design_endpoint="/voice_design", design_entries=base + optional + [parameter("mode_hint", "str")])
+        design = capabilities.build_capability_report("http://fixture", single)["operations"]["design"]
+        self.assertEqual("unsupported", design["status"])
+        self.assertEqual(["seed", "instruct"], design["optional_parameters"])
+
     def test_design_language_descriptor_and_preview_language_resolution(self):
         def row(language_entry):
             entries = design_parameters(include_optional=False) + ([language_entry] if language_entry else [])
@@ -650,7 +718,8 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         resolve = capabilities.resolve_design_preview_language
         dropdown = row(parameter("language", "str", default="Auto", use_default=True, enum=["Auto", "Spanish"]))
         self.assertEqual({"declared": True, "choices": ["Auto", "Spanish"], "fallback": "default", "fallback_value": "Auto"}, dropdown["language"])
-        self.assertEqual((None, "Auto"), resolve(dropdown, None, "English"))
+        # The selected default is sent explicitly, so the receipt and the call agree.
+        self.assertEqual(("Auto", "Auto"), resolve(dropdown, None, "English"))
         self.assertEqual(("Spanish", "Spanish"), resolve(dropdown, "", "Spanish"))
         self.assertEqual(("Spanish", "Spanish"), resolve(dropdown, "Spanish", "English"))
         with self.assertRaises(capabilities.DesignLanguageError) as raised:

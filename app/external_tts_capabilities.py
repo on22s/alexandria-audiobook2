@@ -474,9 +474,9 @@ def _design_parameter_details(raw):
     canonical_names = set(DESIGN_PARAMETERS) | set(DESIGN_PARAMETER_ALIASES) | {"model_id"}
     kind = _kind_from_type(type_value) if name in canonical_names else None
     default = raw.get("parameter_default", _MISSING) if has_default else _MISSING
-    # Gradio fills an omitted Textbox input with its null default and the
-    # Textbox accepts it, so that default is honoured by omitting the field.
-    omit_null_default = has_default and default is None and kind == "str" and enum_values is None and raw.get("component") == "Textbox"
+    # An optional field whose declared default is null is left out of the
+    # call, whatever its component: the SDK fills in the declared default.
+    omit_null_default = has_default and default is None
     return {"name": name, "kind": kind, "nullable": _type_allows_null(declared_python_type, json_type), "enum": list(enum_values) if enum_values is not None else None, "has_default": has_default, "default": default, "omit_null_default": omit_null_default}
 
 
@@ -562,8 +562,8 @@ def _design_parameter_policy(mapping, model_id_detail):
 def _design_unsubmitted_value(name, entry):
     """The one submission rule for a design field the caller did not send.
 
-    Returns (state, value): "omit" (undeclared, or a Textbox null default the
-    SDK fills in), "default" (declared valid default, sent explicitly),
+    Returns (state, value): "omit" (undeclared, or a null default the SDK
+    fills in), "default" (declared valid default, sent explicitly),
     "unset" (required without default and has an unset value that the schema
     accepts), or "missing".
     """
@@ -636,25 +636,29 @@ def _design_analyze_single(endpoint, parameters):
     policy = _design_parameter_policy(mapping, model_id_detail)
     missing = [item for item in DESIGN_PARAMETERS if policy[item]["missing"]]
     missing.extend(item["name"] for item in extras if not item["has_default"])
+    optional_parameters = [item for item in DESIGN_PARAMETERS if policy[item]["optional"]]
+
+    def unsupported(missing_fields, error):
+        # Diagnostic rows keep optional fields out of the required list.
+        return _design_report("unsupported", endpoint, present, missing_fields, error, optional_parameters=optional_parameters), None
     if ambiguous:
-        return _design_report("unsupported", endpoint, present, missing, "External TTS endpoint has an ambiguous parameter alias."), None
+        return unsupported(missing, "External TTS endpoint has an ambiguous parameter alias.")
     for canonical, parameter in mapping.items():
         expected = DESIGN_EXPECTED_KINDS[canonical]
         if parameter["kind"] != expected and not (expected == "int" and parameter["kind"] == "number"):
-            return _design_report("unsupported", endpoint, present, missing, "External TTS endpoint declares an incompatible type for a required parameter."), None
+            return unsupported(missing, "External TTS endpoint declares an incompatible type for a required parameter.")
     if model_id_detail is not None and model_id_detail["kind"] != "str":
-        return _design_report("unsupported", endpoint, present, missing, "External TTS endpoint declares an incompatible type for a required parameter."), None
+        return unsupported(missing, "External TTS endpoint declares an incompatible type for a required parameter.")
     if any(policy[item]["invalid_default"] for item in DESIGN_PARAMETERS):
-        return _design_report("unsupported", endpoint, present, missing, "External TTS endpoint declares a default value incompatible with its declared parameter schema."), None
+        return unsupported(missing, "External TTS endpoint declares a default value incompatible with its declared parameter schema.")
     preview_mode, _value = _design_preview_model(mapping.get("model_size"), model_id_detail, policy["model_size"])
     if preview_mode == "unavailable":
-        return _design_report('unsupported', endpoint, present, missing, 'This AA2 adapter requires a declared 1.7B model option.'), None
+        return unsupported(missing, 'This AA2 adapter requires a declared 1.7B model option.')
     if missing:
-        return _design_report("unsupported", endpoint, present, missing, "External TTS endpoint is missing required parameters or has required unknown parameters."), None
+        return unsupported(missing, "External TTS endpoint is missing required parameters or has required unknown parameters.")
     unfillable = [name for name in DESIGN_UNSUPPLIED_PARAMETERS if _design_unsubmitted_value(name, policy[name])[0] == "missing"]
     if unfillable:
-        return _design_report("unsupported", endpoint, present, unfillable, "External TTS design endpoint requires a value the Designer does not supply: " + ", ".join(unfillable) + "."), None
-    optional_parameters = [item for item in DESIGN_PARAMETERS if policy[item]["optional"]]
+        return unsupported(unfillable, "External TTS design endpoint requires a value the Designer does not supply: " + ", ".join(unfillable) + ".")
     language_descriptor = _design_language_descriptor(policy["language"])
     # Design only authors previews: instruct stays a listed parameter, but
     # per-line instruct is reserved for actual line dispatch.
@@ -684,7 +688,10 @@ def _design_analyze_operation(endpoints):
         return _design_report('unsupported', None, present, missing, DESIGN_CONFLICT_ERROR + details, optional_parameters=optional_parameters, alias_conflict=True), None
     # No usable alias: report each alias's own diagnostic, not a conflict.
     status = 'unknown' if any(result['status'] == 'unknown' for result, _internal in results) else 'unsupported'
-    report = _design_report(status, None, present, missing, DESIGN_UNAVAILABLE_ERROR + ' ' + details)
+    # A field is optional here only when every alias declaring it has it optional.
+    optional_parameters = [name for name in present
+                           if all(name not in result['parameters'] or name in result['optional_parameters'] for result, _internal in results)]
+    report = _design_report(status, None, present, missing, DESIGN_UNAVAILABLE_ERROR + ' ' + details, optional_parameters=optional_parameters)
     # Declared aliases with no eligible one, unlike an absent design operation.
     report["declared_aliases"] = list(candidates)
     return report, None
@@ -714,7 +721,8 @@ def resolve_design_preview_language(design_row, requested, hint):
 
     An explicit request language must be accepted by the server. Without one,
     the saved engine language is only a hint: it is sent when the server
-    accepts it, and otherwise the server's own default (or unset value) applies.
+    accepts it, and otherwise the server's declared default is sent
+    explicitly (or a null default or unset value applies, recorded as None).
     """
     requested = requested or None
     hint = hint or None
@@ -736,8 +744,13 @@ def resolve_design_preview_language(design_row, requested, hint):
         return hint, hint
     fallback = descriptor.get("fallback")
     if fallback == "default":
+        # Send the selected default explicitly: the worker's fresh schema read
+        # validates this value, so the receipt records what was sent even if
+        # the server's default changes between the two reads.
         value = descriptor.get("fallback_value")
-        return None, value if isinstance(value, str) and value else None
+        if isinstance(value, str) and value:
+            return value, value
+        return None, None
     if fallback in ("omit", "unset"):
         return None, None
     raise DesignLanguageError("External TTS design endpoint requires a language the preview cannot supply.",

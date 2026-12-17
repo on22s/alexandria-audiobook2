@@ -41,6 +41,7 @@ from audio_channel_staging import AudioChannelStaging
 from audio_channel_preview import render_audio_channel_preview
 from audio_channels import get_audio_channel_filter, get_audio_channel_count
 from subprocess_ownership import run_owned_capture
+from review_startup import get_path_free_text
 from tts import UnsupportedVoiceBackendError
 
 
@@ -231,6 +232,25 @@ def _generate_voice_design_preview(request):
         raise HTTPException(status_code=500, detail="Voice design preview failed — see server logs for details.") from e
 
 
+_DESIGN_LANGUAGE_DISPLAY_CHARS = 64
+_DESIGN_LANGUAGE_DISPLAY_CHOICES = 20
+
+
+def _get_design_language_display(value):
+    """A provider language value as path-free text of bounded length."""
+    text = get_path_free_text(value)
+    if len(text) > _DESIGN_LANGUAGE_DISPLAY_CHARS:
+        text = text[:_DESIGN_LANGUAGE_DISPLAY_CHARS] + "..."
+    return text
+
+
+def _get_design_language_choices_display(choices):
+    shown = [_get_design_language_display(choice) for choice in choices[:_DESIGN_LANGUAGE_DISPLAY_CHOICES]]
+    if len(choices) > _DESIGN_LANGUAGE_DISPLAY_CHOICES:
+        shown.append("...")
+    return ", ".join(shown)
+
+
 def _render_voice_design_preview(request):
     # Model initialization allocates VRAM too, so it belongs inside the same
     # reservation as inference rather than happening before the lock check.
@@ -257,13 +277,14 @@ def _render_voice_design_preview(request):
         except AppError:
             raise
         except DesignLanguageError as error:
-            choices = ", ".join(error.choices)
+            choices = _get_design_language_choices_display(error.choices)
             if error.language:
+                language = _get_design_language_display(error.language)
                 raise AppError(
                     400,
-                    f"The external TTS server does not accept the voice design language {error.language}. Choose one of: {choices}.",
+                    f"The external TTS server does not accept the voice design language {language}. Choose one of: {choices}.",
                     key="error.voice.design.external_language_unsupported",
-                    values={"language": error.language, "choices": choices},
+                    values={"language": language, "choices": choices},
                 ) from error
             raise AppError(
                 400,
