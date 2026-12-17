@@ -266,6 +266,10 @@ grep -q "^executed $cr_exec of $cr_exec planned  killed $cr_killed .* survived $
 got=$(merged_lines "$T/rep3/report.txt")
 [ "$got" = "app/pkg/calc.py:10 app/pkg/calc.py:16 " ] || fail "parallel survivor lines '$got'"
 grep -q 'cosmic_ray_workers=2' "$T/rep3/report.txt" || fail "report does not record the workers"
+for w in 1 2; do
+    grep -q '^======== Running on http://127\.0\.0\.1:[0-9]* ========$' "$T/rep3/cosmic_ray_worker$w.log" || \
+        fail "worker $w did not listen on 127.0.0.1 only"
+done
 ran_in=$(awk 1 "$T/mark3"/* | sed 's#.*/aa2-mutation-changed\.[^/]*/##' | sort | uniq -c | awk '{print $2"="$1}' | tr '\n' ' ')
 case "$ran_in" in
     *repo/app/pkg/calc.py=1\ *worker1/app/pkg/calc.py=*worker2/app/pkg/calc.py=*) ;;
@@ -385,9 +389,16 @@ note "SIGTERM: the whole group got TERM, scratch removed"
 R=$T/repo9
 make_repo "$R"
 mkdir -p "$T/tmp9"
-set -m   # a job-control child does not start with SIGINT ignored
-AA2_MUTATION_TMP=$T/tmp9 AA2_MUTATION_REPORT_DIR=$T/rep9 \
-    "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run9.err" &
+# A background job of a non-interactive shell starts with SIGINT ignored, and
+# bash cannot trap a signal ignored on entry; this self-test itself may run
+# that way (nohup ... &). Start the wrapper with SIGINT back at its default,
+# as from a terminal.
+set -m
+AA2_MUTATION_TMP=$T/tmp9 AA2_MUTATION_REPORT_DIR=$T/rep9 "$PY" -c '
+import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.execv(sys.argv[1], sys.argv[1:])
+' "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run9.err" &
 wpid=$!
 set +m
 end=$((SECONDS + 120))

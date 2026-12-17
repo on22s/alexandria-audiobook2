@@ -129,7 +129,10 @@ def _fermut_diff(path: Path, s: dict) -> tuple[str, int]:
 
 
 def read_cosmic_ray(path: Path) -> dict:
-    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    # Not read-only: a run stopped at the cap can leave a hot journal, which
+    # only a writable connection rolls back ("attempt to write a readonly
+    # database" otherwise). The session is the wrapper's own copy.
+    db = sqlite3.connect(path)
     try:
         rows = db.execute(
             "select m.module_path, m.operator_name, m.occurrence, m.start_pos_row, "

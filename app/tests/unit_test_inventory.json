@@ -12547,7 +12547,8 @@
     , "tests.test_muse_gpu_lock.MuseGpuLockTests.test_rest_recipe_queues_before_owned_server_and_requests"
   ]
   , "test_mutation_changed_report": [
-    "tests.test_mutation_changed_report.CosmicRayTests.test_skipped_and_pending_rows_are_not_executed"
+    "tests.test_mutation_changed_report.CosmicRayTests.test_session_left_mid_write_is_still_read"
+    , "tests.test_mutation_changed_report.CosmicRayTests.test_skipped_and_pending_rows_are_not_executed"
     , "tests.test_mutation_changed_report.CosmicRayTests.test_upper_case_enum_names_are_normal_results"
     , "tests.test_mutation_changed_report.FermutTests.test_dropped_item_after_a_comma_merges_on_its_own_line"
     , "tests.test_mutation_changed_report.FermutTests.test_first_item_drop_is_labelled_with_its_own_line"

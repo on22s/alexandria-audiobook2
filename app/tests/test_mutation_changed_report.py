@@ -15,6 +15,8 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -164,6 +166,29 @@ class CosmicRayTests(unittest.TestCase):
         self.assertEqual((c["executed"], c["killed"], c["survived"]), (2, 1, 1))
         self.assertFalse([k for k in c if k.startswith("worker_")], c)
         self.assertEqual(report.warnings(None, c, {}, []), [])
+
+
+    def test_session_left_mid_write_is_still_read(self):
+        # A Cosmic Ray exec stopped at the cap can die inside a transaction.
+        _make_cosmic_ray_db(self.db, [(2, "NORMAL", "KILLED", ""), (4, None, None, None)])
+        writer = subprocess.Popen([sys.executable, "-c", (
+            "import sqlite3, sys, time\n"
+            "c = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
+            "c.execute('pragma cache_size=1')\n"
+            "c.execute('begin')\n"
+            "for i in range(20000):\n"
+            "    c.execute('insert into work_results values (?, ?, ?, ?, randomblob(200))', (f'x{i}', 'NORMAL', 'KILLED', ''))\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(60)\n"), str(self.db)], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(writer.stdout.readline().strip(), "ready")
+        finally:
+            writer.kill()
+            writer.wait()
+            writer.stdout.close()
+        self.assertTrue(Path(str(self.db) + "-journal").exists(), "the killed writer left no hot journal")
+        c = report.read_cosmic_ray(self.db)
+        self.assertEqual((c["executed"], c["killed"], c["pending"], c["planned"]), (1, 1, 1, 2))
 
 
 class ReportTests(unittest.TestCase):
