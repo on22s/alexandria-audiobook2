@@ -386,3 +386,21 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         # Conservative default: a decomposed breathing mark is the combining
         # comma above, so it counts as a mark and keeps main's refusal.
         self._assert_missing_entries(unicodedata.normalize("NFD", "Ἀθηνᾶ waited."))
+
+
+class SkipMarkClassificationTests(unittest.TestCase):
+    def test_every_equivalent_of_a_shared_mark_counts(self):
+        # Scan all of Unicode, so a character whose normal form holds a shared
+        # mark cannot slip past Skip as a plain word separator.
+        missed = []
+        for code_point in range(0x110000):
+            char = chr(code_point)
+            forms = "".join(unicodedata.normalize(form, char) for form in ("NFC", "NFD", "NFKC", "NFKD"))
+            if any(c in script._APOSTROPHE_VARIANTS for c in forms) and script._get_skip_mark_kind(char) is None:
+                missed.append(f"U+{code_point:04X}")
+        self.assertEqual([], missed)
+        for char in "\u1fef\u1ffd\uff40\u02bb\u0313\u02cb\ua78c":
+            self.assertEqual("mark", script._get_skip_mark_kind(char), f"U+{ord(char):04X}")
+        # Combining accents of decomposed names and precomposed letters stay letters.
+        for char in "\u0300\u0301\u0326\u0308\u1f08\u1f00e":
+            self.assertIsNone(script._get_skip_mark_kind(char), f"U+{ord(char):04X}")
