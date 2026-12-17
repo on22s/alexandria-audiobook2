@@ -7204,6 +7204,113 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                                           create=True):
                             self.assertEqual(read_map(rows, source), actual)
 
+    # Round 14 (#3092): the reply release needs closed-list evidence. Every
+    # tail here keeps main's map: a determiner or inanimate subject, a
+    # capitalized phrase with no listed title, an object or adjunct, an
+    # abbreviation off the title list, a name particle, or punctuation the
+    # reader does not account for.
+    _CLOSED_LIST_KEEPS = (
+        # Determiners and role nouns, in several languages.
+        "said the wall.", "said The Notice.", "said THE NOTICE.", "The Notice said.",
+        "said a voice.", "said A Voice.", "said That Man.", "sagte der Bildschirm.",
+        "sagte der Aushang.", "Der Bildschirm sagte.", "sagte die Tafel.", "Die Tafel sagte.",
+        "sagte das Schild.", "sagte ein Mann.", "dit le panneau.", "Le Panneau dit.",
+        "répondit la radio.", "dijo el cartel.", "El Cartel dijo.", "disse il cartello.",
+        "zei het bord.", "Het Bord zei.", "disse a placa.", "said my brother.",
+        "said His Lordship.", "answered the deckhand.", "said the foreman.", "sagte der Vater.",
+        # Places, labels, objects, numbers and days.
+        "said West Pier.", "said North Entrance.", "said Los Angeles.", "repeated Last Call.",
+        "answered Harbor Control.", "said DELAY.", "said UNDER NO CIRCUMSTANCES.",
+        "SIGN ONE said.", "EXIT said.", "said Nothing.", "repeated Tuesday.", "said Two.",
+        "said Yes.", "West Pier said.", "Los Angeles answered.", "repeated Red Alert.",
+        # Objects, adjuncts, adverbs and non-third-person pronouns.
+        "called Henrik to the wheel.", "called Henrik over.", "said Delia softly.",
+        "said Delia to the mate.", "said Delia, smiling.", "answered Noora quickly.",
+        "said he quietly.", "said she to the mate.", "Delia said softly.", "Delia quietly said.",
+        "said it.", "sagte es.", "said one thing.", "said they all.", "answered the question.",
+        "said I.", "I said.", "dijo Ana en voz baja.", "sagte Anna leise.", "dit Pierre doucement.",
+        # Abbreviations off the closed title list, and initials.
+        "said Adj. Jean de Vries, was the heading on the form.",
+        "said Esq. Vale to the mate, was the heading.",
+        "said Opp. Br. Salem, was the heading on the form.",
+        "said Adj. Van der Meer, was the heading on the form.",
+        "said Adj. Jean was the heading on the form.", "said Esq. Vale was the heading.",
+        "said Insp. Vale.", "said Insp. Vale. She left.", "said Capt. Vale.", "said Lt. Col. Vale.",
+        "said Sgt. Vale.", "said Mme. Vale.", "dijo Sra. Vale.", "sagte Hr. Vale.",
+        "said Dr. A. Vale.", "said J. Vale.", "said Vale Jr.", "said Adj. Jean.",
+        # A listed title, then text that could continue the sentence.
+        "said Dr. Vale, was the heading on the form.", "said Dr. Vale was the heading.",
+        "said Dr. Vale. Jean de Vries, was the heading.", "said Dr. Vale. Br. Salem left.",
+        "said Dr. Vale. Jean de Vries left.", "said Dr. Vale. Mira, Ana left.",
+        # An untitled name's period could be an abbreviation's.
+        "said Noora. Mira went home.", "said Adj. De Vries. She pocketed the key.",
+        # Name particles.
+        "said Dr. van der Meer.", "said Jean de Vries.", "said de Vries.", "said von Trapp.",
+        "dijo Ana de León.", "sagte Karl von Moor.", "said Prof. van Dijk.",
+        # Full-width, glued, stacked or unfinished punctuation.
+        "said Dr. Vale!Was the heading on the form.", "said Insp. Vale。 Was the heading on the form.",
+        "Delia said。A door slammed.", "Delia said！", "Delia said 829.", "Delia said...",
+        "said Noora…", "said Noora.Next.", "said Noora!?", "said Noora;", "said Noora,",
+        "said Noora —", "said Noora (aside).", "said Noora 2.", "said Noora．", "said Dr.Vale.",
+        "said she...",
+    )
+    _CLOSED_LIST_RELEASES = (
+        "said Delia.", "said she.", "answered Noora.", "répondit-elle.", "said Rev. Dr. Vale.",
+        "said Dr. St. Clair. Noor read the gauge.", "Vale replied.", "Ana dijo.", "dijo Ana.",
+        "sagte sie.", "dit-il.", "She said.", "said Mrs. Vale.", "said Dr. Vale. Noor left.",
+        "said she. Noor left.", "called Henrik.",
+    )
+
+    def _read_closed_list_reply(self, tail, quote):
+        from generate_script import _safe_cut_points
+
+        lead = '"Ah\n"r" Yes," Delia said. "Wait by the sluice.\n\n"The “padlock" Delia said.\n\n'
+        anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
+        source = f"{lead}{quote} {tail}"
+        rows = [dict(text=t, speaker="MIKA", type="SPOKEN") for t in
+                ("The “padlock", "Delia said.", quote[1:-1], tail)]
+        return (apply_source_narration(mark_entries(rows, source, "paired_quotes")),
+                apply_dialogue_map(rows, source + anchors),
+                spoken_spans(source, "paired_quotes", strip_edges=False),
+                _safe_cut_points(source, "paired_quotes"), _safe_cut_points(source + anchors))
+
+    def test_reply_release_keeps_main_without_closed_list_evidence(self):
+        self.assertGreaterEqual(len(self._CLOSED_LIST_KEEPS), 100)
+        for tail in self._CLOSED_LIST_KEEPS:
+            for quote in ('"Hold the line!"', '"Hold the line,"'):
+                with self.subTest(tail=tail, quote=quote):
+                    actual = self._read_closed_list_reply(tail, quote)
+                    self.assertEqual("MIKA", actual[0][0][1]["speaker"])
+                    # Main's whole result: the mixed span is not split.
+                    with patch.object(dialogue_spans, "_is_independent_quote_turn", return_value=False,
+                                      create=True):
+                        self.assertEqual(self._read_closed_list_reply(tail, quote), actual)
+
+    def test_reply_release_with_a_closed_list_speaker_and_end(self):
+        for tail in self._CLOSED_LIST_RELEASES:
+            for quote in ('"Hold the line!"', '"Hold the line,"'):
+                with self.subTest(tail=tail, quote=quote):
+                    actual = self._read_closed_list_reply(tail, quote)
+                    self.assertEqual("NARRATOR", actual[0][0][1]["speaker"])
+                    self.assertEqual("NARRATOR", actual[1]["entries"][1]["speaker"])
+                    for cuts in actual[-2:]:
+                        self.assertEqual([74, 75], [c for c in cuts if c in (74, 75)])
+
+    def test_one_closed_list_holds_the_reply_titles(self):
+        # Rule 15: the reader takes its titles from this one list only.
+        self.assertEqual(frozenset({"dr", "mr", "mrs", "ms", "st", "rev", "prof"}),
+                         dialogue_spans._REPLY_DOTTED_TITLES)
+        # An unlisted abbreviation's period ends the reading at "said Insp.",
+        # so the caller must still check the "Vale." that follows.
+        for tail, end, found in (("said Rev. Dr. Vale.", 19, "titled"), ("said Vale.", 10, "untitled"),
+                                 ("said she.", 9, None), ("Vale said.", 10, None),
+                                 ("said Insp. Vale.", 10, "untitled")):
+            with self.subTest(tail=tail):
+                self.assertEqual((end, found), dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
+        for tail in ("said Dr.", "said West Pier.", "said Vale softly.", "sagte der Vater."):
+            with self.subTest(tail=tail):
+                self.assertIsNone(dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
+
     def test_manner_tags_do_not_certify_a_digit_ended_german_quote(self):
         from three_pass_generate import get_step1_quote_decisions
 
