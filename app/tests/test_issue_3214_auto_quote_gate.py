@@ -1327,19 +1327,26 @@ class AutoQuoteGateTests(unittest.TestCase):
     def test_route_guard_keeps_the_neighbour_stop_with_its_word(self):
         # R50. The pause may share the word's row or follow in its own row.
         # A stop moved into the pause row changes the neighbour's spoken line.
+        # Chained stops, a delimiter glued to the stop and a spaced stop too.
         for middle, word, pause in (("“Oren’s bolt.” ‘—…", "Oren’s bolt.", "‘—…"),
                                     ("“Oren’s bolt.” ‘…", "Oren’s bolt.", "‘…"),
-                                    ("“Mira’s key!” ‘…", "Mira’s key!", "‘…")):
+                                    ("“Mira’s key!” ‘…", "Mira’s key!", "‘…"),
+                                    ("“Mira’s key?!” ‘…", "Mira’s key?!", "‘…"),
+                                    ("“Oren’s bolt.”‘…", "Oren’s bolt.", "‘…"),
+                                    ("“Oren’s bolt !” ‘…", "Oren’s bolt !", "‘…")):
             chunks = ["“Mind the shutter.”", middle, "!’ The glass held."]
-            bare, stop = word[:-1], word[-1]
+            bare, stop = word[:-1].rstrip(), word[-1]
             for rows, accepted in (([word, pause], True), ([f"{word} {pause}"], True),
                                    ([bare, stop + pause], False), ([bare, f"{stop} {pause}"], False),
                                    ([bare, pause], False)):
                 batches = [[{"type": "SPOKEN", "text": "Mind the shutter."}],
                            [{"type": "SPOKEN", "text": text} for text in rows],
                            [{"type": "SPOKEN", "text": "!’"}, *narrated("The glass held.")]]
+                # Main's recovery compares these rows as the source's own words.
+                verbatim = accepted or " ".join(rows) == middle[1:].replace("”", "")
                 with self.subTest(middle=middle, rows=rows):
-                    self.assert_split_recovery(chunks, batches, 1, accepted, False)
+                    self.assert_split_recovery(chunks, batches, 1, accepted, False,
+                                               exact=verbatim, counted=verbatim)
                     if accepted:
                         saved, resolutions = self.get_worker_batches(chunks, batches, system=False)
                         self.assertEqual(saved, batches)
@@ -1400,7 +1407,12 @@ class AutoQuoteGateTests(unittest.TestCase):
                 (["“Hold the handle.”", "“Turn it now.” ‘—…", "!’ The door stuck."],
                  [spoken("Hold the handle."), spoken("Turn it now."), spoken("‘—…"), spoken("!’"),
                   *narrated("The door stuck.")], 2, 3, 0)):
-            variants = [(rows, True)]
+            halves = [*rows[:trail], spoken(rows[trail]["text"] + " " + rows[lead]["text"]), *rows[lead + 1:]]
+            # Both halves in one row: main compares words, and the model path
+            # never offered it. Narrating that row still refuses.
+            variants = [(rows, True), (halves, "off"),
+                        ([*halves[:trail], {"type": "NARRATOR", "text": halves[trail]["text"]}, *halves[trail + 1:]],
+                         False)]
             for index in (trail, lead):
                 text = rows[index]["text"]
                 variants += [
@@ -1414,9 +1426,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 joined = [*saved[:at], dict(saved[at], text=saved[at]["text"] + " " + saved[at + 1]["text"]),
                           *saved[at + 2:]]
                 for system in (False, True):
-                    self.assert_legacy_prefix(chunks, saved, accepted, system)
+                    self.assert_legacy_prefix(chunks, saved, accepted is True or (accepted and not system), system)
                     # The model path never offered this join, on main or here.
-                    self.assert_legacy_prefix(chunks, joined, accepted and not system, system)
+                    self.assert_legacy_prefix(chunks, joined, bool(accepted) and not system, system)
 
     def test_retained_single_pause_keeps_the_dash_beside_a_second_pause(self):
         pair = [{"type": "SPOKEN", "text": text} for text in ("“–...”", "‘…—’")]

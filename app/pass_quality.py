@@ -6243,20 +6243,22 @@ def _matches_pause_route(rows, chunk, analysis, model_system):
                 yield ("label", row["source_label"]), False, False, False, number
             text = row["text"]
             start = chunk.find(text, pos) if literal else -1
-            # A stop glued to a word, directly or through other glued
-            # marks, ends that word's sentence (R50).
-            end, glued = 0, False
+            # A stop after a word, directly or through other stops, ends
+            # that word's sentence (R50). A closing stop may be spaced.
+            end, after = 0, False
             for match in _AUTO_WORDS.finditer(text):
                 token = match[0]
-                glued = glued and match.start() == end
+                adjacent = match.start() == end
                 end = match.end()
                 if _CHECKPOINT_QUOTE_MARK.fullmatch(token):
+                    after = after and adjacent
                     continue
                 at = start + match.start()
                 optional = start >= 0 and at in delimiters
                 pause = start >= 0 and not token[0].isalnum() and inside(at)
-                stop = glued and not (token[0].isalnum() or optional or pause)
-                glued = token[0].isalnum() or stop
+                stop = after and (adjacent or unicodedata.normalize("NFKC", token) in ".,!?;:…。、") and not (
+                    token[0].isalnum() or optional or pause)
+                after = token[0].isalnum() or stop
                 yield token, optional, pause, stop, number
             if start >= 0:
                 pos = start + len(text)
@@ -6276,7 +6278,6 @@ def _matches_pause_route(rows, chunk, analysis, model_system):
             spelled = ""
             while isinstance(current, str) and expected.startswith(spelled + _get_compact_marks(current)):
                 spelled += _get_compact_marks(current)
-                previous = row
                 current, row = next(reply, (None, None))
                 if spelled == expected:
                     break
@@ -6421,12 +6422,12 @@ def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
 
 
 def _get_split_checkpoint_rows(rows, cursor, source):
-    """Split one joined row where the source's ordinary words end (R51).
+    """Split one joined row where the source's words end (R51).
 
     A spanless chunk was compared as words across row boundaries. Its last
     word may end inside a row that the next chunk continues. Return a copy
-    of the rows with that row split at the space, and the end index, so a
-    cut pause half beside it is checked in its own chunk's rows."""
+    of the rows with that row split at the space, and the end index, so
+    each cut pause half is checked in its own chunk's rows."""
     for get_words, target in _iter_checkpoint_word_variants(source):
         consumed = 0
         for pos in range(cursor, len(rows)):
@@ -6479,15 +6480,15 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                         and not _get_original_analysis(analysis).get("auto_quote_spans")):
                     ordinary.append(analysis)
                     continue
-            # Main compared a spanless chunk as words across its edges. A cut
-            # half fixes only its own edge; the other edge may sit inside a
-            # row joined with the ordinary neighbour (R51).
+            # Main compared a spanless chunk as words across its edges, so an
+            # older save may join rows there. Split such a row at the edge and
+            # check each pause half in its own chunk's rows (R51).
             pauses = analysis.get("auto_quote_pauses") if pause_reading and not model_system else None
             spanless = bool(pauses) and not _get_original_analysis(analysis).get("auto_quote_spans")
             if not model_system and ordinary_start < index:
                 range_source = " ".join(admitted_chunks[ordinary_start:index])
                 start = _get_ordinary_range_end(segmented, cursor, admitted_chunks[ordinary_start:index], ordinary)
-                if start is None and spanless and pauses[0][0] >= 0:
+                if start is None and spanless:
                     split = _get_split_checkpoint_rows(segmented, cursor, range_source)
                     if split is not None:
                         start = _get_ordinary_range_end(
@@ -6500,7 +6501,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
             if pause_reading:
                 end = _get_exact_chunk_end(segmented, start, chunk, analysis,
                                            auto_quote_roles=True, model_system=model_system)
-                if end is None and spanless and pauses[-1][1] < len(chunk) and index + 1 < chunks_done:
+                if end is None and spanless:
                     split = _get_split_checkpoint_rows(segmented, start, chunk)
                     if split is not None:
                         end = _get_exact_chunk_end(split[0], start, chunk, analysis,
