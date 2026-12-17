@@ -2497,6 +2497,14 @@ class AutoQuoteGateTests(unittest.TestCase):
                                 ("‘— ‘Ello. She said ‘no ‘…?’ He left.", "ambiguous"),
                                 # one candidate is ambiguous and a later one is a sure elision
                                 ("‘— ‘Ello. She said ‘no. ‘…?’ He left.", "ambiguous"),
+                                # a straight opener glued after a comma is itself the typo shape
+                                ("He called,'Wait. She turned. '…?' He left.", "ambiguous"),
+                                # an inner quote that closes inside the elided word's range is paired
+                                ("'Ello. 'Hi,' she said. She turned. '…?' He left.", "elided"),
+                                # only the pause's own paragraph counts
+                                ("‘Tis late.\n\n‘— ‘…?’ He left.", ""),
+                                # an ambiguous mark in a later paragraph does not reach this one
+                                ("‘Ello. She turned. ‘…?’ He left.\n\n‘Ello. ‘Yes’ she said. ‘run’ “go” She went.", "elided"),
                                 ("‘Ello. ‘Yes’ she said. ‘run’ “go” She turned. ‘…?’ He left.", "ambiguous"),
                                 ("‘Scuse me. She said ‘…?’s all.", ""),
                                 ("'Scuse me. She said '…?'s all.", "")):
