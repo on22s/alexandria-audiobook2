@@ -1,5 +1,7 @@
 """Step 1 lets a reply settle default roles without changing Auto routing (#3214, #2928)."""
+import itertools
 import json
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -2295,19 +2297,20 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_unlisted_elided_word_does_not_open_a_quote_around_a_later_pause(self):
         # #3322: a `‘` glued to any word that nothing closes before the pause is an elision,
-        # also with a real quote in between (`‘Hi,’`), which closes only itself.
+        # also with a real quote in between (`‘Hi,’`), which closes only itself. The next
+        # paragraph does not reopen, which is the positive evidence that the speech never closes.
         for lead in ("‘Tisn’t so.", "‘Scuse the mess.", "‘Fraid so.", "‘Nuff said.", "‘Gainst the wall.",
                      "‘Ello there.", "‘Specially now.", "Nor ‘ere nor there.", "‘E did it.", "‘Scuse me; ‘Hi,’ she said.",
                      "‘Tis late; ‘Hi,’ she said.", "‘Twas cold. She hummed ‘Home’ low."):
             for pause in ("‘…?’", "‘—…’", "‘⋯’"):
-                chunks = [f"{lead} She turned. {pause} He left.", "The watch continued."]
+                chunks = [f"{lead} She turned. {pause} He left.\n\nRain fell.", "The watch continued."]
                 after = [narrated("The watch continued.")]
                 spoken = [*narrated(f"{lead} She turned."), {"type": "SPOKEN", "text": pause[1:-1]},
-                          *narrated("He left.")]
+                          *narrated("He left.", "Rain fell.")]
                 for system in (False, True):
                     with self.subTest(lead=lead, pause=pause, system=system):
                         self.assert_split_recovery(chunks, [spoken, *after], 0, True, system)
-                        for rows in ([*spoken[:1], *narrated(pause), spoken[2]], narrated(chunks[0])):
+                        for rows in ([*spoken[:1], *narrated(pause), *spoken[2:]], narrated(chunks[0])):
                             self.assert_split_recovery(chunks, [rows, *after], 0, False, system)
 
     def test_closed_speech_that_starts_like_an_elision_still_pairs(self):
@@ -2344,20 +2347,23 @@ class AutoQuoteGateTests(unittest.TestCase):
         chunks = [chunk, "The watch continued."]
         after = [narrated("The watch continued.")]
         lead, tail = (part.strip() for part in chunk.rsplit(pause, 1))
-        spoken = [*narrated(lead), {"type": "SPOKEN", "text": pause[1:-1]}, *narrated(tail)]
+        spoken = [*narrated(lead), {"type": "SPOKEN", "text": pause[1:-1]}, *narrated(*tail.split("\n\n"))]
         self.assert_split_recovery(chunks, [spoken, *after], 0, True, system)
-        for rows in ([*spoken[:1], *narrated(pause), spoken[2]], narrated(chunk)):
+        for rows in ([*spoken[:1], *narrated(pause), *spoken[2:]], narrated(chunk)):
             self.assert_split_recovery(chunks, [rows, *after], 0, False, system)
 
     def test_apostrophe_the_scanner_keeps_inside_a_word_does_not_close_an_elision(self):
         # #3322: the elision check asks the scanner's own closer rule (Rule 15). `80’s`, `1990’s`
-        # and `U.S.’s` do not close a quote there, so they do not close the elided word.
-        for lead in ("‘Ello. Back in the 80’s.", "‘Ello. In 1990’s summer.", "‘Ello. The U.S.’s flag flew.",
+        # and `U.S.’s` do not close a quote there, so they do not close the elided word. After a
+        # stop `’s` is also a glued closer of the curly kind, so only the straight elided word keeps
+        # the reading there (`test_closer_glued_to_the_next_word_falls_to_main_in_every_position`).
+        for lead in ("‘Ello. Back in the 80’s.", "‘Ello. In 1990’s summer.", "'Ello. The U.S.’s flag flew.",
                      "'Ello. Back in the 80's."):
             for pause in ("‘…?’", "‘—…’", "'…?'"):
                 for system in (False, True):
                     with self.subTest(lead=lead, pause=pause, system=system):
-                        self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.", pause, system)
+                        self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.\n\nRain fell.",
+                                                        pause, system)
 
     def test_straight_or_mixed_elided_word_does_not_open_a_quote_around_a_later_pause(self):
         # #3322: the unclosed-word rule covers the straight mark too, with either kind of pause.
@@ -2367,7 +2373,8 @@ class AutoQuoteGateTests(unittest.TestCase):
             for pause in ("'…?'", "'—…'", "‘…?’"):
                 for system in (False, True):
                     with self.subTest(lead=lead, pause=pause, system=system):
-                        self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.", pause, system)
+                        self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.\n\nRain fell.",
+                                                        pause, system)
 
     def test_straight_closed_speech_that_starts_like_an_elision_still_pairs(self):
         # #3322: `'Scuse me,'` closes its own speech, so the scanner's pairs stand and
@@ -2393,7 +2400,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                              ("‘Scuse me. ‘Say ‘yes’ now,’ he said. She turned. ‘…?’ He left.", "‘…?’")):
             for system in (False, True):
                 with self.subTest(chunk=chunk, system=system):
-                    self.assert_pause_after_elision(chunk, pause, system)
+                    self.assert_pause_after_elision(chunk + "\n\nRain fell.", pause, system)
 
     def test_one_mark_quote_beside_a_pause_in_a_one_chunk_book_resumes(self):
         # #3320: one `・` or `。` is not a pause, so a narrated one-mark quote resumes as on main,
@@ -2433,94 +2440,260 @@ class AutoQuoteGateTests(unittest.TestCase):
                                 self.assert_split_recovery([chunk, "The watch continued."], [rows, *after], 0, accepted,
                                                            system, exact=exact)
 
-    def test_closer_glued_to_the_next_word_leaves_the_rest_to_main(self):
-        # #3322: `‘Hi,’she` reads as a closer typo or an apostrophe, so the pairing is ambiguous.
-        # The curly pause is a pause in both readings: narrating it is refused. Everything else keeps
-        # main's verdict, so a reply that narrates the spoken "Hi," is refused on exact as on main.
-        # The straight form keeps main's verdict on every reply. Verdicts are (live and counted, exact).
+    def test_closer_glued_to_the_next_word_falls_to_main_in_every_position(self):
+        # #3322: a closing mark typed against the next word after any punctuation (`'Hi.'She`,
+        # `left,'she`) is a closer typo or an apostrophe, before or after the pause. The pairing is
+        # ambiguous, so no pause is added and every reply keeps main's verdict. With no later
+        # paragraph the speech may still close in the next chunk, so the decision is empty.
+        # Verdicts are (live and counted, exact), as on main.
         after = [narrated("The watch continued.")]
-        for o, c, verdicts in (("‘", "’", {"correct": (True, False), "hi": (True, False), "pause": (False, False)}),
-                               ("'", "'", {"correct": (False, False), "hi": (False, False), "pause": (False, False)})):
-            for mark in (",", "!", "?"):
-                for body in ("…?", "— …"):
-                    pause = o + body + c
-                    chunk = f"{o}Hi{mark}{c}she said. She turned. {pause} He left."
-                    replies = {"correct": [{"type": "SPOKEN", "text": f"Hi{mark}"}, *narrated("she said. She turned."),
-                                           {"type": "SPOKEN", "text": body}, *narrated("He left.")],
-                               "hi": [*narrated(f"{o}Hi{mark}{c}she said. She turned."), {"type": "SPOKEN", "text": body},
-                                      *narrated("He left.")],
-                               "pause": [{"type": "SPOKEN", "text": f"Hi{mark}"}, *narrated("she said. She turned."),
-                                         *narrated(f"{pause} He left.")]}
-                    for kind, rows in replies.items():
-                        accepted, exact = verdicts[kind]
-                        for system in (False, True):
-                            with self.subTest(chunk=chunk, kind=kind, system=system):
-                                self.assert_split_recovery([chunk, "The watch continued."], [rows, *after], 0, accepted,
-                                                           system, exact=exact)
+        main = {("before", "‘"): {"correct": (True, False), "hi": (True, False), "pause": (True, True)},
+                ("before", "'"): {"correct": (False, False), "hi": (False, False), "pause": (True, True)},
+                ("after", "‘"): {"outer": (True, False), "pause-only": (True, False), "pause": (True, True)},
+                ("after", "'"): {"outer": (True, False), "pause-only": (True, False), "pause": (True, True)},
+                ("middle", "‘"): {"spoken": (True, False), "pause": (True, True)},
+                ("middle", "'"): {"spoken": (True, False), "pause": (True, True)}}
+        for index, ((o, c), mark, later) in enumerate(itertools.product(
+                (("‘", "’"), ("'", "'")), (",", ".", "!", "?", "…", "—", ";"), ("", "\n\nRain fell."))):
+            pause, rest = f"{o}…?{c}", narrated(*later.split("\n\n")[1:])
+            texts = {
+                "before": (f"{o}Hi{mark}{c}she said. She turned. {pause} He left.{later}", {
+                    "correct": [{"type": "SPOKEN", "text": f"Hi{mark}"}, *narrated("she said. She turned."),
+                                {"type": "SPOKEN", "text": "…?"}, *narrated("He left."), *rest],
+                    "hi": [*narrated(f"{o}Hi{mark}{c}she said. She turned."), {"type": "SPOKEN", "text": "…?"},
+                           *narrated("He left."), *rest],
+                    "pause": [*narrated(f"{o}Hi{mark}{c}she said. She turned.", pause, "He left."), *rest]}),
+                "after": (f"{o}Listen. She asked {pause} and left{mark}{c}she said.{later}", {
+                    "outer": [{"type": "SPOKEN", "text": f"Listen. She asked {pause} and left{mark}"},
+                              *narrated("she said."), *rest],
+                    "pause-only": [*narrated(f"{o}Listen. She asked"), {"type": "SPOKEN", "text": "…?"},
+                                   *narrated(f"and left{mark}{c}she said."), *rest],
+                    "pause": [*narrated(f"{o}Listen. She asked", pause, f"and left{mark}{c}she said."), *rest]}),
+                "middle": (f"{o}Ello. {o}Hi{mark}{c}she said. She turned. {pause} He left.{later}", {
+                    "spoken": [*narrated(f"{o}Ello. {o}Hi{mark}{c}she said. She turned."),
+                               {"type": "SPOKEN", "text": "…?"}, *narrated("He left."), *rest],
+                    "pause": [*narrated(f"{o}Ello. {o}Hi{mark}{c}she said. She turned.", pause, "He left."),
+                              *rest]})}
+            for position, (chunk, replies) in texts.items():
+                start = chunk.rfind(pause)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(pq._get_pause_elision(chunk, start, start + 3), "ambiguous" if later else "")
+                for kind, rows in replies.items():
+                    accepted, exact = main[position, o][kind]
+                    with self.subTest(chunk=chunk, kind=kind):
+                        self.assert_split_recovery([chunk, "The watch continued."], [rows, *after], 0, accepted,
+                                                   index % 2 == 1, exact=exact)
 
     def test_ambiguous_elision_pairings_fall_to_main(self):
-        # #3322: when more than one pairing fits, the decision does not choose. The curly pause is
-        # still a pause (narrating it is refused), but no positional reading proves the spoken pause
-        # on exact, and a straight pause never moves the scanner's span.
+        # #3322: when more than one pairing fits, the decision does not choose: no pause is added
+        # and no positional reading applies, so every reply keeps main's verdict, with a later
+        # paragraph (positive evidence for the elided word) or without one.
         cases = (
             # a quote opened after the mark closes after the pause (`‘no … left.’`)
-            ("‘Ello. She said ‘no thanks. ‘…?’ and left.’ He nodded.", "‘…?’", (True, False), False),
-            ("He sat. ‘Ello. She said ‘no thanks. ‘…?’ and left.’ He nodded.", "‘…?’", (True, False), False),
-            ("'Ello. She said 'no thanks. '…?' and left.' He nodded.", "'…?'", (False, False), True),
+            ("‘Ello. She said ‘no thanks. ‘…?’ and left.’ He nodded.", "‘…?’", (True, False)),
+            ("He sat. ‘Ello. She said ‘no thanks. ‘…?’ and left.’ He nodded.", "‘…?’", (True, False)),
+            ("'Ello. She said 'no thanks. '…?' and left.' He nodded.", "'…?'", (False, False)),
             # a closer typo before the pause, with another elided-looking word
-            ("‘Ello. ‘Hi,’she said. She turned. ‘…?’ He left.", "‘…?’", (True, False), False),
-            ("‘Ello. ‘Hi,’she said. She turned. '…?' He left.", "'…?'", (True, False), True),
+            ("‘Ello. ‘Hi,’she said. She turned. ‘…?’ He left.", "‘…?’", (True, False)),
+            ("‘Ello. ‘Hi,’she said. She turned. '…?' He left.", "'…?'", (True, False)),
             # the scan skipped the mark inside another opener's failed range
-            ("‘— ‘Ello. She said ‘no ‘…?’ He left.", "‘…?’", (True, False), False))
+            ("‘— ‘Ello. She said ‘no ‘…?’ He left.", "‘…?’", (True, False)))
         after = [narrated("The watch continued.")]
-        for chunk, pause, spoken_verdict, narrated_verdict in cases:
+        for (text, pause, spoken_verdict), later in itertools.product(cases, ("", "\n\nRain fell.")):
+            chunk = text + later
             lead, tail = (part.strip() for part in chunk.rsplit(pause, 1))
-            spoken = [*narrated(lead), {"type": "SPOKEN", "text": pause[1:-1]}, *narrated(tail)]
+            spoken = [*narrated(lead), {"type": "SPOKEN", "text": pause[1:-1]}, *narrated(*tail.split("\n\n"))]
             for system in (False, True):
                 with self.subTest(chunk=chunk, system=system):
                     self.assert_split_recovery([chunk, "The watch continued."], [spoken, *after], 0,
                                                spoken_verdict[0], system, exact=spoken_verdict[1])
                     self.assert_split_recovery([chunk, "The watch continued."],
-                                               [[*narrated(lead), *narrated(pause), *narrated(tail)], *after], 0,
-                                               narrated_verdict, system)
+                                               [[*narrated(lead, pause), *spoken[2:]], *after], 0, True, system,
+                                               exact=True)
+
+    def test_speech_that_may_still_close_keeps_the_main_reading(self):
+        # #3322 (score4 M1): an opener left open at its paragraph's end is no evidence of an elided
+        # word when its speech may still close: the next paragraph reopens (the reopen-each-paragraph
+        # style), a later mark of its kind may close it, or the range reaches the chunk's end and the
+        # next chunk may close it. Every reply keeps main's verdict. Verdicts are (live and counted,
+        # exact), as on main.
+        after = [narrated("The watch continued.")]
+        for (o, c), body in itertools.product((("‘", "’"), ("'", "'")), ("…?", "— …")):
+            pause = o + body + c
+            other = "'" if o == "‘" else "‘"
+            for chunk, replies in (
+                    (f"{o}Listen. She asked {pause} and left.\n\n{o}Then she came back.", {
+                        "outer": ([{"type": "SPOKEN", "text": f"Listen. She asked {pause} and left."},
+                                   {"type": "SPOKEN", "text": "Then she came back."}], (True, False)),
+                        "pause-only": ([*narrated(f"{o}Listen. She asked"), {"type": "SPOKEN", "text": body},
+                                        *narrated("and left.", f"{o}Then she came back.")], (True, False))}),
+                    (f"{o}Listen. She asked {pause} and left.\n\n{o}Then she came back.{c} He nodded.", {
+                        "outer": ([{"type": "SPOKEN", "text": f"Listen. She asked {pause} and left."},
+                                   {"type": "SPOKEN", "text": "Then she came back."}, *narrated("He nodded.")],
+                                  (False, False)),
+                        "pause-only": ([*narrated(f"{o}Listen. She asked"), {"type": "SPOKEN", "text": body},
+                                        *narrated("and left.", f"{o}Then she came back.{c} He nodded.")],
+                                       (False, False))}),
+                    (f"{o}I waited. Then she asked {pause} Nobody answered.\n\n{o}So I went home.{c}", {
+                        "pause-only": ([*narrated(f"{o}I waited. Then she asked"), {"type": "SPOKEN", "text": body},
+                                        *narrated("Nobody answered.", f"{o}So I went home.{c}")], (False, False))}),
+                    (f"{o}Listen. She asked {pause} and left.\n\nThen she came back.{c} He nodded.", {
+                        "pause-only": ([*narrated(f"{o}Listen. She asked"), {"type": "SPOKEN", "text": body},
+                                        *narrated("and left.", f"Then she came back.{c} He nodded.")],
+                                       (True, False))}),
+                    (f"{o}Ello. She turned. {pause} He left.", {
+                        "spoken": ([*narrated(f"{o}Ello. She turned."), {"type": "SPOKEN", "text": body},
+                                    *narrated("He left.")], (o == "‘", False)),
+                        "pause": (narrated(f"{o}Ello. She turned.", pause, "He left."), (True, True))}),
+                    (f"{o}Ello. She turned. {pause} He left.\n\n{other}Hi.{other} he said.", {})):
+                start = chunk.rfind(pause)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(pq._get_pause_elision(chunk, start, start + len(pause) - 1), "")
+                for kind, (rows, (accepted, exact)) in replies.items():
+                    for system in (False, True):
+                        with self.subTest(chunk=chunk, kind=kind, system=system):
+                            self.assert_split_recovery([chunk, "The watch continued."], [rows, *after], 0, accepted,
+                                                       system, exact=exact)
+            # a chunk cut inside the speech: the closer is in the next chunk
+            chunks = [f"{o}Listen. She asked {pause} and left", f"again.{c} He nodded."]
+            start = chunks[0].rfind(pause)
+            self.assertEqual(pq._get_pause_elision(chunks[0], start, start + len(pause) - 1), "")
+            for rows in ([[{"type": "SPOKEN", "text": f"Listen. She asked {pause} and left"}],
+                          [{"type": "SPOKEN", "text": "again."}, *narrated("He nodded.")]],
+                         [[*narrated(f"{o}Listen. She asked"), {"type": "SPOKEN", "text": body}, *narrated("and left")],
+                          narrated(f"again.{c} He nodded.")]):
+                for system in (False, True):
+                    with self.subTest(chunks=chunks, rows=rows, system=system):
+                        self.assert_split_recovery(chunks, rows, 0, True, system, exact=False)
 
     def test_elision_decision_names_each_ambiguous_pairing(self):
-        # #3322: one decision per pause, from the scanner's pairing of the whole chunk. Each shape
-        # that falls to main is named here, with the sure elision and the paired opener beside them.
-        for chunk, expected in (("‘Ello. She turned. ‘…?’ He left.", "elided"),
-                                ("He sat. ‘90s were wild. She turned. ‘…?’ He left.", "elided"),
-                                ("'Listen. Then she asked '…?' and left.' He nodded.", ""),
-                                ("'Scuse me. She turned. '…?' 'Yes,' he said.", "elided"),
-                                ("‘Ello. She said ‘no thanks. ‘…?’ and left.’ He nodded.", "ambiguous"),
-                                ("‘Hi,’she said. She turned. ‘…?’ He left.", "ambiguous"),
-                                ("'Hi,'she said. She turned. '…?' He left.", "ambiguous"),
-                                ("‘— ‘Ello. She said ‘no ‘…?’ He left.", "ambiguous"),
-                                # one candidate is ambiguous and a later one is a sure elision
-                                ("‘— ‘Ello. She said ‘no. ‘…?’ He left.", "ambiguous"),
-                                # a straight opener glued after a comma is itself the typo shape
-                                ("He called,'Wait. She turned. '…?' He left.", "ambiguous"),
-                                # an inner quote that closes inside the elided word's range is paired
-                                ("'Ello. 'Hi,' she said. She turned. '…?' He left.", "elided"),
-                                # only the pause's own paragraph counts
-                                ("‘Tis late.\n\n‘— ‘…?’ He left.", ""),
-                                ("Rain fell.\n\n‘Tis late.\n\n‘— ‘…?’ He left.", ""),
-                                # a closed quote before the elided word is skipped, not the end of the search
-                                ("‘Hi,’ she said. ‘Ello. She turned. ‘…?’ He left.", "elided"),
-                                # a one-letter word glued to the closer is the typo shape too
-                                ("‘Hi,’I said. She turned. ‘…?’ He left.", "ambiguous"),
-                                # a comma and a space inside the elided word's sentence are no typo
-                                ("'Scuse me, sir. She turned. '…?' He left.", "elided"),
-                                ("‘Scuse me, sir. She turned. ‘…?’ He left.", "elided"),
-                                # the crossing quote is found away from the chunk start, close to the pause
-                                ("He sat down by the fire. ‘Ello. She said ‘no ‘…?’ she left.’ He nodded.", "ambiguous"),
-                                # an ambiguous mark in a later paragraph does not reach this one
-                                ("‘Ello. She turned. ‘…?’ He left.\n\n‘Ello. ‘Yes’ she said. ‘run’ “go” She went.", "elided"),
-                                ("‘Ello. ‘Yes’ she said. ‘run’ “go” She turned. ‘…?’ He left.", "ambiguous"),
-                                ("‘Scuse me. She said ‘…?’s all.", ""),
-                                ("'Scuse me. She said '…?'s all.", "")):
+        # #3322: one decision per chunk, from the scanner's pairing of the whole chunk. Each shape
+        # that falls to main is named here, with the sure elisions and the paired opener beside them.
+        later = "\n\nRain fell."
+        for chunk, expected in (
+                # positive evidence: a listed elision, even where the speech could go on
+                ("He sat. ‘90s were wild. She turned. ‘…?’ He left.", "elided"),
+                ("‘Tis late. She turned. ‘…?’ He left.", "elided"),
+                ("‘Tis late. She turned. ‘…?’ He left.\n\n‘Then she came back.", "elided"),
+                # positive evidence: an unlisted elided word whose speech ends unclosed in this chunk
+                ("‘Ello. She turned. ‘…?’ He left." + later, "elided"),
+                ("'Scuse me. She turned. '…?' 'Yes,' he said." + later, "elided"),
+                ("'Ello. 'Hi,' she said. She turned. '…?' He left." + later, "elided"),
+                ("‘Hi,’ she said. ‘Ello. She turned. ‘…?’ He left." + later, "elided"),
+                ("'Scuse me, sir. She turned. '…?' He left." + later, "elided"),
+                ("‘Scuse me, sir. She turned. ‘…?’ He left." + later, "elided"),
+                ("‘Ello. She turned. ‘…?’ He left.\n\n‘Ello. ‘Yes’ she said. ‘run’ “go” She went.", ""),
+                # a later closer that pairs its own quote cannot close the elided word
+                ("‘Ello. She turned. ‘…?’ He left.\n\nShe went.\n\n‘Yes,’ she said.", "elided"),
+                ("‘Ello. She turned. ‘…?’ He left.\n\nShe went.\n\n‘Ello. ‘Yes’ she said.", ""),
+                # score4 L3: a missing space after a comma is no glued closer
+                ("'Ello,there. She turned. '…?' He left." + later, "elided"),
+                ("'Ello! Hi,there. She turned. '…?' He left." + later, "elided"),
+                # a glued mark of the other kind is not this word's closer
+                ("'Ello. The U.S.’s flag flew. She turned. '…?' He left." + later, "elided"),
+                ("‘Ello. Take them all.'Tis late. She turned. ‘…?’ He left." + later, "elided"),
+                # no positive evidence (score4 M1): the speech may close in the next chunk, after a
+                # reopened paragraph, or at a later mark of its kind
+                ("‘Ello. She turned. ‘…?’ He left.", ""),
+                ("'Scuse me. She turned. '…?' He left.", ""),
+                ("‘Ello. She turned. ‘…?’ He left.\n\n‘Then she came back.", ""),
+                ("‘Ello. She turned. ‘…?’ He left.\n\n  'Then she came back.", ""),
+                ("'Ello. She turned. '…?' He left.\n\nThen she came back.' He nodded.", ""),
+                ("‘Ello. She turned. ‘…?’ He left.\n\nThe boys’ dog barked.", ""),
+                ("‘Ello. She turned. ‘…?’ He left.\n\n", ""),
+                # a paired opener is no elided word
+                ("'Listen. Then she asked '…?' and left.' He nodded." + later, ""),
+                # score4 N1: the scanner pairs the elided word with a word-final mark after the pause
+                ("‘Ello. She turned. ‘…?’ He went to the Smiths’." + later, ""),
+                ("‘Ello. She turned. ‘…?’ He kept goin’." + later, ""),
+                # ambiguous pairings, each with positive evidence otherwise
+                ("‘Ello. She said ‘no thanks. ‘…?’ and left.’ He nodded." + later, "ambiguous"),
+                ("‘Hi,’she said. She turned. ‘…?’ He left." + later, "ambiguous"),
+                ("'Hi,'she said. She turned. '…?' He left." + later, "ambiguous"),
+                ("'Hi.'She said. She turned. '…?' He left." + later, "ambiguous"),
+                ("'Listen. She asked '…?' and left,'she said." + later, "ambiguous"),
+                ("‘Listen. She asked ‘…?’ and left.’She went." + later, "ambiguous"),
+                ("‘Ello. The U.S.’s flag flew. She turned. ‘…?’ He left." + later, "ambiguous"),
+                ("‘— ‘Ello. She said ‘no ‘…?’ He left." + later, "ambiguous"),
+                # one candidate is ambiguous and a later one is a sure elision
+                ("‘— ‘Ello. She said ‘no. ‘…?’ He left." + later, "ambiguous"),
+                # a straight opener glued after a comma is itself the typo shape
+                ("He called,'Wait. She turned. '…?' He left." + later, "ambiguous"),
+                # only the pause's own paragraph counts
+                ("‘Tis late.\n\n‘— ‘…?’ He left.", ""),
+                ("Rain fell.\n\n‘Tis late.\n\n‘— ‘…?’ He left.", ""),
+                # a one-letter word glued to the closer is the typo shape too
+                ("‘Hi,’I said. She turned. ‘…?’ He left." + later, "ambiguous"),
+                # the crossing quote is found away from the chunk start, close to the pause
+                ("He sat down by the fire. ‘Ello. She said ‘no ‘…?’ she left.’ He nodded." + later, "ambiguous"),
+                ("‘Ello. ‘Yes’ she said. ‘run’ “go” She turned. ‘…?’ He left." + later, "ambiguous"),
+                # a pause whose closer the scanner would not close is no pause
+                ("‘Scuse me. She said ‘…?’s all." + later, ""),
+                ("'Scuse me. She said '…?'s all." + later, "")):
             start = max(chunk.rfind("‘…?’"), chunk.rfind("'…?'"))
             with self.subTest(chunk=chunk):
                 self.assertEqual(pq._get_pause_elision(chunk, start, start + 3), expected)
+
+    def test_elided_word_beside_a_word_final_mark_falls_to_main(self):
+        # Score4 N1: in `‘Ello … ‘…?’ … Smiths’.` the scanner pairs the elided word with the word-final
+        # mark after the pause, so the decision finds no elided word and main's reading stays:
+        # the spoken pause is refused on exact, and the narrated pause passes. Verdicts are
+        # (live and counted, exact), as on main.
+        after = [narrated("The watch continued.")]
+        for (o, c), tail, later in itertools.product((("‘", "’"), ("'", "'")),
+                                                     ("He went to the Smiths{c}.", "He kept goin{c}."),
+                                                     ("", "\n\nRain fell.")):
+            pause, end = f"{o}…?{c}", tail.format(c=c)
+            chunk = f"{o}Ello. She turned. {pause} {end}{later}"
+            rest = narrated(*later.split("\n\n")[1:])
+            spoken = [*narrated(f"{o}Ello. She turned."), {"type": "SPOKEN", "text": "…?"}, *narrated(end), *rest]
+            for rows, verdict in ((spoken, (o == "‘", False)),
+                                  ([*narrated(f"{o}Ello. She turned.", pause, end), *rest], (True, True))):
+                for system in (False, True):
+                    with self.subTest(chunk=chunk, rows=rows, system=system):
+                        self.assert_split_recovery([chunk, "The watch continued."], [rows, *after], 0, verdict[0],
+                                                   system, exact=verdict[1])
+
+    def test_glued_mark_of_the_other_kind_does_not_hide_an_elision(self):
+        # #3322: only a glued closer of the elided word's own kind is the typo shape. A missing space
+        # after a comma (score4 L3) or a glued mark of the other kind (`U.S.’s` after `'Ello`,
+        # `.'Tis` after `‘Ello`) leaves the elision sure, so the pause is freed.
+        for chunk, pause in (("'Ello,there. She turned. '…?' He left.\n\nRain fell.", "'…?'"),
+                             ("‘Ello,there. She turned. ‘…?’ He left.\n\nRain fell.", "‘…?’"),
+                             ("'Ello! Hi,there. She turned. '…?' He left.\n\nRain fell.", "'…?'"),
+                             ("'Ello. The U.S.’s flag flew. She turned. '…?' He left.\n\nRain fell.", "'…?'"),
+                             ("‘Ello. Take them all.'Tis late. She turned. ‘…?’ He left.\n\nRain fell.", "‘…?’")):
+            for system in (False, True):
+                with self.subTest(chunk=chunk, system=system):
+                    self.assert_pause_after_elision(chunk, pause, system)
+
+    def test_joined_row_trims_a_cut_half_from_its_own_edge(self):
+        # #3320 (score4 N2): a complete pause and a trailing cut half typed in one spoken row
+        # (`…? — .`). The half is trimmed from the row's end, which leaves the complete pause to
+        # match; trimming the other edge refuses the reply. Same verdicts as main.
+        chunks = ["He said “…?” “— .", "..” Then he went."]
+        batches = [[*narrated("He said"), {"type": "SPOKEN", "text": "…? — ."}],
+                   [{"type": "SPOKEN", "text": ".."}, *narrated("Then he went.")]]
+        for target, system in itertools.product((0, 1), (False, True)):
+            with self.subTest(target=target, system=system):
+                self.assert_split_recovery(chunks, batches, target, True, system)
+
+    def test_elision_decision_stays_linear_on_many_pauses(self):
+        # #3322 (score4 L2): the pairing is computed once per chunk and reused for every pause. One
+        # paragraph of 150 elided words and pauses cost 29-34 s per call in round 5; main costs
+        # 1.2x (curly) and 3.1x (straight) of the same call without Auto roles. Fail at 10x main.
+        def best(text, roles):
+            times = []
+            for _ in range(3):
+                pq._get_pause_elisions.cache_clear()
+                started = time.perf_counter()
+                pq.analyze_outer_quote_regions(text, auto_quote_roles=roles)
+                times.append(time.perf_counter() - started)
+            return min(times)
+        for unit, bound in (("‘Ello. She said ‘…?’ then. ", 12), ("'Ello. She said '…?' then. ", 31)):
+            for text in (unit * 150, unit * 150 + "\n\nRain fell."):
+                with self.subTest(text=text[:30], later=text.endswith("fell.")):
+                    self.assertLess(best(text, True), best(text, False) * bound)
 
     def test_pause_closer_glued_to_a_letter_is_no_pause_after_an_elision(self):
         # #3322: the scanner does not close `‘…?’s` or `'…?'s`, so after an elided word the marks
@@ -2542,7 +2715,8 @@ class AutoQuoteGateTests(unittest.TestCase):
             for pause in ("‘…?’", "'…?'", "‘— …’"):
                 for system in (False, True):
                     with self.subTest(lead=lead, pause=pause, system=system):
-                        self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.", pause, system)
+                        self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.\n\nRain fell.",
+                                                        pause, system)
 
     def test_straight_marks_that_open_no_quote_leave_a_straight_pause_listed(self):
         # #3320 and #3322: contractions, `rock'n'roll`, possessives and a straight listed elision open
