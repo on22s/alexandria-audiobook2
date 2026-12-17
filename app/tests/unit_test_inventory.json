@@ -11027,7 +11027,9 @@
     , "tests.test_llm_request_log.RequestLogTests.test_temperature_zero_duplicate_refusal_does_not_append_a_second_intent"
   ]
   , "test_llm_retry_delay_defaults": [
-    "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_changed_llm_config_default_reaches_the_helper"
+    "tests.test_llm_retry_delay_defaults.RetryDelayConsumerTest.test_configured_delays_set_each_wait"
+    , "tests.test_llm_retry_delay_defaults.RetryDelayConsumerTest.test_configured_retry_limit_sets_the_retry_count"
+    , "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_changed_llm_config_default_reaches_the_helper"
     , "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_configured_settings_pass_through_unchanged"
     , "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_omitted_settings_take_llm_config_defaults"
     , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_changed_llm_config_defaults_reach_the_run_params"

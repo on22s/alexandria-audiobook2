@@ -11,11 +11,13 @@ import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import find_nicknames
 import generate_personas
 import generate_script
+import llm_provider
 import review_script
 import three_pass_generate
 from config_settings import LLMConfig, get_llm_retry_delay_settings
@@ -168,6 +170,62 @@ class RetryDelaySitesTest(unittest.TestCase):
             if fallbacks:
                 found[str(relative)] = fallbacks
         self.assertEqual({}, found)
+
+
+class RetryDelayConsumerTest(unittest.TestCase):
+    """call_llm_for_entries turns the params' retry values into real waits (#3164)."""
+
+    def _get_sleeps(self, api_retry_limit, failures):
+        params = generate_script.LLMGenParams(
+            system_prompt="s", user_prompt_template="{batch}", temperature=0.0, max_tokens=64,
+            api_retry_limit=api_retry_limit, retry_initial_delay_seconds=7, retry_multiplier=3,
+            retry_max_delay_seconds=40, retry_jitter=0.5, on_api_exhaustion="fail")
+        replies = [RateLimited("429")] * failures + [[{"type": "NARRATOR", "text": "He waited."}]]
+        calls = []
+
+        def create(**_kwargs):
+            calls.append(1)
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=json.dumps(reply)), finish_reason="stop")],
+                usage=None)
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        sleeps, spreads = [], []
+        # The top of each jitter range, so a changed jitter changes the wait.
+        def uniform(low, high):
+            spreads.append((low, high))
+            return high
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(generate_script, "get_response_log_path",
+                             return_value=str(Path(tmp, "responses.log"))), \
+                patch.object(generate_script.time, "sleep", sleeps.append), \
+                patch.object(llm_provider.random, "uniform", uniform), \
+                redirect_stdout(io.StringIO()):
+            outcome = generate_script.call_llm_for_entries(
+                client, "m", "sys", "user", params, log_name="t.log", label="T", max_retries=0)
+        return sleeps, spreads, len(calls), outcome
+
+    def test_configured_delays_set_each_wait(self):
+        sleeps, spreads, calls, outcome = self._get_sleeps(api_retry_limit=3, failures=3)
+        # 7, 7*3 and 7*9 capped at 40, each raised by the 50% jitter and capped again.
+        self.assertEqual([10.5, 31.5, 40], sleeps)
+        self.assertEqual([(0.5, 1.5)] * 3, spreads)
+        self.assertEqual(4, calls)
+        self.assertEqual([{"type": "NARRATOR", "text": "He waited."}], outcome)
+
+    def test_configured_retry_limit_sets_the_retry_count(self):
+        sleeps, _, calls, outcome = self._get_sleeps(api_retry_limit=1, failures=3)
+        self.assertEqual([10.5], sleeps)
+        self.assertEqual(2, calls)
+        # on_api_exhaustion="fail" gives up with no entries.
+        self.assertEqual([], outcome)
+
+
+class RateLimited(Exception):
+    status_code = 429
 
 
 class _ParamsBuilt(Exception):
