@@ -8,6 +8,8 @@ profile settings, while a call's explicit options still take precedence.
 
 import logging
 import os
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from copy import deepcopy
 import random
 import re
@@ -17,7 +19,8 @@ from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import httpx2
-from openai import OpenAI as _SDKOpenAI
+from openai import APIConnectionError, OpenAI as _SDKOpenAI
+from json_metadata import get_unique_json_object
 from lmstudio_settings import is_local_llm_endpoint
 from manual_llm_context import (ManualRequestCancelled, apply_manual_cancellation,
                                 ensure_manual_request_active)
@@ -47,7 +50,11 @@ _DETERMINISTIC_ERROR_STATUSES = frozenset({400, 401, 403, 404, 405, 410, 413, 42
 
 # The serving experiment also accepts levels outside the Setup dropdown.
 SERVING_EFFORT_LEVELS = ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max")
+# The UI catalog harvester reads this literal for provider diagnostics.
 _REASONING_EFFORT_MESSAGES = {
+    "error.llm.auth": "The provider rejected the credentials. Check the API key and permissions.",
+    "error.llm.not_found": "The provider could not find the requested model or resource.",
+    "error.llm.unsupported_parameter": "The provider does not support a request parameter.",
     "error.llm.effort_levels": "The server rejected the reasoning effort. The server supports: {levels}.",
     "error.llm.effort_unsupported": "The server rejected the reasoning effort. Choose Server default in Setup or check the supported levels.",
     "error.llm.thinking_disabled": "The server has thinking disabled (enable_thinking=false). Choose Server default in Setup or enable thinking on the server.",
@@ -98,6 +105,147 @@ def get_reasoning_effort_error(error):
             "error": _REASONING_EFFORT_MESSAGES[key].format(**values)}
 
 
+class _ScriptAttempt:
+    def __init__(self):
+        self.requests = 0
+        self.received = False
+
+
+_script_attempt: ContextVar[_ScriptAttempt | None] = ContextVar(
+    "script_attempt", default=None)
+
+
+@contextmanager
+def apply_script_split_policy():
+    """Limit wire observations and refusal decisions to Steps 1 and 2."""
+    token = _script_attempt.set(_ScriptAttempt())
+    try:
+        yield
+    finally:
+        _script_attempt.reset(token)
+
+
+def begin_script_attempt():
+    """A new app attempt may make several SDK or schema requests."""
+    if _script_attempt.get() is not None:
+        _script_attempt.set(_ScriptAttempt())
+
+
+def _record_script_request(request):
+    attempt = _script_attempt.get()
+    if attempt is not None:
+        attempt.requests += 1
+
+
+def record_script_response(response):
+    # HTTPX calls the response hook before reading a possibly truncated body.
+    attempt = _script_attempt.get()
+    if attempt is not None:
+        attempt.received = True
+
+
+# A code alone is not enough when the provider gives a contradictory or
+# unfamiliar explanation. Only a numeric reference is inert.
+_SCRIPT_REFERENCE = re.compile(r" Ref [0-9]+\.\Z")
+_CREDENTIAL_MESSAGES = frozenset({
+    "", "Bad credential.", "Invalid API key", "API key revoked.",
+    "Credential lacks access.", "Revoked x-api-key.",
+})
+_MISSING_MODEL = re.compile(
+    r"""(?:The model|Model) (['"`]?)(?P<name>[A-Za-z0-9][A-Za-z0-9_./:-]*)\1 does not exist\.?""")
+_EFFORT_LEVEL = "(?:" + "|".join(SERVING_EFFORT_LEVELS) + ")"
+_EFFORT_REFUSAL = re.compile(
+    rf"""reasoning_effort (["']?){_EFFORT_LEVEL}\1 is not supported(?: by the chat template)?"""
+    rf"(?:, supported levels: {_EFFORT_LEVEL}(?:, {_EFFORT_LEVEL})*)?"
+    rf"|Conflicting thinking settings: enable_thinking=false with reasoning_effort={_EFFORT_LEVEL}")
+
+
+def _read_script_response_body(response):
+    # This extra read must never replace the SDK's retry decision. Any stream
+    # or decoder failure leaves us without evidence of a permanent refusal.
+    with suppress(Exception):
+        if not response.is_closed:
+            response.read()
+        return response.json(object_pairs_hook=get_unique_json_object)
+    return None
+
+
+def read_script_refusal(error):
+    """Require one unambiguous cause across the original wire envelope.
+
+    An unread HTTP response is read and closed to decode its body."""
+    attempt = _script_attempt.get()
+    status = getattr(error, "status_code", None)
+    if attempt is None or attempt.requests > 1:
+        return None
+    if status not in (400, 401, 403, 404, 422, 500, 502):
+        return None
+    response = error if isinstance(error, httpx2.Response) else getattr(error, "response", None)
+    if isinstance(response, httpx2.Response):
+        if (response.headers.get("x-should-retry") == "true"
+                or response.headers.get("retry-after") not in (None, "0")
+                or response.headers.get("retry-after-ms") not in (None, "0")):
+            return None
+        body = _read_script_response_body(response)
+        if isinstance(error, httpx2.Response):
+            # The effort diagnostic can reuse the checked envelope without
+            # decoding the same response again during the retry decision.
+            error = SimpleNamespace(status_code=status, body=body)
+    else:
+        body = getattr(error, "body", None)
+
+    # An outer error wrapper cannot supply part of a cause to its child.
+    for _ in range(2):
+        if not isinstance(body, dict) or "error" not in body:
+            break
+        if body.keys() - {"error", "type"} or body.get("type", "error") != "error":
+            return None
+        body = body["error"]
+    if not isinstance(body, dict) or body.keys() - {"message", "param", "code", "type"}:
+        return None
+    message = body.get("message", "")
+    if not isinstance(message, str):
+        return None
+    message = _SCRIPT_REFERENCE.sub("", message)
+    code, kind, param = body.get("code"), body.get("type"), body.get("param")
+    if status in (401, 403):
+        if param is not None or message not in _CREDENTIAL_MESSAGES:
+            return None
+        if ((code in ("invalid_api_key", "authentication_error", "permission_denied")
+             and kind in (None, "invalid_request_error"))
+                or (code is None and kind in ("authentication_error", "permission_error"))):
+            return "auth"
+        return None
+    if kind not in (None, "invalid_request_error"):
+        return None
+    if status == 404:
+        if code != "model_not_found" or param is not None:
+            return None
+        if message == "Model does not exist.":
+            return "not_found"
+        match = _MISSING_MODEL.fullmatch(message)
+        if match and match["name"].lower() not in ("loading", "loaded", "unloaded", "warming", "endpoint"):
+            return "not_found"
+        return None
+    if code != "unsupported_parameter":
+        return None
+    if param == "seed" and message in ("", "Seed is not supported.", "This model does not accept seed."):
+        return "unsupported_parameter"
+    if param == "reasoning_effort" and (not message or _EFFORT_REFUSAL.fullmatch(message.removesuffix("."))):
+        return "reasoning_effort" if get_reasoning_effort_error(error) else "unsupported_parameter"
+    return None
+
+
+def is_transport_failure(error):
+    """A retryable parse error or HTTP status is not a disconnected provider."""
+    attempt = _script_attempt.get()
+    return (attempt is not None and not attempt.received
+            and isinstance(error, (ConnectionError, TimeoutError, APIConnectionError,
+                                   httpx2.NetworkError, httpx2.TimeoutException))
+            and getattr(error, "status_code", None) is None
+            and getattr(error, "response", None) is None)
+
+
 class _DeterministicErrorOpenAI(_SDKOpenAI):
     """SDK transport retries are for transient failures only.
 
@@ -105,9 +253,17 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
     4xx responses, which would repeat a bad request before the app ever
     classifies it. Invalid requests, auth/model mistakes and missing methods or
     resources are terminal here. Template conflicts can also be HTTP 500.
-    Other server errors, 408/409/429 and timeouts keep their normal recovery.
-    The application uses the same decision in ``classify_llm_error``.
+    Segmentation and attribution also check read_script_refusal before a
+    server-error retry. Other callers keep the ordinary SDK policy.
     """
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # SDK copies can share an HTTP client. Register each hook only once.
+        for event, hook in (("request", _record_script_request), ("response", record_script_response)):
+            hooks = self._client.event_hooks[event]
+            if hook not in hooks:
+                hooks.insert(0, hook)
 
     def _should_retry(self, response):
         if getattr(response, "status_code", None) in _DETERMINISTIC_ERROR_STATUSES:
@@ -122,7 +278,12 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
                     return super()._should_retry(response)
             if get_reasoning_effort_error(response):
                 return False
-        return super()._should_retry(response)
+        # Ask the SDK first. Reading for a refusal only when it would retry leaves
+        # a declined retry's unread body to the SDK's own error path.
+        should_retry = super()._should_retry(response)
+        return (should_retry
+                and not (response.is_closed and response.status_code in (500, 502)
+                         and read_script_refusal(response)))
 
     def _prepare_url(self, url):
         base = self.base_url
