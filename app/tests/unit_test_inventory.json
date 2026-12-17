@@ -10420,6 +10420,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_carried_pause_leaves_the_complete_pause_its_own_mark"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_changed_tail_can_still_hide_a_missing_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_closed_and_split_pauses_each_need_their_own_marks"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_closed_or_mid_word_single_mark_keeps_the_main_reading"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_closed_speech_that_starts_like_an_elision_still_pairs"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_complete_pause_keeps_the_copied_warning_spoken_live"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_complete_single_pause_keeps_its_dash_inside_worded_speech"

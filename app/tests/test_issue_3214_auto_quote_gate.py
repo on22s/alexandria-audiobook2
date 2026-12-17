@@ -2257,7 +2257,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         # #3322: a `‘` glued to any word that nothing closes before the pause is an elision,
         # also with a real quote in between (`‘Hi,’`), which closes only itself.
         for lead in ("‘Tisn’t so.", "‘Scuse the mess.", "‘Fraid so.", "‘Nuff said.", "‘Gainst the wall.",
-                     "‘Ello there.", "‘Specially now.", "Nor ‘ere nor there.", "‘Scuse me; ‘Hi,’ she said.",
+                     "‘Ello there.", "‘Specially now.", "Nor ‘ere nor there.", "‘E did it.", "‘Scuse me; ‘Hi,’ she said.",
                      "‘Tis late; ‘Hi,’ she said.", "‘Twas cold. She hummed ‘Home’ low."):
             for pause in ("‘…?’", "‘—…’", "‘⋯’"):
                 chunks = [f"{lead} She turned. {pause} He left.", "The watch continued."]
@@ -2298,3 +2298,16 @@ class AutoQuoteGateTests(unittest.TestCase):
             for system in (False, True):
                 with self.subTest(chunk=chunks[0], system=system):
                     self.assert_split_recovery(chunks, [[*rows, *narrated(rest)], *after], 0, True, system)
+
+    def test_closed_or_mid_word_single_mark_keeps_the_main_reading(self):
+        # #3322: a closed quote (`‘Hi,’she`), a mid-word mark (`O‘Brien`) and a `‘` with no sentence
+        # end before the pause (`3.5`) are not elisions, so the narrated line passes as on main.
+        for pause in ("‘…?’", "‘—…’"):
+            for chunk in (f"‘Hi,’she said. She turned. {pause} He left.",
+                          f"‘Hi,’she said. O‘Brien nodded. She turned. {pause} He left.",
+                          f"‘Let us say 3.5 {pause} and go."):
+                chunks = [chunk, "The watch continued."]
+                for system in (False, True):
+                    with self.subTest(chunk=chunk, system=system):
+                        self.assert_split_recovery(chunks, [narrated(chunk), narrated("The watch continued.")],
+                                                   0, True, system)
