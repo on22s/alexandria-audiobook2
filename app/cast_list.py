@@ -40,10 +40,62 @@ MAX_SOURCE_CHARS = 1_200_000    # about 300k tokens
 CAST_LISTS_DIRNAME = "cast_lists"
 
 
+def _get_cast_object(pairs):
+    """Keep the original JSON field precedence for an already recognized row."""
+    original = dict(pairs)
+    if "name" in original:
+        return original
+    row = {}
+    for key, value in pairs:
+        key = key.lower()
+        if key not in ("name", "aliases"):
+            continue
+        if key == "aliases" and value is None:
+            value = []
+        if key in row and row[key] != value:
+            raise ValueError("conflicting cast field")
+        row[key] = value
+    return row
+
+
+def _reject_nonstandard_constant(token):
+    raise json.JSONDecodeError("Not a JSON constant", token, 0)
+
+
+def _get_cast_label(item):
+    # A bracketed role or quoted nickname can start like JSON. Only reject
+    # a complete encoded array or scalar here. Object strings go through the
+    # object decoder even when malformed.
+    try:
+        json.loads(item, parse_constant=_reject_nonstandard_constant)
+    except json.JSONDecodeError:
+        return {"name": item}
+    raise ValueError("encoded cast entry is not an object")
+
+
 def parse_cast_list(content):
     """The JSON list from a reply, with or without a code fence; raises if there is none."""
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (content or "").strip())
-    data = json.loads(text)
+    # Preserve object pairs until we know which objects are cast rows.
+    # This also keeps two lists under the same wrapper key ambiguous.
+    data = json.loads(text, object_pairs_hook=tuple)
+    if isinstance(data, tuple):
+        lists = [(key, value) for key, value in data if isinstance(value, list)]
+        if len(lists) != 1 or any(key.lower() in ("name", "aliases") or isinstance(value, tuple)
+                                  for key, value in data):
+            raise ValueError("ambiguous cast wrapper")
+        # A repeated wrapper key ({"people": [...], "people": null}) gives
+        # the list two contradictory values; refuse it as main does.
+        if sum(key.lower() == lists[0][0].lower() for key, _ in data) != 1:
+            raise ValueError("ambiguous cast wrapper")
+        data = lists[0][1]
+    if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
+        if any(item.lstrip().startswith("{") for item in data):
+            data = [json.loads(item, object_pairs_hook=tuple) for item in data]
+        else:
+            data = [_get_cast_label(item) for item in data]
+    if isinstance(data, list) and all(isinstance(item, tuple) for item in data):
+        data = [_get_cast_object(item) for item in data]
     if not isinstance(data, list) or not all(
             isinstance(x, dict) and isinstance(x.get("name"), str)
             and get_normalized_speaker_label(x["name"])
@@ -113,6 +165,28 @@ def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reaso
         print(f"WARNING: cast response logging failed ({type(exc).__name__})", file=sys.stderr)
 
 
+class _CastReplyRefused(ValueError):
+    """Malformed content exhausted retries, distinct from a request or admission error."""
+
+    def __init__(self, window_label, reason, attempts):
+        super().__init__(f"{window_label}: {reason} on attempt {attempts}/{attempts}")
+        self.reason = reason
+
+
+class _CastReplyInterrupted(ValueError):
+    """The provider returned a non-stop completion that cannot be retried."""
+
+
+class _CastReplyMissing(RuntimeError):
+    """The provider returned no choices or no message."""
+
+
+def _get_provider_errors():
+    import httpx2
+    import openai
+    return (openai.APIError, httpx2.HTTPError, ConnectionError, TimeoutError)
+
+
 def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None,
                       require_stop=False, limits=None, window=1, windows=1, on_discard=lambda reason: None):
     """(cast, response, attempts) from one prompt, including retries.
@@ -132,16 +206,22 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
         {"role": "user", "content": PROMPT + text if prompt is None else prompt}]}, limits or {})
     # Never trim source/roster or silently reduce the requested reply allowance.
     if request["max_tokens"] != max_tokens:
-        raise ValueError("Full cast prompt plus requested output exceeds the profile budget; "
-                         "reduce source characters/output tokens or use a larger context")
+        from lmstudio_settings import TokenBudgetError
+        raise TokenBudgetError("Full cast prompt plus requested output exceeds the profile budget; "
+                               "reduce source characters/output tokens or use a larger context")
     from review_startup import record_failure
     window_label = f"Cast window {window}/{windows}"
     if max_attempts < 1:
         raise ValueError("A cast request needs at least one attempt")
     for attempt in range(1, max_attempts + 1):
         r = client.chat.completions.create(model=model, temperature=0, **request)
-        choices = getattr(r, "choices", None) or []
-        finish_reason = choices[0].finish_reason if choices else None
+        choices = getattr(r, "choices", None)
+        # A provider can send "choices": [null], a number or an object; read the
+        # first choice only from a nonempty list so every malformed shape reaches
+        # the no-message refusal below instead of an AttributeError, TypeError
+        # or KeyError.
+        first = choices[0] if isinstance(choices, (list, tuple)) and choices else None
+        finish_reason = getattr(first, "finish_reason", None)
         if finish_reason == "length":
             # Check the token cap first: a truncated reply is retried even when
             # it carries no message, so a provider that drops the message on a
@@ -149,22 +229,22 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
             reason = "length"
             on_discard(finish_reason)
             if attempt == max_attempts:
-                cutoff = getattr(getattr(choices[0], "message", None), "content", None)
+                cutoff = getattr(getattr(first, "message", None), "content", None)
                 if cutoff is not None:
                     log_malformed_cast_reply(cutoff, window_label, attempt, max_attempts, reason)
             print(f"attempt {attempt}/{max_attempts}: reply hit max_tokens={max_tokens}; discarded",
                   file=sys.stderr)
             continue
-        message = getattr(choices[0], "message", None) if choices else None
+        message = getattr(first, "message", None)
         if message is None:
             # A provider can answer with no choices at all, or with a choice
             # holding no message; indexing or reading .content would crash with
             # an unhandled IndexError/AttributeError instead of the refuse-and-
             # keep-the-previous-cast path both callers already implement (#2276).
-            raise RuntimeError("cast list call returned no choices or no message")
+            raise _CastReplyMissing("cast list call returned no choices or no message")
         if require_stop and finish_reason != "stop":
             log_malformed_cast_reply(finish_reason, window_label, attempt, max_attempts, "unexpected finish reason")
-            raise ValueError(f"{window_label} did not complete")
+            raise _CastReplyInterrupted(f"{window_label} did not complete")
         content = getattr(message, "content", None)
         if content is None:
             reason = "missing content"
@@ -186,7 +266,7 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
     if reason == "length":
         raise RuntimeError(f"{window_label}: cast list truncated at max_tokens={max_tokens} on the final "
                            f"attempt of {max_attempts} (finish_reason=length); not parsing a cut-off reply")
-    raise ValueError(f"{window_label}: {reason} on attempt {max_attempts}/{max_attempts}")
+    raise _CastReplyRefused(window_label, reason, max_attempts)
 
 
 INCREMENTAL_PROMPT = (
@@ -279,6 +359,25 @@ def merge_cast_window(previous, contribution):
     return merged, dropped
 
 
+def _get_terminal_failure(exc, discarded):
+    """Return a path-free reason, request count and observed final finish reason."""
+    from lmstudio_settings import TokenBudgetError
+    if len(discarded) == MAX_ATTEMPTS:
+        # Only a length stop exhausts retries without a content refusal.
+        return "length", len(discarded), "length"
+    attempts = len(discarded) + 1
+    if isinstance(exc, _get_provider_errors()):
+        from llm_provider import classify_llm_error
+        return classify_llm_error(exc)["category"], attempts, None
+    if isinstance(exc, _CastReplyInterrupted):
+        return "incomplete reply", attempts, None
+    if isinstance(exc, _CastReplyMissing):
+        return "no choices or message", attempts, None
+    if isinstance(exc, TokenBudgetError):
+        return "prompt exceeds budget", 0, None
+    return "request failed", attempts, None
+
+
 def request_incremental_cast(client, model, text, source_chars, max_tokens, *, limits=None,
                              report=lambda message: None, instruction=INCREMENTAL_PROMPT):
     from llm_request_budget import (get_prompt_token_estimate, get_suspect_prompt_tokens,
@@ -307,9 +406,32 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                f"{len(cast)} established people; ~{get_prompt_token_estimate(messages)} input tokens, "
                f"{max_tokens} output tokens requested")
         discarded = []
-        contribution, response, attempts = request_cast_list(
-            client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
-            window=len(windows) + 1, windows=count, on_discard=discarded.append)
+        index = len(windows) + 1
+        try:
+            contribution, response, attempts = request_cast_list(
+                client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
+                window=index, windows=count, on_discard=discarded.append)
+        except (ValueError, RuntimeError, *_get_provider_errors()) as exc:
+            # Only a prior content refusal makes a terminal failure reportable.
+            # Return through the same locked, source-checked partial write.
+            terminal = not isinstance(exc, _CastReplyRefused)
+            if terminal:
+                if not any(w["status"] == "refused" for w in windows):
+                    raise
+                reason, attempts, finish_reason = _get_terminal_failure(exc, discarded)
+            else:
+                reason, attempts, finish_reason = exc.reason, len(discarded), discarded[-1]
+                report(f"WARNING: {exc}. Skipping this window. The cast is partial.")
+            windows.append({"start": start, "end": end, "status": "refused", "window": index,
+                            "reason": reason, "attempts": attempts,
+                            "discarded_finish_reasons": discarded,
+                            "source_sha256": hashlib.sha256(part.encode()).hexdigest(),
+                            "request_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+                            "finish_reason": finish_reason,
+                            "usage": {"prompt_tokens": None, "completion_tokens": None}})
+            if terminal:
+                break
+            continue
         try:
             cast, refused = merge_cast_window(cast, contribution)
         except ValueError as exc:
@@ -403,7 +525,6 @@ def main(argv=None):
     from config_settings import load_app_config
     from core import llm_timeout_seconds
     import httpx2
-    import openai
     from llm_provider import MissingAPIKeyError, classify_llm_error, make_run_client
     from lmstudio_settings import get_active_llm_config
     from three_pass_generate import get_prepared_source
@@ -476,7 +597,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("Cast build cancelled. Previous complete cast preserved.")
         return 1
-    except (openai.APIError, httpx2.HTTPError, ConnectionError, TimeoutError) as exc:
+    except _get_provider_errors() as exc:
         failure = classify_llm_error(exc)
         status = failure["status_code"]
         detail = failure.get("error", failure["category"])
@@ -499,9 +620,10 @@ def main(argv=None):
             print(get_suspect_prompt_tokens_message(suspect), flush=True)
     usage_totals = {}
     for field in ("prompt_tokens", "completion_tokens"):
-        values = [window["usage"][field] for window in windows]
+        values = [window["usage"][field] for window in windows if window["status"] != "refused"]
         usage_totals[field] = (sum(values) if values and all(
             type(value) is int and value >= 0 for value in values) else None)
+    refused = [w for w in windows if w["status"] == "refused"]
     provenance = {
         "written": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "model": llm.get("model_name"), "transport": llm.get("transport", "http"),
@@ -512,7 +634,8 @@ def main(argv=None):
         **settings,
         "source_sha256": source_sha256,
         "prepared_source_chars": len(text),
-        **({"windows": windows, "complete": True, "window_boundary_policy": "paragraph-v1",
+        **({"windows": windows, "complete": not refused,
+            "window_boundary_policy": "paragraph-v1",
             "empty_window_policy": "skip-whitespace-v1"}
            if settings["incremental"] else {}),
         "source": os.path.basename(args.source_name or args.source),
@@ -540,6 +663,17 @@ def main(argv=None):
             raise ValueError("Prepared source changed; previous complete cast preserved")
 
     try:
+        if refused:
+            # The report must fail load_cast even if supplied directly via --cast-file.
+            partial = args.out + ".partial.json"
+            os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+            with file_lock(args.out):
+                require_current_source()
+                atomic_json_write({"accepted_rows": cast, "provenance": provenance}, partial,
+                                  allow_nonatomic_fallback=False)
+            failures = ", ".join(f"{w['window']} ({w['reason']})" for w in refused)
+            print(f"Partial cast saved to {os.path.basename(partial)}. Refused windows: {failures}.")
+            return 1
         save_cast_list(args.out, cast, provenance, source_guard=require_current_source)
     except _CastAdmissionError as exc:
         if not cast:
