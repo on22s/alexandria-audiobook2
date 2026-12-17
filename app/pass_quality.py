@@ -85,7 +85,7 @@ _SINGLE_QUOTE_OPEN_CLOSE = {"\u2018": "\u2019", "'": "'"}
 _STRAIGHT_SINGLE_ELISION = re.compile(
     r"(?:\d|tis|twas|twere|twill|em|cause|cos|round|bout|til|till|n)(?![A-Za-z])",
     re.IGNORECASE)
-# A curly `‘` before a Latin letter may elide a word (`‘Scuse`, `‘Tisn’t`, #3322).
+# A single mark before a Latin letter may elide a word (`‘Scuse`, `'Ello`, #3322).
 _ELIDED_WORD_START = re.compile(r"[A-Za-z]")
 _ELIDED_SENTENCE_END = re.compile(r"[.!?…]\s")
 # Words whose final apostrophe is a dialect elision as well as a closer: `an’`
@@ -3474,56 +3474,67 @@ def _is_pause_opener(text, start):
 
 
 def _get_auto_pause_singles(text, singles):
-    if "‘" not in text:
+    if "‘" not in text and "'" not in text:
         return singles
-    known = {a for a, _, _, _ in singles}
+    known = {a: d for a, _, _, d in singles}
     added = [(m.start(), m.start(1), m.end(1), m.end() - 1)
              for m in re.finditer(r"‘([^‘’]*)’", text)
              if m.start() not in known and (m[1][:1].isspace() or (m.start() and text[m.start() - 1] == "’")
                                             or _has_elided_opener_before(text, m.start(), known))
              and _PAUSE_BODY.fullmatch(m[1]) and not _BLANK_LINE.search(m[1])
              and _is_pause_opener(text, m.start())]
-    return singles + added
+    # A straight elided word (`'Scuse`) takes the pause's opener as its own
+    # closer, so that span gives way to the pause (#3322).
+    straight = [(m.start(), m.start(1), m.end(1), m.end(1))
+                for m in re.finditer(r"(?='([^']*)')", text)
+                if m.start() not in known and _PAUSE_BODY.fullmatch(m[1]) and not _BLANK_LINE.search(m[1])
+                and _is_pause_opener(text, m.start()) and _has_elided_opener_before(text, m.start(), known)]
+    marks = {mark for a, _, _, d in straight for mark in (a, d)}
+    return [span for span in singles if span[0] not in marks and span[3] not in marks] + added + straight
 
 
 def _has_elided_opener_before(text, start, known):
     """Does an elided word (`‘Tis`, `‘Scuse`, `rock ‘n’ roll`) open no quote earlier in this paragraph (#3322)?
 
-    The scan reads its `‘` as an opener and pairs it with the pause's closer.
-    A listed elision counts wherever it stands. Any other `‘` glued to a word
-    counts only while nothing before the pause can close it.
+    The scan reads its mark as an opener and pairs it with the pause's
+    closer, or a straight one with the pause's opener. A listed elision
+    counts wherever it stands. Any other mark glued to a word counts only
+    while nothing before the pause can close it. `known` maps each scanned
+    opener to its closer.
     """
     paragraphs = [m.end() for m in _BLANK_LINE.finditer(text, 0, start)]
-    position = text.rfind("‘", paragraphs[-1] if paragraphs else 0, start)
-    while position >= 0:
-        if position not in known and (_STRAIGHT_SINGLE_ELISION.match(text, position + 1)
-                                      or _is_unclosed_word_opener(text, position, start)):
+    first = paragraphs[-1] if paragraphs else 0
+    for position in range(start - 1, first - 1, -1):
+        if (text[position] in _SINGLE_QUOTE_OPEN_CLOSE and known.get(position, start) == start
+                and (_STRAIGHT_SINGLE_ELISION.match(text, position + 1)
+                     or _is_unclosed_word_opener(text, position, start))):
             return True
-        position = text.rfind("‘", paragraphs[-1] if paragraphs else 0, position)
     return False
 
 
 def _is_unclosed_word_opener(text, position, start):
-    """Is the `‘` at `position` glued to a word, with no closer for it before `start`?
+    """Is the single mark at `position` glued to a word, with no closer for it before `start`?
 
-    Marks between two letters (`‘Tisn’t`) are apostrophes. Each other `’`
-    closes the nearest open `‘`, so a real quote in between (`‘Hi,’`) does not
-    close the elided word. Without a sentence end before the pause, the `‘`
-    may open the speech the pause sits in (`‘Let us say ‘…?’`).
+    The scanner's own predicates decide which marks open and close
+    (`_is_single_quote_opener`, `_record_single_quote_closer`; Rule 15), so
+    `‘Tisn’t`, `80’s` and `U.S.’s` are apostrophes there and here. The
+    possessive lookahead is left out (no `limit`). Each closer closes the
+    nearest open mark of its own kind, so a real quote in between (`‘Hi,’ she`)
+    does not close the elided word. Without a sentence end before the pause,
+    the mark may open the speech the pause sits in (`‘Let us say ‘…?’`).
     """
     if (not _ELIDED_WORD_START.match(text, position + 1) or (position and text[position - 1].isalnum())
             or not _ELIDED_SENTENCE_END.search(text, position + 1, start)):
         return False
-    depth = 0
+    closers = [_SINGLE_QUOTE_OPEN_CLOSE[text[position]]]
     for index in range(position + 1, start):
-        if text[index] not in "‘’" or text[index - 1].isalpha() and text[index + 1:index + 2].isalpha():
-            continue
-        if text[index] == "‘":
-            depth += 1
-        elif not depth:
-            return False
-        else:
-            depth -= 1
+        char = text[index]
+        if char == closers[-1] and _record_single_quote_closer(text, index):
+            closers.pop()
+            if not closers:
+                return False
+        elif char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, index):
+            closers.append(_SINGLE_QUOTE_OPEN_CLOSE[char])
     return True
 
 
@@ -3539,10 +3550,12 @@ def _get_complete_pause_reading(text, ordinary, singles, before, after):
         return {}
     reading = {}
     positions = {(a, b) for a, b, _ in pauses}
+    # A straight elided word's span that ends on a pause's opener gives way (#3322).
+    marks = {mark for a, b, _ in pauses if text[a] == "'" for mark in (a, b)}
     spans = ordinary.get("auto_quote_spans")
     if spans:
         reading["auto_quote_spans"] = sorted(
-            [span for span in spans if span[:2] not in positions] + pauses)
+            [span for span in spans if span[:2] not in positions and not marks.intersection(span[:2])] + pauses)
         defaults = ordinary.get("auto_quote_defaults", ())
         if defaults:
             reading["auto_quote_defaults"] = tuple(
@@ -3550,7 +3563,7 @@ def _get_complete_pause_reading(text, ordinary, singles, before, after):
                 or _AUTO_ELLIPSIS_BODY.fullmatch(text, span[0] + 1, span[1]))
     else:
         reading["auto_quote_pauses"] = pauses
-        if any(text[a] == "‘" for a, _, _ in pauses):
+        if any(text[a] in _SINGLE_QUOTE_OPEN_CLOSE for a, _, _ in pauses):
             # A positional reading may prove a stripped pause.
             # It never replaces the ordinary neighbour gate.
             reading["auto_quote_spans"] = [

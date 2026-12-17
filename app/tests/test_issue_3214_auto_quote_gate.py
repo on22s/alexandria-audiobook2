@@ -2339,12 +2339,81 @@ class AutoQuoteGateTests(unittest.TestCase):
                 with self.subTest(chunk=chunks[0], system=system):
                     self.assert_split_recovery(chunks, [[*rows, *narrated(rest)], *after], 0, True, system)
 
+    def assert_pause_after_elision(self, chunk, pause, system):
+        # The pause spoken passes; the pause narrated, as a row or in the whole line, is refused.
+        chunks = [chunk, "The watch continued."]
+        after = [narrated("The watch continued.")]
+        lead, tail = (part.strip() for part in chunk.rsplit(pause, 1))
+        spoken = [*narrated(lead), {"type": "SPOKEN", "text": pause[1:-1]}, *narrated(tail)]
+        self.assert_split_recovery(chunks, [spoken, *after], 0, True, system)
+        for rows in ([*spoken[:1], *narrated(pause), spoken[2]], narrated(chunk)):
+            self.assert_split_recovery(chunks, [rows, *after], 0, False, system)
+
+    def test_apostrophe_the_scanner_keeps_inside_a_word_does_not_close_an_elision(self):
+        # #3322: the elision check asks the scanner's own closer rule (Rule 15). `80’s`, `1990’s`,
+        # `U.S.’s` and `‘Hi,’she` do not close a quote there, so they do not close the elided word.
+        for lead in ("‘Ello. Back in the 80’s.", "‘Ello. In 1990’s summer.", "‘Ello. The U.S.’s flag flew.",
+                     "‘Hi,’she said.", "‘Ello. ‘Hi,’she said.", "'Ello. Back in the 80's."):
+            for pause in ("‘…?’", "‘—…’", "'…?'"):
+                for system in (False, True):
+                    with self.subTest(lead=lead, pause=pause, system=system):
+                        self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.", pause, system)
+
+    def test_straight_or_mixed_elided_word_does_not_open_a_quote_around_a_later_pause(self):
+        # #3322: the unclosed-word rule covers the straight mark too, with either kind of pause.
+        for lead in ("'Scuse me.", "'Ello there.", "'Fraid so.", "'Ello. 'Hi,' she said.", "‘Ello there."):
+            for pause in ("'…?'", "'—…'", "‘…?’"):
+                for system in (False, True):
+                    with self.subTest(lead=lead, pause=pause, system=system):
+                        self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.", pause, system)
+
+    def test_straight_closed_speech_that_starts_like_an_elision_still_pairs(self):
+        # #3322: `'Scuse me,'` closes its own speech, so the scanner's pairs stand and
+        # the narrated pause is refused as on main.
+        for words in ("Scuse me,", "Ello there,"):
+            for pause in ("'…?'", "'—…'"):
+                chunks = [f"'{words}' she said. She turned. {pause} He left.", "The watch continued."]
+                after = [narrated("The watch continued.")]
+                spoken = [{"type": "SPOKEN", "text": words}, *narrated("she said. She turned."),
+                          {"type": "SPOKEN", "text": pause[1:-1]}, *narrated("He left.")]
+                for system in (False, True):
+                    with self.subTest(words=words, pause=pause, system=system):
+                        self.assert_split_recovery(chunks, [spoken, *after], 0, True, system)
+                        self.assert_split_recovery(chunks, [[*spoken[:2], *narrated(f"{pause} He left.")], *after],
+                                                   0, False, system)
+
+    def test_elision_reaches_the_pause_past_an_ellipsis_or_nested_quotes(self):
+        # #3322: `…` alone ends the elided sentence, and a quote nested two levels deep
+        # closes only itself.
+        for chunk, pause in (("‘Spose so… ‘…?’ He left.", "‘…?’"),
+                             ("‘Ello there… she turned… ‘— …’ He left.", "‘— …’"),
+                             ("‘Ello. She said, ‘He told me ‘no’ twice.’ Then she turned. ‘…?’ He left.", "‘…?’"),
+                             ("‘Scuse me. ‘Say ‘yes’ now,’ he said. She turned. ‘…?’ He left.", "‘…?’")):
+            for system in (False, True):
+                with self.subTest(chunk=chunk, system=system):
+                    self.assert_pause_after_elision(chunk, pause, system)
+
+    def test_one_mark_quote_beside_a_pause_in_a_one_chunk_book_resumes(self):
+        # #3320: one `・` or `。` is not a pause, so a narrated one-mark quote resumes as on main,
+        # even in a one-chunk book where a bare body has no neighbour to exclude it.
+        for chunk, rows in (("「…」と言った。「・」と答えた。",
+                             [{"type": "SPOKEN", "text": "…"}, *narrated("と言った。", "「・」", "と答えた。")]),
+                            ("「・・」と言った。「。」と答えた。",
+                             [{"type": "SPOKEN", "text": "・・"}, *narrated("と言った。", "「。」", "と答えた。")]),
+                            ("“…” he said. “・” she said.",
+                             [{"type": "SPOKEN", "text": "…"}, *narrated("he said.", "“・”", "she said.")])):
+            for system in (False, True):
+                with self.subTest(chunk=chunk, system=system):
+                    self.assert_split_recovery([chunk], [rows], 0, False, system, exact=True, counted=True)
+
     def test_closed_or_mid_word_single_mark_keeps_the_main_reading(self):
-        # #3322: a closed quote (`‘Hi,’she`), a mid-word mark (`O‘Brien`) and a `‘` with no sentence
-        # end before the pause (`3.5`) are not elisions, so the narrated line passes as on main.
+        # #3322: a non-Latin start (`‘Ça`), a mid-word mark (`O‘Brien`, `O'Brien`) and a mark with
+        # no sentence end before the pause (`3.5`) are not elisions, so the narrated line passes as
+        # on main. `’she` closes nothing for the scanner, so `‘Ça` stays open in each line.
         for pause in ("‘…?’", "‘—…’"):
-            for chunk in (f"‘Hi,’she said. She turned. {pause} He left.",
-                          f"‘Hi,’she said. O‘Brien nodded. She turned. {pause} He left.",
+            for chunk in (f"‘Ça va,’she said. She turned. {pause} He left.",
+                          f"‘Ça va,’she said. O‘Brien nodded. She turned. {pause} He left.",
+                          f"‘Ça va,’she said. O'Brien nodded. She turned. {pause} He left.",
                           f"‘Let us say 3.5 {pause} and go."):
                 chunks = [chunk, "The watch continued."]
                 for system in (False, True):
