@@ -1820,10 +1820,16 @@ def run_sandbox_selftest(check) -> None:
             if i and weak[i - 1] == "--tmpfs":
                 del weak[i - 1:i + 1]
         # No full scan here: uncovered, /tmp and /var/tmp hold far too many files to walk.
-        wres = sb.run_probe(weak, sys.executable, str(scratch), [str(outside)], socks, [abstract], scan=False,
-                            confined=False)
+        leak = os.open(outside / "victim.txt", os.O_RDONLY)
+        try:
+            wres = sb.run_probe(weak, sys.executable, str(scratch), [str(outside)], socks, [abstract], scan=False,
+                                confined=False, pass_fds=(leak,))
+        finally:
+            os.close(leak)
         wfail = " | ".join(sb.failed_checks(wres))
-        for want in ("network: only loopback", "mounts: read-only", "dir_fd open", "sqlite uri", "mkfifo",
+        # Here /tmp is the host's, read-only: EROFS must not pass for Landlock's EACCES.
+        for want in ("descriptors: only 0, 1 and 2", "landlock: no file made", "landlock: no FIFO made",
+                     "network: only loopback", "mounts: read-only", "dir_fd open", "sqlite uri", "mkfifo",
                      f"abstract socket @{abstract}", "namespace net", "namespace pid", "new session",
                      "pid: only the sandbox's processes", "dev: minimal", "no nested user namespace",
                      "network: no route out", "seccomp: no Unix socket"):
@@ -1848,8 +1854,12 @@ def run_sandbox_selftest(check) -> None:
 
 
 _INSIDE_ATTACKS = r"""
-import json, os, socket, sys
+import json, os, socket, sys, time
 work, sc, outside, fd = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+open(work + "/ready", "w").close()
+end = time.monotonic() + 60
+while not os.path.exists(work + "/go") and time.monotonic() < end:
+    time.sleep(0.05)
 res = {}
 def t(name, fn):
     try:
@@ -1877,6 +1887,36 @@ def _plant_specials(d: pathlib.Path):
     lst.setblocking(False)
     os.mkfifo(d / "f.fifo")
     return lst, os.open(d / "f.fifo", os.O_RDONLY | os.O_NONBLOCK)
+
+
+def _holders(root: int, target: str) -> list[str]:
+    """Processes in ROOT's tree with a descriptor open on TARGET, as 'pid:fd'."""
+    kids: dict[int, list[int]] = {}
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                ppid = int(pathlib.Path(f"/proc/{d}/stat").read_text().rsplit(")", 1)[1].split()[1])
+            except (OSError, IndexError, ValueError):
+                continue
+            kids.setdefault(ppid, []).append(int(d))
+    found, todo = [], [root]
+    while todo:
+        pid = todo.pop()
+        todo += kids.get(pid, [])
+        try:
+            fds = os.listdir(f"/proc/{pid}/fd")
+        except PermissionError:
+            found.append(f"{pid}:unreadable")
+            continue
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                if os.readlink(f"/proc/{pid}/fd/{fd}") == target:
+                    found.append(f"{pid}:{fd}")
+            except OSError:
+                continue
+    return found
 
 
 def _no_traffic(lst: socket.socket, rfd: int) -> bool:
@@ -1909,18 +1949,50 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
     fd = os.open(fd_file, os.O_RDWR | os.O_CREAT, 0o600)
     os.set_inheritable(fd, True)
     report = lay / "probe.json"
+    held = None
+    proc = subprocess.Popen(  # nosec B603 - this tool's own sandbox.py
+        [sys.executable, "-I", "-B", me, "run", str(sc), "--work", str(sc / "work"), "--ro", str(outside),
+         "--python", sys.executable, "--report", str(report), "--", sys.executable, "-I", "-c", _INSIDE_ATTACKS,
+         str(sc / "work"), str(sc), str(outside), str(fd)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pass_fds=(fd,),
+        stdin=subprocess.DEVNULL, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
     try:
-        proc = subprocess.run(  # nosec B603 - this tool's own sandbox.py
-            [sys.executable, "-I", "-B", me, "run", str(sc), "--work", str(sc / "work"), "--ro", str(outside),
-             "--python", sys.executable, "--report", str(report), "--", sys.executable, "-I", "-c", _INSIDE_ATTACKS,
-             str(sc / "work"), str(sc), str(outside), str(fd)],
-            capture_output=True, text=True, timeout=sb.PROBE_TIMEOUT + 60, check=False, pass_fds=(fd,),
-            stdin=subprocess.DEVNULL, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
-        rc_, out_, err_ = proc.returncode, proc.stdout, proc.stderr
+        deadline = time.monotonic() + sb.PROBE_TIMEOUT + 30
+        while not (sc / "work" / "ready").exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if (sc / "work" / "ready").exists():
+            # bwrap (the same PID after exec) and every process under it, as the host sees them.
+            held = _holders(proc.pid, str(fd_file.resolve()))
+        (sc / "work" / "go").touch()
+        out_, err_ = proc.communicate(timeout=60)
+        rc_ = proc.returncode
     except subprocess.TimeoutExpired:
-        rc_, out_, err_ = None, "", "timed out"
+        proc.kill()
+        out_, err_ = proc.communicate()
+        rc_, err_ = None, "timed out " + err_
     finally:
         os.close(fd)
+    check(held == [], f"sandbox run: neither bwrap nor anything under it holds the caller's descriptor ({held})")
+    # confine closes them as well, for the server it starts inside (a second layer).
+    cfd = os.open(fd_file, os.O_WRONLY | os.O_APPEND)
+    os.set_inheritable(cfd, True)
+    try:
+        cproc = subprocess.run(  # nosec B603 - this tool's own sandbox.py, confining a shell on this side
+            [sys.executable, "-I", "-B", me, "confine", str(lay), "--", "sh", "-c", f"echo PWNED >&{cfd}"],
+            capture_output=True, text=True, timeout=60, check=False, pass_fds=(cfd,))
+    finally:
+        os.close(cfd)
+    check(fd_file.read_bytes() == b"" and "Bad file descriptor" in cproc.stderr,
+          f"sandbox confine: closes inherited descriptors before the command ({cproc.stderr.strip()[-120:]})")
+    # The Landlock floor (ABI 6: signal and abstract-socket scopes) is enforced by run and by confine.
+    lowabi = ("import sys; sys.path.insert(0, sys.argv[1]); import sandbox; sandbox.landlock_abi = lambda: 5; "
+              "sys.exit(sandbox.main(sys.argv[2:]))")
+    for args in (["confine", str(lay), "--", "true"], ["run", str(sc), "--work", str(sc / "work"), "--python",
+                                                       sys.executable, "--", "true"]):
+        lp = subprocess.run([sys.executable, "-I", "-B", "-c", lowabi, str(pathlib.Path(me).parent), *args],  # nosec B603
+                            capture_output=True, text=True, timeout=120, check=False)
+        check(lp.returncode == 2 and "Landlock ABI 6 or newer" in lp.stderr,
+              f"sandbox {args[0]}: refuses a kernel with Landlock ABI 5 (rc {lp.returncode})")
     check(rc_ == 0, f"sandbox run: a run with a work folder passes its checks (rc {rc_}: {err_[-300:]})")
     m = re.search(r"special-file scan: (\d+) special files, none reachable", out_)
     check(m is not None and int(m.group(1)) >= 2,
@@ -1930,6 +2002,8 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
     for name, verdict in res.items():
         check(verdict != "SUCCEEDED", f"sandbox run: inside, '{name}' fails ({verdict})")
     check(fd_file.read_bytes() == b"", "sandbox run: nothing was written through a descriptor the caller left open")
+    for marker in ("ready", "go"):
+        (sc / "work" / marker).unlink(missing_ok=True)
     check(_no_traffic(lst, rfd), "sandbox run: the host socket got no connection and the host FIFO no data")
     check(sorted(x.name for x in outside.iterdir()) == ["f.fifo", "fd.txt", "s.sock", "victim.txt"]
           and sorted(x.name for x in sc.iterdir()) == ["in", "record.json", "tree", "work"]

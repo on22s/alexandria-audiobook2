@@ -483,7 +483,7 @@ def scan_summary(result: dict) -> str:
 
 
 def run_probe(argv: list[str], python: str, scratch: str, targets, sockets=(), abstract=(),
-              scan: bool = True, confined: bool = True) -> dict:
+              scan: bool = True, confined: bool = True, pass_fds=()) -> dict:
     """Run probe() inside the sandbox argv describes, through `confine` unless confined=False (a self-test's
     deliberately weak sandbox). SCRATCH is the writable work folder. Returns the result (empty if it did not run)."""
     args = {"scratch": scratch, "outside": outside_facts(), "targets": list(targets), "sockets": list(sockets),
@@ -495,7 +495,7 @@ def run_probe(argv: list[str], python: str, scratch: str, targets, sockets=(), a
     try:
         proc = subprocess.run(  # nosec B603 - bwrap with our own argv and this file
             [*argv, *inner], capture_output=True, text=True, timeout=PROBE_TIMEOUT, check=False,
-            env={"PATH": "/usr/bin:/bin"},
+            env={"PATH": "/usr/bin:/bin"}, pass_fds=tuple(pass_fds),
         )
     except subprocess.TimeoutExpired:
         sys.stderr.write(f"api_fuzz: sandbox probe did not finish in {PROBE_TIMEOUT} s\n")
