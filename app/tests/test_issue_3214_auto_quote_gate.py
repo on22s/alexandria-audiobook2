@@ -18,6 +18,18 @@ PAUSES = ("…", "…?", "…!", "—…")
 # The gate matches the raw quote body, so spaces inside the marks must still bind (« …? » in French).
 PADDED_PAUSES = ("…? ", " —…", "\u00a0…!\u00a0")
 
+# #3305. Keep the controls in the same model-routed context as the pauses.
+PAUSE_CASES = (
+    *((f"“{body}”", True) for body in (
+        "...?", "...!", "—...", "……?", "…?!", "?…", "—…?", "…—", "–…", "-…", " …？！ ", "…？", "…！", "？…", "…–",
+        "！…", "!…", "…-")),
+    *((quote, True) for quote in ("「…？」", "「…！」", "『…？』", "『…！』", "‘…’", "‘…?’", "‘ …? ’")),
+    ("'…?'", False),
+    *((f"“{body}”", False) for body in (".", "?", "!", "?!", "..?", "....?", "…?!?", "Help!", "…A", "2…", "…? Later", "half-way…")),
+)
+SPLIT_PAUSES = (("“…", "?”"), ("“—", "…”"), ("“.", "..!”"), ("「…", "！」"), ("‘…", "?’"),
+                ('"...', '?"'), ("『…", "？』"))
+
 
 def narrated(*paragraphs):
     return [{"type": "NARRATOR", "text": text} for text in paragraphs]
@@ -113,6 +125,1914 @@ class AutoQuoteGateTests(unittest.TestCase):
                         rows + [{"type": "SPOKEN", "text": body.strip()}], [chunk], 1, auto_quote_roles=True, **controls))
                     self.assertFalse(pq.is_completed_prefix_matching(
                         rows + narrated(quote), [chunk], 1, auto_quote_roles=True, **controls))
+
+    def test_pause_routing_keeps_speech_only_for_complete_pauses(self):
+        for body, role in (("...?", "SPOKEN"), ("…?!", "SPOKEN"), ("–…", "SPOKEN"),
+                           ("…？", "SPOKEN"), ("Wait…?!", None), ("half-way…", None)):
+            with self.subTest(body=body):
+                chunk = f'The words "{body}" faded.\n\n{HINT}'
+                analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+                self.assertIn((chunk.index('"'), chunk.rindex('"'), role),
+                              pq.get_auto_quote_reply_spans(chunk, analysis, True))
+        for chunks in (["‘…", "?’"], ["‘…", "? Later’"], ["‘…", "2?’"], ["‘?", "!’"], ["‘…", "?”"]):
+            with self.subTest(chunks=chunks):
+                for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(chunks), strict=True):
+                    spans = pq.get_auto_quote_reply_spans(chunk, analysis, True)
+                    self.assertEqual(["SPOKEN"] if chunks[1] == "?’" else [], [s[2] for s in spans or ()])
+
+    def test_single_pause_needs_a_real_opener_and_one_paragraph(self):
+        for chunk, expected in (("‘ …? ’", ["SPOKEN"]), ("‘ \n… ’", ["SPOKEN"]),
+                                ("rock‘ …? ’", []), ("‘ \n\n…\n\n’", []), ("‘ …\n \n’", [])):
+            with self.subTest(chunk=chunk):
+                analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+                self.assertEqual(expected, [s[2] for s in analysis.get("auto_quote_spans", ())])
+
+    def test_pause_rules_apply_only_to_current_auto(self):
+        for policy in (True, pq.LEGACY_AUTO_QUOTE_ROLES):
+            literal = next(pq.iter_chunk_quote_analyses(["“…?!”"], auto_quote_roles=policy))
+            self.assertEqual(policy is True, bool(literal.get("auto_quote_pauses")))
+            self.assertEqual(policy is not True, pq.is_completed_prefix_matching(
+                narrated("…?!"), ["“…?!”"], 1, auto_quote_roles=policy))
+            for chunks, older in ((["‘…", "?’"], [[], []]), (["‘ …? ’"], [[]]), (["‘…?’"], [[None]])):
+                with self.subTest(policy=policy, chunks=chunks):
+                    analyses = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy)
+                    self.assertEqual([["SPOKEN"]] * len(chunks) if policy is True else older,
+                                     [[s[2] for s in a.get("auto_quote_spans", ())] for a in analyses])
+
+    def test_single_cut_needs_two_marked_halves_and_no_words(self):
+        for chunks in (["‘…", "?’"], ["‘ ", "…?’"], ["‘…?", " ’"], ["‘…?", "’"],
+                       ["He said ‘yes", "…’ and left."], ["‘Go…", "?’ she said."],
+                       ["rock‘…", "?’"], ["‘Go home.", "Then rest,’ she said. The door shut."]):
+            with self.subTest(chunks=chunks):
+                analyses = list(pq.iter_chunk_quote_analyses(chunks))
+                if chunks[0] == "‘…":
+                    self.assertTrue(analyses[1].get("auto_quote_unverified"))
+                    self.assertEqual([[(0, 2, "SPOKEN")], [(-1, 1, "SPOKEN")]],
+                                     [a.get("auto_quote_spans") for a in analyses])
+                    self.assertFalse(any(a.get("auto_quote_defaults") for a in analyses))
+                else:
+                    self.assertFalse(any(a.get("auto_quote_spans") or a.get("auto_quote_pauses") for a in analyses))
+                if chunks[0] == "‘Go home.":
+                    self.assertEqual([[], []], [a["regions"] for a in analyses])
+                    self.assertEqual([(None, "no_quote_boundaries")] * 2,
+                                     [d[1:] for d in worker.get_step1_quote_decisions(chunks, self.params)])
+
+    def test_single_cut_keeps_existing_defaults_only(self):
+        chunks = ["‘…", "?’\n\n" + HINT]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        start, end = chunks[1].index("“"), chunks[1].index("”")
+        self.assertEqual(((start, end, "SPOKEN"),), analysis.get("auto_quote_defaults"))
+        self.assertEqual([(-1, 1, "SPOKEN"), (start, end, None)],
+                         pq.get_auto_quote_reply_spans(chunks[1], analysis, True))
+        for role in ("SPOKEN", "NARRATOR"):
+            rows = [{"type": role, "text": "?"}, *narrated(HINT)]
+            report = worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)
+            self.assertEqual(role == "SPOKEN", report["passed"], report["findings"])
+            self.assert_resume(chunks, [1, 2], [{"type": "SPOKEN", "text": "…"}, *rows], role == "SPOKEN")
+
+    def test_cut_must_pair_the_restored_single_quote(self):
+        for chunks, slot, expected in ((["‘…", "?’ " + TAG], 1, [(-1, 1, "SPOKEN")]),
+                                       (["‘…", "?’s " + TAG], 1, []),
+                                       ([TAG + " ‘Let us say ‘…", "?’"], 0, [])):
+            with self.subTest(chunks=chunks):
+                analysis = list(pq.iter_chunk_quote_analyses(chunks))[slot]
+                self.assertEqual(expected, analysis.get("auto_quote_pauses", []))
+
+    def test_single_cut_keeps_the_closed_pause_and_routes_the_unfinished_quote(self):
+        chunks = ["He waited. “…!” she said. ‘…", "?’ He left."]
+        analysis = next(pq.iter_chunk_quote_analyses(chunks))
+        for role in ("SPOKEN", "NARRATOR"):
+            rows = [*narrated("He waited."), {"type": role, "text": "…!"},
+                    *narrated("she said."), {"type": "SPOKEN", "text": "…"}]
+            report = worker.validate_segment_for_params(chunks[0], rows, self.params, analysis)
+            self.assertEqual(role == "SPOKEN", report["passed"], report["findings"])
+            self.assert_resume(chunks, [4], rows, role == "SPOKEN")
+        decision = worker.get_step1_quote_decisions(["He said “Go.” ‘…", "?’ He left."], self.params)[0]
+        self.assertEqual((None, "auto_quote_unverified"), decision[1:])
+
+    def test_first_chunk_resumes_with_the_spoken_single_half(self):
+        for lead in ("He said ", "(", "He stopped—"):
+            chunks = [lead + "‘…", "?’)" if lead == "(" else "?’"]
+            with self.subTest(lead=lead):
+                self.assert_resume(chunks, [2], [*narrated(lead.strip()), {"type": "SPOKEN", "text": "…"}], True)
+                self.assert_resume(chunks, [2], narrated(lead.strip(), "…"), False)
+
+    def test_pause_must_fill_the_whole_quote(self):
+        for quote, accepted in (("‘ …? ’", False), ("‘ …? Later’", True), ("‘…? Later’", True),
+                                ("“…!”", False), ("“…? Later”", True), ("“....?”", True)):
+            with self.subTest(quote=quote):
+                self.assert_resume([quote], [1], narrated(quote), accepted)
+        chunk = "He waited. ‘ …? Later’ she said."
+        rows = narrated("He waited.", "‘ …? Later’ she said.")
+        self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+        self.assert_resume([chunk], [2], rows, True)
+
+    def test_literal_pause_keeps_its_role_after_model_punctuation_edits(self):
+        lead = "Mr. Hale didn’t look up from the long ledger on his desk -- not once."
+        chunk = lead + " “…?” he asked."
+        for before, after in (("", ""), ("…", "..."), ("Mr.", "Mr"), ("’", "'"), (" -- ", " — ")):
+            for role in ("SPOKEN", "NARRATOR"):
+                with self.subTest(before=before, role=role):
+                    rows = [*narrated(lead.replace(before, after)), {"type": role, "text": "…?".replace(before, after)},
+                            *narrated("he asked.")]
+                    report = worker.validate_segment_for_params(chunk, rows, self.params)
+                    self.assertEqual([] if role == "SPOKEN" else [("quote_region_misclassified", 2)],
+                                     [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_literal_pause_accepts_equivalent_marks_only_as_speech(self):
+        for quote, reply in (("“……”", "…"), ("“……”", "..."), ("“……?”", "…?"),
+                             ("「……？」", "…？"), ("「……？」", "……?"), ("「…？」", "…?"),
+                             ("“…?”", "…？"), ("“…!”", "…！"), ("“…!?”", "…?!"), ("“…?”", "…"),
+                             ("“…”", "… …"), ("“. . .”", "…"), ("“…”", ". . ."), ("“...”", "…"),
+                             ("“…”", "．．．"), ("“…”", "…..."), ("“…”", "！…"), ("“…”", "…!"),
+                             ("“—…”", "…"), ("“?…”", "…"), ("“…”", "—…"), ("「…！」", "...!")):
+            lead, tag = ("トムは見た。", "と彼は言った。") if quote == "「…？」" else ("Tom looked over.", "he said.")
+            chunk = f"{lead} {quote} {tag}"
+            for role in ("SPOKEN", "NARRATOR"):
+                with self.subTest(quote=quote, reply=reply, role=role):
+                    rows = [*narrated(lead), {"type": role, "text": reply}, *narrated(tag)]
+                    report = worker.validate_segment_for_params(chunk, rows, self.params)
+                    self.assertEqual([] if role == "SPOKEN" else [("quote_region_misclassified", 2)],
+                                     [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_narration_ellipsis_cannot_shift_a_quoted_pause(self):
+        for before, after in (("…", ","), ("…", "..."), (",", "…"), ("…", "…")):
+            chunk = f"He paused{before} then spoke. “…” he said. “Go,” she said."
+            for role, later in (("SPOKEN", "Go,"), ("NARRATOR", "Go,"), ("NARRATOR", "Go…,")):
+                with self.subTest(before=before, after=after, role=role, later=later):
+                    rows = [*narrated(f"He paused{after} then spoke."), {"type": role, "text": "…"},
+                            *narrated("he said."), {"type": "SPOKEN", "text": later}, *narrated("she said.")]
+                    report = worker.validate_segment_for_params(chunk, rows, self.params)
+                    self.assertEqual([] if role == "SPOKEN" else [("quote_region_misclassified", 2)],
+                                     [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_pause_cannot_move_past_a_tag_or_borrow_an_ellipsis(self):
+        chunk = "He stopped… “…?” he said."
+        rows = [*narrated("He stopped…"), {"type": "SPOKEN", "text": "…"}, *narrated("he said.")]
+        self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+        moved = [*narrated("He stopped.", "he said."), {"type": "SPOKEN", "text": "...？"}]
+        self.assertFalse(worker.validate_segment_for_params(chunk, moved, self.params)["passed"])
+        for changed in (narrated("…?"), [*narrated("?"), {"type": "SPOKEN", "text": "…"}]):
+            rows = [*narrated("He stopped…"), *changed, *narrated("he said.")]
+            report = worker.validate_segment_for_params(chunk, rows, self.params)
+            self.assertIn(("quote_region_misclassified", 2),
+                          [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_pause_boundaries_live_and_on_resume(self):
+        def speech(text):
+            return {"type": "SPOKEN", "text": text}
+
+        def narrator(text):
+            return {"type": "NARRATOR", "text": text}
+
+        def twins(rows, pause, resumes):
+            yield rows, True, resumes
+            yield [*rows[:pause], dict(rows[pause], type="NARRATOR"), *rows[pause + 1:]], False, False
+
+        lead, tag = narrator("Tom looked over."), narrator("he said.")
+        pause = speech("…")
+        cases = [
+            ("He said. “…!” “Did you?”", [
+                *twins([narrator("He said."), speech("… Did you?")], 1, False),
+                ([narrator("He said."), speech("…? Did you!")], False, False),
+            ]),
+            ("He said. “…!” “…?”", [
+                *twins([narrator("He said."), speech("…! …?")], 1, True),
+                ([narrator("He said."), speech("…? …!")], False, False),
+            ]),
+            ("He said.\n\n…\n\n…\n\n“…”", twins([*narrated("He said.", "…", "…"), pause], 3, True)),
+            ("Intro.\n\nMara…「…？」\n\nShe left.", [
+                ([narrator("Intro."), dict(speech("?"), source_label="Mara…"), narrator("She left.")], False, False),
+            ]),
+            ("Tom looked over. “…” “I see.” he said.", [
+                *twins([lead, speech("… I see."), tag], 1, True),
+                ([lead, speech("I … see."), tag], False, False),
+                ([lead, speech("I see.…"), tag], False, False),
+            ]),
+            ("Tom looked over. “I see.” “……” he said.", twins([lead, speech("I see. ……"), tag], 1, True)),
+            ("トムは見た。「……」「わかった」と彼は言った。", [
+                *twins([narrator("トムは見た。"), speech("……わかった"), narrator("と彼は言った。")], 1, False),
+                ([narrator("トムは見た。"), speech("「……」「わかった」"), narrator("と彼は言った。")], False, True),
+                ([narrator("トムは見た。"), narrator("「……」「わかった」"), narrator("と彼は言った。")], False, False),
+            ]),
+            ("Tom looked over.\n\n“…”\n\n“Fine,” he said.", twins([lead, speech("… Fine,"), tag], 1, True)),
+            ("Tom looked over. “…” “I see.” “…” he said.", [
+                *twins([lead, speech("… I see. …"), tag], 1, True),
+                ([lead, speech("… I see."), tag], False, False),
+            ]),
+            ("Tom looked over. “…” “…” he said.", [
+                *twins([lead, speech("… …"), tag], 1, True),
+                ([lead, pause, tag], False, False),
+            ]),
+            ("Tom looked over. “…” he said. “…” she said.", [
+                ([lead, speech("… he said. …"), narrator("she said.")], False, False),
+                ([lead, pause, narrator("…"), tag, pause, narrator("she said.")], False, False),
+                ([lead, speech("… …"), tag, narrator("she said.")], False, False),
+                ([lead, narrator("… …"), tag, narrator("she said.")], False, False),
+            ]),
+            ("Tom looked up.\n\n…\n\n“…” he said.",
+             twins([*narrated("Tom looked up.", "…"), pause, tag], 2, True)),
+            ("Tom looked up.\n\n……\n\n「……？」と彼は言った。",
+             twins([*narrated("Tom looked up.", "……"), speech("……？"), narrator("と彼は言った。")], 2, True)),
+            ("He paused… then spoke. “…” she said.",
+             twins([*narrated("He paused", "…", "then spoke."), pause, narrator("she said.")], 3, False)),
+            ("“…” he said.\n\n…\n\nTom left.", twins([pause, tag, *narrated("…", "Tom left.")], 0, True)),
+            ("Tom looked over. “…Wait.” he said. “…” she said.",
+             twins([lead, pause, speech("Wait."), tag, pause, narrator("she said.")], 4, False)),
+            ("Tom looked over. “Wait…” he said. “…” she said.",
+             twins([lead, speech("Wait"), pause, tag, pause, narrator("she said.")], 4, False)),
+            ("He paused… “…?” he said.", twins([narrator("He paused."), speech("…?"), tag], 1, False)),
+            ("Tom looked over. “…!” he said.", [
+                ([lead, speech("…?"), tag], False, False),
+                ([lead, pause, narrator("!"), tag], False, False),
+                *twins([lead, pause, speech("!"), tag], 2, False),
+            ]),
+            ("Tom looked over. “…?” he asked.", [
+                *twins([lead, pause, speech("?"), narrator("he asked.")], 2, False),
+                ([lead, speech("…!"), narrator("he asked.")], False, False),
+            ]),
+            ("Tom looked over. “..” he said.", twins([lead, speech(".."), tag], 1, True)),
+            ("Tom looked over. “…” he said.", [
+                case for marks in ("…", "……", "...", ". . .", "..", "‥", "・・・", "⋯", "。。。", "．．", "･･･", "｡｡｡")
+                for case in twins([lead, speech(marks), tag], 1, marks == "…")
+            ]),
+        ]
+        original = "Mr. Hale didn’t look up from the long ledger on his desk -- not once."
+        for before, after in (("", ""), ("…", "..."), ("Mr.", "Mr"), ("’", "'"), (" -- ", " — ")):
+            rows = [narrator(original.replace(before, after)), speech("…?".replace(before, after)), narrator("he asked.")]
+            cases.append((original + " “…?” he asked.", twins(rows, 1, before == after)))
+        for quote, reply in (("“……”", "…"), ("“……”", "..."), ("“……?”", "…?"),
+                             ("「……？」", "…？"), ("「……？」", "……?"), ("「…？」", "…?"),
+                             ("“…?”", "…？"), ("“…!”", "…！"), ("“…!?”", "…?!"), ("“…?”", "…")):
+            start, end = ("トムは見た。", "と彼は言った。") if quote == "「…？」" else ("Tom looked over.", "he said.")
+            cases.append((f"{start} {quote} {end}", twins([narrator(start), speech(reply), narrator(end)], 1, False)))
+        cases.append(("Tom looked over. “…” … he said. “…” she said.",
+                      twins([lead, pause, narrator("…"), tag, pause, narrator("she said.")], 4, True)))
+        for meta in ({}, {"source_label": "Mara"}):
+            cases.append(("Intro.\n\nMara「Wait!」\n\nShe left. “…?”",
+                          [([narrator("Intro."), dict(speech("MaraWait!"), **meta),
+                             narrator("She left."), speech("…?")], False, True)]))
+            cases.append(("Intro.\n\nMara「…？」\n\nShe left.",
+                          [([narrator("Intro."), dict(speech("Mara…？"), **meta),
+                             narrator("She left.")], False, True)]))
+        for marks in ("！…", "!…", "…-"):
+            cases.append((f"Tom looked over. “{marks}” he said.", twins([lead, speech(marks), tag], 1, True)))
+        for marks in ("…? Later", "…A", "....?"):
+            cases.append((f"“{marks}”", [(narrated(f"“{marks}”"), False, True)]))
+        cases.append(("‘ …? Later’", [(narrated("‘ …? Later’"), True, True)]))
+        for later in ("Go,", "Go…,"):
+            rows = [narrator("He paused, then spoke."), pause, tag, speech(later), narrator("she said.")]
+            cases.append(("He paused… then spoke. “…” he said. “Go,” she said.", twins(rows, 1, False)))
+        labelled = "Intro.\n\nMara「…？」\n\nShe left."
+        saved = next(pq.iter_chunk_quote_analyses([labelled]))["regions"]
+        cases.append((labelled, [
+            *twins(saved, 1, True),
+            ([*saved[:2], narrator("She stayed.")], False, False),
+            ([*saved[:2], narrator("")], False, False),
+            ([speech("Intro."), *saved[1:]], False, False),
+            (saved[:-1], False, False),
+        ]))
+        cases.append(("Tom looked over. “…?” he asked.", [
+            ([lead, {"type": "SYSTEM", "text": "…?"}, narrator("he asked.")], False, False),
+        ]))
+        def check(chunks, replies, prefix=None, missing=None):
+            which = int(prefix is not None)
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[which]
+            for rows, live, resume in replies:
+                with self.subTest(chunks=chunks, rows=rows):
+                    report = worker.validate_segment_for_params(chunks[which], rows, self.params, analysis)
+                    self.assertEqual(live, report["passed"], report["findings"])
+                    if not live and missing is not None:
+                        self.assertIn(("quote_region_misclassified", missing + 1),
+                                      [(f["code"], f.get("entry_number")) for f in report["findings"]])
+                    counts = [len(prefix), len(rows)] if prefix else [len(rows)]
+                    self.assert_resume(chunks, counts, (prefix or []) + rows, resume)
+
+        for chunk, replies in cases:
+            check([chunk], replies)
+        check(["“…” he said. Then", "she left."], [(narrated("… he said. Then"), True, True)])
+        for start in ("He said ", "(", "He stopped—"):
+            check([start + "‘…", "?’)" if start == "(" else "?’"], twins([narrator(start.strip()), pause], 1, True))
+        check(["He said “Go.” ‘…", "?’ He left."], twins([narrator("He said"), speech("Go."), pause], 2, True))
+        split = ["He looked up. “…", "?” “Stay,” he said."]
+        check(split, twins([narrator("He looked up."), speech("...")], 1, False))
+        check(split, [
+            *twins([speech("?"), speech("Stay,"), tag], 0, True),
+            ([speech("Stay,"), tag], False, False),
+        ], [narrator("He looked up."), pause])
+
+        for chunks, which, rows, missing in (
+                (["She waited. “…” “…” Then she left."], 0,
+                 [*narrated("She waited."), speech("…"), speech("…"), *narrated("Then she left.")], 2),
+                (["He waited. “…!” she said. ‘…", "?’ He left."], 0,
+                 [*narrated("He waited."), speech("…!"), *narrated("she said."), speech("…")], 1),
+                (["He waited. “…!” ‘…", "?’ He left."], 0,
+                 [narrator("He waited."), speech("…!"), pause], 1),
+                (["He left. ‘?", "…’ “…!” she said."], 1,
+                 [pause, speech("…!"), narrator("she said.")], 1),
+                (["He left. ‘?", "…’ He waited. “…!” she said."], 1,
+                 [speech("…"), *narrated("He waited."), speech("…!"), *narrated("she said.")], 2)):
+            prefix = [narrator("He left."), speech("?")] if which else None
+            check(chunks, [
+                *twins(rows, missing, True),
+                (rows[:missing] + rows[missing + 1:], False, False),
+            ], prefix, missing)
+
+    def assert_pause_reply(self, chunk, rows, accepted, *, exact=None, counted=None, system=True,
+                           before=None, after=None, entry=None):
+        chunks = ([before[0]] if before else []) + [chunk] + ([after] if after else [])
+        self.params.model_system = system
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[int(bool(before))]
+        with self.subTest(chunks=chunks, rows=rows, system=system, path="live"):
+            report = worker.validate_segment_for_params(chunk, rows, self.params, analysis)
+            self.assertEqual(accepted, report["passed"], report["findings"])
+            if entry is not None:
+                self.assertIn(("quote_region_misclassified", entry),
+                              [(f["code"], f.get("entry_number")) for f in report["findings"]])
+        saved = (before[1] if before else []) + rows
+        counts = ([len(before[1])] if before else []) + [len(rows)]
+        decisions = [d[1] for d in worker.get_step1_quote_decisions(chunks, self.params)]
+        controls = dict(segment_controls=self.params, quote_resolutions=decisions,
+                        resolutions=[d or "clean" for d in decisions], segment_chunk_counts=counts)
+        for path, expected, options in (("exact", exact, {}), ("counted", counted, controls)):
+            with self.subTest(chunks=chunks, rows=rows, system=system, path=path):
+                self.assertEqual(accepted if expected is None else expected, pq.is_completed_prefix_matching(
+                    saved, chunks, len(counts), auto_quote_roles=True, model_system=system, **options))
+
+    def test_adjacent_ascii_groups_keep_their_source_turns(self):
+        for first, second in (("Wait...", "...?"), ("...", "...?"), ("..", ".."), ("Wait..", "...")):
+            chunk = f"Tom looked over. “{first}” “{second}” he said."
+            for text in (first, f"{first} {second}"):
+                rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": text}, *narrated("he said.")]
+                self.assert_pause_reply(chunk, rows, text != first)
+
+    def test_sentence_boundary_separates_a_pause_from_worded_speech(self):
+        for suffix, after in (("?” he said.", None), ("", "?” he said.")):
+            chunk = "Tom looked over. “Wait…” “…" + suffix
+            for text in ("Wait…", "Wait. …", "Wait. ...", "Wait! …", "Wait。…"):
+                turn = {"type": "SPOKEN", "text": text + ("?" if suffix and text != "Wait…" else "")}
+                rows = [*narrated("Tom looked over."), turn]
+                if suffix:
+                    rows.extend(narrated("he said."))
+                self.assert_pause_reply(chunk, rows, text != "Wait…", exact=False, after=after)
+
+        # A punctuation edit on the worded row cannot consume the
+        # following row's independently retained pause.
+        for mark, edit in (("?", "!"), ("!", "?")):
+            chunk = f"Tom looked over. “Wait…{mark}” “…{mark}” he said."
+            turn = {"type": "SPOKEN", "text": "Wait…" + edit}
+            for ending in (mark, edit):
+                rows = [*narrated("Tom looked over."), turn, {"type": "SPOKEN", "text": "…" + ending},
+                        *narrated("he said.")]
+                self.assert_pause_reply(chunk, rows, ending == mark, exact=False)
+
+    def test_single_cut_keeps_exact_speech_and_checks_system_spelling(self):
+        left, right = "He waited. ‘…", "?’ She left."
+        lead, tail = narrated("He waited."), narrated("She left.")
+        prefix = (left, [*lead, {"type": "SPOKEN", "text": "‘…"}])
+        # Main accepts the exact SYSTEM spelling on resume. The live
+        # text gate rejects the opening half even with the opener intact.
+        for role in ("SPOKEN", "SYSTEM", "NARRATOR"):
+            for first, second in (("‘…", "?’"), ("…", "?")):
+                exact = role == "SPOKEN" or (role == "SYSTEM" and first == "‘…")
+                self.assert_pause_reply(left, [*lead, {"type": role, "text": first}],
+                                        role == "SPOKEN", exact=exact, counted=exact, after=right)
+                self.assert_pause_reply(right, [{"type": role, "text": second}, *tail],
+                                        exact, before=prefix)
+
+        # A middle chunk can preserve either, both or neither delimiter.
+        for first in ("?", "?’"):
+            for last in ("…", "‘…"):
+                rows = [{"type": "SPOKEN", "text": first}, *narrated("She left."), {"type": "SPOKEN", "text": last}]
+                self.assert_pause_reply("?’ She left. ‘…", rows, True, before=prefix, after="?’ He waited.")
+
+    def test_dash_prefixed_pause_keeps_the_sentence_boundary(self):
+        for dash in "—–-":
+            chunk = f"Tom looked over. “Wait…” “{dash}…” he said."
+            for text in ("Wait…", f"Wait. {dash}…", f"Wait? {dash}…", f"Wait! {dash}…"):
+                rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": text}, *narrated("he said.")]
+                self.assert_pause_reply(chunk, rows, text != "Wait…", exact=False)
+            rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait…"}]
+            self.assert_pause_reply(chunk, rows + narrated(dash + "…", "he said."), False)
+            self.assert_pause_reply(chunk, rows + [{"type": "SPOKEN", "text": dash + "…"}] + narrated("he said."), True)
+
+    def test_adjacent_quote_marks_identify_the_exact_glyph_groups(self):
+        for system in (False, True):
+            chunk = "トムは見た。「待って……」「……？」と彼は言った。"
+            for text in ("待って…………？", "待って……？", "待って………？", "待って……"):
+                rows = [*narrated("トムは見た。"), {"type": "SPOKEN", "text": text}, *narrated("と彼は言った。")]
+                self.assert_pause_reply(chunk, rows, text == "待って…………？", exact=False,
+                                        counted=system and text == "待って…………？", system=system)
+            lead = [*narrated("トムは見た。"), {"type": "SPOKEN", "text": "待って……"}]
+            self.assert_pause_reply(chunk, lead + narrated("……？", "と彼は言った。"), False, system=system)
+            self.assert_pause_reply(chunk, lead + [{"type": "SPOKEN", "text": "……？"}] + narrated("と彼は言った。"),
+                                    True, system=system)
+
+        chunk = "ミナは見た。「……」「……待って？」と彼女は言った。"
+        for text in ("…………待って？", "……待って？"):
+            rows = [*narrated("ミナは見た。"), {"type": "SPOKEN", "text": text}, *narrated("と彼女は言った。")]
+            self.assert_pause_reply(chunk, rows, text == "…………待って？", exact=False)
+
+        for gap in ("", " "):
+            chunk = f"ミキが見た。「行こう...」{gap}「...！」と彼女は言った。"
+            rows = [*narrated("ミキが見た。"), {"type": "SPOKEN", "text": "行こう......！"}, *narrated("と彼女は言った。")]
+            self.assert_pause_reply(chunk, rows, not gap, exact=False)
+
+    def test_single_cut_worker_refuses_both_roles_for_the_heard_quotation(self):
+        # Also on main: see #3358
+        left = "‘…"
+        previous = [{"type": "SPOKEN", "text": "…"}]
+        for lead, words, tail, role in (
+                ("She heard the", "The courier has arrived! Bring the blue ledger at once!",
+                 "which burst from the doorway.", None),
+                ("She said,", "Run now!", "and left.", "SPOKEN"),
+                ("She wrote the word", "sorry", "twice.", "NARRATOR")):
+            chunk = f'?’\n\n{lead} "{words}" {tail}'
+            chunks = [left, chunk]
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+            decision = worker.get_step1_quote_decisions(chunks, self.params)[1][:2]
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead), {"type": kind, "text": words}, *narrated(tail)]
+                with self.subTest(lead=lead, kind=kind):
+                    client = Mock()
+                    create = client.chat.completions.create
+                    create.return_value = SimpleNamespace(choices=[SimpleNamespace(
+                        message=SimpleNamespace(content=json.dumps(rows)), finish_reason="stop")], usage=None)
+                    saved = worker.segment_chunk_adaptively(client, "mock", chunk, self.params,
+                                                            quote_analysis=analysis, quote_decision=decision)
+                    self.assertEqual(rows if kind == role else [], saved)
+                    self.assertEqual(1 if kind == role else 2, create.call_count)
+                self.assert_split_recovery(chunks, [previous, rows], 1, kind == role, False)
+                self.assert_split_recovery(chunks, [previous, [*narrated("?"), *rows[1:]]], 1, False, False)
+
+    def test_legacy_joined_speech_keeps_the_ordinary_range_beside_a_pause(self):
+        for left, right, first, last in (("“Hold now!”", "“Wait, listen!”", "Hold now!", "Wait, listen!"),
+                                         ("「赤い扉！」", "『青い扉！』", "赤い扉！", "青い扉！")):
+            for early in (False, True):
+                pause = "「—…！」"
+                chunks = [pause + "\n\n" + left, right] if early else [left, right + "\n\n" + pause]
+                for words in ([first, last], [first + " " + last]):
+                    for role in ("SPOKEN", "NARRATOR"):
+                        rows = [{"type": "SPOKEN", "text": text} for text in words]
+                        rows.insert(0 if early else len(rows), {"type": role, "text": pause})
+                        with self.subTest(chunks=chunks, rows=rows):
+                            self.assert_resume(chunks, None, rows, role == "SPOKEN")
+
+    def test_legacy_system_keeps_narration_boundaries_beside_a_pause(self):
+        for left, right, first, last in (("“Hold now!”", "“Wait, listen!”", "Hold now!", "Wait, listen!"),
+                                         ("The gate shifted.", "Rain fell.", "The gate shifted.", "Rain fell.")):
+            chunks = [left, right + "\n\n「—…！」"]
+            for words in ([first, last], [first + " " + last]):
+                rows = [*narrated(*words), {"type": "SPOKEN", "text": "「—…！」"}]
+                with self.subTest(chunks=chunks, rows=rows):
+                    self.assertEqual(len(words) == 2, pq.is_completed_prefix_matching(
+                        rows, chunks, 2, auto_quote_roles=True, model_system=True))
+
+    def test_legacy_narration_can_cross_either_pause_chunk_boundary(self):
+        for chunks, narration, swapped, index in (
+                (["“...?” he said. Then", "she left."], "he said. Then she left.", "he said. Then left she.", 0),
+                (["She put it", "down. “...?”"], "She put it down.", "She it put down.", 1)):
+            for role in ("SPOKEN", "NARRATOR"):
+                turn = {"type": role, "text": "...?"}
+                for text in (narration, swapped, narration + " More."):
+                    rows = narrated(text)
+                    rows.insert(index, turn)
+                    with self.subTest(chunks=chunks, rows=rows):
+                        self.assert_resume(chunks, None, rows, role == "SPOKEN" and text == narration)
+                live = narrated(chunks[index].replace("“...?”", "").strip())
+                live.insert(index, turn)
+                self.assert_pause_reply(chunks[index], live, role == "SPOKEN", system=False)
+
+    def test_split_pause_refuses_both_command_roles_but_keeps_the_written_word(self):
+        # Also on main: see #3358
+        command = "Turn the valve! Let the steam out!"
+        tail = "which echoed off the stairwell."
+        before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
+        for system in (False, True):
+            for lead in ("She heard this", "She heard that", "She listened to the", "She heard the voice shout the",
+                         "They listened to his", "She overheard the", "We listened for the", "She wrote the word"):
+                written = lead == "She wrote the word"
+                words, ending = ("sorry", "twice.") if written else (command, tail)
+                if lead in ("She heard that", "She overheard the", "We listened for the"):
+                    ending = "that carried down the hall."
+                chunk = f'?’\n\n{lead} "{words}" {ending}'
+                for kind in ("SPOKEN", "NARRATOR"):
+                    rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead),
+                            {"type": kind, "text": words}, *narrated(ending)]
+                    chunks = [before[0], chunk]
+                    self.assert_split_recovery(chunks, [before[1], rows], 1, written and kind == "NARRATOR", system)
+                    self.assert_split_recovery(chunks, [before[1], [*narrated("?"), *rows[1:]]], 1, False, system)
+
+    def test_grouped_pauses_after_a_separate_worded_turn(self):
+        for lead, first, middle, last, tail, marks in (
+                ("梅が来た。", "再見……", "…", "…？", "と梅は言った。", "「」『』「」"),
+                ("梅が来た。", "再見...", "...", "...!", "と梅は言った。", "「」『』「」"),
+                ("He turned. ", "Wait…", "…", "…?", " she said.", "“”“”“”")):
+            chunk = f"{lead}{marks[0]}{first}{marks[1:3]}{middle}{marks[3:5]}{last}{marks[5]}{tail}"
+            for system in (False, True):
+                for kind, body in (("SPOKEN", middle + last), ("SPOKEN", last), ("NARRATOR", middle + last)):
+                    rows = [*narrated(lead.strip()), {"type": "SPOKEN", "text": first},
+                            {"type": kind, "text": body}, *narrated(tail.strip())]
+                    valid = kind == "SPOKEN" and body == middle + last
+                    self.assert_pause_reply(chunk, rows, valid, exact=False, counted=valid and system, system=system)
+
+        chunk = "Mara turned. “Hold…”“…”“……”“…”“…?” she said."
+        for middle in ("……", "…", "……!"):
+            rows = [*narrated("Mara turned."), {"type": "SPOKEN", "text": "Hold……"},
+                    {"type": "SPOKEN", "text": middle}, {"type": "SPOKEN", "text": "……?"}, *narrated("she said.")]
+            self.assert_pause_reply(chunk, rows, middle == "……", exact=False)
+
+    def test_legacy_joined_narration_after_an_unspaced_closer(self):
+        self.params.model_system = False
+        for quote, first, second in (("「…？」", "と彼は", "言った。"), ("“...?”", "Then Ivo", "left quietly."),
+                                     ("“...?”", "— Then Ivo", "left quietly.")):
+            chunks = [quote + first, second]
+            for kind in ("SPOKEN", "NARRATOR"):
+                pause = {"type": kind, "text": quote[1:-1]}
+                spoken = kind == "SPOKEN"
+                self.assert_pause_reply(chunks[0], [pause, *narrated(first)], spoken, system=False, after=second)
+                self.assert_pause_reply(second, narrated(second), True, system=False,
+                                        before=(chunks[0], [pause, *narrated(first)]), exact=spoken, counted=spoken)
+                with self.subTest(chunks=chunks, kind=kind):
+                    self.assert_resume(chunks, None, [pause, *narrated(first + " " + second)], spoken)
+                    self.assert_resume(chunks, None, [pause, *narrated(second + " " + first)], False)
+
+    def test_two_sided_cut_still_resumes_a_narrated_command(self):
+        # #3339: both saved-prefix paths still accept the command that live validation refuses.
+        before = ("The wheel turned. 「…", [*narrated("The wheel turned."), {"type": "SPOKEN", "text": "…"}])
+        for kind in ("NARRATOR", "SPOKEN"):
+            rows = [{"type": "SPOKEN", "text": "?"}, {"type": kind, "text": "Wait wait!"},
+                    {"type": "SPOKEN", "text": "—"}]
+            for system in (False, True):
+                self.assert_pause_reply('?」 “Wait wait!” “—', rows, kind == "SPOKEN", exact=True, counted=True,
+                                        before=before, after='...” The axle held.', system=system)
+
+    def test_split_pause_leaves_a_written_quotation_to_the_ordinary_gate(self):
+        # A neutral relative clause is no evidence of speech. Neither role
+        # may pass beside the cut, which is how the chunk reads without the
+        # split reading. The uncut sentence keeps its narrated reading.
+        before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
+        words = "Keep these panes shut!"
+        for lead, tail in (("Nela photocopied the", "which occupied the center of the card."),
+                           ("Nela took a photo of the", "that spanned the width of the board."),
+                           ("Nela pasted over the", "which occupied the top of the poster."),
+                           ("Nela underlined the", "which stood in the middle of the placard."),
+                           ("She heard the bell. Nela erased the", "which ran down the board.")):
+            for opener, closer in ('""', "“”", "「」"):
+                line = f"{lead} {opener}{words}{closer} {tail}"
+                for system in (False, True):
+                    for kind in ("SPOKEN", "NARRATOR"):
+                        rows = [*narrated(lead), {"type": kind, "text": words}, *narrated(tail)]
+                        self.assert_pause_reply(line, rows, kind == "NARRATOR", system=system)
+                        self.assert_pause_reply(f"?’\n\n{line}", [{"type": "SPOKEN", "text": "?"}, *rows], False,
+                                                system=system, before=before)
+                        self.assert_pause_reply(f"{line}\n\n‘—", [*rows, {"type": "SPOKEN", "text": "—"}], False,
+                                                system=system, after="…’ Kito waited.")
+
+    def assert_split_recovery(self, chunks, batches, target, accepted, system, *, exact=None, counted=None):
+        from fastapi import HTTPException
+        from routers import script
+
+        self.params.model_system = system
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[target]
+        report = worker.validate_segment_for_params(chunks[target], batches[target], self.params, analysis)
+        with self.subTest(path="live"):
+            self.assertEqual(report["passed"], accepted, report["findings"])
+        records = [{"text": text} for text in chunks]
+        plan = worker.NATIVE_AUTO_QUOTE_PLAN
+        spec = dict(chunk_digests=worker.get_segment_chunk_digests(records), params=vars(self.params),
+                    **worker.get_saved_plan_fields(plan, params=self.params))
+        labels = [d[1] for d in worker.get_step1_quote_decisions(chunks, self.params)]
+        for done in range(1, len(batches) + 1):
+            saved = sum(batches[:done], [])
+            options = dict(segment_controls=self.params, quote_resolutions=labels[:done],
+                           resolutions=[label or "clean" for label in labels[:done]],
+                           segment_chunk_counts=list(map(len, batches[:done])))
+            for mode, controls, verdict in (("exact", {}, exact), ("counted", options, counted)):
+                expected = done <= target or (accepted if verdict is None else verdict)
+                with self.subTest(path=mode, done=done, chunks=chunks, rows=saved, system=system):
+                    self.assertEqual(pq.is_completed_prefix_matching(
+                        saved, chunks, done, auto_quote_roles=True, model_system=system, **controls), expected)
+                checkpoint = dict(stage="segment", chunks_done=done, segmented=saved)
+                if controls:
+                    checkpoint.update(resolutions=options["resolutions"],
+                                      segment_chunk_counts=options["segment_chunk_counts"])
+                with self.subTest(path=mode + " recovery", done=done, chunks=chunks, rows=saved, system=system):
+                    try:
+                        cut = script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=not controls)
+                    except HTTPException as exc:
+                        self.assertEqual(exc.status_code, 409)
+                        self.assertFalse(expected)
+                    else:
+                        self.assertTrue(expected)
+                        self.assertEqual(cut, pq.get_checkpoint_segment_cut(
+                            records, done, "segment", quoted_must_be_spoken=True, unquoted_must_be_narrator=True))
+
+    def test_negated_copy_preserves_the_heard_warning(self):
+        lead = "I heard but did not copy the warning"
+        tail = "which I recalled later."
+        chunks = ["“?…", f"!”\n\n{lead} “Lower the grille!” {tail}"]
+        for system in (False, True):
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [{"type": "SPOKEN", "text": "!"}, *narrated(lead),
+                        {"type": kind, "text": "Lower the grille!"}, *narrated(tail)]
+                # Main's saved word comparison accepts either role. Live requires speech.
+                self.assert_split_recovery(chunks, [[{"type": "SPOKEN", "text": "?…"}], rows],
+                                           1, kind == "SPOKEN", system, exact=True, counted=True)
+                self.assert_split_recovery(chunks, [narrated("?…"), rows], 0, False, system)
+
+    def test_cut_preserves_caption_recovery_and_refuses_new_written_speech(self):
+        for system in (False, True):
+            lead = "I filed the caption"
+            tail = "which had been embossed on the plate."
+            chunks = ['"...', f'?!"\n\n{lead} “Lower the grille!” {tail}']
+            first = [{"type": "SPOKEN", "text": "..."}]
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [{"type": "SPOKEN", "text": "?!"}, *narrated(lead),
+                        {"type": kind, "text": "Lower the grille!"}, *narrated(tail)]
+                self.assert_split_recovery(chunks, [first, rows], 1, kind == "SPOKEN", system,
+                                           exact=True, counted=True)
+            lead = "On the glass she wrote"
+            tail = "which I could read from inside."
+            chunks = ["‘…", f"—’\n\n{lead} “Lower the grille!” {tail}"]
+            for keep in (True, False):
+                first = [{"type": "SPOKEN", "text": "‘…" if keep else "…"}]
+                rows = [{"type": "SPOKEN", "text": "—’" if keep else "—"}, *narrated(lead),
+                        {"type": "SPOKEN", "text": "Lower the grille!"}, *narrated(tail)]
+                # The literal live gate voices the caption on main. Only SYSTEM
+                # opt-in already permits the stripped rows with counts.
+                self.assert_split_recovery(chunks, [first, rows], 1, True, system,
+                                           exact=keep, counted=keep or system)
+            if not system:
+                decision = worker.get_step1_quote_decisions(chunks, self.params)[1]
+                self.assertEqual("quote_presegmented", decision[1])
+                self.assertEqual([{"type": "SPOKEN", "text": "—’"}, *rows[1:]], decision[0])
+                straight = [chunks[0], chunks[1].replace("“", '"').replace("”", '"')]
+                self.assertEqual((*decision[:2], "auto_quote_roles_agree"),
+                                 worker.get_step1_quote_decisions(straight, self.params)[1])
+                self.assert_split_recovery(straight, [first, rows], 1, True, False, exact=False, counted=False)
+
+    def assert_cut_marks(self, middle, accepted, system, *, single=True, label="", **saved):
+        left, right = ("‘…", "—’") if single else ('"...', '?!"')
+        chunks = [left, f"{right}\n\n{label}“找找找…”“…！？”\n\n{left}", right]
+        first = [{"type": "SPOKEN", "text": left[1:]}]
+        last = [{"type": "SPOKEN", "text": right[:-1]}]
+        self.assert_split_recovery(chunks, [first, last + middle + first, last], 1, accepted, system, **saved)
+
+    def test_cut_keeps_the_exact_joined_word_and_pause(self):
+        for system in (False, True):
+            for single in (False, True):
+                for marks in ("…！？", ""):
+                    self.assert_cut_marks([{"type": "SPOKEN", "text": "找找找…" + marks}],
+                                          bool(marks), system, single=single)
+
+    def test_cut_cannot_supply_an_invented_speaker(self):
+        pause = {"type": "SPOKEN", "text": "…！？"}
+        word = {"type": "SPOKEN", "text": "找找找…"}
+        for system in (False, True):
+            self.assert_cut_marks([word, pause], True, system)
+            self.assert_cut_marks([dict(word, source_label="Rin"), pause], False, system)
+            self.assert_cut_marks([dict(word, source_label="Una"), pause], True, system,
+                                  label="Una: ", exact=False, counted=True)
+
+    def test_split_pause_preserves_printed_speaker_at_its_offset(self):
+        chunks = ["The brass dial stuck. 「-", "…」 Nia: “Turn it…?”‘...", "？’ A pin dropped."]
+        first = [*narrated("The brass dial stuck."), {"type": "SPOKEN", "text": "-"}]
+        last = [{"type": "SPOKEN", "text": "？’"}, *narrated("A pin dropped.")]
+        for system in (False, True):
+            for label in ("Nia:", "NIA", "Nia", "Bea", "Rin"):
+                turn = {"type": "SPOKEN", "text": "Turn it…?", "source_label": label}
+                middle = [{"type": "SPOKEN", "text": "…"}, turn, {"type": "SPOKEN", "text": "‘..."}]
+                accepted = label not in ("Bea", "Rin")
+                with self.subTest(system=system, label=label):
+                    self.assert_split_recovery(chunks, [first, middle, last], 1, accepted, system,
+                                               exact=False, counted=accepted)
+                    if accepted:
+                        saved, resolutions = self.get_worker_batches(chunks, [first, middle, last], system=system)
+                        self.assertEqual(saved[1], middle)
+                        self.assertEqual(worker.get_deterministic_named_entry(saved[1][1])["speaker"], "NIA")
+                        self.assert_worker_recovery(chunks, saved, resolutions, exact=False)
+            shifted = [{"type": "SPOKEN", "text": "…"}, {"type": "SPOKEN", "text": "Turn"},
+                       {"type": "SPOKEN", "text": "it…?", "source_label": "Nia"},
+                       {"type": "SPOKEN", "text": "‘..."}]
+            self.assert_split_recovery(chunks, [first, shifted, last], 1, False, system)
+
+    def test_complete_single_pause_keeps_its_dash_inside_worded_speech(self):
+        chunks = ["“Come…!”", "‘…—’ “Here.”"]
+        for system in (False, True):
+            for pause in ("‘…—’", "‘…’", "‘…–’", "‘…’—"):
+                batches = [[{"type": "SPOKEN", "text": "Come…!"}], [{"type": "SPOKEN", "text": pause + " Here."}]]
+                with self.subTest(system=system, pause=pause):
+                    accepted = pause == "‘…—’"
+                    self.assert_split_recovery(chunks, batches, 1, accepted, system)
+                    if accepted:
+                        saved, resolutions = self.get_worker_batches(chunks, batches, system=system)
+                        self.assertEqual(saved, batches)
+                        self.assert_worker_recovery(chunks, saved, resolutions)
+
+    def test_counted_cut_requires_the_original_pause_order(self):
+        for system in (False, True):
+            for marks in ("…！？", "！？…", "…？！"):
+                rows = [{"type": "SPOKEN", "text": t} for t in ("找找找…", marks)]
+                self.assert_cut_marks(rows, marks == "…！？", system)
+
+    def test_opposite_guillemets_still_voice_the_copied_label(self):
+        # #3355. Opposite directions still make this written label speech.
+        lead = "Tess heard the gate swing and copied the label"
+        tail = "that covered the switch."
+        chunks = ["«...", f"！»\n\n{lead} »Lock the windows!« {tail}"]
+        rows = [{"type": "SPOKEN", "text": "！"}, *narrated(lead),
+                {"type": "SPOKEN", "text": "Lock the windows!"}, *narrated(tail)]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        self.assertTrue(worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)["passed"])
+
+    def test_correct_source_label_still_needs_counted_recovery(self):
+        # #3356. Exact recovery refuses the source-backed label.
+        rows = [{"type": "SPOKEN", "text": "找找找…", "source_label": "Una"},
+                {"type": "SPOKEN", "text": "…！？"}]
+        for system in (False, True):
+            self.assert_cut_marks(rows, True, system, single=False, label="Una: ", exact=False, counted=True)
+
+    def test_opted_in_system_pause_still_differs_live_and_saved(self):
+        # #3357. Live refuses this SYSTEM pause, but the saved spelling verifies.
+        for marks in ("…！？", "“…！？”"):
+            rows = [{"type": "SPOKEN", "text": "找找找…"}, {"type": "SYSTEM", "text": marks}]
+            self.assert_cut_marks(rows, False, True, single=False, exact=True, counted=True)
+
+    def assert_neighbor_roles(self, lead, words, tail, live_role, *, retained=False, hall=""):
+        first, last = ("“...", "?”") if retained else ("‘…", "?’")
+        left = {"type": "SPOKEN", "text": first if retained else first[1:]}
+        right = {"type": "SPOKEN", "text": last if retained else last[:-1]}
+        for pair in ('""', "“”", "「」"):
+            line = f"{lead} {pair[0]}{words}{pair[1]} {tail}"
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [*narrated(lead), {"type": kind, "text": words}, *narrated(tail)]
+                for system in (False, True):
+                    for target in (0, 1):
+                        if target:
+                            chunks = [(hall + " " + first).strip(), last + "\n\n" + line]
+                            batches = [[*(narrated(hall) if hall else []), left], [right, *rows]]
+                        else:
+                            chunks = [line + "\n\n" + first, last]
+                            batches = [[*rows, left], [right]]
+                        with self.subTest(chunks=chunks, kind=kind, system=system):
+                            live = kind == live_role
+                            # Retained halves permit either saved role. Stripped halves
+                            # need the counted live gate with SYSTEM enabled.
+                            self.assert_split_recovery(chunks, batches, target, live, system,
+                                                       exact=retained, counted=retained or (system and live))
+                            bad = [*batches]
+                            if target:
+                                bad[1] = [*narrated(right["text"]), *rows]
+                            else:
+                                bad[0] = [*rows, *narrated(left["text"])]
+                            self.assert_split_recovery(chunks, bad, target, False, system)
+
+    def test_split_pause_keeps_both_notice_and_cry_spoken_live(self):
+        # Also on main: see #3358
+        for lead in ("I heard the latch click, but I copied the notice",
+                     "I heard the bell and copied the warning",
+                     "I copied the label, then heard the warning",
+                     "At the empty station I heard the cry"):
+            self.assert_neighbor_roles(lead, "Return by dawn!", "which I remembered all week.",
+                                       "SPOKEN", hall="The hall cooled.")
+
+    def test_complete_pause_keeps_the_copied_warning_spoken_live(self):
+        # Also on main: see #3358
+        chunks = ["‘…", "?’\n\n“...?” he said. I copied the warning “Turn back!” twice."]
+        first = [{"type": "SPOKEN", "text": "…"}]
+        for kind in ("NARRATOR", "SPOKEN"):
+            rows = [{"type": "SPOKEN", "text": "?"}, {"type": "SPOKEN", "text": "...?"},
+                    *narrated("he said. I copied the warning"), {"type": kind, "text": "Turn back!"},
+                    *narrated("twice.")]
+            for system in (False, True):
+                with self.subTest(kind=kind, system=system):
+                    spoken = kind == "SPOKEN"
+                    self.assert_split_recovery(chunks, [first, rows], 1, spoken, system,
+                                               exact=False, counted=system and spoken)
+                    for index in (0, 1):
+                        bad = [*rows]
+                        bad[index] = dict(rows[index], type="NARRATOR")
+                        self.assert_split_recovery(chunks, [first, bad], 1, False, system)
+
+    def test_retained_pause_allows_either_saved_photocopy_role_but_neither_live(self):
+        # Also on main: see #3358
+        self.assert_neighbor_roles("Nela photocopied the", "Keep these panes shut!",
+                                   "which occupied the center of the card.", None, retained=True)
+
+    def test_split_pause_refuses_both_roles_before_relative_clauses(self):
+        # Also on main: see #3358
+        for lead in ("I heard the latch click, but I photocopied the",
+                     "After I heard the latch click, I photocopied the",
+                     "I heard the latch click and photocopied the",
+                     "I never heard the",
+                     "I photocopied the card, but I heard the"):
+            self.assert_neighbor_roles(lead, "Go past the gate!", "which occupied the center of the card.", None)
+        self.assert_neighbor_roles("She noticed the", "Go past the gate!", "which echoed off the stairwell.", None)
+        self.assert_neighbor_roles("She heard the", "Go past the gate!", "that was printed on the sign.", None)
+
+    def test_added_space_before_a_joined_pause_run_still_blocks_exact_resume(self):
+        # #3353. Only the SYSTEM-enabled counted path accepts the extra space on resume.
+        for system in (False, True):
+            for gap in ("", " "):
+                rows = [*narrated("Tamar stepped forward."), {"type": "SPOKEN", "text": f"Gale…{gap}…——…"},
+                        *narrated("she called.")]
+                self.assert_pause_reply("Tamar stepped forward. 「Gale…」「…—」「—…」 she called.", rows, True,
+                                        exact=not gap, counted=system or not gap, system=system)
+
+    def test_indirect_hearing_leads_still_refuse_the_command(self):
+        # #3354. These leads still lack evidence for the spoken reading.
+        before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
+        words, tail = "Close the hatch! Start the pumps!", "that came from the bridge."
+        for lead in ("I caught the", "Mara could make out the"):
+            rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead), {"type": "SPOKEN", "text": words},
+                    *narrated(tail)]
+            for system in (False, True):
+                self.assert_pause_reply(f'?’\n\n{lead} "{words}" {tail}', rows, False, system=system, before=before)
+
+    def test_split_pause_keeps_a_labelled_word_narrated_before_a_relative_clause(self):
+        # A lexical label is written evidence even before a relative clause.
+        before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
+        chunk = '?’\n\nShe wrote the word "Stop!" which filled the page.'
+        for kind in ("SPOKEN", "NARRATOR"):
+            rows = [{"type": "SPOKEN", "text": "?"}, *narrated("She wrote the word"), {"type": kind, "text": "Stop!"},
+                    *narrated("which filled the page.")]
+            self.assert_pause_reply(chunk, rows, kind == "NARRATOR", before=before)
+
+    def test_grouped_row_keeps_the_exact_source_mark_sequence(self):
+        for first, middle, last, after in (
+                ("Gale…", "…—", "—…", ""), ("Gale…", "…–", "–…", ""), ("Gale…", "?…", "…?!", ""),
+                ("Gale…", "…？", "—…", ""), ("行け……", "…—", "—…", ""), ("Gale…", "—…?", "…—", ""),
+                ("Gale—", "?…", "…?!", ""), ("Gale!", "……", "…?", ""), ("Gale", "?…", "…?!", ""),
+                ("Gale…", "…—", "—…", "…Gale"), ("Gale", "?…", "…?!", "—Gale")):
+            for opener, closer in ("「」", "“”"):
+                turns = [first, middle, last, *([after] if after else [])]
+                chunk = f"Tamar stepped forward. {''.join(opener + turn + closer for turn in turns)} she called."
+                for system in (False, True):
+                    # A space the source does not have changes no mark's order or owner.
+                    for spoken in (["".join(turns)], turns, [" ".join(turns)]):
+                        rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
+                                *narrated("she called.")]
+                        # Joining two worded turns into one row is refused live on main as well.
+                        live = not after or len(spoken) > 1
+                        self.assert_pause_reply(chunk, rows, live, exact=True, counted=True, system=system)
+                    # The same before a joined run. Only the live gate is
+                    # pinned here: resume refuses this spelling on main too.
+                    rows = [*narrated("Tamar stepped forward."),
+                            {"type": "SPOKEN", "text": turns[0] + " " + "".join(turns[1:])}, *narrated("she called.")]
+                    self.params.model_system = system
+                    analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+                    with self.subTest(chunk=chunk, rows=rows, system=system, path="live"):
+                        report = worker.validate_segment_for_params(chunk, rows, self.params, analysis)
+                        self.assertEqual(not after, report["passed"], report["findings"])
+
+    def test_grouped_row_keeps_each_source_gap(self):
+        # A space between two source turns stays in the reply, as a space
+        # or a row boundary. Closing it cannot show which marks are whose.
+        chunk = "Tamar stepped forward. 「Gale…」「…」 「…?」 she called."
+        for system in (False, True):
+            for spoken, accepted in ((["Gale…… …?"], True), (["Gale… … …?"], True), (["Gale……", "…?"], True),
+                                     (["Gale………?"], False)):
+                rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
+                        *narrated("she called.")]
+                self.assert_pause_reply(chunk, rows, accepted, exact=accepted, counted=accepted, system=system)
+        chunk = "Tamar stepped forward. 「Gale…」「…—」「—…」 「…Gale」 she called."
+        for system in (False, True):
+            for last, accepted in (("…Gale", True), ("Gale", False)):
+                rows = [*narrated("Tamar stepped forward."), {"type": "SPOKEN", "text": "Gale……——…"},
+                        {"type": "SPOKEN", "text": last}, *narrated("she called.")]
+                self.assert_pause_reply(chunk, rows, accepted, exact=accepted, counted=accepted, system=system)
+
+    def test_grouped_row_keeps_narration_marks_between_pauses(self):
+        # Narration punctuation at the same word offset is part of the
+        # ordered source sequence, in a spoken row or its own row.
+        chunk = "Tamar stepped forward. 「Gale…」「…」—「…?」 she called."
+        for system in (False, True):
+            for spoken, accepted in ((["Gale……—…?"], True), (["Gale………?"], False)):
+                rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
+                        *narrated("she called.")]
+                self.assert_pause_reply(chunk, rows, accepted, exact=accepted, counted=accepted, system=system)
+            rows = [*narrated("Tamar stepped forward."), {"type": "SPOKEN", "text": "!"},
+                    {"type": "SPOKEN", "text": "……?"}, *narrated("she called.")]
+            self.assert_pause_reply("Tamar stepped forward.「!」「…」「…?」 she called.", rows, True, exact=False,
+                                    counted=system, system=system)
+
+    def test_grouped_row_refuses_a_short_reordered_or_narrated_sequence(self):
+        for first, middle, last in (("Gale…", "…—", "—…"), ("Gale…", "?…", "…?!"), ("行け……", "…—", "—…")):
+            chunk = f"Tamar stepped forward. 「{first}」「{middle}」「{last}」 she called."
+            for system in (False, True):
+                for body in ([("SPOKEN", first + last)], [("SPOKEN", first + last + middle)],
+                             [("SPOKEN", first), ("NARRATOR", middle + last)]):
+                    rows = [*narrated("Tamar stepped forward."), *({"type": kind, "text": text} for kind, text in body),
+                            *narrated("she called.")]
+                    self.assert_pause_reply(chunk, rows, False, system=system)
+
+    def test_attached_narration_after_a_guillemet_pause_still_resumes(self):
+        # #3348: both saved-prefix paths accept a narrated pause that the live gate refuses.
+        self.params.model_system = False
+        chunks = ["«…?»— Mara", "shut the", "door.", "Rain fell."]
+        for kind in ("NARRATOR", "SPOKEN"):
+            rows = [{"type": kind, "text": "…?"}, *narrated("— Mara shut the door.")]
+            with self.subTest(kind=kind):
+                self.assert_resume(chunks[:3], None, rows, True)
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[0]
+        spoken = [{"type": "SPOKEN", "text": "…?"}, *narrated("— Mara")]
+        self.assertFalse(worker.validate_segment_for_params(chunks[0], spoken, self.params, analysis)["passed"])
+
+    def test_changed_tail_can_still_hide_a_missing_pause(self):
+        # #3342 accepts a changed exclamation on the only remaining mark.
+        rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait…!"}, *narrated("he said.")]
+        self.assert_pause_reply("Tom looked over. “Wait…?” “…!” he said.", rows, True, exact=False)
+
+    def test_conflicting_mark_still_attaches_to_first_ellipsis(self):
+        # #3343 accepts a conflicting exclamation between two marks in one row.
+        rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait… !…"}, *narrated("he said.")]
+        self.assert_pause_reply("Tom looked over. “Wait…” “…?” he said.", rows, True, exact=False)
+
+    def test_merged_single_pauses_at_a_cut_still_fail(self):
+        # #3344 refuses a merged spoken row beside another curly single pause.
+        self.assert_pause_reply("He waited. ‘…!’ ‘…", [*narrated("He waited."), {"type": "SPOKEN", "text": "…! …"}],
+                                False, system=False, after="?’ He left.")
+        before = ("He left. ‘?", [*narrated("He left."), {"type": "SPOKEN", "text": "?"}])
+        self.assert_pause_reply("…’ ‘…!’ she said.", [{"type": "SPOKEN", "text": "… …!"}, *narrated("she said.")],
+                                False, system=False, before=before)
+
+    def test_padded_pause_keeps_the_live_neighbour_punctuation_rule(self):
+        for space in (" ", "\u202f"):
+            pause = f"‘{space}?…{space}’"
+            chunk = "The bell rang. “Wait!” he said. " + pause
+            for tag in ("he said.", "he said"):
+                lead = [*narrated("The bell rang."), {"type": "SPOKEN", "text": "Wait!"}, *narrated(tag)]
+                # A saved exact comparison still requires the final period.
+                for text in ("?…", pause):
+                    self.assert_split_recovery([chunk], [[*lead, {"type": "SPOKEN", "text": text}]],
+                                               0, True, True, exact=tag.endswith("."))
+                    self.assert_split_recovery([chunk], [lead + narrated(text)], 0, False, True)
+                self.assert_split_recovery([chunk], [lead], 0, False, True)
+                misplaced = [lead[0], {"type": "SPOKEN", "text": "?…"}, *lead[1:]]
+                self.assert_split_recovery([chunk], [misplaced], 0, False, True)
+                for marks in ("…", "…?", "?… ?…"):
+                    self.assert_split_recovery([chunk], [[*lead, {"type": "SPOKEN", "text": marks}]],
+                                               0, False, True)
+
+    def test_padded_system_pause_keeps_its_source_delimiters(self):
+        lead = [*narrated("The gong rang."), {"type": "SPOKEN", "text": "Again?"},
+                *narrated("the keeper asked. The gong rang again.")]
+        for space in (" ", "\u202f"):
+            pause = f"‘{space}?…{space}’"
+            chunk = "The gong rang. “Again?” the keeper asked. The gong rang again.\n\n" + pause
+            for text in (pause, "?…"):
+                rows = [*lead, {"type": "SYSTEM", "text": text}]
+                for system in (False, True):
+                    self.assert_split_recovery([chunk], [rows], 0, system, system)
+                self.assert_split_recovery([chunk], [lead + narrated(text)], 0, False, True)
+            self.assert_split_recovery([chunk], [[*lead, {"type": "SYSTEM", "text": pause.replace("?", "!")}]],
+                                       0, False, True)
+            # A hint already required a positional comparison before the pause was recognised.
+            for text in (pause, "?…"):
+                rows = [*narrated(HINT), {"type": "SYSTEM", "text": text}]
+                self.assert_split_recovery([HINT + "\n\n" + pause], [rows], 0, True, True)
+
+    def test_single_pause_keeps_exact_neighbours_after_routing_changes(self):
+        for pause in ("‘\u2009！…\u2009’", "‘…—’"):
+            for words in ("Hold, hold!", "Ready ready…"):
+                chunk = f"{pause}\n(The surveyor sighed.) “{words}” she called from the quay."
+                for text in (pause, pause[1:-1].strip()):
+                    for reply in (words, words[:-1]):
+                        rows = [{"type": "SPOKEN", "text": text}, *narrated("(The surveyor sighed.)"),
+                                {"type": "SPOKEN", "text": reply}, *narrated("she called from the quay.")]
+                        for system in (False, True):
+                            self.assert_split_recovery([chunk], [rows], 0, system or reply == words, system,
+                                                       exact=reply == words, counted=system or reply == words)
+
+    def test_complete_single_pause_may_keep_its_own_pair(self):
+        chunk = "‘…—’\n(The surveyor sighed.) “Hold, hold!” she called from the quay."
+        tail = [*narrated("(The surveyor sighed.)"), {"type": "SPOKEN", "text": "Hold, hold!"},
+                *narrated("she called from the quay.")]
+        for system in (False, True):
+            for role in ("SPOKEN", "SYSTEM", "NARRATOR"):
+                for text in ("‘…—’", "…—", "‘…’", "…—’"):
+                    rows = [{"type": role, "text": text}, *tail]
+                    allowed = role == "SPOKEN" or (role == "SYSTEM" and system)
+                    self.assert_split_recovery([chunk], [rows], 0, allowed and text in ("‘…—’", "…—"), system)
+            # The exact saved comparison on this literal split did not decide the neighbour's role.
+            rows = [{"type": "SPOKEN", "text": "‘…—’"}, tail[0], *narrated("Hold, hold!"), tail[2]]
+            self.assert_split_recovery([chunk], [rows], 0, False, system, exact=True, counted=True)
+
+    def get_worker_batches(self, chunks, replies, *, system, retry=None):
+        self.params.model_system = system
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        decisions = worker.get_step1_quote_decisions(chunks, self.params)
+        analyses = iter(pq.iter_chunk_quote_analyses(chunks))
+        batches, resolutions = [], []
+        for index, rows in enumerate(replies):
+            client = Mock()
+            create = client.chat.completions.create
+            create.side_effect = [SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=json.dumps(reply)), finish_reason="stop")], usage=None)
+                for reply in ([retry] if retry else []) + [rows] * 5]
+            saved = worker.segment_chunk_adaptively(
+                client, "mock", chunks[index], self.params, quote_analysis=next(analyses),
+                quote_decision=decisions[index][:2], resolution_sink=resolutions)
+            self.assertTrue(saved)
+            self.assertEqual(create.call_count, 0 if decisions[index][1] else 2 if retry else 1)
+            batches.append(saved)
+        return batches, resolutions
+
+    def assert_worker_recovery(self, chunks, batches, resolutions, *, exact=True, counted=True):
+        from fastapi import HTTPException
+        from routers import script
+
+        records = [{"text": chunk} for chunk in chunks]
+        spec = dict(chunk_digests=worker.get_segment_chunk_digests(records), params=vars(self.params),
+                    **worker.get_saved_plan_fields(worker.NATIVE_AUTO_QUOTE_PLAN, params=self.params))
+        done = len(batches)
+        labels = worker.get_step1_quote_resolutions(chunks, self.params, done)
+        saved = sum(batches, [])
+        checkpoint = dict(stage="segment", chunks_done=done, segmented=saved)
+        for legacy, accepted in ((True, exact), (False, counted)):
+            options = {}
+            if not legacy:
+                checkpoint.update(resolutions=resolutions, segment_chunk_counts=list(map(len, batches)))
+                options = dict(segment_controls=self.params, quote_resolutions=labels,
+                               resolutions=resolutions, segment_chunk_counts=checkpoint["segment_chunk_counts"])
+            with self.subTest(legacy=legacy, rows=saved):
+                self.assertEqual(pq.is_completed_prefix_matching(
+                    saved, chunks, done, auto_quote_roles=True, model_system=self.params.model_system,
+                    **options), accepted)
+            with self.subTest(router=True, legacy=legacy, rows=saved):
+                try:
+                    cut = script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=legacy)
+                except HTTPException as error:
+                    self.assertEqual(error.status_code, 409)
+                    self.assertFalse(accepted)
+                else:
+                    self.assertTrue(accepted)
+                    self.assertIsNone(cut)
+
+    def assert_worker_prefix(self, chunks, replies, *, system, retry=None, exact=True):
+        batches, resolutions = self.get_worker_batches(chunks, [replies], system=system, retry=retry)
+        self.assert_worker_recovery(chunks, batches, resolutions, exact=exact)
+        return batches[0]
+
+    def test_worker_retries_an_edited_neighbour_only_after_a_pause_changes_routing(self):
+        for words in ("Hold, hold!", "Ready ready…"):
+            pause = "‘\u2009！…\u2009’"
+            chunks = [f"{pause}\n(The surveyor sighed.) “{words}” she called from the quay.", "The watch continued."]
+            for text in (pause, "！…"):
+                rows = [{"type": "SPOKEN", "text": text}, *narrated("(The surveyor sighed.)"),
+                        {"type": "SPOKEN", "text": words}, *narrated("she called from the quay.")]
+                edited = [*rows[:2], dict(rows[2], text=words[:-1]), rows[3]]
+                with self.subTest(words=words, text=text):
+                    saved = self.assert_worker_prefix(chunks, rows, system=False, retry=edited)
+                    self.assertIn(rows[2], saved)
+                    saved = self.assert_worker_prefix(chunks, edited, system=True, exact=False)
+                    self.assertIn(edited[2], saved)
+
+    def assert_pause_beside_next_quote(self, chunks, replies, systems=(False, True), *, last=None):
+        """Main accepts every reply here. Only a changed pause mark may refuse."""
+        for system in systems:
+            for middle, accepted, exact in replies:
+                rows = [{"type": "SPOKEN", "text": text} for text in ([middle] if isinstance(middle, str) else middle)]
+                first = chunks[0][1:-1] if chunks[0].startswith("“") else chunks[0]
+                batches = [[{"type": "SPOKEN", "text": first}], rows,
+                           last or [{"type": "SPOKEN", "text": chunks[2][1:-1]}]]
+                with self.subTest(middle=middle, system=system):
+                    self.assert_split_recovery(chunks, batches, 1, accepted, system, exact=accepted and exact)
+                    if accepted:
+                        saved, resolutions = self.get_worker_batches(chunks, batches, system=system)
+                        self.assertEqual(saved, batches)
+                        self.assert_worker_recovery(chunks, saved, resolutions, exact=exact)
+
+    def test_pause_marks_end_where_the_next_quote_begins(self):
+        # R40-R47: the next quote's delimiters, apostrophes, padding and
+        # sign are the ordinary gate's to judge. Only the pause's own
+        # marks, at the pause's own position, can refuse a reply.
+        def changed(rest):
+            # Omitted, replaced and reordered marks, and either half of the
+            # pause's own pair kept alone.
+            return [("…" + rest, False, False), ("…–" + rest, False, False), ("—…" + rest, False, False),
+                    ("‘…—" + rest, False, False), ("…—’" + rest, False, False)]
+
+        for chunks, systems, replies in (
+                # Without SYSTEM, main presegments these two chunks. The
+                # pause alone moves them to the model, so R23/R26 applies.
+                (["“Watch closely.”", "‘…—’‘?’“Lift it.”", "“Lift it.”"], (True,),
+                 [("…—?Lift it.", True, False), *changed("?Lift it.")]),
+                (["“Watch closely.”", "‘…—’‘?!…’“Lift it.”", "“Lift it.”"], (True,),
+                 [("‘…—’‘?!…’Lift it.", True, True), ("…—?!…Lift it.", True, False), *changed("?!…Lift it.")]),
+                (["“Watch closely.”", "‘…—’‘?Lift it.’", "“Lift it.”"], (False, True),
+                 [("…—?Lift it.", True, False), *changed("?Lift it.")]),
+                (["“Count the lamps.”", "‘…—’‘?Don’t lift it.’", "“Bring them here.”"], (False, True),
+                 [("…—?Don’t lift it.", True, False), *changed("?Don’t lift it.")]),
+                (["“Count the lamps.”", "‘…—’‘?Jo’s turn.’", "“Bring them here.”"], (False, True),
+                 [("…—?Jo’s turn.", True, False)]),
+                (["“Count the lamps.”", "‘…—’‘?Turn it.’", "“Bring them here.”"], (False, True),
+                 [("…—‘?Turn it.’", True, False), ("‘…—’?Turn it.", True, False), ("…—Turn it.", True, False),
+                  ("…—?!Turn it.", True, False), ("‘…—’‘?Turn it.", True, False), ("‘…—’?Turn it.’", True, False),
+                  *changed("?Turn it.")]),
+                (["“Watch the lamps.”", "‘ …— ’‘?The lamps flicker.’", "“Bring them in.”"], (False, True),
+                 [("…—?The lamps flicker.", True, False), (" …— ?The lamps flicker.", True, False),
+                  *changed("?The lamps flicker.")]),
+                (["“Watch the lamps.”", "‘…—’‘?!…Lift it.’", "“Bring them in.”"], (False, True),
+                 [("…—Lift it.", True, False), ("…—!Lift it.", True, False), ("‘…—’Lift it.", True, False),
+                  *changed("Lift it.")]),
+        ):
+            with self.subTest(chunk=chunks[1]):
+                self.assert_pause_beside_next_quote(chunks, replies, systems)
+
+    def test_carried_pause_leaves_the_complete_pause_its_own_mark(self):
+        # R45: a consumed cut half and the carried speech around it cannot
+        # spend the complete pause's mark on the next quote.
+        tail = [{"type": "SPOKEN", "text": "!’"}, {"type": "NARRATOR", "text": "The port light faded."}]
+        for chunks, last, replies in (
+                (["‘…", "—’‘…—’‘?Owners’ lamps flicker.’‘…", "!’ The port light faded."], tail,
+                 [("—’‘…—’‘?Owners’ lamps flicker.’‘…", True, True), ("—’…—?Owners’ lamps flicker.‘…", True, False),
+                  (["—’", "…—?Owners’ lamps flicker.", "‘…"], True, False),
+                  ("—’…?Owners’ lamps flicker.‘…", False, False), ("—’…–?Owners’ lamps flicker.‘…", False, False),
+                  ("—’—…?Owners’ lamps flicker.‘…", False, False)]),
+                (["‘…", "—’‘…—’‘?Owners’ lamps flicker.’", "“Bring them in.”"], None,
+                 [("—’…—?Owners’ lamps flicker.", True, False), ("—’…—Owners’ lamps flicker.", True, False),
+                  ("—’…?Owners’ lamps flicker.", False, False)]),
+                (["‘…", "—’‘…—’‘?!…Lift it.’", "“Bring them in.”"], None,
+                 [("—’‘…—’Lift it.", True, False), ("—’‘…—’?!…Lift it.", True, False),
+                  ("—’…—Lift it.", True, False), ("—’‘…—Lift it.", False, False), ("—’‘…–’Lift it.", False, False)]),
+                (["‘…", "—’‘…！’‘?Jo’s lamp is lit.’", "“Bring them in.”"], None,
+                 [("—’…！?Jo’s lamp is lit.", True, False), ("—’‘…！’‘?Jo’s lamp is lit.", True, False),
+                  ("—’‘…！‘?Jo’s lamp is lit.", False, False), ("—’…！’?Jo’s lamp is lit.", False, False)]),
+        ):
+            with self.subTest(chunk=chunks[1]):
+                self.assert_pause_beside_next_quote(chunks, replies, last=last)
+
+    def test_sign_after_a_lone_pause_is_the_pauses_own(self):
+        # With no later mark in the source, a sign after the pause changes
+        # the pause itself.
+        chunks = ["“Watch the lamps.”", "‘…—’ The door shut.", "“Bring them in.”"]
+        for system in (False, True):
+            for pause, accepted in (("…—", True), ("…—?", False), ("…—!", False)):
+                batches = [[{"type": "SPOKEN", "text": "Watch the lamps."}],
+                           [{"type": "SPOKEN", "text": pause}, {"type": "NARRATOR", "text": "The door shut."}],
+                           [{"type": "SPOKEN", "text": "Bring them in."}]]
+                with self.subTest(pause=pause, system=system):
+                    # The verified pause also restores exactly; main has no pause rule.
+                    self.assert_split_recovery(chunks, batches, 1, accepted, system)
+
+    def assert_trailing_cut(self, cut, replies, system):
+        """The middle chunk ends with the opening half of a split single-curly pause."""
+        chunks = ["“Check the dial.”", f"‘…—’ “Watch the lamp.” {cut}", "?’ The hall went dark."]
+        for first, reply, accepted, exact in replies:
+            batches = [[{"type": "SPOKEN", "text": "Check the dial."}],
+                       [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": f"Watch the lamp. {reply}"}],
+                       [{"type": "SPOKEN", "text": "?’"}, *narrated("The hall went dark.")]]
+            with self.subTest(cut=cut, first=first, reply=reply, system=system):
+                self.assert_split_recovery(chunks, batches, 1, accepted, system, exact=accepted and exact)
+                if accepted:
+                    saved, resolutions = self.get_worker_batches(chunks, batches, system=system)
+                    self.assertEqual(saved, batches)
+                    self.assert_worker_recovery(chunks, saved, resolutions, exact=exact)
+
+    def test_trailing_cut_half_keeps_its_normalized_spelling(self):
+        # R48. The cut check owns the opening half that the next chunk closes.
+        for cut, replies in (
+                ("‘...", (("‘…—’", "‘...", True, True), ("‘…—’", "‘…", True, True), ("‘…—’", "‘．．．", True, False),
+                          ("‘…—’", "...", True, True), ("‘…—’", "…", True, True),
+                          ("‘…—", "‘...", False, False), ("‘…—", "‘…", False, False))),
+                ("‘—…", (("‘…—’", "‘—…", True, True), ("‘…—’", "‘—...", True, True), ("‘…—’", "—...", True, True),
+                         ("‘…—’", "‘…", False, False), ("‘…—’", "‘...", False, False), ("‘…—’", "...", False, False)))):
+            self.assert_trailing_cut(cut, replies, True)
+
+    def test_route_guard_folds_only_the_verified_cut_spelling(self):
+        # R49. With SYSTEM off the pause alone routes this chunk to a model.
+        self.assert_trailing_cut("‘…", (
+            ("‘…—’", "‘…", True, True), ("‘…—’", "…", True, True), ("‘…—’", "...", True, False),
+            ("‘…—’", "‘...", True, False), ("‘…—’", "．．．", True, False),
+            # Neighbour text, stops and dashes stay exact.
+            ("‘…—’", "—...", False, False)), False)
+        self.assert_trailing_cut("‘—…", (
+            ("‘…—’", "‘—…", True, True), ("‘…—’", "—…", True, True), ("‘…—’", "‘—...", True, False),
+            ("‘…—’", "—...", True, False), ("‘…—’", "...", False, False), ("‘…—’", "‘…", False, False)), False)
+        chunks = ["“Check the dial.”", "‘…—’ “Watch the lamp.” ‘…", "?’ The hall went dark."]
+        self.params.model_system = False
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        for text in ("Watch the lamp ...", "Watch the lamp! ...", "Watch the lamp, ...",
+                     "Watch the lamp. ..!", "Watch the lamp. ... .", "Watch a lamp. ..."):
+            rows = [{"type": "SPOKEN", "text": "‘…—’"}, {"type": "SPOKEN", "text": text}]
+            with self.subTest(text=text):
+                report = worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)
+                self.assertFalse(report["passed"])
+        rows = [{"type": "SPOKEN", "text": "‘…—’"},
+                {"type": "SPOKEN", "text": "...", "source_label": "Mara"}]
+        self.assertFalse(worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)["passed"])
+
+    def test_route_guard_keeps_the_neighbour_stop_with_its_word(self):
+        # R50. The pause may share the word's row or follow in its own row.
+        # A stop moved into the pause row changes the neighbour's spoken line.
+        # Chained stops, a delimiter glued to the stop and a spaced stop too.
+        for middle, word, pause in (("“Oren’s bolt.” ‘—…", "Oren’s bolt.", "‘—…"),
+                                    ("“Oren’s bolt.” ‘…", "Oren’s bolt.", "‘…"),
+                                    ("“Mira’s key!” ‘…", "Mira’s key!", "‘…"),
+                                    ("“Mira’s key?!” ‘…", "Mira’s key?!", "‘…"),
+                                    ("“Oren’s bolt.”‘…", "Oren’s bolt.", "‘…"),
+                                    ("“Oren’s bolt !” ‘…", "Oren’s bolt !", "‘…")):
+            chunks = ["“Mind the shutter.”", middle, "!’ The glass held."]
+            bare, stop = word[:-1].rstrip(), word[-1]
+            for rows, accepted in (([word, pause], True), ([f"{word} {pause}"], True),
+                                   ([bare, stop + pause], False), ([bare, f"{stop} {pause}"], False),
+                                   ([bare, pause], False)):
+                batches = [[{"type": "SPOKEN", "text": "Mind the shutter."}],
+                           [{"type": "SPOKEN", "text": text} for text in rows],
+                           [{"type": "SPOKEN", "text": "!’"}, *narrated("The glass held.")]]
+                # Main's recovery compares these rows as the source's own words.
+                verbatim = accepted or " ".join(rows) == middle[1:].replace("”", "")
+                with self.subTest(middle=middle, rows=rows):
+                    self.assert_split_recovery(chunks, batches, 1, accepted, False,
+                                               exact=verbatim, counted=verbatim)
+                    if accepted:
+                        saved, resolutions = self.get_worker_batches(chunks, batches, system=False)
+                        self.assertEqual(saved, batches)
+                        self.assert_worker_recovery(chunks, saved, resolutions)
+                        continue
+                    analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+                    decision = worker.get_step1_quote_decisions(chunks, self.params)[1]
+                    client = Mock()
+                    client.chat.completions.create.return_value = SimpleNamespace(choices=[SimpleNamespace(
+                        message=SimpleNamespace(content=json.dumps(batches[1])), finish_reason="stop")],
+                        usage=None)
+                    saved = worker.segment_chunk_adaptively(
+                        client, "mock", chunks[1], self.params, quote_analysis=analysis,
+                        quote_decision=decision[:2], resolution_sink=[])
+                    self.assertFalse(saved)
+        # Only a stop is tied to its word. A spaced dash may open the next
+        # row with the words it introduces.
+        chunks = ["“Mind the shutter.”", "“Oren’s bolt — the latch.” ‘…", "!’ The glass held."]
+        batches = [[{"type": "SPOKEN", "text": "Mind the shutter."}],
+                   [{"type": "SPOKEN", "text": text} for text in ("Oren’s bolt", "— the latch.", "‘…")],
+                   [{"type": "SPOKEN", "text": "!’"}, *narrated("The glass held.")]]
+        self.assert_split_recovery(chunks, batches, 1, True, False)
+        saved, resolutions = self.get_worker_batches(chunks, batches, system=False)
+        self.assertEqual(saved, batches)
+        self.assert_worker_recovery(chunks, saved, resolutions)
+
+    def assert_legacy_prefix(self, chunks, rows, accepted, system):
+        from fastapi import HTTPException
+        from routers import script
+
+        self.params.model_system = system
+        records = [{"text": text} for text in chunks]
+        spec = dict(chunk_digests=worker.get_segment_chunk_digests(records), params=vars(self.params),
+                    **worker.get_saved_plan_fields(worker.NATIVE_AUTO_QUOTE_PLAN, params=self.params))
+        with self.subTest(path="exact", rows=rows, system=system):
+            self.assertEqual(pq.is_completed_prefix_matching(
+                rows, chunks, len(chunks), auto_quote_roles=True, model_system=system), accepted)
+        checkpoint = dict(stage="segment", chunks_done=len(chunks), segmented=rows)
+        with self.subTest(path="legacy recovery", rows=rows, system=system):
+            try:
+                script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=True)
+            except HTTPException as exc:
+                self.assertEqual(exc.status_code, 409)
+                self.assertFalse(accepted)
+            else:
+                self.assertTrue(accepted)
+
+    def test_legacy_join_beside_a_split_pause_keeps_ordinary_alignment(self):
+        # R51. Main compares these chunks as words, so an older save may join
+        # rows across an ordinary boundary. Each pause half is still checked
+        # in its own chunk's rows.
+        def spoken(text):
+            return {"type": "SPOKEN", "text": text}
+
+        for chunks, rows, trail, lead, join in (
+                (["“Hold the handle.”", "“Turn it now.” ‘…", "?’ The door stuck."],
+                 [spoken("Hold the handle."), spoken("Turn it now."), spoken("‘…"), spoken("?’"),
+                  *narrated("The door stuck.")], 2, 3, 0),
+                (["The dial shifted.", "On the bench. “Turn it now.” ‘…", "?’ The door stuck."],
+                 [*narrated("The dial shifted.", "On the bench."), spoken("Turn it now."), spoken("‘…"),
+                  spoken("?’"), *narrated("The door stuck.")], 3, 4, 0),
+                (["“Hold the handle.” ‘…", "?’ “Turn it now.”", "“Turn it farther.”"],
+                 [spoken("Hold the handle."), spoken("‘…"), spoken("?’"), spoken("Turn it now."),
+                  spoken("Turn it farther.")], 1, 2, 3),
+                (["“Hold the handle.” ‘…", "?’ The dial shifted.", "The door stuck."],
+                 [spoken("Hold the handle."), spoken("‘…"), spoken("?’"),
+                  *narrated("The dial shifted.", "The door stuck.")], 1, 2, 3),
+                (["“Hold the handle.”", "“Turn it now.” ‘—…", "!’ The door stuck."],
+                 [spoken("Hold the handle."), spoken("Turn it now."), spoken("‘—…"), spoken("!’"),
+                  *narrated("The door stuck.")], 2, 3, 0)):
+            halves = [*rows[:trail], spoken(rows[trail]["text"] + " " + rows[lead]["text"]), *rows[lead + 1:]]
+            # Both halves in one row: main compares words, and the model path
+            # never offered it. Narrating that row still refuses.
+            variants = [(rows, True), (halves, "off"),
+                        ([*halves[:trail], {"type": "NARRATOR", "text": halves[trail]["text"]}, *halves[trail + 1:]],
+                         False)]
+            for index in (trail, lead):
+                text = rows[index]["text"]
+                variants += [
+                    ([*rows[:index], {"type": "NARRATOR", "text": text}, *rows[index + 1:]], False),
+                    ([*rows[:index], spoken(text.replace("…", "..").translate(str.maketrans("?!", "!?"))),
+                      *rows[index + 1:]], False),
+                    ([*rows[:index], spoken(text.strip("…—?!") or "‘"), *rows[index + 1:]], False),
+                    ([*rows[:index], *rows[index + 1:]], False)]
+            for saved, accepted in variants:
+                at = next(i for i, row in enumerate(saved) if row is rows[join])
+                joined = [*saved[:at], dict(saved[at], text=saved[at]["text"] + " " + saved[at + 1]["text"]),
+                          *saved[at + 2:]]
+                for system in (False, True):
+                    self.assert_legacy_prefix(chunks, saved, accepted is True or (accepted and not system), system)
+                    # The model path never offered this join, on main or here.
+                    self.assert_legacy_prefix(chunks, joined, bool(accepted) and not system, system)
+
+    def test_retained_single_pause_keeps_the_dash_beside_a_second_pause(self):
+        pair = [{"type": "SPOKEN", "text": text} for text in ("“–...”", "‘…—’")]
+        chunk = "“–...”‘…—’ 黒猫が来た。"
+        with self.subTest(path="worker"):
+            saved = self.assert_worker_prefix([chunk], pair + narrated("黒猫が来た。"), system=True)
+            self.assertIn(pair[1], saved)
+        for cut in (False, True):
+            chunks = ["‘…", "—’ The door shut. “–...”‘…—’ 「…", "？」"] if cut else [chunk]
+            for marks in (pair, pair[:1], pair[::-1], [pair[0], *narrated("‘…’")]):
+                # The old exact format can retain delimiters the worker strips.
+                batches = [[*marks, *narrated("黒猫が来た。")]]
+                if cut:
+                    batches = [[{"type": "SPOKEN", "text": "‘…"}],
+                               [{"type": "SPOKEN", "text": "—’"}, *narrated("The door shut."), *marks,
+                                {"type": "SPOKEN", "text": "「…"}], [{"type": "SPOKEN", "text": "？」"}]]
+                self.assert_saved_pause_rows(chunks, batches, marks == pair, target=int(cut))
+
+    def assert_saved_pause_rows(self, chunks, batches, accepted, *, target=0):
+        self.params.model_system = True
+        labels = worker.get_step1_quote_resolutions(chunks, self.params)
+        for done in range(1, len(batches) + 1):
+            options = dict(segment_controls=self.params, quote_resolutions=labels[:done],
+                           resolutions=[label or "clean" for label in labels[:done]],
+                           segment_chunk_counts=list(map(len, batches[:done])))
+            for controls in ({}, options):
+                with self.subTest(chunks=chunks, batches=batches, done=done, counted=bool(controls)):
+                    self.assertEqual(pq.is_completed_prefix_matching(
+                        sum(batches[:done], []), chunks, done, auto_quote_roles=True, model_system=True,
+                        **controls), done <= target or accepted)
+
+    def test_system_cut_keeps_the_only_delimiter_in_a_pause_only_chunk(self):
+        for tail in ("", " The lock clicked."):
+            chunks = ["‘…", "—’" + tail]
+            first = [{"type": "SYSTEM", "text": "‘…"}]
+            stripped = [{"type": "SYSTEM", "text": "…"}]
+            last = [{"type": "SYSTEM", "text": "—’"}, *(narrated(tail.strip()) if tail else [])]
+            with self.subTest(tail=tail):
+                self.assertEqual(self.assert_worker_prefix(chunks, first, system=True, retry=stripped), first)
+            self.assert_saved_pause_rows(chunks, [first, last], True)
+            self.assert_saved_pause_rows(chunks, [stripped, last], False)
+            self.params.model_system = False
+            analysis = next(pq.iter_chunk_quote_analyses(chunks))
+            self.assertFalse(worker.validate_segment_for_params(chunks[0], first, self.params, analysis)["passed"])
+            spoken = [dict(first[0], type="SPOKEN")]
+            self.assertEqual(self.assert_worker_prefix(chunks, spoken, system=False), spoken)
+
+    def test_worded_ellipsis_tokenizer_calls_stay_flat(self):
+        from unittest.mock import patch
+
+        self.params.model_system = True
+        for leading, trailing in ((False, False), (True, False), (False, True), (True, True)):
+            counts = []
+            for turns in (4, 240):
+                source = " ".join(["“Go slow…” “…?”"] * turns)
+                rows = [{"type": "SPOKEN", "text": text} for _ in range(turns) for text in ("Go slow…", "…?")]
+                if leading:
+                    source = "—’ " + source
+                    rows.insert(0, {"type": "SPOKEN", "text": "—’"})
+                if trailing:
+                    source += " ‘?"
+                    rows.append({"type": "SPOKEN", "text": "‘?"})
+                chunks = (["‘…"] if leading else []) + [source] + (["…’"] if trailing else [])
+                analysis = list(pq.iter_chunk_quote_analyses(chunks))[int(leading)]
+                with patch.object(pq, "tokens", wraps=pq.tokens) as calls:
+                    report = worker.validate_segment_for_params(source, rows, self.params, analysis)
+                self.assertTrue(report["passed"], report["findings"])
+                counts.append(calls.call_count)
+                with self.subTest(turns=turns, leading=leading, trailing=trailing):
+                    self.assertLessEqual(calls.call_count, 12)
+                if turns == 4:
+                    self.assertFalse(worker.validate_segment_for_params(
+                        source, rows[2:], self.params, analysis)["passed"])
+                    replies = ([[{"type": "SPOKEN", "text": "‘…"}]] if leading else []) + [rows]
+                    saved, resolutions = self.get_worker_batches(chunks, replies, system=True)
+                    self.assertEqual(saved[-1], rows)
+                    self.assert_worker_recovery(chunks, saved, resolutions)
+                    self.assert_worker_recovery(chunks, saved[:-1] + [saved[-1][2:]], resolutions,
+                                                exact=False, counted=False)
+            with self.subTest(leading=leading, trailing=trailing):
+                self.assertEqual(counts[0], counts[1])
+
+    def test_joined_pause_at_either_cut_keeps_its_own_pair(self):
+        for reverse in (False, True):
+            chunks = ["The latch fell. ‘?…’“—", "...”"] if reverse else ["“...", "—”‘?…’ The latch fell."]
+            edge = "“—" if reverse else "—”"
+            half = {"type": "SPOKEN", "text": edge}
+            pause = {"type": "SPOKEN", "text": "‘?…’"}
+            tail = narrated("The latch fell.")
+            replies = [[*tail, pause, half], [{"type": "SPOKEN", "text": "...”"}]] if reverse else [
+                [{"type": "SPOKEN", "text": "“..."}], [half, pause, *tail]]
+            for system in (False, True):
+                with self.subTest(reverse=reverse, system=system):
+                    saved, resolutions = self.get_worker_batches(chunks, replies, system=system)
+                    self.assert_worker_recovery(chunks, saved, resolutions)
+                    target = int(not reverse)
+                    rows = saved[target]
+                    self.assertEqual(rows[1], pause)
+                    # Legacy saves can retain the delimiter the worker strips.
+                    cut = dict(rows[-1 if reverse else 0], text=edge)
+                    joined = dict(cut, text=rows[1]["text"] + edge if reverse else edge + rows[1]["text"])
+                    analysis = list(pq.iter_chunk_quote_analyses(chunks))[target]
+                    for marks, accepted in (([joined], True), ([cut], False)):
+                        variant = rows[:1] + marks if reverse else marks + rows[-1:]
+                        self.assertFalse(worker.validate_segment_for_params(
+                            chunks[target], variant, self.params, analysis)["passed"])
+                        batches = saved[:target] + [variant] + saved[target + 1:]
+                        self.assert_worker_recovery(chunks, batches, resolutions, exact=accepted, counted=accepted)
+
+    def test_padded_pause_keeps_the_printed_speaker_and_punctuation(self):
+        pause = "‘\u2009！…\u2009’"
+        label = {"type": "SPOKEN", "text": "戻れ！", "source_label": "Tala"}
+        for first in (True, False):
+            paragraphs = ["On the north quay.", "Tala「戻れ！」", "One bell rang."]
+            paragraphs.insert(0 if first else 3, pause)
+            chunks = ["\n\n".join(paragraphs), "Rain fell."]
+            for text in (pause, "！…"):
+                rows = [*narrated("On the north quay."), label, *narrated("One bell rang.")]
+                rows.insert(0 if first else 3, {"type": "SPOKEN", "text": text})
+                for edit in (None, dict(label, source_label="Rin"), dict(label, text="戻れ")):
+                    with self.subTest(first=first, text=text, edit=edit):
+                        retry = [edit if row == label else row for row in rows] if edit else None
+                        saved, resolutions = self.get_worker_batches(chunks, [rows], system=False, retry=retry)
+                        self.assertIn(label, saved[0])
+                        # Main presegments the chunk and refuses its own prefix.
+                        model = resolutions == ["clean"]
+                        if model:
+                            self.assertEqual(saved, [rows])
+                        self.assert_worker_recovery(chunks, saved, resolutions, exact=False, counted=model)
+                        if edit:
+                            changed = [edit if row == label else row for row in saved[0]]
+                            self.assert_worker_recovery(chunks, [changed], resolutions, exact=False, counted=False)
+
+    def test_nested_label_keeps_its_literal_marks_beside_a_padded_pause(self):
+        pause = "‘\u2002—...\u2002’"
+        chunks = [f"Iona: “Turn «slowly» now!”\n\n{pause}"]
+        for words in ("Turn «slowly» now!", "Turn slowly now!"):
+            turn = {"type": "SPOKEN", "text": words, "source_label": "Iona"}
+            rows = [turn, {"type": "SPOKEN", "text": "—..."}]
+            for edit in (dict(turn, text=words[:-1]), dict(turn, source_label="Rin"),
+                         dict(turn, text="Turn quickly now!")):
+                with self.subTest(words=words, edit=edit):
+                    saved = self.assert_worker_prefix(chunks, rows, system=False, retry=[edit, rows[1]], exact=False)
+                    self.assertEqual(saved, rows)
+
+    def test_saved_joined_pause_keeps_the_dots_on_its_cut_half(self):
+        pause = "‘\u00a0…—\u00a0’"
+        word = {"type": "SPOKEN", "text": "Spin, spin…"}
+        for reverse in (False, True):
+            chunks = [f"“Spin, spin…” {pause}「..", ".！」"] if reverse else ["“.", f"..?”{pause} “Spin, spin…”"]
+            half = "「.." if reverse else "..?”"
+            other = [{"type": "SPOKEN", "text": chunks[int(reverse)]}]
+            joined = pause + half if reverse else half + pause
+            for system in (False, True):
+                for text, role in ((joined, "SPOKEN"), (joined, "NARRATOR"), (half, "SPOKEN"),
+                                   (half + pause if reverse else pause + half, "SPOKEN")):
+                    marks = {"type": role, "text": text}
+                    batches = [[word, marks], other] if reverse else [other, [marks, word]]
+                    with self.subTest(reverse=reverse, text=text, role=role, system=system):
+                        good = text == joined and role == "SPOKEN"
+                        self.assert_split_recovery(chunks, batches, int(not reverse), False, system,
+                                                   exact=good, counted=good)
+
+    def test_adjacent_single_pauses_at_a_cut_keep_separate_spoken_rows(self):
+        pause = "‘\u2002—...\u2002’"
+        word = {"type": "SPOKEN", "text": "Spin, spin…"}
+        for reverse in (False, True):
+            chunks = [f"“Spin, spin…” {pause}‘—", "...!’"] if reverse else ["‘—", f"...!’{pause} “Spin, spin…”"]
+            target = int(not reverse)
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[target]
+            for keep in (True, False):
+                half = ("‘—" if keep else "—") if reverse else ("...!’" if keep else "...!")
+                edge = {"type": "SPOKEN", "text": half}
+                mark = {"type": "SPOKEN", "text": pause if keep else "—..."}
+                rows = [word, mark, edge] if reverse else [edge, mark, word]
+                for change in (None, mark, edge):
+                    reply = [dict(row, type="NARRATOR") if row is change else row for row in rows]
+                    with self.subTest(reverse=reverse, reply=reply):
+                        report = worker.validate_segment_for_params(chunks[target], reply, self.params, analysis)
+                        self.assertEqual(report["passed"], change is None, report["findings"])
+
+    def test_ordinary_chunk_boundaries_skip_the_pause_walk(self):
+        from unittest.mock import patch
+
+        chunks = ["A gate swung.", "“Move now!” she said.", "Rain fell."]
+        rows = [*narrated(chunks[0]), {"type": "SPOKEN", "text": "Move now!"}, *narrated("she said.")]
+        with patch.object(pq, "_get_split_pause_reading", wraps=pq._get_split_pause_reading) as split:
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+            self.assertTrue(worker.validate_segment_for_params(chunks[1], rows[1:], self.params, analysis)["passed"])
+            self.assert_resume(chunks, [1, 2], rows, True)
+            split.assert_not_called()
+
+    def test_invented_speaker_beside_a_pause_still_survives_counted_recovery(self):
+        # #3367. Both trees currently keep a cue the source never printed.
+        chunks = ["‘\u2009！…\u2009’\n\n(The surveyor sighed.) “Hold, hold!” she called from the quay.", "Rain fell."]
+        turn = {"type": "SPOKEN", "text": "Hold, hold!", "source_label": "Rin"}
+        rows = [{"type": "SPOKEN", "text": "！…"}, *narrated("(The surveyor sighed.)"),
+                turn, *narrated("she called from the quay.")]
+        saved = self.assert_worker_prefix(chunks, rows, system=True, exact=False)
+        self.assertEqual(saved, rows)
+        self.assertEqual(worker.get_deterministic_named_entry(saved[2])["speaker"], "RIN")
+
+    def test_pause_after_a_guillemet_cut_still_allows_narration(self):
+        # #3368. The unresolved guillemet cut hides the complete pause.
+        chunks = ["«...", "—»‘?…’ The latch fell."]
+        for role in ("SPOKEN", "NARRATOR"):
+            rows = [[{"type": "SPOKEN", "text": "«..."}],
+                    [{"type": "SPOKEN", "text": "—»"}, {"type": role, "text": "‘?…’"}, *narrated("The latch fell.")]]
+            saved, resolutions = self.get_worker_batches(chunks, rows, system=True)
+            self.assertEqual(saved, rows)
+            self.assert_worker_recovery(chunks, saved, resolutions)
+
+    def test_dense_pauses_index_the_reply_once(self):
+        from unittest.mock import patch
+
+        for turns in (4, 240):
+            source = " ".join(["The mast creaked. “–...”"] * turns)
+            rows = [row for _ in range(turns) for row in
+                    (*narrated("The mast creaked."), {"type": "SPOKEN", "text": "–..."})]
+            analysis = next(pq.iter_chunk_quote_analyses([source]))
+            self.params.model_system = True
+            with patch.object(pq, "tokens", wraps=pq.tokens) as calls:
+                report = worker.validate_segment_for_params(source, rows, self.params, analysis)
+            self.assertTrue(report["passed"], report["findings"])
+            with self.subTest(turns=turns):
+                self.assertLessEqual(calls.call_count, 12)
+        self.assert_split_recovery([source], [rows], 0, True, True)
+        rows[turns - 1] = narrated("–...")[0]
+        self.assert_split_recovery([source], [rows], 0, False, True)
+
+        # Keep the raw combining mark in the source sequence, even when
+        # the tokenizer composes the word. The printed separators count too.
+        lead = "Mina read _ and __."
+        word = "cafe\u0301"
+        source = f"{lead} 「{word}…」「…?」，「?…」「…–」「{word}」 then turned."
+        rows = [*narrated(lead), {"type": "SPOKEN", "text": word + "……?"}, *narrated("，"),
+                {"type": "SPOKEN", "text": "?……–" + word}, *narrated("then turned.")]
+        self.assert_split_recovery([source], [rows], 0, True, True, exact=False)
+
+    def test_retained_cut_does_not_waive_another_chunks_exact_text(self):
+        chunks = ["“—…", "？ ”\n\n“Ready ready…” murmured the diver.\n\n“—…", "？ ”"]
+        first = [{"type": "SPOKEN", "text": chunks[0]}]
+        last = [{"type": "SPOKEN", "text": chunks[-1]}]
+        for word in ("Ready ready…", "Ready ready"):
+            middle = [{"type": "SPOKEN", "text": "？"}, {"type": "SPOKEN", "text": word},
+                      *narrated("murmured the diver."), {"type": "SPOKEN", "text": "—…"}]
+            self.assert_split_recovery(chunks, [first, middle, last], 1, True, True,
+                                       exact=word.endswith("…"), counted=word.endswith("…"))
+
+        # A pair of single cuts changes the routing of the middle chunk itself.
+        chunks = ["‘–.", "..’\n\n“Ready ready…” murmured the diver.\n\n‘–.", "..’"]
+        first = [{"type": "SPOKEN", "text": chunks[0]}]
+        last = [{"type": "SPOKEN", "text": chunks[-1]}]
+        for word in ("Ready ready…", "Ready ready"):
+            middle = [{"type": "SPOKEN", "text": ".."}, {"type": "SPOKEN", "text": word},
+                      *narrated("murmured the diver."), {"type": "SPOKEN", "text": "–."}]
+            self.assert_split_recovery(chunks, [first, middle, last], 1, word.endswith("…"), False)
+
+    def test_counted_recovery_still_allows_swapped_complete_pauses(self):
+        # #3359. Live and counted recovery accept the swap on main. Exact recovery refuses it.
+        chunk = "“Tap tap…”“…—”“?…”“…Pull!”"
+        for first, second in (("…—", "?…"), ("?…", "…—")):
+            rows = [{"type": "SPOKEN", "text": text} for text in ("Tap tap…", first, second, "…Pull!")]
+            self.assert_split_recovery([chunk], [rows], 0, True, True, exact=first == "…—")
+
+    def test_padded_pause_preserves_the_neighbouring_command(self):
+        chunk = "Tom looked over. ‘ …? ’ “Stop now!”"
+        for system in (False, True):
+            for role in ("SPOKEN", "NARRATOR"):
+                rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "…?"},
+                        {"type": role, "text": "Stop now!"}]
+                self.assert_pause_reply(chunk, rows, role == "SPOKEN", system=system)
+
+    def test_marks_at_one_position_belong_to_their_turns(self):
+        for lead, first, pause, tag, chunk in (
+                ("Tom looked over.", "Wait…", "…", "he said.", "Tom looked over. “Wait…” “…” he said."),
+                ("トムは見た。", "待って……", "……？", "と彼は言った。", "トムは見た。「待って……」「……？」と彼は言った。")):
+            start = [*narrated(lead), {"type": "SPOKEN", "text": first}]
+            self.assert_pause_reply(chunk, start + narrated(tag), False)
+            self.assert_pause_reply(chunk, start + narrated(pause, tag), False)
+            self.assert_pause_reply(chunk, [*start, {"type": "SPOKEN", "text": pause}, *narrated(tag)], True)
+        chunk = "He paused… “…!” “…? Wait.”"
+        for lead in ("He paused.", "He paused…"):
+            rows = [*narrated(lead), {"type": "SPOKEN", "text": "…!"}, {"type": "SPOKEN", "text": "…? Wait."}]
+            self.assert_pause_reply(chunk, rows, True, exact=lead.endswith("…"))
+            self.assert_pause_reply(chunk, rows[:1] + rows[2:], False)
+
+    def test_one_dot_run_cannot_supply_two_pauses(self):
+        chunk = "Tom looked over. “…” “…” he said."
+        for marks in (".. . .", ". . ..", ".. ..", "……", "…...", "...…", "… …"):
+            rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": marks}, *narrated("he said.")]
+            self.assert_pause_reply(chunk, rows, marks == "… …")
+        self.assert_pause_reply(chunk, [*narrated("Tom looked over."), {"type": "SPOKEN", "text": ".."},
+                                        {"type": "SPOKEN", "text": ".."}, *narrated("he said.")], True, exact=False)
+
+    def test_pause_row_cannot_borrow_later_spoken_words(self):
+        chunk = "Tom looked over. “…!” he said. “…?” she said. “he said.”"
+        lead = narrated("Tom looked over.")
+        end = [*narrated("she said."), {"type": "SPOKEN", "text": "he said."}]
+        for system in (False, True):
+            self.assert_pause_reply(chunk, [*lead, {"type": "SPOKEN", "text": "…! he said. …?"}, *end],
+                                    False, system=system)
+            self.assert_pause_reply(chunk, [*lead, {"type": "SPOKEN", "text": "…!"}, *narrated("he said."),
+                                            {"type": "SPOKEN", "text": "…?"}, *end], True, system=system)
+
+    def test_closed_and_split_pauses_each_need_their_own_marks(self):
+        half = {"type": "SPOKEN", "text": "…"}
+        closed = {"type": "SPOKEN", "text": "…!"}
+        for opener, closer in (*pq._PAIRED, ("‘", "’")):
+            for leading in (False, True):
+                if leading:
+                    chunk = f"…{closer} “…!” she said."
+                    before = (f"He left. {opener}?", [*narrated("He left."), {"type": "SPOKEN", "text": "?"}])
+                    after = None
+                else:
+                    chunk = f"He waited. “…!” {opener}…"
+                    before, after = None, f"?{closer} He left."
+                for marks, accepted in (([closed, half], True), ([half], False), ([closed], False),
+                                        ([*narrated("…!"), half], False), ([closed, *narrated("…")], False),
+                                        ([dict(half, text="… …!" if leading else "…! …")], True)):
+                    rows = marks[::-1] + narrated("she said.") if leading else narrated("He waited.") + marks
+                    self.assert_pause_reply(chunk, rows, accepted, system=False, before=before, after=after)
+
+        # A joined legacy row still has to own both marks as speech.
+        chunks = ["“...", "—”‘?…’ The latch fell."]
+        replies = [[{"type": "SPOKEN", "text": "“..."}],
+                   [{"type": "SPOKEN", "text": "—”"}, {"type": "SPOKEN", "text": "‘?…’"},
+                    *narrated("The latch fell.")]]
+        saved, resolutions = self.get_worker_batches(chunks, replies, system=True)
+        wrong = [*narrated(saved[1][0]["text"] + "”" + saved[1][1]["text"]), saved[1][2]]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        self.assertFalse(worker.validate_segment_for_params(chunks[1], wrong, self.params, analysis)["passed"])
+        self.assert_worker_recovery(chunks, [saved[0], wrong], resolutions, exact=False, counted=False)
+
+        # A split half competes for a worded neighbour's mark too.
+        for separate in (False, True):
+            turn = dict(half, text="Wait… …" if separate else "Wait…")
+            self.assert_pause_reply("Tom looked over. “Wait…” “…", [*narrated("Tom looked over."), turn],
+                                    separate, system=False, after="?” he said.")
+            turn = dict(half, text="… … Wait." if separate else "… Wait.")
+            self.assert_pause_reply("…” “… Wait.” he said.", [turn, *narrated("he said.")], separate,
+                                    system=False, before=("He left. “?", [*narrated("He left."), dict(half, text="?")]))
+
+    def test_pause_punctuation_and_neighbouring_rows(self):
+        lead, tag = narrated("Tom looked over."), narrated("he said.")
+        pause = {"type": "SPOKEN", "text": "…"}
+        chunk = "Tom looked over. “…?” he said."
+        for mark in ("… !", "…-!", "… ?", "…-?"):
+            self.assert_pause_reply(chunk, [*lead, dict(pause, text=mark), *tag], mark.endswith("?"), exact=False)
+        for text in ("?", "\u2060"):
+            self.assert_pause_reply(chunk, [*lead, pause, *narrated(text), *tag], text != "?", exact=False)
+        for mark in ("…?!", "…!"):
+            self.assert_pause_reply("Tom looked over. “…?” ? he said.",
+                                    [*lead, dict(pause, text=mark), *narrated("?"), *tag], mark == "…?!", exact=False)
+        for middle in ([], narrated("…")):
+            self.assert_pause_reply("Tom looked over. “…” “…” he said.",
+                                    [*lead, pause, *middle, pause, *tag], not middle)
+        for role in ("SPOKEN", "NARRATOR"):
+            self.assert_pause_reply("…’. “…!” she said.", [dict(pause, type=role), *narrated("."),
+                                    dict(pause, text="…!"), *narrated("she said.")], role == "SPOKEN",
+                                    system=False, before=("He left. ‘?", [*narrated("He left."), dict(pause, text="?")]))
+
+    def test_retry_names_the_narrated_mark_or_the_missing_row(self):
+        chunk = "He looked over… “…” he said."
+        self.assert_pause_reply(chunk, narrated("He looked over… …", "he said."), False, entry=1)
+        self.assert_pause_reply(chunk, narrated("He looked over…", "he said."), False, entry=2)
+        self.assert_pause_reply(chunk, [*narrated("He looked over…"), {"type": "SPOKEN", "text": "…"},
+                                        *narrated("he said.")], True)
+
+    def test_missing_pause_names_the_row_before_the_tag(self):
+        chunk = "Tom looked over. “……” he said. “…?” she asked."
+        rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "…"}, *narrated("he said."),
+                {"type": "SPOKEN", "text": "…?"}, *narrated("she asked.")]
+        self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+        for index in (1, 3):
+            for replacement in ([], [{"type": "SPOKEN", "text": "."}], narrated("...")):
+                with self.subTest(index=index, replacement=replacement):
+                    reply = rows[:index] + replacement + rows[index + 1:]
+                    report = worker.validate_segment_for_params(chunk, reply, self.params)
+                    self.assertIn(("quote_region_misclassified", index + 1),
+                                  [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+        # Both rows match the last narration region. Only the first lost a pause.
+        chunk = "He waited. “…” She left. He waited. She left."
+        rows = narrated("He waited. She left.", "He waited. She left.")
+        report = worker.validate_segment_for_params(chunk, rows, self.params)
+        self.assertIn(("quote_region_misclassified", 1),
+                      [(f["code"], f.get("entry_number")) for f in report["findings"]])
+
+        for original, expected in (("Tom stopped.", 1), ("Tom stopped…", 2)):
+            chunk = original + " “…” he said."
+            report = worker.validate_segment_for_params(chunk, narrated("Tom stopped…", "he said."), self.params)
+            self.assertIn(("quote_region_misclassified", expected),
+                          [(f["code"], f.get("entry_number")) for f in report["findings"]])
+
+    def test_labelled_pause_resume_requires_all_original_rows(self):
+        chunk = "Intro.\n\nMara「…？」\n\nShe left."
+        rows = next(pq.iter_chunk_quote_analyses([chunk]))["regions"]
+        self.assert_resume([chunk], [3], rows, True)
+        for changed in ([*rows[:2], *narrated("She stayed.")], [*rows[:2], *narrated("")],
+                        [dict(rows[0], type="SPOKEN"), *rows[1:]], rows[:-1]):
+            with self.subTest(changed=changed):
+                self.assert_resume([chunk], [len(changed)], changed, False)
+
+    def test_label_marks_and_truncated_replies_do_not_supply_a_pause(self):
+        for label in ("Mara", "Mara…"):
+            chunk = f"Intro.\n\n{label}「…？」\n\nShe left."
+            rows = next(pq.iter_chunk_quote_analyses([chunk]))["regions"]
+            with self.subTest(label=label):
+                self.assert_resume([chunk], [3], rows, True)
+                retained = [rows[0], {"type": "SPOKEN", "text": label + "…？"}, rows[2]]
+                self.assert_resume([chunk], [3], retained, True)
+                self.assert_resume([chunk], [3], [rows[0], dict(rows[1], type="NARRATOR"), rows[2]], False)
+                report = worker.validate_segment_for_params(chunk, rows[:1], self.params)
+                self.assertIn("quote_region_misclassified", [f["code"] for f in report["findings"]])
+
+    def test_system_pause_resume_requires_opt_in(self):
+        chunk = "Tom looked over. “…?” he asked."
+        rows = [*narrated("Tom looked over."), {"type": "SYSTEM", "text": "…?"}, *narrated("he asked.")]
+        self.assert_resume([chunk], [3], rows, False)
+        self.assertTrue(pq.is_completed_prefix_matching(rows, [chunk], 1, auto_quote_roles=True, model_system=True))
+
+    def test_bare_first_chunk_keeps_ordinary_resume(self):
+        chunks = ["“…” he said. Then", "she left."]
+        first = next(pq.iter_chunk_quote_analyses(chunks))
+        self.assertNotIn("auto_quote_pauses", first)
+        self.assertTrue(pq.is_completed_prefix_matching(
+            narrated("… he said. Then she left."), chunks, 2, auto_quote_roles=True))
+        self.assert_resume([chunks[0]], [1], narrated("… he said. Then"), False)
+
+    def test_split_pause_folds_width_and_doubled_dots(self):
+        chunks = ["He looked up. 「……", "？」 She left."]
+        left, right = pq.iter_chunk_quote_analyses(chunks)
+        for role in ("SPOKEN", "NARRATOR"):
+            for chunk, analysis, rows in (
+                    (chunks[0], left, [*narrated("He looked up."), {"type": role, "text": "..."}]),
+                    (chunks[1], right, [{"type": role, "text": "?"}, *narrated("She left.")])):
+                with self.subTest(chunk=chunk, role=role):
+                    report = worker.validate_segment_for_params(chunk, rows, self.params, analysis)
+                    self.assertEqual(role == "SPOKEN", report["passed"], report["findings"])
+
+    def test_split_pause_accepts_folded_marks_but_needs_the_actual_half(self):
+        chunks = ["He looked up. “…", "?” “Stay,” he said."]
+        left, right = pq.iter_chunk_quote_analyses(chunks)
+        self.params.model_system = True
+        for role in ("SPOKEN", "SYSTEM", "NARRATOR"):
+            rows = [*narrated("He looked up."), {"type": role, "text": "..."}]
+            report = worker.validate_segment_for_params(chunks[0], rows, self.params, left)
+            # The independent SYSTEM text check still rejects this split on main.
+            expected = {"SPOKEN": [], "SYSTEM": ["segment_text_mismatch"], "NARRATOR": ["quote_region_misclassified"]}
+            self.assertEqual(expected[role], [f["code"] for f in report["findings"]])
+        rows = [{"type": "SPOKEN", "text": "Stay,"}, *narrated("he said.")]
+        report = worker.validate_segment_for_params(chunks[1], rows, self.params, right)
+        self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
+
+    def test_each_literal_pause_needs_its_own_spoken_marks(self):
+        lead = "He waited…? Then he stopped."
+        chunk = lead + " “…?” he asked. “…?” she said."
+        self.params.model_system = True
+        for first, second, accepted in (("SPOKEN", "SYSTEM", True), ("NARRATOR", "SPOKEN", False),
+                                        ("SPOKEN", "NARRATOR", False)):
+            with self.subTest(first=first, second=second):
+                rows = [*narrated(lead), {"type": first, "text": "...?"}, *narrated("he asked."),
+                        {"type": second, "text": "…?"}, *narrated("she said.")]
+                report = worker.validate_segment_for_params(chunk, rows, self.params)
+                self.assertEqual(accepted, report["passed"], report["findings"])
+        for changed in ([], [{"type": "SPOKEN", "text": "…!"}],
+                        [{"type": "SPOKEN", "text": "…"}, *narrated("?")]):
+            with self.subTest(changed=changed):
+                rows = [*narrated(lead), {"type": "SPOKEN", "text": "...?"}, *narrated("he asked."),
+                        *changed, *narrated("she said.")]
+                report = worker.validate_segment_for_params(chunk, rows, self.params)
+                self.assertIn("quote_region_misclassified", [f["code"] for f in report["findings"]])
+
+    def test_printed_label_does_not_displace_the_pause(self):
+        chunk = "Intro.\n\nMara「…？」\n\nShe left."
+        analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+        rows = analysis["regions"]
+        self.assertEqual("Mara", rows[1]["source_label"])
+        for role in ("SPOKEN", "NARRATOR"):
+            reply = [rows[0], dict(rows[1], type=role), rows[2]]
+            report = worker.validate_segment_for_params(chunk, reply, self.params, analysis)
+            self.assertEqual(role == "SPOKEN", report["passed"], report["findings"])
+            self.assert_resume([chunk], [3], reply, role == "SPOKEN")
+        for label in ({}, {"source_label": "Lina"}):
+            with self.subTest(label=label):
+                changed = {"type": "SPOKEN", "text": "…？", **label}
+                self.assert_resume([chunk], [3], [rows[0], changed, rows[2]], False)
+
+    def test_literal_nested_speech_and_pause_stay_presegmented(self):
+        for gap, body in (("", "…"), ("\n\n", "…！")):
+            chunk = f"「『青い空』を読め」と彼は言った。{gap}「{body}」"
+            rows = [{"type": "SPOKEN", "text": "青い空を読め"}, *narrated("と彼は言った。"),
+                    {"type": "SPOKEN", "text": body}]
+            with self.subTest(body=body):
+                decision, = worker.get_step1_quote_decisions([chunk], self.params)
+                self.assertEqual((rows, "quote_presegmented", "auto_quote_roles_skipped_no_auto_quote_spans"),
+                                 decision)
+                self.assertTrue(worker.validate_segment_for_params(chunk, rows, self.params)["passed"])
+                self.assert_resume([chunk], [3], rows, True)
+                self.assert_resume([chunk], [3], rows[:-1] + narrated(body), False)
+                marked = [{"type": "SPOKEN", "text": "『青い空』を読め"}, *rows[1:]]
+                self.assertFalse(worker.validate_segment_for_params(chunk, marked, self.params)["passed"])
+                self.assert_resume([chunk], [3], marked[:-1] + narrated(body), False)
+
+    def test_live_pause_shapes_and_near_misses(self):
+        for quote, pause in PAUSE_CASES:
+            with self.subTest(quote=quote):
+                chunk = "\n\n".join((MOTTO, HINT, quote))
+                rows = narrated(MOTTO, HINT)
+                report = worker.validate_segment_for_params(chunk, rows + narrated(quote), self.params)
+                self.assertEqual([] if not pause else [("quote_region_misclassified", 3)],
+                                 [(f["code"], f["entry_number"]) for f in report["findings"]])
+                if pause:
+                    spoken = rows + [{"type": "SPOKEN", "text": quote[1:-1].strip()}]
+                    report = worker.validate_segment_for_params(chunk, spoken, self.params)
+                    self.assertTrue(report["passed"], report["findings"])
+
+    def test_resume_pause_shapes_and_near_misses(self):
+        for quote, pause in PAUSE_CASES:
+            for prefix in ((MOTTO, HINT), ()) if pause else ((MOTTO, HINT),):
+                chunks = ["\n\n".join((*prefix, quote))]
+                rows = narrated(*prefix)
+                with self.subTest(quote=quote, prefix=prefix):
+                    self.assert_resume(chunks, [len(rows) + 1], rows + narrated(quote), not pause)
+                    if pause:
+                        self.assert_resume(chunks, [len(rows) + 1],
+                                           rows + [{"type": "SPOKEN", "text": quote[1:-1].strip()}], True)
+
+    def assert_resume(self, chunks, counts, rows, accepted):
+        expected = [decision[1] for decision in worker.get_step1_quote_decisions(chunks, self.params)]
+        for controls in ({}, dict(segment_controls=self.params, quote_resolutions=expected,
+                                  resolutions=[r or "clean" for r in expected], segment_chunk_counts=counts)):
+            with self.subTest(counts=controls.get("segment_chunk_counts")):
+                self.assertEqual(accepted, pq.is_completed_prefix_matching(
+                    rows, chunks, len(chunks) if counts is None else len(counts), auto_quote_roles=True, **controls))
+
+    def test_live_split_pause_requires_both_halves_spoken(self):
+        for left, right in SPLIT_PAUSES:
+            chunks = [left, right]
+            analyses = pq.iter_chunk_quote_analyses(chunks)
+            for chunk, body, analysis in zip(chunks, (left[1:], right[:-1]), analyses, strict=True):
+                with self.subTest(chunks=chunks, chunk=chunk):
+                    spoken = [{"type": "SPOKEN", "text": body}]
+                    report = worker.validate_segment_for_params(chunk, spoken, self.params, analysis)
+                    self.assertTrue(report["passed"], report["findings"])
+                    for text in (body, chunk):
+                        report = worker.validate_segment_for_params(chunk, narrated(text), self.params, analysis)
+                        self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
+
+    def test_split_pause_keeps_neighbouring_quotes_under_the_live_gate(self):
+        speech = "Oh! Mr Vane, you will never guess what has happened!"
+        for lead, quote, tail in (("Nobody in our house could ever say", "“sorry”", "and mean it."),
+                                  ("She wrote the word", "“sorry”", "twice."),
+                                  ("She heard the", f'"{speech}"', "which burst from the doorway.")):
+            line = f"{lead} {quote} {tail}"
+            for before in (False, True):
+                chunks = [line + "\n\n“…", "?”"] if before else ["“…", "?”\n\n" + line]
+                slot = 0 if before else 1
+                analysis = list(pq.iter_chunk_quote_analyses(chunks))[slot]
+                for pause, spoken in (("SPOKEN", True), ("SPOKEN", False), ("NARRATOR", True)):
+                    with self.subTest(line=line, before=before, pause=pause, spoken=spoken):
+                        edge = [{"type": pause, "text": "…" if before else "?"}]
+                        middle = [*narrated(lead), {"type": "SPOKEN", "text": quote[1:-1]}, *narrated(tail)]
+                        rows = middle if spoken else narrated(line)
+                        rows = rows + edge if before else edge + rows
+                        report = worker.validate_segment_for_params(chunks[slot], rows, self.params, analysis)
+                        self.assertEqual(spoken and pause == "SPOKEN", report["passed"], report["findings"])
+                        if spoken:
+                            left = rows if before else [{"type": "SPOKEN", "text": "…"}]
+                            right = [{"type": "SPOKEN", "text": "?"}] if before else rows
+                            self.assert_resume(chunks, [len(left), len(right)], left + right, pause == "SPOKEN")
+
+    def test_resume_split_pause_checks_each_chunk_and_its_neighbours(self):
+        for left, right in SPLIT_PAUSES:
+            for context in (False, True):
+                chunks = [HINT + "\n\n" + left, right + "\n\n" + TAG] if context else [left, right]
+                first = narrated(HINT) if context else []
+                last = TAIL if context else []
+                counts = [len(first) + 1, len(last) + 1]
+                head = [{"type": "SPOKEN", "text": left[1:]}]
+                tail = [{"type": "SPOKEN", "text": right[:-1]}]
+                with self.subTest(chunks=chunks):
+                    self.assert_resume(chunks, counts, first + head + tail + last, True)
+                    self.assert_resume(chunks, counts[:1], first + narrated(left), False)
+                    self.assert_resume(chunks, counts, first + head + narrated(right) + last, False)
+                    if context:
+                        bad_tag = narrated("“Wait here,”", "Mara said.")
+                        # Main checks only the saved words for ordinary cuts.
+                        # A stripped single cut needs new evidence to resume.
+                        self.assert_resume(chunks, counts, first + head + tail + bad_tag, left != "‘…")
+                        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+                        report = worker.validate_segment_for_params(chunks[1], tail + bad_tag, self.params, analysis)
+                        self.assertFalse(report["passed"])
 
     def assert_saved_system(self, phrase, message, accepted):
         # The model also narrated an unrelated default in this same chunk.
