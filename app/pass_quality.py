@@ -5705,7 +5705,7 @@ def validate_segment_for_controls(
 # One ellipsis can itself contain spaced periods or several glyphs.
 _REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
 _REPLY_PAUSE = re.compile(
-    r"(?:[?!？！]{1,2}[\s—–-]*|[—–-])?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
+    r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–―-]*[?!？！]{1,2})?")
 _SINGLE_PAUSE_DASH = re.compile(r"([—–-])\s*’")
 
 
@@ -5849,19 +5849,23 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
                     if piece == " ":
                         rest.popleft()
                     continue
+                # A pause may also keep its own inner space (`— …`, #3320).
+                forms = {piece, " ".join(unicodedata.normalize("NFKC", body).split())} if mine and body else {piece}
+                spelled = "(?:" + "|".join(map(re.escape, sorted(forms, key=len, reverse=True))) + ")"
+                own = re.compile(spelled).match(literal, pos)
                 # A single-curly pause may keep both of its own delimiters,
                 # never just one of them.
-                kept = mine == "‘" and re.compile("‘ ?" + re.escape(piece) + " ?’").match(literal, pos)
+                kept = mine == "‘" and re.compile("‘ ?" + spelled + " ?’").match(literal, pos)
                 if mine == "‘" and not kept and (
-                        literal[pos] == "‘" or literal.startswith(piece, pos)
-                        and literal[pos + len(piece):].lstrip(" ").startswith("’")
+                        literal[pos] == "‘" or own
+                        and literal[own.end():].lstrip(" ").startswith("’")
                         and not (len(rest) > 1 and rest[1][0] == "’")):
                     partial.setdefault(words, index)
                     break
-                if piece == " " or not (kept or literal.startswith(piece, pos)):
+                if piece == " " or not (kept or own):
                     break
                 rest.popleft()
-                pos = kept.end() if kept else pos + len(piece)
+                pos = (kept or own).end()
                 if body:
                     split.append((index, body, False))
             if pos != len(literal):

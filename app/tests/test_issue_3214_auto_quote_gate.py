@@ -2157,7 +2157,7 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_korean_particle_glued_to_a_closed_single_quote(self):
         # #3054: `‘…했다.’라고` closes like the spaced form and does not swallow the next turn.
-        for thought in ("이상한 일인데.", "정말 그럴까?", "...", "…?"):
+        for thought in ("이상한 일인데.", "정말 그럴까?", "...", "…?", "그렇구나⋯"):
             glued, spaced = (f"민수는 속으로 ‘{thought}’{gap}라고 생각했다. 곧 지영이가 물었다. “무슨 생각해?”"
                              for gap in ("", " "))
             with self.subTest(thought=thought):
@@ -2180,3 +2180,33 @@ class AutoQuoteGateTests(unittest.TestCase):
         # Without sentence punctuation the closer stays an apostrophe, as on main.
         bare = "민수는 속으로 ‘이상한 일인데’라고 생각했다. 곧 지영이가 물었다. “무슨 생각해?”"
         self.assertTrue(pq.analyze_outer_quote_regions(bare, auto_quote_roles=True)["uncertain_single_quoted_speech"])
+        # A Latin letter after the stop is still a possessive inside the speech.
+        self.assertEqual([(0, 1, 24, 24)], pq.get_single_quoted_speech_spans("‘It was the U.S.’s idea,’ she said."))
+
+    def test_straight_single_pause_beside_a_cut_is_speech(self):
+        # #3320: a complete straight-single pause in a chunk that also holds a cut half.
+        chunks = ["Tom looked over. “…", "?” Then '…?' he said."]
+        first = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "…"}]
+        spoken = [{"type": "SPOKEN", "text": "?"}, *narrated("Then"), {"type": "SPOKEN", "text": "…?"},
+                  *narrated("he said.")]
+        for system in (False, True):
+            with self.subTest(system=system):
+                # Saved rows keep main's ordinary word comparison on the exact path.
+                self.assert_split_recovery(chunks, [first, spoken], 1, True, system, exact=False, counted=True)
+                narrated_pause = [spoken[0], *narrated("Then '…?' he said.")]
+                self.assert_split_recovery(chunks, [first, narrated_pause], 1, False, system)
+
+    def test_spaced_dash_pause_beside_another_pause_keeps_its_space(self):
+        # #3320: `‘— …’` after `‘…—’` matches like `‘—…’` does on main, with its own inner space.
+        for second in ("— …", "—…"):
+            chunks = ["“Check the dial.”", f"‘…—’‘{second}’ Bench three.", "“Bench three.”"]
+            first, last = [{"type": "SPOKEN", "text": "Check the dial."}], [{"type": "SPOKEN", "text": "Bench three."}]
+            joined = [{"type": "SPOKEN", "text": f"…—{second}"}, *narrated("Bench three.")]
+            apart = [{"type": "SPOKEN", "text": "…—"}, {"type": "SPOKEN", "text": second}, *narrated("Bench three.")]
+            for system in (False, True):
+                with self.subTest(second=second, system=system):
+                    # A joined pause row keeps main's word comparison on the exact path.
+                    self.assert_split_recovery(chunks, [first, joined, last], 1, True, system, exact=False, counted=True)
+                    self.assert_split_recovery(chunks, [first, apart, last], 1, True, system)
+                    self.assert_split_recovery(chunks, [first, [*apart[:1], *narrated(f"‘{second}’"), apart[2]], last],
+                                               1, False, system)
