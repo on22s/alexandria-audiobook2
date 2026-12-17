@@ -256,7 +256,19 @@ function renderEditorLineInspector() {
     set('editor-line-speaker', values.speaker || t('take.excerpt.speaker-unknown', 'Speaker unknown'));
     set('editor-line-text', values.text);
     set('editor-line-instruct', values.instruct || t('editor.review.inspector.no-delivery', 'No delivery instruction'));
-    document.getElementById('editor-line-clone-delivery').hidden = !row.querySelector('.chunk-delivery-note')?.textContent;
+    const cloneDeliveryNote = row.querySelector('.chunk-delivery-note');
+    const cloneDeliveryNode = document.getElementById('editor-line-clone-delivery');
+    cloneDeliveryNode.hidden = !cloneDeliveryNote?.textContent;
+    if (!cloneDeliveryNode.hidden) {
+        const cloneMode = typeof getTtsExternalCloneDeliveryMode === 'function' ? getTtsExternalCloneDeliveryMode() : 'local';
+        if (cloneMode === 'unsupported') {
+            cloneDeliveryNode.innerHTML = typeof getCloneDeliveryNoteMarkup === 'function'
+                ? getCloneDeliveryNoteMarkup()
+                : uiMessageMarkup('voice.card.clone-delivery-external-unavailable', 'This build cannot send clone delivery instructions to an external server.');
+        } else if (typeof cloneDeliveryNote.innerHTML === 'string' && cloneDeliveryNote.innerHTML) {
+            cloneDeliveryNode.innerHTML = cloneDeliveryNote.innerHTML;
+        }
+    }
     set('editor-line-pause', values.pause_after === '' ? t('editor.review.inspector.default-pause', 'Use the configured default') : t('editor.review.inspector.pause-ms', '{pause} ms', {pause: values.pause_after}));
     set('editor-line-error', typeof chunk.error === 'string' && chunk.error ? chunk.error : t('editor.review.inspector.no-error', 'No render error recorded.'));
     const fact = isEditorReviewSnapshotCurrent()
