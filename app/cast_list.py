@@ -88,8 +88,7 @@ def parse_cast_list(content):
         # the list two contradictory values; refuse it as main does.
         if sum(key.lower() == lists[0][0].lower() for key, _ in data) != 1:
             raise ValueError("ambiguous cast wrapper")
-        lists = [lists[0][1]]
-        data = lists[0]
+        data = lists[0][1]
     if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
         if any(item.lstrip().startswith("{") for item in data):
             data = [json.loads(item, object_pairs_hook=tuple) for item in data]
