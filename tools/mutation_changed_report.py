@@ -6,6 +6,11 @@ Counts are over EXECUTED mutants only. fermut lists every mutant it generated
 in app/ (about 1.3 million) as skipped unless it is on a changed line and
 covered; Cosmic Ray's git filter marks every off-diff mutant SKIPPED. A survival
 rate over all generated mutants would be meaningless.
+
+Each tool has a status from the wrapper: ``ran``, ``skipped: <why>``,
+``failed: <why>`` or ``incomplete: <why>``. Anything but ``ran`` is a WARNING,
+and so is every wrapper note passed with ``--warn``. The exit code is 3 when
+the report has a WARNING (the counts are incomplete), else 0.
 """
 
 from __future__ import annotations
@@ -108,7 +113,9 @@ def _fermut_diff(path: Path, s: dict) -> tuple[str, int]:
     start, end = int(s["range"][0]), int(s["range"][1])
     if not (0 <= start <= end <= len(data)):
         return fallback
-    end_line = s["line"] + data.count(b"\n", start, end)
+    # A first-item drop's span runs on through the newline and indent before
+    # the next item; that tail is not part of the dropped item.
+    end_line = s["line"] + data[start:end].rstrip(b" \t\r\n").count(b"\n")
     line_start = data.rfind(b"\n", 0, start) + 1
     line_end = data.find(b"\n", end)
     line_end = len(data) if line_end < 0 else line_end
@@ -166,6 +173,7 @@ def read_cosmic_ray(path: Path) -> dict:
         elif test == "incompetent":
             counts["incompetent"] += 1
     survivors.sort(key=lambda s: (s["file"], s["line"], s["operator"]))
+    counts["planned"] = counts["executed"] + counts["pending"]
     return {**counts, "survivors": survivors}
 
 
@@ -189,38 +197,34 @@ def _rate(survived: int, executed: int) -> str:
     return f"{100.0 * survived / executed:.1f}%" if executed else "n/a"
 
 
-def warnings(fermut: dict, cr: dict) -> list[str]:
+def warnings(fermut: dict | None, cr: dict | None, statuses: dict[str, str], notes: list[str]) -> list[str]:
     """Results that make the counts incomplete. Printed first, so a scorer cannot miss them."""
-    found = []
-    if fermut["errored"] or fermut["other"]:
-        found.append(f"fermut errored on {fermut['errored']} mutants (other statuses {fermut['other'] or 'none'}); "
-                     "see fermut.log")
-    if fermut["executed"] == 0:
-        found.append("fermut executed no mutants: are the changed lines covered by the named tests?")
-    abnormal = sum(v for k, v in cr.items() if k.startswith("worker_"))
-    if abnormal or cr.get("pending", 0) or cr.get("incompetent", 0):
-        found.append(f"Cosmic Ray: {abnormal} abnormal workers, {cr.get('pending', 0)} pending, "
-                     f"{cr.get('incompetent', 0)} incompetent; see cosmic_ray_exec.log")
-    if cr.get("executed", 0) == 0:
-        found.append("Cosmic Ray executed no mutants")
+    found = list(notes)
+    for tool, status in statuses.items():
+        if status != "ran":
+            found.append(f"{tool} {status}")
+    if fermut is not None:
+        if fermut["errored"] or fermut["other"]:
+            found.append(f"fermut errored on {fermut['errored']} mutants (other statuses {fermut['other'] or 'none'}); "
+                         "see fermut.log")
+        if fermut["executed"] == 0:
+            found.append("fermut executed no mutants: are the changed lines covered by the named tests?")
+    if cr is not None:
+        abnormal = sum(v for k, v in cr.items() if k.startswith("worker_"))
+        if abnormal or cr.get("pending", 0) or cr.get("incompetent", 0):
+            found.append(f"Cosmic Ray: {abnormal} abnormal workers, {cr.get('pending', 0)} pending "
+                         f"(executed {cr.get('executed', 0)} of {cr.get('planned', 0)} planned), "
+                         f"{cr.get('incompetent', 0)} incompetent; see cosmic_ray_exec.log")
+        if cr.get("executed", 0) == 0:
+            found.append("Cosmic Ray executed no mutants")
     return found
 
 
-def build_report(args, fermut: dict, cr: dict) -> str:
-    out = [
-        "Changed-lines mutation report (tools/mutation_changed.sh)",
-        f"base ref:   {args.base_ref}",
-        f"merge base: {args.merge_base}",
-        f"head:       {args.head} (working tree)",
-        f"modules:    {' '.join('app/' + m for m in args.modules)}",
-        f"tests:      {args.tests}",
-        f"tools:      fermut {args.fermut_version}, cosmic-ray {args.cosmic_ray_version}",
-        f"times:      {args.times}",
-    ]
-    out += [f"WARNING: {w}" for w in warnings(fermut, cr)]
+def _fermut_section(fermut: dict | None, status: str) -> list[str]:
+    out = ["", "== fermut (pytest runner, per-test coverage, --diff-only) =="]
+    if fermut is None:
+        return out + [f"not counted: {status}"]
     out += [
-        "",
-        "== fermut (pytest runner, per-test coverage, --diff-only) ==",
         f"executed {fermut['executed']}  killed {fermut['killed']}  survived {fermut['survived']}  "
         f"timed_out {fermut['timed_out']}  errored {fermut['errored']}  "
         f"survival {_rate(fermut['survived'], fermut['executed'])} of executed",
@@ -235,10 +239,15 @@ def build_report(args, fermut: dict, cr: dict) -> str:
         out.append(s["diff"])
     if not fermut["survivors"]:
         out.append("no survivors")
+    return out
+
+
+def _cosmic_ray_section(cr: dict | None, status: str) -> list[str]:
+    out = ["", "== Cosmic Ray (unittest runner, cr-filter-git) =="]
+    if cr is None:
+        return out + [f"not counted: {status}"]
     out += [
-        "",
-        "== Cosmic Ray (unittest runner, cr-filter-git) ==",
-        f"executed {cr.get('executed', 0)}  killed {cr.get('killed', 0)} "
+        f"executed {cr.get('executed', 0)} of {cr.get('planned', 0)} planned  killed {cr.get('killed', 0)} "
         f"(of which by timeout {cr.get('killed_by_timeout', 0)})  survived {cr.get('survived', 0)}  "
         f"incompetent {cr.get('incompetent', 0)}  "
         f"survival {_rate(cr.get('survived', 0), cr.get('executed', 0))} of executed",
@@ -251,11 +260,28 @@ def build_report(args, fermut: dict, cr: dict) -> str:
         out.append(s["diff"])
     if not cr["survivors"]:
         out.append("no survivors")
+    return out
+
+
+def build_report(args, fermut: dict | None, cr: dict | None, found: list[str]) -> str:
+    out = [
+        "Changed-lines mutation report (tools/mutation_changed.sh)",
+        f"base ref:   {args.base_ref}",
+        f"merge base: {args.merge_base}",
+        f"head:       {args.head} (working tree)",
+        f"modules:    {' '.join('app/' + m for m in args.modules)}",
+        f"tests:      {args.tests}",
+        f"tools:      fermut {args.fermut_version}, cosmic-ray {args.cosmic_ray_version}",
+        f"times:      {args.times}",
+    ]
+    out += [f"WARNING: {w}" for w in found]
+    out += _fermut_section(fermut, args.fermut_status)
+    out += _cosmic_ray_section(cr, args.cosmic_ray_status)
     out += ["", "== Survivors merged by line ==", "line | fermut | cosmic-ray"]
     by_line: dict[tuple[str, int], dict[str, list[str]]] = defaultdict(lambda: {"f": [], "c": []})
-    for s in fermut["survivors"]:
+    for s in (fermut or {}).get("survivors", []):
         by_line[(s["file"], _first_code_line(s))]["f"].append(f"{s['operator']} {s['original']!r}->{s['replacement']!r}")
-    for s in cr["survivors"]:
+    for s in (cr or {}).get("survivors", []):
         by_line[(s["file"], s["line"])]["c"].append(s["operator"])
     both = 0
     for (file, line), tools in sorted(by_line.items()):
@@ -270,11 +296,19 @@ def build_report(args, fermut: dict, cr: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def _counted(status: str) -> bool:
+    """A tool's results are read when it ran, or ran in part (a cap or a crash after some results)."""
+    return status == "ran" or status.startswith(("incomplete", "failed"))
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--repo", type=Path, required=True)
     p.add_argument("--fermut-json", type=Path, required=True)
     p.add_argument("--cosmic-ray-db", type=Path, required=True)
+    p.add_argument("--fermut-status", default="ran")
+    p.add_argument("--cosmic-ray-status", default="ran")
+    p.add_argument("--warn", action="append", default=[], help="a wrapper note printed as a WARNING")
     p.add_argument("--base-ref", required=True)
     p.add_argument("--merge-base", required=True)
     p.add_argument("--head", required=True)
@@ -286,15 +320,25 @@ def main(argv=None) -> int:
     p.add_argument("--json-out", type=Path, required=True)
     p.add_argument("modules", nargs="+", help="module paths relative to app/")
     args = p.parse_args(argv)
-    fermut = read_fermut(args.fermut_json, args.repo, args.modules)
-    cr = read_cosmic_ray(args.cosmic_ray_db)
-    args.out.write_text(build_report(args, fermut, cr), encoding="utf-8")
-    for w in warnings(fermut, cr):
+    fermut = cr = None
+    if _counted(args.fermut_status) and args.fermut_json.is_file():
+        fermut = read_fermut(args.fermut_json, args.repo, args.modules)
+    if _counted(args.cosmic_ray_status) and args.cosmic_ray_db.is_file():
+        try:
+            cr = read_cosmic_ray(args.cosmic_ray_db)
+        except sqlite3.Error as exc:  # a session cut short before init finished
+            args.warn.append(f"Cosmic Ray session unreadable ({exc})")
+    statuses = {"fermut": args.fermut_status, "Cosmic Ray": args.cosmic_ray_status}
+    found = warnings(fermut, cr, statuses, args.warn)
+    args.out.write_text(build_report(args, fermut, cr, found), encoding="utf-8")
+    for w in found:
         print(f"mutation_changed: WARNING: {w}", file=sys.stderr)
     args.json_out.write_text(
-        json.dumps({"fermut": fermut, "cosmic_ray": cr}, indent=1, sort_keys=True), encoding="utf-8"
+        json.dumps({"fermut": fermut, "cosmic_ray": cr, "statuses": statuses, "warnings": found},
+                   indent=1, sort_keys=True),
+        encoding="utf-8",
     )
-    return 0
+    return 3 if found else 0
 
 
 if __name__ == "__main__":

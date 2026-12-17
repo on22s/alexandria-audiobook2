@@ -38,13 +38,26 @@
 #                              app/env/bin/python of this checkout, else of the
 #                              main checkout that owns this worktree)
 # Other environment:
-#   AA2_MUTATION_TMP           parent for the scratch tree (default $TMPDIR or
-#                              /var/tmp); must be outside the checkout. Not RAM
-#                              /tmp: fermut copies the tree once per worker.
+#   AA2_MUTATION_TOOLS         both (default), fermut or cosmic-ray. A skipped
+#                              tool is a WARNING in the report (exit 3).
+#   AA2_MUTATION_TMP           parent for the scratch tree (default /var/tmp,
+#                              whatever $TMPDIR says); must be outside the
+#                              checkout. Not RAM /tmp: fermut copies the tree
+#                              once per worker, and a copy is about 1 GB.
 #   AA2_MUTATION_REPORT_DIR    where report.txt and the raw tool output go
 #                              (default $AA2_MUTATION_TMP/aa2-mutation-changed-
 #                              reports/<first module>); outside the checkout
 #   AA2_MUTATION_JOBS          fermut workers, 1-4 (default 3)
+#   AA2_MUTATION_CR_WORKERS    Cosmic Ray workers (default 0 = one serial
+#                              local run). N >= 1 starts N http workers, each in
+#                              its own scratch copy, bound to 127.0.0.1 only.
+#                              This box: keep N within the process limit.
+#                              A many-core box (Thunder) can take 14.
+#   AA2_MUTATION_CR_MAX_SECS   wall-clock cap on Cosmic Ray exec (default 3600,
+#                              0 = none). At the cap the run stops, and the
+#                              report gives executed of planned and a WARNING.
+#                              Before exec the wrapper prints an estimate:
+#                              mutants x unittest baseline / workers.
 #   AA2_MUTATION_KEEP=1        keep the scratch tree for debugging
 #
 # Setup traps this script handles (each one failed in the 2026-12-17 trials):
@@ -71,8 +84,19 @@
 # the scratch tree. SIGKILL cannot run traps; the wrapper prints each tool's
 # group id so it can be stopped with `kill -- -<pgid>`.
 #
-# Exit: 0 the run completed (survivors are findings, not failures), 1 fatal,
-# 2 usage. POSIX + bash only. NOT part of the required CI path.
+# Cosmic Ray cannot select tests per mutant: every mutant runs the whole test
+# command. Name only the test modules that exercise the change.
+#
+# Failures keep their evidence: once the scratch exists, a failing step copies
+# every log and any finished results to the report directory before exiting,
+# and the message names the kept file. A tool that fails does not stop the
+# other one; the report is still written.
+#
+# Exit: 0 the run completed (survivors are findings, not failures), 1 fatal or
+# a tool failed (the report, if written, says which), 2 usage, 3 completed
+# with a WARNING (a tool skipped or capped, an unchanged module, errors or
+# pending mutants): the counts are incomplete.
+# POSIX + bash only. NOT part of the required CI path.
 set -euo pipefail
 
 # Clear inherited Git state before the first git call (see mutation_check.sh:
@@ -190,21 +214,42 @@ done
 [ ${#modules[@]} -ge 1 ] || die "name at least one app/ module"
 [ ${#test_modules[@]} -ge 1 ] || die "name at least one test module"
 
+# --- Which tools, and Cosmic Ray's limits. ---
+tools_sel=${AA2_MUTATION_TOOLS:-both}
+case "$tools_sel" in
+    both) run_fermut=1; run_cr=1 ;;
+    fermut) run_fermut=1; run_cr=0 ;;
+    cosmic-ray) run_fermut=0; run_cr=1 ;;
+    *) die "AA2_MUTATION_TOOLS must be both, fermut or cosmic-ray, got '$tools_sel'" ;;
+esac
+cr_workers=${AA2_MUTATION_CR_WORKERS:-0}
+[[ $cr_workers =~ ^[0-9]+$ ]] && [ "$cr_workers" -le 64 ] || \
+    die "AA2_MUTATION_CR_WORKERS must be 0-64, got '$cr_workers'"
+cr_cap=${AA2_MUTATION_CR_MAX_SECS:-3600}
+[[ $cr_cap =~ ^[0-9]+$ ]] || die "AA2_MUTATION_CR_MAX_SECS must be whole seconds, got '$cr_cap'"
+
 # --- Interpreters. ---
 TOOLS_PY=$(absolute_python "${AA2_MUTATION_TOOLS_PYTHON:-$DEFAULT_VENV/bin/python}")
 [ -n "$TOOLS_PY" ] && [ -x "$TOOLS_PY" ] || \
     die "no tool interpreter at '${AA2_MUTATION_TOOLS_PYTHON:-$DEFAULT_VENV/bin/python}'; run tools/mutation_changed.sh --setup"
 [ -n "$TEST_PY" ] && [ -x "$TEST_PY" ] || die "no test interpreter; set AA2_MUTATION_TEST_PYTHON"
 TOOLS_BIN=$(dirname "$TOOLS_PY")
-for exe in fermut cosmic-ray cr-filter-git; do
-    [ -x "$TOOLS_BIN/$exe" ] || die "$exe is missing beside $TOOLS_PY; run tools/mutation_changed.sh --setup"
-done
-"$TOOLS_PY" -c 'import pytest, pytest_cov, coverage' >/dev/null 2>&1 || \
-    die "pytest, pytest-cov or coverage is missing in $TOOLS_PY; run tools/mutation_changed.sh --setup"
-fermut_v=$("$TOOLS_BIN/fermut" --version 2>/dev/null | awk '{print $NF}')
-cr_v=$("$TOOLS_PY" -c 'from importlib.metadata import version; print(version("cosmic-ray"))' 2>/dev/null || echo unknown)
-[ "$fermut_v" = "$FERMUT_VERSION" ] || die "fermut $fermut_v found, $FERMUT_VERSION pinned; run --setup"
-[ "$cr_v" = "$COSMIC_RAY_VERSION" ] || die "cosmic-ray $cr_v found, $COSMIC_RAY_VERSION pinned; run --setup"
+fermut_v="not run"
+cr_v="not run"
+if [ "$run_fermut" = 1 ]; then
+    [ -x "$TOOLS_BIN/fermut" ] || die "fermut is missing beside $TOOLS_PY; run tools/mutation_changed.sh --setup"
+    "$TOOLS_PY" -c 'import pytest, pytest_cov, coverage' >/dev/null 2>&1 || \
+        die "pytest, pytest-cov or coverage is missing in $TOOLS_PY; run tools/mutation_changed.sh --setup"
+    fermut_v=$("$TOOLS_BIN/fermut" --version 2>/dev/null | awk '{print $NF}')
+    [ "$fermut_v" = "$FERMUT_VERSION" ] || die "fermut $fermut_v found, $FERMUT_VERSION pinned; run --setup"
+fi
+if [ "$run_cr" = 1 ]; then
+    for exe in cosmic-ray cr-filter-git; do
+        [ -x "$TOOLS_BIN/$exe" ] || die "$exe is missing beside $TOOLS_PY; run tools/mutation_changed.sh --setup"
+    done
+    cr_v=$("$TOOLS_PY" -c 'from importlib.metadata import version; print(version("cosmic-ray"))' 2>/dev/null || echo unknown)
+    [ "$cr_v" = "$COSMIC_RAY_VERSION" ] || die "cosmic-ray $cr_v found, $COSMIC_RAY_VERSION pinned; run --setup"
+fi
 
 jobs=${AA2_MUTATION_JOBS:-3}
 case "$jobs" in
@@ -228,20 +273,48 @@ inside_checkout() {
     esac
     return 1
 }
-tmp_parent=${AA2_MUTATION_TMP:-${TMPDIR:-/var/tmp}}
-tmp_parent_real=$(canonical_path "$tmp_parent")
+# Not $TMPDIR: on this machine it is often RAM /tmp, and the scratch is ~1 GB.
+tmp_parent=${AA2_MUTATION_TMP:-/var/tmp}
+tmp_parent_real=$(canonical_path "$tmp_parent") || die "cannot resolve AA2_MUTATION_TMP '$tmp_parent'"
 inside_checkout "$tmp_parent_real" && die "AA2_MUTATION_TMP must be outside the checkout ($ROOT); got $tmp_parent"
 first=${modules[0]%.py}
 report_dir=${AA2_MUTATION_REPORT_DIR:-$tmp_parent/aa2-mutation-changed-reports/${first//\//_}}
-report_dir_real=$(canonical_path "$report_dir")
+report_dir_real=$(canonical_path "$report_dir") || die "cannot resolve AA2_MUTATION_REPORT_DIR '$report_dir'"
 inside_checkout "$report_dir_real" && die "AA2_MUTATION_REPORT_DIR must be outside the checkout ($ROOT); got $report_dir"
 
 # --- Scratch tree and cleanup. Nothing below writes to $ROOT. ---
 mkdir -p "$tmp_parent"
 WORK=$(mktemp -d "$tmp_parent/aa2-mutation-changed.XXXXXX") || fatal "cannot create scratch dir"
+say "scratch: $WORK"
+child=
+groups=()
+
+# kill_group <pgid>: TERM the whole group, give it 2 s, then KILL what is left.
+kill_group() {
+    local g=$1
+    kill -TERM -- "-$g" 2>/dev/null || kill -TERM "$g" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 -- "-$g" 2>/dev/null || break
+        sleep 0.2
+    done
+    kill -KILL -- "-$g" 2>/dev/null || true
+}
+stop_workers() {
+    local g
+    for g in "${groups[@]}"; do
+        kill_group "$g"
+    done
+    groups=()
+}
 cleanup() {
     [ "${cleaned:-0}" = 1 ] && return 0
     cleaned=1
+    if [ -n "${child:-}" ]; then
+        kill_group "$child"
+        wait "$child" 2>/dev/null || true
+        child=
+    fi
+    stop_workers
     if [ "${AA2_MUTATION_KEEP:-0}" = 1 ]; then
         say "scratch kept at $WORK"
     else
@@ -249,29 +322,17 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-child=
 stop_child() {
-    local sig=$1
-    if [ -n "${child:-}" ] && kill -0 "$child" 2>/dev/null; then
-        kill -TERM -- "-$child" 2>/dev/null || kill -TERM "$child" 2>/dev/null || true
-        for _ in 1 2 3 4 5 6 7 8 9 10; do
-            kill -0 "$child" 2>/dev/null || break
-            sleep 0.2
-        done
-        kill -KILL -- "-$child" 2>/dev/null || kill -KILL "$child" 2>/dev/null || true
-        wait "$child" 2>/dev/null || true
-    fi
-    child=
     cleanup
-    exit $((128 + sig))
+    exit $((128 + $1))
 }
 trap 'stop_child 2' INT
 trap 'stop_child 15' TERM
 trap 'stop_child 1' HUP
 
-# run_group <log> <dir> <cmd...>: run a command at nice 19 in its own process
-# group so a signal can stop all of it; returns its exit code.
-run_group() {
+# start_group <log> <dir> <cmd...>: start a command at nice 19 in its own
+# process group (so a signal can stop all of it); sets $child.
+start_group() {
     local log=$1 dir=$2
     shift 2
     set -m
@@ -279,10 +340,54 @@ run_group() {
     child=$!
     set +m
     say "process group $child ($(basename "$log")); after a SIGKILL of this wrapper: kill -- -$child"
+}
+
+# run_group <log> <dir> <cmd...>: start_group and wait; returns its exit code.
+run_group() {
+    start_group "$@"
     local rc=0
     wait "$child" || rc=$?
     child=
     return $rc
+}
+
+# run_group_capped <secs> <log> <dir> <cmd...>: run_group, but stop the group
+# after <secs> (0 = no cap) and set capped=1.
+run_group_capped() {
+    local cap=$1
+    shift
+    capped=0
+    start_group "$@"
+    if [ "$cap" -gt 0 ]; then
+        local deadline=$((SECONDS + cap))
+        while kill -0 "$child" 2>/dev/null; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+                capped=1
+                kill_group "$child"
+                break
+            fi
+            sleep 1
+        done
+    fi
+    local rc=0
+    wait "$child" || rc=$?
+    child=
+    return $rc
+}
+
+# keep_evidence: copy every log and finished result to the report directory.
+keep_evidence() {
+    mkdir -p "$report_dir"
+    rm -f "$report_dir"/report.txt "$report_dir"/survivors.json "$report_dir"/*.log "$report_dir"/lane.diff \
+        "$report_dir"/fermut.json "$report_dir"/cosmic-ray.sqlite "$report_dir"/cosmic-ray.toml
+    cp -a "$OUT/." "$report_dir/"
+}
+
+# fail_keep <log name> <message>: print the log's tail, keep the evidence, exit 1.
+fail_keep() {
+    tail -n 30 "$OUT/$1" >&2 2>/dev/null || true
+    keep_evidence
+    fatal "$2; log kept at $report_dir/$1"
 }
 
 REPO=$WORK/repo
@@ -354,6 +459,14 @@ sgit commit -q --allow-empty -m "head: working tree of $head_sha"
 changed_lines=$(sgit diff -U0 mutation-base HEAD -- "${modules[@]/#/app/}" | grep -c '^+[^+]' || true)
 [ "$changed_lines" -gt 0 ] || fatal "the named modules have no added or changed lines since $merge_base"
 sgit diff -U0 mutation-base HEAD -- "${modules[@]/#/app/}" > "$OUT/lane.diff"
+notes=()
+for m in "${modules[@]}"; do
+    n=$(sgit diff -U0 mutation-base HEAD -- "app/$m" | grep -c '^+[^+]' || true)
+    if [ "$n" = 0 ]; then
+        notes+=("app/$m has no added or changed lines since $merge_base; nothing in it was mutated")
+        say "WARNING: app/$m has no added or changed lines; nothing in it is mutated"
+    fi
+done
 
 modules_unchanged() {
     local m
@@ -361,6 +474,12 @@ modules_unchanged() {
         cmp -s "$WORK/head/$m" "$REPO/app/$m" || return 1
     done
     return 0
+}
+restore_modules() {
+    local m
+    for m in "${modules[@]}"; do
+        cp -p "$WORK/head/$m" "$REPO/app/$m"
+    done
 }
 
 export PYTHONPATH="$REPO/app:$REPO"
@@ -376,43 +495,119 @@ done
 say "base $BASE_REF -> merge base $merge_base; $changed_lines changed lines in ${modules[*]}"
 say "scratch copy at $REPO (checkout is not modified)"
 start_all=$(date +%s)
+elapsed() { "$TOOLS_PY" -c "import sys; print(round(float(sys.argv[2]) - float(sys.argv[1]), 1))" "$1" "$(date +%s.%N)"; }
 
-# --- Baselines. Both must pass, or every mutant would look killed. ---
+# --- Baselines. They must pass, or every mutant would look killed. ---
 t0=$(date +%s.%N)
 run_group "$OUT/baseline_unittest.log" "$REPO/app" "$TEST_PY" -m unittest "${test_modules[@]}" || \
-    { tail -n 30 "$OUT/baseline_unittest.log" >&2; fatal "unittest baseline failed; see above"; }
-unittest_secs=$("$TOOLS_PY" -c "import sys; print(round(float(sys.argv[2]) - float(sys.argv[1]), 1))" "$t0" "$(date +%s.%N)")
+    fail_keep baseline_unittest.log "unittest baseline failed"
+unittest_secs=$(elapsed "$t0")
 
-hyp_args=()
-if "$TOOLS_PY" -c 'import hypothesis' >/dev/null 2>&1; then
-    hyp_args=(--hypothesis-seed 0)
+pytest_secs=n/a
+fermut_secs=0
+fermut_status="skipped: AA2_MUTATION_TOOLS=$tools_sel"
+if [ "$run_fermut" = 1 ]; then
+    hyp_args=()
+    if "$TOOLS_PY" -c 'import hypothesis' >/dev/null 2>&1; then
+        hyp_args=(--hypothesis-seed 0)
+    fi
+    t0=$(date +%s.%N)
+    run_group "$OUT/coverage_build.log" "$REPO" \
+        env COVERAGE_CORE=ctrace COVERAGE_FILE="$REPO/.coverage" "$TOOLS_PY" -m pytest -q -p no:cacheprovider --cov="$REPO/app" --cov-context=test --cov-report= \
+        "${test_files[@]}" || \
+        fail_keep coverage_build.log "pytest baseline (coverage build) failed"
+    pytest_secs=$(elapsed "$t0")
+    [ -s "$REPO/.coverage" ] || fail_keep coverage_build.log "coverage build wrote no .coverage"
+
+    # --- fermut. A failure is recorded, and Cosmic Ray still runs. ---
+    t0=$(date +%s)
+    fermut_rc=0
+    run_group "$OUT/fermut.log" "$REPO" "$TOOLS_BIN/fermut" run app \
+        --tests app/tests --python "$TOOLS_PY" --runner pytest --no-schemata \
+        --diff-only mutation-base --coverage "$REPO/.coverage" \
+        --no-verify-baseline --baseline-secs "$pytest_secs" \
+        --jobs "$jobs" --no-cache --no-history --no-fail \
+        "${hyp_args[@]}" --json "$WORK/fermut.json" || fermut_rc=$?
+    fermut_secs=$(( $(date +%s) - t0 ))
+    fermut_status=ran
+    if [ "$fermut_rc" != 0 ]; then
+        tail -n 40 "$OUT/fermut.log" >&2
+        fermut_status="failed: exit $fermut_rc; see fermut.log"
+        say "fermut failed (exit $fermut_rc); its log is kept in the report directory"
+    fi
+    modules_unchanged || fail_keep fermut.log "fermut left a named module changed in the scratch"
 fi
-t0=$(date +%s.%N)
-run_group "$OUT/coverage_build.log" "$REPO" \
-    env COVERAGE_CORE=ctrace COVERAGE_FILE="$REPO/.coverage" "$TOOLS_PY" -m pytest -q -p no:cacheprovider --cov="$REPO/app" --cov-context=test --cov-report= \
-    "${test_files[@]}" || \
-    { tail -n 30 "$OUT/coverage_build.log" >&2; fatal "pytest baseline (coverage build) failed; see above"; }
-pytest_secs=$("$TOOLS_PY" -c "import sys; print(round(float(sys.argv[2]) - float(sys.argv[1]), 1))" "$t0" "$(date +%s.%N)")
-[ -s "$REPO/.coverage" ] || fatal "coverage build wrote no .coverage"
-
-# --- fermut. ---
-t0=$(date +%s)
-fermut_rc=0
-run_group "$OUT/fermut.log" "$REPO" "$TOOLS_BIN/fermut" run app \
-    --tests app/tests --python "$TOOLS_PY" --runner pytest --no-schemata \
-    --diff-only mutation-base --coverage "$REPO/.coverage" \
-    --no-verify-baseline --baseline-secs "$pytest_secs" \
-    --jobs "$jobs" --no-cache --no-history --no-fail \
-    "${hyp_args[@]}" --json "$WORK/fermut.json" || fermut_rc=$?
-fermut_secs=$(( $(date +%s) - t0 ))
-[ "$fermut_rc" = 0 ] || { tail -n 40 "$OUT/fermut.log" >&2; fatal "fermut failed (exit $fermut_rc)"; }
-modules_unchanged || fatal "fermut left a named module changed in the scratch"
 
 # --- Cosmic Ray. Its timeout is fixed, so derive it from the baseline. ---
-cr_timeout=$("$TOOLS_PY" -c "import sys; print(max(30.0, round(6 * float(sys.argv[1]), 1)))" "$unittest_secs")
-mod_list=$(printf "'%s', " "${modules[@]}")
-printf -v test_cmd '%q -m unittest' "$TEST_PY"
-cat > "$WORK/cosmic-ray.toml" <<EOF
+cr_secs=0
+cr_timeout=n/a
+cr_estimate=n/a
+cr_status="skipped: AA2_MUTATION_TOOLS=$tools_sel"
+CRDB=$OUT/cosmic-ray.sqlite
+if [ "$run_cr" = 1 ]; then
+    cr_timeout=$("$TOOLS_PY" -c "import sys; print(max(30.0, round(6 * float(sys.argv[1]), 1)))" "$unittest_secs")
+    mod_list=$(printf "'%s', " "${modules[@]}")
+    printf -v test_cmd '%q -m unittest' "$TEST_PY"
+    cr_status=ran
+    t0=$(date +%s)
+    # Parallel mode: one scratch copy per worker, each worker an http server
+    # on 127.0.0.1 (cosmic-ray's own http-worker listens on every interface).
+    worker_urls=
+    if [ "$cr_workers" -gt 0 ]; then
+        ports=$("$TOOLS_PY" - "$cr_workers" <<'PY'
+import socket, sys
+socks = []
+for _ in range(int(sys.argv[1])):
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    socks.append(s)
+print(" ".join(str(s.getsockname()[1]) for s in socks))
+for s in socks:
+    s.close()
+PY
+)
+        i=0
+        for port in $ports; do
+            i=$((i + 1))
+            wdir=$WORK/worker$i
+            cp -a --reflink=auto "$REPO" "$wdir"
+            rm -rf "$wdir/.git"
+            mkdir -p "$wdir/tmp"
+            start_group "$OUT/cosmic_ray_worker$i.log" "$wdir/app" \
+                env PYTHONPATH="$wdir/app:$wdir" TMPDIR="$wdir/tmp" "$TOOLS_PY" -c '
+import sys
+from aiohttp import web
+from cosmic_ray.distribution.http import handle_mutate_and_test
+app = web.Application()
+app.add_routes([web.post("/", handle_mutate_and_test)])
+web.run_app(app, host="127.0.0.1", port=int(sys.argv[1]))
+' "$port"
+            groups+=("$child")
+            child=
+            worker_urls="$worker_urls'http://127.0.0.1:$port', "
+        done
+        # shellcheck disable=SC2086
+        "$TOOLS_PY" - $ports <<'PY' || { stop_workers; fail_keep cosmic_ray_worker1.log "a Cosmic Ray worker did not start"; }
+import socket, sys, time
+deadline = time.monotonic() + 60
+for port in map(int, sys.argv[1:]):
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            break
+        except OSError:
+            if time.monotonic() > deadline:
+                sys.exit(f"worker on port {port} is not listening")
+            time.sleep(0.2)
+PY
+        distributor="name = \"http\"
+
+[cosmic-ray.distributor.http]
+worker-urls = [${worker_urls%, }]"
+    else
+        distributor='name = "local"'
+    fi
+    cat > "$OUT/cosmic-ray.toml" <<TOML
 [cosmic-ray]
 module-path = [${mod_list%, }]
 timeout = $cr_timeout
@@ -420,34 +615,75 @@ excluded-modules = []
 test-command = '$test_cmd ${test_modules[*]}'
 
 [cosmic-ray.distributor]
-name = "local"
+$distributor
 
 [cosmic-ray.filters.git-filter]
 branch = 'mutation-base'
-EOF
-t0=$(date +%s)
-CRDB=$WORK/cosmic-ray.sqlite
-run_group "$OUT/cosmic_ray_init.log" "$REPO/app" "$TOOLS_BIN/cosmic-ray" init "$WORK/cosmic-ray.toml" "$CRDB" || \
-    fatal "cosmic-ray init failed; see $OUT/cosmic_ray_init.log"
-run_group "$OUT/cosmic_ray_filter.log" "$REPO/app" "$TOOLS_BIN/cr-filter-git" --config "$WORK/cosmic-ray.toml" "$CRDB" || \
-    fatal "cr-filter-git failed; see $OUT/cosmic_ray_filter.log"
-run_group "$OUT/cosmic_ray_exec.log" "$REPO/app" "$TOOLS_BIN/cosmic-ray" exec "$WORK/cosmic-ray.toml" "$CRDB" || \
-    fatal "cosmic-ray exec failed; see $OUT/cosmic_ray_exec.log"
-cr_secs=$(( $(date +%s) - t0 ))
-modules_unchanged || fatal "Cosmic Ray left a named module mutated in the scratch"
+TOML
+    if ! run_group "$OUT/cosmic_ray_init.log" "$REPO/app" "$TOOLS_BIN/cosmic-ray" init "$OUT/cosmic-ray.toml" "$CRDB"; then
+        tail -n 30 "$OUT/cosmic_ray_init.log" >&2
+        cr_status="failed: cosmic-ray init; see cosmic_ray_init.log"
+    elif ! run_group "$OUT/cosmic_ray_filter.log" "$REPO/app" "$TOOLS_BIN/cr-filter-git" --config "$OUT/cosmic-ray.toml" "$CRDB"; then
+        tail -n 30 "$OUT/cosmic_ray_filter.log" >&2
+        cr_status="failed: cr-filter-git; see cosmic_ray_filter.log"
+    else
+        planned=$("$TOOLS_PY" - "$CRDB" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+print(db.execute("select count(*) from mutation_specs m left join work_results r using(job_id) "
+                 "where r.job_id is null").fetchone()[0])
+PY
+)
+        cr_estimate=$("$TOOLS_PY" -c "import sys; print(round(int(sys.argv[1]) * float(sys.argv[2]) / max(1, int(sys.argv[3]))))" \
+            "$planned" "$unittest_secs" "$cr_workers")
+        say "Cosmic Ray: $planned mutants to run; estimate ${cr_estimate}s ($planned x ${unittest_secs}s baseline / $(( cr_workers > 0 ? cr_workers : 1 )) worker(s)); cap ${cr_cap}s (0 = none)"
+        if [ "$cr_cap" -gt 0 ] && [ "$cr_estimate" -gt "$cr_cap" ]; then
+            say "WARNING: the estimate is over the cap; Cosmic Ray will stop at ${cr_cap}s with partial counts. Set AA2_MUTATION_CR_WORKERS on a many-core box, raise AA2_MUTATION_CR_MAX_SECS, or use AA2_MUTATION_TOOLS=fermut"
+        fi
+        exec_rc=0
+        run_group_capped "$cr_cap" "$OUT/cosmic_ray_exec.log" "$REPO/app" \
+            "$TOOLS_BIN/cosmic-ray" exec "$OUT/cosmic-ray.toml" "$CRDB" || exec_rc=$?
+        if [ "$capped" = 1 ]; then
+            # Stopped mid-mutant: the local distributor may have left the module edited.
+            [ "$cr_workers" -gt 0 ] || restore_modules
+            cr_status="incomplete: stopped at the AA2_MUTATION_CR_MAX_SECS cap of ${cr_cap}s"
+        elif [ "$exec_rc" != 0 ]; then
+            tail -n 30 "$OUT/cosmic_ray_exec.log" >&2
+            cr_status="failed: cosmic-ray exec exit $exec_rc; see cosmic_ray_exec.log"
+        fi
+    fi
+    stop_workers
+    cr_secs=$(( $(date +%s) - t0 ))
+    modules_unchanged || fail_keep cosmic_ray_exec.log "Cosmic Ray left a named module mutated in the scratch"
+fi
 
 # --- Report. ---
+note_args=()
+for n in "${notes[@]}"; do
+    note_args+=(--warn "$n")
+done
+report_rc=0
 "$TOOLS_PY" "$HERE/mutation_changed_report.py" \
     --repo "$REPO" --fermut-json "$WORK/fermut.json" --cosmic-ray-db "$CRDB" \
+    --fermut-status "$fermut_status" --cosmic-ray-status "$cr_status" "${note_args[@]}" \
     --base-ref "$BASE_REF" --merge-base "$merge_base" --head "$head_sha" \
     --tests "${test_modules[*]}" --fermut-version "$fermut_v" --cosmic-ray-version "$cr_v" \
-    --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs" \
+    --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs cosmic_ray_workers=$cr_workers cosmic_ray_estimate=${cr_estimate}s cosmic_ray_cap=${cr_cap}s" \
     --out "$OUT/report.txt" --json-out "$OUT/survivors.json" \
-    "${modules[@]}" || fatal "report generation failed"
+    "${modules[@]}" || report_rc=$?
+case "$report_rc" in
+    0|3) ;;
+    *) keep_evidence; fatal "report generation failed (exit $report_rc); logs kept in $report_dir" ;;
+esac
 
-mkdir -p "$report_dir"
-rm -f "$report_dir"/report.txt "$report_dir"/survivors.json "$report_dir"/*.log "$report_dir"/lane.diff
-cp -a "$OUT/." "$report_dir/"
+keep_evidence
 cat "$OUT/report.txt"
 say "report copied to: $report_dir"
+case "$fermut_status $cr_status" in
+    *failed:*) fatal "a tool failed; see the WARNING lines in $report_dir/report.txt" ;;
+esac
+if [ "$report_rc" = 3 ]; then
+    say "exit 3: the report has WARNING lines; the counts are incomplete"
+    exit 3
+fi
 exit 0
