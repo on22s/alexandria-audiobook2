@@ -10530,6 +10530,8 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_system_cut_keeps_the_only_delimiter_in_a_pause_only_chunk"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_system_pause_resume_requires_opt_in"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_trailing_cut_half_keeps_its_normalized_spelling"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_two_mark_pauses_split_at_a_cut_need_both_halves_spoken"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_two_marks_inside_worded_quotes_keep_the_ordinary_cut_rule"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_two_sided_cut_still_resumes_a_narrated_command"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_unlisted_elided_word_does_not_open_a_quote_around_a_later_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_worded_ellipsis_tokenizer_calls_stay_flat"

@@ -28,7 +28,7 @@ PAUSE_CASES = (
     *((quote, True) for quote in ("'…?'", "“– …”", "“- ...”", "“— …”", "“....?”", "“…...?”", "“?!…”", "“⋯？”",
                                   "“⋯⋯”", "「・・・」", "「。。。」", "「‥」", "“。。。”", "『―…』")),
     *((f"“{body}”", False) for body in (".", "?", "!", "?!", "..?", ". . ?", "…?!?", "Help!", "…A", "2…", "…? Later",
-                                        "half-way…", "・", "。", "—", "– ?", "?!?…", "⋯A")),
+                                        "half-way…", "・", "。", "・。", "。・", "—", "– ?", "?!?…", "⋯A")),
 )
 SPLIT_PAUSES = (("“…", "?”"), ("“—", "…”"), ("“.", "..!”"), ("「…", "！」"), ("‘…", "?’"),
                 ('"...', '?"'), ("『…", "？』"))
@@ -2116,9 +2116,9 @@ class AutoQuoteGateTests(unittest.TestCase):
         # #3320: each owner-listed spelling is a pause, live and on every recovery path.
         lead, tag = "Tom looked over.", "he said."
         for quote in ("“– …”", "“- ...”", "“— …”", "“....?”", "“…...?”", "“?!…”", "“⋯？”", "“⋯⋯”",
-                      "「・・・」", "「。。。」", "「‥」", "『―…』", "'…?'"):
+                      "「・・・」", "「。。。」", "「‥」", "『―…』", "'…?'", "「・・」", "「。。」", "「？・・」"):
             # A bare pause beside another chunk keeps main's recovery rule (`“…”`).
-            bare = quote in ("“⋯⋯”", "「・・・」", "「。。。」", "「‥」")
+            bare = quote in ("“⋯⋯”", "「・・・」", "「。。。」", "「‥」", "「・・」", "「。。」")
             chunks = [f"{lead} {quote} {tag}"] + ([] if bare else ["The watch continued."])
             body = quote[1:-1].strip()
             after = [] if bare else [narrated("The watch continued.")]
@@ -2140,6 +2140,39 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assert_split_recovery(chunks, [head, tail], 1, True, system)
                     self.assert_split_recovery(chunks, [head, narrated(right)], 1, False, system)
                     self.assert_split_recovery(chunks, [narrated(left.strip()), tail], 0, False, system)
+
+    def test_two_mark_pauses_split_at_a_cut_need_both_halves_spoken(self):
+        # Owner 2026-12-17: two `・` or `。` are a pause, exactly like three.
+        for left, right in (("「・", "・」"), ("「。", "。」"), ("“・", "・”"), ("“。", "。”"), ("‘・", "・’"),
+                            ("『。", "。』"), ("「？・", "・」"), ("「・", "・？」"), ("「—・", "・」"),
+                            ("“– 。", "。”"), ("「…", "。。」"), ("「 ・", "・ 」")):
+            cjk = left[0] in "「『"
+            for lead, tag in (("", ""), ("太郎は振り返った。", "と言った。") if cjk else ("Tom looked over.", "he said.")):
+                chunks = [f"{lead}{'' if cjk else ' '}{left}".lstrip(), f"{right}{'' if cjk else ' '}{tag}".rstrip()]
+                head = [*(narrated(lead) if lead else []), {"type": "SPOKEN", "text": left[1:].strip()}]
+                tail = [{"type": "SPOKEN", "text": right[:-1].strip()}, *(narrated(tag) if tag else [])]
+                for system in (False, True):
+                    with self.subTest(left=left, right=right, lead=lead, system=system):
+                        self.assert_split_recovery(chunks, [head, tail], 1, True, system)
+                        self.assert_split_recovery(chunks, [head, narrated(chunks[1])], 1, False, system)
+                        self.assert_split_recovery(chunks, [narrated(chunks[0]), tail], 0, False, system)
+
+    def test_two_marks_inside_worded_quotes_keep_the_ordinary_cut_rule(self):
+        # A typo, a bullet, a dot between names or a two-dot leader in a number
+        # is not a pause. Cut between the marks, main's ordinary cut rule decides.
+        for quote in ("「分かった。。」", "“Fine。。”", "「・・項目一」", "“・・ Item one”", "「ア・・イ」",
+                      "“Anna・・Lee”", "「ああ。。ああ」", "「・・あ・・」", "“3。。5”", "「1・・2」"):
+            k = next(i for i in range(len(quote)) if quote[i] in "・。" and quote[i + 1] == quote[i]) + 1
+            chunks = [quote[:k], quote[k:]]
+            head = [{"type": "SPOKEN", "text": chunks[0][1:].strip()}]
+            tail = [{"type": "SPOKEN", "text": chunks[1][:-1].strip()}]
+            for system in (False, True):
+                with self.subTest(quote=quote, system=system):
+                    self.assert_split_recovery(chunks, [head, tail], 1, True, system)
+                    self.assert_split_recovery(chunks, [head, narrated(chunks[1])], 1, False, system,
+                                               exact=True, counted=True)
+                    self.assert_split_recovery(chunks, [narrated(chunks[0]), tail], 0, False, system,
+                                               exact=True, counted=True)
 
     def test_elided_word_does_not_open_a_quote_around_a_later_pause(self):
         # #3322: `‘Tis` and `rock ‘n’ roll` no longer pair with the pause's closer.
