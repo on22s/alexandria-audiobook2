@@ -2601,6 +2601,14 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("'Ello. She turned. '…?' He left.\n\nThen she came back.' He nodded.", ""),
                 ("‘Ello. She turned. ‘…?’ He left.\n\nThe boys’ dog barked.", ""),
                 ("‘Ello. She turned. ‘…?’ He left.\n\n", ""),
+                # no sentence end between the elided word and the pause: the pause may be its speech
+                ("‘Ello she turned ‘…?’ He left." + later, ""),
+                ("'Ello she turned '…?' He left." + later, ""),
+                # an opener whose 500-character range ends before the pause cannot wrap it
+                ("‘Tis late. " + "x " * 260 + "She turned. ‘…?’ He left." + later, ""),
+                # a quote opened in the range may close past it, around the pause
+                ("‘Tis late. " + "x " * 235 + "She said ‘Hi ‘…?’ and left.’ He went." + later, "ambiguous"),
+                ("‘Tis late. She said ‘Hi ‘…?’ and left.’ He went." + later, "ambiguous"),
                 # a paired opener is no elided word
                 ("'Listen. Then she asked '…?' and left.' He nodded." + later, ""),
                 # score4 N1: the scanner pairs the elided word with a word-final mark after the pause
@@ -2690,7 +2698,10 @@ class AutoQuoteGateTests(unittest.TestCase):
                 pq.analyze_outer_quote_regions(text, auto_quote_roles=roles)
                 times.append(time.perf_counter() - started)
             return min(times)
-        for unit, bound in (("‘Ello. She said ‘…?’ then. ", 12), ("'Ello. She said '…?' then. ", 31)):
+        # A listed elision is decided wherever it stands, so each one is paired and its inner
+        # quotes read: 8-10x main, and linear (a run of 600 costs four times a run of 150).
+        for unit, bound in (("‘Ello. She said ‘…?’ then. ", 12), ("'Ello. She said '…?' then. ", 31),
+                            ("‘Tis late. She said ‘…?’ then. ", 31)):
             for text in (unit * 150, unit * 150 + "\n\nRain fell."):
                 with self.subTest(text=text[:30], later=text.endswith("fell.")):
                     self.assertLess(best(text, True), best(text, False) * bound)

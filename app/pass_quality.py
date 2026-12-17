@@ -3549,7 +3549,7 @@ def _get_pause_elisions(text):
             pieces += [text[cursor:max(cursor, start)], "…" * (end + 1 - max(cursor, start))]
             cursor = end + 1
     masked = "".join(pieces) + text[cursor:]
-    endings, pairings, inners, quoted, result = {}, {}, {}, [], {}
+    endings, limits, pairings, inners, flaws, quoted, result = {}, {}, {}, {}, {}, [], {}
 
     def is_ended(limit, closer):
         # Does a speech that fails at `limit` end unclosed inside this chunk?
@@ -3573,44 +3573,77 @@ def _get_pause_elisions(text):
         found = bisect.bisect_left(spans, (index,)) - 1
         return found >= 0 and spans[found][0] < index <= spans[found][1]
 
+    def scan_from(position, stop):
+        # Scan `masked[position:stop]` behind one space. The scan needs only that
+        # piece. Keep the rest only when it holds the paired quote the possessive
+        # lookahead asks about.
+        scan = " " + masked[position:stop]
+        if _contains_paired_quote(masked, position) != _contains_paired_quote(scan):
+            scan = " " + masked[position:]
+        return _scan_single_quoted_speech_spans(scan)
+
+    def get_limit(position):
+        if position not in limits:
+            limits[position] = _single_quote_span_limit(masked, position)
+        return limits[position]
+
     def get_pairing(position):
         # -> None when the opener pairs, else (limit, whether an ambiguous mark is in its range).
         if position not in pairings:
-            limit = _single_quote_span_limit(masked, position)
+            limit = get_limit(position)
             blank = _BLANK_LINE.match(masked, limit)
-            # The scan needs only the opener's range. Keep the rest only when it
-            # holds the paired quote the possessive lookahead asks about.
-            scan = " " + masked[position:max(limit + 1, blank.end() if blank else 0)]
-            if _contains_paired_quote(masked, position) != _contains_paired_quote(scan):
-                scan = " " + masked[position:]
-            _spans, failed, ambiguous, _elisions, _settled = _scan_single_quoted_speech_spans(scan)
+            _spans, failed, ambiguous, _elisions, _settled = scan_from(
+                position, max(limit + 1, blank.end() if blank else 0))
             pairings[position] = None if dict(failed).get(1) is None else (
                 limit, any(position < position - 1 + index < limit for index in ambiguous))
         return pairings[position]
 
-    def get_inner(position, limit):
-        # -> the quotes opened inside the failed range, with the candidate blanked.
+    def get_inner(position):
+        # -> the quotes opened after the candidate, with the candidate blanked:
+        # their openers in order and the latest closer up to each. A quote opened
+        # inside the candidate's range may close up to 500 characters past it,
+        # so the scan runs that far.
         if position not in inners:
-            inners[position] = [(position + span[0], position + span[3]) for span in
-                                _scan_single_quoted_speech_spans(" " + masked[position + 1:limit])[0]]
+            stop = get_limit(position) + _SINGLE_QUOTE_MAX_SPAN + 2
+            spans = sorted((position + span[0], position + span[3]) for span in scan_from(position + 1, stop)[0])
+            inners[position] = ([opener for opener, _closed in spans],
+                                list(itertools.accumulate((closed for _opener, closed in spans), max)))
         return inners[position]
+
+    def is_crossed(position, start, end):
+        # Does a quote opened between the candidate and the pause close after it?
+        inner_openers, latest = get_inner(position)
+        found = bisect.bisect_left(inner_openers, start)
+        return found > 0 and latest[found - 1] > end
+
+    def is_flawed(position, limit, ambiguous):
+        # Has the candidate's range another reading, whatever the pause?
+        if position not in flaws:
+            closer = _SINGLE_QUOTE_OPEN_CLOSE[text[position]]
+            flaws[position] = ambiguous or any(masked[index] == closer for index in glued[
+                bisect.bisect_left(glued, position):bisect.bisect_left(glued, limit)])
+        return flaws[position]
 
     openers = [m.start() for m in re.finditer("['‘]", masked) if _is_single_quote_opener(masked, m.start())]
     # Only these can be an elided word on positive evidence; any other unpaired
     # opener may still be speech ("open").
     hopeful = [position for position in openers if _STRAIGHT_SINGLE_ELISION.match(text, position + 1) or (
         _ELIDED_WORD_START.match(text, position + 1) and is_ended(
-            _single_quote_span_limit(masked, position), _SINGLE_QUOTE_OPEN_CLOSE[text[position]]))]
+            get_limit(position), _SINGLE_QUOTE_OPEN_CLOSE[text[position]]))]
     glued = [m.start() for m in _GLUED_SINGLE_CLOSER.finditer(masked)]
     breaks = [m.end() for m in _BLANK_LINE.finditer(text)]
     for start, end in pauses:
         first = breaks[bisect.bisect_right(breaks, start) - 1] if breaks and breaks[0] <= start else 0
-        sure = hopeful[bisect.bisect_left(hopeful, first):bisect.bisect_left(hopeful, start)]
+        # Only an opener whose range reaches the pause could wrap it, and no
+        # range runs past 500 characters.
+        first = max(first, start - _SINGLE_QUOTE_MAX_SPAN)
+        sure = [position for position in hopeful[bisect.bisect_left(hopeful, first):bisect.bisect_left(hopeful, start)]
+                if start < get_limit(position)]
         if not sure:
             continue
         hoped = set(sure)
         others = [position for position in openers[bisect.bisect_left(openers, first):bisect.bisect_left(openers, start)]
-                  if position not in hoped]
+                  if position not in hoped and start < get_limit(position)]
         verdicts = set()
         # The hopeful openers first: the others only add "open", which matters
         # only beside an elided word. Stop once the result is settled.
@@ -3622,15 +3655,11 @@ def _get_pause_elisions(text):
             if pairing is None:
                 continue
             limit, ambiguous = pairing
-            closer = _SINGLE_QUOTE_OPEN_CLOSE[text[position]]
             # `hoped` already holds the listed words and the ended speeches.
             if position not in hoped or not (_STRAIGHT_SINGLE_ELISION.match(text, position + 1)
                                              or _ELIDED_SENTENCE_END.search(text, position + 1, start)):
                 verdicts.add("open")
-            elif (ambiguous
-                  or any(masked[index] == closer for index in glued[
-                      bisect.bisect_left(glued, position):bisect.bisect_left(glued, limit)])
-                  or any(position < opener < start and closed > end for opener, closed in get_inner(position, limit))):
+            elif is_flawed(position, limit, ambiguous) or is_crossed(position, start, end):
                 verdicts.add("ambiguous")
             else:
                 verdicts.add("elided")
