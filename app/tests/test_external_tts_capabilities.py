@@ -6,6 +6,9 @@ import external_tts_capabilities as capabilities
 import external_tts_client as transport
 
 
+SIZE_ERROR_TEXT = "External TTS design endpoint details exceed the capability report size limit."
+
+
 def parameter(name, kind, default=None, use_default=False, enum=None):
     entry = {"parameter_name": name, "type": {"type": kind}, "python_type": {"type": kind}}
     if use_default:
@@ -836,10 +839,11 @@ class Round5MainParityTests(unittest.TestCase):
         self.assertEqual({"status": "unsupported", "endpoint": None, "adapter": capabilities.ADAPTER_VERSION,
                           "parameters": [], "missing": [], "optional_parameters": [],
                           "features": {"design_preview": False, "per_line_instruct": False, "speaker_name": False},
-                          "error": capabilities.DESIGN_REPORT_SIZE_ERROR + " Declared aliases: /generate_voice_design, /voice_design.",
+                          "error": "%s Declared aliases: /generate_voice_design, /voice_design." % SIZE_ERROR_TEXT,
                           "declared_aliases": ["/generate_voice_design", "/voice_design"]},
                          report["operations"]["design"])
         self.assertNotIn("32 parameters", report["operations"]["design"]["error"])
+        self.assertEqual(SIZE_ERROR_TEXT, capabilities.DESIGN_REPORT_SIZE_ERROR)
         self.assertTrue(capabilities.is_design_report_size_limited(report["operations"]["design"]))
         for other in ({**report["operations"]["design"], "declared_aliases": []},
                       {**report["operations"]["design"], "status": "unknown"},

@@ -36,15 +36,22 @@ class Client:
         from external_tts_capabilities import CUSTOM_PARAMETERS, EXPECTED_KINDS
         legacy_clone = ('ref_audio', 'ref_text', 'text', 'language', 'use_xvector_only',
                         'model_size', 'max_chunk_chars', 'chunk_gap', 'seed')
-        return {'named_endpoints': {endpoint: {'parameters': [
+        metadata = {'named_endpoints': {endpoint: {'parameters': [
             {'parameter_name': name, 'python_type': {'type': EXPECTED_KINDS[name]}}
             for name in names]} for endpoint, names in (
             ('/generate_custom_voice', CUSTOM_PARAMETERS), ('/generate_voice_clone', legacy_clone))}}
+        if self.url.endswith('design'):
+            metadata['named_endpoints']['/generate_voice_design'] = {'parameters': [
+                {'parameter_name': 'description', 'python_type': {'type': 'str'}},
+                {'parameter_name': 'sample_text', 'python_type': {'type': 'str'}},
+                {'parameter_name': 'language', 'python_type': {'type': 'str'}, 'type': {'type': 'string', 'enum': ['Auto', 'Spanish']},
+                 'parameter_has_default': True, 'parameter_default': 'Auto'}]}
+        return metadata
     def predict(self,*args,**kwargs):
         self.count+=1;text=kwargs.get('text',args[2] if len(args)>2 else '')
         reference=None
         if args and isinstance(args[0],dict): reference=Path(args[0]['path']).read_bytes().hex()
-        record(event='call',count=self.count,text=text,reference=reference,
+        record(event='call',count=self.count,text=text,reference=reference,language=kwargs.get('language'),
                reference_path=args[0]['path'] if args and isinstance(args[0],dict) else None)
         def work():
             if text.rstrip('.')=='hang':
@@ -134,6 +141,23 @@ class ExternalClientProcessTests(unittest.TestCase):
         client.close()
         self.assertFalse(directory.exists())
         self.assert_stopped(pids)
+
+    def test_design_predict_returns_the_dispatched_language_and_retires_the_worker(self):
+        from external_tts_capabilities import DesignLanguageError
+        client = self.client("design")
+        prediction, language = client.predict_design("Synthetic narrator", "Synthetic line.", language_hint="Spanish")
+        with prediction:
+            self.assertTrue(Path(prediction[0]).is_file())
+        self.assertEqual("Spanish", language)
+        self.assertIsNone(client._resources.process)
+        with self.assertRaises(DesignLanguageError) as raised:
+            client.predict_design("Synthetic narrator", "Synthetic line.", language="English")
+        self.assertEqual(("English", ["Auto", "Spanish"], True),
+                         (raised.exception.language, raised.exception.choices, raised.exception.declared))
+        self.assertIsNone(client._resources.process)
+        calls = [row for row in self.events() if row["event"] == "call"]
+        self.assertEqual(["Spanish"], [row["language"] for row in calls])
+        self.assert_stopped({row["pid"] for row in self.events()})
 
     def test_predict_and_constructor_hangs_are_killed_and_reaped_before_replacement(self):
         # Warm native platform ownership admission before measuring a request.

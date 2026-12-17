@@ -956,8 +956,8 @@ def build_design_preview_call(url, metadata, kwargs, *, language=None, language_
 
     Returns (args, kwargs, effective language). The language is resolved
     against this schema only, and the effective language is the value the
-    call submits, or the declared default the SDK fills in when the call
-    omits the field; None records that no language is submitted.
+    call submits; None records that none is submitted (the field is absent,
+    or omitted so the SDK fills its null default, or sent unset).
     Raises DesignLanguageError before any prediction when no language rule fits.
     """
     try:
@@ -976,9 +976,9 @@ def build_design_preview_call(url, metadata, kwargs, *, language=None, language_
     detail = internal["mapping"].get("language")
     effective = None
     if detail is not None:
+        # A declared non-null default is always sent explicitly; the only
+        # omitted declared field has a null default, which records as None.
         sent = call_kwargs.get(detail["name"], _MISSING)
-        if sent is _MISSING and detail["has_default"]:
-            sent = detail["default"]
         if isinstance(sent, str) and sent:
             effective = sent
     if effective is not None and len(effective) > MAX_DESIGN_LANGUAGE_CHARS:

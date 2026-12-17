@@ -343,13 +343,13 @@ assert(!absent_lines.some(line=>line.startsWith('design:')),'no declared design 
         self.run_external_capabilities_case(script_body)
 
     def test_size_limited_design_alias_keeps_a_compact_size_diagnostic_row(self):
-        from external_tts_capabilities import DESIGN_REPORT_SIZE_ERROR, build_capability_report
-        from tests.test_external_tts_capabilities import design_parameters, parameter, schema
+        from external_tts_capabilities import build_capability_report
+        from tests.test_external_tts_capabilities import SIZE_ERROR_TEXT, design_parameters, parameter, schema
         metadata = schema(design_endpoint="/voice_design", design_entries=design_parameters() + [
             parameter("required_provider_field_%02d_" % index + "x" * 600, "str") for index in range(27)])
         report = build_capability_report("http://fixture", metadata)
         script_body = ("const report=" + json.dumps(report) + ";\n"
-                       "const size_error=" + json.dumps(DESIGN_REPORT_SIZE_ERROR) + ";\n" + r'''
+                       "const size_error=" + json.dumps(SIZE_ERROR_TEXT) + ";\n" + r'''
 const results=document.getElementById('tts-external-capabilities-results');
 assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
 context.renderTtsExternalCapabilitiesReport(report);
