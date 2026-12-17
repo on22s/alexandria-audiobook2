@@ -281,7 +281,8 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
         # a declined retry's unread body to the SDK's own error path.
         should_retry = super()._should_retry(response)
         return (should_retry
-                and not (response.status_code in (500, 502) and read_script_refusal(response)))
+                and not (response.is_closed and response.status_code in (500, 502)
+                         and read_script_refusal(response)))
 
     def _prepare_url(self, url):
         base = self.base_url

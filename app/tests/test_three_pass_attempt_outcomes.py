@@ -373,6 +373,48 @@ class ProviderSplitTests(unittest.TestCase):
                 self._check_wire_refusal(502, raw, permanent=False, retry=True, sdk_retries=1,
                                          app_retries=0, broken_stage=stage)
 
+    def test_unread_502_reaches_the_sdk_retry_without_a_body_read(self):
+        # Main closes an unread retryable 502 and retries. A slow error body
+        # must not delay that retry or use up its read timeout.
+        iterated = []
+
+        class StalledBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                iterated.append(True)
+                yield b'{"error":{"code":"relay_unavailable","message":"The relay is saturated."}}'
+
+        for phase in ('segment', 'attribute'):
+            with self.subTest(phase=phase):
+                iterated.clear()
+                calls, attempts = self._run_streamed_502(phase, None, None, body=StalledBody, once=True)
+                self.assertEqual([2, 2], calls)
+                self.assertEqual([], iterated)
+                self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
+
+    def test_unread_502_close_failure_stays_an_app_failure(self):
+        # A close failure while the SDK discards the unread body is recorded,
+        # as on main, and the app (not a second SDK request) recovers.
+        events = []
+
+        class ClosingBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                events.append('read body')
+                yield b'{"error":{"code":"relay_unavailable","message":"The relay is saturated."}}'
+
+            def close(self):
+                events.append('close failed')
+                raise httpx2.CloseError('Synthetic relay failed while releasing response')
+
+        for phase in ('segment', 'attribute'):
+            with self.subTest(phase=phase):
+                events.clear()
+                calls, attempts = self._run_streamed_502(phase, None, None, body=ClosingBody,
+                                                         once=True, app_retries=0)
+                self.assertEqual([2, 1, 1], calls)
+                self.assertEqual(['close failed'], events)
+                self.assertEqual(['api_error'], [a['outcome'] for a in attempts
+                                                 if a['outcome'] != 'accepted'])
+
     def test_declined_sdk_retry_keeps_the_body_read_error(self):
         # A failed refusal read must not replace the SDK's own body-read error.
         expected = {
@@ -390,14 +432,18 @@ class ProviderSplitTests(unittest.TestCase):
                     self.assertEqual(sizes, calls)
                     self.assertEqual(categories, [a['error_category'] for a in attempts
                                                   if a['outcome'] != 'accepted'])
-        # Exact seed refusal still stops after one full-size request.
+        # An unread exact seed refusal is not read before the SDK retry, as on
+        # main. The retried reply is the attempt's second wire request, so it
+        # cannot prove the first was a refusal and the app subdivides as main
+        # does. Buffered exact refusals still stop after one request.
         raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
         for phase in ('segment', 'attribute'):
             with self.subTest(phase=phase, control='seed'):
                 calls, _ = self._run_streamed_502(phase, None, None, raw=raw)
-                self.assertEqual([2], calls)
+                self.assertEqual([2, 2, 2, 2, 1, 1], calls)
 
-    def _run_streamed_502(self, phase, header, failure, raw=None):
+    def _run_streamed_502(self, phase, header, failure, raw=None, body=None, once=False,
+                          app_retries=1):
         from tests.test_recovery_validation_matrix import _prompt_batch
 
         class ErrorBody(httpx2.SyncByteStream):
@@ -427,14 +473,14 @@ class ProviderSplitTests(unittest.TestCase):
                     calls.append(len(batch))
                     reply = [{'n': row['n'], 'speaker': names[row.get('head', row.get('text'))]}
                              for row in batch]
-            if calls[-1] == 2:
+            if calls[-1] == 2 and not (once and len(calls) > 1):
                 headers = {} if header is None else {'x-should-retry': header}
-                return httpx2.Response(502, headers=headers, stream=ErrorBody())
+                return httpx2.Response(502, headers=headers, stream=(body or ErrorBody)())
             return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                 'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
 
         params = LLMGenParams(max_tokens=500, segmentation='llm' if phase == 'segment' else 'quotes',
-                              structured_output='off', api_retry_limit=1, temperature=0.2,
+                              structured_output='off', api_retry_limit=app_retries, temperature=0.2,
                               retry_initial_delay_seconds=0, retry_max_delay_seconds=0)
         with patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()), \
                 OpenAI(api_key='fixture', max_retries=1, base_url='http://provider.test/v1',
@@ -513,7 +559,8 @@ class ProviderSplitTests(unittest.TestCase):
                         self.assertEqual(list(names.values()), [row['speaker'] for row in rows])
                 self.assertEqual([2] if permanent else ([2, 2] if retry else [2, 1, 1]), calls)
                 if broken_stage:
-                    broken.assert_called()
+                    # The retry decision leaves an unread stream to the SDK, as main does.
+                    broken.assert_not_called()
 
     def test_diagnostic_resume_keeps_narration_instruction_after_context_outage(self):
         for south_failed in (False, True):
