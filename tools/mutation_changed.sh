@@ -1,0 +1,453 @@
+#!/usr/bin/env bash
+# Changed-lines mutation testing (fermut + Cosmic Ray) for app/ modules.
+#
+#   tools/mutation_changed.sh <base-ref> <app module>... <test module>...
+#   tools/mutation_changed.sh origin/main app/cast_list.py test_cast_list test_incremental_cast
+#   tools/mutation_changed.sh 364600a77 app/routers/script.py tests.test_script_router
+#   tools/mutation_changed.sh --setup        # create the tool venv once
+#
+# Mutates ONLY the lines the named modules changed since the merge base of
+# <base-ref> and HEAD, with two tools whose operator sets complement each
+# other (REPORT_cosmicray_trial1 / REPORT_mutation_tools_trial1):
+#   * fermut 0.9.3 (--diff-only, pytest runner, per-test coverage selection);
+#   * Cosmic Ray 8.9.0 (cr-filter-git, unittest runner, fixed timeout).
+# One report lists each tool's executed / killed / survived counts with every
+# survivor's diff, then a merged survivor list by line so overlaps are visible.
+# Whole-module mutmut stays tools/mutation_check.sh.
+#
+# WHY A SCRATCH COPY. Both tools write mutants into source files. As in
+# tools/mutation_check.sh, only TRACKED files are copied into a scratch tree
+# outside the checkout, so untracked data (.env, config.json, voices) never
+# reaches it and the checkout is only read. The scratch gets its own two-commit
+# Git history: commit 1 holds every file as in the working tree EXCEPT the named
+# modules, which hold their merge-base version; commit 2 is the working tree.
+# Both tools' diff filters therefore see exactly the named modules' changes,
+# including uncommitted edits, and nothing else.
+#
+# Module arguments are paths under app/ (app/x.py, app/routers/x.py, x.py,
+# routers/x.py). An argument whose file name starts with test_ is a test module
+# (test_x, test_x.py, app/tests/test_x.py, tests.test_x).
+#
+# Interpreters:
+#   AA2_MUTATION_TOOLS_PYTHON  interpreter with fermut, cosmic-ray, pytest and
+#                              pytest-cov (default /var/tmp/aa2-mutation-venv/
+#                              bin/python). Never app/env. It must also see the
+#                              test environment's packages: `--setup` writes a
+#                              .pth file that appends them after its own.
+#   AA2_MUTATION_TEST_PYTHON   interpreter for the unittest runs (default
+#                              app/env/bin/python of this checkout, else of the
+#                              main checkout that owns this worktree)
+# Other environment:
+#   AA2_MUTATION_TMP           parent for the scratch tree (default $TMPDIR or
+#                              /var/tmp); must be outside the checkout. Not RAM
+#                              /tmp: fermut copies the tree once per worker.
+#   AA2_MUTATION_REPORT_DIR    where report.txt and the raw tool output go
+#                              (default $AA2_MUTATION_TMP/aa2-mutation-changed-
+#                              reports/<first module>); outside the checkout
+#   AA2_MUTATION_JOBS          fermut workers, 1-4 (default 3)
+#   AA2_MUTATION_KEEP=1        keep the scratch tree for debugging
+#
+# Setup traps this script handles (each one failed in the 2026-12-17 trials):
+#   * fermut --diff-only fails when PATH is a single file: PATH is app/.
+#   * Per-test coverage must be built by pytest from the repository root, or
+#     every mutant is a pytest usage error.
+#   * fermut's schemata mode collects all of app/tests and fails: --no-schemata.
+#   * fermut's unittest runner gives false kills: --runner pytest.
+#   * fermut's baseline runs the whole tests directory, which is not green in a
+#     tracked-only copy: the wrapper runs the named tests itself (they must
+#     pass) and hands fermut the measured time (--no-verify-baseline
+#     --baseline-secs).
+#   * Cosmic Ray edits files in place: it runs only in the scratch, after
+#     fermut, and the wrapper checks the named modules are back to the head
+#     version after each tool.
+#   * Cosmic Ray needs a fixed timeout: max(30 s, 6 x the measured unittest
+#     baseline).
+#   * Cosmic Ray's survival rate counts executed mutants only (the git filter
+#     marks the rest SKIPPED).
+#   PYTHONDONTWRITEBYTECODE=1 and PYTHONHASHSEED=0 are exported; every tool run
+#   is at nice 19.
+#
+# Signals: INT, TERM and HUP stop the running tool's process group and remove
+# the scratch tree. SIGKILL cannot run traps; the wrapper prints each tool's
+# group id so it can be stopped with `kill -- -<pgid>`.
+#
+# Exit: 0 the run completed (survivors are findings, not failures), 1 fatal,
+# 2 usage. POSIX + bash only. NOT part of the required CI path.
+set -euo pipefail
+
+# Clear inherited Git state before the first git call (see mutation_check.sh:
+# a hook's GIT_DIR once made `git -C scratch add` stage into the live index).
+for _git_env in ${!GIT_@}; do
+    unset "$_git_env"
+done
+unset _git_env
+unset ARGV0 PYTHONHOME PYTHONSTARTUP LD_LIBRARY_PATH APPDIR APPIMAGE
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+HERE=$ROOT/tools
+DEFAULT_VENV=/var/tmp/aa2-mutation-venv
+FERMUT_VERSION=0.9.3
+COSMIC_RAY_VERSION=8.9.0
+
+die() { echo "mutation_changed: $*" >&2; exit 2; }
+fatal() { echo "mutation_changed: $*" >&2; exit 1; }
+say() { echo "mutation_changed: $*" >&2; }
+
+usage() {
+    sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    echo "See the header of tools/mutation_changed.sh for the environment variables." >&2
+    exit 2
+}
+
+# Make an interpreter path absolute without resolving a venv symlink.
+absolute_python() {
+    local p=$1
+    if [ "${p#*/}" = "$p" ]; then
+        command -v "$p" || true
+    elif [ "${p#/}" = "$p" ]; then
+        echo "$(cd "$(dirname "$p")" && pwd)/$(basename "$p")"
+    else
+        echo "$p"
+    fi
+}
+
+default_test_python() {
+    if [ -x "$ROOT/app/env/bin/python" ]; then
+        echo "$ROOT/app/env/bin/python"
+        return
+    fi
+    # A linked worktree has no app/env; use the main checkout's.
+    local common
+    common=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+    if [ -n "$common" ] && [ -x "$(dirname "$common")/app/env/bin/python" ]; then
+        echo "$(dirname "$common")/app/env/bin/python"
+    fi
+}
+
+TEST_PY=$(absolute_python "${AA2_MUTATION_TEST_PYTHON:-$(default_test_python)}")
+
+if [ "${1:-}" = "--setup" ]; then
+    venv=${AA2_MUTATION_TOOLS_VENV:-$DEFAULT_VENV}
+    [ -n "$TEST_PY" ] && [ -x "$TEST_PY" ] || die "no test interpreter; set AA2_MUTATION_TEST_PYTHON"
+    case "$(cd "$(dirname "$venv")" 2>/dev/null && pwd -P)/" in
+        "$(cd "$ROOT" && pwd -P)"/*) die "the tool venv must be outside the checkout" ;;
+    esac
+    base_py=$("$TEST_PY" -c 'import sys; print(sys.executable)')
+    if [ ! -x "$venv/bin/python" ]; then
+        if command -v uv >/dev/null 2>&1; then
+            uv venv -q --python "$base_py" "$venv"
+        else
+            "$base_py" -m venv "$venv"
+        fi
+    fi
+    if command -v uv >/dev/null 2>&1; then
+        uv pip install -q --python "$venv/bin/python" -r "$ROOT/app/requirements-mutation-changed.txt"
+    else
+        "$venv/bin/python" -m pip install -q -r "$ROOT/app/requirements-mutation-changed.txt"
+    fi
+    # Append the test environment's packages AFTER the venv's own, so the
+    # pinned pytest/coverage win and the app's imports resolve.
+    test_site=$("$TEST_PY" -c 'import site; print("\n".join(site.getsitepackages()))')
+    venv_site=$("$venv/bin/python" -c 'import site; print(site.getsitepackages()[0])')
+    printf '%s\n' "$test_site" > "$venv_site/aa2_test_env.pth"
+    say "tool venv ready: $venv/bin/python (test packages from $TEST_PY)"
+    exit 0
+fi
+
+[ $# -ge 3 ] || usage
+BASE_REF=$1
+shift
+
+# --- Arguments: modules and test modules. ---
+modules=()
+test_modules=()
+for a in "$@"; do
+    b=${a##*/}
+    b=${b%.py}
+    b=${b#tests.}
+    case "$b" in
+        test_*)
+            [ -f "$ROOT/app/tests/$b.py" ] || die "no such test module: app/tests/$b.py"
+            test_modules+=("tests.$b")
+            ;;
+        *)
+            m=${a#./}
+            m=${m#app/}
+            case "$m" in
+                *.py) ;;
+                *) m=$m.py ;;
+            esac
+            case "$m" in
+                /*|*..*|tests/*) die "module must be a production file under app/, got '$a'" ;;
+            esac
+            [ -f "$ROOT/app/$m" ] || die "no such module: app/$m"
+            git -C "$ROOT" ls-files --error-unmatch -- "app/$m" >/dev/null 2>&1 || \
+                die "app/$m is not tracked; only tracked files are copied"
+            modules+=("$m")
+            ;;
+    esac
+done
+[ ${#modules[@]} -ge 1 ] || die "name at least one app/ module"
+[ ${#test_modules[@]} -ge 1 ] || die "name at least one test module"
+
+# --- Interpreters. ---
+TOOLS_PY=$(absolute_python "${AA2_MUTATION_TOOLS_PYTHON:-$DEFAULT_VENV/bin/python}")
+[ -n "$TOOLS_PY" ] && [ -x "$TOOLS_PY" ] || \
+    die "no tool interpreter at '${AA2_MUTATION_TOOLS_PYTHON:-$DEFAULT_VENV/bin/python}'; run tools/mutation_changed.sh --setup"
+[ -n "$TEST_PY" ] && [ -x "$TEST_PY" ] || die "no test interpreter; set AA2_MUTATION_TEST_PYTHON"
+TOOLS_BIN=$(dirname "$TOOLS_PY")
+for exe in fermut cosmic-ray cr-filter-git; do
+    [ -x "$TOOLS_BIN/$exe" ] || die "$exe is missing beside $TOOLS_PY; run tools/mutation_changed.sh --setup"
+done
+"$TOOLS_PY" -c 'import pytest, pytest_cov, coverage' >/dev/null 2>&1 || \
+    die "pytest, pytest-cov or coverage is missing in $TOOLS_PY; run tools/mutation_changed.sh --setup"
+fermut_v=$("$TOOLS_BIN/fermut" --version 2>/dev/null | awk '{print $NF}')
+cr_v=$("$TOOLS_PY" -c 'from importlib.metadata import version; print(version("cosmic-ray"))' 2>/dev/null || echo unknown)
+[ "$fermut_v" = "$FERMUT_VERSION" ] || die "fermut $fermut_v found, $FERMUT_VERSION pinned; run --setup"
+[ "$cr_v" = "$COSMIC_RAY_VERSION" ] || die "cosmic-ray $cr_v found, $COSMIC_RAY_VERSION pinned; run --setup"
+
+jobs=${AA2_MUTATION_JOBS:-3}
+case "$jobs" in
+    1|2|3|4) ;;
+    *) die "AA2_MUTATION_JOBS must be 1-4, got '$jobs'" ;;
+esac
+
+# --- Base: the merge base of <base-ref> and HEAD, like a PR diff. ---
+git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 || \
+    die "$ROOT is not a Git work tree"
+base_sha=$(git -C "$ROOT" rev-parse --verify -q "$BASE_REF^{commit}") || die "unknown base ref: $BASE_REF"
+head_sha=$(git -C "$ROOT" rev-parse HEAD)
+merge_base=$(git -C "$ROOT" merge-base "$base_sha" "$head_sha") || die "no merge base of $BASE_REF and HEAD"
+
+# --- Output locations, both outside the checkout. ---
+ROOT_REAL=$(cd "$ROOT" && pwd -P)
+canonical_path() { "$TOOLS_PY" -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+inside_checkout() {
+    case "$1/" in
+        "$ROOT_REAL"/*) return 0 ;;
+    esac
+    return 1
+}
+tmp_parent=${AA2_MUTATION_TMP:-${TMPDIR:-/var/tmp}}
+tmp_parent_real=$(canonical_path "$tmp_parent")
+inside_checkout "$tmp_parent_real" && die "AA2_MUTATION_TMP must be outside the checkout ($ROOT); got $tmp_parent"
+first=${modules[0]%.py}
+report_dir=${AA2_MUTATION_REPORT_DIR:-$tmp_parent/aa2-mutation-changed-reports/${first//\//_}}
+report_dir_real=$(canonical_path "$report_dir")
+inside_checkout "$report_dir_real" && die "AA2_MUTATION_REPORT_DIR must be outside the checkout ($ROOT); got $report_dir"
+
+# --- Scratch tree and cleanup. Nothing below writes to $ROOT. ---
+mkdir -p "$tmp_parent"
+WORK=$(mktemp -d "$tmp_parent/aa2-mutation-changed.XXXXXX") || fatal "cannot create scratch dir"
+cleanup() {
+    [ "${cleaned:-0}" = 1 ] && return 0
+    cleaned=1
+    if [ "${AA2_MUTATION_KEEP:-0}" = 1 ]; then
+        say "scratch kept at $WORK"
+    else
+        rm -rf "$WORK"
+    fi
+}
+trap cleanup EXIT
+child=
+stop_child() {
+    local sig=$1
+    if [ -n "${child:-}" ] && kill -0 "$child" 2>/dev/null; then
+        kill -TERM -- "-$child" 2>/dev/null || kill -TERM "$child" 2>/dev/null || true
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            kill -0 "$child" 2>/dev/null || break
+            sleep 0.2
+        done
+        kill -KILL -- "-$child" 2>/dev/null || kill -KILL "$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+    fi
+    child=
+    cleanup
+    exit $((128 + sig))
+}
+trap 'stop_child 2' INT
+trap 'stop_child 15' TERM
+trap 'stop_child 1' HUP
+
+# run_group <log> <dir> <cmd...>: run a command at nice 19 in its own process
+# group so a signal can stop all of it; returns its exit code.
+run_group() {
+    local log=$1 dir=$2
+    shift 2
+    set -m
+    ( cd "$dir" && exec nice -n 19 "$@" ) > "$log" 2>&1 &
+    child=$!
+    set +m
+    say "process group $child ($(basename "$log")); after a SIGKILL of this wrapper: kill -- -$child"
+    local rc=0
+    wait "$child" || rc=$?
+    child=
+    return $rc
+}
+
+REPO=$WORK/repo
+OUT=$WORK/report
+mkdir -p "$REPO/app" "$OUT" "$WORK/tmp"
+export TMPDIR=$WORK/tmp
+
+# Copy tracked files only (same rules as tools/mutation_check.sh).
+git -C "$ROOT" ls-files -z > "$WORK/tracked-files" || fatal "cannot list tracked files"
+while IFS= read -r -d '' f; do
+    case "$f" in
+        app/env/*|app/venv/*|app/.venv/*|app/uploads/*|app/logs/*| \
+        app/output_audio/*|app/output_audio_cloned/*| \
+        ab_test_runtime/*|docs/*|codebase-analysis-docs/*|run_chains/*| \
+        fork-adoption-evidence/*|reports/*|.github/*|.githooks/*| \
+        .claude/*|tools/listening_lab/*) continue ;;
+    esac
+    if [ ! -e "$ROOT/$f" ] && [ ! -L "$ROOT/$f" ]; then
+        "$TOOLS_PY" -c '
+import os, sys
+try:
+    os.lstat(sys.argv[1])
+except FileNotFoundError:
+    sys.exit(0)
+sys.exit(1)
+' "$ROOT/$f" || fatal "cannot copy tracked file: $f"
+        continue
+    fi
+    dir=$(dirname "$f")
+    [ "$dir" = . ] || mkdir -p "$REPO/$dir"
+    cp -a "$ROOT/$f" "$REPO/$f" || fatal "cannot copy tracked file: $f"
+done < "$WORK/tracked-files"
+find "$REPO" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
+find "$REPO" \( -name '*.pyc' -o -name '.coverage' -o -name '.pytest_cache' \) -delete 2>/dev/null || true
+# Small tracked data files the selected tests name literally.
+for t in "${test_modules[@]}"; do
+    while IFS= read -r ref; do
+        [ -f "$ROOT/$ref" ] || continue
+        git -C "$ROOT" ls-files --error-unmatch -- "$ref" >/dev/null 2>&1 || continue
+        mkdir -p "$REPO/$(dirname "$ref")"
+        cp -p "$ROOT/$ref" "$REPO/$ref"
+    done < <(grep -oE 'ab_test_runtime/[A-Za-z0-9_./-]+' "$ROOT/app/tests/${t#tests.}.py" | sort -u)
+done
+
+# Two-commit history: base versions of the named modules, then the head.
+mkdir -p "$WORK/head"
+for m in "${modules[@]}"; do
+    mkdir -p "$WORK/head/$(dirname "$m")"
+    cp -p "$REPO/app/$m" "$WORK/head/$m"
+    if git -C "$ROOT" cat-file -e "$merge_base:app/$m" 2>/dev/null; then
+        git -C "$ROOT" show "$merge_base:app/$m" > "$REPO/app/$m"
+    else
+        rm -f "$REPO/app/$m"   # new module: every line is a changed line
+    fi
+done
+sgit() {
+    git -C "$REPO" -c core.hooksPath=/dev/null -c commit.gpgsign=false \
+        -c user.name=mutation-changed -c user.email=mutation-changed@localhost "$@"
+}
+sgit init -q
+sgit add -A -f
+sgit commit -q --allow-empty -m "base: named modules at $merge_base"
+sgit tag mutation-base
+for m in "${modules[@]}"; do
+    cp -p "$WORK/head/$m" "$REPO/app/$m"
+done
+sgit add -A -f
+sgit commit -q --allow-empty -m "head: working tree of $head_sha"
+changed_lines=$(sgit diff -U0 mutation-base HEAD -- "${modules[@]/#/app/}" | grep -c '^+[^+]' || true)
+[ "$changed_lines" -gt 0 ] || fatal "the named modules have no added or changed lines since $merge_base"
+sgit diff -U0 mutation-base HEAD -- "${modules[@]/#/app/}" > "$OUT/lane.diff"
+
+modules_unchanged() {
+    local m
+    for m in "${modules[@]}"; do
+        cmp -s "$WORK/head/$m" "$REPO/app/$m" || return 1
+    done
+    return 0
+}
+
+export PYTHONPATH="$REPO/app:$REPO"
+export ALEXANDRIA_GPU_LOCK_HELD=0 CUDA_VISIBLE_DEVICES=-1 HIP_VISIBLE_DEVICES=-1 ROCR_VISIBLE_DEVICES=-1
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
+
+test_files=()
+for t in "${test_modules[@]}"; do
+    test_files+=("app/tests/${t#tests.}.py")
+done
+
+say "base $BASE_REF -> merge base $merge_base; $changed_lines changed lines in ${modules[*]}"
+say "scratch copy at $REPO (checkout is not modified)"
+start_all=$(date +%s)
+
+# --- Baselines. Both must pass, or every mutant would look killed. ---
+t0=$(date +%s.%N)
+run_group "$OUT/baseline_unittest.log" "$REPO/app" "$TEST_PY" -m unittest "${test_modules[@]}" || \
+    { tail -n 30 "$OUT/baseline_unittest.log" >&2; fatal "unittest baseline failed; see above"; }
+unittest_secs=$("$TOOLS_PY" -c "import sys; print(round(float(sys.argv[2]) - float(sys.argv[1]), 1))" "$t0" "$(date +%s.%N)")
+
+hyp_args=()
+if "$TOOLS_PY" -c 'import hypothesis' >/dev/null 2>&1; then
+    hyp_args=(--hypothesis-seed 0)
+fi
+t0=$(date +%s.%N)
+run_group "$OUT/coverage_build.log" "$REPO" \
+    env COVERAGE_CORE=ctrace COVERAGE_FILE="$REPO/.coverage" "$TOOLS_PY" -m pytest -q -p no:cacheprovider --cov="$REPO/app" --cov-context=test --cov-report= \
+    "${test_files[@]}" || \
+    { tail -n 30 "$OUT/coverage_build.log" >&2; fatal "pytest baseline (coverage build) failed; see above"; }
+pytest_secs=$("$TOOLS_PY" -c "import sys; print(round(float(sys.argv[2]) - float(sys.argv[1]), 1))" "$t0" "$(date +%s.%N)")
+[ -s "$REPO/.coverage" ] || fatal "coverage build wrote no .coverage"
+
+# --- fermut. ---
+t0=$(date +%s)
+fermut_rc=0
+run_group "$OUT/fermut.log" "$REPO" "$TOOLS_BIN/fermut" run app \
+    --tests app/tests --python "$TOOLS_PY" --runner pytest --no-schemata \
+    --diff-only mutation-base --coverage "$REPO/.coverage" \
+    --no-verify-baseline --baseline-secs "$pytest_secs" \
+    --jobs "$jobs" --no-cache --no-history --no-fail \
+    "${hyp_args[@]}" --json "$WORK/fermut.json" || fermut_rc=$?
+fermut_secs=$(( $(date +%s) - t0 ))
+[ "$fermut_rc" = 0 ] || { tail -n 40 "$OUT/fermut.log" >&2; fatal "fermut failed (exit $fermut_rc)"; }
+modules_unchanged || fatal "fermut left a named module changed in the scratch"
+
+# --- Cosmic Ray. Its timeout is fixed, so derive it from the baseline. ---
+cr_timeout=$("$TOOLS_PY" -c "import sys; print(max(30.0, round(6 * float(sys.argv[1]), 1)))" "$unittest_secs")
+mod_list=$(printf "'%s', " "${modules[@]}")
+printf -v test_cmd '%q -m unittest' "$TEST_PY"
+cat > "$WORK/cosmic-ray.toml" <<EOF
+[cosmic-ray]
+module-path = [${mod_list%, }]
+timeout = $cr_timeout
+excluded-modules = []
+test-command = '$test_cmd ${test_modules[*]}'
+
+[cosmic-ray.distributor]
+name = "local"
+
+[cosmic-ray.filters.git-filter]
+branch = 'mutation-base'
+EOF
+t0=$(date +%s)
+CRDB=$WORK/cosmic-ray.sqlite
+run_group "$OUT/cosmic_ray_init.log" "$REPO/app" "$TOOLS_BIN/cosmic-ray" init "$WORK/cosmic-ray.toml" "$CRDB" || \
+    fatal "cosmic-ray init failed; see $OUT/cosmic_ray_init.log"
+run_group "$OUT/cosmic_ray_filter.log" "$REPO/app" "$TOOLS_BIN/cr-filter-git" --config "$WORK/cosmic-ray.toml" "$CRDB" || \
+    fatal "cr-filter-git failed; see $OUT/cosmic_ray_filter.log"
+run_group "$OUT/cosmic_ray_exec.log" "$REPO/app" "$TOOLS_BIN/cosmic-ray" exec "$WORK/cosmic-ray.toml" "$CRDB" || \
+    fatal "cosmic-ray exec failed; see $OUT/cosmic_ray_exec.log"
+cr_secs=$(( $(date +%s) - t0 ))
+modules_unchanged || fatal "Cosmic Ray left a named module mutated in the scratch"
+
+# --- Report. ---
+"$TOOLS_PY" "$HERE/mutation_changed_report.py" \
+    --repo "$REPO" --fermut-json "$WORK/fermut.json" --cosmic-ray-db "$CRDB" \
+    --base-ref "$BASE_REF" --merge-base "$merge_base" --head "$head_sha" \
+    --tests "${test_modules[*]}" --fermut-version "$fermut_v" --cosmic-ray-version "$cr_v" \
+    --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs" \
+    --out "$OUT/report.txt" --json-out "$OUT/survivors.json" \
+    "${modules[@]}" || fatal "report generation failed"
+
+mkdir -p "$report_dir"
+rm -f "$report_dir"/report.txt "$report_dir"/survivors.json "$report_dir"/*.log "$report_dir"/lane.diff
+cp -a "$OUT/." "$report_dir/"
+cat "$OUT/report.txt"
+say "report copied to: $report_dir"
+exit 0
