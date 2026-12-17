@@ -629,7 +629,7 @@ class ProviderSplitTests(unittest.TestCase):
                 if len(texts) > 1 and sibling == 'malformed':
                     content = 'No array.'
                 else:
-                    content = json.dumps([{'n': row['n'], 'speaker': names[text]} for row, text in zip(batch, texts)])
+                    content = json.dumps([{'n': row['n'], 'speaker': names[text]} for row, text in zip(batch, texts, strict=True)])
             return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                 'message': {'role': 'assistant', 'content': content}}]})
 
