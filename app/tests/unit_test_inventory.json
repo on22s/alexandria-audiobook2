@@ -18370,6 +18370,22 @@
     , "tests.test_script_preflight.ScriptPreflightTests.test_unicode_audit_reports_nfc_and_unsafe_characters"
     , "tests.test_script_preflight.ScriptPreflightTests.test_untransferable_empty_metadata_and_invalid_pause_are_not_discarded"
   ]
+  , "test_script_progress_eta_logs": [
+    "tests.test_script_progress_eta_logs.EtaUnitTests.test_a_finished_step_keeps_its_own_rate"
+    , "tests.test_script_progress_eta_logs.EtaUnitTests.test_a_retried_window_counts_once_and_its_requests_separately"
+    , "tests.test_script_progress_eta_logs.EtaUnitTests.test_each_step_is_timed_on_its_own_windows"
+    , "tests.test_script_progress_eta_logs.EtaUnitTests.test_plan_line_names_chunks_and_windows"
+    , "tests.test_script_progress_eta_logs.FinishReasonDisplayTests.test_only_documented_identifiers_are_displayed"
+    , "tests.test_script_progress_eta_logs.FinishReasonDisplayTests.test_status_and_log_routes_omit_a_hostile_finish_reason_the_checkpoint_keeps"
+    , "tests.test_script_progress_eta_logs.LostRuleLogTests.test_active_review_logs_lost_rules"
+    , "tests.test_script_progress_eta_logs.LostRuleLogTests.test_losses_without_a_plain_uid_are_counted_not_printed"
+    , "tests.test_script_progress_eta_logs.LostRuleLogTests.test_single_pass_cli_logs_lost_rules"
+    , "tests.test_script_progress_eta_logs.LostRuleLogTests.test_three_pass_app_run_logs_lost_rules"
+    , "tests.test_script_progress_eta_logs.LostRuleLogTests.test_three_pass_cli_logs_lost_rules"
+    , "tests.test_script_progress_eta_logs.Step1DoneTests.test_a_refused_chunk_is_not_printed_done_or_counted"
+    , "tests.test_script_progress_eta_logs.Step1DoneTests.test_an_accepted_chunk_is_printed_done_and_counted_once"
+    , "tests.test_script_progress_eta_logs.Step1DoneTests.test_collect_mode_drops_a_refused_chunk_from_the_remaining_work"
+  ]
   , "test_script_progress_js": [
     "tests.test_script_progress_js.ScriptProgressTests.test_a_fraction_beside_a_non_merge_progress_label_stays_determinate"
     , "tests.test_script_progress_js.ScriptProgressTests.test_a_reported_fraction_drives_the_bar"
