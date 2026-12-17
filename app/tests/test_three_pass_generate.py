@@ -1417,6 +1417,111 @@ class ContextBleedTests(unittest.TestCase):
         entries = [{"type": "NARRATOR", "text": chunk + " " + ctx}]
         self.assertEqual(1, tp.get_context_bleed_entry_number(entries, chunk, ctx, ""))
 
+    def test_bleed_helper_rule_table(self):
+        # #3165: one table for both rules of get_context_bleed_entry_number.
+        # The length rule flags a normalized entry of 40+ characters found in
+        # the context and not in the chunk. The span rule flags an entry with
+        # an 8-word span found in the context and not in the chunk. Every
+        # condition and boundary of each rule has a row on each side.
+        filler = " ".join(f"c{i}" for i in range(200))
+        length_40 = "Extraordinarily magnificent circumstance."
+        length_39 = "Extraordinary magnificent circumstances."
+        length_5 = "Extraordinarily magnificent circumstances unfolded there."
+        span_9 = "So we all sat by the old red door."
+        span_9b = "Then we all ran to the far green hill."
+        span_9_off = "So we all sat by the old blue door."
+        span_8 = "We sat by the old red barn door."
+        span_7 = "We sat by the old red door."
+        both = "The quiet harbor lay still under the morning fog, and gulls."
+        other = "Synthetic line."
+        # Shapes: each text can reach only the rule its name says.
+        for text, words, chars in (
+                (length_40, (1, 7), (40, 40)), (length_39, (1, 7), (39, 39)),
+                (length_5, (1, 7), (40, 79)), (span_9, (9, 9), (1, 39)),
+                (span_9b, (9, 9), (1, 39)), (span_9_off, (9, 9), (1, 39)),
+                (span_8, (8, 8), (1, 39)), (span_7, (7, 7), (1, 39)),
+                (both, (8, 99), (40, 99))):
+            norm = tp.normalize_text(text)
+            with self.subTest(shape=text):
+                self.assertTrue(words[0] <= len(norm.split()) <= words[1])
+                self.assertTrue(chars[0] <= len(norm) <= chars[1])
+                self.assertNotEqual(text, norm)  # raw and normalized forms differ
+
+        def spoken(*texts):
+            return [{"type": "NARRATOR", "text": filler}] + [
+                {"type": "SPOKEN", "text": text} for text in texts]
+
+        # (label, entries, chunk, before, after, expected entry number or None)
+        rows = [
+            # No context: nothing can leak.
+            ("empty context", spoken(both), filler, "", "", None),
+            ("None context", spoken(both), filler, None, None, None),
+            ("blank context", spoken(both), filler, "  ", "\n", None),
+            # Only dict entries carry text.
+            ("non-dict entries", [{"type": "NARRATOR", "text": filler}, both, None, {},
+                                  {"type": "SPOKEN", "text": None}], filler, both, "", None),
+            ("dict leak after non-dict entries",
+             [{"type": "NARRATOR", "text": filler}, both, None, {},
+              {"type": "SPOKEN", "text": None}, {"type": "SPOKEN", "text": both}],
+             filler, both, "", 6),
+            # Length rule.
+            ("length 40 in before", spoken(length_40), filler, length_40, "", 2),
+            ("length 40 in after", spoken(length_40), filler, "", length_40, 2),
+            ("length 39 in before", spoken(length_39), filler, length_39, "", None),
+            ("length 39 in after", spoken(length_39), filler, "", length_39, None),
+            ("length 5 words in before", spoken(length_5), filler, length_5, "", 2),
+            ("length not in context", spoken(length_40), filler, other, "", None),
+            ("length in context and chunk", spoken(length_40),
+             filler + " " + length_40, length_40, "", None),
+            ("length in chunk only", spoken(length_40),
+             filler + " " + length_40, other, "", None),
+            # Span rule.
+            ("span 9 in before", spoken(span_9), filler, span_9, "", 2),
+            ("span 9 in after", spoken(span_9), filler, "", span_9, 2),
+            ("span 8 is the whole before", spoken(span_8), filler, span_8, "", 2),
+            ("span 8 is the whole after", spoken(span_8), filler, "", span_8, 2),
+            ("span 7 in before", spoken(span_7), filler, span_7, "", None),
+            ("span 7 in after", spoken(span_7), filler, "", span_7, None),
+            ("span not in context", spoken(span_9), filler, other, "", None),
+            ("span one word off the context", spoken(span_9_off), filler, span_9, "", None),
+            ("span one word off the chunk", spoken(span_9_off),
+             filler + " " + span_9, span_9, "", None),
+            ("span in context and chunk", spoken(span_9),
+             filler + " " + span_9, span_9, "", None),
+            ("span in chunk only", spoken(span_9), filler + " " + span_9, other, "", None),
+            ("span 8 is the whole chunk", [{"type": "SPOKEN", "text": span_8}],
+             span_8, span_8, "", None),
+            # Any 8 words of an entry count, not only its last 8.
+            ("span at the start of a longer entry", spoken(span_9 + " Then he left."),
+             filler, span_9, "", 2),
+            ("span in the middle of a longer entry",
+             spoken("He said it twice. " + span_9 + " Then he left."), filler, "", span_9, 2),
+            # A span across the before/after join: the space keeps the last
+            # word of before and the first word of after as two words.
+            ("span across the join", spoken(span_9), filler,
+             "So we all sat", "by the old red door.", 2),
+            # Text both rules can catch.
+            ("both rules in before", spoken(both), filler, both, "", 2),
+            ("both rules in after", spoken(both), filler, "", both, 2),
+            # Several leaks: the first one is reported.
+            ("two length leaks", spoken(length_5, length_40), filler,
+             length_5 + " " + length_40, "", 2),
+            ("two length leaks, other order", spoken(length_40, length_5), filler,
+             length_40 + " " + length_5, "", 2),
+            ("two span leaks", spoken(span_9, span_9b), filler, span_9, span_9b, 2),
+            ("two span leaks, other order", spoken(span_9b, span_9), filler, span_9, span_9b, 2),
+            ("span leak then length leak", spoken(span_9, length_40), filler,
+             span_9, length_40, 2),
+            ("length leak then span leak", spoken(length_40, span_9), filler,
+             span_9, length_40, 2),
+            ("a non-leak before a span leak", spoken(span_9_off, span_9b), filler,
+             span_9, span_9b, 3),
+        ]
+        for label, entries, chunk, before, after, expected in rows:
+            with self.subTest(label):
+                self.assertEqual(expected, tp.get_context_bleed_entry_number(
+                    entries, chunk, before, after))
+
     def test_context_rescue_rejects_bleeding_output(self):
         chunk = " ".join(f"c{i}" for i in range(200))
         ctx = "the quiet harbor lay still under the morning fog and gulls"
