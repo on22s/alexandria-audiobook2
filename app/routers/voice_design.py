@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import filecmp
 import hashlib
 import json
@@ -40,6 +41,7 @@ from audio_channel_staging import AudioChannelStaging
 from audio_channel_preview import render_audio_channel_preview
 from audio_channels import get_audio_channel_filter, get_audio_channel_count
 from subprocess_ownership import run_owned_capture
+from review_startup import get_path_free_text
 from tts import UnsupportedVoiceBackendError
 
 
@@ -230,6 +232,25 @@ def _generate_voice_design_preview(request):
         raise HTTPException(status_code=500, detail="Voice design preview failed — see server logs for details.") from e
 
 
+_DESIGN_LANGUAGE_DISPLAY_CHARS = 64
+_DESIGN_LANGUAGE_DISPLAY_CHOICES = 20
+
+
+def _get_design_language_display(value):
+    """A provider language value as path-free text of bounded length."""
+    text = get_path_free_text(value)
+    if len(text) > _DESIGN_LANGUAGE_DISPLAY_CHARS:
+        text = text[:_DESIGN_LANGUAGE_DISPLAY_CHARS] + "..."
+    return text
+
+
+def _get_design_language_choices_display(choices, truncated=False):
+    shown = [_get_design_language_display(choice) for choice in choices[:_DESIGN_LANGUAGE_DISPLAY_CHOICES]]
+    if truncated or len(choices) > _DESIGN_LANGUAGE_DISPLAY_CHOICES:
+        shown.append("...")
+    return ", ".join(shown)
+
+
 def _render_voice_design_preview(request):
     # Model initialization allocates VRAM too, so it belongs inside the same
     # reservation as inference rather than happening before the lock check.
@@ -239,12 +260,94 @@ def _render_voice_design_preview(request):
     # Match tts.py's `lang = language or self._language`: '' is not an
     # effective language, so the engine falls back to its configured one.
     effective_language = request.language or getattr(engine, "_language", None)
-    wav_path, _ = engine.generate_voice_design(
-        description=request.description,
-        sample_text=request.sample_text,
-        language=request.language,
-        seed=request.seed,
-    )
+    if getattr(engine, "mode", None) == "external":
+        from external_tts_design import (generate_external_design, ExternalDesignConflictError,
+                                         ExternalDesignReportSizeError)
+        from external_tts_capabilities import DesignLanguageError, DesignLanguageSizeError
+        previews_dir = os.path.join(DESIGNED_VOICES_DIR, "previews")
+        try:
+            design_result = generate_external_design(
+                engine,
+                description=request.description,
+                sample_text=request.sample_text,
+                language=request.language or None,
+                language_hint=getattr(engine, "_language", None),
+                seed=request.seed,
+                previews_dir=previews_dir,
+            )
+        except AppError:
+            raise
+        except DesignLanguageError as error:
+            if not error.declared:
+                raise AppError(
+                    400,
+                    "The external TTS server takes no voice design language. Send the preview without a language.",
+                    key="error.voice.design.external_language_unavailable",
+                ) from error
+            choices = _get_design_language_choices_display(error.choices, error.truncated)
+            if error.language:
+                language = _get_design_language_display(error.language)
+                raise AppError(
+                    400,
+                    f"The external TTS server does not accept the voice design language {language}. Choose one of: {choices}.",
+                    key="error.voice.design.external_language_unsupported",
+                    values={"language": language, "choices": choices},
+                ) from error
+            raise AppError(
+                400,
+                f"The external TTS server needs a voice design language. Choose one of: {choices}.",
+                key="error.voice.design.external_language_required",
+                values={"choices": choices},
+            ) from error
+        except DesignLanguageSizeError as error:
+            raise AppError(
+                502,
+                "The external TTS server's voice design language value is too long to record with the preview. Shorten the design endpoint's language default or choices, then try again.",
+                key="error.voice.design.external_language_too_long",
+            ) from error
+        except ExternalDesignReportSizeError as error:
+            raise AppError(
+                502,
+                "The external TTS server's voice design schema is too large to inspect. Reduce the design endpoint's options, then try again.",
+                key="error.voice.design.external_schema_too_large",
+            ) from error
+        except ExternalDesignConflictError as error:
+            raise AppError(
+                502,
+                f"External voice design preview failed: {error}",
+                key="error.voice.design.external_conflict",
+                values={"reason": str(error)},
+            ) from error
+        except Exception as error:
+            if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                # Let the route's existing disk-full translator return 507.
+                raise
+            logger.exception("External voice design preview failed")
+            raise AppError(
+                502,
+                "External voice design preview failed. Check the TTS server logs, then try again.",
+                key="error.voice.design.external_failed",
+            ) from error
+        wav_path = None
+        if design_result is not None:
+            # The server may replace an unaccepted saved hint with its default.
+            wav_path, effective_language = design_result
+        if wav_path is None:
+            # No design preview feature: keep the existing clear refusal from the
+            # engine ('design voices require local TTS mode').
+            wav_path, _ = engine.generate_voice_design(
+                description=request.description,
+                sample_text=request.sample_text,
+                language=request.language,
+                seed=request.seed,
+            )
+    else:
+        wav_path, _ = engine.generate_voice_design(
+            description=request.description,
+            sample_text=request.sample_text,
+            language=request.language,
+            seed=request.seed,
+        )
     # Return relative URL for the static mount
     filename = os.path.basename(wav_path)
     with translate_voice_storage_errors():

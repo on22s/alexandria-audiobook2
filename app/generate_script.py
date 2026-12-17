@@ -289,16 +289,36 @@ def publish_completed_generation(output_path, entries, manifest, input_path, inp
         ]
         manifest_bytes = json.dumps(
             completed_manifest, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
-        publish_active_cli_generation(
+        published = publish_active_cli_generation(
             data_dir, script_bytes, input_path, input_sha256, expected_token=expected_token,
             before_replace=lambda: require_unchanged_source(input_path, input_sha256),
             extra_replacements={quality_rel: manifest_bytes},
             extra_removals=checkpoint_removals,
             extra_locks=[checkpoint_path])
+        print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
         return
     atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)
     save_generation_quality_manifest(output_path, get_completed_quality_manifest(
         manifest, input_sha256, get_file_sha256(output_path)))
+
+
+def print_pronunciation_rule_losses(losses):
+    """Log how many lines lost pronunciation rules on publication, by line UID
+    only (#3327). A loss carries no source text; a UID that is not a plain
+    identifier is counted without being printed."""
+    losses = list(losses or ())
+    if not losses:
+        return
+    uids = [item.get('uid') for item in losses if isinstance(item, dict)]
+    named = [uid for uid in uids if isinstance(uid, str) and re.fullmatch(r'[0-9A-Za-z_-]{1,64}', uid)]
+    unnamed = len(losses) - len(named)
+    line = (f"Pronunciation rules lost on publication: {len(losses)} "
+            f"line{'' if len(losses) == 1 else 's'}")
+    if named:
+        line += f" (line UIDs: {', '.join(named)})"
+    if unnamed:
+        line += f"; {unnamed} could not be identified"
+    print(line + ". The Editor lists them.", flush=True)
 
 
 def get_completed_quality_manifest(manifest, input_sha256, output_sha256):
@@ -1178,6 +1198,20 @@ def _rotate_log_if_large(log_path, max_bytes=10 * 1024 * 1024):
             pass  # If rotation fails, just append to existing log
 
 
+# The finish identifiers the OpenAI chat API documents. A provider controls
+# this string, so anything else can carry reply text (#3346).
+DISPLAY_FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter", "function_call"})
+
+
+def get_display_finish_reason(finish_reason):
+    """The finish reason as the task log may show it: a documented
+    identifier, None, or a fixed placeholder. The checkpoint and the local
+    response log keep the original value."""
+    if finish_reason is None or (isinstance(finish_reason, str) and finish_reason in DISPLAY_FINISH_REASONS):
+        return finish_reason
+    return "unrecognized"
+
+
 def classify_length_finish(content, reasoning_tokens, already_escalated):
     """Decide what a finish_reason=length response means.
 
@@ -1943,7 +1977,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 print(f"WARNING: response logging failed for {label}: {response_log_error}. "
                       "Keeping the provider response for validation.", flush=True)
 
-            print(f"  finish_reason={finish_reason}", end="")
+            print(f"  finish_reason={get_display_finish_reason(finish_reason)}", end="")
             if usage:
                 print(f" | tokens: prompt={prompt_tokens if prompt_tokens is not None else '?'} "
                       f"completion={completion_tokens if completion_tokens is not None else '?'}", end="")
