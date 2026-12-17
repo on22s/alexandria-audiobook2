@@ -2574,6 +2574,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 # positive evidence: a listed elision, even where the speech could go on
                 ("He sat. ‘90s were wild. She turned. ‘…?’ He left.", "elided"),
                 ("‘Tis late. She turned. ‘…?’ He left.", "elided"),
+                # the pairing reads the whole range of an opener far from the chunk start
+                ("It rained all day long. ‘90s again. ‘…?’ He left.", "elided"),
+                ("It rained all day long. ‘90s again. '…?' He left.", "elided"),
                 ("‘Tis late. She turned. ‘…?’ He left.\n\n‘Then she came back.", "elided"),
                 # positive evidence: an unlisted elided word whose speech ends unclosed in this chunk
                 ("‘Ello. She turned. ‘…?’ He left." + later, "elided"),
@@ -2612,7 +2615,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 # a quote opened in the range may close past it, around the pause
                 ("‘Tis late. " + "x " * 235 + "She said ‘Hi ‘…?’ and left.’ He went." + later, "ambiguous"),
                 ("‘Tis late. She said ‘Hi ‘…?’ and left.’ He went." + later, "ambiguous"),
-                # a paired opener is no elided word
+                # a paired opener is no elided word, even a listed one (a quoted title)
+                ("“We sang ‘Tis the season.’ Then ‘…?’” He nodded.", ""),
+                ("\"We sang ‘Tis the season.’ Then ‘— …’\" He nodded.", ""),
                 ("'Listen. Then she asked '…?' and left.' He nodded." + later, ""),
                 # score4 N1: the scanner pairs the elided word with a word-final mark after the pause
                 ("‘Ello. She turned. ‘…?’ He went to the Smiths’." + later, ""),
