@@ -99,7 +99,8 @@ class FakeClient:
             raise self.predict_error
         prediction = FakePrediction(self.audio_path)
         self.predictions.append(prediction)
-        return prediction
+        # The real worker resolves the language; this fake records the explicit choice or the hint.
+        return prediction, kwargs.get("language") or kwargs.get("language_hint")
 
 
 class FakeExternalEngine:
@@ -177,6 +178,9 @@ def _gradio_design_endpoint(extra_component, handler):
 
 def _gradio_design_parameters(extra_component, handler):
     return _gradio_design_endpoint(extra_component, handler)[0]
+
+
+_NO_LANGUAGE = object()
 
 
 class GradioWorkerSdk(WorkerSdk):
@@ -299,7 +303,8 @@ class ExternalDesignPreviewTests(unittest.TestCase):
         call = client.design_calls[0]
         self.assertEqual("Synthetic warm narrator", call["description"])
         self.assertEqual("Synthetic sample line.", call["sample_text"])
-        self.assertEqual("English", call["language"])
+        # No explicit language: the saved engine language goes to the worker as a hint only.
+        self.assertEqual((None, "English"), (call["language"], call["language_hint"]))
         self.assertEqual(733, call["seed"])
         # The Designer supplies no instruction; unset fields are not sent.
         self.assertIsNone(call["instruct"])
@@ -707,7 +712,8 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 self.assertEqual(400, response.status_code, response.text)
                 self.assertEqual(key, response.json()["message_key"])
                 self.assertEqual(values, response.json()["message_values"])
-                self.assertEqual(1, sdk.inspections)
+                # Inspection, then the dispatch read that refuses before prediction.
+                self.assertEqual(2, sdk.inspections)
                 self.assertEqual(0, sdk.predictions)
                 self.assertEqual([], engine.local_calls)
         sdk = WorkerSdk(metadata=_worker_schema(entries), audio_path=self.audio_source)
@@ -755,41 +761,127 @@ class ExternalDesignPreviewTests(unittest.TestCase):
         self._assert_local_refusal_without_prediction(
             sdk, engine, self._post(engine, "/api/voice_design/preview", self._payload()))
 
-    def test_receipt_language_matches_the_sent_language_when_the_default_changes(self):
+    def _gradio_language_endpoint(self, default, choices):
+        """A generated design schema with an optional language Dropdown, or none when choices is None."""
         import gradio as gr
+        received = []
 
-        def handler(description, sample_text, language="Auto"):
-            raise AssertionError("schema generation must not call the handler")
-        first = _gradio_design_parameters(lambda: gr.Dropdown(["Auto", "Spanish"], value="Auto"), handler)
-        changed = _gradio_design_parameters(lambda: gr.Dropdown(["Auto", "Spanish"], value="Spanish"), handler)
-        dropped = _gradio_design_parameters(lambda: gr.Dropdown(["Spanish"], value="Spanish"), handler)
+        def with_language(description, sample_text, language=default):
+            received.append(language)
 
-        class ChangingSdk(WorkerSdk):
-            def __init__(self, later, audio_path):
-                super().__init__(metadata=_worker_schema(first), audio_path=audio_path)
-                self.later = _worker_schema(later)
+        def without_language(description, sample_text):
+            received.append(_NO_LANGUAGE)
+        with gr.Blocks(analytics_enabled=False) as demo:
+            inputs = [gr.Textbox(), gr.Textbox()]
+            handler = without_language
+            if choices is not None:
+                inputs.append(gr.Dropdown(choices, value=default))
+                handler = with_language
+            gr.Button("Preview").click(handler, inputs, gr.File(), api_name="generate_voice_design")
+        entries = demo.get_api_info()["named_endpoints"]["/generate_voice_design"]["parameters"]
+        return entries, inputs, handler, received
 
-            def view_api(self, **kwargs):
-                metadata = super().view_api(**kwargs)
-                return copy.deepcopy(self.later) if self.inspections > 1 else metadata
-        sdk = ChangingSdk(changed, self.audio_source)
-        engine = FakeExternalEngine(RealWorkerClient(sdk, self.root / "changed-default"))
-        engine._language = "English"
-        response = self._post(engine, "/api/voice_design/preview", self._payload())
-        self.assertEqual(200, response.status_code, response.text)
-        self.assertEqual(2, sdk.inspections)
-        self.assertEqual("Auto", sdk.calls[0][1]["language"])
-        self.assertEqual("Auto", self._receipt_language(response))
-        # The selected value is gone by prediction time: refused, keyed, nothing published.
-        sdk = ChangingSdk(dropped, self.audio_source)
-        engine = FakeExternalEngine(RealWorkerClient(sdk, self.root / "dropped-default"))
-        engine._language = "English"
-        before = list(self.previews.iterdir())
+    def _drifting_sdk(self, first, second):
+        """Inspection sees the first generated schema; dispatch sees and runs the second."""
+        entries, inputs, handler, received = second
+        sdk = GradioWorkerSdk(entries, inputs, handler, self.audio_source)
+        later = sdk.metadata
+        sdk.metadata = _worker_schema(first[0])
+        view_api = sdk.view_api
+
+        def changing_view_api(**kwargs):
+            metadata = view_api(**kwargs)
+            return copy.deepcopy(later) if sdk.inspections > 1 else metadata
+        sdk.view_api = changing_view_api
+        sdk.handler_received = received
+        return sdk
+
+    def _save_language(self, engine, response):
+        filename = response.json()["audio_url"].rsplit("/", 1)[-1]
+        saved = self._post(engine, "/api/voice_design/save", {
+            "name": "Synthetic %s" % uuid.uuid4().hex[:8], "description": "Synthetic warm narrator",
+            "sample_text": "Synthetic sample line.", "preview_file": filename})
+        self.assertEqual(200, saved.status_code, saved.text)
+        return json.loads(self.manifest.read_text(encoding="utf-8"))[-1].get("language")
+
+    def test_receipt_and_saved_language_match_the_dispatch_schema_when_it_drifts(self):
+        choices = ["Auto", "Spanish"]
+        rows = (
+            # (label, inspected (default, choices), dispatched (default, choices), value the handler receives)
+            ("null-stays-null", (None, choices), (None, choices), None),
+            ("null-to-value", (None, choices), ("Spanish", choices), "Spanish"),
+            ("empty-to-value", ("", ["", *choices]), ("Spanish", choices), "Spanish"),
+            ("default-changes", ("Auto", choices), ("Spanish", choices), "Spanish"),
+            ("default-value-removed", ("Auto", choices), ("Spanish", ["Spanish"]), "Spanish"),
+            ("field-removed", ("Auto", choices), (None, None), _NO_LANGUAGE),
+            ("field-absent", (None, None), (None, None), _NO_LANGUAGE),
+        )
+        for label, first, second, applied in rows:
+            with self.subTest(row=label):
+                sdk = self._drifting_sdk(self._gradio_language_endpoint(*first), self._gradio_language_endpoint(*second))
+                engine = FakeExternalEngine(RealWorkerClient(sdk, self.root / label))
+                engine._language = "English"
+                response = self._post(engine, "/api/voice_design/preview", self._payload())
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual((2, 1), (sdk.inspections, sdk.predictions))
+                self.assertEqual([applied], sdk.handler_received)
+                recorded = None if applied is _NO_LANGUAGE else applied
+                # The receipt and the saved voice record what the provider received; absent is null.
+                self.assertEqual(recorded, self._receipt_language(response))
+                self.assertEqual(recorded, self._save_language(engine, response))
+                self.assertEqual([], engine.local_calls)
+
+    def test_explicit_language_the_dispatch_schema_lost_is_keyed_before_prediction(self):
+        choices = ["Auto", "Spanish"]
+        for label, second, key, values in (
+                ("value-removed", ("Auto", ["Auto"]), "error.voice.design.external_language_unsupported",
+                 {"language": "Spanish", "choices": "Auto"}),
+                ("field-removed", (None, None), "error.voice.design.external_language_unavailable", None)):
+            with self.subTest(row=label):
+                sdk = self._drifting_sdk(self._gradio_language_endpoint("Auto", choices),
+                                         self._gradio_language_endpoint(*second))
+                engine = FakeExternalEngine(RealWorkerClient(sdk, self.root / ("explicit-" + label)))
+                before = sorted(self.previews.iterdir()) if self.previews.exists() else []
+                response = self._post(engine, "/api/voice_design/preview", self._payload(language="Spanish"))
+                self.assertEqual(400, response.status_code, response.text)
+                self.assertEqual(key, response.json()["message_key"])
+                self.assertEqual(values, response.json().get("message_values"))
+                self.assertEqual((2, 0, []), (sdk.inspections, sdk.predictions, sdk.handler_received))
+                self.assertEqual(before, sorted(self.previews.iterdir()) if self.previews.exists() else [])
+                self.assertFalse((self.root / "design_preview_receipts").exists())
+                self.assertEqual([], engine.local_calls)
+
+    def test_worker_language_refusal_is_bounded_for_the_response_limit(self):
+        from external_tts_capabilities import DesignLanguageError
+        from external_tts_client import MAX_RESPONSE_BYTES, _get_design_language_refusal
+        astral = "\U0001F600" * 200
+        refusal = _get_design_language_refusal(DesignLanguageError(
+            "fixture", language=astral, choices=[astral + str(index) for index in range(40)]))
+        self.assertLessEqual(len(json.dumps(refusal).encode("utf-8")), 8 * 1024)
+        self.assertLess(8 * 1024, MAX_RESPONSE_BYTES)
+        self.assertEqual(80, len(refusal["language"]))
+        self.assertTrue(refusal["choices"])
+        self.assertTrue(all(len(choice) <= 80 for choice in refusal["choices"]))
+        short = _get_design_language_refusal(DesignLanguageError(
+            "fixture", language=None, choices=["C%02d" % index for index in range(30)], declared=False))
+        self.assertEqual({"language": None, "declared": False, "choices": ["C%02d" % index for index in range(21)]}, short)
+
+    def test_size_limited_design_row_returns_a_keyed_preview_error(self):
+        from tests.test_external_tts_capabilities import custom_parameters
+        entries = [_worker_parameter("description"), _worker_parameter("sample_text")] + [
+            _worker_parameter("required_provider_field_%02d_" % index + "x" * 600) for index in range(27)]
+        sdk = WorkerSdk(metadata=_worker_schema(entries, custom_entries=custom_parameters()), audio_path=self.audio_source)
+        client = RealWorkerClient(sdk, self.root / "transport-report-size")
+        design = client.get_capabilities()["operations"]["design"]
+        self.assertEqual((["/generate_voice_design"], "unsupported"), (design.get("declared_aliases"), design["status"]))
+        sdk.inspections = 0
+        engine = FakeExternalEngine(client)
         response = self._post(engine, "/api/voice_design/preview", self._payload())
         self.assertEqual(502, response.status_code, response.text)
-        self.assertEqual("error.voice.design.external_failed", response.json()["message_key"])
-        self.assertEqual(0, sdk.predictions)
-        self.assertEqual(before, list(self.previews.iterdir()))
+        self.assertEqual("error.voice.design.external_schema_too_large", response.json()["message_key"])
+        self.assertEqual((1, 0), (sdk.inspections, sdk.predictions))
+        self.assertEqual([], engine.local_calls)
+        self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
 
     def test_language_errors_show_path_free_bounded_values(self):
         import gradio as gr

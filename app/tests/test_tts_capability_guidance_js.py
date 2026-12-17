@@ -342,6 +342,28 @@ assert(!absent_lines.some(line=>line.startsWith('design:')),'no declared design 
 ''')
         self.run_external_capabilities_case(script_body)
 
+    def test_size_limited_design_alias_keeps_a_compact_size_diagnostic_row(self):
+        from external_tts_capabilities import DESIGN_REPORT_SIZE_ERROR, build_capability_report
+        from tests.test_external_tts_capabilities import design_parameters, parameter, schema
+        metadata = schema(design_endpoint="/voice_design", design_entries=design_parameters() + [
+            parameter("required_provider_field_%02d_" % index + "x" * 600, "str") for index in range(27)])
+        report = build_capability_report("http://fixture", metadata)
+        script_body = ("const report=" + json.dumps(report) + ";\n"
+                       "const size_error=" + json.dumps(DESIGN_REPORT_SIZE_ERROR) + ";\n" + r'''
+const results=document.getElementById('tts-external-capabilities-results');
+assert.equal(context.validateTtsExternalCapabilitiesReport(report),true);
+context.renderTtsExternalCapabilitiesReport(report);
+const lines=results.children.map(child=>child.textContent);
+const design_line=lines.find(line=>line.startsWith('design:'));
+assert(design_line,'a declared design alias over the report size limit keeps a visible row');
+assert.match(design_line,/^design: status unsupported/);
+assert(design_line.includes(size_error));
+assert(design_line.includes('Declared aliases: /voice_design.'));
+assert(!design_line.includes('32 parameters'));
+assert(lines.some(line=>line.startsWith('custom: status supported')));
+''')
+        self.run_external_capabilities_case(script_body)
+
     def test_two_unsupported_design_aliases_show_each_reason_without_conflict_label(self):
         from external_tts_capabilities import build_capability_report
         from tests.test_external_tts_capabilities import design_parameters, parameter, schema

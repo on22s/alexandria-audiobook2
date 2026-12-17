@@ -711,35 +711,54 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         self.assertEqual("unsupported", design["status"])
         self.assertEqual(["seed", "instruct"], design["optional_parameters"])
 
-    def test_design_language_descriptor_and_preview_language_resolution(self):
-        def row(language_entry):
+    def test_design_preview_language_is_resolved_from_the_dispatch_schema_only(self):
+        def metadata(language_entry):
             entries = design_parameters(include_optional=False) + ([language_entry] if language_entry else [])
-            return capabilities.build_capability_report("http://fixture", schema(design_endpoint="/voice_design", design_entries=entries))["operations"]["design"]
-        resolve = capabilities.resolve_design_preview_language
-        dropdown = row(parameter("language", "str", default="Auto", use_default=True, enum=["Auto", "Spanish"]))
-        self.assertEqual({"declared": True, "choices": ["Auto", "Spanish"], "fallback": "default", "fallback_value": "Auto"}, dropdown["language"])
-        # The selected default is sent explicitly, so the receipt and the call agree.
-        self.assertEqual(("Auto", "Auto"), resolve(dropdown, None, "English"))
-        self.assertEqual(("Spanish", "Spanish"), resolve(dropdown, "", "Spanish"))
-        self.assertEqual(("Spanish", "Spanish"), resolve(dropdown, "Spanish", "English"))
+            return schema(design_endpoint="/voice_design", design_entries=entries)
+
+        def build(meta, requested, hint):
+            call = capabilities.design_preview_kwargs("warm narrator", "Synthetic line.")
+            _args, kwargs, effective = capabilities.build_design_preview_call(
+                "http://fixture", meta, call, language=requested, language_hint=hint)
+            return kwargs.get("language", "<omitted>"), effective
+        dropdown = metadata(parameter("language", "str", default="Auto", use_default=True, enum=["Auto", "Spanish"]))
+        # The design row no longer carries language detail: the worker reads it at dispatch.
+        self.assertNotIn("language", capabilities.build_capability_report("http://fixture", dropdown)["operations"]["design"])
+        # The selected default is sent explicitly, so the record and the call agree.
+        self.assertEqual(("Auto", "Auto"), build(dropdown, None, "English"))
+        self.assertEqual(("Spanish", "Spanish"), build(dropdown, "", "Spanish"))
+        self.assertEqual(("Spanish", "Spanish"), build(dropdown, "Spanish", "English"))
         with self.assertRaises(capabilities.DesignLanguageError) as raised:
-            resolve(dropdown, "English", "Spanish")
-        self.assertEqual(("English", ["Auto", "Spanish"]), (raised.exception.language, raised.exception.choices))
-        required = row(parameter("language", "str", enum=["Auto", "Spanish"]))
-        self.assertEqual("missing", required["language"]["fallback"])
+            build(dropdown, "English", "Spanish")
+        self.assertEqual(("English", ["Auto", "Spanish"], True),
+                         (raised.exception.language, raised.exception.choices, raised.exception.declared))
+        required = metadata(parameter("language", "str", enum=["Auto", "Spanish"]))
         with self.assertRaises(capabilities.DesignLanguageError) as raised:
-            resolve(required, None, "English")
+            build(required, None, "English")
         self.assertEqual("English", raised.exception.language)
         with self.assertRaises(capabilities.DesignLanguageError) as raised:
-            resolve(required, None, None)
+            build(required, None, None)
         self.assertIsNone(raised.exception.language)
-        unset = row(parameter("language", "str", enum=["", "Spanish"]))
-        self.assertEqual((None, None), resolve(unset, None, "English"))
-        free = row(parameter("language", "str"))
-        self.assertEqual(("English", "English"), resolve(free, None, "English"))
-        undeclared = row(None)
-        self.assertEqual({"declared": False}, undeclared["language"])
-        self.assertEqual(("English", "English"), resolve(undeclared, None, "English"))
+        # An unset value submitted for a required field records no language.
+        unset = metadata(parameter("language", "str", enum=["", "Spanish"]))
+        self.assertEqual(("", None), build(unset, None, "English"))
+        free = metadata(parameter("language", "str"))
+        self.assertEqual(("English", "English"), build(free, None, "English"))
+        # A null default is omitted and recorded as absent.
+        null_default = metadata(parameter("language", "str", default=None, use_default=True, enum=["Auto", "Spanish"]))
+        self.assertEqual(("<omitted>", None), build(null_default, None, "English"))
+        # No language field: nothing is sent and nothing is recorded, not the hint.
+        undeclared = metadata(None)
+        self.assertEqual(("<omitted>", None), build(undeclared, None, "English"))
+        with self.assertRaises(capabilities.DesignLanguageError) as raised:
+            build(undeclared, "Spanish", "English")
+        self.assertEqual(("Spanish", [], False),
+                         (raised.exception.language, raised.exception.choices, raised.exception.declared))
+        # A value the worker could not record in its bounded response is refused before prediction.
+        long_value = "L" * (capabilities.MAX_DESIGN_LANGUAGE_CHARS + 1)
+        with self.assertRaisesRegex(ValueError, "too long"):
+            build(metadata(parameter("language", "str")), long_value, None)
+        self.assertEqual((long_value[:-1], long_value[:-1]), build(metadata(parameter("language", "str")), long_value[:-1], None))
 
     def test_design_row_does_not_claim_per_line_instruct(self):
         metadata = schema(design_endpoint="/voice_design", design_entries=design_parameters())
@@ -813,9 +832,33 @@ class Round5MainParityTests(unittest.TestCase):
         self.assertLessEqual(len(__import__("json").dumps(report).encode("utf-8")), capabilities.MAX_REPORT_BYTES)
         self.assertEqual("supported", report["operations"]["custom"]["status"])
         self.assertEqual("supported", report["operations"]["clone"]["status"])
-        self.assertEqual(("unsupported", "External TTS design endpoint exceeds the inspection limit (32 parameters)."),
-                         (report["operations"]["design"]["status"], report["operations"]["design"]["error"]))
+        # A compact row keeps the declared aliases and names the report size limit.
+        self.assertEqual({"status": "unsupported", "endpoint": None, "adapter": capabilities.ADAPTER_VERSION,
+                          "parameters": [], "missing": [], "optional_parameters": [],
+                          "features": {"design_preview": False, "per_line_instruct": False, "speaker_name": False},
+                          "error": capabilities.DESIGN_REPORT_SIZE_ERROR + " Declared aliases: /generate_voice_design, /voice_design.",
+                          "declared_aliases": ["/generate_voice_design", "/voice_design"]},
+                         report["operations"]["design"])
+        self.assertNotIn("32 parameters", report["operations"]["design"]["error"])
+        self.assertTrue(capabilities.is_design_report_size_limited(report["operations"]["design"]))
+        for other in ({**report["operations"]["design"], "declared_aliases": []},
+                      {**report["operations"]["design"], "status": "unknown"},
+                      {**report["operations"]["design"], "error": capabilities.DESIGN_LIMIT_ERROR}, None):
+            self.assertFalse(capabilities.is_design_report_size_limited(other))
         self.assertEqual(["design", "ensemble"], report["unsupported_operations"])
+
+    def test_oversized_report_without_a_design_alias_keeps_the_hidden_design_row(self):
+        # Long new clone fields overflow the report; no design alias is declared.
+        long_clone = clone_parameters() + [parameter("speaker", "str", default="", use_default=True)]
+        metadata = schema(clone_entries=long_clone)
+        report = capabilities.build_capability_report("http://fixture", metadata)
+        self.assertEqual(None, report["operations"]["design"]["endpoint"])
+        self.assertNotIn("declared_aliases", report["operations"]["design"])
+        with patch.object(capabilities, "MAX_REPORT_BYTES", capabilities._report_bytes(report) - 1):
+            limited = capabilities.build_capability_report("http://fixture", metadata)
+        # Without a design alias there is nothing to keep: main's v1 report is returned.
+        self.assertTrue(capabilities.is_legacy_capability_report(limited))
+        self.assertEqual(capabilities._build_main_capability_report("http://fixture", metadata)[0], limited)
 
     def test_two_unusable_design_aliases_are_not_an_alias_conflict(self):
         metadata = schema(design_endpoint="/voice_design",
@@ -1185,22 +1228,56 @@ class ClientDispatchTests(unittest.TestCase):
         self.assertEqual(("prediction", None), client.predict(text="hello"))
         self.assertEqual([("capabilities", True), ("compatible_predict", True), ("predict", False)], calls)
 
-    def test_predict_design_dispatches_compatible_predict_with_design_fields(self):
+    def test_predict_design_dispatches_design_predict_and_returns_the_worker_language(self):
         client = transport.ExternalTTSClient("http://fixture", timeout=3)
         calls = []
+        responses = []
+
+        class Prediction(tuple):
+            closed = False
+
+            def close(self):
+                self.closed = True
+        made = []
+
+        def make(response, directory):
+            made.append(Prediction(("prediction",)))
+            return made[-1]
         def dispatch(operation, args, kwargs, retire_worker):
             calls.append((operation, args, kwargs, retire_worker))
-            return {"audio": None}, None
+            return responses.pop(0), None
         client._dispatch = dispatch
-        client._prediction_from_response = lambda response, directory: ("prediction", response["audio"])
-        self.assertEqual(("prediction", None), client.predict_design("warm narrator", "Synthetic line.", language="English", seed=5, instruct="gently"))
+        client._prediction_from_response = make
+        responses.append({"audio": "audio.wav", "language": "Spanish"})
+        prediction, language = client.predict_design("warm narrator", "Synthetic line.", language="English",
+                                                     language_hint="French", seed=5, instruct="gently")
+        self.assertEqual((("prediction",), "Spanish"), (tuple(prediction), language))
         operation, args, kwargs, retire_worker = calls[0]
-        self.assertEqual("compatible_predict", operation)
+        self.assertEqual("design_predict", operation)
         self.assertEqual((), args)
         self.assertTrue(retire_worker)
-        self.assertEqual({"api_name": "/generate_voice_design", "description": "warm narrator", "sample_text": "Synthetic line.", "language": "English", "seed": 5, "instruct": "gently"}, kwargs)
-        self.assertEqual(("prediction", None), client.predict_design("warm narrator", "Synthetic line.", model_size="medium"))
+        self.assertEqual({"api_name": "/generate_voice_design", "description": "warm narrator", "sample_text": "Synthetic line.",
+                          "language": "English", "language_hint": "French", "seed": 5, "instruct": "gently"}, kwargs)
+        responses.append({"audio": "audio.wav"})
+        self.assertIsNone(client.predict_design("warm narrator", "Synthetic line.", model_size="medium")[1])
         self.assertEqual("medium", calls[1][2]["model_size"])
+        self.assertEqual((None, None), (calls[1][2]["language"], calls[1][2]["language_hint"]))
+        # A worker refusal closes the empty prediction and raises the keyed language error.
+        responses.append({"audio": None, "design_language_error": {"language": "English", "choices": ["Auto"], "declared": True}})
+        with self.assertRaises(capabilities.DesignLanguageError) as raised:
+            client.predict_design("warm narrator", "Synthetic line.", language="English")
+        self.assertEqual(("English", ["Auto"], True), (raised.exception.language, raised.exception.choices, raised.exception.declared))
+        self.assertTrue(made[-1].closed)
+        for bad in ({"audio": None, "design_language_error": {"language": 3, "choices": [], "declared": True}},
+                    {"audio": None, "design_language_error": {"language": None, "choices": [1], "declared": True}},
+                    {"audio": None, "design_language_error": {"language": None, "choices": [], "declared": "yes"}},
+                    {"audio": "audio.wav", "language": 7}):
+            with self.subTest(bad=bad):
+                responses.append(bad)
+                with self.assertRaises(ValueError) as raised:
+                    client.predict_design("warm narrator", "Synthetic line.")
+                self.assertNotIsInstance(raised.exception, capabilities.DesignLanguageError)
+                self.assertTrue(made[-1].closed)
 
 
 if __name__ == "__main__":

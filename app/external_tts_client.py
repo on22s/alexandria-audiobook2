@@ -206,15 +206,36 @@ class ExternalTTSClient:
         response, directory = self._dispatch("compatible_predict", args, kwargs, retire_worker=True)
         return self._prediction_from_response(response, directory)
 
-    def predict_design(self, description, sample_text, language=None, seed=-1, instruct=None, model_size=None):
-        """Call the server's voice-design endpoint through schema negotiation.
+    def predict_design(self, description, sample_text, language=None, language_hint=None, seed=-1, instruct=None, model_size=None):
+        """Call the server's voice-design endpoint; return (prediction, effective language).
 
-        Unset optional fields are omitted so the server's declared defaults
-        apply (external_tts_capabilities.design_preview_kwargs).
+        The worker resolves the language against the schema it dispatches
+        with (external_tts_capabilities.build_design_preview_call) and returns
+        the language it submitted. `language` is an explicit choice;
+        `language_hint` is sent only if that schema accepts it.
         """
         kwargs = external_tts_capabilities.design_preview_kwargs(
-            description, sample_text, language=language, seed=seed, instruct=instruct, model_size=model_size)
-        return self.predict_compatible(**kwargs)
+            description, sample_text, seed=seed, instruct=instruct, model_size=model_size)
+        kwargs["language"] = language or None
+        kwargs["language_hint"] = language_hint or None
+        response, directory = self._dispatch("design_predict", (), kwargs, retire_worker=True)
+        prediction = self._prediction_from_response(response, directory)
+        refusal = response.get("design_language_error")
+        effective = response.get("language")
+        if refusal is not None:
+            prediction.close()
+            if (not isinstance(refusal, dict) or not isinstance(refusal.get("declared"), bool)
+                    or not (refusal.get("language") is None or isinstance(refusal.get("language"), str))
+                    or not isinstance(refusal.get("choices"), list)
+                    or not all(isinstance(choice, str) for choice in refusal["choices"])):
+                raise ValueError("External TTS worker returned an invalid language refusal")
+            raise external_tts_capabilities.DesignLanguageError(
+                "External TTS design endpoint cannot take the preview language.",
+                language=refusal["language"], choices=refusal["choices"], declared=refusal["declared"])
+        if not (effective is None or isinstance(effective, str)):
+            prediction.close()
+            raise ValueError("External TTS worker returned an invalid design language")
+        return prediction, effective
 
     def _prediction_from_response(self, response, directory):
         path = str(directory / "audio.wav") if response.get("audio") else None
@@ -279,7 +300,7 @@ class ExternalTTSClient:
                         if response['audio']:
                             shutil.move(str(directory / 'audio.wav'), str(output_directory / 'audio.wav'))
                         shutil.rmtree(directory)
-                        if operation == 'compatible_predict':
+                        if operation in ('compatible_predict', 'design_predict'):
                             resources.stop()
                     except BaseException:
                         owner.cleanup()
@@ -302,6 +323,22 @@ class ExternalTTSClient:
     def close(self):
         self._resources.stop(close=True)
         self._finalizer.detach()
+
+
+_REFUSAL_TEXT_CHARS = 80
+_REFUSAL_CHOICES = 21
+_REFUSAL_BYTES = 8 * 1024
+
+
+def _get_design_language_refusal(error):
+    """A bounded description of a design language refusal for the worker response."""
+    def text(value):
+        return None if value is None else str(value)[:_REFUSAL_TEXT_CHARS]
+    refusal = {"language": text(error.language), "declared": bool(error.declared),
+               "choices": [text(choice) for choice in list(error.choices)[:_REFUSAL_CHOICES]]}
+    while refusal["choices"] and len(json.dumps(refusal).encode("utf-8")) > _REFUSAL_BYTES:
+        refusal["choices"].pop()
+    return refusal
 
 
 def run_client_worker(directory):
@@ -327,7 +364,7 @@ def run_client_worker(directory):
         response = {"version": PROTOCOL_VERSION, "id": request_id}
         operation = request.get("operation") or "predict"
         try:
-            if operation not in ('predict', 'capabilities', 'compatible_predict'):
+            if operation not in ('predict', 'capabilities', 'compatible_predict', 'design_predict'):
                 raise ValueError("Unsupported external TTS worker operation")
             if client is None:
                 from gradio_client import Client
@@ -337,16 +374,32 @@ def run_client_worker(directory):
                 response['capabilities'] = external_tts_capabilities.build_capability_report(request['url'], metadata)
             else:
                 call_args, call_kwargs = tuple(request['args']), dict(request['kwargs'])
+                refusal = None
                 if operation == 'compatible_predict':
                     metadata = client.view_api(return_format="dict", print_info=False)
                     call_args, call_kwargs = external_tts_capabilities.build_compatible_call(request['url'], metadata, call_args, call_kwargs)
-                result = client.predict(*call_args, **call_kwargs)
-                source = result if isinstance(result, str) else result[0]
-                if source and os.path.isfile(source):
-                    shutil.copyfile(source, workspace / "audio.wav")
-                    response["audio"] = "audio.wav"
+                elif operation == 'design_predict':
+                    # The schema read here is the one that dispatches, so it
+                    # alone decides the language and the recorded value.
+                    language = call_kwargs.pop('language', None)
+                    language_hint = call_kwargs.pop('language_hint', None)
+                    metadata = client.view_api(return_format="dict", print_info=False)
+                    try:
+                        call_args, call_kwargs, response['language'] = external_tts_capabilities.build_design_preview_call(
+                            request['url'], metadata, call_kwargs, language=language, language_hint=language_hint)
+                    except external_tts_capabilities.DesignLanguageError as error:
+                        refusal = _get_design_language_refusal(error)
+                if refusal is not None:
+                    # Refused before any prediction; the client raises it as a keyed error.
+                    response.update(audio=None, design_language_error=refusal)
                 else:
-                    response["audio"] = None
+                    result = client.predict(*call_args, **call_kwargs)
+                    source = result if isinstance(result, str) else result[0]
+                    if source and os.path.isfile(source):
+                        shutil.copyfile(source, workspace / "audio.wav")
+                        response["audio"] = "audio.wav"
+                    else:
+                        response["audio"] = None
         except Exception as error:
             if operation == 'capabilities':
                 response['capabilities'] = external_tts_capabilities.make_unknown_capability_report(request['url'], external_tts_capabilities.UNAVAILABLE_ERROR)

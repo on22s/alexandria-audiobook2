@@ -261,7 +261,8 @@ def _render_voice_design_preview(request):
     # effective language, so the engine falls back to its configured one.
     effective_language = request.language or getattr(engine, "_language", None)
     if getattr(engine, "mode", None) == "external":
-        from external_tts_design import generate_external_design, ExternalDesignConflictError
+        from external_tts_design import (generate_external_design, ExternalDesignConflictError,
+                                         ExternalDesignReportSizeError)
         from external_tts_capabilities import DesignLanguageError
         previews_dir = os.path.join(DESIGNED_VOICES_DIR, "previews")
         try:
@@ -277,6 +278,12 @@ def _render_voice_design_preview(request):
         except AppError:
             raise
         except DesignLanguageError as error:
+            if not error.declared:
+                raise AppError(
+                    400,
+                    "The external TTS server takes no voice design language. Send the preview without a language.",
+                    key="error.voice.design.external_language_unavailable",
+                ) from error
             choices = _get_design_language_choices_display(error.choices)
             if error.language:
                 language = _get_design_language_display(error.language)
@@ -291,6 +298,12 @@ def _render_voice_design_preview(request):
                 f"The external TTS server needs a voice design language. Choose one of: {choices}.",
                 key="error.voice.design.external_language_required",
                 values={"choices": choices},
+            ) from error
+        except ExternalDesignReportSizeError as error:
+            raise AppError(
+                502,
+                "The external TTS server's voice design schema is too large to inspect. Reduce the design endpoint's options, then try again.",
+                key="error.voice.design.external_schema_too_large",
             ) from error
         except ExternalDesignConflictError as error:
             raise AppError(

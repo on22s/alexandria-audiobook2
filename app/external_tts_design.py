@@ -4,8 +4,9 @@ import threading
 import uuid
 
 from external_tts_client import ExternalTTSClient
-from external_tts_capabilities import (is_legacy_capability_report, is_unknown_envelope_report,
-                                       resolve_design_preview_language)
+from external_tts_capabilities import (is_design_report_size_limited, is_legacy_capability_report,
+                                       is_unknown_envelope_report)
+from external_tts_capabilities import DesignLanguageError
 from audio_validation import validate_generated_audio
 
 DESIGN_PREVIEW_RATE = 24000
@@ -22,6 +23,10 @@ class ExternalDesignCapabilityError(RuntimeError):
 
 class ExternalDesignConflictError(RuntimeError):
     """The server declares design aliases but none can be selected."""
+
+
+class ExternalDesignReportSizeError(RuntimeError):
+    """The server declares a design alias whose details exceed the report size limit."""
 
 
 def _require_finite_samples(samples):
@@ -97,8 +102,10 @@ def generate_external_design(engine, *, description, sample_text, language=None,
     """Return (saved preview WAV path, effective language), or None without design preview.
 
     `language` is the request's explicit choice; `language_hint` is the saved
-    engine language, sent only when the server accepts it. A language the
-    server cannot take raises DesignLanguageError before any prediction.
+    engine language, sent only when the server accepts it. The prediction
+    worker resolves both against the schema it dispatches with and returns
+    the language it submitted, which is the one recorded. A language that
+    schema cannot take raises DesignLanguageError before any prediction.
     """
     client, lock, owned = _open_design_client(engine)
     try:
@@ -120,6 +127,8 @@ def generate_external_design(engine, *, description, sample_text, language=None,
             if design_report.get("alias_conflict") is True:
                 raise ExternalDesignConflictError(
                     design_report.get("error") or "External TTS server exposes ambiguous known endpoint aliases.")
+            if is_design_report_size_limited(design_report):
+                raise ExternalDesignReportSizeError(design_report.get("error"))
             status = design_report.get("status")
             if status == "unsupported":
                 return None
@@ -128,15 +137,17 @@ def generate_external_design(engine, *, description, sample_text, language=None,
             features = design_report.get("features")
             if not isinstance(features, dict) or features.get("design_preview") is not True:
                 return None
-            send_language, effective_language = resolve_design_preview_language(design_report, language, language_hint)
             try:
-                prediction = client.predict_design(
+                prediction, effective_language = client.predict_design(
                     description=description,
                     sample_text=sample_text,
-                    language=send_language,
+                    language=language,
+                    language_hint=language_hint,
                     seed=seed,
                     instruct=instruct or None,
                 )
+            except DesignLanguageError:
+                raise
             except Exception as error:
                 raise ExternalDesignAudioError(AUDIO_ERROR) from error
             try:

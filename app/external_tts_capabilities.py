@@ -408,6 +408,9 @@ DESIGN_UNSUPPLIED_PARAMETERS = ("instruct",)
 # dispatch lands with a separate tts.py change), so they are display-only.
 NEW_CLONE_PARAMETERS = ("speaker", "instruct", "character_style")
 DESIGN_LIMIT_ERROR = "External TTS design endpoint exceeds the inspection limit (32 parameters)."
+DESIGN_REPORT_SIZE_ERROR = "External TTS design endpoint details exceed the capability report size limit."
+# The worker refuses a language it could not record in its bounded response.
+MAX_DESIGN_LANGUAGE_CHARS = 256
 DESIGN_CONFLICT_ERROR = "External TTS server exposes ambiguous known endpoint aliases. "
 DESIGN_UNAVAILABLE_ERROR = "External TTS design endpoint is not available."
 _DESIGN_LIMITED = object()
@@ -659,13 +662,11 @@ def _design_analyze_single(endpoint, parameters):
     unfillable = [name for name in DESIGN_UNSUPPLIED_PARAMETERS if _design_unsubmitted_value(name, policy[name])[0] == "missing"]
     if unfillable:
         return unsupported(unfillable, "External TTS design endpoint requires a value the Designer does not supply: " + ", ".join(unfillable) + ".")
-    language_descriptor = _design_language_descriptor(policy["language"])
     # Design only authors previews: instruct stays a listed parameter, but
     # per-line instruct is reserved for actual line dispatch.
     features = _empty_features(design_preview=True)
     internal = {"endpoint": endpoint, "mapping": mapping, "model_id_detail": model_id_detail, "ordered": ordered, "policy": policy}
     report = _design_report("supported", endpoint, present, [], None, optional_parameters=optional_parameters, features=features)
-    report["language"] = language_descriptor
     return report, internal
 
 
@@ -698,7 +699,7 @@ def _design_analyze_operation(endpoints):
 
 
 def _design_language_descriptor(entry):
-    """The language facts the preview route needs to choose a value before dispatch."""
+    """The language facts of one dispatch schema that the preview language rule needs."""
     if not entry["declared"]:
         return {"declared": False}
     detail = entry["detail"]
@@ -710,26 +711,29 @@ def _design_language_descriptor(entry):
 class DesignLanguageError(ValueError):
     """The design endpoint cannot take any language the preview could send."""
 
-    def __init__(self, message, *, language, choices):
+    def __init__(self, message, *, language, choices, declared=True):
         super().__init__(message)
         self.language = language
         self.choices = choices
+        self.declared = declared
 
 
-def resolve_design_preview_language(design_row, requested, hint):
-    """Choose the preview language before dispatch: (value to send or None, effective language).
+def resolve_design_preview_language(descriptor, requested, hint):
+    """Choose the language value to submit for one dispatch schema, or None to submit none.
 
-    An explicit request language must be accepted by the server. Without one,
-    the saved engine language is only a hint: it is sent when the server
-    accepts it, and otherwise the server's declared default is sent
-    explicitly (or a null default or unset value applies, recorded as None).
+    An explicit request language must be accepted by the server, and the
+    endpoint must still take a language. Without one, the saved engine
+    language is only a hint: it is sent when the server accepts it, and
+    otherwise the server's declared default is sent explicitly (or a null
+    default or unset value applies). Call only with the schema that dispatches.
     """
     requested = requested or None
     hint = hint or None
-    descriptor = design_row.get("language") if isinstance(design_row, dict) else None
-    if not isinstance(descriptor, dict) or descriptor.get("declared") is not True:
-        # The endpoint takes no language; keep the request or hint as the record.
-        return requested or hint, requested or hint
+    if descriptor.get("declared") is not True:
+        if requested is not None:
+            raise DesignLanguageError("External TTS design endpoint takes no language.",
+                                      language=requested, choices=[], declared=False)
+        return None
     choices = descriptor.get("choices")
 
     def accepted(value):
@@ -737,22 +741,17 @@ def resolve_design_preview_language(design_row, requested, hint):
     listed = [str(choice) for choice in choices if isinstance(choice, str) and choice] if isinstance(choices, list) else []
     if requested is not None:
         if accepted(requested):
-            return requested, requested
+            return requested
         raise DesignLanguageError("External TTS design endpoint does not accept the requested language.",
                                   language=requested, choices=listed)
     if hint is not None and accepted(hint):
-        return hint, hint
+        return hint
     fallback = descriptor.get("fallback")
     if fallback == "default":
-        # Send the selected default explicitly: the worker's fresh schema read
-        # validates this value, so the receipt records what was sent even if
-        # the server's default changes between the two reads.
         value = descriptor.get("fallback_value")
-        if isinstance(value, str) and value:
-            return value, value
-        return None, None
+        return value if isinstance(value, str) and value else None
     if fallback in ("omit", "unset"):
-        return None, None
+        return None
     raise DesignLanguageError("External TTS design endpoint requires a language the preview cannot supply.",
                               language=hint, choices=listed)
 
@@ -807,13 +806,30 @@ def build_capability_report(url, metadata):
     extended["operations"]["design"] = design_row
     if _report_bytes(extended) > MAX_REPORT_BYTES:
         # Never let design detail push main's rows into an unknown report.
-        extended["operations"]["design"] = _design_report("unsupported", None, [], [], DESIGN_LIMIT_ERROR)
+        # A declared alias keeps a compact row that names the size limit.
+        declared_aliases = [alias for alias in DESIGN_ENDPOINT_ALIASES if alias in design_endpoints]
+        if declared_aliases:
+            limited = _design_report("unsupported", None, [], [], DESIGN_REPORT_SIZE_ERROR
+                                     + " Declared aliases: " + ", ".join(declared_aliases) + ".")
+            limited["declared_aliases"] = declared_aliases
+        else:
+            limited = _design_analyze_operation({})[0]
+        extended["operations"]["design"] = limited
         for operation in ("custom", "clone"):
             extended["operations"][operation]["features"]["design_preview"] = False
         extended["unsupported_operations"] = list(UNSUPPORTED_OPERATIONS)
         if _report_bytes(extended) > MAX_REPORT_BYTES:
             return report
     return extended
+
+
+def is_design_report_size_limited(design_row):
+    """True for the compact design row that replaced details over the report size limit."""
+    if not isinstance(design_row, dict):
+        return False
+    error = design_row.get("error")
+    return (design_row.get("status") == "unsupported" and bool(design_row.get("declared_aliases"))
+            and isinstance(error, str) and error.startswith(DESIGN_REPORT_SIZE_ERROR))
 
 
 def is_legacy_capability_report(report):
@@ -933,6 +949,41 @@ def _build_design_call(url, metadata, args, kwargs):
             call_kwargs[schema_name] = values[marker]
     call_kwargs["api_name"] = internal["endpoint"]
     return (), call_kwargs
+
+
+def build_design_preview_call(url, metadata, kwargs, *, language=None, language_hint=None):
+    """Build a design preview call from the schema that dispatches it.
+
+    Returns (args, kwargs, effective language). The language is resolved
+    against this schema only, and the effective language is the value the
+    call submits, or the declared default the SDK fills in when the call
+    omits the field; None records that no language is submitted.
+    Raises DesignLanguageError before any prediction when no language rule fits.
+    """
+    try:
+        _analyze_metadata(url, metadata, include_fingerprint=False)
+    except ValueError as error:
+        raise ValueError(str(error)) from error
+    design_row, internal = _design_analyze_operation(_design_endpoints(metadata))
+    if internal is None:
+        raise ValueError(design_row["error"] or "External TTS operation is not supported by the server schema.")
+    send = resolve_design_preview_language(_design_language_descriptor(internal["policy"]["language"]),
+                                           language, language_hint)
+    submitted = {key: value for key, value in kwargs.items() if key != "language"}
+    if send is not None:
+        submitted["language"] = send
+    call_args, call_kwargs = _build_design_call(url, metadata, (), submitted)
+    detail = internal["mapping"].get("language")
+    effective = None
+    if detail is not None:
+        sent = call_kwargs.get(detail["name"], _MISSING)
+        if sent is _MISSING and detail["has_default"]:
+            sent = detail["default"]
+        if isinstance(sent, str) and sent:
+            effective = sent
+    if effective is not None and len(effective) > MAX_DESIGN_LANGUAGE_CHARS:
+        raise ValueError("External TTS design language value is too long to record.")
+    return call_args, call_kwargs, effective
 
 
 def build_compatible_call(url, metadata, args, kwargs):
