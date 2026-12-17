@@ -2077,59 +2077,117 @@ def _get_low_high_pairs(text, closes, inches):
     return pairs
 
 
-def _is_unresolved_name_period(text, stop, limit):
-    """Can the period before `stop` be an abbreviation inside a name?
+# Positive evidence for a reply's attribution comes only from these closed
+# lists (#3092). Anything they do not cover keeps main's map. This is the one
+# list of titles whose period may sit inside a reply attribution
+# ("said Dr. St. Clair."); every other dotted word leaves the end unresolved.
+_REPLY_DOTTED_TITLES = frozenset({"dr", "mr", "mrs", "ms", "st", "rev", "prof"})
+# Personal subject pronouns a reply attribution may name, per language:
+# English, French, Spanish, Italian, Portuguese, German, Dutch, Russian, Polish.
+_REPLY_SUBJECT_PRONOUNS = frozenset(
+    "he she they il elle ils elles él ella ellos ellas lui lei egli "
+    "ele ela eles elas er sie hij zij он она они on ona oni".split())
+# Lower-case name particles ("Jean de Vries") and articles that make a
+# capitalized phrase a noun phrase rather than a name ("Der Bildschirm").
+_REPLY_NAME_PARTICLES = frozenset(
+    "de da di do du del della dei der den des van von ten ter zu bin ibn al el "
+    "la le y e of".split())
+_REPLY_NON_NAME_WORDS = (_DASH_TAG_STOPWORDS | _REPLY_NAME_PARTICLES | _REPLY_SUBJECT_PRONOUNS
+                         | frozenset("die das dem ein eine einen einem einer eines het een "
+                                     "les un une lo gli il i".split()))
+_REPLY_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+_REPLY_SPACE = re.compile(r"[ \t]+|[ \t]*\r?\n[ \t]*")
+_REPLY_NEXT_SENTENCE = re.compile(
+    r"(?P<first>[^\W\d_]+)[ \t]+(?P<second>[^\W\d_]+)(?:[ \t]+[^\W\d_]+)*[.!?]")
 
-    It can when a capitalized name follows and the clause after that name
-    does not end a sentence ("said Insp. Vale, was the heading").
-    """
+
+def _is_reply_name(words):
+    """Is every word a capitalized name word the shared reader accepts?"""
     from pass_quality import _is_valid_tag_name
 
-    start = stop
-    while start < limit and text[start] in HORIZONTAL_SPACE:
-        start += 1
-    if start == limit or not text[start].isupper():
-        return False
-    end, delimiter = _dash_tag_clause_end(text, start, limit, quote=True)
-    if delimiter in _DASH_SENTENCE_END and delimiter not in ("…", "..."):
-        return False
-    return _is_valid_tag_name(text[start:end - len(delimiter)].strip())
+    return (0 < len(words) <= 3
+            and all(word[:1].isupper() and any(ch.islower() for ch in word)
+                    and word.casefold() not in _REPLY_NON_NAME_WORDS
+                    and _is_valid_tag_name(word) for word in words)
+            and _is_valid_tag_name(" ".join(words)))
 
 
-def _has_reply_speaker(tail, prior_context):
-    """Does a reply's reporting tail name its speaker?
+def _is_plain_next_sentence(text, start, limit):
+    """Does a plain sentence start here ("Noor read the gauge.")?
 
-    The inverted reader also accepts a quote used as a subject
-    ("answered the question", "said enough"). After a leading verb, require
-    the human-speaker reader or the inverted subject reader.
+    Its second word is lower case and no particle, and nothing but words and
+    spaces comes before its end, so it cannot continue a name.
     """
-    from pass_quality import _is_mixed_sibling_reporting_tag
+    match = _REPLY_NEXT_SENTENCE.match(text, start, limit)
+    return bool(match and match.group("first")[:1].isupper()
+                and match.group("second").islower()
+                and match.group("second") not in _REPLY_NAME_PARTICLES
+                and (match.end() == limit or text[match.end()].isspace()))
 
-    if _is_mixed_sibling_reporting_tag(tail, prior_context):
-        return True
-    words = _dash_tag_tokens(tail, 0, len(tail))
-    found = _dash_tag_verb(words)
+
+def _read_reply_attribution(text, start, limit):
+    """-> (end, name_end) for a closed-list reply attribution, or None.
+
+    The attribution is a reporting verb and its complete subject, ending at a
+    sentence mark followed by space or the paragraph end. Only titles on
+    `_REPLY_DOTTED_TITLES` may carry a period inside it. The subject is a
+    pronoun from `_REPLY_SUBJECT_PRONOUNS` or a name with no determiner or
+    particle. After an inverted name ("said Vale."), the period could still
+    belong to an unlisted abbreviation, so `name_end` is "titled" or
+    "untitled" there and the caller must confirm what follows. It is None
+    after a pronoun or a verb.
+    """
+    pos, titles = start, 0
+    while True:
+        word = _REPLY_WORD.match(text, pos, limit)
+        if word is None:
+            return None
+        pos = word.end()
+        mark = text[pos:pos + 1]
+        if mark == "." and word.group().casefold() in _REPLY_DOTTED_TITLES:
+            space = _REPLY_SPACE.match(text, pos + 1, limit)
+            if space and text[space.end():space.end() + 1].isupper():
+                titles += 1
+                pos = space.end()
+                continue
+        if mark and mark in ".!?":
+            end = pos + 1
+            break
+        space = _REPLY_SPACE.match(text, pos, limit)
+        if space is None:
+            return None
+        pos = space.end()
+    if end < limit and not text[end].isspace():
+        return None
+    tokens = _dash_tag_tokens(text, start, end - 1)
+    found = _dash_tag_verb(tokens)
     if found is None:
-        return False
+        return None
     verb, subject = found
-    before = [word.group() for word in words[:verb]]
-    if before and _dash_preverb_is_subject(before):
-        return True
-    after = [word.group() for word in words[subject:]]
-    if not _is_inverted_tag_subject(after):
-        return False
-    # A lowercase pronoun after the verb can be its object ("said it all").
-    # Accept only a personal pronoun that ends the tag ("said she").
-    first = after[0].lower()
-    if first not in _DASH_THIRD_PERSON:
-        return True
-    return len(after) == 1 and first not in _DASH_NEUTER_PRONOUNS
+    if verb == 0:
+        # Inverted: the subject runs from the verb straight to the end.
+        if subject == len(tokens):
+            return None
+        words = text[tokens[subject].start():end - 1].split()
+        inverted = True
+    elif subject == len(tokens):
+        words = text[start:tokens[verb].start()].split()
+        inverted = False
+    else:
+        return None
+    if len(words) == 1 and words[0].casefold() in _REPLY_SUBJECT_PRONOUNS:
+        return end, None
+    names = words[titles:]
+    if (not all(word.endswith(".") for word in words[:titles])
+            or any(word.endswith(".") for word in names) or not _is_reply_name(names)):
+        return None
+    if not inverted:
+        return end, None
+    return end, "titled" if titles else "untitled"
 
 
 def _is_independent_quote_turn(text, pairs, index):
     """Check each adjacent reply through to its attribution or paragraph end."""
-    from pass_quality import DOTTED_TITLE_PREFIXES, _TAG_ABBREVIATIONS, _is_valid_tag_name
-
     limit = _paragraph_end(text, pairs[index][1])
     while True:
         start, end = pairs[index]
@@ -2151,43 +2209,21 @@ def _is_independent_quote_turn(text, pairs, index):
                 return False
             index += 1
             continue
-        # Read "said Dr. St. Miller" through each title before deciding
-        # whether the attribution ends here or interrupts the surrounding
-        # sentence.
-        stop, delimiter = _dash_tag_clause_end(text, after, limit, quote=True)
-        name_start = None
-        while delimiter == ".":
-            words = _dash_tag_tokens(text, after, stop)
-            if not words or words[-1].group().casefold() not in DOTTED_TITLE_PREFIXES | _TAG_ABBREVIATIONS:
-                break
-            if name_start is None:
-                name_start = stop
-            stop, delimiter = _dash_tag_clause_end(text, stop, limit, quote=True)
-        if name_start is not None and not _is_valid_tag_name(
-                text[name_start:stop - len(delimiter)].strip()):
+        # Release only an attribution the closed lists account for in full.
+        found = _read_reply_attribution(text, after, limit)
+        if found is None or not is_quote_reporting_tag(text[after:found[0]]):
             return False
-        # An unfamiliar abbreviation ("said Insp. Vale, was ...") also ends
-        # in a period before a capital. When a name and an unfinished clause
-        # follow, the period may belong to a title, so keep the mixed span.
-        if delimiter == "." and _is_unresolved_name_period(text, stop, limit):
-            return False
-        # A parenthetical tag can interrupt a title used as the subject
-        # of the surrounding sentence. Require a completed attribution.
-        if not delimiter or delimiter in ("…", "...") or delimiter not in _DASH_SENTENCE_END:
-            return False
-        # The default reader skips non-word objects. Keep hyphens in
-        # inverted tags and dots in initials, but account for objects.
-        if not (all(ch.isalpha() or ch.isspace() or ch in ".-"
-                    for ch in text[after:stop - len(delimiter)])
-                and is_quote_reporting_tag(text[after:stop])
-                # The quote can be the subject of "answered the question".
-                # Release only a tail that names a speaker.
-                and _has_reply_speaker(text[after:stop], text[:start])):
-            return False
+        stop, name_end = found
         while stop < limit and text[stop].isspace():
             stop += 1
-        if stop == limit or text[stop].isupper():
+        if stop == limit:
             return True
+        if text[stop].isupper():
+            # "said Adj. Jean de Vries, was ..." may still be one sentence.
+            # After an inverted name, require a title before it and a plain
+            # next sentence; anything else keeps main's map.
+            return (name_end is None
+                    or (name_end == "titled" and _is_plain_next_sentence(text, stop, limit)))
         if index + 1 == len(pairs) or stop != pairs[index + 1][0] - 1:
             return False
         index += 1

@@ -7115,7 +7115,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                         ("The “chain", "Ava said.", "Drop it!", f"said {title} Miller{ending}")]
                 with self.subTest(reply=reply):
                     actual = read_map(rows, source)
-                    release = ending in (".", ". Mira went home.")
+                    # Capt. is on no closed title list, so its period could end the tag
+                    # or belong to an abbreviation: main's map stays (#3092).
+                    release = title != "Capt." and ending in (".", ". Mira went home.")
                     self.assertEqual("NARRATOR" if release else "AVA", actual[1]["entries"][1]["speaker"])
                     for cuts in actual[-2:]:
                         self.assertEqual([65, 66] if release else [], [c for c in cuts if c in (65, 66)])
@@ -7149,7 +7151,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                         ("The “chain", "Ava said.", "Drop it!", tag)]
                 with self.subTest(reply=reply):
                     actual = read_map(rows, source)
-                    release = ending in (".", ". Mira went home.")
+                    # Only titles on the closed list may carry a period inside the
+                    # attribution. Initials and other abbreviations keep main.
+                    release = title in ("Dr. St.", "Rev. Dr.") and ending in (".", ". Mira went home.")
                     self.assertEqual("NARRATOR" if release else "AVA", actual[1]["entries"][1]["speaker"])
                     for cuts in actual[-2:]:
                         self.assertEqual([65, 66] if release else [], [c for c in cuts if c in (65, 66)])
@@ -7177,11 +7181,12 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ("added a new condition.", False), ("sagte es laut.", False), ("sagte es.", False),
                 # A pronoun followed by more words may be an object, not the speaker.
                 ("said one thing.", False), ("said they all.", False),
-                # The shared readers do not know this role noun, so main's map stays.
-                ("answered the deckhand.", False),
-                # A named, pronoun or known-role speaker still releases.
-                ("answered Noora.", True), ("said she.", True), ("said the foreman.", True),
-                ("said he quietly.", True), ("répondit-elle.", True), ("dijo Ana.", True),
+                # A role noun has a determiner, and an adverb after the subject
+                # is not on the closed lists, so main's map stays.
+                ("answered the deckhand.", False), ("said the foreman.", False),
+                ("said he quietly.", False),
+                # A named or pronoun speaker still releases.
+                ("answered Noora.", True), ("said she.", True), ("répondit-elle.", True), ("dijo Ana.", True),
                 ("sagte sie.", True), ("Vale replied.", True), ("Ana dijo.", True),
                 ("Pierre répondit.", True)):
             for quote in ('"Drop it!"', '"Did it move?"'):
