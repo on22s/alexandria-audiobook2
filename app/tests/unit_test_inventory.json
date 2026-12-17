@@ -3982,7 +3982,7 @@
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_batch_completion_uses_starting_book_and_row_uids"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_book_switch_during_yield_stops_old_row_publication"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_cancel_reconciles_optimistic_rows_without_forcing_redraw_or_losing_controls"
-    , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_clone_delivery_box_opens_only_for_external_server_accepting_instruct"
+    , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_clone_delivery_box_follows_the_servers_clone_delivery_record"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_clone_delivery_marker_full_delta_and_playing_rows"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_compact_deltas_keep_existing_rows_and_forced_refresh_gets_full_snapshot"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_deleted_uid_no_longer_blocks_the_book_render_barrier"
@@ -8375,8 +8375,12 @@
     , "tests.test_external_batch_deadlines.ExternalBatchDeadlineTests.test_pending_cleanup_denial_keeps_timeout_and_later_success"
   ]
   , "test_external_clone_delivery": [
-    "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_declaring_server_receives_line_delivery_on_single_and_batch_paths"
+    "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_a_clone_request_corrects_a_stale_record"
+    , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_clone_style_is_the_voices_active_character_style"
+    , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_declaring_server_receives_line_delivery_on_single_and_batch_paths"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_every_synthesis_window_of_a_line_carries_its_delivery"
+    , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_instruct_text_server_receives_delivery_under_its_own_name"
+    , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_non_text_style_renders_without_it"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_v1_server_receives_mains_positional_request"
   ]
   , "test_external_comparability": [
@@ -8457,10 +8461,12 @@
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_competing_endpoint_or_model_aliases_refuse_ambiguity"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_design_endpoint_does_not_change_positional_custom_inference"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_design_operation_builds_call_and_omits_undeclared_optionals"
+    , "tests.test_external_tts_capabilities.CompatibleCallTests.test_empty_clone_delivery_is_omitted_so_the_server_default_applies"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_endpoint_alias_selected_from_actual_server_schema"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_exact_clone_payload_uses_canonical_positional_order"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_exact_custom_payload_uses_canonical_kwargs_and_passes_optional_seed"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_inference_keeps_main_custom_clone_and_uses_design_only_inputs"
+    , "tests.test_external_tts_capabilities.CompatibleCallTests.test_instruct_text_server_is_reported_and_called_under_its_own_name"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_missing_remote_default_or_falsy_parameter_list_is_unknown"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_model_id_mapping_for_custom_and_clone_never_passes_size_blindly"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_model_id_short_enum_is_an_explicit_accepted_identifier"
@@ -8469,6 +8475,7 @@
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_optional_unknown_fields_are_not_submitted_and_required_ones_refuse"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_remote_audio_default_cannot_choose_an_upload"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_schema_file_type_and_choice_labels_preserve_semantics"
+    , "tests.test_external_tts_capabilities.CompatibleCallTests.test_setup_report_lists_declared_delivery_fields_aa2_cannot_use"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_type_and_enum_mismatch_are_refused_before_predict"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_unknown_callable_name_or_type_is_unknown_not_compatible"
     , "tests.test_external_tts_capabilities.CompatibleCallTests.test_unknown_metadata_and_ambiguous_alias_refuse_compatible_generation"
@@ -22298,6 +22305,7 @@
   , "test_tts_capability_guidance_js": [
     "tests.test_tts_capability_guidance_js.TtsCapabilityGuidanceJsTests.test_blank_saved_timeout_uses_same_default_as_configuration_save"
     , "tests.test_tts_capability_guidance_js.TtsCapabilityGuidanceJsTests.test_check_errors_disclose_safe_actionable_category"
+    , "tests.test_tts_capability_guidance_js.TtsCapabilityGuidanceJsTests.test_clone_delivery_box_follows_the_latest_live_check_of_every_pool_server"
     , "tests.test_tts_capability_guidance_js.TtsCapabilityGuidanceJsTests.test_design_optional_features_are_validated_and_rendered_and_drive_clone_delivery"
     , "tests.test_tts_capability_guidance_js.TtsCapabilityGuidanceJsTests.test_external_capabilities_changed_settings_and_refusals"
     , "tests.test_tts_capability_guidance_js.TtsCapabilityGuidanceJsTests.test_external_capabilities_check_is_explicit_and_renders_report"

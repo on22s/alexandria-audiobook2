@@ -4268,8 +4268,13 @@ class TTSEngine:
             ref_audio = voice_data.get("ref_audio")
             ref_text = voice_data.get("ref_text")
             seed = int(voice_data.get("seed", -1))
-            instruct = (instruct_text or "").strip()
-            character_style = (voice_data.get("character_style") or "").strip()
+            instruct = (instruct_text or "").strip() if isinstance(instruct_text, str) else ""
+            try:
+                # The identity anchor in force, default_style included.
+                character_style = active_character_style(voice_data)
+            except AttributeError:
+                print("Warning: clone voice style is not text; rendering without it.")
+                character_style = ""
 
             if not ref_audio or not ref_text:
                 print(f"Warning: Clone voice for '{speaker}' missing ref_audio or ref_text. Skipping.")

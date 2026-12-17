@@ -3,7 +3,9 @@
 A fake Gradio SDK runs inside the engine's owned worker process and records
 every prediction. A server that declares the optional clone fields receives
 the line's speaker, instruct and character_style on the single-line and batch
-paths; a v1 server receives main's positional request unchanged.
+paths, each only when non-empty; a v1 server receives main's positional
+request unchanged. Every clone request also records what its live schema check
+accepted, which is what the editor's delivery box reads.
 """
 import json
 import os
@@ -13,6 +15,7 @@ import unittest
 from unittest.mock import patch
 import wave
 
+import external_tts_client
 import tts
 
 FAKE_SDK = """
@@ -33,10 +36,13 @@ class Client:
         def entry(name):
             return {'parameter_name': name, 'python_type': {'type': EXPECTED_KINDS[name]}}
         clone = [entry(name) for name in LEGACY_CLONE]
-        if self.url.endswith('/delivery'):
-            clone += [{'parameter_name': name, 'python_type': {'type': 'str'}, 'type': {'type': 'string'},
-                       'parameter_has_default': True, 'parameter_default': ''}
-                      for name in ('speaker', 'instruct', 'character_style')]
+        override = ROOT / 'schema.txt'
+        served = override.read_text() if override.exists() else self.url.rsplit('/', 1)[-1]
+        delivery = {'delivery': ('speaker', 'instruct', 'character_style'),
+                    'alias': ('speaker', 'instruct_text')}.get(served, ())
+        clone += [{'parameter_name': name, 'python_type': {'type': 'str'}, 'type': {'type': 'string'},
+                   'parameter_has_default': True, 'parameter_default': ''}
+                  for name in delivery]
         return {'named_endpoints': {
             '/generate_custom_voice': {'parameters': [entry(name) for name in CUSTOM_PARAMETERS]},
             '/generate_voice_clone': {'parameters': clone}}}
@@ -71,6 +77,8 @@ class ExternalCloneDeliveryTests(unittest.TestCase):
             audio.writeframes(b'\x02\x00' * 2400)
         self.config = {'Riley': {'type': 'clone', 'ref_audio': str(reference), 'ref_text': 'Reference line.',
                                  'seed': 7, 'character_style': '  Dry and low. '}}
+        external_tts_client._clone_delivery_observations.clear()
+        self.addCleanup(external_tts_client._clone_delivery_observations.clear)
 
     def engine(self, server):
         engine = tts.TTSEngine({'tts': {'mode': 'external', 'url': 'http://fixture/' + server,
@@ -84,18 +92,23 @@ class ExternalCloneDeliveryTests(unittest.TestCase):
         path.unlink(missing_ok=True)
         return rows
 
-    def render(self, engine, path, instruct):
+    def render(self, engine, path, instruct, index=0):
         if path == 'single':
             return engine.generate_voice('Synthetic clone line.', instruct, 'Riley', self.config,
                                          str(self.root / 'single.wav'))
-        result = engine._external_batch([{'index': 0, 'speaker': 'Riley', 'text': 'Synthetic clone line.',
+        result = engine._external_batch([{'index': index, 'speaker': 'Riley', 'text': 'Synthetic clone line.',
                                           'instruct': instruct}], self.config, str(self.root), 'clone')
-        return result['completed'] == [0]
+        return result['completed'] == [index]
+
+    def state(self, server):
+        return external_tts_client.get_clone_delivery_state(['http://fixture/' + server])
 
     def test_declaring_server_receives_line_delivery_on_single_and_batch_paths(self):
         engine = self.engine('delivery')
+        self.assertEqual('unchecked', self.state('delivery'))
         for path in ('single', 'batch'):
-            for instruct, sent in (('Whispering.', 'Whispering.'), ('', '')):
+            # An empty field is omitted, so the server's own default applies.
+            for instruct, sent in (('Whispering.', {'instruct': 'Whispering.'}), ('', {}), ('   ', {})):
                 with self.subTest(path=path, instruct=instruct):
                     self.assertTrue(self.render(engine, path, instruct))
                     calls = self.calls()
@@ -105,8 +118,84 @@ class ExternalCloneDeliveryTests(unittest.TestCase):
                                       'ref_text': 'Reference line.', 'text': 'Synthetic clone line.',
                                       'language': 'English', 'use_xvector_only': False, 'model_size': '1.7B',
                                       'max_chunk_chars': 200, 'chunk_gap': 0, 'seed': 7,
-                                      'speaker': 'Riley', 'instruct': sent,
+                                      'speaker': 'Riley', **sent,
                                       'character_style': 'Dry and low.'}, calls[0]['kwargs'])
+                    # The request's own live check is what the editor box reads.
+                    self.assertEqual('supported', self.state('delivery'))
+
+    def test_instruct_text_server_receives_delivery_under_its_own_name(self):
+        engine = self.engine('alias')
+        for path in ('single', 'batch'):
+            with self.subTest(path=path):
+                self.assertTrue(self.render(engine, path, ' Whispering. '))
+                calls = self.calls()
+                self.assertEqual(1, len(calls))
+                self.assertEqual([], calls[0]['args'])
+                self.assertEqual({'api_name': '/generate_voice_clone', 'ref_audio': REFERENCE,
+                                  'ref_text': 'Reference line.', 'text': 'Synthetic clone line.',
+                                  'language': 'English', 'use_xvector_only': False, 'model_size': '1.7B',
+                                  'max_chunk_chars': 200, 'chunk_gap': 0, 'seed': 7,
+                                  'speaker': 'Riley', 'instruct_text': 'Whispering.'}, calls[0]['kwargs'])
+                self.assertEqual('supported', self.state('alias'))
+
+    def test_clone_style_is_the_voices_active_character_style(self):
+        engine = self.engine('delivery')
+        base = {key: value for key, value in self.config['Riley'].items() if key != 'character_style'}
+        timeline = [{'from_index': 5, 'character_style': 'Older now.'}]
+        # (voice entry, path, line index, character_style sent; None: omitted)
+        cases = (
+            ({**base, 'default_style': ' Gravelly old sailor. '}, 'single', 0, 'Gravelly old sailor.'),
+            ({**base, 'default_style': ' Gravelly old sailor. '}, 'batch', 0, 'Gravelly old sailor.'),
+            ({**base, 'default_style': ' Gravelly old sailor. ', 'style_timeline': timeline},
+             'batch', 0, 'Gravelly old sailor.'),
+            ({**base, 'default_style': ' Gravelly old sailor. ', 'style_timeline': timeline},
+             'batch', 9, 'Older now.'),
+            ({**base, 'character_style': 'Dry and low.', 'default_style': 'Gravelly old sailor.'},
+             'single', 0, 'Dry and low.'),
+            (base, 'single', 0, None),
+            ({**base, 'character_style': '   '}, 'batch', 0, None),
+        )
+        for entry, path, index, sent in cases:
+            with self.subTest(entry=sorted(entry), path=path, index=index):
+                self.config = {'Riley': entry}
+                self.assertTrue(self.render(engine, path, 'Whispering.', index=index))
+                calls = self.calls()
+                self.assertEqual(1, len(calls))
+                self.assertEqual(sent, calls[0]['kwargs'].get('character_style'))
+                self.assertEqual(sent is not None, 'character_style' in calls[0]['kwargs'])
+
+    def test_non_text_style_renders_without_it(self):
+        for server in ('v1', 'delivery'):
+            engine = self.engine(server)
+            for style in (42, ['Dry.'], {'tone': 'dry'}):
+                self.config['Riley']['character_style'] = style
+                for path in ('single', 'batch'):
+                    with self.subTest(server=server, style=style, path=path):
+                        self.assertTrue(self.render(engine, path, 'Whispering.'))
+                        calls = self.calls()
+                        self.assertEqual(1, len(calls))
+                        if server == 'v1':
+                            self.assertEqual({'api_name': '/generate_voice_clone'}, calls[0]['kwargs'])
+                            self.assertEqual([REFERENCE] + LEGACY_TAIL, calls[0]['args'])
+                        else:
+                            self.assertNotIn('character_style', calls[0]['kwargs'])
+                            self.assertEqual(('Riley', 'Whispering.'), (
+                                calls[0]['kwargs']['speaker'], calls[0]['kwargs']['instruct']))
+
+    def test_a_clone_request_corrects_a_stale_record(self):
+        engine = self.engine('delivery')
+        self.assertTrue(self.render(engine, 'single', 'Whispering.'))
+        self.calls()
+        self.assertEqual('supported', self.state('delivery'))
+        # The server drops its delivery fields after the last check.
+        (self.root / 'schema.txt').write_text('v1')
+        self.assertTrue(self.render(engine, 'batch', 'Whispering.'))
+        self.assertEqual({'api_name': '/generate_voice_clone'}, self.calls()[0]['kwargs'])
+        self.assertEqual('unsupported', self.state('delivery'))
+        (self.root / 'schema.txt').write_text('delivery')
+        self.assertTrue(self.render(engine, 'single', 'Whispering.'))
+        self.assertEqual('Whispering.', self.calls()[0]['kwargs']['instruct'])
+        self.assertEqual('supported', self.state('delivery'))
 
     def test_every_synthesis_window_of_a_line_carries_its_delivery(self):
         from synthesis_settings import get_synthesis_window_settings
@@ -132,6 +221,7 @@ class ExternalCloneDeliveryTests(unittest.TestCase):
                 self.assertEqual(1, len(calls))
                 self.assertEqual({'api_name': '/generate_voice_clone'}, calls[0]['kwargs'])
                 self.assertEqual([REFERENCE] + LEGACY_TAIL, calls[0]['args'])
+                self.assertEqual('unsupported', self.state('v1'))
 
 
 if __name__ == '__main__':

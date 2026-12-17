@@ -999,8 +999,9 @@ class Round5MainParityTests(unittest.TestCase):
                 with prediction:
                     return Path(prediction[0]).is_file()
 
-        # The last item is the delivery the call adds: text fields only.
-        cases = (("instruct-null", "instruct", lambda: gr.Textbox(), None, {"instruct": ""}),
+        # The last item is the delivery the call adds: non-empty text fields
+        # only. The line has no instruct, so the server's null default applies.
+        cases = (("instruct-null", "instruct", lambda: gr.Textbox(), None, {}),
                  ("speaker-int", "speaker", lambda: gr.Number(value=7, precision=0), 7, {}),
                  ("speaker-string", "speaker", lambda: gr.Textbox(value="server default"), "server default",
                   {"speaker": "Riley"}))
@@ -1252,6 +1253,62 @@ class CompatibleCallTests(unittest.TestCase):
             {"api_name": "/generate_voice_clone", "instruct": "Softly.", "character_style": "Dry."})[1]
         self.assertEqual("Softly.", kwargs["instruct"])
         self.assertNotIn("character_style", kwargs)
+        self.assertEqual(["character_style"], report["unusable_parameters"])
+
+    def test_empty_clone_delivery_is_omitted_so_the_server_default_applies(self):
+        reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
+        legacy_args = (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3)
+        metadata = schema(clone_entries=clone_parameters() + [
+            parameter("speaker", "str", default="Default", use_default=True),
+            parameter("instruct", "str", default="calm narration", use_default=True),
+            parameter("character_style", "str", default="house style", use_default=True)])
+        kwargs = capabilities.build_compatible_call(
+            "http://fixture", metadata, legacy_args,
+            {"api_name": "/generate_voice_clone", "speaker": "Riley", "instruct": "", "character_style": ""})[1]
+        self.assertEqual("Riley", kwargs["speaker"])
+        self.assertNotIn("instruct", kwargs)
+        self.assertNotIn("character_style", kwargs)
+        self.assertEqual(["speaker", "instruct", "character_style"], capabilities.get_clone_delivery_fields(
+            "http://fixture", metadata))
+
+    def test_instruct_text_server_is_reported_and_called_under_its_own_name(self):
+        reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
+        legacy_args = (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3)
+        metadata = schema(clone_entries=clone_parameters() + [
+            parameter("instruct_text", "str", default="", use_default=True)])
+        report = capabilities.build_capability_report("http://fixture", metadata)["operations"]["clone"]
+        self.assertEqual(["instruct"], report["optional_parameters"])
+        self.assertTrue(report["features"]["per_line_instruct"])
+        self.assertNotIn("unusable_parameters", report)
+        self.assertEqual(["instruct"], capabilities.get_clone_delivery_fields("http://fixture", metadata))
+        kwargs = capabilities.build_compatible_call("http://fixture", metadata, legacy_args, {
+            "api_name": "/generate_voice_clone", "speaker": "Riley", "instruct": "Softly.",
+            "character_style": "Dry."})[1]
+        self.assertEqual("Softly.", kwargs["instruct_text"])
+        for absent in ("instruct", "speaker", "character_style"):
+            self.assertNotIn(absent, kwargs)
+
+    def test_setup_report_lists_declared_delivery_fields_aa2_cannot_use(self):
+        for name, extra, unusable in (
+                ("choices", parameter("instruct", "str", default="calm", use_default=True, enum=["calm", "loud"]),
+                 ["instruct"]),
+                ("int", parameter("instruct", "int", default=0, use_default=True), ["instruct"]),
+                ("list-style", parameter("character_style", "list[str]", default=[], use_default=True),
+                 ["character_style"])):
+            with self.subTest(name=name):
+                metadata = schema(clone_entries=clone_parameters() + [extra])
+                clone = capabilities.build_capability_report("http://fixture", metadata)["operations"]["clone"]
+                self.assertEqual("supported", clone["status"])
+                self.assertEqual([], clone["optional_parameters"])
+                self.assertEqual(unusable, clone["unusable_parameters"])
+                self.assertFalse(clone["features"]["per_line_instruct"])
+                self.assertEqual([], capabilities.get_clone_delivery_fields("http://fixture", metadata))
+        # A v1 server keeps main's report exactly.
+        self.assertNotIn("unusable_parameters",
+                         capabilities.build_capability_report("http://fixture", schema())["operations"]["clone"])
+        self.assertEqual([], capabilities.get_clone_delivery_fields("http://fixture", schema()))
+        with self.assertRaises(ValueError):
+            capabilities.get_clone_delivery_fields("http://fixture", {"named_endpoints": []})
 
     def test_optional_canonical_design_parameters_are_never_missing(self):
         metadata = schema(design_endpoint="/generate_voice_design",

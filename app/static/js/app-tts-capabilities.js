@@ -94,34 +94,58 @@ function clearTtsExternalCapabilitiesReport(message_text) {
     if (status_element) { status_element.textContent = message_text || t('setup.tts.cap.no-check-run', 'No saved server check has run.'); }
     applyCloneDeliveryCapabilityUi();
 }
-// The clone delivery box opens only when the saved server check reports that
-// the clone endpoint accepts per-line instruct; the same schema check decides
-// what each clone request sends. Delivery guidance follows the saved TTS mode,
-// never an unsaved Setup form selection.
+// The clone delivery box follows /api/tts/external-clone-delivery: the server
+// keeps the latest live schema check of every saved server (the Setup check
+// and each clone request), and clone requests send exactly what that check
+// accepts. Delivery guidance follows the saved TTS mode, never an unsaved
+// Setup form selection.
 let ttsSavedMode = 'local';
+let ttsExternalCloneDeliveryState = 'unchecked';
+let ttsExternalCloneDeliveryEpoch = 0;
+const TTS_EXTERNAL_CLONE_DELIVERY_STATES = ['supported', 'unsupported', 'partial', 'unchecked'];
 function setTtsSavedMode(mode) {
     ttsSavedMode = typeof mode === 'string' ? mode : 'local';
+    applyCloneDeliveryCapabilityUi();
+    if (ttsSavedMode === 'external') { loadTtsExternalCloneDeliveryState(); }
+}
+async function loadTtsExternalCloneDeliveryState() {
+    const request_epoch = ++ttsExternalCloneDeliveryEpoch;
+    let state = 'unchecked';
+    try {
+        if (typeof API !== 'undefined' && typeof API.get === 'function') {
+            const response_value = await API.get('/api/tts/external-clone-delivery');
+            state = response_value?.mode;
+        }
+    } catch (_error_value) {
+        state = 'unchecked';
+    }
+    if (request_epoch !== ttsExternalCloneDeliveryEpoch) { return; }
+    ttsExternalCloneDeliveryState = TTS_EXTERNAL_CLONE_DELIVERY_STATES.includes(state) ? state : 'unchecked';
     applyCloneDeliveryCapabilityUi();
 }
 function getTtsExternalCloneDeliveryMode() {
     if (ttsSavedMode !== 'external') { return 'local'; }
-    const clone = ttsExternalCapabilitiesReport?.operations?.clone;
-    const features = clone?.features;
-    if (clone?.status === 'supported' && features && typeof features === 'object' && features.per_line_instruct === true) { return 'supported'; }
-    return 'unsupported';
+    return TTS_EXTERNAL_CLONE_DELIVERY_STATES.includes(ttsExternalCloneDeliveryState) ? ttsExternalCloneDeliveryState : 'unchecked';
 }
 function ttsExternalCloneSupportsInstruct() {
     return getTtsExternalCloneDeliveryMode() === 'supported';
 }
 function getCloneDeliveryNoteMarkup() {
-    const unsupported = getTtsExternalCloneDeliveryMode() === 'unsupported';
-    if (unsupported) {
-        return typeof uiMessageMarkup === 'function'
-            ? uiMessageMarkup('voice.card.clone-delivery-external-unavailable', 'This build cannot send clone delivery instructions to an external server.')
-            : escapeHtml(t('voice.card.clone-delivery-external-unavailable', 'This build cannot send clone delivery instructions to an external server.'));
+    const mode = getTtsExternalCloneDeliveryMode();
+    const shared = typeof uiMessageMarkup === 'function';
+    if (mode === 'unsupported') {
+        return shared ? uiMessageMarkup('voice.card.clone-delivery-server-unsupported', 'The saved server does not accept clone delivery instructions.')
+            : escapeHtml(t('voice.card.clone-delivery-server-unsupported', 'The saved server does not accept clone delivery instructions.'));
     }
-    return typeof uiMessageMarkup === 'function'
-        ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.')
+    if (mode === 'partial') {
+        return shared ? uiMessageMarkup('voice.card.clone-delivery-server-partial', 'Only some saved servers accept clone delivery instructions. Lines rendered on the others are sent without them.')
+            : escapeHtml(t('voice.card.clone-delivery-server-partial', 'Only some saved servers accept clone delivery instructions. Lines rendered on the others are sent without them.'));
+    }
+    if (mode === 'unchecked') {
+        return shared ? uiMessageMarkup('voice.card.clone-delivery-server-unchecked', 'The saved server has not been checked yet. Use Check saved server in Setup to see whether it accepts clone delivery instructions.')
+            : escapeHtml(t('voice.card.clone-delivery-server-unchecked', 'The saved server has not been checked yet. Use Check saved server in Setup to see whether it accepts clone delivery instructions.'));
+    }
+    return shared ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.')
         : escapeHtml(t('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.'));
 }
 function applyCloneDeliveryCapabilityUi() {
@@ -173,6 +197,7 @@ function validateTtsExternalCapabilitiesReport(report_value) {
         if (!Array.isArray(operation_value.parameters) || !operation_value.parameters.every(entry => typeof entry === 'string')) { return false; }
         if (!Array.isArray(operation_value.missing) || !operation_value.missing.every(entry => typeof entry === 'string')) { return false; }
         if (operation_value.optional_parameters !== undefined && (!Array.isArray(operation_value.optional_parameters) || !operation_value.optional_parameters.every(entry => typeof entry === 'string'))) { return false; }
+        if (operation_value.unusable_parameters !== undefined && (!Array.isArray(operation_value.unusable_parameters) || !operation_value.unusable_parameters.every(entry => typeof entry === 'string'))) { return false; }
         if (operation_value.features !== undefined) {
             if (!operation_value.features || typeof operation_value.features !== 'object') { return false; }
             for (const feature_key of TTS_EXTERNAL_FEATURE_KEYS) {
@@ -223,7 +248,8 @@ function renderTtsExternalCapabilitiesReport(report_value) {
     const report_has_new_capabilities = Boolean(
         (design_operation && !design_missing_endpoint)
         || Object.values(report_value.operations).some(operation_value => operation_value && typeof operation_value === 'object'
-            && Array.isArray(operation_value.optional_parameters) && operation_value.optional_parameters.length)
+            && ((Array.isArray(operation_value.optional_parameters) && operation_value.optional_parameters.length)
+                || (Array.isArray(operation_value.unusable_parameters) && operation_value.unusable_parameters.length)))
     );
     for (const operation_name of ['custom', 'clone', 'design']) {
         const operation_value = report_value.operations[operation_name];
@@ -246,6 +272,9 @@ function renderTtsExternalCapabilitiesReport(report_value) {
         });
         if (optional_parameters.length) {
             operation_element.textContent += '; ' + t('setup.tts.cap.report.optional', 'optional fields {optional}', {optional: optional_parameters.map(field_label).join(', ')});
+        }
+        if (Array.isArray(operation_value.unusable_parameters) && operation_value.unusable_parameters.length) {
+            operation_element.textContent += '; ' + t('setup.tts.cap.report.unusable', 'declared but not usable {fields}', {fields: operation_value.unusable_parameters.join(', ')});
         }
         if (report_has_new_capabilities && operation_value.features && typeof operation_value.features === 'object') {
             const yes_text = t('setup.tts.cap.report.yes', 'yes');
@@ -325,6 +354,7 @@ async function checkTtsExternalCapabilities() {
         if (status_element) { status_element.textContent = messages[_error_value?.status] || t('setup.tts.cap.error.other', 'Saved server check failed. Confirm the saved server is reachable and exposes a schema, then try again.'); }
     } finally {
         check_button?.removeAttribute('disabled');
+        if (ttsSavedMode === 'external') { loadTtsExternalCloneDeliveryState(); }
     }
 }
 attachTtsExternalCapabilitiesListeners();

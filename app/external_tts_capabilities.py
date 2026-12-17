@@ -287,7 +287,9 @@ def _model_token(value, operation):
 
 
 def _build_main_compatible_call(url, metadata, args, kwargs):
-    """Main's custom and clone call builder, unchanged in behaviour (#3029 round 5)."""
+    """Main's custom and clone call builder. A clone call also carries each non-empty
+    #3029 delivery field the server accepts (get_clone_delivery_parameters); with
+    none to send, the call is main's."""
     if not isinstance(args, (list, tuple)) or not isinstance(kwargs, dict):
         raise ValueError("External TTS submitted arguments are invalid.")
     api_name = kwargs.get("api_name")
@@ -391,10 +393,11 @@ def _build_main_compatible_call(url, metadata, args, kwargs):
     accepted_delivery = get_clone_delivery_parameters(internal) if operation == "clone" else {}
     for schema_name, marker in internal["ordered"]:
         if marker is None:
-            # A declared delivery field gets the line's value; every other
-            # extra keeps the server's default, as on main.
+            # An accepted delivery field gets the line's non-empty value; an
+            # empty one and every other extra keep the server's default, as on
+            # main (the design path omits unset fields the same way).
             delivery_field = accepted_delivery.get(schema_name)
-            if delivery_field in delivery:
+            if delivery.get(delivery_field, "") != "":
                 call_kwargs[schema_name] = delivery[delivery_field]
             continue
         forwarded = model_id_value if marker == "model_id" else values[marker]
@@ -407,9 +410,11 @@ def _build_main_compatible_call(url, metadata, args, kwargs):
 
 
 # ---------------------------------------------------------------------------
-# Design preview (#3029). Everything below is design-only. Custom and clone are
-# inspected, selected, admitted and called by main's functions above, unchanged;
-# a design alias, however broken, never changes their rows or their calls. The
+# Design preview (#3029). Everything below is design-only, apart from the clone
+# delivery helpers. Custom and clone are inspected, selected and admitted by
+# main's functions above, which also build their calls (a clone call adds the
+# accepted delivery fields); a design alias, however broken, never changes their
+# rows or their calls. The
 # report only gains additive keys (`optional_parameters`, `features`) on the
 # custom and clone rows when the server declares design or new clone fields.
 # ---------------------------------------------------------------------------
@@ -811,6 +816,32 @@ def _declared_new_clone_fields(clone_internal):
     return [name for name in NEW_CLONE_PARAMETERS if name in accepted]
 
 
+def _get_unusable_clone_fields(clone_internal):
+    """Delivery fields the clone endpoint declares but AA2 cannot fill (a choice
+    list or a non-text type), in contract order, for the Setup report."""
+    if clone_internal is None:
+        return []
+    declared = set()
+    for parameter in clone_internal["extras"]:
+        name = parameter["name"]
+        canonical = name if name in NEW_CLONE_PARAMETERS else PARAMETER_ALIASES.get(name)
+        if canonical in NEW_CLONE_PARAMETERS:
+            declared.add(canonical)
+    accepted = set(_declared_new_clone_fields(clone_internal))
+    return [name for name in NEW_CLONE_PARAMETERS if name in declared and name not in accepted]
+
+
+def get_clone_delivery_fields(url, metadata):
+    """The delivery fields a clone call to this schema sends when non-empty, in
+    contract order; [] when the clone endpoint is unusable. Raises ValueError
+    for a schema that cannot be read. The record behind the editor's delivery
+    box (external_tts_client) stores this value from every live check."""
+    report, internals = _analyze_metadata(url, metadata, include_fingerprint=False)
+    if report["operations"]["clone"]["status"] != "supported":
+        return []
+    return _declared_new_clone_fields(internals["clone"])
+
+
 def get_protocol_document_bytes(document):
     """The byte size of `document` as the worker's atomic_json_write writes it.
 
@@ -848,7 +879,8 @@ def build_capability_report(url, metadata):
         return report
     design_endpoints = _design_endpoints(metadata)
     clone_fields = _declared_new_clone_fields(internals.get("clone"))
-    if not design_endpoints and not clone_fields:
+    unusable_clone_fields = _get_unusable_clone_fields(internals.get("clone"))
+    if not design_endpoints and not clone_fields and not unusable_clone_fields:
         # A v1 server keeps main's report exactly.
         return report
     design_row, _design_internal = _design_analyze_operation(design_endpoints)
@@ -858,6 +890,8 @@ def build_capability_report(url, metadata):
         row = dict(report["operations"][operation])
         supported = row["status"] == "supported"
         row["optional_parameters"] = list(clone_fields) if operation == "clone" else []
+        if operation == "clone" and unusable_clone_fields:
+            row["unusable_parameters"] = list(unusable_clone_fields)
         features = _empty_features(design_preview)
         delivery_fields = clone_fields if operation == "clone" else ("instruct", "speaker")
         features["per_line_instruct"] = supported and "instruct" in delivery_fields
