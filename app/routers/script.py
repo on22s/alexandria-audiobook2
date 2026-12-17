@@ -5956,24 +5956,48 @@ def _is_skip_word_apostrophe(word, index):
                 or _SKIP_ELISION.fullmatch(stem))
 
 
+# Apostrophe look-alikes with no decomposition to a shared mark: comma
+# forms at any position, and accent forms only where they stand alone.
+_SKIP_COMMA_MARK_NAMES = ("COMMA ABOVE", "TURNED COMMA", "REVERSED COMMA", "KORONIS", "PSILI",
+                          "DASIA", "HALF RING")
+_SKIP_ACCENT_MARK_NAMES = ("GRAVE ACCENT", "ACUTE ACCENT", "OXIA", "VARIA", "TONOS", "VERTICAL LINE")
+
+
+def _get_skip_mark_kind(char):
+    """Classify one source character for Skip: "quote", "mark" or None."""
+    if char in _APOSTROPHE_VARIANTS:
+        return "quote" if char == "‘" else "mark"
+    # Also keep the old result for primes and quotation forms the
+    # dialogue splitter does not pair, including vertical text.
+    name = unicodedata.name(char, "")
+    if (char in _PAIRED_QUOTE_CHARS or char in "ʹʺ׳״′″‴‵‶‷⁗﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
+            or "QUOTATION MARK" in name or name.endswith("APOSTROPHE")):
+        return "quote"
+    # Canonical and width equivalents count as the mark they stand for.
+    # A letter that carries a breathing mark is still only a letter.
+    category = unicodedata.category(char)
+    forms = "".join(unicodedata.normalize(form, char) for form in ("NFC", "NFD", "NFKC", "NFKD"))
+    if (any(c in _APOSTROPHE_VARIANTS for c in forms) or "SALTILLO" in name
+            or (category not in ("Lu", "Ll", "Lt", "Lo") and any(k in name for k in _SKIP_COMMA_MARK_NAMES))
+            or (category in ("Sk", "Lm") and any(k in name for k in _SKIP_ACCENT_MARK_NAMES))):
+        return "mark"
+    return None
+
+
 def _is_unmarked_skip_source(source):
     if not source.strip():
         return False
-    # Even two apparent contractions can delimit speech across words.
-    if sum(c in _APOSTROPHE_VARIANTS for c in source) > 1:
+    # Classify every character once, before any word evidence. Even two
+    # apparent contractions can delimit speech across words.
+    kinds = [_get_skip_mark_kind(c) for c in source]
+    if "quote" in kinds or kinds.count("mark") > 1:
         return False
     start = 0
     mark = None
     for index, char in enumerate(source + " "):
-        if char in _APOSTROPHE_VARIANTS and char != "‘":
+        if index < len(source) and kinds[index] == "mark":
             mark = index - start
             continue
-        # Also keep the old result for primes and quotation forms the
-        # dialogue splitter does not pair, including vertical text.
-        name = unicodedata.name(char, "")
-        if (char in _PAIRED_QUOTE_CHARS or char in "ʹʺ׳״′″‴‵‶‷⁗﹁﹂﹃﹄｢｣〈〉《》︽︾︿﹀"
-                or "QUOTATION MARK" in name or name.endswith("APOSTROPHE")):
-            return False
         if char.isalnum() or char == "_" or unicodedata.category(char).startswith("M"):
             continue
         if mark is not None:

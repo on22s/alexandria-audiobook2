@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import unicodedata
 import unittest
 from functools import partial
 from pathlib import Path
@@ -345,3 +346,43 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         del checkpoint["failed"]["entries"]
         path.write_text(json.dumps(checkpoint), encoding="utf-8")
         self._assert_saved_and_published(harness, path, checkpoint, source)
+
+    # Equivalents of a shared mark, beside the canonical mark each stands for,
+    # then comma and accent look-alikes that have no such decomposition.
+    _EQUIVALENT_MARKS = (("\u1fef", "`"), ("\u1ffd", "´"), ("\uff40", "`"), ("\u02bb", "'"), ("\u02bd", "'"),
+                         ("\u0313", "'"), ("\u0314", "'"), ("\u0312", "'"), ("\u0315", "'"), ("\u0343", "'"),
+                         ("\u1fbd", "'"), ("\u1fbf", "'"), ("\u1ffe", "'"), ("\u02be", "'"), ("\u02bf", "'"),
+                         ("\ua78c", "'"), ("\u02ca", "´"), ("\u02cb", "`"), ("\u0384", "´"), ("\u02c8", "'"))
+
+    def test_skip_counts_unicode_equivalents_of_known_marks(self):
+        templates = ("The log reads it{0}Stop now. Stay here{1}ll be written below.",
+                     "Mira said {0}Turn at the signal.{1} Dan walked away.")
+        for equivalent, canonical in self._EQUIVALENT_MARKS:
+            for template in templates:
+                # The canonical spelling already refuses; each alias must too.
+                for pair in ((canonical, canonical), (equivalent, canonical), (canonical, equivalent),
+                             (equivalent, equivalent)):
+                    source = template.format(*pair)
+                    with self.subTest(source=source):
+                        self._assert_missing_entries(source)
+                        self.doCleanups()
+            # One alias still needs word evidence, as one canonical mark does.
+            source = f"Mira said {equivalent}Turn at the signal."
+            with self.subTest(source=source):
+                self._assert_missing_entries(source)
+                self.doCleanups()
+
+    def test_skip_saves_single_contractions_and_names_in_either_normal_form(self):
+        names = ("José met Zoë and Ștefan at the café.", "Άρης waited.", "Đorđe read Le Mañana.",
+                 "René’s map was dry.")
+        sources = ["It's late.", "It’s late.", "Don't wait.", "O’Brien stayed.", "Ἀθηνᾶ waited."]
+        sources += [unicodedata.normalize(form, text) for text in names for form in ("NFC", "NFD")]
+        self.assertEqual(len(sources), len(set(sources)))
+        for source in sources:
+            with self.subTest(source=source):
+                self._assert_saved_and_published(*self._failed_segment(source), source)
+                self.doCleanups()
+
+        # Conservative default: a decomposed breathing mark is the combining
+        # comma above, so it counts as a mark and keeps main's refusal.
+        self._assert_missing_entries(unicodedata.normalize("NFD", "Ἀθηνᾶ waited."))
