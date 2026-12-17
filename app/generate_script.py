@@ -28,7 +28,8 @@ from llm_provider import (make_llm_client, make_run_client, merge_provider_extra
                           get_completion_sampling_options)
 from llm_provider import classify_llm_error, get_retry_delay, get_run_model_binding, get_run_fingerprint_identity
 from llm_provider import (FailoverClient, RunProfileChanged, RunRequestAdmissionError,
-                          get_reasoning_effort_error, is_failover_eligible)
+                          get_reasoning_effort_error, is_failover_eligible, read_script_refusal,
+                          begin_script_attempt, is_transport_failure, record_script_response)
 from chunk_quality import (validate_chunk_quality, is_trigram_only_near_miss, is_segment_near_miss,
                            get_near_miss_rank, get_chunk_schema_findings)
 from validation_reporting import format_validation_findings, get_log_safe_value, get_text_fingerprint
@@ -1293,6 +1294,9 @@ def create_completion(client, response_format, schema_rejected_by=None,
         try:
             return client.chat.completions.create(response_format=response_format, **kwargs)
         except Exception as error:  # noqa: BLE001 - classified below
+            # A non-SDK client may report a schema rejection without HTTPX hooks.
+            if getattr(error, "status_code", None) is not None:
+                record_script_response(error)
             if get_reasoning_effort_error(error):
                 raise
             if portable_response_format and is_ordered_schema_rejection(error):
@@ -1307,7 +1311,7 @@ def create_completion(client, response_format, schema_rejected_by=None,
                 raise
             if schema_rejected_by is not None:
                 schema_rejected_by.add(endpoint)
-            print(f"  structured output rejected by the server ({error}); "
+            print("  structured output rejected by the server; "
                   "sending free-form JSON for the rest of this run", flush=True)
             break
     return client.chat.completions.create(**kwargs)
@@ -1777,6 +1781,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
         # The budget this attempt was sent with, before any truncation bump.
         attempt_requested_max = requested_max
         attempt_record = None
+        begin_script_attempt()
         provider_response_received = False
         prompt_tokens = completion_tokens = None
         effective_max = None
@@ -2023,7 +2028,18 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 error_details = {"category": category, "status_code": None, "retryable": False}
             else:
                 error_details = classify_llm_error(e)
-            diagnostic = error_details.get("error", e)
+                refusal = read_script_refusal(e)
+                if refusal == "reasoning_effort":
+                    error_details["permanent"] = True
+                elif refusal and error_details["category"] != "context_budget":
+                    error_details = {"category": refusal, "status_code": error_details["status_code"],
+                                     "retryable": False, "permanent": True,
+                                     "message_key": f"error.llm.{refusal}"}
+            # HTTP exceptions include the provider body. Only classifier-owned
+            # text may reach a checkpoint, the recovery panel or the task log.
+            diagnostic = error_details.get("error", error_details["category"])
+            if error_details["status_code"] is None and getattr(e, "body", None) is None:
+                diagnostic = e
             api_retry_limit = (params.api_retry_limit if params.api_retry_limit is not None
                                else max_retries)
             can_retry = error_details["retryable"] and api_failures < api_retry_limit
@@ -2051,8 +2067,10 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                   **({"reasoning_reservation": dict(params.reasoning_reservation)}
                                      if getattr(params, "reasoning_reservation", None) is not None else {}),
                                   "error": f"{type(e).__name__}: {diagnostic}",
-                                  **{key: error_details[key] for key in ("message_key", "message_values")
+                                  **{key: error_details[key] for key in ("message_key", "message_values", "permanent")
                                      if key in error_details},
+                                  **({"transport_failure": True} if is_transport_failure(e)
+                                     and not provider_response_received else {}),
                                   "error_category": error_details["category"],
                                   "http_status": error_details["status_code"],
                                   "retryable": error_details["retryable"],
