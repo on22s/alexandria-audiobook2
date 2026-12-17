@@ -17728,6 +17728,23 @@
         "summary": "Get Tts External Capabilities"
       }
     },
+    "/api/tts/external-clone-delivery": {
+      "get": {
+        "description": "The editor's clone delivery state for the saved server pool. It reads the\nrecord that every live schema check writes (the Setup check and each clone\nrequest), so the box matches what clone requests send. No network call.",
+        "operationId": "get_tts_external_clone_delivery_api_tts_external_clone_delivery_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Tts External Clone Delivery"
+      }
+    },
     "/api/tts/recovery/clear": {
       "post": {
         "operationId": "clear_synthesis_recovery_api_tts_recovery_clear_post",

@@ -1242,7 +1242,7 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 <!-- api-reference-start -->
 ### Routes
 
-362 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
+363 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -1250,6 +1250,7 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 |---|---|---|
 | `GET` | `/api/tts/diagnostics` | Read bounded operational observations without initializing a model. |
 | `POST` | `/api/tts/external-capabilities` | get tts external capabilities |
+| `GET` | `/api/tts/external-clone-delivery` | The editor's clone delivery state for the saved server pool. It reads the |
 | `POST` | `/api/prompts/attribution_preview` | The exact system message and user message pass 2 would send for one |
 | `GET` | `/api/runs` | get run history |
 | `GET` | `/api/runs/{run_id}` | get run history entry |

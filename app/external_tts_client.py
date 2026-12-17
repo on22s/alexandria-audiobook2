@@ -44,6 +44,46 @@ def get_external_tts_urls(tts_settings):
     return settings['external_urls'] or [settings['url']]
 
 
+_clone_delivery_lock = threading.Lock()
+_clone_delivery_observations = {}
+
+
+def _get_clone_delivery_observation(response):
+    """A worker response's clone delivery fields, or None when it has none or they are invalid."""
+    fields = response.get("clone_delivery")
+    if (not isinstance(fields, list)
+            or not all(isinstance(field, str) and field in external_tts_capabilities.NEW_CLONE_PARAMETERS
+                       for field in fields)
+            or len(set(fields)) != len(fields)):
+        return None
+    return tuple(fields)
+
+
+def _save_clone_delivery_observation(url, fields):
+    """Remember what the latest live schema check of `url` says clone calls send; None forgets it."""
+    with _clone_delivery_lock:
+        if fields is None:
+            _clone_delivery_observations.pop(url, None)
+        else:
+            _clone_delivery_observations[url] = tuple(fields)
+
+
+def get_clone_delivery_state(urls):
+    """Whether clone requests to these servers carry per-line instruct, from the
+    latest live check of each: the Setup check or a clone request. One answer
+    for the editor's delivery box: 'supported' (every server accepts it),
+    'unsupported' (none does), 'partial' (some do) or 'unchecked' (a server has
+    no check since the app started)."""
+    with _clone_delivery_lock:
+        observed = [_clone_delivery_observations.get(url) for url in urls]
+    if not observed or any(fields is None for fields in observed):
+        return "unchecked"
+    accepting = ["instruct" in fields for fields in observed]
+    if all(accepting):
+        return "supported"
+    return "partial" if any(accepting) else "unsupported"
+
+
 @contextmanager
 def ensure_external_request_control(deadline, cancelled):
     token = _REQUEST_CONTROL.set((deadline, cancelled))
@@ -199,7 +239,12 @@ class ExternalTTSClient:
         return self._prediction_from_response(response, directory)
 
     def get_capabilities(self):
-        response, _directory = self._dispatch("capabilities", (), {}, retire_worker=True)
+        try:
+            response, _directory = self._dispatch("capabilities", (), {}, retire_worker=True)
+        except BaseException:
+            _save_clone_delivery_observation(self.url, None)
+            raise
+        _save_clone_delivery_observation(self.url, _get_clone_delivery_observation(response))
         return response['capabilities']
 
     def get_design_capability(self):
@@ -209,6 +254,9 @@ class ExternalTTSClient:
 
     def predict_compatible(self, *args, **kwargs):
         response, directory = self._dispatch("compatible_predict", args, kwargs, retire_worker=True)
+        if "clone_delivery" in response:
+            # The schema this clone call was built from is the newest check.
+            _save_clone_delivery_observation(self.url, _get_clone_delivery_observation(response))
         return self._prediction_from_response(response, directory)
 
     def predict_design(self, description, sample_text, language=None, language_hint=None, seed=-1, instruct=None, model_size=None):
@@ -393,6 +441,10 @@ def run_client_worker(directory):
             if operation == 'capabilities':
                 metadata = client.view_api(return_format="dict", print_info=False)
                 response['capabilities'] = external_tts_capabilities.build_capability_report(request['url'], metadata)
+                try:
+                    response['clone_delivery'] = external_tts_capabilities.get_clone_delivery_fields(request['url'], metadata)
+                except ValueError:
+                    pass  # The report already says why; the record stays unchecked.
             elif operation == 'design_capability':
                 metadata = client.view_api(return_format="dict", print_info=False)
                 response['design'] = external_tts_capabilities.build_design_dispatch_report(request['url'], metadata)
@@ -402,7 +454,10 @@ def run_client_worker(directory):
                 language_too_long = False
                 if operation == 'compatible_predict':
                     metadata = client.view_api(return_format="dict", print_info=False)
+                    clone_call = call_kwargs.get('api_name') in external_tts_capabilities.ENDPOINT_ALIASES['clone']
                     call_args, call_kwargs = external_tts_capabilities.build_compatible_call(request['url'], metadata, call_args, call_kwargs)
+                    if clone_call:
+                        response['clone_delivery'] = external_tts_capabilities.get_clone_delivery_fields(request['url'], metadata)
                 elif operation == 'design_predict':
                     # The schema read here is the one that dispatches, so it
                     # alone decides the language and the recorded value.
@@ -439,6 +494,8 @@ def run_client_worker(directory):
                 response['capabilities'] = external_tts_capabilities.make_unknown_capability_report(request['url'], external_tts_capabilities.UNAVAILABLE_ERROR)
             else:
                 response.update(error=redact_text(str(error)), type=type(error).__name__)
+        if 'clone_delivery' in response and len(json.dumps(response).encode('utf-8')) > MAX_RESPONSE_BYTES:
+            del response['clone_delivery']  # Never at the cost of the report; the record stays unchecked.
         if operation == 'capabilities' and len(json.dumps(response).encode('utf-8')) > MAX_RESPONSE_BYTES:
             response['capabilities'] = external_tts_capabilities.make_unknown_capability_report(request['url'], external_tts_capabilities.MALFORMED_ERROR)
         atomic_json_write(response, str(workspace / "response.json"), allow_nonatomic_fallback=False)

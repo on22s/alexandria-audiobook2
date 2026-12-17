@@ -2809,7 +2809,7 @@ class TTSEngine:
             normalize_for_speech(text), speaker, voice_config, output_path)
 
     def _generate_clone_voice_prepared(self, text, speaker, voice_config, output_path,
-                                       recovery_request=None):
+                                       recovery_request=None, instruct_text=""):
         """Render explicitly prepared input; public callers use the raw wrapper."""
         request = recovery_request
         voice_data = voice_config.get(speaker, {}) if isinstance(voice_config, dict) else {}
@@ -2823,7 +2823,8 @@ class TTSEngine:
                 request = None
         windowed = self._render_synthesis_windows(
             text, "clone", lambda span, path: self._generate_clone_voice_prepared(
-                span, speaker, voice_config, path, recovery_request=request), output_path,
+                span, speaker, voice_config, path, recovery_request=request,
+                instruct_text=instruct_text), output_path,
             recovery_request=request)
         if windowed is not None:
             return windowed
@@ -2835,7 +2836,8 @@ class TTSEngine:
         else:
             return self._external_single(
                 lambda staged, cancelled: self._external_generate_clone(
-                    text, speaker, voice_config, staged, cancelled=cancelled),
+                    text, speaker, voice_config, staged, instruct_text=instruct_text,
+                    cancelled=cancelled),
                 output_path)
 
     @capture_tts_operation("generate_voice_result")
@@ -2897,7 +2899,8 @@ class TTSEngine:
             render = self.generate_clone_voice
             if (isinstance(render, MethodType) and render.__self__ is self
                     and render.__func__ is _RAW_CLONE_VOICE):
-                return self._generate_clone_voice_prepared(text, speaker, voice_config, output_path)
+                return self._generate_clone_voice_prepared(text, speaker, voice_config, output_path,
+                                                           instruct_text=instruct_text)
             # Preserve historical override input and preparation semantics.
             return render(text, speaker, voice_config, output_path)
         elif category == "lora":
@@ -4249,7 +4252,7 @@ class TTSEngine:
             return False
 
     def _external_generate_clone(self, text, speaker, voice_config, output_path, endpoint=None,
-                                 cancelled=None):
+                                 cancelled=None, instruct_text=""):
         """Generate voice-cloned audio via an external Gradio server (a pool
         endpoint when given, else the next one round-robin)."""
         try:
@@ -4265,6 +4268,13 @@ class TTSEngine:
             ref_audio = voice_data.get("ref_audio")
             ref_text = voice_data.get("ref_text")
             seed = int(voice_data.get("seed", -1))
+            instruct = (instruct_text or "").strip() if isinstance(instruct_text, str) else ""
+            try:
+                # The identity anchor in force, default_style included.
+                character_style = active_character_style(voice_data)
+            except AttributeError:
+                print("Warning: clone voice style is not text; rendering without it.")
+                character_style = ""
 
             if not ref_audio or not ref_text:
                 print(f"Warning: Clone voice for '{speaker}' missing ref_audio or ref_text. Skipping.")
@@ -4308,6 +4318,9 @@ class TTSEngine:
                             200,         # max_chunk_chars
                             0,           # chunk_gap
                             seed,
+                            speaker=speaker,
+                            instruct=instruct,
+                            character_style=character_style,
                             api_name="/generate_voice_clone"
                         )
 
@@ -4360,7 +4373,7 @@ class TTSEngine:
                 endpoint=ep, cancelled=cancelled),
             "clone": lambda c, out, ep, cancelled: self._external_generate_clone(
                 c.get("text", ""), c.get("speaker", ""), get_batch_voice_config(voice_config, c.get("speaker", ""), c["index"], batch_seed), out,
-                endpoint=ep, cancelled=cancelled),
+                endpoint=ep, cancelled=cancelled, instruct_text=c.get("instruct", "")),
         }[kind]
         futures = {}
         capture_inputs = is_speech_input_capture_active()
