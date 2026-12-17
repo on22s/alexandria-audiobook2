@@ -51,7 +51,7 @@ from completed_review_receipt import (REVIEW_ALGORITHM_VERSION, REVIEW_SOURCE_SP
 from llm_bench import ensure_cached_or_benchmarked_concurrency
 from review_prompts import (REVIEW_SYSTEM_PROMPT, REVIEW_USER_PROMPT,
                             REVIEW_TEMPLATE_FIELDS, validate_active_review_user_prompt)
-from generate_script import LLMGenParams, call_llm_for_entries, call_llm_for_object
+from generate_script import LLMGenParams, call_llm_for_entries, call_llm_for_object, print_pronunciation_rule_losses
 from script_selection_binding import MAX_SOURCE_BINDING_HOPS, get_bound_source_path
 from literal_policy import (get_literal_policy, get_literal_policy_identity,
                             get_strip_front_matter_choices,
@@ -4941,6 +4941,7 @@ def main():
             expected_source=expected_source_identity if in_place else None,
             staged_voice_bytes=staged_voice_bytes,
             staged_alias_bytes=staged_alias_bytes)
+    print_pronunciation_rule_losses(getattr(publication_proof, 'pronunciation_rule_losses', ()))
     committed_companions = get_published_companion_identity(
         args, dedupe_map, registry_staging, proof=publication_proof, fallback=companions)
     committed_output_sha = (getattr(publication_proof, 'output_entries_sha256', None)
