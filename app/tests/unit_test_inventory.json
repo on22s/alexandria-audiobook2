@@ -10400,6 +10400,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_adjacent_single_pauses_at_a_cut_keep_separate_spoken_rows"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_attached_narration_after_a_guillemet_pause_still_resumes"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_bare_first_chunk_keeps_ordinary_resume"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_bare_new_ellipsis_beside_another_chunk_matches_the_old_bare_rule"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_carried_pause_leaves_the_complete_pause_its_own_mark"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_changed_tail_can_still_hide_a_missing_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_closed_and_split_pauses_each_need_their_own_marks"

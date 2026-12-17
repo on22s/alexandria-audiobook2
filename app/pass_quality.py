@@ -6090,8 +6090,15 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
         half = folded(source[start + 1:end])
         normalized = _REPLY_ELLIPSIS.sub("…", text)
         part = normalized[:len(half)] if leading else normalized[-len(half):]
+        size = len(half)
         if folded(part) != half:
-            return index
+            # A cut inside `…...?` or `— ...` (#3320) leaves a half that
+            # folds only as a whole (`….`, `— .`). Take the longest edge
+            # of the row with the same folded spelling.
+            size = next((k for k in range(len(text), 0, -1)
+                         if folded(text[:k] if leading else text[-k:]) == half), 0)
+            if not size:
+                return index
         literal = source[max(0, start):end + 1].strip()
         if (text.startswith(literal) if leading else text.endswith(literal)):
             # A retained delimiter bounds this half even inside a joined
@@ -6102,7 +6109,7 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
         elif "…" in half:
             required.append((start, end))
         else:
-            texts[index] = text[len(half):] if leading else text[:-len(half)]
+            texts[index] = text[size:] if leading else text[:-size]
             # A retained cut delimiter belongs to this half. Leave the
             # entire adjacent pair for the literal comparison below.
             if leading:

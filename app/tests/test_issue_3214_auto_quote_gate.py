@@ -2132,7 +2132,7 @@ class AutoQuoteGateTests(unittest.TestCase):
     def test_listed_pause_spellings_split_at_a_cut_need_both_halves_spoken(self):
         # #3320 at a chunk edge: a narrated half is refused on every path.
         for left, right in (("“– ", "…”"), ("“....", "?”"), ("“?!", "…”"), ("“⋯", "？”"), ("「・", "・・」"),
-                            ("「。", "。。」"), ("『―", "…』")):
+                            ("「。", "。。」"), ("『―", "…』"), ("“….", "..?”"), ("“— .", "..”")):
             chunks = [left.strip(), right]
             head, tail = [{"type": "SPOKEN", "text": left[1:].strip()}], [{"type": "SPOKEN", "text": right[:-1]}]
             for system in (False, True):
@@ -2198,7 +2198,16 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_spaced_dash_pause_beside_another_pause_keeps_its_space(self):
         # #3320: `‘— …’` after `‘…—’` matches like `‘—…’` does on main, with its own inner space.
-        for second in ("— …", "—…"):
+        for second in ("— …", "—…", "―…", "― …"):
+            quoted = f"‘…—’‘{second}’“Bench three.”"
+            for system in (False, True):
+                with self.subTest(second=second, system=system, kept="verbatim"):
+                    # The kept source spelling is refused live and saved, as main does for `—…`.
+                    self.assert_split_recovery(["“Check the dial.”", quoted, "“Bench three.”"],
+                                               [[{"type": "SPOKEN", "text": "Check the dial."}],
+                                                [{"type": "SPOKEN", "text": quoted}],
+                                                [{"type": "SPOKEN", "text": "Bench three."}]],
+                                               1, False, system, exact=True, counted=True)
             chunks = ["“Check the dial.”", f"‘…—’‘{second}’ Bench three.", "“Bench three.”"]
             first, last = [{"type": "SPOKEN", "text": "Check the dial."}], [{"type": "SPOKEN", "text": "Bench three."}]
             joined = [{"type": "SPOKEN", "text": f"…—{second}"}, *narrated("Bench three.")]
@@ -2210,3 +2219,14 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assert_split_recovery(chunks, [first, apart, last], 1, True, system)
                     self.assert_split_recovery(chunks, [first, [*apart[:1], *narrated(f"‘{second}’"), apart[2]], last],
                                                1, False, system)
+
+    def test_bare_new_ellipsis_beside_another_chunk_matches_the_old_bare_rule(self):
+        # #3320: `⋯⋯` and `‥` follow main's lone-ellipsis rule (`……`) beside another chunk.
+        for quote in ("“……”", "“⋯⋯”", "「‥」", "“‥”"):
+            chunks = [f"Tom looked over. {quote} he said.", "The watch continued."]
+            spoken = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": quote[1:-1]}, *narrated("he said.")]
+            for system in (False, True):
+                with self.subTest(quote=quote, system=system):
+                    self.assert_split_recovery(chunks, [spoken, narrated("The watch continued.")], 0, True, system)
+                    self.assert_split_recovery(chunks, [narrated(chunks[0]), narrated("The watch continued.")],
+                                               0, False, system, exact=True, counted=True)
