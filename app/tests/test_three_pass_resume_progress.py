@@ -26,7 +26,7 @@ class ThreePassResumeProgressTests(unittest.TestCase):
             progress.restore_done(1,5)
         else:
             progress.done[1] = 5  # original runtime restore behaviour
-        progress.started = 100
+        progress.step_started[2] = 100
         progress.note_done(2)
         self.assertIn('[eta_seconds=120 fraction=0.600]', progress.eta_line(2, now=130))
 
@@ -63,7 +63,7 @@ class ThreePassResumeProgressTests(unittest.TestCase):
         self.assertEqual(entries,checkpoint['annotated'])
         self.assertEqual('complete',manifest['status'])
         self.assertTrue(etas)
-        self.assertIn('2 of 2 model calls done',etas[-1])
+        self.assertIn('(Step 3 of 3, 2 of 2 windows done, 1 provider request this run)',etas[-1])
         self.assertIn('[eta_seconds=0 fraction=1.000]',etas[-1])
 
     def test_real_attribution_resume_counts_completed_window_before_remaining_requests(self):
@@ -97,9 +97,9 @@ class ThreePassResumeProgressTests(unittest.TestCase):
         self.assertEqual(3,len(calls),transcript.getvalue())
         self.assertEqual([entry['text'] for entry in segmented],[entry['text'] for entry in entries])
         self.assertEqual(entries,checkpoint['annotated'])
-        self.assertIn('2 of 4 model calls done',etas[0])
+        self.assertIn('(Step 2 of 3, 2 of 2 windows done, 1 provider request this run)',etas[0])
         self.assertIn('fraction=0.500',etas[0])
-        self.assertIn('4 of 4 model calls done',etas[-1])
+        self.assertIn('(Step 3 of 3, 2 of 2 windows done, 3 provider requests this run)',etas[-1])
         self.assertIn('[eta_seconds=0 fraction=1.000]',etas[-1])
 
     def test_nonverbal_run_finishes_progress_without_any_provider_call(self):
@@ -110,5 +110,5 @@ class ThreePassResumeProgressTests(unittest.TestCase):
         self.assertEqual('...',entries[0]['text'])
         etas=[line for line in transcript.getvalue().splitlines() if line.startswith('ETA:')]
         self.assertEqual(1,len(etas))
-        self.assertIn('0 of 0 model calls done',etas[0])
+        self.assertIn('(Step 3 of 3, 0 of 0 windows done, 0 provider requests this run)',etas[0])
         self.assertIn('[eta_seconds=0 fraction=1.000]',etas[0])

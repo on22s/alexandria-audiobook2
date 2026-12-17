@@ -26,12 +26,13 @@ from pathlib import Path
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import replace
+from http import HTTPStatus
 from types import MappingProxyType
 
 from core import llm_timeout_seconds
 from source_encoding import read_source_text, get_normalized_source_newlines
 from llm_provider import (make_llm_client, make_run_client, get_effective_authorization,
-                          get_run_model_binding,
+                          apply_script_split_policy, get_run_model_binding,
                           get_run_fingerprint_identity, get_provider_extra_body)
 from llm_request_budget import get_prompt_token_estimate
 
@@ -41,7 +42,8 @@ from generate_script import (call_llm_for_entries, get_chunk_rejection_evidence,
                              split_into_chunk_records,
                              get_preprocessed_source, LLMGenParams,
                              split_failed_chunk, is_trigram_only_near_miss,
-                             ensure_run_request_params, validate_generation_output_path)
+                             ensure_run_request_params, validate_generation_output_path,
+                             print_pronunciation_rule_losses)
 from dialogue_spans import PAIRED, apply_dialogue_map, is_inch_mark
 from bracket_roles import (MODEL_SYSTEM_KEY, SYSTEM_SPEAKER, get_bracket_paragraphs,
                            get_bracket_role_rows, get_bracket_roles, is_bracket_system_row,
@@ -1152,12 +1154,21 @@ def get_exhausted_runtime_batch_ranges(client, batch, attempts):
     return []
 
 
+def is_attribution_outage(attempts):
+    """Only a leaf with no HTTP reply throughout its budget is offline."""
+    return bool(attempts) and all(
+        attempt.get("outcome") == "api_error" and attempt.get("transport_failure")
+        for attempt in attempts)
+
+
+@apply_script_split_policy()
 def attribute_batch(client, model_name, frozen_batch, params, roster,
                     max_retries=3, on_exhaustion="fail", neighbor_contexts=None,
                     attempt_observer=None, source_text=None,
                     exhaustion_sink=None, entries_provider=None, surround=None,
                     cast=None, keep_scope="line", speaker_traits=False, roster_traits=None,
-                    *, repair_exact_shift=False, targeted_shift_feedback=False):
+                    *, repair_exact_shift=False, targeted_shift_feedback=False,
+                    _batch_offset=0):
     """Assign speakers to one batch of frozen {type,text} entries. Enforces the
     text freeze; retries on invalid output. On exhaustion: 'fail' raises
     PassExhausted (testing default); 'fallback' keeps frozen text and labels
@@ -1314,10 +1325,14 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
                 surround=surround, cast=cast, keep_scope=keep_scope,
                 speaker_traits=speaker_traits, roster_traits=roster_traits,
                 repair_exact_shift=repair_exact_shift,
-                targeted_shift_feedback=targeted_shift_feedback))
+                targeted_shift_feedback=targeted_shift_feedback,
+                _batch_offset=_batch_offset + start))
         return combined
     if exhaustion_sink is not None:
-        exhaustion_sink.append(True)
+        # Positions refer to the caller's batch, even through nested splits.
+        # A later sibling can succeed and replace the global latest attempt.
+        outage = attempts[-1] if is_attribution_outage(attempts) else None
+        exhaustion_sink.extend((_batch_offset + i, outage) for i in range(len(frozen_batch)))
     if on_exhaustion == "keep" and (
             len(frozen_batch) == 1
             or (keep_scope == "batch" and is_keepable_exhaustion(
@@ -1736,6 +1751,7 @@ def _is_row_mark_paragraph_final_closer(chunk, row, index, predicate=None):
     return True
 
 
+@apply_script_split_policy()
 def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                   label, max_retries, near_miss_sink, validate=None,
                   attempt_observer=None, retry_decider=None, quote_analysis=None, piece_start=0):
@@ -2199,7 +2215,7 @@ def planned_calls_from_preflight(report):
 
 
 def plan_line(planned):
-    return (f"Plan: Step 1 ~ {planned[1]} model calls, Step 2 ~ {planned[2]} windows, "
+    return (f"Plan: Step 1 ~ {planned[1]} chunks, Step 2 ~ {planned[2]} windows, "
             f"Step 3 ~ {planned[3]} windows")
 
 
@@ -2213,24 +2229,32 @@ def format_duration(seconds):
 
 
 class RunProgress:
-    """Where the run is in model calls, and the ETA it prints after every
-    finished unit. One estimate for the whole job (Rule 15): the pipeline is
-    the only thing that knows the plan, the actual counts as each pass
-    starts, and when the first call went out. Average seconds per call so
-    far, over the calls left - an estimate, and the line says "about".
-    Restored work counts toward completion, but only newly completed work is
-    paired with this run's elapsed interval to estimate its rate.
+    """Where the run is, and the ETA it prints after every finished unit.
+    One estimate for the whole job (Rule 15): the pipeline is the only thing
+    that knows the plan, the actual counts as each pass starts, and when each
+    step's first request went out. A unit is a Step 1 chunk or a Step 2/3
+    window, not a provider request: a retried unit is still one unit, so the
+    line reports this run's provider requests as a separate number (#3337).
 
-    `planned` = {step: predicted calls} from the preflight; each step's actual
+    Each step has its own rate, seconds per unit measured on units finished
+    in this run, because a Step 3 window costs a different amount than a
+    Step 2 window. A step with no measured unit yet borrows the rate of the
+    step being reported: an estimate, and the line says "about". Restored
+    work counts toward completion but never toward a rate.
+
+    `planned` = {step: predicted units} from the preflight; each step's actual
     total replaces its estimate when known (set_total). Quote-mark chunks are
-    not calls. The machine-readable tail is what core._compute_eta reads."""
+    not units. The machine-readable tail is what core._compute_eta reads."""
+
+    UNITS = {1: ("chunk", "chunks"), 2: ("window", "windows"), 3: ("window", "windows")}
 
     def __init__(self, planned):
         self.planned = dict(planned)
         self.totals = {}
         self.done = {1: 0, 2: 0, 3: 0}
         self.restored_done = {1: 0, 2: 0, 3: 0}
-        self.started = None
+        self.step_started = {}
+        self.last_done_at = {}
 
     def set_total(self, step, total):
         self.totals[step] = total
@@ -2239,26 +2263,50 @@ class RunProgress:
         self.done[step] = count
         self.restored_done[step] = count
 
-    def note_call_started(self):
-        if self.started is None:
-            self.started = time.time()
+    def note_call_started(self, step):
+        self.step_started.setdefault(step, time.time())
 
     def note_done(self, step):
         self.done[step] += 1
+        self.last_done_at[step] = time.time()
+
+    def note_dropped(self, step):
+        """A unit this run gave up on: neither done nor left to do (#3297)."""
+        self.totals[step] = self.totals.get(step, self.planned.get(step, 0)) - 1
+
+    def total_for(self, step):
+        return max(self.totals.get(step, self.planned.get(step, 0)), self.done[step])
 
     def total_calls(self):
-        return sum(self.totals.get(step, self.planned.get(step, 0)) for step in (1, 2, 3))
+        return sum(self.total_for(step) for step in (1, 2, 3))
 
-    def eta_line(self, step, now=None):
+    def get_step_rate(self, step, now, current):
+        """Seconds per unit finished in this run, or None before the first.
+        The current step is timed to now; any other to its last finished unit."""
+        measured = self.done[step] - self.restored_done[step]
+        if not measured or step not in self.step_started:
+            return None
+        until = now if step == current else self.last_done_at[step]
+        return max(0.0, until - self.step_started[step]) / measured
+
+    def eta_line(self, step, now=None, requests=None):
+        now = now if now is not None else time.time()
         done = sum(self.done.values())
         total = max(self.total_calls(), done)
         fraction = done / total if total else 1.0
-        elapsed = ((now if now is not None else time.time()) - self.started
-                   if self.started is not None else 0.0)
-        measured_done = done - sum(self.restored_done.values())
-        remaining = (elapsed / measured_done) * (total - done) if measured_done else 0.0
+        rates = {s: self.get_step_rate(s, now, step) for s in (1, 2, 3)}
+        # Every line follows a unit finished in this run, except the final
+        # one, which has nothing left to price.
+        fallback = rates[step] if rates[step] is not None else 0.0
+        remaining = sum((rates[s] if rates[s] is not None else fallback)
+                        * (self.total_for(s) - self.done[s]) for s in (1, 2, 3))
+        singular, plural = self.UNITS[step]
+        step_total = self.total_for(step)
+        counts = f"{self.done[step]} of {step_total} {singular if step_total == 1 else plural} done"
+        if requests is not None:
+            counts += f", {requests} provider request{'' if requests == 1 else 's'} this run"
         return (f"ETA: about {format_duration(remaining)} left "
-                f"(Step {step} of 3, {done} of {total} model calls done) "
+                f"(Step {step} of 3, {counts}) "
                 f"[eta_seconds={int(round(remaining))} fraction={fraction:.3f}]")
 
 
@@ -2318,6 +2366,14 @@ def _repair_split_join(parts, pieces, analysis, findings):
                         break
             repaired.append(row)
     return repaired
+
+
+def is_permanent_script_failure(attempts):
+    """A mixed history can still benefit from subdivision."""
+    return bool(attempts) and all(
+        attempt.get("outcome") == "api_error"
+        and attempt.get("permanent")
+        for attempt in attempts)
 
 
 def segment_chunk_adaptively(client, model_name, chunk, params,
@@ -2382,6 +2438,8 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         # accepted in one call; splitting it to the 800-character floor could
         # cost dozens more for the same warning (#1921).
         return _resolved_near_miss(near_miss, resolution_sink)
+    if is_permanent_script_failure(attempt_sink[first_attempt:]):
+        return exhausted(attempt_sink[-1:])
     parts = split_failed_chunk(chunk)
     if not parts:
         return exhausted(attempt_sink[-1:] if len(attempt_sink) > first_attempt else [])
@@ -4304,15 +4362,22 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     elapsed_s = dict(state.get("elapsed_s", {})) if state else {}
     diagnostic_failures = list(state.get("diagnostic_failures", [])) if state else []
     if state:
-        # A new attempt retries unresolved attribution while keeping accepted rows.
-        diagnostic_failures = [failure for failure in diagnostic_failures
-                               if failure.get("pass") != "attribute"]
         # A kept, quality-rejected attribution is flagged, not verified. Leave it
         # pending so the scheduler retries it instead of skipping a populated row
         # and trapping the run in an incomplete checkpoint (#2158 follow-up).
         retry_attribution = {index for index, entry in enumerate(named)
                              if isinstance(entry, dict)
                              and entry.get("attribution_unchecked")}
+        # Diagnostic fallback writes UNKNOWN without an unchecked flag.
+        # Older diagnostics can include context whose speaker was already
+        # resolved from the source. Its instruction is still valid.
+        retry_attribution.update(failure["entry"] for failure in diagnostic_failures
+                                 if failure.get("pass") == "attribute"
+                                 and type(failure.get("entry")) is int
+                                 and 0 <= failure["entry"] < len(named)
+                                 and get_deterministic_named_entry(segmented[failure["entry"]], cast) is None)
+        diagnostic_failures = [failure for failure in diagnostic_failures
+                               if failure.get("pass") != "attribute"]
         for index in retry_attribution:
             named[index] = None
         retry_instructions = {index for index, entry in enumerate(annotated)
@@ -4528,6 +4593,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     model_number = sum(needs_model[:chunks_done])
     bracket_totals = {"applied": 0, "unapplied": 0}
     for i in range(chunks_done, len(chunks)):
+        chunk_start = time.time()
         sink = []
         failures = []
         blockers = []
@@ -4542,25 +4608,27 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         if not source_cut and not by_marks:
             announce_step(1, "chunk", model_number, model_total)
             if progress:
-                progress.note_call_started()
+                progress.note_call_started(1)
         seg = []
         if source_cut:
             failures.append({source_cut["code"]})
             blockers.append({"failure_codes": [source_cut["code"]], "stop_reason": "source_cut"})
         elif params.pass1_format == "compact" and not by_marks:
-            # #744: one compact attempt on a chunk the quote marks did not
-            # settle; anything it can't do falls back to the full ordinary path
-            # below. Top level only, as evaluated (split halves run ordinary).
-            seg = segment_chunk_compact(client, model_name, chunks[i], params,
-                                        attempt_sink=attempts, quote_analysis=quote_analyses[i])
+            # #744: try compact labels only at the top level. An ordinary
+            # prompt can repair a bad answer but not a permanent API refusal.
+            with apply_script_split_policy():
+                seg = segment_chunk_compact(client, model_name, chunks[i], params,
+                                            attempt_sink=attempts, quote_analysis=quote_analyses[i])
             for attempt in attempts[attempts_before:]:
                 observe_reasoning(attempt)
             if seg:
                 _record_resolution(sink, "compact")
+            elif is_permanent_script_failure(attempts[attempts_before:]):
+                blockers.append(attempts[-1])
             else:
                 print(f"  chunk {i + 1}/{len(chunks)}: compact labels not accepted; "
                       "using full-text Pass 1")
-        if not seg and not source_cut:
+        if not seg and not blockers:
             seg = segment_chunk_adaptively(client, model_name, chunks[i], params,
                                            resolution_sink=sink, failure_sink=failures, blocker_sink=blockers,
                                            attempt_sink=attempts,
@@ -4576,13 +4644,6 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                   flush=True)
         if source_cut:
             print(f"Step 1 (split): chunk {i + 1}: {source_cut['message']}", flush=True)
-        elif by_marks:
-            print(f"Step 1 ({STEP_NAMES[1]}): chunk {i + 1} resolved from quote marks", flush=True)
-        else:
-            finish_step(1, "chunk", model_number, model_total, "from the model")
-        if progress and not source_cut and not by_marks:
-            progress.note_done(1)
-            print(progress.eta_line(1), flush=True)
         for attempt in attempts[observed_attempts:]:
             attempt.setdefault("pass", "segment")
         observed_attempts = len(attempts)
@@ -4601,6 +4662,19 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 blockers = [attempts[-1]]
             # Rescue observers already updated the reasoning allowance live.
             observed_attempts = len(attempts)
+        # A chunk is done only once its rows are accepted, after any rescue (#3297).
+        if source_cut:
+            pass  # The cut plan's message above already says why.
+        elif not seg:
+            print(f"Step 1 ({STEP_NAMES[1]}): chunk {f'{model_number}/{model_total}' if not by_marks else i + 1} "
+                  f"failed after {time.time() - chunk_start:.1f}s; not counted as done", flush=True)
+        elif by_marks:
+            print(f"Step 1 ({STEP_NAMES[1]}): chunk {i + 1} resolved from quote marks", flush=True)
+        else:
+            finish_step(1, "chunk", model_number, model_total, "from the model")
+            if progress:
+                progress.note_done(1)
+                print(progress.eta_line(1, requests=len(attempts)), flush=True)
         resolutions.append(sink[-1] if sink else ("clean" if seg else "fail"))
         if not seg:
             if not blockers:
@@ -4627,6 +4701,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                             "source": chunks[i], **details})
                 if segment_chunk_counts is not None:
                     segment_chunk_counts.append(0)
+                if progress and not by_marks:
+                    progress.note_dropped(1)
                 chunks_done = i + 1
                 elapsed_s["segment"] = seg_base + time.time() - seg_start
                 save("segment_incomplete")
@@ -4645,7 +4721,18 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 "unquoted_must_be_narrator": params.unquoted_must_be_narrator,
                 **details})
             emit_manifest("failed", failed_pass="segment", failed_chunk=i + 1)
-            raise RuntimeError(f"pass 1 (segment) failed on chunk {i + 1}/{len(chunks)}: {', '.join(codes)}")
+            cause = ", ".join(codes)
+            if key := blockers[-1].get("message_key"):
+                cause += f" ({key})"
+            status = blockers[-1].get("http_status") if is_permanent_script_failure(blockers) else None
+            if isinstance(status, int):
+                cause += f" (HTTP {status}"
+                try:
+                    cause += " " + HTTPStatus(status).phrase
+                except ValueError:
+                    pass  # Nonstandard provider status.
+                cause += ")"
+            raise RuntimeError(f"pass 1 (segment) failed on chunk {i + 1}/{len(chunks)}: {cause}")
         # The run-wide counters need only the original attempt metadata.
         for attempt in attempts[attempts_before:]:
             attempt.pop("rejected_reply", None)
@@ -4811,7 +4898,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 part += 1
                 announce_step(2, "window", window_number, window_total, part)
                 if progress:
-                    progress.note_call_started()
+                    progress.note_call_started(2)
                 try:
                     attempt_start = len(attempts)
                     in_flight["current"], in_flight["attempt_start"] = current, attempt_start
@@ -4829,29 +4916,52 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         source_text=source_text, surround=surround,
                         neighbor_contexts=contexts,
                         entries_provider=entries_provider, cast=cast)
-                except PassExhausted:
-                    if len(current) == 1:
-                        if collect_all_failures:
-                            index, entry = current[0]
+                except PassExhausted as exc:
+                    failure = exc
+                else:
+                    failure = None
+                if failure or exhausted:
+                    batch_attempts = attempts[attempt_start:]
+                    api_only = batch_attempts and all(a.get("outcome") == "api_error" for a in batch_attempts)
+                    # A raised vote stops the remaining votes; only a history
+                    # from every configured vote can prove an outage.
+                    unavailable = (is_attribution_outage(batch_attempts)
+                                   and getattr(failure, "votes_observed",
+                                               attribution_votes) >= attribution_votes)
+                    if (failure and len(current) > 1 and not unavailable
+                            and not is_permanent_script_failure(batch_attempts)):
+                        midpoint = len(current) // 2
+                        print(f"  Attribution batch exhausted; subdividing "
+                              f"{len(current)} -> {midpoint} + {len(current) - midpoint}")
+                        work[0:0] = [current[:midpoint], current[midpoint:]]
+                        continue
+                    if collect_all_failures:
+                        # Preserve the incomplete pass when every attempt failed at the API.
+                        # Returned fallback rows need new diagnostics only for
+                        # disconnected leaves. Raised failures have no rows.
+                        if not failure and api_only:
+                            unavailable_passes.add("attribute")
+                        if failure:
+                            last = batch_attempts[-1] if batch_attempts else None
+                            exhausted = [(i, last) for i in range(len(current))]
+                        for position, attempt in exhausted:
+                            index, entry = current[position]
+                            if index in deterministic or (not failure and attempt is None):
+                                continue
+                            if (not failure and on_exhaustion == "keep"
+                                    and not new_named[position].get("attribution_unchecked")):
+                                continue
                             diagnostic_failures.append(build_failure_record(
-                                "attribute", index, entry["text"],
-                                last_attempt_for(index)))
+                                "attribute", index, entry["text"], attempt))
+                        if failure:
                             save("attribute_incomplete")
                             continue
-                        raise
-                    midpoint = len(current) // 2
-                    print(f"  Attribution batch exhausted; subdividing "
-                          f"{len(current)} -> {midpoint} + {len(current) - midpoint}")
-                    work[0:0] = [current[:midpoint], current[midpoint:]]
-                    continue
-                batch_attempts = attempts[attempt_start:]
-                if (exhausted and batch_attempts
-                        and all(attempt.get("outcome") == "api_error"
-                                for attempt in batch_attempts)):
-                    unavailable_passes.add("attribute")
-                    if not collect_all_failures:
-                        raise PassExhausted(
-                            "attribute LLM unavailable; refusing fallback output")
+                    elif unavailable:
+                        raise PassExhausted("attribute LLM unavailable; refusing fallback output") from failure
+                    elif failure:
+                        raise failure
+                    elif api_only:
+                        raise PassExhausted(f"attribution failed for a {len(current)}-entry batch")
                 for position, ((index, _), entry) in enumerate(
                         zip(current, new_named)):
                     if attribution_votes > 1 and position < len(vote_confidences):
@@ -4881,7 +4991,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             finish_step(2, "window", window_number, window_total, "speakers assigned")
             if progress:
                 progress.note_done(2)
-                print(progress.eta_line(2), flush=True)
+                print(progress.eta_line(2, requests=len(attempts)), flush=True)
     except PassExhausted as exc:
         elapsed_s["attribute"] = attr_base + time.time() - attr_start
         passes["attribute"] = {"elapsed_s": round(elapsed_s["attribute"], 3),
@@ -4897,7 +5007,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             "reason": str(exc),
             "attempts": attempts[in_flight["attempt_start"]:][-20:]})
         emit_manifest("failed", failed_pass="attribute")
-        if "LLM unavailable" in str(exc):
+        if on_exhaustion != "fail" and "LLM unavailable" in str(exc):
             raise RuntimeError(str(exc)) from exc
         raise
     elapsed_s["attribute"] = attr_base + time.time() - attr_start
@@ -4978,7 +5088,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             part += 1
             announce_step(3, "window", window_number, window_total, part)
             if progress:
-                progress.note_call_started()
+                progress.note_call_started(3)
             new_annotated = instruct_batch(
                 client, model_name, batch, request_params, neighbor_contexts=contexts,
                 exhaustion_sink=exhausted,
@@ -5024,10 +5134,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         finish_step(3, "window", window_number, window_total, "delivery notes written")
         if progress:
             progress.note_done(3)
-            print(progress.eta_line(3), flush=True)
+            print(progress.eta_line(3, requests=len(attempts)), flush=True)
             instruction_progress_reported = True
     if progress and not instruction_progress_reported:
-        print(progress.eta_line(3), flush=True)
+        print(progress.eta_line(3, requests=len(attempts)), flush=True)
     elapsed_s["instruct"] = inst_base + time.time() - inst_start
     passes["instruct"] = {"elapsed_s": round(elapsed_s["instruct"], 3),
                           "status": ("incomplete" if any(
@@ -5180,24 +5290,40 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
 
     ballots = []
     fallback = None
-    any_exhausted = False
-    for seed in vote_seeds(votes):
+    fallback_exhausted = []
+    outage_positions = set(range(len(frozen_batch)))
+    for vote_number, seed in enumerate(vote_seeds(votes), 1):
         sampled = replace(params, seed=seed, temperature=vote_temperature,
                           attribute_temperature=vote_temperature)
         sample_exhausted = []
         sample_kwargs = {**kwargs, "exhaustion_sink": sample_exhausted}
-        result = attribute_batch(client, model_name, frozen_batch, sampled,
-                                 roster, **sample_kwargs)
+        try:
+            result = attribute_batch(client, model_name, frozen_batch, sampled,
+                                     roster, **sample_kwargs)
+        except PassExhausted as exc:
+            # Later votes never ran, so the caller cannot treat this
+            # history as proof that every vote was offline.
+            exc.votes_observed = vote_number
+            raise
+        # A reply for a leaf in any vote rules out an outage for that leaf,
+        # even when the first fallback supplies the rows we keep.
+        outage_positions.intersection_update(
+            item[0] for item in sample_exhausted if isinstance(item, tuple) and item[1] is not None)
         if sample_exhausted:
-            any_exhausted = True
-            if fallback is None and result and len(result) == len(frozen_batch):
-                fallback = result
+            if fallback is None:
+                fallback_exhausted = sample_exhausted
+                if result and len(result) == len(frozen_batch):
+                    fallback = result
             continue
         if result and len(result) == len(frozen_batch):
             ballots.append(result)
     if not ballots:
-        if any_exhausted and kwargs.get("exhaustion_sink") is not None:
-            kwargs["exhaustion_sink"].append(True)
+        if kwargs.get("exhaustion_sink") is not None:
+            for item in fallback_exhausted:
+                # Preserve a plain exhaustion flag when no row details were supplied.
+                if isinstance(item, tuple) and item[0] not in outage_positions:
+                    item = (item[0], None)
+                kwargs["exhaustion_sink"].append(item)
         return (fallback, [0.0] * len(fallback)) if fallback else ([], [])
     if len(ballots) == 1:
         return ballots[0], [1.0] * len(ballots[0])
@@ -6204,11 +6330,12 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         refuse(blocker)
     if active_run_id is not None:
         from script_selection_binding import publish_generated_script
-        publish_generated_script(data_dir, args.active_book_token, args.input_file,
-                                 args.active_source_sha256, script_bytes,
-                                 expected_run_id=args.active_run_id,
-                                 complete_manifest=True,
-                                 before_replace=require_source_unchanged)
+        published = publish_generated_script(data_dir, args.active_book_token, args.input_file,
+                                             args.active_source_sha256, script_bytes,
+                                             expected_run_id=args.active_run_id,
+                                             complete_manifest=True,
+                                             before_replace=require_source_unchanged)
+        print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
     else:
         if args.batch_backup_output and os.path.exists(output_path):
             backup = backup_file_with_timestamp(output_path)
@@ -6222,10 +6349,11 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             manifest_bytes = json.dumps(
                 get_completed_three_pass_manifest(manifest, run_id, script_bytes),
                 ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
-            publish_active_cli_generation(
+            published = publish_active_cli_generation(
                 data_dir, script_bytes, args.input_file, publish_source_sha256,
                 expected_token=cli_token, before_replace=require_source_unchanged,
                 extra_replacements={manifest_rel: manifest_bytes})
+            print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
         else:
             atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
                               newline="\n", before_replace=require_source_unchanged)
