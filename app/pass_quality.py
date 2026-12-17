@@ -5685,14 +5685,52 @@ _REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡
 _REPLY_PAUSE = re.compile(
     r"(?:[?!？！]{1,2}[\s—–-]*|[—–-])?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 _SINGLE_PAUSE_DASH = re.compile(r"([—–-])\s*’")
-_SINGLE_NEIGHBOUR = re.compile(r"‘[?!？！][^‘’]*’")
+
+
+class _PauseNeighbour:
+    """A single-quoted neighbour span at a verified pause boundary."""
+
+    __slots__ = ("_source", "_start", "_end")
+
+    def __init__(self, source, start, end):
+        self._source = source
+        self._start = start
+        self._end = end
+
+    def start(self):
+        return self._start
+
+    def end(self):
+        return self._end
+
+    def span(self):
+        return self._start, self._end
+
+    def group(self, *groups):
+        if not groups or groups == (0,):
+            return self._source[self._start:self._end]
+        raise IndexError(groups)
+
+    def __getitem__(self, index):
+        if index != 0:
+            raise IndexError(index)
+        return self.group()
 
 
 def _get_pause_neighbour(source, start, end):
-    """Bound adjacent punctuation without assigning the next quote a role."""
-    if start >= 0 and end < len(source) and source[start] == "‘" and source[end] == "’":
-        return _SINGLE_NEIGHBOUR.match(source, end + 1)
-    return None
+    """Bound a single-quoted neighbour after a verified pause (#3305)."""
+    if (start < 0 or end + 2 >= len(source) or source[start] != "‘"
+            or source[end] != "’" or source[end + 1] != "‘"
+            or source[end + 2] not in "?!？！"):
+        return None
+    opener = end + 1
+    # Reuse the single-quote closer rule, anchored at the pause boundary,
+    # so an internal apostrophe or possessive does not end the neighbour.
+    closer = _find_single_quote_closer(
+        source, end + 2, _single_quote_span_limit(source, opener), "’", memo={})
+    if closer < 0:
+        return None
+    return _PauseNeighbour(source, opener, closer + 1)
 
 
 def _get_pause_row_texts(rows, regions):
@@ -5979,6 +6017,36 @@ def _get_pause_sequence(source, spans):
     return [(_get_compact_marks(text) or text, name) for text, name in pieces]
 
 
+def _get_joined_pause_spelling(text, source, left, right, neighbour):
+    """Consume a pause spelling at the start of a joined worded row (#3305).
+
+    A retained single-quote pair must be kept whole or dropped whole. The
+    neighbour pair follows the same rule at its own boundary. Returns the
+    text after the pause spelling, with a whole neighbour pair removed, or
+    None when either boundary is not a whole pair.
+    """
+    body = source[left + 1:right]
+    if text.startswith(source[left]):
+        spelling = source[left:right + 1]
+        if not text.startswith(spelling):
+            return None
+        rest = text[len(spelling):]
+    elif text.startswith(body):
+        rest = text[len(body):]
+    else:
+        return None
+    opener, closer = source[neighbour.start()], source[neighbour.end() - 1]
+    if rest.startswith(opener):
+        end = _find_single_quote_closer(
+            rest, 1, _single_quote_span_limit(rest, 0), closer, memo={})
+        if end < 0:
+            return None
+        rest = rest[end + 1:]
+    elif rest.startswith(closer) or rest.endswith(closer):
+        return None
+    return rest
+
+
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     """Consume each reply mark once, in source order at its word position."""
     def folded(text):
@@ -6123,6 +6191,7 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
             # optional narration interleaved. Keep the single turn exact
             # even when a neighbour used the ordinary punctuation rules.
             left, right = next(positions)
+            joined = False
             if 0 <= left and right < len(source) and source[left] == "‘":
                 if offsets[index] == offsets[index + 1]:
                     # A retained pair bounds its entire body, including a
@@ -6134,17 +6203,23 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                         mark = body
                     elif count == 1:
                         mark = literal
+                elif neighbour := _get_pause_neighbour(source, left, right):
+                    # With no partition, a complete adjacent quote can
+                    # account for the words in this one joined row. Keep
+                    # each quote pair whole or dropped as a whole; leave
+                    # the neighbour's punctuation to the ordinary gate.
+                    if _get_joined_pause_spelling(texts[index], source, left, right,
+                                                  neighbour) is None:
+                        return index
+                    joined = True
+                    mark = body
                 if _get_compact_marks(mark) != _get_compact_marks(body):
                     return index
             # A later quote with the same words cannot license this row.
             if rows[index].get("type") == "SPOKEN":
                 start, stop = offsets[index], offsets[index + 1]
                 if stop > start and (stop >= len(narration) or narration[stop] != narration[start]):
-                    # With no partition, a complete adjacent quote can
-                    # account for the words in this one joined row.
-                    neighbour = _get_pause_neighbour(source, left, right)
-                    if (regions or left != 0 or not neighbour or neighbour.end() != len(source)
-                            or texts[index] != body + neighbour[0][1:-1]):
+                    if not joined:
                         return index
             cursor = index + 1
             expected, actual = punctuation(body), punctuation(mark)
