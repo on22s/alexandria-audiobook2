@@ -5932,6 +5932,140 @@ def _recovery_boundary_guard(snapshot):
     return guard
 
 
+_SKIP_ELISION = re.compile(r"(?:[OdDlLjnscmt]|qu)")
+_SKIP_ENDING = re.compile(r"(?ai:s|t|re|ve|ll|d|m)")
+
+
+def _is_skip_word_apostrophe(word, index):
+    stem, tail = word[:index], word[index + 1:]
+    # Check the base of the preceding letter without changing the saved text.
+    left = len(stem) - 1
+    while left >= 0 and unicodedata.category(stem[left]).startswith("M"):
+        left -= 1
+    if left < 0 or not tail:
+        return False
+
+    before, after = stem[left], tail[0]
+    if any(not c.isalpha() or not unicodedata.name(c, "").startswith(("LATIN ", "GREEK ", "CYRILLIC "))
+           for c in (before, after)):
+        return False
+
+    # A combining mark cannot end an ASCII suffix, but the complete
+    # grapheme can still start an elided name such as O'Ṫoole.
+    return bool((_SKIP_ENDING.fullmatch(tail) and unicodedata.name(before).startswith("LATIN "))
+                or _SKIP_ELISION.fullmatch(stem))
+
+
+# Skip may save unmarked text as one narration row (#3267). This is an allow
+# list, not a list of quote look-alikes: any other character, in the source
+# or its NFKC form, keeps the gate's refusal. Dashes and line separators
+# other than LF can mark dialogue, so they are not on it.
+_SKIP_PLAIN_PUNCTUATION = frozenset(".,!?;:()\u2026")
+_SKIP_PLAIN_WHITESPACE = frozenset(" \t\n\r")
+_SKIP_APOSTROPHES = frozenset("'\u2019")
+_SKIP_LETTERS = ("Lu", "Ll", "Lt", "Lo")
+# Letters drawn like quote marks or dashes inside a run of their own
+# script, which the script rule below cannot see: the Latin saltillo pair,
+# the Canadian syllabics finals U+141E-U+142A (acute, grave, half rings,
+# double strokes, a horizontal stroke) and the Devanagari headstroke. A
+# look-alike from another script is the script rule's job; don't add it here.
+_SKIP_QUOTE_LIKE_LETTERS = frozenset(
+    "\ua78b\ua78c\ua8fb" + "".join(chr(code) for code in range(0x141E, 0x142B)))
+
+
+def _get_skip_char_kinds(text, *, composed=False):
+    """Classify each character for Skip: "plain", "apostrophe" or None.
+
+    A combining mark is plain only on a letter. In the composed form it must
+    also belong to its letter's script. A generic mark's name starts with
+    COMBINING, never a script, so one that NFKC could not fold into the
+    letter stays None."""
+    kinds = []
+    base = None
+    for index, char in enumerate(text):
+        category = unicodedata.category(char)
+        if category in ("Mn", "Mc"):
+            same_script = base and unicodedata.name(char, "").split(" ")[0] == base
+            kinds.append("plain" if base and (not composed or same_script) else None)
+            continue
+        if char in _SKIP_APOSTROPHES:
+            kind = "apostrophe"
+        elif ((category in _SKIP_LETTERS and char not in _SKIP_QUOTE_LIKE_LETTERS) or category == "Nd"
+              or char in _SKIP_PLAIN_WHITESPACE or char in _SKIP_PLAIN_PUNCTUATION):
+            kind = "plain"
+        elif char == "-":
+            # Only a hyphen inside a word: a letter (with any marks) before it
+            # and a letter after it.
+            after = text[index + 1:index + 2]
+            kind = "plain" if base and after and unicodedata.category(after) in _SKIP_LETTERS else None
+        else:
+            kind = None
+        base = unicodedata.name(char, "").split(" ")[0] if kind and category in _SKIP_LETTERS else None
+        kinds.append(kind)
+    return kinds
+
+
+def _is_unmarked_skip_source(source):
+    if not source.strip():
+        return False
+    for composed, text in ((False, source), (True, unicodedata.normalize("NFKC", source))):
+        # Classify every character before any word evidence. Even two
+        # apparent contractions can delimit speech across words.
+        kinds = _get_skip_char_kinds(text, composed=composed)
+        if None in kinds or kinds.count("apostrophe") > 1:
+            return False
+        start = 0
+        mark = None
+        for index, char in enumerate(text + " "):
+            if index < len(text) and kinds[index] == "apostrophe":
+                mark = index - start
+                continue
+            if char.isalnum() or unicodedata.category(char).startswith("M"):
+                continue
+            if mark is not None:
+                if not _is_skip_word_apostrophe(text[start:index], mark):
+                    return False
+                mark = None
+            start = index + 1
+    return _has_consistent_skip_scripts(unicodedata.normalize("NFC", source))
+
+
+def _get_skip_letter_script(char):
+    """Return a letter's script, the first word of its name, or None for Hangul jamo."""
+    name = unicodedata.name(char, "")
+    if name.startswith(("HANGUL ", "HALFWIDTH HANGUL ")) and not name.startswith("HANGUL SYLLABLE "):
+        return None
+    return name.split(" ")[0]
+
+
+def _has_consistent_skip_scripts(text):
+    """Check that each letter run is one script and each script has a word.
+
+    A letter of another script drawn like a quote mark or a dash (a Duployan
+    affix, CJK "one", a Runic twig) stands alone or sticks to a word of the
+    text's own script, or is doubled like a dash. Every script in the text
+    must therefore appear in a run of two or more different letters, and a
+    run must not mix scripts. Combining marks stay in their run but are not
+    counted; anything else ends it. Korean prose is written in syllables,
+    so a Hangul jamo letter refuses."""
+    has_word = {}
+    run = []
+    for char in text + " ":
+        category = unicodedata.category(char)
+        if category in _SKIP_LETTERS:
+            letter_script = _get_skip_letter_script(char)
+            if letter_script is None:
+                return False
+            run.append((letter_script, char))
+        elif run and not category.startswith("M"):
+            scripts = {letter_script for letter_script, _ in run}
+            if len(scripts) > 1:
+                return False
+            has_word[run[0][0]] = has_word.get(run[0][0], False) or len({char for _, char in run}) > 1
+            run = []
+    return all(has_word.values())
+
+
 def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                           *, pass_fallback=False, admission_selection=None,
                           admission_snapshot=None):
@@ -6038,6 +6172,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             policy = segment_controls["auto_quote_roles"]
             bracket_roles = get_bracket_roles(segment_controls.get("bracket_roles"))
             model_system = is_model_system_allowed(segment_controls)
+            unmarked_skip = False
             if admitted_records:
                 analyses = iter_chunk_quote_analyses(
                     [record["text"] for record in admitted_records], auto_quote_roles=policy or False,
@@ -6051,8 +6186,16 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
                            for r in marks["regions"] if r.get("text", "").strip()]
-            # The run's bracket choice (#2808), read and applied as generation
-            # does: the gate reads its view, and the saved rows carry the role.
+                # Skip itself authorizes one intact row for unmarked text
+                # (#3267). Never replace a split or a partially answered unit.
+                if (not marks["regions"] and not marks["initial_depth"] and not failed.get("entries")
+                        and (failed["chunk"] > 1 or not checkpoint.get("segmented"))
+                        and not is_marks_split_unvouched(chunk_analysis or marks)
+                        and _is_unmarked_skip_source(failed["source"])):
+                    entries = [{"type": "NARRATOR", "text": failed["source"]}]
+                    unmarked_skip = True
+            # The gate still reads the run's bracket choice (#2808). Only
+            # Skip's intact narration row bypasses the later role rewrite.
             system_analysis = chunk_analysis
             if model_system and isinstance(entries, list):
                 system_analysis = get_system_quote_analysis(
@@ -6091,7 +6234,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     "code": "unvouched_quote_split", "entry_number": 1,
                     "message": "The quote marks do not settle which text is speech."}]}}
             rows = [{"type": e["type"], "text": e["text"]} for e in entries]
-            if bracket_paragraphs:
+            if bracket_paragraphs and not unmarked_skip:
                 rows, _ = get_bracket_role_rows(
                     failed["source"], rows, bracket_paragraphs, origin="marks" if pass_fallback else "paste")
             if model_system:
@@ -6290,7 +6433,9 @@ async def generate_script_skip(request: SkipChunkRequest):
     decision cannot vouch for is refused instead (#2700). Pass 2: the batch's
     spoken lines are labelled UNKNOWN - the fallback the run refused to apply
     on its own because the LLM was unavailable, now applied by the user."""
-    checkpoint, admission_selection, admission_snapshot = await asyncio.to_thread(_require_failed_unit, request.chunk)
+    with translate_book_storage_errors():
+        checkpoint, admission_selection, admission_snapshot = await asyncio.to_thread(
+            _require_failed_unit, request.chunk)
     failed = checkpoint["failed"]
     if failed.get("pass") == "attribute":
         entries = [{"n": i, "speaker": "NARRATOR" if e.get("type") == "NARRATOR" else "UNKNOWN"}
@@ -6303,10 +6448,11 @@ async def generate_script_skip(request: SkipChunkRequest):
         # Pass 1: apply_manual_recovery builds the rows under the book lock,
         # from the same quote analysis it checks them against.
         entries = None
-    result = await asyncio.to_thread(apply_manual_recovery, entries, "narrated_as_is",
-                                     get_script_recovery_token(checkpoint), pass_fallback=True,
-                                      admission_selection=admission_selection,
-                                      admission_snapshot=admission_snapshot)
+    with translate_book_storage_errors():
+        result = await asyncio.to_thread(
+            apply_manual_recovery, entries, "narrated_as_is",
+            get_script_recovery_token(checkpoint), pass_fallback=True,
+            admission_selection=admission_selection, admission_snapshot=admission_snapshot)
     if not result["accepted"]:
         findings = result["report"].get("findings", [])
         # The unvouched check runs only after the gate passed (#2713).
