@@ -430,19 +430,40 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         for source in ("Nia waited by the door. The rain intensified.",
                        "The rain stopped.  Mara walked home.\n\nShe went inside.",
                        "We'll stop here.", "Zoë met Ștefan at the café.",
-                       "Room 12, floor 3: open (mostly) - at 9.30; really? Yes! Wait\u2026 then \u2013 or \u2014 go."):
+                       "Room 12, floor 3: open (mostly) at 9.30; really? Yes! Wait\u2026 then go."):
             with self.subTest(source=source):
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
 
+
+    def test_skip_refuses_dash_marked_dialogue_and_saves_plain_controls(self):
+        # Round 10 reproductions: a dash or a Unicode line separator can mark
+        # speech, so each keeps main's refusal with the files unchanged.
+        for source in ("Nia called: \u2014 Bring the rope. The shutters rattled.",
+                       "Nia turned.\u2028- Bring the rope.", "Nia turned.\u2029- Bring the rope.",
+                       "Nia called, \u2014Bring the rope.\u2014 and the shutters rattled.",
+                       "Nia waited \u2013 then left.", "Nia turned.\u2028She left.",
+                       "The well--known road was empty.", "The well - known road was empty.",
+                       "Nia waited (she was tired \u2014 very tired) and left."):
+            with self.subTest(source=source):
+                self._assert_missing_entries(source)
+                self.doCleanups()
+        # A hyphen inside a word, an explanatory colon and a parenthetical
+        # aside still save exactly.
+        for source in ("The well-known road was empty.", "Mira said nothing: the house was empty.",
+                       "Mira waited (she was tired) and left."):
+            with self.subTest(source=source):
+                self._assert_saved_and_published(*self._failed_segment(source), source)
+                self.doCleanups()
 
 class SkipAllowListTests(unittest.TestCase):
     # An independent copy of the allow list in #3267, by Unicode category.
     @staticmethod
     def _is_allowed(char):
         category = unicodedata.category(char)
-        return (category in ("Lu", "Ll", "Lt", "Lo", "Nd", "Zs", "Zl", "Zp", "Mn", "Mc")
-                or char in "\t\n\r\f\v.,!?;:-()\u2026\u2013\u2014'\u2019")
+        # The hyphen is allowed only inside a word (tested separately).
+        return (category in ("Lu", "Ll", "Lt", "Lo", "Nd", "Mn", "Mc")
+                or char in " \t\n\r.,!?;:-()\u2026'\u2019")
 
     def test_every_rejected_bmp_character_keeps_the_refusal(self):
         # Walk the whole BMP, so the next quote look-alike cannot slip in:
@@ -488,4 +509,12 @@ class SkipAllowListTests(unittest.TestCase):
             self.assertTrue(script._is_unmarked_skip_source(source), source)
         for source in ("The log reads it\u0313Stop now.", "Nia called\u0315Bring it.", "Rene\u0301\u0323 waited.",
                        "Nia waited \u0301there.", "\u0301Nia waited."):
+            self.assertFalse(script._is_unmarked_skip_source(source), source)
+
+    def test_a_hyphen_is_plain_only_between_two_letters(self):
+        for source in ("The well-known road.", "Zoe\u0308-Ann waited.", "\u00c9le-de-ville waited."):
+            self.assertTrue(script._is_unmarked_skip_source(source), source)
+        for source in ("-Bring the rope.", "Nia waited.\n- Bring the rope.", "Nia waited.\n\t-Bring it.",
+                       "The well--known road.", "The well -known road.", "The well- known road.",
+                       "The road was well-", "A 12-year wait.", "The north-12 road.", "Nia (-) waited."):
             self.assertFalse(script._is_unmarked_skip_source(source), source)

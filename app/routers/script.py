@@ -5958,15 +5958,14 @@ def _is_skip_word_apostrophe(word, index):
 
 # Skip may save unmarked text as one narration row (#3267). This is an allow
 # list, not a list of quote look-alikes: any other character, in the source
-# or its NFKC form, keeps the gate's refusal.
-_SKIP_PLAIN_PUNCTUATION = frozenset(".,!?;:-()\u2026\u2013\u2014")
-_SKIP_PLAIN_CONTROLS = frozenset("\t\n\r\f\v")
+# or its NFKC form, keeps the gate's refusal. Dashes and line separators
+# other than LF can mark dialogue, so they are not on it.
+_SKIP_PLAIN_PUNCTUATION = frozenset(".,!?;:()\u2026")
+_SKIP_PLAIN_WHITESPACE = frozenset(" \t\n\r")
 _SKIP_APOSTROPHES = frozenset("'\u2019")
 _SKIP_LETTERS = ("Lu", "Ll", "Lt", "Lo")
 # Letters drawn as an apostrophe or a raised half ring.
 _SKIP_QUOTE_LIKE_LETTERS = frozenset("\ua78b\ua78c\u1421\u1422\u1423")
-# A dash that opens a line can introduce dialogue.
-_SKIP_DIALOGUE_DASH = re.compile(r"^[^\S\n]*[-\u2013\u2014]", re.MULTILINE)
 
 
 def _get_skip_char_kinds(text, *, composed=False):
@@ -5978,7 +5977,7 @@ def _get_skip_char_kinds(text, *, composed=False):
     letter stays None."""
     kinds = []
     base = None
-    for char in text:
+    for index, char in enumerate(text):
         category = unicodedata.category(char)
         if category in ("Mn", "Mc"):
             same_script = base and unicodedata.name(char, "").split(" ")[0] == base
@@ -5987,9 +5986,13 @@ def _get_skip_char_kinds(text, *, composed=False):
         if char in _SKIP_APOSTROPHES:
             kind = "apostrophe"
         elif ((category in _SKIP_LETTERS and char not in _SKIP_QUOTE_LIKE_LETTERS) or category == "Nd"
-              or category in ("Zs", "Zl", "Zp") or char in _SKIP_PLAIN_CONTROLS
-              or char in _SKIP_PLAIN_PUNCTUATION):
+              or char in _SKIP_PLAIN_WHITESPACE or char in _SKIP_PLAIN_PUNCTUATION):
             kind = "plain"
+        elif char == "-":
+            # Only a hyphen inside a word: a letter (with any marks) before it
+            # and a letter after it.
+            after = text[index + 1:index + 2]
+            kind = "plain" if base and after and unicodedata.category(after) in _SKIP_LETTERS else None
         else:
             kind = None
         base = unicodedata.name(char, "").split(" ")[0] if kind and category in _SKIP_LETTERS else None
@@ -5998,7 +6001,7 @@ def _get_skip_char_kinds(text, *, composed=False):
 
 
 def _is_unmarked_skip_source(source):
-    if not source.strip() or _SKIP_DIALOGUE_DASH.search(source):
+    if not source.strip():
         return False
     for composed, text in ((False, source), (True, unicodedata.normalize("NFKC", source))):
         # Classify every character before any word evidence. Even two
