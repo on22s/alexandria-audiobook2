@@ -2361,7 +2361,9 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_straight_or_mixed_elided_word_does_not_open_a_quote_around_a_later_pause(self):
         # #3322: the unclosed-word rule covers the straight mark too, with either kind of pause.
-        for lead in ("'Scuse me.", "'Ello there.", "'Fraid so.", "'Ello. 'Hi,' she said.", "‘Ello there."):
+        # A closer of the other kind (`‘Ello there,'`) does not close it, as in the scanner.
+        for lead in ("'Scuse me.", "'Ello there.", "'Fraid so.", "'Ello. 'Hi,' she said.", "‘Ello there.",
+                     "‘Ello there,' she said.", "'Ello there,’ she said."):
             for pause in ("'…?'", "'—…'", "‘…?’"):
                 for system in (False, True):
                     with self.subTest(lead=lead, pause=pause, system=system):
