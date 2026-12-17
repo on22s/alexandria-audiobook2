@@ -1189,6 +1189,89 @@ class AutoQuoteGateTests(unittest.TestCase):
                     saved = self.assert_worker_prefix(chunks, edited, system=True, exact=False)
                     self.assertIn(edited[2], saved)
 
+    def assert_pause_beside_next_quote(self, chunks, replies, systems=(False, True), *, last=None):
+        """Main accepts every reply here. Only a changed pause mark may refuse."""
+        for system in systems:
+            for middle, accepted, exact in replies:
+                rows = [{"type": "SPOKEN", "text": text} for text in ([middle] if isinstance(middle, str) else middle)]
+                first = chunks[0][1:-1] if chunks[0].startswith("“") else chunks[0]
+                batches = [[{"type": "SPOKEN", "text": first}], rows,
+                           last or [{"type": "SPOKEN", "text": chunks[2][1:-1]}]]
+                with self.subTest(middle=middle, system=system):
+                    self.assert_split_recovery(chunks, batches, 1, accepted, system, exact=accepted and exact)
+                    if accepted:
+                        saved, resolutions = self.get_worker_batches(chunks, batches, system=system)
+                        self.assertEqual(saved, batches)
+                        self.assert_worker_recovery(chunks, saved, resolutions, exact=exact)
+
+    def test_pause_marks_end_where_the_next_quote_begins(self):
+        # R40-R47: the next quote's delimiters, apostrophes, padding and
+        # sign are the ordinary gate's to judge. Only the pause's own
+        # marks, at the pause's own position, can refuse a reply.
+        def changed(rest):
+            return [("…" + rest, False, False), ("…–" + rest, False, False), ("—…" + rest, False, False),
+                    ("‘…—" + rest, False, False)]
+
+        for chunks, systems, replies in (
+                # Without SYSTEM, main presegments these two chunks. The
+                # pause alone moves them to the model, so R23/R26 applies.
+                (["“Watch closely.”", "‘…—’‘?’“Lift it.”", "“Lift it.”"], (True,),
+                 [("…—?Lift it.", True, False), *changed("?Lift it.")]),
+                (["“Watch closely.”", "‘…—’‘?!…’“Lift it.”", "“Lift it.”"], (True,),
+                 [("‘…—’‘?!…’Lift it.", True, True), ("…—?!…Lift it.", True, False), *changed("?!…Lift it.")]),
+                (["“Watch closely.”", "‘…—’‘?Lift it.’", "“Lift it.”"], (False, True),
+                 [("…—?Lift it.", True, False), *changed("?Lift it.")]),
+                (["“Count the lamps.”", "‘…—’‘?Don’t lift it.’", "“Bring them here.”"], (False, True),
+                 [("…—?Don’t lift it.", True, False), *changed("?Don’t lift it.")]),
+                (["“Count the lamps.”", "‘…—’‘?Jo’s turn.’", "“Bring them here.”"], (False, True),
+                 [("…—?Jo’s turn.", True, False)]),
+                (["“Count the lamps.”", "‘…—’‘?Turn it.’", "“Bring them here.”"], (False, True),
+                 [("…—‘?Turn it.’", True, False), ("‘…—’?Turn it.", True, False), ("…—Turn it.", True, False),
+                  ("…—?!Turn it.", True, False), ("‘…—’‘?Turn it.", True, False), ("‘…—’?Turn it.’", True, False),
+                  *changed("?Turn it.")]),
+                (["“Watch the lamps.”", "‘ …— ’‘?The lamps flicker.’", "“Bring them in.”"], (False, True),
+                 [("…—?The lamps flicker.", True, False), (" …— ?The lamps flicker.", True, False),
+                  *changed("?The lamps flicker.")]),
+                (["“Watch the lamps.”", "‘…—’‘?!…Lift it.’", "“Bring them in.”"], (False, True),
+                 [("…—Lift it.", True, False), ("…—!Lift it.", True, False), ("‘…—’Lift it.", True, False),
+                  *changed("Lift it.")]),
+        ):
+            with self.subTest(chunk=chunks[1]):
+                self.assert_pause_beside_next_quote(chunks, replies, systems)
+
+    def test_carried_pause_leaves_the_complete_pause_its_own_mark(self):
+        # R45: a consumed cut half and the carried speech around it cannot
+        # spend the complete pause's mark on the next quote.
+        tail = [{"type": "SPOKEN", "text": "!’"}, {"type": "NARRATOR", "text": "The port light faded."}]
+        for chunks, last, replies in (
+                (["‘…", "—’‘…—’‘?Owners’ lamps flicker.’‘…", "!’ The port light faded."], tail,
+                 [("—’‘…—’‘?Owners’ lamps flicker.’‘…", True, True), ("—’…—?Owners’ lamps flicker.‘…", True, False),
+                  (["—’", "…—?Owners’ lamps flicker.", "‘…"], True, False),
+                  ("—’…?Owners’ lamps flicker.‘…", False, False), ("—’…–?Owners’ lamps flicker.‘…", False, False),
+                  ("—’—…?Owners’ lamps flicker.‘…", False, False)]),
+                (["‘…", "—’‘…—’‘?Owners’ lamps flicker.’", "“Bring them in.”"], None,
+                 [("—’…—?Owners’ lamps flicker.", True, False), ("—’…—Owners’ lamps flicker.", True, False),
+                  ("—’…?Owners’ lamps flicker.", False, False)]),
+                (["‘…", "—’‘…—’‘?!…Lift it.’", "“Bring them in.”"], None,
+                 [("—’‘…—’Lift it.", True, False), ("—’‘…—’?!…Lift it.", True, False),
+                  ("—’…—Lift it.", True, False), ("—’‘…—Lift it.", False, False), ("—’‘…–’Lift it.", False, False)]),
+        ):
+            with self.subTest(chunk=chunks[1]):
+                self.assert_pause_beside_next_quote(chunks, replies, last=last)
+
+    def test_sign_after_a_lone_pause_is_the_pauses_own(self):
+        # With no later mark in the source, a sign after the pause changes
+        # the pause itself.
+        chunks = ["“Watch the lamps.”", "‘…—’ The door shut.", "“Bring them in.”"]
+        for system in (False, True):
+            for pause, accepted in (("…—", True), ("…—?", False), ("…—!", False)):
+                batches = [[{"type": "SPOKEN", "text": "Watch the lamps."}],
+                           [{"type": "SPOKEN", "text": pause}, {"type": "NARRATOR", "text": "The door shut."}],
+                           [{"type": "SPOKEN", "text": "Bring them in."}]]
+                with self.subTest(pause=pause, system=system):
+                    # The verified pause also restores exactly; main has no pause rule.
+                    self.assert_split_recovery(chunks, batches, 1, accepted, system)
+
     def test_retained_single_pause_keeps_the_dash_beside_a_second_pause(self):
         pair = [{"type": "SPOKEN", "text": text} for text in ("“–...”", "‘…—’")]
         chunk = "“–...”‘…—’ 黒猫が来た。"

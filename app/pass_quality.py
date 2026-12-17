@@ -5776,6 +5776,7 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
         gaps.append(text[pos:])
         matches.append((index, None))
     words = pos = 0
+    early = set()
     for (index, run), count in zip(matches, _get_pause_word_counts(gaps), strict=True):
         words += count
         if run is None:
@@ -5810,31 +5811,47 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
         # Match the exact ordered source sequence first. Read each row's
         # literal marks at this word position, not its runs, so a dash or
         # stop at a run edge keeps its place. A row holds whole pieces.
+        # Marks after the last pause's own belong to the next quote, and
+        # the ordinary gate alone judges them (R40). An unmatched ellipsis
+        # that could continue the pause's spelling keeps the full comparison.
         split, rest = deque(), deque(pieces)
+        needed = max((i + 1 for i, (_, _, own) in enumerate(pieces) if own), default=0)
         for index, raw in runs[words]:
             literal, pos = " ".join(unicodedata.normalize("NFKC", raw).split()), 0
             while rest and pos < len(literal):
-                piece, body = rest[0]
+                piece, body, mine = rest[0]
                 if literal[pos] == " ":
                     # A reply may add a space. It must keep the source's.
                     pos += 1
                     if piece == " ":
                         rest.popleft()
                     continue
-                if piece == " " or not literal.startswith(piece, pos):
+                # A single-curly pause may keep both of its own delimiters.
+                kept = mine == "‘" and re.compile("‘ ?" + re.escape(piece) + " ?’").match(literal, pos)
+                if piece == " " or not (kept or literal.startswith(piece, pos)):
                     break
                 rest.popleft()
-                pos += len(piece)
+                pos = kept.end() if kept else pos + len(piece)
                 if body:
                     split.append((index, body, False))
             if pos != len(literal):
+                # Only a source mark after the pause can own a changed one.
+                complete = needed < len(pieces) and len(pieces) - len(rest) >= needed
                 break
             if rest and rest[0][0] == " ":
                 # A row boundary also separates the two members.
                 rest.popleft()
         else:
-            if not rest and split:
-                marks[words] = split
+            complete = len(pieces) - len(rest) >= needed
+        if complete and rest and needed:
+            last = pieces[needed - 1][0]
+            if any(body and text.startswith(last[-size:])
+                   for text, body, _ in rest for size in range(1, len(last) + 1)):
+                complete = False
+            else:
+                early.add(words)
+        if complete and split:
+            marks[words] = split
     for words, joins in adjacent.items():
         original = [body for body in (tails.get(words), *windows[words], heads.get(words)) if body]
         if len(original) != joins + 1 or len(marks[words]) >= len(original):
@@ -5855,7 +5872,7 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
         else:
             if len(split) == len(original):
                 marks[words] = split
-    return offsets, marks
+    return offsets, marks, early
 
 
 def _get_pause_word_roles(regions):
@@ -5892,6 +5909,7 @@ def _get_pause_windows(source, required, pos, heads):
     adjacent = Counter()
     spans = defaultdict(list)
     gaps = []
+    first = pos
     for start, end in required:
         for match in _REPLY_ELLIPSIS.finditer(source, pos, start):
             gaps.append((source[pos:match.start()], None))
@@ -5918,23 +5936,27 @@ def _get_pause_windows(source, required, pos, heads):
         index += 1
     sequences = {}
     for words, found in spans.items():
-        sequences[words] = _get_pause_sequence(source, found)
+        sequences[words] = _get_pause_sequence(source, found, first)
     return windows, adjacent, {words: pieces for words, pieces in sequences.items() if pieces}
 
 
-def _get_pause_sequence(source, spans):
+def _get_pause_sequence(source, spans, first=0):
     """Label every source character at one word offset, in order.
 
     The sequence runs from the last word before the first pause to the first
     word after the last one. Quote delimiters are dropped and a space is
-    kept as " ". Each piece is (compact marks, its mark or None).
+    kept as " ". Each piece is (compact marks, its mark or None, and the
+    opening delimiter of the pause it belongs to, or False for any other
+    piece). A consumed cut half before
+    ``first`` is not part of it (R45).
     """
     lo, hi = max(0, spans[0][0]), min(len(source), spans[-1][1] + 1)
-    while lo and not source[lo - 1].isalnum():
+    while lo > first and not source[lo - 1].isalnum():
         lo -= 1
     while hi < len(source) and not source[hi].isalnum():
         hi += 1
     delimiters = {pos for span in spans for pos in span}
+    own = {start for start, _ in spans}
     owners = {}
     for start, end in spans:
         owners.update(dict.fromkeys(range(start + 1, end), (start, source[start + 1:end])))
@@ -5949,18 +5971,20 @@ def _get_pause_sequence(source, spans):
         if owner:
             # One piece per mark, so a row boundary cannot cut it.
             if owner == last:
-                pieces[-1] = (pieces[-1][0] + char, owner[1])
+                pieces[-1] = (pieces[-1][0] + char, owner[1], owner)
             else:
-                pieces.append((char, owner[1]))
+                pieces.append((char, owner[1], owner))
         elif char.isspace():
             if pieces and pieces[-1][0] != " ":
-                pieces.append((" ", None))
+                pieces.append((" ", None, None))
         elif char not in _QUOTE_DELIMITERS and pos not in delimiters:
-            pieces.append((char, None))
+            pieces.append((char, None, None))
         last = owner
     while pieces and pieces[-1][0] == " ":
         pieces.pop()
-    return [(_get_compact_marks(text) or text, name) for text, name in pieces]
+    return [(_get_compact_marks(text) or text, name,
+             bool(owner) and owner[0] in own and (owner[0] < 0 or source[owner[0]]))
+            for text, name, owner in pieces]
 
 
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):
@@ -6054,7 +6078,7 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
 
     narration, heads, tails = _get_pause_word_roles(regions)
     windows, adjacent, sequences = _get_pause_windows(source, required, first, heads)
-    offsets, marks = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
+    offsets, marks, early = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
     positions = iter(required)
     compact_rows = {}
     cursor = int(first and not texts[0].strip())
@@ -6063,10 +6087,20 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
             continue
         candidates = marks[words]
         count = len(window) - window.count(None)
+        # A neighbour's ellipsis is a separate source mark beside the
+        # pauses. Without one, the attached mark is a pause's own (R45).
+        # A reply that matched only through the pauses has none after them.
+        pieces = sequences.get(words)
+        if pieces:
+            own = [i for i, (_, _, mine) in enumerate(pieces) if mine]
+            beside = (any(body and not mine for _, body, mine in pieces[:own[0]]),
+                      words not in early and any(body and not mine for _, body, mine in pieces[own[-1] + 1:]))
+        else:
+            beside = (True, True)
         # Reserve a neighbouring quote's own ellipsis. If a single mark
         # could still be part of that worded row, it cannot prove a pause.
         for before, attached in ((True, tails.get(words)), (False, heads.get(words))):
-            if not attached or not candidates:
+            if not attached or not candidates or not beside[not before]:
                 continue
             if before and window[0] is None:
                 window = window[1:]
@@ -6121,9 +6155,11 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                 if _get_compact_marks(mark) != _get_compact_marks(body):
                     return index
             # A later quote with the same words cannot license this row.
+            # Words after the pause belong to the next turn, which the
+            # ordinary gate judges (R40).
             if rows[index].get("type") == "SPOKEN":
-                start, stop = offsets[index], offsets[index + 1]
-                if stop > start and (stop >= len(narration) or narration[stop] != narration[start]):
+                start = offsets[index]
+                if words > start and (words >= len(narration) or narration[words] != narration[start]):
                     return index
             cursor = index + 1
             expected, actual = punctuation(body), punctuation(mark)
