@@ -614,10 +614,15 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(main_shape(error), report)
                 self.assertTrue(capabilities.is_unknown_envelope_report(report))
-        # A readable v1 schema is legacy, not an unknown envelope.
+        # A readable v1 schema is legacy, not an unknown envelope, even when
+        # both endpoint bodies are unreadable (their rows name the endpoint).
         valid = capabilities.build_capability_report("http://fixture", schema())
-        self.assertTrue(capabilities.is_legacy_capability_report(valid))
-        self.assertFalse(capabilities.is_unknown_envelope_report(valid))
+        unreadable = capabilities.build_capability_report("http://fixture", {"named_endpoints": {
+            "/generate_custom_voice": {"parameters": None}, "/generate_voice_clone": {"parameters": None}}})
+        self.assertEqual(["unknown", "unknown"], [row["status"] for row in unreadable["operations"].values()])
+        for report in (valid, unreadable):
+            self.assertTrue(capabilities.is_legacy_capability_report(report))
+            self.assertFalse(capabilities.is_unknown_envelope_report(report))
 
     def test_two_unsupported_design_aliases_are_declared_without_conflict(self):
         base = design_parameters(include_optional=False)
