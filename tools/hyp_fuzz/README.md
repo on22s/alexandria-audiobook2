@@ -1,0 +1,64 @@
+# HypoFuzz runs over the property tests
+
+`run.sh` runs Hypothesis's coverage-guided fuzzer (`hypothesis fuzz`) over every
+`app/tests/test_*.py` module that imports `hypothesis`, then replays what it found
+so each failure prints shrunk and reproducible.
+
+This is an occasional, local run. It is not part of CI and changes nothing in the
+repository's test settings: the unit suite keeps `tests/hypothesis_profile.py`
+(derandomized, no example database).
+
+## Run it
+
+```bash
+tools/hyp_fuzz/run.sh fuzz                       # 30 minutes, 2 fuzz processes, HEAD
+tools/hyp_fuzz/run.sh fuzz --budget 10m --ref origin/main
+tools/hyp_fuzz/run.sh fuzz -- tests/test_property_dialogue_spans.py   # one module
+tools/hyp_fuzz/run.sh replay /var/tmp/aa2-hypfuzz-results/<run>       # no new fuzzing
+tools/hyp_fuzz/run.sh selftest                   # planted bug, about 3 minutes
+```
+
+What a run does:
+
+1. Builds (once) a Python 3.11 venv under `/var/tmp/aa2-hypfuzz-venv/` from
+   `app/requirements-hypfuzz.txt`. HypoFuzz needs Hypothesis 6.171 or later, and
+   those releases need Python 3.11, so it cannot use `app/env` (Python 3.10,
+   Hypothesis 6.168.5). Never install it into `app/env`.
+2. Copies the tracked files of the chosen commit (`git archive`, without
+   `ab_test_runtime/`) into a scratch tree and adds `conftest_fuzz.py` there as
+   `app/conftest.py`. That file registers the `fuzz` profile (example database,
+   not derandomized) and the `replay` profile. Uncommitted changes are not fuzzed.
+3. Runs `hypothesis fuzz` at nice 19 for the budget, then stops it.
+4. Replays the saved database with pytest under the `replay` profile (explicit,
+   reuse and shrink phases only), records each failing example, and calls the
+   same example under `app/env` (`appenv_check.py`).
+5. Writes `report.md`: each failing test, its shrunk example, the error, and
+   whether the example also fails under `app/env`.
+
+The scratch tree is removed on exit and on SIGINT, SIGTERM and SIGHUP. Results
+stay in `/var/tmp/aa2-hypfuzz-results/<UTC time>-<commit>/`: `meta.json`,
+`fuzz.log`, `db/` (the example database) and one `replay-<UTC time>/` folder per
+replay (`report.md`, `replay.log`, `examples/`, `appenv/`).
+
+Limits: at most 3 fuzz processes (`AA2_HYPFUZZ_MAX_PROCS`), and the run stops
+early when available memory drops below 14 GB (`AA2_HYPFUZZ_MIN_AVAIL_GB`). GPU
+variables are emptied for everything it starts.
+
+## Read the report
+
+"Fails under app/env" means the same arguments fail the test body under CI's
+Python and Hypothesis. It does not say whether CI's own derandomized examples
+reach that input.
+
+Each failure is either a product bug or a test that is too strict. Decide which
+before filing:
+
+- **Product bug:** the code breaks an invariant the test states, and the
+  behaviour reaches users. Example: #3413, where a persona alias chooses one of
+  two voice entries that differ only by accent, against the test's stated rule.
+- **Test defect:** the code is right and the test's oracle leaves something out.
+  Example: #3414, where the test said a speaker got no voice, but
+  `tts.get_resolved_speaker` resolves it at render time.
+
+Check the example against the real production path, not only the test's helper,
+and file either kind as an issue with the shrunk example.
