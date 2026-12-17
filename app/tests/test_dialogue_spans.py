@@ -7275,15 +7275,15 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         "she whispered.", "they cried!", "he added?", "she said. Noor left.", "répondit-elle.",
         "dit-il.", "demanda-t-elle.", "dirent-ils.", "répondirent-elles.",
     )
-    _REPLY_LEAD = '"Ah\n"r" Yes," Delia said. "Wait by the sluice.\n\n"The “padlock" '
+    _REPLY_LEAD = '"Ah\n"r" Yes," Delia said. "Wait by the sluice.\n\n"The “padlock"'
     _ANCHORS = '\n\n"One." "Two." "Three." "Four." "Five."'
 
-    def _read_split(self, report, reply):
+    def _read_split(self, report, reply, separator=" "):
         """The map, spans and cuts for one report and one reply paragraph."""
         from generate_script import _safe_cut_points
 
         quote, _, tail = reply.partition('" ')
-        source = f"{self._REPLY_LEAD}{report}\n\n{reply}"
+        source = f"{self._REPLY_LEAD}{separator}{report}\n\n{reply}"
         rows = [dict(text=t, speaker="MIKA", type="SPOKEN") for t in
                 ("The “padlock", report, quote[1:].rstrip('"'), tail)]
         return (apply_source_narration(mark_entries(rows, source, "paired_quotes")),
@@ -7291,18 +7291,18 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 spoken_spans(source, "paired_quotes", strip_edges=False),
                 _safe_cut_points(source, "paired_quotes"), _safe_cut_points(source + self._ANCHORS))
 
-    def _assert_keeps_main(self, report, reply):
-        actual = self._read_split(report, reply)
+    def _assert_keeps_main(self, report, reply, separator=" "):
+        actual = self._read_split(report, reply, separator)
         self.assertEqual("MIKA", actual[0][0][1]["speaker"])
         # Main's whole result: the mixed span is not split.
         with patch.object(dialogue_spans, "_is_mixed_reprise_close", return_value=False, create=True):
-            self.assertEqual(self._read_split(report, reply), actual)
+            self.assertEqual(self._read_split(report, reply, separator), actual)
 
     def _assert_releases(self, report, reply):
         actual = self._read_split(report, reply)
         self.assertEqual("NARRATOR", actual[0][0][1]["speaker"])
         self.assertEqual("NARRATOR", actual[1]["entries"][1]["speaker"])
-        end = len(self._REPLY_LEAD) + len(report)
+        end = len(self._REPLY_LEAD) + 1 + len(report)
         for cuts in actual[-2:]:
             self.assertEqual([end, end + 1], [c for c in cuts if c in (end, end + 1)])
 
@@ -7315,6 +7315,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                     self._assert_keeps_main("they asked.", f"{quote} {tail}")
             with self.subTest(end="report", tail=tail):
                 self._assert_keeps_main(tail, '"Steady!" she said.')
+        # The report follows the close after exactly one space.
+        for separator in ("\n", "\t", "  ", "\u00a0"):
+            with self.subTest(end="report", separator=separator):
+                self._assert_keeps_main("she said.", '"Steady!" she said.', separator)
 
     def test_reply_release_with_a_tabled_pronoun_and_verb(self):
         for report, reply in (("they asked.", '"Steady!" she said.'), ("they asked.", '"Steady!" they asked.'),
