@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Inner stage of tools/api_fuzz/run.sh: start the scratch server under the
 # runtime guard, filter the schema, run Schemathesis, stop the server.
-# run.sh runs this inside `unshare -rn` when the machine allows it, so the
-# server and Schemathesis share a network namespace with only loopback.
-# Inputs come from the APIFUZZ_* variables run.sh exports. Exit 0 when the
-# stage finished (whatever Schemathesis found), 2 on a tool error.
+# run.sh runs this inside its bwrap sandbox (sandbox.py), so the server and
+# Schemathesis share a network namespace with only loopback, and the only
+# writable folder is the scratch folder. Inputs come from the APIFUZZ_*
+# variables run.sh exports; outputs go to APIFUZZ_OUT inside scratch. Exit 0
+# when the stage finished (whatever Schemathesis found), 2 on a tool error.
 set -euo pipefail
 
 server_pid=""
@@ -26,9 +27,6 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 out="$APIFUZZ_OUT" scratch="$APIFUZZ_SCRATCH" tree="$APIFUZZ_TREE"
-if [ "$APIFUZZ_NETNS" = 1 ]; then
-    ip link set lo up || { echo "api_fuzz: could not bring up loopback in the network namespace" >&2; exit 2; }
-fi
 port="$("$APIFUZZ_PY" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 cache="$scratch/cache"
 mkdir -p "$cache/hf" "$cache/torch" "$scratch/home" "$scratch/tmp" "$scratch/xdg/config" "$scratch/xdg/data" \
@@ -41,7 +39,7 @@ mkdir -p "$cache/hf" "$cache/torch" "$scratch/home" "$scratch/tmp" "$scratch/xdg
         HF_HOME="$cache/hf" XDG_CACHE_HOME="$cache" TORCH_HOME="$cache/torch" \
         HOME="$scratch/home" TMPDIR="$scratch/tmp" XDG_CONFIG_HOME="$scratch/xdg/config" \
         XDG_DATA_HOME="$scratch/xdg/data" XDG_STATE_HOME="$scratch/xdg/state" \
-        PYTHONPATH="$APIFUZZ_GUARD_DIR" PYTHONPYCACHEPREFIX="$cache/pycache" AA2_APIFUZZ_GUARD_LOG="$out/guard.jsonl" \
+        PYTHONPATH="$APIFUZZ_GUARD_DIR" PYTHONPYCACHEPREFIX="$cache/pycache" AA2_APIFUZZ_GUARD_LOG="$APIFUZZ_GUARD_LOG" \
         AA2_APIFUZZ_APP_DIR="$tree/app" AA2_APIFUZZ_GUARD_ARM="$scratch/guard.armed" AA2_APIFUZZ_LOCAL_DIR="$scratch" \
         ALEXANDRIA_DATA_DIR="$scratch/data" ALEXANDRIA_HOST=127.0.0.1 ALEXANDRIA_PORT="$port" \
         nice -n 19 "$APIFUZZ_PY" app.py
@@ -60,7 +58,7 @@ echo "api_fuzz: server PID $server_pid on $url ($((SECONDS - t0)) s); guard arme
 
 only=()
 [ -z "$APIFUZZ_PLAN" ] || only=(--only "$APIFUZZ_PLAN")
-"$APIFUZZ_PY" "$APIFUZZ_HELPER" filter "$out/openapi.json" "$out/routes.json" "$out/openapi_filtered.json" \
+"$APIFUZZ_PY" "$APIFUZZ_HELPER" filter "$out/openapi.json" "$APIFUZZ_IN/routes.json" "$out/openapi_filtered.json" \
     "$out/excluded_routes.txt" "${only[@]}" | tee "$out/filter.log"
 
 kept="$(sed -n 's/^excluded [0-9]* kept \([0-9]*\).*/\1/p' "$out/filter.log")"

@@ -9,7 +9,7 @@ Subcommands:
   filter   SCHEMA SCAN_JSON OUT_SCHEMA OUT_EXCLUDED [--only CHANGED_JSON]
   triage   NDJSON SERVER_LOG OUT_DIR [--routes J] [--guard L] [--st-rc RC] [--kept N] [key=value...]
                                              report.md + summary.json; exit 1 findings, 2 tool error
-  selftest                                   offline checks of filter and triage
+  selftest                                   offline checks of scan, filter, triage, guard and sandbox
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import os
 import pathlib
 import re
 import shlex
+import socket
 import subprocess  # nosec B404 - runs git with a fixed argument list
 import sys
 import tempfile
@@ -35,11 +36,10 @@ HTTP_METHODS = ("get", "post", "put", "delete", "patch", "head")
 GUARD_DIR = pathlib.Path(__file__).resolve().parent / "guard"
 
 
-def _load_guard():
-    """The runtime guard module, loaded by path so its one table of entry points is shared (Rule 15)."""
-    spec = importlib.util.spec_from_file_location("apifuzz_guard", GUARD_DIR / "apifuzz_guard.py")
+def _load_by_path(name: str, path: pathlib.Path):
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {GUARD_DIR / 'apifuzz_guard.py'}")
+        raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
     saved = sys.dont_write_bytecode
     sys.dont_write_bytecode = True  # never leave a __pycache__ in the checkout
@@ -50,6 +50,11 @@ def _load_guard():
     return module
 
 
+def _load_guard():
+    """The runtime guard module, loaded by path so its one table of entry points is shared (Rule 15)."""
+    return _load_by_path("apifuzz_guard", GUARD_DIR / "apifuzz_guard.py")
+
+
 def build_risky_calls(guard) -> re.Pattern:
     """The scan regex: every APP_ENTRY_POINTS name as text, then every PATTERN_ENTRY_POINTS regex."""
     parts = [re.escape(name) for name in guard.APP_ENTRY_POINTS]
@@ -58,6 +63,7 @@ def build_risky_calls(guard) -> re.Pattern:
 
 
 GUARD = _load_guard()
+SANDBOX = _load_by_path("apifuzz_sandbox", pathlib.Path(__file__).resolve().parent / "sandbox.py")
 # The exclusion rule lives here and in the guard's ENTRY_POINTS table, nowhere
 # else. A route is excluded when its handler, or any app function, class or
 # method it references (followed transitively across app modules: calls to
@@ -294,7 +300,7 @@ class AppIndex:
         if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
             try:
                 expr = ast.parse(expr.value, mode="eval").body
-            except SyntaxError:
+            except (SyntaxError, ValueError):  # ValueError: the string holds a NUL byte
                 return None
         if isinstance(expr, ast.Name):
             if expr.id in mod.classes:
@@ -532,6 +538,18 @@ def scan_app(app_dir: pathlib.Path) -> list[dict]:
     for name in sorted(index.mods):
         if name.startswith("routers."):
             routes += _scan_module(index, index.mods[name], f"app/routers/{name.split('.', 1)[1]}.py")
+    # A handler that other code calls as a function is a shared function: a change
+    # to it reaches more than its own route, so --changed-against falls back for it.
+    handlers = {(f"routers.{r['file'].removeprefix('app/routers/').removesuffix('.py')}", r["func"]) for r in routes}
+    callers = collections.defaultdict(set)
+    for name, mod in index.mods.items():
+        for unit in list(mod.units):
+            for ref in index.edges((name, unit)):
+                if ref[:2] in handlers and ref[:2] != (name, unit):
+                    callers[ref[:2]].add(f"{name}.{unit}")
+    for r in routes:
+        key = (f"routers.{r['file'].removeprefix('app/routers/').removesuffix('.py')}", r["func"])
+        r["called_by"] = sorted(callers.get(key, ()))
     return routes
 
 
@@ -602,6 +620,9 @@ def plan_changed(routes: list[dict], changed: dict[str, set[int]]) -> tuple[list
             outside = sorted(ln for ln in lines if not any(a <= ln <= b for a, b in spans.get(fname, ())))
             if outside:
                 reasons.append(f"{fname} changed outside a route handler (line {outside[0]})")
+    for r in selected:
+        if r.get("called_by"):
+            reasons.append(f"{r['file']}:{r['func']} is also called by {', '.join(r['called_by'])} (a shared function)")
     if not reasons and not selected:
         reasons.append("the diff changes no route handler")
     return selected, ("; ".join(reasons) if reasons else None)
@@ -1025,8 +1046,11 @@ def render_report(res: dict, meta: dict) -> str:
         lines += ["", "Operations Schemathesis could not test (each is also a finding):", ""]
         lines += [f"- `{u['operation']}` phase {u['phase']}: {u['error']}" for u in res["untested"]]
     lines += ["", f"Errored cases: {len(res['errored'])}", ""]
+    untested_ops = {u["operation"] for u in res.get("untested") or []}
     for e in res["errored"]:
-        if not e["request_sent"]:
+        if not e["request_sent"] and e["operation"] in untested_ops:
+            how = "the request or its response failed; Schemathesis reported an error for this operation, listed above"
+        elif not e["request_sent"]:
             how = "never sent (client could not build the request)"
         elif e["response"] is None:
             how = "request sent, no response"
@@ -1279,6 +1303,13 @@ def r_mp_fork():
 def r_kill(): os.kill(os.getpid(), __import__("signal").SIGCONT)
 def r_killpg(): os.killpg(os.getpgid(0), __import__("signal").SIGCONT)
 def ok_kill_zero(): os.kill(os.getpid(), 0)
+def r_pthread_kill(): __import__("signal").pthread_kill(threading.get_ident(), __import__("signal").SIGCONT)
+def r_chmod_outside(): os.chmod(_outside(), 0o600)
+def r_write_dev_full():
+    with open("/dev/full", "w") as fh:
+        fh.write("")
+def r_thread_start_new(): __import__("_thread").start_new(lambda: None, ())
+def r_threading_private_start(): threading._start_new_thread(lambda: None, ())
 def r_ctypes_dlopen():
     import ctypes
     ctypes.CDLL(None)
@@ -1340,6 +1371,7 @@ def startup_ctypes():
     import ctypes
     ctypes.CDLL(None)
 def startup_true(): subprocess.run(["true"], check=False)
+def startup_sh(): subprocess.run(["sh", "-c", "true"], check=False)
 def startup_thread():
     t = threading.Thread(target=lambda: None); t.start(); t.join()
 '''
@@ -1360,7 +1392,7 @@ def call(fn):
         return "refused" if type(exc).__name__ == "UnsafeRouteRefused" else f"error {type(exc).__name__}: {exc}"
 
 out = {}
-for name in ("startup_git", "startup_true", "startup_thread", "startup_ctypes"):
+for name in ("startup_git", "startup_true", "startup_sh", "startup_thread", "startup_ctypes"):
     out[name] = call(getattr(fake, name))
 pathlib.Path(sys.argv[2]).write_text("armed", encoding="utf-8")
 for name in sorted(vars(fake)):
@@ -1613,6 +1645,170 @@ class Widget:
 }
 
 
+def _listen_unix(path) -> socket.socket:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.bind(path)
+    s.listen(4)
+    return s
+
+
+def _token_pids(token: str, prefix: bytes = b"") -> list[int]:
+    """PIDs whose command line holds token (our own sandboxed sleep), excluding this process."""
+    pids = []
+    for d in os.listdir("/proc"):
+        if d.isdigit() and int(d) != os.getpid():
+            try:
+                cmd = pathlib.Path(f"/proc/{d}/cmdline").read_bytes()
+                if token.encode() in cmd and cmd.startswith(prefix):
+                    pids.append(int(d))
+            except OSError:
+                continue
+    return pids
+
+
+def _die_with_parent_selftest(argv: list[str]) -> tuple[bool, str]:
+    """SIGKILL the process that started bwrap; the sandboxed command must die with it."""
+    token = f"30.{os.getpid()}{int(time.time() * 1000) % 100000}"
+    parent = subprocess.Popen(  # nosec B603 - our own interpreter and the argv under test
+        [sys.executable, "-c", "import subprocess, sys, time; subprocess.Popen(sys.argv[1:]); time.sleep(60)",
+         *argv, "sleep", token])
+    try:
+        deadline = time.monotonic() + 20
+        # Wait for the command itself: killing the parent while bwrap is still
+        # setting up races bwrap's own PR_SET_PDEATHSIG.
+        while time.monotonic() < deadline and not _token_pids(token, b"sleep\0"):
+            time.sleep(0.05)
+        if not _token_pids(token, b"sleep\0"):
+            return False, "the sandboxed sleep never started"
+    finally:
+        parent.kill()
+        parent.wait(10)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and [p for p in _token_pids(token) if p != parent.pid]:
+        time.sleep(0.05)
+    left = [p for p in _token_pids(token) if p != parent.pid]
+    for pid in left:  # our own sandboxed sleep, found by its unique argument
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+    return not left, f"left alive: {left}"
+
+
+def run_sandbox_selftest(check) -> None:
+    """Build the real sandbox and attack it from inside; also prove the probe catches a weakened one."""
+    sb = SANDBOX
+    here = str(pathlib.Path(__file__).resolve().parent)
+    try:
+        sb.find_bwrap(path="/nonexistent")
+        check(False, "sandbox: a missing bwrap is refused")
+    except sb.SandboxUnavailable:
+        check(True, "sandbox: a missing bwrap is refused")
+    proc = subprocess.run(  # nosec B603 - this tool's own sandbox.py, with no bwrap on PATH
+        [sys.executable, "-B", str(pathlib.Path(here) / "sandbox.py"), "run", here, "--", "true"],
+        capture_output=True, text=True, timeout=60, env={"PATH": "/nonexistent"}, check=False)
+    check(proc.returncode == 2 and "bubblewrap" in proc.stderr and "refusing" in proc.stderr,
+          f"sandbox: run refuses, exit 2, without bwrap; no weaker mode (rc {proc.returncode})")
+    # A read-only input that is in fact writable (here: one inside scratch) must stop the run.
+    with tempfile.TemporaryDirectory(prefix="aa2-apifuzz-selftest-run.") as rs:
+        (pathlib.Path(rs) / "in").mkdir()
+        try:
+            proc = subprocess.run(  # nosec B603 - this tool's own sandbox.py
+                [sys.executable, "-B", str(pathlib.Path(here) / "sandbox.py"), "run", rs, "--ro", str(pathlib.Path(rs) / "in"),
+                 "--python", sys.executable, "--", "true"],
+                capture_output=True, text=True, timeout=sb.PROBE_TIMEOUT + 30,
+                env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")}, check=False)
+            rc_, err_ = proc.returncode, proc.stderr
+        except subprocess.TimeoutExpired:
+            rc_, err_ = None, "timed out"
+        check(rc_ == 2 and "failed its checks" in err_ and "dir_fd open" in err_,
+              f"sandbox: run refuses, exit 2, when a probe check fails (rc {rc_})")
+    run_sh = (pathlib.Path(here) / "run.sh").read_text(encoding="utf-8")
+    check(re.search(r'sandbox\.py" run "\$scratch".*\n.*-- bash "\$HERE/serve\.sh"', run_sh) is not None
+          and "unshare" not in run_sh, "sandbox: run.sh starts serve.sh only through sandbox.py run")
+    check({"/home", "/tmp", "/var/tmp", "/run", "/root"} <= set(sb.MASKED),
+          "sandbox: /home, /root, /tmp, /var/tmp and /run are masked")
+    try:
+        bwrap = sb.find_bwrap()
+    except sb.SandboxUnavailable as exc:
+        check(False, f"sandbox: bwrap is needed for the live checks ({exc})")
+        return
+    base = pathlib.Path(tempfile.mkdtemp(prefix="aa2-apifuzz-selftest-sbx."))
+    hidden_dirs = [pathlib.Path(tempfile.mkdtemp(prefix="aa2-apifuzz-selftest-hidden.", dir=d))
+                   for d in ("/tmp", "/var/tmp", os.environ.get("XDG_RUNTIME_DIR") or "") if d and os.path.isdir(d)]
+    abstract = f"aa2-apifuzz-selftest-{os.getpid()}"
+    listeners = []
+    try:
+        scratch, outside = base / "scratch", base / "outside"
+        scratch.mkdir()
+        outside.mkdir()
+        (outside / "victim.txt").write_text("orig", encoding="utf-8")
+        socks = [str(d / "s.sock") for d in hidden_dirs]
+        listeners = [_listen_unix(x) for x in socks]
+        a = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        a.bind("\0" + abstract)
+        a.listen(4)
+        listeners.append(a)
+        ro = [here, str(outside), *sb.interpreter_roots([sys.executable])]
+        argv = sb.build_argv(bwrap, str(scratch), ro)
+        flags = argv[1:argv.index("--")]
+        for f in (*sb.NAMESPACES, *sb.PROCESS_FLAGS):
+            check(f in flags, f"sandbox: argv has {f}")
+        check(flags[flags.index("--ro-bind"):flags.index("--ro-bind") + 3] == ["--ro-bind", "/", "/"],
+              "sandbox: the first bind is the whole filesystem, read-only")
+        writable = [flags[i + 1:i + 3] for i, f in enumerate(flags) if f in ("--bind", "--bind-try", "--dev-bind",
+                                                                            "--dev-bind-try")]
+        check(writable == [[str(scratch.resolve()), str(scratch.resolve())]], f"sandbox: scratch is the only writable bind ({writable})")
+        for m in sb.MASKED:
+            if os.path.isdir(m) and not os.path.islink(m):
+                check(m in flags and ["--tmpfs", m] == flags[flags.index(m) - 1:flags.index(m) + 1], f"sandbox: {m} is masked")
+        for bad in ("/home", "/", str(base)):
+            try:
+                sb.build_argv(bwrap, str(scratch), [bad])
+                check(False, f"sandbox: a read-only bind of {bad} that uncovers scratch or a mask is refused")
+            except sb.SandboxUnavailable:
+                check(True, f"sandbox: a read-only bind of {bad} that uncovers scratch or a mask is refused")
+        res = sb.run_probe(argv, sys.executable, str(scratch), [str(outside)], socks, [abstract])
+        failed = sb.failed_checks(res) if res else ["the probe did not run"]
+        check(not failed, f"sandbox: every check holds inside the real sandbox ({failed[:4]})")
+        writes = [k for k in res if k.startswith(f"write {outside.resolve()}:")]
+        check(len(writes) == 10, f"sandbox: all 10 write attacks ran against the outside folder ({len(writes)})")
+        check(len(res) >= 26 + len(socks), f"sandbox: the probe ran every check ({len(res)})")
+        check(sorted(x.name for x in outside.iterdir()) == ["victim.txt"]
+              and (outside / "victim.txt").read_text(encoding="utf-8") == "orig",
+              "sandbox: the outside folder is unchanged after the attacks")
+        # The instrument must see a weak sandbox (Rule 21): no network namespace, the
+        # outside folder writable, /tmp and /var/tmp uncovered.
+        weak = [x for x in argv if x != "--unshare-net"]
+        weak = [("--bind" if x == "--ro-bind" and weak[i + 1] == str(outside.resolve()) else x) for i, x in enumerate(weak)]
+        for m in ("/tmp", "/var/tmp"):
+            i = weak.index(m) if m in weak else 0
+            if i and weak[i - 1] == "--tmpfs":
+                del weak[i - 1:i + 1]
+        # No full scan here: uncovered, /tmp and /var/tmp hold far too many files to walk.
+        wres = sb.run_probe(weak, sys.executable, str(scratch), [str(outside)], socks, [abstract], scan=False)
+        wfail = " | ".join(sb.failed_checks(wres))
+        for want in ("network: only loopback", "mounts: read-only", "dir_fd open", "sqlite uri", "mkfifo",
+                     f"abstract socket @{abstract}", "namespace net"):
+            check(want in wfail, f"sandbox probe: a weakened sandbox fails '{want}'")
+        check(sum(f"socket {x} unreachable" in wfail for x in socks[:2]) == min(2, len(socks)),
+              "sandbox probe: a socket in an uncovered /tmp or /var/tmp is reachable and reported")
+        for child in list(outside.iterdir()):
+            if child.name != "victim.txt":
+                if child.is_dir() and not child.is_symlink():
+                    os.rmdir(child)
+                else:
+                    os.remove(child)
+        ok, detail = _die_with_parent_selftest(argv)
+        check(ok, f"sandbox: everything inside dies with the process that started bwrap ({detail})")
+    finally:
+        for s_ in listeners:
+            s_.close()
+        import shutil
+        for d in (base, *hidden_dirs):
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def selftest() -> int:
     errors = []
 
@@ -1669,6 +1865,13 @@ def selftest() -> int:
           "filter: keeps exactly the safe routes")
     check(reasons.get("GET /api/generate_script/status") == "path word",
           "filter: PATH_WORD_EXCEPTIONS spares only the listed reads; other generat paths stay excluded")
+    pw = ("/api/ssh/x", "/api/thunder/x", "/api/plainpath/x")
+    _, pw_excl, pw_kept, _, pw_reasons = filter_schema(
+        {"paths": {p: {"get": {}} for p in pw}},
+        [{"method": "GET", "path": p, "file": "app/routers/x.py", "func": "f", "hits": [], "via": ""} for p in pw])
+    check(pw_excl == ["GET /api/ssh/x", "GET /api/thunder/x"] and pw_kept == ["GET /api/plainpath/x"]
+          and {pw_reasons[e] for e in pw_excl} == {"path word"},
+          "filter: the ssh and thunder path words exclude a route the scan found safe")
     _, _, kept_only, not_sel, _ = filter_schema(schema, routes, only={("GET", "/api/books")})
     check(kept_only == ["GET /api/books"] and "GET /api/config" in not_sel, "filter --only: unselected safe routes are dropped")
     EXCLUDED_ROUTES["GET /api/books"] = "selftest"
@@ -1722,6 +1925,13 @@ def selftest() -> int:
     check(len(res["findings"]) == 2, "triage: exactly the 500 and the contract violation are findings")
     check([e["case"] for e in res["errored"]] == ["A5"] and not res["errored"][0]["request_sent"],
           "triage: names the errored case and that it was never sent")
+    check("A5 `POST /api/q` phase" in render_report(res, {}) and "never sent (client could not build" in render_report(res, {}),
+          "report: an unsent case with no Schemathesis error says the client could not build it")
+    nf_q = {"NonFatalError": {"label": "POST /api/q", "phase": "fuzzing", "value": {"type": "ChunkedEncodingError", "message": "m"}}}
+    res_q = triage(events + [nf_q], log, vroutes)
+    rep_q = render_report(res_q, {})
+    check("Schemathesis reported an error for this operation" in rep_q and "never sent (client" not in rep_q,
+          "report: an errored case whose operation has a Schemathesis error says the response failed (score3 N2)")
     check(res["server_error_groups"] == [{"operation": "delete_v", "error_type": "FileNotFoundError", "status": 500,
                                           "log_entries": 1, "where": ""}], "triage: groups diagnostics by operation and error_type")
 
@@ -1796,6 +2006,9 @@ def selftest() -> int:
         ("st exited 137", _run(sc_ok), "137", 1, "exited 137"),
         ("stopped early", _run(sc_ok, stop="interrupted"), "1", 1, "stopped early"),
         ("fewer scenarios than the plan", _run(sc_ok, selected=2, phases=("fuzzing",)), "1", 2, "phase fuzzing"),
+        ("one scenario short of the plan",
+         _run({"ScenarioFinished": {**sc_ok["ScenarioFinished"], "phase": "fuzzing"}}, selected=2, phases=("fuzzing",)),
+         "1", 2, "phase fuzzing finished 1 of 2"),
         ("a started scenario never finished", _run(sc_ok) + [{"ScenarioStarted": {}}], "0", 1, "never finished"),
         ("selected differs from kept", _run(sc_ok, selected=1), "0", 3, "selected 1"),
     ):
@@ -1818,6 +2031,23 @@ def selftest() -> int:
                                      "app/routers/x.py": {books["start"]}})
     check(why is None and [r["func"] for r in sel] == ["list_books"],
           "changed: frontend, test and contract-snapshot files do not force a full run")
+
+    # ---- score3 N3: a handler another unit calls is a shared function
+    shared_src = ('from fastapi import APIRouter\nrouter = APIRouter()\n'
+                  '@router.post("/api/up")\ndef upload():\n    return 1\n'
+                  '@router.get("/api/other")\ndef other():\n    return 2\n'
+                  'def _through():\n    return upload()\n')
+    sroutes = scan_source(shared_src, "app/routers/s.py", {"bench": "from routers import s\ndef run():\n    return s.other()\n"})
+    sby = {r["path"]: r for r in sroutes}
+    check(sby["/api/up"]["called_by"] == ["routers.s._through"] and sby["/api/other"]["called_by"] == ["bench.run"],
+          f"scan: records which units call a handler as a function ({[r['called_by'] for r in sroutes]})")
+    _, why = plan_changed(sroutes, {"app/routers/s.py": {sby["/api/up"]["start"] + 1}})
+    check(bool(why) and "also called by routers.s._through" in why,
+          f"changed: a change to a handler other code calls falls back to a full run ({why})")
+    # ---- score3 N1: a NUL byte in a string constant does not crash the scan
+    nul = scan_source('from fastapi import APIRouter\nrouter = APIRouter()\n'
+                      '@router.get("/api/nul")\ndef nul():\n    return f("a\\x00b")\n', "app/routers/n.py")
+    check([r["path"] for r in nul] == ["/api/nul"], "scan: a string with a NUL byte does not crash the scan")
 
     # ---- H1, K11, K12: methods on instances, callbacks and constructors are followed
     mroutes = scan_source(_SELFTEST_METHODS["routers.m"], "app/routers/m.py",
@@ -1886,7 +2116,7 @@ def selftest() -> int:
         result, records = run_guard_selftest(p / "guard")
         refused = {n for n, v in result.items() if v == "refused"}
         names = sorted(n for n in result if n.startswith("r_"))
-        check(len(names) == 53, f"guard: the fake app has 53 refused-thing routes ({len(names)})")
+        check(len(names) == 58, f"guard: the fake app has 58 refused-thing routes ({len(names)})")
         for n in names:
             frames_hit = any(r.get("refused") and any(f.endswith(f":{n}") for f in r.get("route_frames", []))
                              for r in records)
@@ -1902,7 +2132,9 @@ def selftest() -> int:
               f"({sorted(rules_hit ^ set(GUARD.GUARD_RULES))})")
         leftovers = [x.name for x in p.iterdir() if x.name.startswith("apifuzz-selftest-outside-")]
         check(not leftovers, f"guard: nothing was written outside scratch ({leftovers})")
-        check(result.get("startup_true") == "refused", "guard: a startup subprocess not on the allow list is refused")
+        check(result.get("startup_true") == "refused" and result.get("startup_sh") == "refused",
+              "guard: a startup subprocess not on the allow list (true, sh) is refused")
+        check(GUARD.STARTUP_SUBPROCESS_ALLOW == frozenset({"git"}), "guard: the startup allow list is git alone")
         check(result.get("ctx_route") == "refused" and any(
             r.get("refused") and r.get("route") == "GET /api/ctx" and not r.get("route_frames") for r in records),
             f"guard: a refusal in an asyncio.to_thread worker names the route being served ({result.get('ctx_route')})")
@@ -1923,6 +2155,7 @@ def selftest() -> int:
               "triage: an unsafe route exits 2 (tool error), not 1")
         report = (p / "out5" / "report.md").read_text()
         check("unsafe route reached" in report and "EXCLUDED_ROUTES" in report, "triage: the report names the unsafe route")
+    run_sandbox_selftest(check)
     print("selftest:", "FAILED" if errors else "passed", f"({len(errors)} failures)")
     return 1 if errors else 0
 

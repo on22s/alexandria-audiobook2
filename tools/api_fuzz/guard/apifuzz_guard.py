@@ -2,7 +2,10 @@
 
 The static route scan in tools/api_fuzz/api_fuzz.py guesses which routes reach
 dangerous work. A guess can miss, so the server that Schemathesis fuzzes runs
-with this guard. Most of it is one audit hook (sys.addaudithook), which sees
+with this guard, inside the bwrap sandbox of tools/api_fuzz/sandbox.py. The
+sandbox is the boundary for files, network, processes and signals; this guard
+is the second layer that names the route, and the only check for what the OS
+cannot see (the GPU lock, task claims, thread and task starts). Most of it is one audit hook (sys.addaudithook), which sees
 the call whatever library made it. It refuses, by raising UnsafeRouteRefused,
 and records with the route frames and the stack:
 
@@ -15,8 +18,10 @@ and records with the route frames and the stack:
   folder), which would reach host services such as D-Bus and the OS keyring;
 - write: opening a file for writing, or removing, renaming, linking, chmod-ing
   or creating a directory, outside the allowed roots: the scratch folder, the
-  temp folder the server was given (TMPDIR), the guard log's folder, and
-  /dev/null. sqlite3.connect is held to the same roots;
+  temp folder the server was given (TMPDIR), the guard log's folder (all three
+  inside scratch under run.sh), and /dev/null. sqlite3.connect is held to the
+  same roots. The audit events carry no dir_fd and mkfifo raises none, so the
+  sandbox, not this rule, is what stops such writes;
 - signal: os.kill, os.killpg or signal.pthread_kill with any signal but 0
   (signal 0 only asks whether a process exists);
 - ctypes: loading a library or looking up a symbol through ctypes once the
@@ -393,16 +398,29 @@ def _patch_threads() -> None:
     @functools.wraps(orig_start)
     def start(self):
         _on_thread("thread", type(self), self.name, self)
-        return orig_start(self)
+        # Thread.start calls threading._start_new_thread, wrapped below; this
+        # start was already judged, so that inner call is not judged again.
+        _local.in_thread_start = True
+        try:
+            return orig_start(self)
+        finally:
+            _local.in_thread_start = False
 
     threading.Thread.start = start  # ty: ignore[invalid-assignment]
     orig_new = _thread.start_new_thread
 
     def start_new_thread(function, *args, **kwargs):
+        if getattr(_local, "in_thread_start", False):
+            return orig_new(function, *args, **kwargs)
         _on_thread("thread", type(function), getattr(function, "__qualname__", repr(function)))
         return orig_new(function, *args, **kwargs)
 
+    # The same builtin is reachable under three names: the deprecated alias
+    # _thread.start_new, and threading._start_new_thread, which threading bound
+    # at its own import, before the guard was installed.
     _thread.start_new_thread = start_new_thread  # ty: ignore[invalid-assignment]
+    _thread.start_new = start_new_thread  # ty: ignore[invalid-assignment]
+    vars(threading)["_start_new_thread"] = start_new_thread  # a private name, absent from the stubs
 
 
 # ------------------------------------------------------------ task starts
