@@ -4,9 +4,8 @@ import threading
 import uuid
 
 from external_tts_client import ExternalTTSClient
-from external_tts_capabilities import (is_design_report_size_limited, is_legacy_capability_report,
-                                       is_unknown_envelope_report)
-from external_tts_capabilities import DesignLanguageError
+from external_tts_capabilities import is_design_report_size_limited
+from external_tts_capabilities import DesignLanguageError, DesignLanguageSizeError
 from audio_validation import validate_generated_audio
 
 DESIGN_PREVIEW_RATE = 24000
@@ -111,17 +110,11 @@ def generate_external_design(engine, *, description, sample_text, language=None,
     try:
         with lock:
             try:
-                report = client.get_capabilities()
+                # The design schema alone gates the preview; the Setup display
+                # report can drop design detail to keep custom and clone.
+                design_report = client.get_design_capability()
             except Exception as error:
                 raise ExternalDesignCapabilityError("External TTS server schema could not be inspected.") from error
-            operations = report.get("operations") if isinstance(report, dict) else None
-            design_report = operations.get("design") if isinstance(operations, dict) else None
-            if design_report is None and is_unknown_envelope_report(report):
-                # Main's unknown report: the schema could not be read at all.
-                raise ExternalDesignCapabilityError("External TTS server schema could not be inspected.")
-            if design_report is None and is_legacy_capability_report(report):
-                # A legacy v1 report omits the design operation: known unavailable.
-                return None
             if not isinstance(design_report, dict):
                 raise ExternalDesignCapabilityError("External TTS server schema could not be identified.")
             if design_report.get("alias_conflict") is True:
@@ -146,7 +139,7 @@ def generate_external_design(engine, *, description, sample_text, language=None,
                     seed=seed,
                     instruct=instruct or None,
                 )
-            except DesignLanguageError:
+            except (DesignLanguageError, DesignLanguageSizeError):
                 raise
             except Exception as error:
                 raise ExternalDesignAudioError(AUDIO_ERROR) from error

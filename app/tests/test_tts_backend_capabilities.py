@@ -133,6 +133,10 @@ class TTSBackendCapabilityTests(unittest.TestCase):
         class UnknownCapabilities:
             def get_capabilities(self):
                 return make_unknown_capability_report('http://fixture', UNAVAILABLE_ERROR)
+
+            def get_design_capability(self):
+                # The real client raises when the worker cannot read the schema.
+                raise RuntimeError('External TTS capabilities are unavailable')
         engine=tts.TTSEngine({'tts':{'mode':'external'}});api=FastAPI();api.include_router(voice_design.router)
         import core
         api.add_exception_handler(core.AppError, core.handle_app_error)

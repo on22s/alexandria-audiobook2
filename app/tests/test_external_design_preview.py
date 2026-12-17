@@ -93,6 +93,13 @@ class FakeClient:
             raise self.capability_error
         return self.report
 
+    def get_design_capability(self):
+        # The real worker reads the design row from the schema alone.
+        self.capabilities_calls += 1
+        if self.capability_error is not None:
+            raise self.capability_error
+        return self.report["operations"]["design"]
+
     def predict_design(self, **kwargs):
         self.design_calls.append(kwargs)
         if self.predict_error is not None:
@@ -233,6 +240,47 @@ class RealWorkerClient(ExternalTTSClient):
         if "error" in response:
             raise RuntimeError(response["error"])
         return response, workspace
+
+
+# A fake Gradio SDK for the real owned worker subprocess: it serves the
+# schema in metadata.json, records each prediction and returns source.wav.
+_SUBPROCESS_SDK = """
+import json
+from pathlib import Path
+FIXTURE = Path(__file__).parent
+class Client:
+    def __init__(self, url):
+        self.url = url
+    def view_api(self, **kwargs):
+        return json.loads((FIXTURE / "metadata.json").read_text(encoding="utf-8"))
+    def predict(self, *args, **kwargs):
+        with (FIXTURE / "predictions.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"api_name": kwargs.get("api_name"), "language": kwargs.get("language")}) + "\\n")
+        return str(FIXTURE / "source.wav")
+"""
+
+
+def _transport_parameter(name, kind="str", **extra):
+    return {"parameter_name": name, "python_type": {"type": kind}, "parameter_has_default": False, **extra}
+
+
+def _transport_optional(name, value, kind="str", **extra):
+    return _transport_parameter(name, kind, parameter_has_default=True, parameter_default=value, **extra)
+
+
+def _transport_schema(suffix_length, language_entry=None):
+    """A custom endpoint with 24 long unknown required fields, a legacy clone and a usable design endpoint."""
+    custom = [_transport_parameter(name) for name in ("text", "language", "speaker", "instruct", "model_size")]
+    custom.append(_transport_parameter("seed", "float"))
+    custom.extend(_transport_parameter("required_option_%d_" % index + "x" * suffix_length) for index in range(24))
+    kinds = {"ref_audio": "FileData", "use_xvector_only": "bool", "seed": "float", "max_chunk_chars": "float", "chunk_gap": "float"}
+    clone = [_transport_parameter(name, kinds.get(name, "str")) for name in (
+        "ref_audio", "ref_text", "text", "language", "use_xvector_only", "model_size", "max_chunk_chars", "chunk_gap", "seed")]
+    design = [_transport_parameter("description"), _transport_parameter("sample_text"),
+              language_entry or _transport_optional("language", "Auto")]
+    return {"named_endpoints": {"/generate_custom_voice": {"parameters": custom},
+                                "/generate_voice_clone": {"parameters": clone},
+                                "/voice_design": {"parameters": design}}}
 
 
 class ExternalDesignPreviewTests(unittest.TestCase):
@@ -852,19 +900,123 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 self.assertEqual([], engine.local_calls)
 
     def test_worker_language_refusal_is_bounded_for_the_response_limit(self):
-        from external_tts_capabilities import DesignLanguageError
+        from external_tts_capabilities import DesignLanguageError, get_protocol_document_bytes
         from external_tts_client import MAX_RESPONSE_BYTES, _get_design_language_refusal
         astral = "\U0001F600" * 200
         refusal = _get_design_language_refusal(DesignLanguageError(
             "fixture", language=astral, choices=[astral + str(index) for index in range(40)]))
-        self.assertLessEqual(len(json.dumps(refusal).encode("utf-8")), 8 * 1024)
+        # Measured as the worker writes it (indented UTF-8), not as compact ASCII JSON.
+        self.assertLessEqual(get_protocol_document_bytes(refusal), 8 * 1024)
+        self.assertTrue(refusal["truncated"])
         self.assertLess(8 * 1024, MAX_RESPONSE_BYTES)
         self.assertEqual(80, len(refusal["language"]))
         self.assertTrue(refusal["choices"])
         self.assertTrue(all(len(choice) <= 80 for choice in refusal["choices"]))
         short = _get_design_language_refusal(DesignLanguageError(
             "fixture", language=None, choices=["C%02d" % index for index in range(30)], declared=False))
-        self.assertEqual({"language": None, "declared": False, "choices": ["C%02d" % index for index in range(21)]}, short)
+        self.assertEqual({"language": None, "declared": False, "truncated": True,
+                          "choices": ["C%02d" % index for index in range(21)]}, short)
+        whole = _get_design_language_refusal(DesignLanguageError("fixture", language=None, choices=["Auto", "Spanish"]))
+        self.assertFalse(whole["truncated"])
+
+    def _subprocess_fixture(self, metadata):
+        """A real owned worker environment serving `metadata` from a fake SDK."""
+        fixture = Path(tempfile.mkdtemp(dir=self.root))
+        (fixture / "gradio_client.py").write_text(_SUBPROCESS_SDK, encoding="utf-8")
+        (fixture / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+        _tone(fixture / "source.wav", rate=24000, frames=480)
+        environment = dict(os.environ, PYTHONPATH=str(fixture), TMPDIR=str(fixture), TEMP=str(fixture), TMP=str(fixture))
+        return fixture, environment
+
+    def _subprocess_predictions(self, fixture):
+        path = fixture / "predictions.jsonl"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def _setup_report(self, environment, url):
+        from functools import partial
+        from routers import system
+        app = FastAPI()
+        app.include_router(system.router)
+        with patch.object(system, "ExternalTTSClient", partial(ExternalTTSClient, environment=environment)), \
+                patch.object(system, "get_external_capability_settings", return_value=({"mode": "external"}, [url])), \
+                TestClient(app) as client:
+            response = client.post("/api/tts/external-capabilities", json={"server_index": 0})
+        self.assertEqual(200, response.status_code, response.text)
+        return response.json()["capabilities"]
+
+    def test_real_worker_design_row_never_costs_custom_and_clone_their_main_result(self):
+        import external_tts_capabilities as capabilities
+        url = "http://fixture.invalid"
+        enum_language = _transport_optional("language", "Auto", type={"type": "string", "enum": ["Auto"]})
+        # (suffix length, design language entry, worker writes main's report, design row shown)
+        cases = ((550, None, True, True), (585, None, True, False), (610, None, False, False),
+                 # A 15,923-byte legacy report with an enumerated language default.
+                 (610, enum_language, False, False))
+        for suffix_length, language_entry, main_fits, design_shown in cases:
+            with self.subTest(suffix_length=suffix_length, enumerated=language_entry is not None):
+                metadata = _transport_schema(suffix_length, language_entry)
+                main_report = capabilities._build_main_capability_report(url, metadata)[0]
+                main_bytes = capabilities.get_protocol_response_bytes({"capabilities": main_report})
+                self.assertEqual(main_fits, main_bytes <= capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
+                fixture, environment = self._subprocess_fixture(metadata)
+                report = self._setup_report(environment, url)
+                statuses = {name: row["status"] for name, row in report["operations"].items()}
+                if not main_fits:
+                    # Main's own report does not fit the worker response either: same unknown result.
+                    self.assertEqual({"custom": "unknown", "clone": "unknown"}, statuses)
+                elif design_shown:
+                    self.assertEqual({"custom": "unsupported", "clone": "supported", "design": "supported"}, statuses)
+                    for name in ("custom", "clone"):
+                        legacy = {key: report["operations"][name][key] for key in main_report["operations"][name]}
+                        self.assertEqual(main_report["operations"][name], legacy)
+                else:
+                    # Neither the design row nor its compact marker fits: main's report exactly.
+                    self.assertEqual(main_report, report)
+                # Preview dispatch follows the design schema, not the display report's spare space.
+                client = ExternalTTSClient(url, timeout=10, environment=environment)
+                try:
+                    response = self._post(FakeExternalEngine(client), "/api/voice_design/preview", self._payload())
+                finally:
+                    client.close()
+                self.assertEqual(200, response.status_code, response.text)
+                # A free-text language takes the saved hint; an enumerated one keeps its default.
+                expected = "Auto" if language_entry is not None else "English"
+                self.assertEqual([{"api_name": "/voice_design", "language": expected}], self._subprocess_predictions(fixture))
+
+    def test_real_worker_records_long_language_defaults_up_to_the_response_budget(self):
+        import external_tts_capabilities as capabilities
+        url = "http://fixture.invalid"
+
+        def response_bytes(length):
+            return capabilities.get_protocol_response_bytes({"audio": "audio.wav", "language": "L" * length})
+        # The longest value whose success response fits the worker limit, found from the real encoding.
+        fitting = max(length for length in range(16000, 16400) if response_bytes(length) <= capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
+        for length, fits in ((257, True), (fitting, True), (fitting + 1, False)):
+            with self.subTest(length=length):
+                value = "L" * length
+                language = _transport_optional("language", value, type={"type": "string", "enum": [value]})
+                metadata = {"named_endpoints": {"/voice_design": {"parameters": [
+                    _transport_parameter("description"), _transport_parameter("sample_text"), language]}}}
+                fixture, environment = self._subprocess_fixture(metadata)
+                published = set(self.previews.iterdir()) if self.previews.exists() else set()
+                client = ExternalTTSClient(url, timeout=10, environment=environment)
+                try:
+                    response = self._post(FakeExternalEngine(client), "/api/voice_design/preview", self._payload())
+                finally:
+                    client.close()
+                predictions = self._subprocess_predictions(fixture)
+                if fits:
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual([value], [row["language"] for row in predictions])
+                    filename = response.json()["audio_url"].rsplit("/", 1)[-1]
+                    receipt = json.loads((self.root / "design_preview_receipts" / (filename + ".json")).read_text(encoding="utf-8"))
+                    self.assertEqual(value, receipt["language"])
+                else:
+                    self.assertEqual(502, response.status_code, response.text)
+                    self.assertEqual("error.voice.design.external_language_too_long", response.json()["message_key"])
+                    self.assertNotIn(value, response.text)
+                    self.assertEqual([], predictions)
+                    self.assertEqual(published, set(self.previews.iterdir()))
 
     def test_size_limited_design_row_returns_a_keyed_preview_error(self):
         from tests.test_external_tts_capabilities import custom_parameters
@@ -911,6 +1063,26 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 self.assertEqual("voice.binx" if explicit else "English", body["message_values"]["language"])
                 self.assertEqual(0, sdk.predictions)
                 self.assertEqual([], engine.local_calls)
+
+    def test_partial_language_list_from_the_worker_is_marked_however_short(self):
+        # Choices that JSON escapes (six bytes a character) make the worker's
+        # refusal budget keep fewer than the display's 20.
+        options = ["spoken_%02d_" % index + "\x01" * 70 for index in range(25)]
+        entries = [_worker_parameter("description"), _worker_parameter("sample_text"),
+                   _worker_parameter("language", enum=options)]
+        sdk = WorkerSdk(metadata=_worker_schema(entries), audio_path=self.audio_source)
+        engine = FakeExternalEngine(RealWorkerClient(sdk, self.root / "partial-language-list"))
+        response = self._post(engine, "/api/voice_design/preview", self._payload(language="Unknown"))
+        self.assertEqual(400, response.status_code, response.text)
+        body = response.json()
+        self.assertEqual("error.voice.design.external_language_unsupported", body["message_key"])
+        shown = body["message_values"]["choices"].split(", ")
+        self.assertLess(len(shown) - 1, 20)
+        self.assertEqual("...", shown[-1])
+        self.assertEqual(0, sdk.predictions)
+        # A complete short list carries no marker.
+        self.assertEqual("Auto, Spanish", voice_design._get_design_language_choices_display(["Auto", "Spanish"], False))
+        self.assertEqual("Auto, ...", voice_design._get_design_language_choices_display(["Auto"], True))
 
     def test_language_choice_display_is_bounded_in_count(self):
         choices = ["Synthetic%02d" % index for index in range(25)]

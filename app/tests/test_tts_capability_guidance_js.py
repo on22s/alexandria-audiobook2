@@ -364,6 +364,33 @@ assert(lines.some(line=>line.startsWith('custom: status supported')));
 ''')
         self.run_external_capabilities_case(script_body)
 
+    def test_size_limited_design_row_is_translated_with_its_aliases(self):
+        from external_tts_capabilities import build_capability_report
+        from tests.test_external_tts_capabilities import SIZE_ERROR_TEXT, design_parameters, parameter, schema
+        metadata = schema(design_endpoint="/voice_design", design_entries=design_parameters() + [
+            parameter("required_provider_field_%02d_" % index + "x" * 600, "str") for index in range(27)])
+        report = build_capability_report("http://fixture", metadata)
+        catalogs = {locale: json.loads((STATIC / "i18n" / ("ui.%s.json" % locale)).read_text(encoding="utf-8"))
+                    for locale in ("en", "es-419", "ja", "zh-CN")}
+        key = "setup.tts.cap.report.design-size-limited"
+        for locale, catalog in catalogs.items():
+            with self.subTest(locale=locale):
+                self.assertEqual(["{aliases}"], [token for token in ("{aliases}",) if token in catalog[key]])
+        expected = catalogs["ja"][key].replace("{aliases}", "/voice_design")
+        script_body = ("const report=" + json.dumps(report) + ";\n"
+                       "const catalog=" + json.dumps({key: catalogs["ja"][key]}, ensure_ascii=False) + ";\n"
+                       "const expected=" + json.dumps(expected, ensure_ascii=False) + ";\n"
+                       "const size_error=" + json.dumps(SIZE_ERROR_TEXT) + ";\n" + r'''
+context.t=(key,fallback,values={})=>(catalog[key]??fallback).replace(/\{(\w+)\}/g,(match,name)=>values[name]??match);
+const results=document.getElementById('tts-external-capabilities-results');
+context.renderTtsExternalCapabilitiesReport(report);
+const design_line=results.children.map(child=>child.textContent).find(line=>line.startsWith('design:')||line.includes('/voice_design'));
+assert(design_line,'the compact design row stays visible');
+assert(design_line.includes(expected),design_line);
+assert(!design_line.includes(size_error),'the English size diagnostic must not show in another locale');
+''')
+        self.run_external_capabilities_case(script_body)
+
     def test_two_unsupported_design_aliases_show_each_reason_without_conflict_label(self):
         from external_tts_capabilities import build_capability_report
         from tests.test_external_tts_capabilities import design_parameters, parameter, schema

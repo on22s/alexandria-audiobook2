@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+import os
 import re
 from json_metadata import get_metadata_json_bytes
 
@@ -8,6 +9,8 @@ ADAPTER_VERSION = "external-tts-capabilities-v1"
 MAX_METADATA_BYTES = 128 * 1024
 MAX_PROTOCOL_RESPONSE_BYTES = 16 * 1024
 MAX_REPORT_BYTES = MAX_PROTOCOL_RESPONSE_BYTES - 256
+PROTOCOL_VERSION = 1
+_PROTOCOL_ID_PLACEHOLDER = "0" * 32  # Request IDs are always 32 hex digits.
 MAX_ENDPOINT_COUNT = 64
 MAX_PARAMETER_COUNT = 32
 CUSTOM_PARAMETERS = ("text", "language", "speaker", "instruct", "model_size", "seed")
@@ -40,8 +43,8 @@ def _operation_report(status, endpoint, parameters, missing, error):
 def _unknown_report(url, error):
     safe_error = error if error in (MALFORMED_ERROR, UNAVAILABLE_ERROR, LIMIT_ERROR) else UNAVAILABLE_ERROR
     operations = {name: _operation_report("unknown", None, [], [], safe_error) for name in ("custom", "clone")}
-    # An unknown envelope is main's report exactly: no design row (see
-    # is_unknown_envelope_report for how the preview route tells it apart).
+    # An unknown envelope is main's report exactly: no design row. The
+    # preview reads its own design row (build_design_dispatch_report).
     return {"fingerprint": _fingerprint(url, None), "operations": operations, "unsupported_operations": list(UNSUPPORTED_OPERATIONS)}
 
 
@@ -409,8 +412,8 @@ DESIGN_UNSUPPLIED_PARAMETERS = ("instruct",)
 NEW_CLONE_PARAMETERS = ("speaker", "instruct", "character_style")
 DESIGN_LIMIT_ERROR = "External TTS design endpoint exceeds the inspection limit (32 parameters)."
 DESIGN_REPORT_SIZE_ERROR = "External TTS design endpoint details exceed the capability report size limit."
-# The worker refuses a language it could not record in its bounded response.
-MAX_DESIGN_LANGUAGE_CHARS = 256
+# Structured reason on the compact design row, so Setup can translate it.
+DESIGN_REPORT_SIZE_REASON = "report_size_limited"
 DESIGN_CONFLICT_ERROR = "External TTS server exposes ambiguous known endpoint aliases. "
 DESIGN_UNAVAILABLE_ERROR = "External TTS design endpoint is not available."
 _DESIGN_LIMITED = object()
@@ -711,11 +714,17 @@ def _design_language_descriptor(entry):
 class DesignLanguageError(ValueError):
     """The design endpoint cannot take any language the preview could send."""
 
-    def __init__(self, message, *, language, choices, declared=True):
+    def __init__(self, message, *, language, choices, declared=True, truncated=False):
         super().__init__(message)
         self.language = language
         self.choices = choices
         self.declared = declared
+        # True when `choices` is only part of the server's list.
+        self.truncated = truncated
+
+
+class DesignLanguageSizeError(ValueError):
+    """The language the preview would submit cannot be recorded in the worker response."""
 
 
 def resolve_design_preview_language(descriptor, requested, hint):
@@ -756,13 +765,6 @@ def resolve_design_preview_language(descriptor, requested, hint):
                               language=hint, choices=listed)
 
 
-def is_unknown_envelope_report(report):
-    """True for main's unknown report: every legacy row unknown with no endpoint read."""
-    if not is_legacy_capability_report(report):
-        return False
-    return all(row.get("status") == "unknown" and row.get("endpoint") is None for row in report["operations"].values())
-
-
 def _declared_new_clone_fields(clone_internal):
     """Clone fields from the #3029 contract on main's selected clone endpoint (display only)."""
     if clone_internal is None:
@@ -777,8 +779,35 @@ def _declared_new_clone_fields(clone_internal):
     return [name for name in NEW_CLONE_PARAMETERS if name in declared]
 
 
-def _report_bytes(report):
-    return len(json.dumps(report, ensure_ascii=True).encode("utf-8"))
+def get_protocol_document_bytes(document):
+    """The byte size of `document` as the worker's atomic_json_write writes it.
+
+    utils.atomic_json_write uses indent=2, ensure_ascii=False and the
+    platform's line ending, so this counts the same encoding.
+    """
+    text = json.dumps(document, indent=2, ensure_ascii=False)
+    return len(text.encode("utf-8")) + text.count("\n") * (len(os.linesep) - 1)
+
+
+def get_protocol_response_bytes(fields):
+    """The bytes of a worker response carrying `fields` inside the protocol envelope."""
+    return get_protocol_document_bytes({"version": PROTOCOL_VERSION, "id": _PROTOCOL_ID_PLACEHOLDER, **fields})
+
+
+def _get_capability_response_bytes(report):
+    return get_protocol_response_bytes({"capabilities": report})
+
+
+def _design_size_limited_report(design_endpoints):
+    """The compact design row used when design details do not fit the worker response."""
+    declared_aliases = [alias for alias in DESIGN_ENDPOINT_ALIASES if alias in design_endpoints]
+    if not declared_aliases:
+        return _design_analyze_operation({})[0]
+    limited = _design_report("unsupported", None, [], [], DESIGN_REPORT_SIZE_ERROR
+                             + " Declared aliases: " + ", ".join(declared_aliases) + ".")
+    limited["declared_aliases"] = declared_aliases
+    limited["reason"] = DESIGN_REPORT_SIZE_REASON
+    return limited
 
 
 def build_capability_report(url, metadata):
@@ -804,23 +833,36 @@ def build_capability_report(url, metadata):
         row["features"] = features
         extended["operations"][operation] = row
     extended["operations"]["design"] = design_row
-    if _report_bytes(extended) > MAX_REPORT_BYTES:
-        # Never let design detail push main's rows into an unknown report.
-        # A declared alias keeps a compact row that names the size limit.
-        declared_aliases = [alias for alias in DESIGN_ENDPOINT_ALIASES if alias in design_endpoints]
-        if declared_aliases:
-            limited = _design_report("unsupported", None, [], [], DESIGN_REPORT_SIZE_ERROR
-                                     + " Declared aliases: " + ", ".join(declared_aliases) + ".")
-            limited["declared_aliases"] = declared_aliases
-        else:
-            limited = _design_analyze_operation({})[0]
-        extended["operations"]["design"] = limited
+    # The budget is the response the worker actually writes. Design detail
+    # never costs custom and clone their main result: it shrinks to a compact
+    # counted row, and if even that does not fit, main's report goes out as is.
+    if _get_capability_response_bytes(extended) > MAX_PROTOCOL_RESPONSE_BYTES:
+        extended["operations"]["design"] = _design_size_limited_report(design_endpoints)
         for operation in ("custom", "clone"):
             extended["operations"][operation]["features"]["design_preview"] = False
         extended["unsupported_operations"] = list(UNSUPPORTED_OPERATIONS)
-        if _report_bytes(extended) > MAX_REPORT_BYTES:
+        if _get_capability_response_bytes(extended) > MAX_PROTOCOL_RESPONSE_BYTES:
             return report
     return extended
+
+
+def build_design_dispatch_report(url, metadata):
+    """The design row that gates a preview, read from the schema alone.
+
+    Preview dispatch does not depend on the Setup display report, so the size
+    of unrelated custom and clone diagnostics cannot hide a usable design
+    endpoint. The row is compacted only when it alone exceeds the worker
+    response limit, which is the one case where size prevents a preview.
+    """
+    try:
+        _analyze_metadata(url, metadata, include_fingerprint=False)
+    except ValueError as error:
+        return _design_report("unknown", None, [], [], str(error))
+    design_endpoints = _design_endpoints(metadata)
+    row = _design_analyze_operation(design_endpoints)[0]
+    if get_protocol_response_bytes({"design": row}) > MAX_PROTOCOL_RESPONSE_BYTES:
+        row = _design_size_limited_report(design_endpoints)
+    return row
 
 
 def is_design_report_size_limited(design_row):
@@ -829,22 +871,8 @@ def is_design_report_size_limited(design_row):
         return False
     error = design_row.get("error")
     return (design_row.get("status") == "unsupported" and bool(design_row.get("declared_aliases"))
+            and design_row.get("reason") == DESIGN_REPORT_SIZE_REASON
             and isinstance(error, str) and error.startswith(DESIGN_REPORT_SIZE_ERROR))
-
-
-def is_legacy_capability_report(report):
-    """True for an old-shaped v1 report with only custom and clone operations."""
-    if not isinstance(report, dict) or not isinstance(report.get("fingerprint"), str):
-        return False
-    operations = report.get("operations")
-    if not isinstance(operations, dict) or set(operations) != {"custom", "clone"}:
-        return False
-    for operation in operations.values():
-        if not isinstance(operation, dict) or operation.get("status") not in ("supported", "unsupported", "unknown"):
-            return False
-        if not isinstance(operation.get("parameters"), list) or not isinstance(operation.get("missing"), list):
-            return False
-    return True
 
 
 def design_preview_kwargs(description, sample_text, language=None, seed=-1, instruct=None, model_size=None):
@@ -981,8 +1009,6 @@ def build_design_preview_call(url, metadata, kwargs, *, language=None, language_
         sent = call_kwargs.get(detail["name"], _MISSING)
         if isinstance(sent, str) and sent:
             effective = sent
-    if effective is not None and len(effective) > MAX_DESIGN_LANGUAGE_CHARS:
-        raise ValueError("External TTS design language value is too long to record.")
     return call_args, call_kwargs, effective
 
 

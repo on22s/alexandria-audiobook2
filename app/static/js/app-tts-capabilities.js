@@ -259,7 +259,15 @@ function renderTtsExternalCapabilitiesReport(report_value) {
                 speaker_name: speaker_name ? yes_text : no_text,
             });
         }
-        if (operation_value.error) { operation_element.textContent += '; ' + operation_value.error; }
+        const size_limited = operation_name === 'design' && operation_value.reason === 'report_size_limited'
+            && Array.isArray(operation_value.declared_aliases);
+        if (size_limited) {
+            operation_element.textContent += '; ' + t('setup.tts.cap.report.design-size-limited', 'External TTS design endpoint details exceed the capability report size limit. Declared aliases: {aliases}.', {
+                aliases: operation_value.declared_aliases.join(', '),
+            });
+        } else if (operation_value.error) {
+            operation_element.textContent += '; ' + operation_value.error;
+        }
         results_element.appendChild(operation_element);
     }
     const unsupported_element = document.createElement('p');

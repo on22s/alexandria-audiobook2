@@ -1,4 +1,5 @@
 """Synthetic external schema discovery and validated adapter tests."""
+import os
 import unittest
 from unittest.mock import patch
 
@@ -618,16 +619,15 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
                 ("inspection-failed", capabilities.make_unknown_capability_report("http://fixture", capabilities.UNAVAILABLE_ERROR), capabilities.UNAVAILABLE_ERROR)):
             with self.subTest(label=label):
                 self.assertEqual(main_shape(error), report)
-                self.assertTrue(capabilities.is_unknown_envelope_report(report))
-        # A readable v1 schema is legacy, not an unknown envelope, even when
-        # both endpoint bodies are unreadable (their rows name the endpoint).
+        # A readable v1 schema keeps main's two rows, even when both endpoint
+        # bodies are unreadable (their rows name the endpoint).
         valid = capabilities.build_capability_report("http://fixture", schema())
         unreadable = capabilities.build_capability_report("http://fixture", {"named_endpoints": {
             "/generate_custom_voice": {"parameters": None}, "/generate_voice_clone": {"parameters": None}}})
         self.assertEqual(["unknown", "unknown"], [row["status"] for row in unreadable["operations"].values()])
         for report in (valid, unreadable):
-            self.assertTrue(capabilities.is_legacy_capability_report(report))
-            self.assertFalse(capabilities.is_unknown_envelope_report(report))
+            self.assertEqual({"custom", "clone"}, set(report["operations"]))
+            self.assertTrue(all(row["endpoint"] for row in report["operations"].values()))
 
     def test_two_unsupported_design_aliases_are_declared_without_conflict(self):
         base = design_parameters(include_optional=False)
@@ -757,11 +757,9 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
             build(undeclared, "Spanish", "English")
         self.assertEqual(("Spanish", [], False),
                          (raised.exception.language, raised.exception.choices, raised.exception.declared))
-        # A value the worker could not record in its bounded response is refused before prediction.
-        long_value = "L" * (capabilities.MAX_DESIGN_LANGUAGE_CHARS + 1)
-        with self.assertRaisesRegex(ValueError, "too long"):
-            build(metadata(parameter("language", "str")), long_value, None)
-        self.assertEqual((long_value[:-1], long_value[:-1]), build(metadata(parameter("language", "str")), long_value[:-1], None))
+        # No character cap here: the worker checks the encoded response it would write.
+        long_value = "L" * 257
+        self.assertEqual((long_value, long_value), build(metadata(parameter("language", "str")), long_value, None))
 
     def test_design_row_does_not_claim_per_line_instruct(self):
         metadata = schema(design_endpoint="/voice_design", design_entries=design_parameters())
@@ -832,7 +830,8 @@ class Round5MainParityTests(unittest.TestCase):
             metadata["named_endpoints"][alias] = {"parameters": design_parameters() + [
                 parameter(prefix + name, "str") for name in long_names[:capabilities.MAX_PARAMETER_COUNT - 5]]}
         report = capabilities.build_capability_report("http://fixture", metadata)
-        self.assertLessEqual(len(__import__("json").dumps(report).encode("utf-8")), capabilities.MAX_REPORT_BYTES)
+        self.assertLessEqual(capabilities.get_protocol_response_bytes({"capabilities": report}),
+                             capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
         self.assertEqual("supported", report["operations"]["custom"]["status"])
         self.assertEqual("supported", report["operations"]["clone"]["status"])
         # A compact row keeps the declared aliases and names the report size limit.
@@ -840,12 +839,14 @@ class Round5MainParityTests(unittest.TestCase):
                           "parameters": [], "missing": [], "optional_parameters": [],
                           "features": {"design_preview": False, "per_line_instruct": False, "speaker_name": False},
                           "error": "%s Declared aliases: /generate_voice_design, /voice_design." % SIZE_ERROR_TEXT,
-                          "declared_aliases": ["/generate_voice_design", "/voice_design"]},
+                          "declared_aliases": ["/generate_voice_design", "/voice_design"],
+                          "reason": "report_size_limited"},
                          report["operations"]["design"])
         self.assertNotIn("32 parameters", report["operations"]["design"]["error"])
         self.assertEqual(SIZE_ERROR_TEXT, capabilities.DESIGN_REPORT_SIZE_ERROR)
         self.assertTrue(capabilities.is_design_report_size_limited(report["operations"]["design"]))
         for other in ({**report["operations"]["design"], "declared_aliases": []},
+                      {key: value for key, value in report["operations"]["design"].items() if key != "reason"},
                       {**report["operations"]["design"], "status": "unknown"},
                       {**report["operations"]["design"], "error": capabilities.DESIGN_LIMIT_ERROR}, None):
             self.assertFalse(capabilities.is_design_report_size_limited(other))
@@ -858,11 +859,50 @@ class Round5MainParityTests(unittest.TestCase):
         report = capabilities.build_capability_report("http://fixture", metadata)
         self.assertEqual(None, report["operations"]["design"]["endpoint"])
         self.assertNotIn("declared_aliases", report["operations"]["design"])
-        with patch.object(capabilities, "MAX_REPORT_BYTES", capabilities._report_bytes(report) - 1):
+        with patch.object(capabilities, "MAX_PROTOCOL_RESPONSE_BYTES",
+                          capabilities.get_protocol_response_bytes({"capabilities": report}) - 1):
             limited = capabilities.build_capability_report("http://fixture", metadata)
         # Without a design alias there is nothing to keep: main's v1 report is returned.
-        self.assertTrue(capabilities.is_legacy_capability_report(limited))
         self.assertEqual(capabilities._build_main_capability_report("http://fixture", metadata)[0], limited)
+
+    def test_design_dispatch_row_follows_the_design_schema_alone(self):
+        url = "http://fixture"
+        supported = schema(design_endpoint="/voice_design", design_entries=design_parameters())
+        self.assertEqual(capabilities.build_capability_report(url, supported)["operations"]["design"],
+                         capabilities.build_design_dispatch_report(url, supported))
+        # Custom diagnostics too large for the display report do not hide a usable design endpoint.
+        crowded = schema(custom_entries=custom_parameters() + [parameter("required_option_%02d_" % index + "x" * 700, "str")
+                                                               for index in range(24)],
+                         design_endpoint="/voice_design", design_entries=design_parameters())
+        self.assertNotIn("design", capabilities.build_capability_report(url, crowded)["operations"])
+        row = capabilities.build_design_dispatch_report(url, crowded)
+        self.assertEqual(("supported", "/voice_design", True), (row["status"], row["endpoint"], row["features"]["design_preview"]))
+        # A v1 schema has no design endpoint; a malformed schema is unknown.
+        absent = capabilities.build_design_dispatch_report(url, schema())
+        self.assertEqual(("unsupported", None), (absent["status"], absent["endpoint"]))
+        self.assertNotIn("declared_aliases", absent)
+        self.assertEqual("unknown", capabilities.build_design_dispatch_report(url, {"named_endpoints": {"/generate_custom_voice": None}})["status"])
+        # Only a design row too large on its own becomes the compact keyed row.
+        oversized = schema(design_endpoint="/voice_design", design_entries=design_parameters() + [
+            parameter("required_provider_field_%02d_" % index + "x" * 600, "str") for index in range(27)])
+        limited = capabilities.build_design_dispatch_report(url, oversized)
+        self.assertTrue(capabilities.is_design_report_size_limited(limited))
+        self.assertLessEqual(capabilities.get_protocol_response_bytes({"design": limited}), capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
+        whole = capabilities._design_analyze_operation(capabilities._design_endpoints(oversized))[0]
+        self.assertGreater(capabilities.get_protocol_response_bytes({"design": whole}), capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
+
+    def test_protocol_size_counts_the_document_the_worker_writes(self):
+        import tempfile
+        from utils import atomic_json_write
+        for document in ({"version": 1, "id": "0" * 32, "capabilities": {"rows": [{"name": "x" * 40}] * 5}},
+                         {"choices": ["\x01" * 10, "\U0001F600" * 10, "caf\u00e9"], "nested": {"empty": [], "flag": True}}):
+            with self.subTest(keys=sorted(document)), tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "response.json")
+                atomic_json_write(document, path, allow_nonatomic_fallback=False)
+                self.assertEqual(os.path.getsize(path), capabilities.get_protocol_document_bytes(document))
+        fields = {"audio": "audio.wav", "language": "Auto"}
+        self.assertEqual(capabilities.get_protocol_document_bytes({"version": 1, "id": "f" * 32, **fields}),
+                         capabilities.get_protocol_response_bytes(fields))
 
     def test_two_unusable_design_aliases_are_not_an_alias_conflict(self):
         metadata = schema(design_endpoint="/voice_design",
@@ -1267,14 +1307,24 @@ class ClientDispatchTests(unittest.TestCase):
         self.assertEqual("medium", calls[1][2]["model_size"])
         self.assertEqual((None, None), (calls[1][2]["language"], calls[1][2]["language_hint"]))
         # A worker refusal closes the empty prediction and raises the keyed language error.
-        responses.append({"audio": None, "design_language_error": {"language": "English", "choices": ["Auto"], "declared": True}})
-        with self.assertRaises(capabilities.DesignLanguageError) as raised:
-            client.predict_design("warm narrator", "Synthetic line.", language="English")
-        self.assertEqual(("English", ["Auto"], True), (raised.exception.language, raised.exception.choices, raised.exception.declared))
+        for truncated in (False, True):
+            responses.append({"audio": None, "design_language_error": {
+                "language": "English", "choices": ["Auto"], "declared": True, "truncated": truncated}})
+            with self.assertRaises(capabilities.DesignLanguageError) as raised:
+                client.predict_design("warm narrator", "Synthetic line.", language="English")
+            self.assertEqual(("English", ["Auto"], True, truncated), (
+                raised.exception.language, raised.exception.choices, raised.exception.declared, raised.exception.truncated))
+            self.assertTrue(made[-1].closed)
+        # A language too long for the worker response raises its own keyed error.
+        responses.append({"audio": None, "design_language_too_long": True})
+        with self.assertRaises(capabilities.DesignLanguageSizeError):
+            client.predict_design("warm narrator", "Synthetic line.")
         self.assertTrue(made[-1].closed)
-        for bad in ({"audio": None, "design_language_error": {"language": 3, "choices": [], "declared": True}},
-                    {"audio": None, "design_language_error": {"language": None, "choices": [1], "declared": True}},
-                    {"audio": None, "design_language_error": {"language": None, "choices": [], "declared": "yes"}},
+        for bad in ({"audio": None, "design_language_error": {"language": 3, "choices": [], "declared": True, "truncated": False}},
+                    {"audio": None, "design_language_error": {"language": None, "choices": [1], "declared": True, "truncated": False}},
+                    {"audio": None, "design_language_error": {"language": None, "choices": [], "declared": "yes", "truncated": False}},
+                    {"audio": None, "design_language_error": {"language": None, "choices": [], "declared": True}},
+                    {"audio": None, "design_language_error": {"language": None, "choices": [], "declared": True, "truncated": "no"}},
                     {"audio": "audio.wav", "language": 7}):
             with self.subTest(bad=bad):
                 responses.append(bad)

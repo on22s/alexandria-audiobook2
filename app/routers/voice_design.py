@@ -244,9 +244,9 @@ def _get_design_language_display(value):
     return text
 
 
-def _get_design_language_choices_display(choices):
+def _get_design_language_choices_display(choices, truncated=False):
     shown = [_get_design_language_display(choice) for choice in choices[:_DESIGN_LANGUAGE_DISPLAY_CHOICES]]
-    if len(choices) > _DESIGN_LANGUAGE_DISPLAY_CHOICES:
+    if truncated or len(choices) > _DESIGN_LANGUAGE_DISPLAY_CHOICES:
         shown.append("...")
     return ", ".join(shown)
 
@@ -263,7 +263,7 @@ def _render_voice_design_preview(request):
     if getattr(engine, "mode", None) == "external":
         from external_tts_design import (generate_external_design, ExternalDesignConflictError,
                                          ExternalDesignReportSizeError)
-        from external_tts_capabilities import DesignLanguageError
+        from external_tts_capabilities import DesignLanguageError, DesignLanguageSizeError
         previews_dir = os.path.join(DESIGNED_VOICES_DIR, "previews")
         try:
             design_result = generate_external_design(
@@ -284,7 +284,7 @@ def _render_voice_design_preview(request):
                     "The external TTS server takes no voice design language. Send the preview without a language.",
                     key="error.voice.design.external_language_unavailable",
                 ) from error
-            choices = _get_design_language_choices_display(error.choices)
+            choices = _get_design_language_choices_display(error.choices, error.truncated)
             if error.language:
                 language = _get_design_language_display(error.language)
                 raise AppError(
@@ -298,6 +298,12 @@ def _render_voice_design_preview(request):
                 f"The external TTS server needs a voice design language. Choose one of: {choices}.",
                 key="error.voice.design.external_language_required",
                 values={"choices": choices},
+            ) from error
+        except DesignLanguageSizeError as error:
+            raise AppError(
+                502,
+                "The external TTS server's voice design language value is too long to record with the preview. Shorten the design endpoint's language default or choices, then try again.",
+                key="error.voice.design.external_language_too_long",
             ) from error
         except ExternalDesignReportSizeError as error:
             raise AppError(
