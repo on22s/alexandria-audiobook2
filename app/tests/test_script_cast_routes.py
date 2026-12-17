@@ -106,6 +106,89 @@ class CastRoutesTest(unittest.TestCase):
         self.assertEqual(listed, copied)
         self.assertEqual(hashlib.sha256(copied).hexdigest(), self.stored_options()["cast_sha256"])
 
+    def test_first_partial_discovery_fails_batch_and_leaves_generation_unseeded(self):
+        self._check_partial_discovery(rebuild=False)
+
+    def test_partial_rebuild_leaves_both_generators_on_the_legacy_cast(self):
+        self._check_partial_discovery(rebuild=True)
+
+    def _check_partial_discovery(self, *, rebuild):
+        import contextlib
+        import io
+        from pathlib import Path
+
+        import cast_list
+        from generate_script import LLMGenParams
+        from tests.test_incremental_cast import ALICE, BOB, Client
+        from three_pass_generate import build_attribute_request, get_seeded_attribution_roster, load_cast
+
+        Path(self.source).write_bytes(b"a.\n\nb.\n\nc.\n\n")
+        self.list_path = get_cast_list_path(self.source, self.dir)
+        active = Path(self.list_path)
+        if rebuild:
+            self.write_list()
+            previous = active.read_bytes()
+        settings = {"incremental": True, "source_chars": 4, "max_tokens": 8000}
+        client = Client([ALICE] + [("bad", "stop")] * cast_list.MAX_ATTEMPTS + [BOB])
+
+        def discover(command):
+            with (
+                patch("config_settings.load_app_config", return_value={}),
+                patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "fixture"}),
+                patch("llm_provider.make_run_client", return_value=client),
+                patch("generate_script.get_response_log_path", return_value=str(Path(self.dir, "private"))),
+                patch("review_startup.get_failure_log_path", return_value=Path(self.dir, "diagnostic")),
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()),
+            ):
+                return cast_list.main(command[command.index("cast_list.py") + 1:])
+
+        def check_generation(command):
+            frozen = _cast_file_of(command)
+            if rebuild:
+                self.assertEqual(previous, Path(frozen).read_bytes())
+            else:
+                self.assertIsNone(frozen)
+            roster = get_seeded_attribution_roster([], load_cast(frozen) if frozen else None, None)
+            self.assertEqual([row["name"] for row in CAST] if rebuild else [], roster)
+            params = LLMGenParams(attribute_user_prompt_template="Cast: {roster}\n{batch}")
+            _, prompt = build_attribute_request([{"type": "SPOKEN", "text": "Look up."}], params, roster)
+            self.assertNotIn("ALICE", prompt)
+            self.assertNotIn("BOB", prompt)
+            if rebuild:
+                self.assertIn("THE DETECTIVE", prompt)
+
+        def stream(command, *args, **kwargs):
+            if "cast_list.py" in command:
+                self.assertFalse(rebuild)
+                return discover(command), []
+            self.assertTrue(rebuild)
+            check_generation(command)
+            return 0, []
+
+        if rebuild:
+            # Batch skips discovery when a cast already exists. Rebuild it first.
+            self.assertEqual(1, discover(script_module.build_cast_list_command(self.source, self.list_path, settings)))
+        job = {"index": 0, "filename": "book.txt", "input_path": self.source,
+               "output_path": os.path.join(self.dir, "out.json"), "safe_stem": "out",
+               "dispatch_context": 32768, "build_cast_list": True, "cast_list_settings": settings}
+        state = {"workers": 1, "tasks": [{}], "logs": [], "cancel": False}
+        with patch.object(script_module, "load_app_config", return_value={}), \
+                patch.object(script_module, "_stream_subprocess_to_logs", side_effect=stream) as child:
+            script_module._run_claimed_batch_script_job(job, state, None, 1)
+        self.assertEqual(1, child.call_count)
+        self.assertEqual("done" if rebuild else "failed", state["tasks"][0]["status"])
+        self.assertEqual(CAST if rebuild else None, asyncio.run(script_module.get_cast_list())["cast"])
+        check_generation(self.start())
+        if rebuild:
+            self.assertEqual(previous, active.read_bytes())
+        else:
+            self.assertFalse(active.exists())
+        partial = Path(self.list_path + ".partial.json")
+        self.assertTrue(partial.is_file())
+        self.assertEqual(ALICE + BOB, json.loads(partial.read_bytes())["accepted_rows"])
+        with self.assertRaises(ValueError):
+            load_cast(partial)
+
     def test_retry_keeps_the_list_the_run_started_with(self):
         self.write_list()
         self._start_over()
