@@ -2163,16 +2163,22 @@ class AutoQuoteGateTests(unittest.TestCase):
         for quote in ("「分かった。。」", "“Fine。。”", "「・・項目一」", "“・・ Item one”", "「ア・・イ」",
                       "“Anna・・Lee”", "「ああ。。ああ」", "「・・あ・・」", "“3。。5”", "「1・・2」"):
             k = next(i for i in range(len(quote)) if quote[i] in "・。" and quote[i + 1] == quote[i]) + 1
-            chunks = [quote[:k], quote[k:]]
-            head = [{"type": "SPOKEN", "text": chunks[0][1:].strip()}]
-            tail = [{"type": "SPOKEN", "text": chunks[1][:-1].strip()}]
-            for system in (False, True):
-                with self.subTest(quote=quote, system=system):
-                    self.assert_split_recovery(chunks, [head, tail], 1, True, system)
-                    self.assert_split_recovery(chunks, [head, narrated(chunks[1])], 1, False, system,
-                                               exact=True, counted=True)
-                    self.assert_split_recovery(chunks, [narrated(chunks[0]), tail], 0, False, system,
-                                               exact=True, counted=True)
+            self.assert_ordinary_cut([quote[:k], quote[k:]])
+        # One mark, or two different marks, is not a pause either.
+        for chunks in (["「・", "。」"], ["“。", "・”"], ["「・", "？」"], ["「？", "。」"], ["“。", "!”"]):
+            self.assert_ordinary_cut(chunks)
+
+    def assert_ordinary_cut(self, chunks):
+        # Spoken halves pass. A narrated half fails live and resumes on main's saved-word rule.
+        head = [{"type": "SPOKEN", "text": chunks[0][1:].strip()}]
+        tail = [{"type": "SPOKEN", "text": chunks[1][:-1].strip()}]
+        for system in (False, True):
+            with self.subTest(chunks=chunks, system=system):
+                self.assert_split_recovery(chunks, [head, tail], 1, True, system)
+                self.assert_split_recovery(chunks, [head, narrated(chunks[1])], 1, False, system,
+                                           exact=True, counted=True)
+                self.assert_split_recovery(chunks, [narrated(chunks[0]), tail], 0, False, system,
+                                           exact=True, counted=True)
 
     def test_elided_word_does_not_open_a_quote_around_a_later_pause(self):
         # #3322: `‘Tis` and `rock ‘n’ roll` no longer pair with the pause's closer.
@@ -2258,7 +2264,8 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_bare_new_ellipsis_beside_another_chunk_matches_the_old_bare_rule(self):
         # #3320: `⋯⋯` and `‥` follow main's lone-ellipsis rule (`……`) beside another chunk.
-        for quote in ("“……”", "“⋯⋯”", "「‥」", "“‥”", "“ ・・・ ”", "「 。。。 」"):
+        # Two `・` or `。` follow it too (owner 2026-12-17).
+        for quote in ("“……”", "“⋯⋯”", "「‥」", "“‥”", "“ ・・・ ”", "「 。。。 」", "「・・」", "“ ・・ ”", "「 。。 」"):
             chunks = [f"Tom looked over. {quote} he said.", "The watch continued."]
             spoken = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": quote[1:-1].strip()},
                       *narrated("he said.")]
