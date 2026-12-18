@@ -2568,8 +2568,8 @@ class AutoQuoteGateTests(unittest.TestCase):
             start = text.rfind(pause)
             with self.subTest(chunk=text):
                 self.assertNotIn((start, start + len(pause) - 1), pq._get_pause_elisions(text))
-            for (rows, verdict), system in itertools.product([*zip(replies, expected), *([outer] if outer else [])],
-                                                             (False, True)):
+            checked = [*zip(replies[:len(expected)], expected, strict=True), *([outer] if outer else [])]
+            for (rows, verdict), system in itertools.product(checked, (False, True)):
                 accepted, exact = verdicts[verdict]
                 with self.subTest(chunk=text, rows=rows, system=system):
                     self.assert_split_recovery(chunks, [rows, *map(narrated, chunks[1:])], 0, accepted, system,
