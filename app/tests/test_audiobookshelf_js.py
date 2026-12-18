@@ -364,6 +364,47 @@ console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1);});
 ''')
 
+    def test_refused_send_shows_refusal_message(self):
+        self._run(r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const source=fs.readFileSync(process.argv[1],'utf8');
+const elements={};
+const el=id=>elements[id]||(elements[id]={style:{},textContent:'',value:'',checked:false,disabled:false,
+  replaceChildren(){this.children=[];},appendChild(child){(this.children=this.children||[]).push(child);},
+  children:[]});
+const actionErrors=[];
+const safetyKeys=[];
+const ctx={document:{getElementById:el},console:{error(){}},chunkSnapshotBookToken:'a'.repeat(64),
+  showActionError(title){actionErrors.push(title);},setInterval:()=>0,clearInterval:()=>{},
+  API:{get:async url=>{if(url.startsWith('/api/abs/progress')){return{progress:null};}
+    if(url.startsWith('/api/abs/deliveries')){return{deliveries:[]};}
+    throw new Error('unexpected GET '+url);},
+    post:async (url,body)=>{
+      if(url==='/api/abs/preview'){return{preview_id:'p1',book_token:'a'.repeat(64),export_file:'cloned_audiobook.mp3',
+        base_url:'http://abs.test:13378',library_id:'lib_1',folder_id:'fol_1',title:'Test Book',author:'',series:'',
+        sha256:'abc',output_bytes:100,input_revision:'r'};}
+      if(url==='/api/abs/send'){throw new Error('403 Forbidden');}
+      throw new Error('unexpected POST '+url);}}};
+vm.createContext(ctx);
+Object.assign(ctx,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:()=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{safetyKeys.push(k);target.textContent=String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m);},getIntlUiLocale:()=> 'en'});
+vm.runInContext(source,ctx);
+el('abs-server-url').value='http://abs.test:13378';
+el('abs-library').value='lib_1';el('abs-folder').value='fol_1';el('abs-title').value='Test Book';
+el('abs-export-format').value='cloned_audiobook.mp3';
+el('abs-author').value='';el('abs-series').value='';
+(async()=>{
+await ctx.previewAbsSend();
+el('abs-right-to-share').checked=true;ctx.updateAbsSendEnabled();
+await ctx.sendAbsExport();
+assert.match(el('abs-status').textContent,/Send refused/,'refused send status is shown');
+assert.ok(!/Sending/.test(el('abs-status').textContent),'status does not stay on Sending');
+assert.strictEqual(safetyKeys[safetyKeys.length-1],'safety.abs.send-refused','refusal uses its catalog key');
+assert.deepStrictEqual(actionErrors,['Send refused'],'error toast is shown once');
+assert.strictEqual(el('abs-send-btn').disabled,true,'send stays disabled after refusal');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+""")
+
     def test_discard_button_only_on_unknown_and_declined_confirm_sends_nothing(self):
         self._run(r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');

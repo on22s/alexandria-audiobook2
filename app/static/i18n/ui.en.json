@@ -3432,6 +3432,7 @@
   "safety.abs.send-outcome.failed": "Send refused before delivery; safe to fix and retry. Local export unchanged ({bytes} bytes, SHA-256 {sha}).",
   "safety.abs.send-outcome.sent": "Delivered — file bytes verified. Local export unchanged ({bytes} bytes, SHA-256 {sha}).",
   "safety.abs.send-outcome.unknown": "Outcome unknown — verify before retrying. Resend stays blocked until byte verification confirms delivery. Local export unchanged ({bytes} bytes, SHA-256 {sha}).",
+  "safety.abs.send-refused": "Send refused. The local export is unchanged.",
   "safety.abs.sending": "Sending… the local export stays in place. You can cancel; a cancelled send may still have arrived, so it is checked before any retry.",
   "safety.abs.verify": "After sending, choose Verify delivery to compare the remote file with this export. Until its bytes match, delivery stays unconfirmed and duplicate sends stay blocked. Rights confirmation does not override that check.",
   "safety.abs.verify.other": "{status}",
