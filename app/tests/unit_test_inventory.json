@@ -23400,6 +23400,7 @@
     , "tests.test_vale_unslop.ValeCanaryTests.test_maths_in_prose_is_a_dash_to_vale_and_in_a_code_span_is_not"
     , "tests.test_vale_unslop.ValeCanaryTests.test_numeric_ranges_and_minus_signs_are_not_dashes"
     , "tests.test_vale_unslop.ValeCanaryTests.test_round_5_leaks_fail_the_changed_check_deep_in_a_file"
+    , "tests.test_vale_unslop.ValeCanaryTests.test_text_after_a_comment_blocks_end_is_masked_and_linted"
     , "tests.test_vale_unslop.ValeCanaryTests.test_text_mode_checks_github_alert_blocks"
     , "tests.test_vale_unslop.ValeCanaryTests.test_text_mode_exit_codes_and_quoted_logs"
     , "tests.test_vale_unslop.ValeCanaryTests.test_vale_alone_reads_a_digit_double_hyphen_as_a_range"

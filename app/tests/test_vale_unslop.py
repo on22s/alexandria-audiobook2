@@ -307,6 +307,9 @@ READER_CASES = [
     (["```x``` is crucial."], "P"),
     (["    ```", "    code"], "KK"),
     (["  ```", "  code", "  ```"], "FKF"),
+    (["````", "```", "code", "````", "After."], "FKKFP"),
+    (["Text.", "", "\tcode", "", "- a", "", "\tb"], "P_K_P_P"),
+    (["<!-- x", "y --> after"], "CC"),
 ]
 READER_KINDS = {"P": "prose", "F": "fence", "K": "code", "C": "comment", "D": "definition", "R": "rule",
                 "B": "break", "_": "blank"}
@@ -514,6 +517,8 @@ SCANNER_CASES = [
     ("```text\nfenced — code -> and “quotes”\n```", []),
     ("> ```\n> fenced — in a quote\n> ```", []),
     ("Text.\n\n    indented — code block", []),
+    ("Text.\n\n\tindented — code block", []),
+    ("````text\n```\nfenced — code\n````", []),
     ("- Item.\n\n    Continued — item text.", [(3, "Dashes")]),
     # Vale lints front matter values as text, so the scanner reads them too.
     ("---\ntitle: front — matter\n---\nBody.", [(2, "Dashes")]),
@@ -1301,6 +1306,15 @@ class ValeCanaryTests(unittest.TestCase):
                 line = text.count("\n")
                 alerts = self._lint(text, {line}, scan=False)
                 self.assertEqual(sorted({(alert[1], alert[3]) for alert in alerts}), [(line, f"Unslop.{rule}")], text)
+
+    def test_text_after_a_comment_blocks_end_is_masked_and_linted(self):
+        # CommonMark calls the line raw HTML, so the scanner skips it, but
+        # Vale lints the text after "-->": the mask covers every line but code.
+        text = "Body.\n\n<!-- x\ny --> ```z``` is crucial.\n"
+        self.assertEqual([(alert[1], alert[3]) for alert in self._lint(text, {4}, scan=False)], [(4, "Unslop.AIWords")])
+        alerts = self._lint("Body.\n\n<!-- x\ny --> then — it held.\n", {4})
+        self.assertEqual([(alert[1], alert[3]) for alert in alerts], [(4, "Unslop.Dashes")])
+        self.assertIn("[Vale only]", alerts[0][4])
 
     def test_a_thematic_break_over_a_setext_heading_is_linted(self):
         # R7-3: Vale 3.32 read this as front matter and exited 2.
