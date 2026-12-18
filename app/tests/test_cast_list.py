@@ -18,7 +18,7 @@ from three_pass_generate import get_prepared_source
 
 # Mojibake the shared source repair fixes ("Itâ€™s" -> "It’s"), so the prepared
 # text differs from the file and a CLI that sent the raw file would be caught.
-SOURCE = ('"Itâ€™s late," said the detective. ' * 40
+SOURCE = ('"Itâ€™s late," said The Detective. ' * 40
           + "Maurice Oakley, known as Mr. Oakley, went out. " * 30)
 CAST = [{"name": "THE DETECTIVE", "aliases": []},
         {"name": "MAURICE OAKLEY", "aliases": ["MR. OAKLEY"]}]
@@ -139,27 +139,49 @@ class CastListTest(unittest.TestCase):
     def test_a_model_list_with_refused_aliases_is_saved_without_them(self):
         """#1913: one protected alias used to throw the whole list away."""
         with open(self.source, "a", encoding="utf-8") as handle:
-            handle.write(" I told the pupils and the class, while a clerk and the inspector watched.")
+            handle.write(" The Pupils and The Class watched, while A Clerk and The Inspector spoke.")
         reply = [{"name": "MAURICE OAKLEY", "aliases": ["MR. OAKLEY", "NARRATOR", "I"]},
                  {"name": "THE PUPILS", "aliases": ["THE CROWD", "THE CLASS"]},
                  {"name": "THE DETECTIVE", "aliases": ["MAURICE OAKLEY", "THE INSPECTOR"]},
                  {"name": "A CLERK", "aliases": ["THE INSPECTOR", "UNKNOWN"]}]
-        with contextlib.redirect_stdout(io.StringIO()) as printed:
+        cleaned, legacy_dropped = cast_list.get_cast_without_refused_aliases(reply)
+        self.assertEqual(
+            [{"name": "MAURICE OAKLEY", "aliases": ["MR. OAKLEY", "I"]},
+             {"name": "THE PUPILS", "aliases": ["THE CLASS"]},
+             {"name": "THE DETECTIVE", "aliases": []},
+             {"name": "A CLERK", "aliases": []}], cleaned)
+        self.assertEqual(
+            [("NARRATOR", "MAURICE OAKLEY", "narration, UNKNOWN and groups stay separate speakers"),
+             ("THE CROWD", "THE PUPILS", "narration, UNKNOWN and groups stay separate speakers"),
+             ("MAURICE OAKLEY", "THE DETECTIVE", "it is another character's name"),
+             ("THE INSPECTOR", "THE DETECTIVE", "more than one character claims it"),
+             ("THE INSPECTOR", "A CLERK", "more than one character claims it"),
+             ("UNKNOWN", "A CLERK", "narration, UNKNOWN and groups stay separate speakers")],
+            legacy_dropped)
+        with patch("generate_script.get_response_log_path",
+                   return_value=os.path.join(self.dir, "responses.log")), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
             code, out = self.run_main(_Client(content=json.dumps(reply)))
         self.assertEqual(0, code, printed.getvalue())
         with open(out, encoding="utf-8") as handle:
             saved = json.load(handle)
         self.assertEqual(
-            [{"name": "MAURICE OAKLEY", "aliases": ["MR. OAKLEY", "I"]},
+            [{"name": "MAURICE OAKLEY", "aliases": ["MR. OAKLEY"]},
              {"name": "THE PUPILS", "aliases": ["THE CLASS"]},
              {"name": "THE DETECTIVE", "aliases": []},
              {"name": "A CLERK", "aliases": []}], saved["cast"])
-        dropped_pairs = [(row["alias"], row["name"]) for row in saved["provenance"]["dropped_aliases"]]
-        for expected_pair in (("NARRATOR", "MAURICE OAKLEY"), ("THE CROWD", "THE PUPILS"),
-                              ("MAURICE OAKLEY", "THE DETECTIVE"), ("THE INSPECTOR", "THE DETECTIVE"),
-                              ("THE INSPECTOR", "A CLERK"), ("UNKNOWN", "A CLERK")):
-            self.assertIn(expected_pair, dropped_pairs)
+        self.assertCountEqual(
+            [("NARRATOR", "MAURICE OAKLEY", "narration, UNKNOWN and groups stay separate speakers"),
+             ("THE CROWD", "THE PUPILS", "narration, UNKNOWN and groups stay separate speakers"),
+             ("MAURICE OAKLEY", "THE DETECTIVE", "it is another character's name"),
+             ("THE INSPECTOR", "THE DETECTIVE", "more than one character claims it"),
+             ("THE INSPECTOR", "A CLERK", "more than one character claims it"),
+             ("UNKNOWN", "A CLERK", "narration, UNKNOWN and groups stay separate speakers"),
+             ("I", "MAURICE OAKLEY", "not attested in source text")],
+            [(row["alias"], row["name"], row["reason"])
+             for row in saved["provenance"]["dropped_aliases"]])
         self.assertIn("Dropped alias NARRATOR from MAURICE OAKLEY", printed.getvalue())
+        self.assertIn("Dropped 1 unattested cast alias(es).", printed.getvalue())
 
     def test_a_hand_saved_list_with_a_protected_alias_is_still_refused(self):
         path = os.path.join(self.dir, "lists", "cast.json")

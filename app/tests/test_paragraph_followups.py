@@ -84,7 +84,7 @@ class ParagraphFollowupTests(unittest.TestCase):
 
     def test_whitespace_window_records_coverage_without_a_model_request(self):
         for whitespace in ('\n' * 20, '\u2029' * 20, '\n\u3000' * 9 + '\n\n'):
-            source = whitespace + 'ALICE, the pilot.'
+            source = whitespace + 'ALICE, The Pilot.'
             client, progress = Client([ALICE]), []
             with self.subTest(whitespace=repr(whitespace)):
                 cast, windows, dropped = cast_list.request_incremental_cast(
@@ -106,14 +106,14 @@ class ParagraphFollowupTests(unittest.TestCase):
             with self.subTest(whitespace=repr(whitespace)):
                 client = Client([ALICE])
                 cast, windows, _ = cast_list.request_incremental_cast(
-                    client, 'fixture', whitespace + 'ALICE, the pilot.', 100, 8000)
+                    client, 'fixture', whitespace + 'ALICE, The Pilot.', 100, 8000)
                 self.assertEqual(ALICE, cast)
                 self.assertEqual(1, len(client.requests))
                 self.assertTrue(all(w['status'] == 'skipped_whitespace' for w in windows[:-1]))
                 self.assertEqual('completed', windows[-1]['status'])
         client = Client([ALICE, [{'name': 'BOB', 'aliases': []}]])
         cast, windows, _ = cast_list.request_incremental_cast(
-            client, 'fixture', 'ALICE, the pilot.\n\n' + '\n' * 200 + 'BOB spoke.', 100, 8000)
+            client, 'fixture', 'ALICE, The Pilot.\n\n' + '\n' * 200 + 'BOB spoke.', 100, 8000)
         self.assertEqual([ALICE[0], {'name': 'BOB', 'aliases': []}], cast)
         self.assertEqual(2, len(client.requests))
 
@@ -132,7 +132,7 @@ class ParagraphFollowupTests(unittest.TestCase):
     def test_cli_audits_skipped_window_and_real_request_attempts(self):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-            source.write_text('\n' * 20 + 'ALICE, the pilot.', encoding='utf8')
+            source.write_text('\n' * 20 + 'ALICE, The Pilot.', encoding='utf8')
             client = Client([ALICE])
             self.assertEqual(0, fixtures.IncrementalCastTests.run_main(self, source, out, client,
                              '--incremental', '--source-chars', '20'))

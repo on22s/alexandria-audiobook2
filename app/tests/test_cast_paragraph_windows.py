@@ -77,7 +77,7 @@ class CastParagraphWindowTests(unittest.TestCase):
         self.assertEqual(['A.\n', '\n'], [part for _, _, part in cast_list.iter_source_windows('A.\n\n', 3)])
 
     def test_late_oversized_paragraph_splits_into_bounded_windows(self):
-        text = 'ALICE, the pilot.\n\n' + 'x' * 36
+        text = 'ALICE, The Pilot.\n\n' + 'x' * 36
         client = Client([ALICE, [], []])
         cast, windows, _ = cast_list.request_incremental_cast(client, 'fixture', text, 35, 8000)
         self.assertEqual(ALICE, cast)
@@ -89,7 +89,7 @@ class CastParagraphWindowTests(unittest.TestCase):
         for separator in ('\n\u3000\n', '\u2028\u2028', '\u2029', '\u2029\u2029'):
             with self.subTest(separator=repr(separator)), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / 'source.txt', Path(directory) / 'cast.json'
-                source.write_text('ALICE, the pilot.' + separator + 'BOB, the cook.', encoding='utf-8')
+                source.write_text('ALICE, The Pilot.' + separator + 'BOB, The Cook.', encoding='utf-8')
                 client = Client([ALICE, BOB])
                 self.assertEqual(0, fixtures.IncrementalCastTests.run_main(
                     self, source, out, client, '--incremental', '--source-chars', '25'))
@@ -97,7 +97,7 @@ class CastParagraphWindowTests(unittest.TestCase):
                 self.assertIn(separator, client.requests[0]['messages'][0]['content'])
 
     def test_actual_progress_roster_and_provenance_follow_packed_windows(self):
-        paragraphs = ['ALICE, the pilot, spoke.\n\n', 'BOB, the cook, replied.\n\n', 'The narrator paused.']
+        paragraphs = ['ALICE, The Pilot, spoke.\n\n', 'BOB, The Cook, replied.\n\n', 'The narrator paused.']
         client, progress = Client([ALICE, BOB, []]), []
         cast, windows, _ = cast_list.request_incremental_cast(
             client, 'fixture', ''.join(paragraphs), 35, 8000, report=progress.append)
@@ -114,7 +114,7 @@ class CastParagraphWindowTests(unittest.TestCase):
     def test_oversized_paragraph_splits_and_saves_cast(self):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'source.txt', Path(directory) / 'cast.json'
-            source.write_text('ALICE, the pilot.\n\n' + 'x' * 36, encoding='utf-8')
+            source.write_text('ALICE, The Pilot.\n\n' + 'x' * 36, encoding='utf-8')
             client = Client([ALICE, [], []])
             result = fixtures.IncrementalCastTests.run_main(self, source, out, client,
                                                            '--incremental', '--source-chars', '35')

@@ -122,7 +122,7 @@ class CastRoutesTest(unittest.TestCase):
         from tests.test_incremental_cast import ALICE, BOB, Client
         from three_pass_generate import build_attribute_request, get_seeded_attribution_roster, load_cast
 
-        Path(self.source).write_bytes(b"Alice, the pilot.\n\nWait.\n\nBob, the cook.\n\n")
+        Path(self.source).write_bytes(b"Alice, The Pilot.\n\nWait.\n\nBob, The Cook.\n\n")
         self.list_path = get_cast_list_path(self.source, self.dir)
         active = Path(self.list_path)
         if rebuild:

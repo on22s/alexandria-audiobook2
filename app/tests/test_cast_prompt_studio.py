@@ -31,7 +31,7 @@ class CastPromptStudioTests(unittest.TestCase):
     def test_selected_whole_book_prompt_and_provenance_reach_cli(self):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory)/'book.txt', Path(directory)/'cast.json'
-            source.write_text('Alice, the pilot, read {with braces}.', encoding='utf8')
+            source.write_text('Alice, The Pilot, read {with braces}.', encoding='utf8')
             client = fixtures.Client([fixtures.ALICE])
             self.assertEqual(0, self.run_main(source, out, client, config=CONFIG))
             self.assertEqual(PRESET['whole_book_prompt'] + source.read_text(), client.requests[0]['messages'][0]['content'])
@@ -40,7 +40,7 @@ class CastPromptStudioTests(unittest.TestCase):
             self.assertEqual('synthetic', evidence['prompt_preset'])
 
     def test_incremental_custom_instruction_keeps_all_source_and_prior_aliases(self):
-        text = 'Alice, the pilot.\n\nBob, the cook.\n\n'
+        text = 'Alice, The Pilot.\n\nBob, The Cook.\n\n'
         client = fixtures.Client([fixtures.ALICE, fixtures.BOB])
         cast, windows, _ = cast_list.request_incremental_cast(client, 'fixture', text, 20, 8000,
             instruction=PRESET['incremental_prompt'])
@@ -49,7 +49,7 @@ class CastPromptStudioTests(unittest.TestCase):
         for index, request in enumerate(client.requests):
             prompt = request['messages'][0]['content']
             self.assertTrue(prompt.startswith(PRESET['incremental_prompt']))
-            self.assertTrue(prompt.endswith(('Alice, the pilot.\n\n', 'Bob, the cook.\n\n')[index]))
+            self.assertTrue(prompt.endswith(('Alice, The Pilot.\n\n', 'Bob, The Cook.\n\n')[index]))
         self.assertIn('THE PILOT', client.requests[1]['messages'][0]['content'])
 
     def test_missing_selected_preset_refuses_before_model_and_preserves_old_cast(self):
@@ -105,7 +105,7 @@ assert.strictEqual(persisted.prompts.cast_preset,'default');assert.strictEqual(p
         config = {**CONFIG, 'generation': {'cast_list_incremental': True, 'cast_list_source_chars': 20}}
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory)/'book.txt', Path(directory)/'cast.json'
-            source.write_text('Alice, the pilot.\n\nBob, the cook.\n\n', encoding='utf8')
+            source.write_text('Alice, The Pilot.\n\nBob, The Cook.\n\n', encoding='utf8')
             client = fixtures.Client([fixtures.ALICE, fixtures.BOB])
             self.assertEqual(0, self.run_main(source, out, client, config=config))
             evidence = json.loads(out.read_text())['provenance']
@@ -140,7 +140,7 @@ assert.strictEqual(persisted.prompts.cast_preset,'default');assert.strictEqual(p
                 request = json.loads(Path(manual.pending_path).read_text(encoding='utf8'))
                 recorded.append(request)
                 atomic_json_write({'id': request['id'], 'content': json.dumps(next(replies))}, manual.response_path)
-            text = 'Alice, the pilot.\n\nBob, the cook.\n\n'
+            text = 'Alice, The Pilot.\n\nBob, The Cook.\n\n'
             with patch('llm_provider.time.sleep', side_effect=answer):
                 cast_list.request_incremental_cast(manual, 'fixture', text, 20, 8000,
                     instruction=PRESET['incremental_prompt'])
