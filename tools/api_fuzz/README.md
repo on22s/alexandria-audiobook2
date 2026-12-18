@@ -4,6 +4,41 @@ On demand, not part of required CI. Run it on a PR that adds or changes an HTTP
 route in `app/routers/`. It starts the app at one commit and fuzzes its safe
 routes with [Schemathesis](https://schemathesis.readthedocs.io/) 4.30.1.
 
+## Threat model
+
+The sandbox exists so that fuzzed requests to our own app cannot change anything outside
+the run's scratch folder. Schemathesis sends thousands of generated requests, and a route
+that writes, deletes or connects on a bad input would otherwise do it to the real machine.
+
+In scope. The tool must stop, or report as a tool error, each of these:
+
+- any lasting effect outside the scratch folder: a write, delete, link, rename or
+  permission change, network traffic beyond loopback, a signal to a host process, or
+  anything left behind after the run;
+- any way the run reports a pass when it should fail;
+- any output from the sandbox that pushes a reader on the host side past its limits.
+
+Out of scope. Code written to be hostile, running inside the sandbox, can fill some
+kernel quotas that the sandbox shares with the user's other programs or with the whole
+machine. While it holds them, a host program can get an error or a smaller buffer. Each
+one ends when the sandbox ends, damages nothing and does not change the run's result.
+When closing one costs a line or two, the sandbox closes it (inotify, fanotify, kernel
+keys, Linux AIO, file leases, queued signals, message queues, descriptors in flight).
+The ones that stay open are these known limits:
+
+- **Pipe buffers** (`fs.pipe-user-pages-soft`, per user). Pipes spread over several
+  processes can take the user past the soft limit. Until the sandbox ends, a new host
+  pipe gets 8 KiB of buffer instead of 64 KiB, and `F_SETPIPE_SZ` fails.
+- **epoll watches** (`fs.epoll.max_user_watches`, per user). Watches are keyed by file and
+  descriptor number, and they outlive `close()` while another process holds the file, so
+  neither `TasksMax` nor `RLIMIT_NOFILE` bounds them. Measured: 41 tasks held 3,600,000
+  watches (half the user's 7,215,616; the test stopped there) with 1.2 GiB of the 2 GiB
+  scope. The memory ceiling is the real bound, and it is probably high enough to take all
+  of them (an earlier review took 7,214,785 with 465 tasks, when `TasksMax` was 4096).
+  Until the sandbox ends, a host program adding a watch can get `ENOSPC`. Each watch costs
+  about 210 bytes of kernel memory, so keeping the sandbox under half the quota would need
+  a memory ceiling below what a full run uses.
+
 ## Set up once
 
 ```bash
@@ -136,30 +171,32 @@ Inside `bwrap`, `sandbox.py confine` adds two kernel layers before the command s
   only; on aarch64 it is kept untested, because reaching the arm32 ABI needs 32-bit code.
 - `RLIMIT_FSIZE`: no file grows past `FILE_MAX` (256 MiB), so a sparse file cannot pass
   for a huge one.
-- Per-user kernel quotas. A user namespace charges its owner, so the sandbox shares these
+- Shared kernel quotas. A user namespace charges its owner, so the sandbox shares these
   with the user's other programs. seccomp refuses `inotify_init`, `inotify_init1`,
   `fanotify_init`, `add_key`, `request_key` and `keyctl` with `EPERM` (no kept route
-  watches files or uses kernel keys; the server runs uvicorn without `reload`). `confine`
+  watches files or uses kernel keys; the server runs uvicorn without `reload`). It also
+  refuses `io_setup`, whose Linux AIO contexts count against `fs.aio-max-nr` for the whole
+  machine (asyncio and `aiofiles` use threads, not Linux AIO), and `fcntl(F_SETLEASE)`: a
+  read lease needs only a read-only descriptor, so without the refusal the sandbox could
+  make a host process that opens a bound file for writing (`git` appending to a reflog in
+  the shared `.git`) wait out `fs.lease-break-time`, 45 s. `confine`
   sets `RLIMIT_NOFILE` to 256, which also bounds the descriptors the sandbox can keep in
   flight over a Unix socket (counted per user; past the sender's own limit the kernel
   refuses with `ETOOMANYREFS`), `RLIMIT_SIGPENDING` to 256, `RLIMIT_MSGQUEUE` to 0 and
   `RLIMIT_MEMLOCK` to 64 KiB.
 
-  Two per-user quotas stay open, as stated limits. Pipe buffers: the sandbox can still
-  take the user past `fs.pipe-user-pages-soft` with pipes spread over several processes
-  (measured: 12 processes held 1,512 pipes). Until it stops, a pipe a host program makes
-  gets 8 KiB of buffer instead of 64 KiB, and growing one with `F_SETPIPE_SZ` fails.
-  Nothing is lost and the run's result does not change. Closing it needs root
-  (`fs.pipe-user-pages-hard`) or refusing pipes, which the server uses at startup. epoll
-  watches (`fs.epoll.max_user_watches`): reaching the limit needs more than 400 processes
-  (256 descriptors each) and over a gigabyte of kernel memory charged to the 2 GiB
-  scope, so it is probably out of reach. That is arithmetic, not measured.
+  Two per-user quotas stay open, as stated limits (see Threat model): pipe buffers
+  (measured: 12 processes held 1,512 pipes; closing it needs root,
+  `fs.pipe-user-pages-hard`, or refusing pipes, which the server uses at startup) and
+  epoll watches. Nothing is lost and the run's result does not change.
 
 Resource ceilings. `sandbox.py run` re-executes itself (same PID) through
-`systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0 -p TasksMax=4096 -p CPUWeight=idle`
+`systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0 -p TasksMax=128 -p CPUWeight=idle`
 unless its cgroup already has ceilings at least that tight, and checks the ceilings it
-gets with the same `limits_ok()`. A full run peaks at about 675 MiB in that scope, page
-cache included, so 2 GiB is about three times the need. With no swap, the kernel stops
+gets with the same `limits_ok()`. Full runs on the same commit peaked at 649 to 913 MiB
+in that scope over five measurements (page cache included), so 2 GiB is at least 2.2
+times the need. They peaked at 27 or 28 tasks, threads included. 128 leaves room for
+anyio's 40-thread pool and asyncio's default executor on top of that. With no swap, the kernel stops
 the sandbox at the ceiling instead of swapping it out. `CPUWeight=idle` lets the desktop
 go first, as `nice 19` did when everything shared one cgroup.
 
@@ -169,7 +206,8 @@ CPU. The triage streams each file and keeps only counts and a bounded number of 
 It stops, as a tool error (exit 2), at more than 100,000 guard records or
 `AlexandriaDiagnostics` 5xx records (a full run has 1 and about 3,800), more than 1,000
 distinct groups of either, a Schemathesis event over 64 MiB (a full run's largest is
-about 20 MB) or an ndjson line that is not a JSON object. Measured peaks: 136 MiB on a
+about 20 MB), an ndjson line that is not a JSON object, or a guard log line over 4 MiB
+(unread, it could be a refusal). Grouped fields are kept to 500 characters. Measured peaks: 136 MiB on a
 normal full run's outputs, 137 MiB on a 255 MiB guard log plus a 255 MiB `server.log` of
 tiny records (the old triage took 3,258 MiB on a 64 MiB guard log), and 520 MiB on three
 63 MiB events, the most the event cap lets through. A triage killed at the ceiling also
@@ -203,8 +241,10 @@ through `confine`, and stops the run (exit 2) unless every check holds:
   works, x32 `socket` and `io_uring_setup` fail with `EPERM`, an i386 syscall kills its
   process (x86_64), and every limit, priority and scheduler change aimed at the parent or
   at a whole process group fails while the probe's own limits can still be set;
-- each per-user quota call fails with `EPERM`, the four quota limits are set, queuing
-  real-time signals stops at 256, and a POSIX message queue cannot be made;
+- each shared-quota call (inotify, fanotify, kernel keys, `io_setup`) fails with
+  `EPERM`, a read lease on a file of the probe's own fails with `EPERM`, the four quota
+  limits are set, queuing real-time signals stops at 256, and a POSIX message queue
+  cannot be made;
 - `RLIMIT_FSIZE` is `FILE_MAX` and growing a file past it fails with `EFBIG`, `work/srv`
   is a tmpfs of at most 2 GiB, and (checked outside) the cgroup has the memory, swap,
   task and CPU ceilings;
