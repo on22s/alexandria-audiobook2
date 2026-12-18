@@ -20797,6 +20797,19 @@
     , "tests.test_status_polling_pause_js.StatusPollingPauseJsTests.test_post_only_503_retry_limit_and_error_cleanup"
     , "tests.test_status_polling_pause_js.StatusPollingPauseJsTests.test_system_readings_announce_changes_keep_last_reading_and_clear_stale_warnings"
   ]
+  , "test_step1_plan_and_reasoning": [
+    "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_auto_mode_uses_binary_auto_plan_and_resumes_cleanly"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_batch_sizing_and_worker_plan_identical_chunks"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_binary_search_raises_when_minimum_size_does_not_fit"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_chunk_count_is_non_increasing_for_cjk_output_ceiling"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_chunk_count_is_non_increasing_for_spaced_context_limit"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_saved_old_halving_plan_replays_unchanged_on_resume"
+    , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_checkpoint_saves_and_restores_learned_reasoning_allowance_on_resume"
+    , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_first_step1_call_seeded_when_reasoning_effort_enabled"
+    , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_non_reasoning_model_gets_exact_main_budget"
+    , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_seeding_leaves_context_fit_and_output_ceiling_unchanged"
+    , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_validate_checkpoint_rejects_invalid_reasoning_allowance"
+  ]
   , "test_stored_summary_matches_rows": [
     "tests.test_stored_summary_matches_rows.StoredSummary.test_a_document_without_the_pair_is_not_judged"
     , "tests.test_stored_summary_matches_rows.StoredSummary.test_a_faithful_summary_passes"

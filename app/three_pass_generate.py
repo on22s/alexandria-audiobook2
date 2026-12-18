@@ -2665,6 +2665,8 @@ REPORT_SUBJECT_QUOTE_CUT_PLAN = 'report_subject_quote_roles_bounded_splits'
 AUTO_QUOTE_CUT_PLAN = 'parse_agreement_quote_roles_bounded_splits'
 TAIL_AUTO_CUT_PLAN = 'tail_parse_agreement_quote_roles_bounded_splits'
 TAIL_RANK_CUT_PLAN = 'tail_event_phrase_rank_bounded_splits'
+BINARY_TAIL_AUTO_CUT_PLAN = 'binary_tail_parse_agreement_quote_roles_bounded_splits'
+BINARY_TAIL_RANK_CUT_PLAN = 'binary_tail_event_phrase_rank_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
@@ -2714,6 +2716,8 @@ _RANK_BOUNDARY_POLICIES = {
     AUTO_QUOTE_CUT_PLAN: 'event_phrase',
     TAIL_AUTO_CUT_PLAN: 'event_phrase',
     TAIL_RANK_CUT_PLAN: 'event_phrase',
+    BINARY_TAIL_AUTO_CUT_PLAN: 'event_phrase',
+    BINARY_TAIL_RANK_CUT_PLAN: 'event_phrase',
     CONTEXT_QUOTE_CUT_PLAN: 'event_phrase',
     SCOPED_QUOTE_CUT_PLAN: 'event_phrase',
     REFERENCE_QUOTE_CUT_PLAN: 'event_phrase',
@@ -2906,7 +2910,8 @@ def get_auto_quote_policy(plan):
         return EVENT_AUTO_QUOTE_ROLES
     if plan in (UTTERANCE_QUOTE_CUT_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN):
         return UTTERANCE_AUTO_QUOTE_ROLES
-    return plan is True or plan in (AUTO_QUOTE_CUT_PLAN, TAIL_AUTO_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+    return plan is True or plan in (
+        AUTO_QUOTE_CUT_PLAN, TAIL_AUTO_CUT_PLAN, BINARY_TAIL_AUTO_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2937,7 +2942,8 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
 def get_context_cut_plan(plan, chunk_size, params):
     """Version only new large targets. Older receipts replay their original budget."""
     if plan is True and chunk_size > 30000 and params.context_length:
-        return TAIL_AUTO_CUT_PLAN if get_segment_auto_quote_policy(params, plan) is True else TAIL_RANK_CUT_PLAN
+        return (BINARY_TAIL_AUTO_CUT_PLAN if get_segment_auto_quote_policy(params, plan) is True
+                else BINARY_TAIL_RANK_CUT_PLAN)
     return plan
 
 
@@ -2949,7 +2955,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
     and get_layout_output_estimate(saved) when replaying a saved layout (#3433).
     """
     relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
-    count_tail = relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
+    binary_search = relocate_source_cuts in (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN)
+    count_tail = binary_search or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
     if relocate_source_cuts:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
     if relocate_source_cuts in NATIVE_QUOTE_PLANS:
@@ -3052,25 +3059,44 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
                 return False
         return True
 
-    while True:
+    cursor = depth = 0
+    prior_analysis = {}
+
+    def plan_for(target):
+        nonlocal cursor, depth, prior_analysis
         cursor = depth = 0
         prior_analysis = {}
-        records = split_into_chunk_records(
-            source_text, max_size=size, relocate_source_cuts=relocate, legacy_spelling=legacy,
+        return split_into_chunk_records(
+            source_text, max_size=target, relocate_source_cuts=relocate, legacy_spelling=legacy,
             fits_relocated_chunk=fits_context if relocate_source_cuts == BOUNDED_CUT_PLAN else None,
             fits_relocated_group=fits_pieces if fresh else None,
             allow_split=allow_split,
             verify_relocated_seams=is_verified_split_plan(relocate_source_cuts),
             protect_abbreviated_ranks=relocate_source_cuts != VERIFIED_SPLIT_CUT_PLAN,
             rank_boundary_policy=rank_policy)
+
+    high = None
+    while True:
+        records = plan_for(size)
         if not size_to_context or fits_layout(records):
-            return records
+            if not binary_search or high is None:
+                return records
+            low, best = size, records
+            while low + 1 < high:
+                mid = (low + high) // 2
+                candidate = plan_for(mid)
+                if fits_layout(candidate):
+                    low, best = mid, candidate
+                else:
+                    high = mid
+            return best
         if legacy:
             original = split_into_chunk_records(source_text, max_size=size)
             if original != records and all(fits_context(record['text']) for record in original):
                 return original
         if size <= 500:
             raise TokenBudgetError("Pass-1 source plus prompt/output does not fit; use a capable endpoint or reduce the prompt.")
+        high = size
         size = max(500, size // 2)
 
 
@@ -3971,6 +3997,9 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
                 and all(is_cursor(value) for value in segment_chunk_counts)
                 and sum(segment_chunk_counts) == len(segmented),
                 "segment_chunk_counts")
+    saved_allowance = data.get("reasoning_allowance")
+    if saved_allowance is not None:
+        require(is_cursor(saved_allowance), "reasoning_allowance")
     elapsed = data.get("elapsed_s", {})
     require(isinstance(elapsed, dict) and all(
         isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -4191,7 +4220,7 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                                 failed=None, model_binding=None,
                                 diagnostic_segment_resume=None, checkpoint_writer=None,
                                 pass2_keep_scope=None, checkpoint_spec_digest=None,
-                                segment_chunk_counts=None):
+                                segment_chunk_counts=None, reasoning_allowance=None):
     """`failed` (only on a pass-1 fail-fast) carries what the recovery panel
     needs to show and to validate a hand-supplied segmentation: the failed
     chunk's number, its exact source text, how many chunks there are, and the
@@ -4208,6 +4237,8 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                         "pass2_keep_scope": pass2_keep_scope}
     if segment_chunk_counts is not None:
         data["segment_chunk_counts"] = segment_chunk_counts
+    if reasoning_allowance is not None and reasoning_allowance > 0:
+        data["reasoning_allowance"] = reasoning_allowance
     if checkpoint_spec_digest is not None:
         data[CHECKPOINT_DIGEST] = checkpoint_spec_digest
     path = three_pass_checkpoint_path(output_path)
@@ -4526,7 +4557,12 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     attempts = []
     attempt_passes = {}
 
-    reasoning_allowance = ReasoningAllowance()
+    reasoning_allowance = ReasoningAllowance(
+        initial=get_initial_reasoning_allowance(params, state))
+    saved_allowance = _get_saved_reasoning_allowance(params, state)
+    if saved_allowance:
+        reasoning_allowance.observe(saved_allowance)
+    params.reasoning_allowance = reasoning_allowance.current()
 
     def observe_reasoning(attempt):
         # Size the next call from what this model has actually shown. Stays at
@@ -4563,7 +4599,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                          checkpoint_writer=checkpoint_writer,
                                          pass2_keep_scope=keep_scope,
                                          checkpoint_spec_digest=checkpoint_spec_digest,
-                                         segment_chunk_counts=segment_chunk_counts)
+                                         segment_chunk_counts=segment_chunk_counts,
+                                         reasoning_allowance=(reasoning_allowance.current()
+                                                              if reasoning_allowance.has_observations
+                                                              else None))
     passes = {}
     narration_resets = None            # set once the dialogue map has run (#1534)
 
@@ -5447,6 +5486,39 @@ def build_failure_record(pass_name, index, text, last_attempt=None):
 
 
 REASONING_ALLOWANCE_FLOOR = 1024
+REASONING_EFFORT_ENABLED = frozenset({"low", "medium", "high", "xhigh"})
+_REASONING_EFFORT_DISABLED = frozenset({"none", "off"})
+
+
+def _get_effective_reasoning_effort(params):
+    effort = getattr(params, "reasoning_effort", None)
+    if not effort:
+        extra = getattr(params, "provider_extra_body", None)
+        if isinstance(extra, dict):
+            effort = extra.get("reasoning_effort")
+    return effort.strip().lower() if isinstance(effort, str) else ""
+
+
+def _get_saved_reasoning_allowance(params, checkpoint):
+    if _get_effective_reasoning_effort(params) in _REASONING_EFFORT_DISABLED:
+        return 0
+    saved = (checkpoint or {}).get("reasoning_allowance")
+    return saved if type(saved) is int and saved > 0 else 0
+
+
+def get_initial_reasoning_allowance(params, checkpoint=None):
+    """Return the conservative starting reasoning allowance for a run or resume (#3438).
+
+    A non-reasoning model (reasoning_effort unset/none/off and no saved
+    positive allowance) gets 0 so its budget stays identical to main.
+    """
+    seeded = max(0, int(getattr(params, "reasoning_allowance", 0) or 0))
+    effort = _get_effective_reasoning_effort(params)
+    if effort in _REASONING_EFFORT_DISABLED:
+        return seeded
+    saved = _get_saved_reasoning_allowance(params, checkpoint)
+    effort_tokens = REASONING_ALLOWANCE_FLOOR if effort in REASONING_EFFORT_ENABLED else 0
+    return max(saved, seeded, effort_tokens)
 
 
 class ReasoningAllowance:
@@ -5458,8 +5530,13 @@ class ReasoningAllowance:
     keeps an allowance of zero, so non-reasoning behaviour is unchanged.
     """
 
-    def __init__(self):
+    def __init__(self, initial=0):
+        self._initial = max(0, int(initial or 0))
         self._observations = []
+
+    @property
+    def has_observations(self):
+        return bool(self._observations)
 
     def observe(self, reasoning_tokens, truncated=False):
         """Record one call's thinking cost.
@@ -5479,7 +5556,7 @@ class ReasoningAllowance:
 
     def current(self):
         if not self._observations:
-            return 0
+            return self._initial
         ordered = sorted(self._observations)
         index = min(len(ordered) - 1, int(len(ordered) * 0.95))
         return max(REASONING_ALLOWANCE_FLOOR, ordered[index])
