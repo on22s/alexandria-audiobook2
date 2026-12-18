@@ -39,17 +39,22 @@ What a run does:
    whether the example also fails under `app/env`.
 
 Exit status: 0 when the run is complete (with or without failures; read
-`report.md`), 2 for a usage or setup error, 3 when the run fuzzed or replayed
+`report.md`), 2 for a usage or setup error (this includes too little available
+memory at the start and a failed pack of the database), 3 when the run fuzzed or replayed
 nothing: a mistyped module, no Hypothesis test collected, no test that ran a
 single example, or a replay whose pytest did not run (exit other than 0 or 1).
 Then `report.md` opens with **Run incomplete** and the reason.
 
 The scratch tree is removed on exit and on SIGINT, SIGTERM and SIGHUP. A run
 stopped by a signal still packs its example database into `db.tar.gz` and
-records the interruption in `meta.json`. The archive is written under a
-temporary name and renamed into place, so a signal never leaves a partial
-`db.tar.gz`. A signal that arrives after it is in place leaves it and the
-run's own stop reason untouched. `--out` must not already hold a database. Results
+records the interruption in `meta.json`. A second signal, or one that arrives
+while the cleanup is already running, does not cut the cleanup short. The
+archive is written under a temporary name and renamed into place, so neither a
+signal nor a tar error leaves a partial `db.tar.gz`. A signal that arrives after
+it is in place leaves it and the run's own stop reason untouched. If tar fails
+(a full disk, an unreadable file), the run exits 2, keeps `db/` unpacked,
+removes the partial archive and records `pack: failed` in `meta.json`.
+`--out` must not already hold a database (`db.tar.gz` or `db/`). Results
 stay in `/var/tmp/aa2-hypfuzz-results/<UTC time>-<commit>/`: `meta.json`,
 `fuzz.log`, `db.tar.gz` (the example database, packed: unpacked, a 30-minute
 run's database is about 200,000 files and 800 MB on btrfs) and one
@@ -62,6 +67,12 @@ every second (the self-test fails any interval over 2 s) and stops the fuzz
 group within about a second when it drops
 below 14 GB (`AA2_HYPFUZZ_MIN_AVAIL_GB`). GPU variables are emptied for
 everything it starts.
+
+The self-test exits 0 when every check passes, 1 when one fails, and 4 when
+nothing failed but a case was INVALID: this machine refused or stopped its run
+(for example, less than 14 GB available). An INVALID case tested nothing; it
+prints run.sh's reason, and the self-test needs a rerun. A failing case prints
+run.sh's output.
 
 To stop a run, send SIGTERM (or press Ctrl-C in a terminal). A run started with
 `&` from a non-interactive script inherits SIGINT as ignored, so SIGINT does

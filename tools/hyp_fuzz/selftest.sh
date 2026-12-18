@@ -17,8 +17,8 @@
 #     mistyped module, a module with no Hypothesis test, and a test that never
 #     runs an example;
 #  6. `--procs` above the maximum is refused, and so is an --out that already
-#     holds a database; a run at the maximum has at most 4 processes in its
-#     fuzz process group;
+#     holds a database (an archive, or only db/); a run at the maximum has at
+#     most 4 processes in its fuzz process group;
 #  7. the memory check polls at least every 2 s, and the memory stop acts
 #     within 2 s of available memory falling, and not before;
 #  8. SIGTERM, SIGINT, and a second SIGTERM during cleanup each leave no fuzz
@@ -26,8 +26,15 @@
 #  9. Ctrl-C while the normal pack writes the archive still leaves a complete
 #     one; Ctrl-C while it deletes db/ keeps the complete archive and the run's
 #     own stop reason; Ctrl-C during the cleanup after a normal exit is
-#     ignored: exit 0 and no scratch tree.
-# Exit 0 only if every check passes. Uses the real fuzz venv (built on first use).
+#     ignored: exit 0 and no scratch tree;
+# 10. a tar failure in the normal pack exits 2 as a pack failure: no archive and
+#     no .part left, db/ kept, and meta.json keeps the run's stop reason.
+# A case whose run.sh output explains a failure prints that output. A case whose
+# run was refused or stopped by this machine (too little available memory, or no
+# uv) is INVALID, not FAIL: it tested nothing, and it prints run.sh's reason.
+# Exit status: 0 every check passed, 1 a check failed, 2 refused to start
+# (SIGINT ignored), 4 no check failed but a case was INVALID: rerun when the
+# machine has more memory free. Uses the real fuzz venv (built on first use).
 set -uo pipefail
 unset ARGV0 GIT_DIR GIT_WORK_TREE GIT_EDITOR
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -54,8 +61,45 @@ if [ -n "$(trap -p INT)" ]; then
 fi
 
 FAILED=0
+FAILS=0
+INVALID=0
+CASE_FAILS=0
 pass() { echo "PASS: $*"; }
-fail() { echo "FAIL: $*"; FAILED=1; }
+fail() { echo "FAIL: $*"; FAILED=1; FAILS=$((FAILS + 1)); }
+show_output() {
+  # show_output FILE: run.sh's stdout and stderr for one case.
+  echo "---- run.sh output ($(basename "$1")) ----"
+  cat "$1" 2>/dev/null || echo "(no output file)"
+  echo "---- end of run.sh output ----"
+}
+case_start() { CASE_FAILS=$FAILS; }
+case_end() {
+  # case_end FILE: print run.sh's output if a check in this case failed.
+  [ "$FAILS" -gt "$CASE_FAILS" ] && show_output "$1"
+  return 0
+}
+env_reason() {
+  # env_reason OUTFILE [RUN_DIR]: print why run.sh refused or stopped the run
+  # for a reason of this machine, not of run.sh's code; print nothing otherwise.
+  local line stop
+  line=$(grep -m1 -oE 'error: (only [0-9]+ GB available; need [0-9]+|uv is required.*)' "$1" 2>/dev/null)
+  if [ -n "$line" ]; then echo "${line#error: }"; return; fi
+  if [ -n "${2:-}" ] && [ -f "$2/meta.json" ]; then
+    stop=$(meta "$2" fuzz_stop)
+    case "$stop" in *"available memory fell below"*) echo "$stop" ;; esac
+  fi
+}
+invalid_if_env() {
+  # invalid_if_env LABEL OUTFILE [RUN_DIR]: if the machine refused or stopped
+  # the run, report the case INVALID with run.sh's output and return 0.
+  local reason
+  reason=$(env_reason "$2" "${3:-}")
+  [ -n "$reason" ] || return 1
+  echo "INVALID: $1: run.sh did not test anything: $reason (this machine, not run.sh; rerun)"
+  show_output "$2"
+  INVALID=1
+  return 0
+}
 
 ST=$(mktemp -d /var/tmp/aa2-hypfuzz-selftest.XXXXXX)
 BG_PID=''
@@ -145,6 +189,11 @@ echo "== fuzz (${BUDGET}s)"
 OUT="$ST/run1"
 "$RUN" fuzz --repo "$REPO" --budget "$BUDGET" --procs 1 --out "$OUT" > "$ST/fuzz1.out" 2>&1
 rc=$?
+if invalid_if_env fuzz "$ST/fuzz1.out" "$OUT"; then
+  # Every check up to the process limit reads this run.
+  echo "SELFTEST INVALID: the first fuzz run was refused or stopped by this machine; rerun"
+  exit 4
+fi
 cat "$ST/fuzz1.out"
 [ "$rc" -eq 0 ] || fail "fuzz exited $rc"
 
@@ -217,6 +266,7 @@ incomplete_case() {
   local name=$1 reason=$2 out="$ST/inc-$1" rc; shift 2
   "$RUN" fuzz --procs 1 --out "$out" "$@" > "$ST/inc-$name.out" 2>&1
   rc=$?
+  invalid_if_env "$name" "$ST/inc-$name.out" "$out" && return
   local rep
   rep=$(find "$out" -name report.md 2>/dev/null | head -n 1)
   if [ "$rc" -eq 3 ] && [ -n "$rep" ] && grep -q '^\*\*Run incomplete:\*\*' "$rep" \
@@ -237,24 +287,45 @@ rc=$?
 if [ "$rc" -eq 2 ] && grep -q -- '--procs must be 1\.\.2' "$ST/procs3.out" && [ ! -e "$ST/procs3" ]; then
   pass "--procs 3 refused (rc 2)"
 else
-  fail "--procs 3 not refused: rc=$rc"
+  fail "--procs 3 not refused: rc=$rc"; show_output "$ST/procs3.out"
 fi
 before=$(sha256sum < "$OUT/db.tar.gz")
 "$RUN" fuzz --repo "$REPO" --budget 5 --procs 1 --out "$OUT" > "$ST/reuse.out" 2>&1
 rc=$?
-if [ "$rc" -eq 2 ] && grep -q 'already holds an example database' "$ST/reuse.out" \
+if invalid_if_env reuse-archive "$ST/reuse.out"; then
+  :
+elif [ "$rc" -eq 2 ] && grep -q 'already holds an example database' "$ST/reuse.out" \
     && [ "$(sha256sum < "$OUT/db.tar.gz")" = "$before" ] && [ ! -e "$OUT/db" ]; then
   pass "an --out that already holds a database is refused (rc 2), its archive untouched"
 else
-  fail "reused --out not refused: rc=$rc"; cat "$ST/reuse.out"
+  fail "reused --out not refused: rc=$rc"; show_output "$ST/reuse.out"
+fi
+# An --out with only db/ (an earlier run stopped before its pack): reusing it
+# would mix that run's examples into this one's.
+REUSE_DB="$ST/reuse-db"
+mkdir -p "$REUSE_DB/db/0123456789abcdef"
+echo planted > "$REUSE_DB/db/0123456789abcdef/value"
+before=$(cd "$REUSE_DB" && find . -print0 | sort -z | xargs -0 sha256sum 2>/dev/null; find "$REUSE_DB" | sort)
+"$RUN" fuzz --repo "$REPO" --budget 5 --procs 1 --out "$REUSE_DB" > "$ST/reuse-db.out" 2>&1
+rc=$?
+after=$(cd "$REUSE_DB" && find . -print0 | sort -z | xargs -0 sha256sum 2>/dev/null; find "$REUSE_DB" | sort)
+if invalid_if_env reuse-db "$ST/reuse-db.out"; then
+  :
+elif [ "$rc" -eq 2 ] && grep -q 'already holds an example database' "$ST/reuse-db.out" \
+    && [ "$after" = "$before" ] && [ ! -e "$REUSE_DB/db.tar.gz" ]; then
+  pass "an --out that holds only db/ is refused (rc 2), db/ untouched"
+else
+  fail "reused --out with only db/ not refused: rc=$rc"; show_output "$ST/reuse-db.out"
 fi
 
 wait_for_fuzz() {
   # wait_for_fuzz OUT [SETTLE]: until the fuzz parent has collected, then SETTLE
   # seconds (default 8) so its workers have run examples.
+  # Stops waiting at once if run.sh ($BG_PID) has exited.
   local end=$((SECONDS + 120))
-  until [ -s "$1/fuzz.pid" ] || [ "$SECONDS" -ge "$end" ]; do sleep 1; done
-  until grep -q 'to fuzz' "$1/fuzz.log" 2>/dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 1; done
+  until [ -s "$1/fuzz.pid" ] || [ "$SECONDS" -ge "$end" ] || ! kill -0 "$BG_PID" 2>/dev/null; do sleep 1; done
+  until grep -q 'to fuzz' "$1/fuzz.log" 2>/dev/null || [ "$SECONDS" -ge "$end" ] \
+    || ! kill -0 "$BG_PID" 2>/dev/null; do sleep 1; done
   local settle=$((SECONDS + ${2:-8}))
   until [ "$SECONDS" -ge "$settle" ]; do sleep 1; done
 }
@@ -283,16 +354,18 @@ check_stopped_run() {
 signal_case() {
   # signal_case LABEL PROCS SIGNAL [SECOND_SIGNAL]
   local label=$1 procs=$2 sig=$3 second=${4:-} out="$ST/sig-$1" rc fuzz_pid size
+  case_start
   "$RUN" fuzz --repo "$REPO" --budget 600 --procs "$procs" --out "$out" > "$ST/sig-$label.out" 2>&1 &
   BG_PID=$!
   wait_for_fuzz "$out"
   fuzz_pid=$(cat "$out/fuzz.pid" 2>/dev/null || true)
   if [ -z "$fuzz_pid" ]; then
-    fail "$label: run.sh never started fuzzing"
-    cat "$ST/sig-$label.out"
     kill -TERM "$BG_PID" 2>/dev/null || true
     wait "$BG_PID" 2>/dev/null
     BG_PID=''
+    invalid_if_env "$label" "$ST/sig-$label.out" "$out" && return
+    fail "$label: run.sh never started fuzzing"
+    show_output "$ST/sig-$label.out"
     return
   fi
   size=$(group_size "$fuzz_pid")
@@ -317,11 +390,13 @@ signal_case() {
     kill -TERM "$BG_PID" 2>/dev/null
     wait "$BG_PID" 2>/dev/null
     BG_PID=''
+    show_output "$ST/sig-$label.out"
     return
   fi
   wait "$BG_PID"
   rc=$?
   BG_PID=''
+  invalid_if_env "$label" "$ST/sig-$label.out" "$out" && return
   check_stopped_run "$label" "$out" "$fuzz_pid" "$rc" 130
   if grep -q 'interrupted by a signal' "$out/meta.json"; then
     pass "$label: meta.json records the interruption"
@@ -329,6 +404,7 @@ signal_case() {
     fail "$label: meta.json does not record the interruption"
   fi
   grep -h 'stopped process group' "$ST/sig-$label.out" || true
+  case_end "$ST/sig-$label.out"
 }
 
 echo "== SIGTERM during fuzz"
@@ -342,6 +418,7 @@ echo "== second SIGTERM during cleanup"
 signal_case term-twice 1 TERM TERM
 
 echo "== memory stop"
+case_start
 # The fake meminfo is a FIFO: each read by run.sh waits for this writer, which
 # logs the time of every read, so the poll interval is measured, not inferred.
 FAKE="$ST/meminfo"
@@ -398,6 +475,7 @@ else
   fail "memory stop: latency '$latency', meta: $(meta "$OUTM" fuzz_stop)"
 fi
 check_stopped_run memory "$OUTM" "$fuzz_pid" "$rc" 0
+case_end "$ST/mem.out"
 
 pad() {
   # pad DIR: 100,000 empty files under DIR/zzpadding, so deleting DIR takes long
@@ -423,6 +501,7 @@ ctrl_c_case() {
   # scratch tree ("work") in the cleanup after a normal exit. Each is padded so
   # the signal lands inside it.
   local label=$1 what=$2 out="$ST/ctrlc-$1" rc pg work in_window=0
+  case_start
   set -m
   "$RUN" fuzz --repo "$REPO" --budget 25 --procs 1 --out "$out" > "$ST/ctrlc-$label.out" 2>&1 &
   BG_PID=$!
@@ -430,7 +509,9 @@ ctrl_c_case() {
   pg=$(ps -o pgid= -p "$BG_PID" | tr -d ' ')
   wait_for_fuzz "$out" 0
   work=$(work_dirs | head -n 1)
-  if [ "$what" != work ]; then
+  if ! kill -0 "$BG_PID" 2>/dev/null; then
+    :  # run.sh already exited (refused, or stopped early): judged below.
+  elif [ "$what" != work ]; then
     pad "$out/db"
     # Empty files tar in about a second; 100 MB that gzip cannot shrink takes
     # several, so the signal reliably lands while tar runs.
@@ -443,7 +524,7 @@ ctrl_c_case() {
   fi
   local child=rm
   [ "$what" = tar ] && child=tar
-  if wait_for_child "$BG_PID" "$child"; then
+  if kill -0 "$BG_PID" 2>/dev/null && wait_for_child "$BG_PID" "$child"; then
     [ "$what" = tar ] || sleep 0.1
     if [ "$what" = tar ]; then
       ps -o comm= --ppid "$BG_PID" | grep -qx tar && [ ! -e "$out/db.tar.gz" ] && in_window=1
@@ -457,6 +538,10 @@ ctrl_c_case() {
   wait "$BG_PID"
   rc=$?
   BG_PID=''
+  if invalid_if_env "$label" "$ST/ctrlc-$label.out" "$out"; then
+    rm -rf -- $(work_dirs)
+    return
+  fi
   if [ "$in_window" -eq 1 ]; then
     pass "$label: the signal landed inside its window ($what)"
   else
@@ -488,6 +573,7 @@ ctrl_c_case() {
     fail "$label: scratch trees left: $(work_dirs)"
     rm -rf -- $(work_dirs)
   fi
+  case_end "$ST/ctrlc-$label.out"
 }
 echo "== Ctrl-C while the normal pack writes the archive"
 ctrl_c_case tar tar
@@ -496,5 +582,51 @@ ctrl_c_case pack db
 echo "== Ctrl-C during the cleanup after a normal exit"
 ctrl_c_case exit work
 
-if [ "$FAILED" -eq 0 ]; then echo "SELFTEST OK"; else echo "SELFTEST FAILED"; fi
-exit "$FAILED"
+echo "== a tar failure in the normal pack"
+packfail_case() {
+  # A file tar cannot read, planted in db/ while the run fuzzes, makes the
+  # normal pack's tar fail. No signal is sent.
+  local out="$ST/packfail" rc keys
+  case_start
+  "$RUN" fuzz --repo "$REPO" --budget 20 --procs 1 --out "$out" > "$ST/packfail.out" 2>&1 &
+  BG_PID=$!
+  wait_for_fuzz "$out" 0
+  if [ -d "$out/db" ] && [ ! -e "$out/db.tar.gz" ]; then
+    mkdir -p "$out/db/zzunreadable"
+    echo planted > "$out/db/zzunreadable/value"
+    chmod 000 "$out/db/zzunreadable/value"
+  fi
+  wait "$BG_PID"
+  rc=$?
+  BG_PID=''
+  [ -e "$out/db/zzunreadable/value" ] && chmod 600 "$out/db/zzunreadable/value"
+  invalid_if_env packfail "$ST/packfail.out" "$out" && return
+  keys=$(find "$out/db" -mindepth 1 -maxdepth 1 -type d ! -name zzunreadable 2>/dev/null | wc -l)
+  if [ "$rc" -eq 2 ] && grep -q 'could not pack' "$ST/packfail.out" \
+      && [ ! -e "$out/db.tar.gz" ] && [ ! -e "$out/db.tar.gz.part" ] \
+      && [ -f "$out/db/zzunreadable/value" ] && [ "$keys" -ge 1 ] \
+      && [ "$(meta "$out" fuzz_stop)" = "budget reached" ] && grep -q '"pack": "failed' "$out/meta.json"; then
+    pass "packfail: rc 2, no archive or .part, db/ kept ($keys keys), stop: budget reached, pack recorded as failed"
+  else
+    fail "packfail: rc=$rc, archive: $(ls "$out" | grep -c '^db\.tar\.gz'), db/ keys $keys, stop: $(meta "$out" fuzz_stop), pack: $(meta "$out" pack)"
+  fi
+  if [ -z "$(work_dirs)" ]; then
+    pass "packfail: no scratch tree left"
+  else
+    fail "packfail: scratch trees left: $(work_dirs)"
+    rm -rf -- $(work_dirs)
+  fi
+  case_end "$ST/packfail.out"
+}
+packfail_case
+
+if [ "$FAILED" -ne 0 ]; then
+  echo "SELFTEST FAILED"
+  exit 1
+fi
+if [ "$INVALID" -ne 0 ]; then
+  echo "SELFTEST INVALID: a case was refused or stopped by this machine (see INVALID above); nothing failed, rerun"
+  exit 4
+fi
+echo "SELFTEST OK"
+exit 0

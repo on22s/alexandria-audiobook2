@@ -33,7 +33,9 @@
 # maximum of 2 keeps a run at 4 Python processes.
 #
 # Exit status: 0 complete (failures or not; read report.md), 2 usage or setup
-# error, 3 the run fuzzed or replayed nothing (report.md says why), 130 signal.
+# error (including an --out that already holds a database, too little available
+# memory at the start, and a failed pack of the database, which keeps db/), 3 the
+# run fuzzed or replayed nothing (report.md says why), 130 signal.
 set -euo pipefail
 unset ARGV0 GIT_DIR GIT_WORK_TREE GIT_EDITOR
 # No GPU for anything this starts.
@@ -54,6 +56,7 @@ WORK=''
 CHILD_PID=''
 RUN_DIR=''
 REPORT_RC=0
+INTERRUPTED=0
 
 log() { printf '[hyp_fuzz %s] %s\n' "$(date '+%H:%M:%S')" "$*" >&2; }
 die() { log "error: $*"; exit 2; }
@@ -83,9 +86,13 @@ pack_db() {
   # btrfs (measured). Keep it packed; replay unpacks a copy into the scratch dir.
   # The archive is written under a temporary name and renamed into place, so
   # db.tar.gz exists only once it is complete; a half-written one never replaces it.
+  # On a tar failure the partial archive is removed and db/ is kept.
   [ -d "$1/db" ] || return 0
-  tar -czf "$1/db.tar.gz.part" -C "$1" db && mv -f -- "$1/db.tar.gz.part" "$1/db.tar.gz" \
-    && rm -rf -- "$1/db"
+  if ! tar -czf "$1/db.tar.gz.part" -C "$1" db; then
+    rm -f -- "$1/db.tar.gz.part"
+    return 1
+  fi
+  mv -f -- "$1/db.tar.gz.part" "$1/db.tar.gz" && rm -rf -- "$1/db"
 }
 
 cleanup() {
@@ -99,10 +106,15 @@ cleanup() {
     # of db/ is redundant. Repacking it would lose saved failures.
     rm -rf -- "$RUN_DIR/db"
   elif [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR/db" ]; then
-    # Stopped by a signal before the normal pack: keep the database, packed.
+    # Stopped before the normal pack: keep the database, packed.
+    local why="stopped by an error (exit $rc)"
+    [ "$INTERRUPTED" -eq 1 ] && why="interrupted by a signal (exit $rc)"
     write_json "$RUN_DIR/meta.json" "fuzz_end=$(date '+%Y-%m-%d %H:%M:%S %Z')" \
-      "fuzz_stop=interrupted by a signal (exit $rc)" || true
-    pack_db "$RUN_DIR" || log "could not pack $RUN_DIR/db"
+      "fuzz_stop=$why" || true
+    if ! pack_db "$RUN_DIR"; then
+      log "could not pack $RUN_DIR/db; it is kept unpacked"
+      write_json "$RUN_DIR/meta.json" "pack=failed; db/ kept unpacked" || true
+    fi
   fi
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then
     rm -rf -- "$WORK"
@@ -113,6 +125,11 @@ on_signal() {
   # Ignore further signals from here on. cleanup ignores them too, and on a
   # normal exit or a die that is the only protection: keep both.
   trap '' INT TERM HUP
+  # A signal that lands after cleanup has started but before its own ignore
+  # runs here, inside cleanup: an exit now would end the shell with cleanup
+  # half done (bash runs the EXIT trap once), so let cleanup finish instead.
+  case " ${FUNCNAME[*]} " in *" cleanup "*) return ;; esac
+  INTERRUPTED=1
   log "interrupted; cleaning up"
   exit 130
 }
@@ -375,7 +392,13 @@ cmd_fuzz() {
     "fuzz_stop=$stop_reason" "fuzz_stop_s=$STOP_SECONDS" "fuzz_rc=$fuzz_rc" \
     "fuzz_tests_ran=$tests_ran" \
     "fuzz_collected=$(grep -m1 -oE 'to fuzz [0-9]+ tests?( \(skipped [0-9]+ tests?\))?' "$run_dir/fuzz.log" || echo 'not reported; see fuzz.log')"
-  pack_db "$run_dir"
+  if ! pack_db "$run_dir"; then
+    # The run itself finished: keep its stop reason, record the pack failure,
+    # and leave db/ for cleanup to keep as it is (no second attempt).
+    write_json "$run_dir/meta.json" "pack=failed; db/ kept unpacked"
+    RUN_DIR=''
+    die "could not pack $run_dir/db (see the tar error above); the database is kept unpacked there"
+  fi
   RUN_DIR=''
 
   do_replay "$run_dir"
