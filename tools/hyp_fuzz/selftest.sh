@@ -432,6 +432,9 @@ ctrl_c_case() {
   work=$(work_dirs | head -n 1)
   if [ "$what" != work ]; then
     pad "$out/db"
+    # Empty files tar in about a second; 100 MB that gzip cannot shrink takes
+    # several, so the signal reliably lands while tar runs.
+    [ "$what" = tar ] && head -c 100000000 /dev/urandom > "$out/db/zzpadding/random.bin"
     [ -e "$out/db.tar.gz" ] && fail "$label: the budget ended before the padding was in place"
   else
     pad "$work"
@@ -441,7 +444,7 @@ ctrl_c_case() {
   local child=rm
   [ "$what" = tar ] && child=tar
   if wait_for_child "$BG_PID" "$child"; then
-    sleep 0.1
+    [ "$what" = tar ] || sleep 0.1
     if [ "$what" = tar ]; then
       ps -o comm= --ppid "$BG_PID" | grep -qx tar && [ ! -e "$out/db.tar.gz" ] && in_window=1
     elif [ "$what" = db ]; then
