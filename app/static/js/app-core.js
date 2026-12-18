@@ -7170,7 +7170,7 @@
 
         function renderVoiceSeedRepairBanner(snapshot) {
             const container = document.getElementById('voices-list');
-            if (!container || typeof container.querySelector !== 'function') { return; }
+            if (!container || typeof container.querySelector !== 'function') { return false; }
             const existing = container.querySelector('[data-voice-seed-repair="1"]');
             const markup = getVoiceSeedRepairMarkup(snapshot);
             if (existing) {
@@ -7181,6 +7181,29 @@
                 }
             } else if (markup && typeof container.insertAdjacentHTML === 'function') {
                 container.insertAdjacentHTML('beforeend', markup);
+            } else if (markup) {
+                return false;
+            }
+            return true;
+        }
+
+        function syncVoiceSaveSeedRepair(prevRevision, bookToken, result) {
+            const hasSeedChanges = Array.isArray(result.seed_changes);
+            _voiceSaveSnapshot = {
+                ..._voiceSaveSnapshot,
+                revision: result.revision,
+                ...(hasSeedChanges ? { seed_changes: result.seed_changes } : {}),
+            };
+            if (typeof _voiceCardsRevision !== 'undefined' && typeof _voiceCardsBookToken !== 'undefined'
+                    && _voiceCardsBookToken === bookToken
+                    && (_voiceCardsRevision === prevRevision
+                        || (_voiceSeedRepairBannerBookToken === bookToken && _voiceSeedRepairBannerRevision === prevRevision))
+                    && (hasSeedChanges || result.revision === prevRevision)) {
+                const bannerUpdated = !hasSeedChanges || renderVoiceSeedRepairBanner(_voiceSaveSnapshot);
+                if (bannerUpdated) {
+                    _voiceSeedRepairBannerRevision = result.revision;
+                    _voiceSeedRepairBannerBookToken = bookToken;
+                }
             }
         }
 
@@ -7190,6 +7213,7 @@
             try {
                 const shownSeedChanges = JSON.stringify(_voiceSaveSnapshot?.seed_changes || []);
                 await flushVoiceSaves();
+                if (window._narratorStrategySave) { await window._narratorStrategySave; }
                 const snapshot = _voiceSaveSnapshot;
                 const changes = snapshot.seed_changes || [];
                 if (!changes.length) { return; }
@@ -7670,13 +7694,14 @@
                 // point at this NEW revision, defeating the
                 // loader's stale-row detection.
                 const prevRevision = _voiceSaveSnapshot.revision;
-                _voiceSaveSnapshot = { ..._voiceSaveSnapshot, revision: result.revision };
-                if (typeof _voiceCardsRevision !== 'undefined' && typeof _voiceCardsBookToken !== 'undefined'
-                        && _voiceCardsBookToken === token
-                        && (_voiceCardsRevision === prevRevision
-                            || (_voiceSeedRepairBannerBookToken === token && _voiceSeedRepairBannerRevision === prevRevision))) {
-                    _voiceSeedRepairBannerRevision = result.revision;
-                    _voiceSeedRepairBannerBookToken = token;
+                if (typeof syncVoiceSaveSeedRepair === 'function') {
+                    syncVoiceSaveSeedRepair(prevRevision, token, result);
+                } else {
+                    _voiceSaveSnapshot = {
+                        ..._voiceSaveSnapshot,
+                        revision: result.revision,
+                        ...(Array.isArray(result.seed_changes) ? { seed_changes: result.seed_changes } : {}),
+                    };
                 }
                 window.refreshEditorForVoiceChange?.();
                 if (isLatest()) { showToast(t('voice.narrator.saved', 'Narrator strategy saved.'), 'success'); }
@@ -9437,22 +9462,14 @@
                     throw new Error(t('safety.voice.save_unconfirmed', 'The voice save could not be confirmed. Your edits were retained.'));
                 }
                 const prevRevision = _voiceSaveSnapshot.revision;
-                const hasSeedChanges = Array.isArray(result.seed_changes);
-                _voiceSaveSnapshot = {
-                    ..._voiceSaveSnapshot,
-                    revision: result.revision,
-                    ...(hasSeedChanges ? { seed_changes: result.seed_changes } : {}),
-                };
-                if (typeof _voiceCardsRevision !== 'undefined' && typeof _voiceCardsBookToken !== 'undefined'
-                        && _voiceCardsBookToken === draft.book_token
-                        && (_voiceCardsRevision === prevRevision
-                            || (_voiceSeedRepairBannerBookToken === draft.book_token && _voiceSeedRepairBannerRevision === prevRevision))
-                        && (hasSeedChanges || result.revision === prevRevision)) {
-                    if (hasSeedChanges && typeof renderVoiceSeedRepairBanner === 'function') {
-                        renderVoiceSeedRepairBanner(_voiceSaveSnapshot);
-                    }
-                    _voiceSeedRepairBannerRevision = result.revision;
-                    _voiceSeedRepairBannerBookToken = draft.book_token;
+                if (typeof syncVoiceSaveSeedRepair === 'function') {
+                    syncVoiceSaveSeedRepair(prevRevision, draft.book_token, result);
+                } else {
+                    _voiceSaveSnapshot = {
+                        ..._voiceSaveSnapshot,
+                        revision: result.revision,
+                        ...(Array.isArray(result.seed_changes) ? { seed_changes: result.seed_changes } : {}),
+                    };
                 }
                 window.refreshEditorForVoiceChange?.();
                 if (draft.recovered) { removeVoiceDraftRecord(draft.recovered); }

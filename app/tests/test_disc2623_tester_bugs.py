@@ -20,9 +20,10 @@ import routers.script as script_router
 import routers.voice_library as vl_router
 import routers.voices as voices_router
 from book_state_transaction import apply_book_input_selection
+from script_recovery_guard import RECOVERY_CAST_INVALIDATED
 from script_selection_binding import capture_generation_selection
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
-from tts import TTSEngine
+from tts import TTSEngine, UnsupportedVoiceBackendError
 
 
 def _write_silence_wav(path: Path) -> None:
@@ -177,6 +178,130 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                         request=script_router.GenerateScriptRequest(start_over=False),
                     )
             self.assertEqual(ctx.exception.status_code, 409)
+
+    def _assert_start_refuses_409(self, root, uploads, script_path, book_b, *, extra_patches=()):
+        patches = [
+            patch.object(script_router, "DATA_DIR", str(root)),
+            patch.object(script_router, "SCRIPT_PATH", str(script_path)),
+            patch.object(script_router, "UPLOADS_DIR", str(uploads)),
+            patch.object(script_router, "CONFIG_PATH", str(root / "config.json")),
+            patch.object(core, "DATA_DIR", str(root)),
+            patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}),
+            patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}),
+            patch.object(script_router, "three_pass_refusal", return_value=None),
+            *extra_patches,
+        ]
+        with patch.object(script_router, "run_process") as run_proc:
+            for p in patches:
+                p.start()
+            try:
+                with self.assertRaises(HTTPException) as ctx:
+                    script_router.start_script_generation(
+                        background_tasks=Mock(),
+                        input_file=str(book_b),
+                        request=script_router.GenerateScriptRequest(start_over=False),
+                    )
+            finally:
+                for p in reversed(patches):
+                    p.stop()
+            run_proc.assert_not_called()
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_done_checkpoint_with_failed_flag_still_refuses_with_409(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "done", "failed": {"pass": "annotate"}, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": []},
+            )
+            self._assert_start_refuses_409(root, uploads, script_path, book_b)
+
+    def test_done_checkpoint_with_diagnostic_failures_still_refuses_with_409(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": [{"pass": "annotate", "chunk": 0}]},
+            )
+            self._assert_start_refuses_409(root, uploads, script_path, book_b)
+
+    def test_done_checkpoint_with_recovery_manifest_still_refuses_with_409(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": []},
+            )
+            self._assert_start_refuses_409(
+                root, uploads, script_path, book_b,
+                extra_patches=[patch.object(script_router, "get_script_recovery_manifest",
+                                            return_value={"status": "incomplete"})],
+            )
+
+    def test_non_done_stage_with_complete_manifest_still_refuses_with_409(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "annotate", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": []},
+            )
+            self._assert_start_refuses_409(root, uploads, script_path, book_b)
+
+    def test_same_book_completed_checkpoint_is_not_discarded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": []},
+            )
+            state_path = root / "state.json"
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state["script_generation_selection"] = capture_generation_selection(str(root), str(book_b))
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            with patch.object(script_router, "DATA_DIR", str(root)), \
+                 patch.object(script_router, "SCRIPT_PATH", str(script_path)):
+                self.assertFalse(script_router._is_completed_other_selection_checkpoint(state, str(book_b)))
+
+    def test_auto_discard_clears_recovery_cast_invalidated_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": []},
+            )
+            state_path = root / "state.json"
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state[RECOVERY_CAST_INVALIDATED] = True
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            started_event = threading.Event()
+
+            def fake_run_process(*_args, **_kwargs):
+                started_event.set()
+                return 0
+
+            with patch.object(script_router, "DATA_DIR", str(root)), \
+                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
+                 patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
+                 patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
+                 patch.object(core, "DATA_DIR", str(root)), \
+                 patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
+                 patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
+                 patch.object(script_router, "three_pass_refusal", return_value=None), \
+                 patch.object(script_router, "run_process", side_effect=fake_run_process):
+                result = script_router.start_script_generation(
+                    background_tasks=Mock(),
+                    input_file=str(book_b),
+                    request=script_router.GenerateScriptRequest(start_over=False),
+                )
+                self.assertTrue(started_event.wait(timeout=5))
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline and (
+                    core.is_task_running("script", core.process_state) or "script" in core._task_claims
+                ):
+                    time.sleep(0.01)
+            self.assertEqual(result.get("status"), "started")
+            updated_state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertNotIn(RECOVERY_CAST_INVALIDATED, updated_state)
 
 
 class Bug2StableSeedRepairAfterAutosaveTests(unittest.TestCase):
@@ -335,6 +460,172 @@ vm.runInContext(src.slice(src.indexOf('const voiceSaveQueue = createSerializedSa
         res = subprocess.run(["node", "-e", harness, str(js_path)], capture_output=True, text=True, timeout=10)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_narrator_strategy_returns_updated_seed_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script_path = root / "annotated_script.json"
+            voice_path = root / "voice_config.json"
+            script_path.write_text(
+                json.dumps([{"speaker": "NARRATOR", "text": "Once upon a time."}]),
+                encoding="utf-8",
+            )
+            voice_path.write_text(
+                json.dumps({"OTHER_TAB_NEW": {"type": "custom", "voice": "Ryan", "seed": -1}}),
+                encoding="utf-8",
+            )
+            with patch.object(voices_router, "VOICE_CONFIG_PATH", str(voice_path)), \
+                 patch.object(voices_router, "SCRIPT_PATH", str(script_path)), \
+                 patch.object(core, "DATA_DIR", str(root)), \
+                 patch.object(core, "VOICE_CONFIG_PATH", str(voice_path)), \
+                 patch.object(core, "SCRIPT_PATH", str(script_path)):
+                client = TestClient(app_module.app)
+                snap = client.get("/api/voice_config/snapshot").json()
+                # NARRATOR is absent from voice_config.json, so saving narrator strategy
+                # creates an unseeded NARRATOR entry while OTHER_TAB_NEW is also unseeded.
+                resp = client.post(
+                    "/api/narrator/strategy",
+                    json={"strategy": "chapter", "book_token": snap["book_token"]},
+                )
+                self.assertEqual(resp.status_code, 200, resp.text)
+                body = resp.json()
+                self.assertIn("seed_changes", body)
+                self.assertEqual({c["name"] for c in body["seed_changes"]}, {"OTHER_TAB_NEW", "NARRATOR"})
+
+    def test_narrator_strategy_seed_banner_safeguard_and_reload_reset_js(self):
+        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        harness = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const r1 = 'a'.repeat(64), r2 = 'b'.repeat(64), r3 = 'd'.repeat(64), r4 = 'e'.repeat(64), tok = 'c'.repeat(64);
+const initialSeeds = [{name: 'OLD_CHAR', seed: 12345}];
+const narratorSeeds = [{name: 'OLD_CHAR', seed: 12345}, {name: 'OTHER_TAB_NEW', seed: 54321}];
+let snapshotToReturn = {
+  book_token: tok, book_identity_token: 'id1', revision: r1, book_id: 'book2',
+  voices: [{name: 'NARRATOR', line_count: 1, config: {type: 'custom', voice: 'Aiden', seed: '5'}}],
+  seed_changes: initialSeeds
+};
+const posts = [], toasts = [];
+let bannerHtml = '';
+const existingBanner = {
+  get outerHTML() { return bannerHtml; },
+  set outerHTML(v) { bannerHtml = v; },
+  remove() { bannerHtml = ''; }
+};
+const container = {
+  _html: '',
+  get innerHTML() { return this._html; },
+  set innerHTML(v) { this._html = v; bannerHtml = v; },
+  querySelector(sel) { return sel === '[data-voice-seed-repair="1"]' && bannerHtml ? existingBanner : null; },
+  insertAdjacentHTML(_pos, html) { bannerHtml = html; }
+};
+let queuedWrite = null;
+let narratorReply = () => ({status: 'saved', strategy: 'chapter', revision: r2});
+const ctx = {
+  window: null, console, performance: {now: () => 0},
+  localStorage: {getItem: () => null, setItem: () => {}, removeItem: () => {}},
+  document: {getElementById: id => id === 'voices-list' ? container : null},
+  currentBookFilename: 'book2.json', _bookSelectionEpoch: 1,
+  _voiceResourcesRefreshedAt: -Infinity, _voiceRecoveryDrafts: [],
+  _voiceSaveSnapshot: null, _voiceCardsRevision: null, _voiceCardsBookToken: null,
+  _voiceDraftRecord: null, _voiceDraftStorageError: false, _voiceStatusClearTimer: null,
+  clearTimeout: () => {},
+  createSerializedSaveQueue: opts => {
+    queuedWrite = opts.write;
+    return {isDirty: () => false, getRevision: () => 0};
+  },
+  removeVoiceDraftRecord: () => {}, saveVoiceDraftRecord: () => {},
+  escapeHtml: s => String(s),
+  t: (k, e, v = {}) => Object.keys(v).reduce((s, n) => s.split('{' + n + '}').join(String(v[n])), String(e)),
+  formatUiSafetyText: (k, e, v = {}) => Object.keys(v).reduce((s, n) => s.split('{' + n + '}').join(String(v[n])), String(e)),
+  tSafety: (k, e) => ({primary: e, secondary: null}),
+  uiMessageMarkup: (k, e) => e,
+  showToast: (m, kind) => toasts.push({m, kind}),
+  renderVoiceDrafts: () => {}, ensureVoiceRosterCache: () => {},
+  getVoiceListFocusSnapshot: () => null, getVoicePanelSnapshot: () => null,
+  restoreVoicePanels: () => {}, restoreVoiceListFocus: () => {},
+  getStateVoiceCardsMarkup: () => '',
+  refreshVoicesScope: () => {}, updateNarratorPreviewFields: () => {},
+  loadCastLibrary: async () => {}, renderReadyCount: () => {}, onToggleHideReady: () => {},
+  createVoiceCard: () => '<article>card</article>',
+  flushVoiceSaves: async () => {}, saveVoicesDebounced: () => {},
+  API: {
+    get: async url => url === '/api/voice_config/snapshot' ? snapshotToReturn : [],
+    post: async (url, data) => {
+      posts.push({url, data});
+      if (url === '/api/narrator/strategy') { return await narratorReply(data); }
+      if (url === '/api/voice_config/save') {
+        return {status: 'saved', revision: r2, book_token: tok, seed_changes: initialSeeds};
+      }
+      if (url === '/api/voice_config/seed_unseeded') {
+        return {status: 'saved', changes: narratorSeeds, backup: 'b'};
+      }
+      throw new Error('Unexpected POST ' + url);
+    }
+  }
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
+vm.runInContext(cut('function showActionError(', 'function showConfirm('), ctx);
+vm.runInContext(cut('async function refreshVoiceMetadata()', 'let _voiceResourcesRefreshedAt ='), ctx);
+vm.runInContext(cut('let _voiceResourcesRefreshedAt =', 'function getVoicePanelSnapshot('), ctx);
+vm.runInContext(cut('function getVoiceCardMetadata(', 'function createVoiceCard('), ctx);
+vm.runInContext(cut('async function loadVoices(', 'window.selectVoiceVersion ='), ctx);
+vm.runInContext(cut('window.saveNarratorStrategy =', 'window.updateNarratorPreviewFields ='), ctx);
+vm.runInContext(cut('const voiceSaveQueue = createSerializedSaveQueue(', 'function saveVoicesDebounced('), ctx);
+(async () => {
+  // 1. Narrator save returning NO seed_changes must NOT bless r2 -> Apply refuses as main does.
+  await ctx.loadVoices();
+  await ctx.saveNarratorStrategy('chapter');
+  const origLoadVoices = ctx.loadVoices;
+  ctx.loadVoices = async () => {};
+  await ctx.applyStableVoiceSeeds();
+  assert.strictEqual(posts.filter(p => p.url === '/api/voice_config/seed_unseeded').length, 0,
+    'Narrator save without seed_changes must refuse Apply stable seeds');
+  assert.strictEqual(toasts.at(-1).kind, 'error');
+
+  // 2. Reload resets banner revision (kills M9): after an auto-save sets banner revision to r2,
+  //    a full reload returning r3 must reset the stale banner revision so Apply posts r3.
+  ctx.loadVoices = origLoadVoices;
+  snapshotToReturn = { ...snapshotToReturn, revision: r1, seed_changes: initialSeeds };
+  await ctx.loadVoices();
+  await queuedWrite({book_token: tok, voices: {NARRATOR: {type: 'custom', voice: 'Aiden', seed: '5'}}});
+  assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerRevision', ctx), r2);
+  snapshotToReturn = { ...snapshotToReturn, revision: r3, seed_changes: initialSeeds };
+  await ctx.loadVoices();
+  assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerRevision', ctx), null,
+    'loadVoices must reset _voiceSeedRepairBannerRevision');
+  ctx.loadVoices = async () => {};
+  await ctx.applyStableVoiceSeeds();
+  assert.strictEqual(posts.filter(p => p.url === '/api/voice_config/seed_unseeded').at(-1).data.revision, r3,
+    'Apply after reload must use reloaded revision r3, not stale banner revision r2');
+
+  // 3. In-flight narrator save that adds a new unseeded entry (another tab or created {})
+  //    must refuse the in-flight click while updating the banner to list the new entry,
+  //    and only allow Apply on the next click after the banner lists it.
+  let releaseNarrator, notifyNarratorStarted;
+  const narratorStarted = new Promise(resolve => { notifyNarratorStarted = resolve; });
+  narratorReply = () => new Promise(resolve => {
+    releaseNarrator = () => resolve({status: 'saved', strategy: 'focus', revision: r4, seed_changes: narratorSeeds});
+    notifyNarratorStarted();
+  });
+  const savePromise = ctx.saveNarratorStrategy('focus');
+  await narratorStarted;
+  const beforeClicks = posts.filter(p => p.url === '/api/voice_config/seed_unseeded').length;
+  const applyPromise = ctx.applyStableVoiceSeeds();
+  releaseNarrator();
+  await Promise.all([savePromise, applyPromise]);
+  assert.strictEqual(posts.filter(p => p.url === '/api/voice_config/seed_unseeded').length, beforeClicks,
+    'In-flight narrator save that changes seed_changes must refuse that click');
+  assert(bannerHtml.includes('OTHER_TAB_NEW'), 'Banner must update to list the new unseeded entry');
+  await ctx.applyStableVoiceSeeds();
+  assert.strictEqual(posts.filter(p => p.url === '/api/voice_config/seed_unseeded').at(-1).data.revision, r4,
+    'Next click after reviewing updated banner must succeed at r4');
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+        res = subprocess.run(["node", "-e", harness, str(js_path)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
 
 class Bug3VoiceLibraryCreateCastExistOkTests(unittest.TestCase):
     """Bug 3: keepCurrentVoicesIfAsked must not trigger a routine 409 when the cast exists."""
@@ -352,16 +643,20 @@ class Bug3VoiceLibraryCreateCastExistOkTests(unittest.TestCase):
                 # Default exist_ok=False still refuses with 409.
                 r_default = client.post("/api/voice_library/casts", json={"name": "synthetic_series"})
                 self.assertEqual(r_default.status_code, 409)
-                # exist_ok=True returns 200 and preserves existing members.
-                r_ok = client.post("/api/voice_library/casts", json={"name": "synthetic_series", "exist_ok": True})
-                self.assertEqual(r_ok.status_code, 200, r_ok.text)
-                self.assertEqual(r_ok.json(), {"status": "exists", "name": "synthetic_series"})
+                # exist_ok=True returns 200, preserves existing members, and skips rewriting the file.
+                with patch.object(vl_router, "atomic_json_write", wraps=vl_router.atomic_json_write) as write_mock:
+                    r_ok = client.post("/api/voice_library/casts", json={"name": "synthetic_series", "exist_ok": True})
+                    self.assertEqual(r_ok.status_code, 200, r_ok.text)
+                    self.assertEqual(r_ok.json(), {"status": "exists", "name": "synthetic_series"})
+                    write_mock.assert_not_called()
                 saved = json.loads(lib_path.read_text(encoding="utf-8"))
                 self.assertIn("ALICE", saved["casts"]["synthetic_series"]["members"])
                 # exist_ok=True on a brand-new cast creates it and returns status='created'.
-                r_new = client.post("/api/voice_library/casts", json={"name": "brand_new_cast", "exist_ok": True})
-                self.assertEqual(r_new.status_code, 200, r_new.text)
-                self.assertEqual(r_new.json(), {"status": "created", "name": "brand_new_cast"})
+                with patch.object(vl_router, "atomic_json_write", wraps=vl_router.atomic_json_write) as write_mock:
+                    r_new = client.post("/api/voice_library/casts", json={"name": "brand_new_cast", "exist_ok": True})
+                    self.assertEqual(r_new.status_code, 200, r_new.text)
+                    self.assertEqual(r_new.json(), {"status": "created", "name": "brand_new_cast"})
+                    write_mock.assert_called_once()
 
     def test_keep_current_voices_sends_exist_ok_js(self):
         js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
@@ -465,6 +760,41 @@ class Bugs456ExternalPersonaDesignTests(unittest.TestCase):
             self.assertEqual(voice_config["ALICE"].get("type"), "custom")
             self.assertEqual(voice_config["ALICE"]["description"], "Warm, steady narrator voice.")
             self.assertEqual(voice_config["ALICE"]["persona_status"], "generated")
+
+    def test_external_server_without_design_falls_back_to_unsupported_backend_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = TTSEngine({"tts": {"mode": "external", "external_url": "http://127.0.0.1:7860"}})
+            with patch("external_tts_design.generate_external_design", return_value=None):
+                with self.assertRaises(UnsupportedVoiceBackendError):
+                    personas._generate_persona_preview_wav(
+                        tmp, engine, "Warm, steady narrator voice.", "Good morning, everyone."
+                    )
+
+    def test_local_preview_failure_preserves_key_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = Mock()
+            engine.mode = "local"
+            engine.generate_voice_design.side_effect = RuntimeError("local design unavailable")
+            voice_config = {}
+            ok = personas._save_generated_preview(
+                tmp, engine, voice_config, "ALICE",
+                "Warm, steady narrator voice.", "Good morning, everyone.",
+                book_id="synthetic_book",
+            )
+            self.assertFalse(ok)
+            self.assertEqual(
+                list(voice_config["ALICE"].keys()),
+                ["type", "description", "ref_text", "persona_status"],
+            )
+            self.assertEqual(voice_config["ALICE"]["type"], "design")
+
+    def test_is_external_design_engine_shared_helper(self):
+        from external_tts_design import is_external_design_engine
+        ext_engine = TTSEngine({"tts": {"mode": "external", "external_url": "http://127.0.0.1:7860"}})
+        local_engine = Mock(mode="local")
+        self.assertTrue(is_external_design_engine(ext_engine))
+        self.assertFalse(is_external_design_engine(local_engine))
+        self.assertFalse(is_external_design_engine(None))
 
 
 if __name__ == "__main__":

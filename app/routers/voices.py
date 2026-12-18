@@ -396,7 +396,7 @@ def _require_book_token(root, book_token):
             raise AppError(409, 'Active book changed; reload voices before saving', key='safety.voice.book_changed_before_save')
 
 
-def _mutate_book_voice_entry(speaker, mutator, book_token=None):
+def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_changes=False):
     timeline_edit = isinstance(mutator, _TimelineMutation)
     root = os.path.dirname(VOICE_CONFIG_PATH)
     with translate_voice_storage_errors(book=True), ensure_book_state(root):
@@ -431,7 +431,10 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None):
             mutator(config.setdefault(speaker, {}), *args)
             return config
         config = _apply_book_voice_update(update, timeline_edit=timeline_edit)
-        return config[speaker], get_voice_config_revision(config)
+        revision = get_voice_config_revision(config)
+        if include_seed_changes:
+            return config[speaker], revision, get_unseeded_voice_seed_changes(config)
+        return config[speaker], revision
 
 
 def get_current_persona_state(speaker, version_id, script=None):
@@ -1027,10 +1030,19 @@ async def favorite_voice_candidate(speaker: str, candidate_id: str,
 
 @router.post("/api/narrator/strategy")
 async def save_narrator_strategy(request: NarratorStrategyRequest):
-    entry, revision = await asyncio.to_thread(_mutate_book_voice_entry, "NARRATOR", lambda current: current.update({
-        "narrator_strategy": request.strategy
-    }), request.book_token)
-    return {"status": "saved", "strategy": entry.get("narrator_strategy"), "revision": revision}
+    entry, revision, seed_changes = await asyncio.to_thread(
+        _mutate_book_voice_entry,
+        "NARRATOR",
+        lambda current: current.update({"narrator_strategy": request.strategy}),
+        request.book_token,
+        include_seed_changes=True,
+    )
+    return {
+        "status": "saved",
+        "strategy": entry.get("narrator_strategy"),
+        "revision": revision,
+        "seed_changes": seed_changes,
+    }
 
 
 @router.post("/api/narrator/preview")
