@@ -16,8 +16,13 @@ captures them at decoration time:
 In replay mode it also records the arguments of each failing final example
 (the one Hypothesis reruns to report) to ``AA2_HYPFUZZ_RECORD``, so run.sh can
 call the same test with the same example under ``app/env``.
+
+In fuzz mode, when ``AA2_HYPFUZZ_RAN`` is set, each worker process writes one
+empty marker file per test the first time that test runs an example. run.sh
+counts them, so a run that never executed an example cannot pass as clean.
 """
 import functools
+import hashlib
 import json
 import os
 import pickle
@@ -25,6 +30,7 @@ import pprint
 import traceback
 from pathlib import Path
 
+import pytest
 from hypothesis import HealthCheck, Phase, settings
 from hypothesis.control import current_build_context
 from hypothesis.database import DirectoryBasedExampleDatabase
@@ -41,6 +47,7 @@ settings.register_profile(
     "replay", phases=(Phase.explicit, Phase.reuse, Phase.shrink), **_COMMON)
 
 _RECORD = os.environ.get("AA2_HYPFUZZ_RECORD")
+_RAN = os.environ.get("AA2_HYPFUZZ_RAN")
 _UNRECOVERABLE = (KeyboardInterrupt, SystemExit, GeneratorExit)
 # What pickle.dumps raises for values it cannot save. Anything else propagates.
 _PICKLE_ERRORS = (pickle.PicklingError, TypeError, AttributeError, ValueError, RecursionError)
@@ -98,6 +105,22 @@ def _recording(inner, nodeid):
     return recorded
 
 
+def _counting(inner, nodeid):
+    # Fuzz mode: mark the test as having run an example, once per process.
+    # functools.wraps keeps the database key, as in _recording.
+    marker = Path(_RAN) / hashlib.sha256(nodeid.encode()).hexdigest()[:24]
+    marked = []
+
+    @functools.wraps(inner)
+    def counted(*args, **kwargs):
+        if not marked:
+            marked.append(True)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        return inner(*args, **kwargs)
+    return counted
+
+
 def _picklable(value):
     try:
         pickle.dumps(value, protocol=4)
@@ -106,7 +129,19 @@ def _picklable(value):
     return True
 
 
+# tryfirst: HypoFuzz reads ``inner_test`` in pytest_collection_finish; the
+# wrapper must be in place before any other plugin looks at the items.
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(session, config, items):
+    if _RAN and not _RECORD:
+        for item in items:
+            handle = getattr(getattr(item, "obj", None), "hypothesis", None)
+            if handle is None or getattr(handle.inner_test, "_aa2_hypfuzz_counted", False):
+                continue
+            counter = _counting(handle.inner_test, item.nodeid)
+            counter._aa2_hypfuzz_counted = True
+            handle.inner_test = counter
+        return
     if not _RECORD:
         return
     kept, deselected = [], []

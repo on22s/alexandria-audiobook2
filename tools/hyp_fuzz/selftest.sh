@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
-# Self-test for tools/hyp_fuzz/run.sh: a tiny repository with one planted bug.
+# Self-test for tools/hyp_fuzz/run.sh: tiny repositories with one planted bug.
 #
 #   tools/hyp_fuzz/selftest.sh [--budget 60] [--keep]
 #
 # Checks, each printed as PASS or FAIL:
-#  1. only the module that imports hypothesis is fuzzed;
+#  1. only the module that imports hypothesis is fuzzed, and the run records
+#     that its tests ran examples;
 #  2. the fuzz run finds the planted bug and the report shows the shrunk example
 #     ([1000]) and that it also fails under app/env;
-#  3. neither the passing property nor a plain (non-Hypothesis) test is reported;
+#  3. neither the passing property nor a plain (non-Hypothesis) test is reported,
+#     and exactly one example is recorded for the failing test;
 #  4. the database is packed, and `run.sh replay` reproduces the stored failure
-#     from it without fuzzing again;
-#  5. a fuzz run stopped with SIGTERM leaves no fuzz process and no scratch tree.
+#     from it without fuzzing again; a replay of an empty database reports no
+#     failure for the planted property (replay generates nothing new);
+#  5. a run that fuzzed or replayed nothing exits 3 with "Run incomplete": a
+#     mistyped module, a module with no Hypothesis test, and a test that never
+#     runs an example;
+#  6. `--procs` above the maximum is refused, and a run at the maximum has at
+#     most 4 processes in its fuzz process group;
+#  7. the memory stop acts within a few seconds of available memory falling,
+#     and not before;
+#  8. SIGTERM, SIGINT, and a second SIGTERM during cleanup each leave no fuzz
+#     process and no scratch tree, and the example database packed.
 # Exit 0 only if every check passes. Uses the real fuzz venv (built on first use).
 set -uo pipefail
 unset ARGV0 GIT_DIR GIT_WORK_TREE GIT_EDITOR
@@ -40,12 +51,23 @@ finish() {
 trap finish EXIT
 
 work_dirs() { find /var/tmp -maxdepth 1 -name 'aa2-hypfuzz-work.*' -newer "$ST/stamp" 2>/dev/null | sort; }
+meta() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$1/meta.json" "$2" 2>&1; }
+group_size() { ps -e -o pgid= | awk -v p="$1" '$1 == p { n++ } END { print n + 0 }'; }
 
-# A tiny repository with the real shared Hypothesis profile.
+make_repo() {
+  # make_repo DIR: a git repository with the real shared Hypothesis profile.
+  mkdir -p "$1/app/tests"
+  : > "$1/app/tests/__init__.py"
+  cp -- "$TOOL_REPO/app/tests/hypothesis_profile.py" "$1/app/tests/"
+}
+commit_repo() {
+  git -C "$1" init -q
+  git -C "$1" add -A
+  git -C "$1" -c user.name=selftest -c user.email=selftest@example.invalid commit -qm planted
+}
+
 REPO="$ST/repo"
-mkdir -p "$REPO/app/tests"
-: > "$REPO/app/tests/__init__.py"
-cp -- "$TOOL_REPO/app/tests/hypothesis_profile.py" "$REPO/app/tests/"
+make_repo "$REPO"
 cat > "$REPO/app/tests/test_property_planted.py" <<'PY'
 import unittest
 
@@ -76,9 +98,25 @@ class PlainTests(unittest.TestCase):
     def test_plain(self):
         self.assertTrue(True)
 PY
-git -C "$REPO" init -q
-git -C "$REPO" add -A
-git -C "$REPO" -c user.name=selftest -c user.email=selftest@example.invalid commit -qm planted
+commit_repo "$REPO"
+
+# A repository whose only property never reaches its test body: the strategy
+# rejects every value, so a fuzz run executes no example at all.
+NEVER="$ST/never"
+make_repo "$NEVER"
+cat > "$NEVER/app/tests/test_property_never.py" <<'PY'
+import unittest
+
+from tests import hypothesis_profile  # noqa: F401 - loads the shared profile
+from hypothesis import given, strategies as st
+
+
+class NeverTests(unittest.TestCase):
+    @given(st.integers().filter(lambda value: False))
+    def test_never_runs(self, value):
+        raise AssertionError("unreachable")
+PY
+commit_repo "$NEVER"
 touch "$ST/stamp"
 
 echo "== fuzz (${BUDGET}s)"
@@ -88,11 +126,12 @@ rc=$?
 cat "$ST/fuzz1.out"
 [ "$rc" -eq 0 ] || fail "fuzz exited $rc"
 
-modules=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["modules"])' "$OUT/meta.json" 2>&1)
-if [ "$modules" = "['tests/test_property_planted.py']" ]; then
-  pass "only the hypothesis module was selected"
+modules=$(meta "$OUT" modules)
+ran=$(meta "$OUT" fuzz_tests_ran)
+if [ "$modules" = "['tests/test_property_planted.py']" ] && [ "${ran:-0}" -ge 1 ] 2>/dev/null; then
+  pass "only the hypothesis module was selected; $ran test(s) ran examples"
 else
-  fail "selected modules: $modules"
+  fail "selected modules: $modules; tests that ran examples: $ran"
 fi
 
 report=$(find "$OUT" -name report.md | sort | head -n 1)
@@ -110,6 +149,12 @@ if [ -n "$report" ] && ! grep -q 'test_utf8_round_trip' "$report" \
 else
   fail "the passing property or the plain test appears in the report"
 fi
+recorded=$(find "$(dirname "${report:-$OUT/none/x}")/examples" -name '*.json' 2>/dev/null | wc -l)
+if [ "$recorded" -eq 1 ]; then
+  pass "exactly one example recorded for the failing test"
+else
+  fail "$recorded examples recorded for one failing test"
+fi
 
 echo "== replay"
 "$RUN" replay "$OUT" > "$ST/replay.out" 2>&1
@@ -123,43 +168,167 @@ if [ "$rc" -eq 0 ] && [ "$count" -eq 2 ] && [ -f "$OUT/db.tar.gz" ] && [ ! -e "$
 else
   fail "replay rc=$rc reports=$count"
 fi
+
+echo "== replay of an empty database"
+EMPTY="$ST/empty"
+mkdir -p "$EMPTY/db"
+\cp -f -- "$OUT/meta.json" "$EMPTY/meta.json"
+tar -czf "$EMPTY/db.tar.gz" -C "$EMPTY" db && rm -rf -- "$EMPTY/db"
+"$RUN" replay "$EMPTY" > "$ST/replay_empty.out" 2>&1
+rc=$?
+empty_report=$(find "$EMPTY" -name report.md | head -n 1)
+if [ "$rc" -eq 0 ] && [ -n "$empty_report" ] && grep -q '0 passed, 0 failed or errored' "$empty_report" \
+    && grep -q 'No failures replayed' "$empty_report"; then
+  pass "replay of an empty database generated nothing (0 passed, 0 failed)"
+else
+  fail "empty-database replay rc=$rc"; cat "$ST/replay_empty.out"; [ -n "$empty_report" ] && cat "$empty_report"
+fi
 if [ -z "$(work_dirs)" ]; then
   pass "no scratch tree left after normal exit"
 else
   fail "scratch trees left: $(work_dirs)"
 fi
 
-echo "== SIGTERM during fuzz"
-OUT2="$ST/run2"
-"$RUN" fuzz --repo "$REPO" --budget 600 --procs 1 --out "$OUT2" > "$ST/fuzz2.out" 2>&1 &
-BG_PID=$!
-end=$((SECONDS + 300))
-until [ -s "$OUT2/fuzz.pid" ] || [ "$SECONDS" -ge "$end" ]; do sleep 1; done
-end=$((SECONDS + 60))
-until grep -q 'fuzz' "$OUT2/fuzz.log" 2>/dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 1; done
-fuzz_pid=$(cat "$OUT2/fuzz.pid" 2>/dev/null || true)
-kill -TERM "$BG_PID"
-end=$((SECONDS + 120))
-while kill -0 "$BG_PID" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
-if kill -0 "$BG_PID" 2>/dev/null; then
-  fail "run.sh still running 120s after SIGTERM"
+incomplete_case() {
+  # incomplete_case NAME EXPECTED_REASON_REGEX run.sh-fuzz-args...
+  local name=$1 reason=$2 out="$ST/inc-$1" rc; shift 2
+  "$RUN" fuzz --procs 1 --out "$out" "$@" > "$ST/inc-$name.out" 2>&1
+  rc=$?
+  local rep
+  rep=$(find "$out" -name report.md 2>/dev/null | head -n 1)
+  if [ "$rc" -eq 3 ] && [ -n "$rep" ] && grep -q '^\*\*Run incomplete:\*\*' "$rep" \
+      && grep -qE "$reason" "$rep" && ! grep -q 'No failures replayed' "$rep"; then
+    pass "$name: exit 3, report says Run incomplete"
+  else
+    fail "$name: rc=$rc"; cat "$ST/inc-$name.out"; [ -n "$rep" ] && cat "$rep"
+  fi
+}
+echo "== runs that fuzz nothing"
+incomplete_case mistyped-module 'exited by itself with rc' --repo "$REPO" --budget 30 -- tests/test_property_plantd.py
+incomplete_case no-hypothesis-test 'exited by itself with rc' --repo "$REPO" --budget 30 -- tests/test_plain.py
+incomplete_case no-example-run 'no test ran a single fuzz example' --repo "$NEVER" --budget 15
+
+echo "== process limit"
+"$RUN" fuzz --repo "$REPO" --budget 5 --procs 3 --out "$ST/procs3" > "$ST/procs3.out" 2>&1
+rc=$?
+if [ "$rc" -eq 2 ] && grep -q -- '--procs must be 1\.\.2' "$ST/procs3.out" && [ ! -e "$ST/procs3" ]; then
+  pass "--procs 3 refused (rc 2)"
 else
+  fail "--procs 3 not refused: rc=$rc"
+fi
+
+wait_for_fuzz() {
+  # wait_for_fuzz OUT: until the fuzz parent has collected and its workers had time to start.
+  local end=$((SECONDS + 120))
+  until [ -s "$1/fuzz.pid" ] || [ "$SECONDS" -ge "$end" ]; do sleep 1; done
+  until grep -q 'to fuzz' "$1/fuzz.log" 2>/dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 1; done
+  local settle=$((SECONDS + 8))
+  until [ "$SECONDS" -ge "$settle" ]; do sleep 1; done
+}
+
+check_stopped_run() {
+  # check_stopped_run LABEL OUT FUZZ_PID RC EXPECTED_RC
+  local label=$1 out=$2 fuzz_pid=$3 rc=$4 want=$5
+  [ "$rc" -eq "$want" ] && pass "$label: run.sh exited $rc" || fail "$label: run.sh exited $rc, expected $want"
+  if [ -n "$fuzz_pid" ] && [ "$(group_size "$fuzz_pid")" -eq 0 ]; then
+    pass "$label: fuzz process group $fuzz_pid is gone"
+  else
+    fail "$label: fuzz process group ${fuzz_pid:-unknown} still alive or never started"
+  fi
+  if [ -z "$(work_dirs)" ]; then
+    pass "$label: no scratch tree left"
+  else
+    fail "$label: scratch trees left: $(work_dirs)"
+  fi
+  if [ -f "$out/db.tar.gz" ] && [ ! -e "$out/db" ] && tar -tzf "$out/db.tar.gz" >/dev/null 2>&1; then
+    pass "$label: example database packed ($(du -k "$out/db.tar.gz" | cut -f1) KB), db/ removed"
+  else
+    fail "$label: example database not packed"
+  fi
+}
+
+signal_case() {
+  # signal_case LABEL PROCS SIGNAL [SECOND_SIGNAL]
+  local label=$1 procs=$2 sig=$3 second=${4:-} out="$ST/sig-$1" rc fuzz_pid size
+  "$RUN" fuzz --repo "$REPO" --budget 600 --procs "$procs" --out "$out" > "$ST/sig-$label.out" 2>&1 &
+  BG_PID=$!
+  wait_for_fuzz "$out"
+  fuzz_pid=$(cat "$out/fuzz.pid" 2>/dev/null || true)
+  size=$(group_size "${fuzz_pid:-0}")
+  echo "fuzz group at --procs $procs: $size process(es)"
+  ps -e -o pid=,pgid=,comm= | awk -v p="${fuzz_pid:-0}" '$2 == p'
+  if [ "$size" -ge 1 ] && [ "$size" -le 4 ]; then
+    pass "$label: $size processes in the fuzz group at --procs $procs (limit 4)"
+  else
+    fail "$label: $size processes in the fuzz group at --procs $procs (limit 4)"
+  fi
+  kill "-$sig" "$BG_PID"
+  if [ -n "$second" ]; then
+    local end=$((SECONDS + 30))
+    until grep -q 'interrupted; cleaning up' "$ST/sig-$label.out" || [ "$SECONDS" -ge "$end" ]; do sleep 0.1; done
+    kill "-$second" "$BG_PID" 2>/dev/null || true
+  fi
+  local end=$((SECONDS + 120))
+  while kill -0 "$BG_PID" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
+  if kill -0 "$BG_PID" 2>/dev/null; then
+    fail "$label: run.sh still running 120s after SIG$sig"
+    return
+  fi
   wait "$BG_PID"
   rc=$?
   BG_PID=''
-  [ "$rc" -eq 130 ] && pass "run.sh exited 130 on SIGTERM" || fail "run.sh exited $rc on SIGTERM"
-fi
-if [ -n "$fuzz_pid" ] && ! kill -0 "$fuzz_pid" 2>/dev/null \
-    && ! ps -e -o pgid= | awk -v p="$fuzz_pid" '$1 == p { found = 1 } END { exit !found }'; then
-  pass "fuzz process group $fuzz_pid is gone"
+  check_stopped_run "$label" "$out" "$fuzz_pid" "$rc" 130
+  if grep -q 'interrupted by a signal' "$out/meta.json"; then
+    pass "$label: meta.json records the interruption"
+  else
+    fail "$label: meta.json does not record the interruption"
+  fi
+  grep -h 'stopped process group' "$ST/sig-$label.out" || true
+}
+
+echo "== SIGTERM during fuzz"
+signal_case term 2 TERM
+echo "== SIGINT during fuzz"
+# Job control, so the background run.sh does not start with SIGINT ignored.
+set -m
+signal_case int 1 INT
+set +m
+echo "== second SIGTERM during cleanup"
+signal_case term-twice 1 TERM TERM
+
+echo "== memory stop"
+FAKE="$ST/meminfo"
+printf 'MemTotal: 999999999 kB\nMemAvailable: 104857600 kB\n' > "$FAKE"
+OUTM="$ST/mem"
+AA2_HYPFUZZ_MEMINFO="$FAKE" "$RUN" fuzz --repo "$REPO" --budget 600 --procs 1 --out "$OUTM" > "$ST/mem.out" 2>&1 &
+BG_PID=$!
+wait_for_fuzz "$OUTM"
+fuzz_pid=$(cat "$OUTM/fuzz.pid" 2>/dev/null || true)
+changed=$(date +%s.%N)
+printf 'MemTotal: 999999999 kB\nMemAvailable: 1048576 kB\n' > "$FAKE.new" && mv -f -- "$FAKE.new" "$FAKE"
+end=$((SECONDS + 120))
+until [ -n "$(meta "$OUTM" fuzz_end_epoch 2>/dev/null)" ] || ! kill -0 "$BG_PID" 2>/dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 0.2; done
+gone_after=''
+until [ "$(group_size "${fuzz_pid:-0}")" -eq 0 ] || [ "$SECONDS" -ge "$end" ]; do sleep 0.1; done
+gone_after=$(awk -v a="$changed" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')
+end=$((SECONDS + 180))
+while kill -0 "$BG_PID" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
+wait "$BG_PID"
+rc=$?
+BG_PID=''
+grep -h 'available memory\|stopped process group' "$ST/mem.out" || true
+detected=$(meta "$OUTM" fuzz_detected_epoch)
+ended=$(meta "$OUTM" fuzz_end_epoch)
+latency=$(awk -v a="$changed" -v d="${detected:-0}" -v e="${ended:-0}" \
+  'BEGIN { if (d < a || e < a) print "early"; else printf "%.1f %.1f", d - a, e - a }')
+echo "memory stop: detected and stopped after: $latency s; group gone after ${gone_after} s (from the change)"
+if grep -q 'stopped early at .* available memory fell below 14 GB' "$OUTM/meta.json" \
+    && [ "$latency" != early ] && awk -v l="${latency#* }" 'BEGIN { exit !(l <= 5) }'; then
+  pass "memory stop acted ${latency#* }s after memory fell, not before"
 else
-  fail "fuzz process group ${fuzz_pid:-unknown} still alive or never started"
+  fail "memory stop: latency '$latency', meta: $(meta "$OUTM" fuzz_stop)"
 fi
-if [ -z "$(work_dirs)" ]; then
-  pass "no scratch tree left after SIGTERM"
-else
-  fail "scratch trees left: $(work_dirs)"
-fi
+check_stopped_run memory "$OUTM" "$fuzz_pid" "$rc" 0
 
 if [ "$FAILED" -eq 0 ]; then echo "SELFTEST OK"; else echo "SELFTEST FAILED"; fi
 exit "$FAILED"

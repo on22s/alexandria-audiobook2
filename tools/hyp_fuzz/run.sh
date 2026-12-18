@@ -23,8 +23,17 @@
 #
 # Environment: AA2_HYPFUZZ_VENV_ROOT (default /var/tmp/aa2-hypfuzz-venv),
 # AA2_HYPFUZZ_RESULTS (default /var/tmp/aa2-hypfuzz-results), AA2_APPENV_PYTHON,
-# AA2_HYPFUZZ_MAX_PROCS (default 3; fuzz workers, the parent makes one more),
-# AA2_HYPFUZZ_MIN_AVAIL_GB (default 14; the run stops early below it).
+# AA2_HYPFUZZ_MAX_PROCS (default 2; the most fuzz workers --procs may ask for),
+# AA2_HYPFUZZ_MIN_AVAIL_GB (default 14; the run stops early below it),
+# AA2_HYPFUZZ_MEMINFO (default /proc/meminfo; where available memory is read).
+#
+# Processes: `--procs N` starts N + 2 Python processes in the fuzz process group
+# (the HypoFuzz parent, its multiprocessing Manager and N workers; measured 3 at
+# --procs 1 and 4 at --procs 2), plus this script, which only sleeps. The default
+# maximum of 2 keeps a run at 4 Python processes.
+#
+# Exit status: 0 complete (failures or not; read report.md), 2 usage or setup
+# error, 3 the run fuzzed or replayed nothing (report.md says why), 130 signal.
 set -euo pipefail
 unset ARGV0 GIT_DIR GIT_WORK_TREE GIT_EDITOR
 # No GPU for anything this starts.
@@ -35,33 +44,46 @@ TOOL_REPO=$(cd "$HERE/../.." && pwd)
 REQUIREMENTS="$TOOL_REPO/app/requirements-hypfuzz.txt"
 VENV_ROOT=${AA2_HYPFUZZ_VENV_ROOT:-/var/tmp/aa2-hypfuzz-venv}
 RESULTS_ROOT=${AA2_HYPFUZZ_RESULTS:-/var/tmp/aa2-hypfuzz-results}
-MAX_PROCS=${AA2_HYPFUZZ_MAX_PROCS:-3}
+MAX_PROCS=${AA2_HYPFUZZ_MAX_PROCS:-2}
 MIN_AVAIL_GB=${AA2_HYPFUZZ_MIN_AVAIL_GB:-14}
+MEMINFO=${AA2_HYPFUZZ_MEMINFO:-/proc/meminfo}
 # Experiment runtime data (about 1.1 GB): no unit test reads it.
 EXCLUDE_PATHSPEC=':(exclude)ab_test_runtime'
 
 WORK=''
 CHILD_PID=''
+RUN_DIR=''
+REPORT_RC=0
 
 log() { printf '[hyp_fuzz %s] %s\n' "$(date '+%H:%M:%S')" "$*" >&2; }
 die() { log "error: $*"; exit 2; }
 usage() { sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
+group_alive() { ps -e -o pgid= | awk -v p="$1" '$1 == p { found = 1 } END { exit !found }'; }
+
 stop_child() {
   # Stop the running child session (its own process group, from setsid) by PID.
-  local pid=$CHILD_PID
+  # SIGTERM to the whole group stops HypoFuzz at once (measured). SIGINT to its
+  # parent did not stop it within 20 s in either kill test, so it is not used.
+  local pid=$CHILD_PID started
   [ -n "$pid" ] || return 0
-  if kill -0 "$pid" 2>/dev/null; then
-    # SIGINT to the parent alone lets HypoFuzz stop its workers itself. Sent to the
-    # whole group it left the session running (measured), so escalate on a timer.
-    kill -INT "$pid" 2>/dev/null || true
-    for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-    kill -TERM -- "-$pid" 2>/dev/null || true
-    for _ in $(seq 1 10); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  fi
-  # Workers that outlived the parent are still in the group.
+  started=$(date +%s.%N)
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  for _ in $(seq 1 20); do group_alive "$pid" || break; sleep 0.5; done
+  # Anything that ignored TERM for 10 s.
   kill -KILL -- "-$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  STOP_SECONDS=$(awk -v a="$started" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')
+  log "stopped process group $pid in ${STOP_SECONDS}s"
   CHILD_PID=''
+}
+
+pack_db() {
+  # A 30-minute database is ~200,000 small files: ~100 MB of data but ~800 MB on
+  # btrfs (measured). Keep it packed; replay unpacks a copy into the scratch dir.
+  [ -d "$1/db" ] || return 0
+  tar -czf "$1/db.tar.gz.part" -C "$1" db && mv -f -- "$1/db.tar.gz.part" "$1/db.tar.gz" \
+    && rm -rf -- "$1/db"
 }
 
 cleanup() {
@@ -69,12 +91,23 @@ cleanup() {
   # A second signal must not cut the cleanup short.
   trap '' INT TERM HUP
   stop_child
+  if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR/db" ]; then
+    # Stopped by a signal before the normal pack: keep the database, packed.
+    write_json "$RUN_DIR/meta.json" "fuzz_end=$(date '+%Y-%m-%d %H:%M:%S %Z')" \
+      "fuzz_stop=interrupted by a signal (exit $rc)" || true
+    pack_db "$RUN_DIR" || log "could not pack $RUN_DIR/db"
+  fi
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then
     rm -rf -- "$WORK"
   fi
   exit "$rc"
 }
-on_signal() { log "interrupted; cleaning up"; exit 130; }
+on_signal() {
+  # Ignore further signals from here on; cleanup keeps them ignored.
+  trap '' INT TERM HUP
+  log "interrupted; cleaning up"
+  exit 130
+}
 trap cleanup EXIT
 trap on_signal INT TERM HUP
 
@@ -98,7 +131,7 @@ run_group() {
   return "$rc"
 }
 
-avail_gb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1048576 }' /proc/meminfo; }
+avail_gb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1048576 }' "$MEMINFO"; }
 
 ensure_venv() {
   [ -f "$REQUIREMENTS" ] || die "missing $REQUIREMENTS"
@@ -232,7 +265,8 @@ do_replay() {
   else
     write_json "$replay_dir/replay.json" "appenv_python=not run: $APPENV_PY not found"
   fi
-  "$VENV/bin/python" "$HERE/report.py" "$run_dir" "$replay_dir"
+  REPORT_RC=0
+  "$VENV/bin/python" "$HERE/report.py" "$run_dir" "$replay_dir" || REPORT_RC=$?
   REPORT="$replay_dir/report.md"
 }
 
@@ -278,6 +312,7 @@ cmd_fuzz() {
   run_dir=${out:-$RESULTS_ROOT/$stamp-${commit:0:9}}
   mkdir -p "$run_dir/db"
   run_dir=$(cd "$run_dir" && pwd)
+  RUN_DIR=$run_dir
   local modules_json
   modules_json=$(printf '%s\n' "${modules[@]}" | "$VENV/bin/python" -c 'import json, sys; print(json.dumps(sys.stdin.read().split()))')
   write_json "$run_dir/meta.json" "repo=$repo" "ref=$ref" "commit=$commit" \
@@ -288,25 +323,29 @@ cmd_fuzz() {
 
   log "fuzzing ${#modules[@]} module(s) at ${commit:0:9} for ${budget_s}s with $procs process(es) -> $run_dir"
   ( cd "$WORK/tree/app" && exec env HYPOTHESIS_PROFILE=fuzz AA2_HYPFUZZ_DB="$run_dir/db" \
+      AA2_HYPFUZZ_RAN="$WORK/ran" \
       HYPOTHESIS_STORAGE_DIRECTORY="$WORK/hypothesis-home-fuzz" \
       setsid nice -n 19 "$VENV/bin/hypothesis" fuzz -n "$procs" --no-dashboard -- \
       -p no:cacheprovider "${modules[@]}" ) > "$run_dir/fuzz.log" 2>&1 &
   CHILD_PID=$!
   printf '%s\n' "$CHILD_PID" > "$run_dir/fuzz.pid"
   stop_reason="budget reached"
-  local started=$SECONDS
+  local started=$SECONDS fuzz_rc='' detected=''
+  STOP_SECONDS=''
   while kill -0 "$CHILD_PID" 2>/dev/null; do
     elapsed=$(( SECONDS - started ))
     if [ "$elapsed" -ge "$budget_s" ]; then break; fi
     if [ "$(avail_gb)" -lt "$MIN_AVAIL_GB" ]; then
+      detected=$(date +%s.%N)
       stop_reason="stopped early at ${elapsed}s: available memory fell below ${MIN_AVAIL_GB} GB"
       log "$stop_reason"
       break
     fi
-    sleep 5
+    # Checked every second, so the memory stop acts within about a second.
+    sleep 1
   done
   if ! kill -0 "$CHILD_PID" 2>/dev/null; then
-    local fuzz_rc=0
+    fuzz_rc=0
     wait "$CHILD_PID" || fuzz_rc=$?
     CHILD_PID=''
     if [ "$(( SECONDS - started ))" -lt "$budget_s" ]; then
@@ -316,17 +355,19 @@ cmd_fuzz() {
   else
     stop_child
   fi
+  local tests_ran=0
+  if [ -d "$WORK/ran" ]; then tests_ran=$(find "$WORK/ran" -type f | wc -l); fi
   write_json "$run_dir/meta.json" "fuzz_end=$(date '+%Y-%m-%d %H:%M:%S %Z')" \
-    "fuzz_stop=$stop_reason" \
+    "fuzz_end_epoch=$(date +%s.%N)" "fuzz_detected_epoch=$detected" \
+    "fuzz_stop=$stop_reason" "fuzz_stop_s=$STOP_SECONDS" "fuzz_rc=$fuzz_rc" \
+    "fuzz_tests_ran=$tests_ran" \
     "fuzz_collected=$(grep -m1 -oE 'to fuzz [0-9]+ tests?( \(skipped [0-9]+ tests?\))?' "$run_dir/fuzz.log" || echo 'not reported; see fuzz.log')"
-
-  # A 30-minute database is ~200,000 small files: ~100 MB of data but ~800 MB on
-  # btrfs (measured). Keep it packed; replay unpacks a copy into the scratch dir.
-  tar -czf "$run_dir/db.tar.gz" -C "$run_dir" db
-  rm -rf -- "$run_dir/db"
+  pack_db "$run_dir"
+  RUN_DIR=''
 
   do_replay "$run_dir"
   log "report: $REPORT"
+  return "$REPORT_RC"
 }
 
 cmd_replay() {
@@ -349,6 +390,7 @@ cmd_replay() {
   build_tree "$repo" "$commit"
   do_replay "$run_dir"
   log "report: $REPORT"
+  return "$REPORT_RC"
 }
 
 case "${1:-}" in
