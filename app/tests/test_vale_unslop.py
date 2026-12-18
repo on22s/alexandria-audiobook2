@@ -529,8 +529,8 @@ class StubbedValeTests(unittest.TestCase):
             text = f"Intro {mark} text.\n\nSecond.\nThird — dash.\n"
             seen = []
 
-            def fake_run_vale(binary, files, cwd):
-                seen.extend(Path(name).read_text(encoding="utf-8", errors="replace") for name in files)
+            def fake_run_vale(binary, files, cwd, seen=seen):
+                seen.extend(Path(name).read_bytes().decode("utf-8") for name in files)
                 return []
 
             with mock.patch.object(tool, "run_vale", fake_run_vale):
