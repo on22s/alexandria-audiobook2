@@ -70,6 +70,8 @@ QUOTE_MARKS = tuple(dict.fromkeys(opener for opener, _closer in _PAIRED))
 _CURLY_AND_JAPANESE_OPEN = set(QUOTE_MARKS) - {'"', '＂', '«', '»'}
 # A finished sentence before a second opening quote marks a run-on quote (#624).
 _SENTENCE_END = set('.!?…。！？')
+# A Hangul syllable or jamo, as in the particle of `‘…했다.’라고` (#3054).
+_KOREAN_GLUED_PARTICLE = re.compile("[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
 _CURLY_AND_JAPANESE_CLOSE = ({closer for _opener, closer in _PAIRED
                               if closer not in ('"', '＂', '«', '»')} | {'”'})
 _SELF_PAIRED = {'"', '＂'}
@@ -83,6 +85,14 @@ _SINGLE_QUOTE_OPEN_CLOSE = {"\u2018": "\u2019", "'": "'"}
 _STRAIGHT_SINGLE_ELISION = re.compile(
     r"(?:\d|tis|twas|twere|twill|em|cause|cos|round|bout|til|till|n)(?![A-Za-z])",
     re.IGNORECASE)
+# A curly mark whose own word shows an elision (#3322): `em` (them) or `n`
+# (and) in lower case, straight after a word and one space, and followed by
+# one space and a lower-case word (`give ‘em a hand`, `rock ‘n roll`), or `‘n’`.
+# A hyphen, dash, comma, ellipsis or stop after the word may be a stammer or a
+# hesitation that opens speech (`‘n-no`, `‘em… I`), and any other word, a
+# capital, a digit or another lead may open speech (`‘Tis`, `‘Em,`, `‘20`), so
+# main decides.
+_LOCAL_ELISION = re.compile(r"(?<=[A-Za-z] )‘(?:(?:em|n)(?= [a-z])|n(?=’))")
 # Words whose final apostrophe is a dialect elision as well as a closer: `an’`
 # (and), `o’` (of), `ol’`, `wi’`, `th’`, and the dropped g of common verbs
 # (`goin’`, `nothin’`). It is a closed list because no word shape separates a
@@ -224,9 +234,12 @@ def _text_has_paired_quote(text, memo):
 def _walk_single_quote_closer(text, index, limit, opener, ambiguous, memo):
     """The uncached predicate behind `_record_single_quote_closer`."""
     following = text[index + 1] if index + 1 < len(text) else ""
-    if following and following.isalnum():
-        return False
     previous = text[index - 1] if index else ""
+    if following and following.isalnum() and not (
+            (previous in _SENTENCE_END or previous in "⋯‥") and _KOREAN_GLUED_PARTICLE.match(following)):
+        # Korean glues the quotative particle to the closer (`‘…했다.’라고`,
+        # #3054). After sentence punctuation the mark still closes.
+        return False
     if (previous.lower() == "n" and index >= 2
             and text[index - 2] in "\u2018\u2019'"):
         # `rock ’n’ roll`: this apostrophe closes the elision, not the speech.
@@ -786,16 +799,27 @@ def _walk_possessive_continuation(text, index, opener, limit, ambiguous, memo):
     return _contains_paired_quote_cached(text, index + 1, later, memo)
 
 
+def _iter_single_quote_paragraph_ends(text, start=0, stop=None):
+    """Yield each break in `text[start:stop]` that ends a paragraph for single-quoted speech.
+
+    A printed blank line ends one. A single paragraph separator (U+2029) does
+    not: it may occur inside one closed speech (#2568, #2862). The scanner and
+    the #3322 pause bounds share this one rule.
+    """
+    stop = len(text) if stop is None else stop
+    # Bounded searches, one break at a time (#2331 review 2).
+    while match := _BLANK_LINE.search(text, start, stop):
+        if match.group() != "\u2029":
+            yield match
+        start = match.end()
+
+
 def _single_quote_span_limit(text, index):
     """The end bound for a span opened at `index` (#2331)."""
     limit = min(index + _SINGLE_QUOTE_MAX_SPAN + 1, len(text))
     # Bound the paragraph search too: an unbounded search rescanned the rest
     # of a quote-heavy chunk for every opener (#2331 review 2).
-    paragraph = _BLANK_LINE.search(text, index + 1, limit)
-    # A printed blank line bounds the scan. A single paragraph separator
-    # may occur inside one closed speech (#2568, #2862).
-    while paragraph and paragraph.group() == "\u2029":
-        paragraph = _BLANK_LINE.search(text, paragraph.end(), limit)
+    paragraph = next(_iter_single_quote_paragraph_ends(text, index + 1, limit), None)
     return paragraph.start() if paragraph else limit
 
 
@@ -3446,9 +3470,9 @@ def _has_ambiguous_low_high_pair(text, paired, german_closes):
 
 # Cheap candidates only. Pairing and the whole body decide whether the
 # marks belong to a pause. A cut can leave just one dot on either side.
-_PAUSE_OPENER = "[‘" + re.escape("".join(QUOTE_MARKS)) + "]"
-_PAUSE_CANDIDATE = re.compile(_PAUSE_OPENER + r"\s*[—–?!？！-]?(?:…|\.\s*\.)")
-_PAUSE_HALF = r"[\s.…—–?!？！-]+"
+_PAUSE_OPENER = "[‘'" + re.escape("".join(QUOTE_MARKS)) + "]"
+_PAUSE_CANDIDATE = re.compile(_PAUSE_OPENER + r"\s*[—–―?!？！-]{0,2}\s*(?:[…⋯‥]|\.\s*\.|・・|。。)")
+_PAUSE_HALF = r"[\s.…⋯‥・。—–―?!？！-]+"
 _LEADING_PAUSE_HALF = re.compile(_PAUSE_HALF + "[’" + re.escape("".join(sorted(_PAIRED_CLOSERS))) + "]")
 _TRAILING_PAUSE_HALF = re.compile(_PAUSE_OPENER + _PAUSE_HALF + r"\Z")
 
@@ -3465,25 +3489,163 @@ def _is_pause_opener(text, start):
     return False
 
 
-def _get_auto_pause_singles(text, singles):
+def _get_auto_pause_singles(text, singles, opened=False, open_end=False):
     if "‘" not in text:
         return singles
     known = {a for a, _, _, _ in singles}
     added = [(m.start(), m.start(1), m.end(1), m.end() - 1)
              for m in re.finditer(r"‘([^‘’]*)’", text)
-             if m.start() not in known and (m[1][:1].isspace() or (m.start() and text[m.start() - 1] == "’"))
+             if m.start() not in known and (m[1][:1].isspace() or (m.start() and text[m.start() - 1] == "’")
+                                            or (m.start(), m.end() - 1) in _get_pause_elisions(text, opened, open_end))
              and _PAUSE_BODY.fullmatch(m[1]) and not _BLANK_LINE.search(m[1])
              and _is_pause_opener(text, m.start())]
     return singles + added
+
+
+# A closing-kind mark typed straight against the next word after punctuation:
+# a closer typo or an apostrophe (`'Hi.'She`, `left,'she`, `‘Hi,’she`).
+_GLUED_SINGLE_CLOSER = re.compile(r"(?<=[^\w\s])['’](?=[^\W\d_])")
+# Any single-quote mark, including the prime and reversed marks a scanner
+# refuses as closers (#3322).
+_SINGLE_QUOTE_MARK = re.compile("['‘’′‛]")
+
+
+def _get_pause_bounds(before, text, after):
+    """-> (opened, open_end): may speech run into the chunk's first paragraph, or on past its last one?
+
+    `opened` when the previous chunk does not end with a paragraph end. `open_end` when the next chunk may close speech
+    left open in the last paragraph (a single-quote mark anywhere in the next
+    chunk's first paragraph, however far in, or no paragraph end in it at all:
+    score8 R1) or, after a paragraph end, reopens it with a single opener. A
+    lone U+2029 is no paragraph end here, as for the scanner.
+    """
+    before, after = before or "", after or ""
+    opened = bool(before.strip()) and next(_iter_single_quote_paragraph_ends(before, len(before.rstrip())), None) is None
+    if next(_iter_single_quote_paragraph_ends(text, len(text.rstrip())), None):
+        open_end = after.lstrip()[:1] in _SINGLE_QUOTE_OPEN_CLOSE
+    else:
+        # With no paragraph end the speech may cross the whole next chunk and close past it.
+        first = next(_iter_single_quote_paragraph_ends(after), None)
+        open_end = (_SINGLE_QUOTE_MARK.search(after, 0, first.start()) is not None if first
+                    else bool(after.strip()))
+    return opened, open_end
+
+
+@lru_cache(maxsize=64)
+def _get_pause_elisions(text, opened=False, open_end=False):
+    """-> the (opener, closer) of each curly single pause that an elided word (`give ‘em`) does not wrap (#3322).
+
+    Only the elided word itself is evidence: `_LOCAL_ELISION`, read from the
+    mark's own word and the characters before it. Nothing is inferred from a
+    closer that is missing, later in the chunk or past it. One decision per
+    chunk, cached per text. Every single pause in the chunk is masked, and
+    each opener before a pause in its paragraph is paired once by
+    `_scan_single_quoted_speech_spans` as a top-level quote. A paired opener
+    is no elided word, and the scanner's reading stands. A pause is returned
+    when its unpaired openers are all elided words and no pairing has another
+    reading; otherwise main decides. Other readings:
+    - another unpaired opener sits beside the elided word, so the pause may be
+      in that speech (`‘Hi. Give ‘em ‘…?’`);
+    - a closer of its kind between the mark and the pause is typed straight
+      against the next word after punctuation, a closer typo or an apostrophe
+      (`Give ‘em room,’she said. ‘…?’`).
+    Speech that the elided-looking word may open could also go on past the
+    pause (`‘em casa, …` in Portuguese is real speech), and speech held open
+    from outside the window may hold the pause too. So main also decides
+    when the pause's paragraph starts before the chunk (`opened`) or more
+    than 500 characters back, when any single-quote mark follows the pause in
+    its paragraph (a closer, also one the scanner refuses: straight, prime,
+    a footnote digit; or a quote that crosses the pause), when the paragraph
+    may run on into the next chunk (`open_end`), and when the next paragraph
+    reopens with a single opener. A lone paragraph separator (U+2029) neither
+    starts nor ends a paragraph here, as for the scanner.
+    A pause whose closer the scanner would not close (`‘…?’s`) is no pause here.
+    """
+    pauses = sorted({(m.start(), m.start() + len(m[1]) + 1)
+                     for pattern in (r"‘([^‘’]*)’", r"(?='([^']*)')") for m in re.finditer(pattern, text)
+                     if _PAUSE_BODY.fullmatch(m[1]) and not _BLANK_LINE.search(m[1])
+                     and _record_single_quote_closer(text, m.start() + len(m[1]) + 1)})
+    if not pauses:
+        return frozenset()
+    pieces, cursor = [], 0
+    for start, end in pauses:
+        if end >= cursor:
+            pieces += [text[cursor:max(cursor, start)], "…" * (end + 1 - max(cursor, start))]
+            cursor = end + 1
+    masked = "".join(pieces) + text[cursor:]
+    limits, pairings, result = {}, {}, set()
+
+    def scan_from(position, stop):
+        # Scan `masked[position:stop]` behind one space: the scan needs only that piece.
+        return _scan_single_quoted_speech_spans(" " + masked[position:stop])
+
+    def get_limit(position):
+        if position not in limits:
+            limits[position] = _single_quote_span_limit(masked, position)
+        return limits[position]
+
+    def is_paired(position):
+        if position not in pairings:
+            _spans, failed, _ambiguous, _elisions, _settled = scan_from(position, get_limit(position) + 1)
+            pairings[position] = dict(failed).get(1) is None
+        return pairings[position]
+
+    def is_flawed(position, start):
+        # Is a closer of the candidate's kind before the pause glued to the next word?
+        return any(masked[index] == "’" for index in glued[
+            bisect.bisect_left(glued, position):bisect.bisect_left(glued, start)])
+
+    openers = [m.start() for m in re.finditer("['‘]", masked) if _is_single_quote_opener(masked, m.start())]
+    words = [position for position in openers if _LOCAL_ELISION.match(text, position)]
+    glued = [m.start() for m in _GLUED_SINGLE_CLOSER.finditer(masked)]
+    ends = list(_iter_single_quote_paragraph_ends(text))
+    breaks = [m.end() for m in ends]
+    for start, end in pauses:
+        if text[start] != "‘":
+            # A curly elided word cannot pair with a straight pause's closer.
+            continue
+        found = bisect.bisect_right(breaks, start)
+        first = breaks[found - 1] if found else 0
+        # The window is the pause's whole paragraph, which must start inside
+        # the chunk and at most 500 characters back.
+        if (not found and opened) or start - first > _SINGLE_QUOTE_MAX_SPAN:
+            continue
+        sure = words[bisect.bisect_left(words, first):bisect.bisect_left(words, start)]
+        if not sure:
+            continue
+        ending = next((blank for blank in ends if blank.start() > end), None)
+        if (_SINGLE_QUOTE_MARK.search(text, end + 1, ending.start() if ending else len(text))
+                or (open_end if ending is None or not text[ending.end():].strip()
+                    else text[ending.end():].lstrip()[:1] in _SINGLE_QUOTE_OPEN_CLOSE)):
+            continue
+        hoped = set(sure)
+        others = [position for position in openers[bisect.bisect_left(openers, first):bisect.bisect_left(openers, start)]
+                  if position not in hoped]
+        elided = other = False
+        # The elided words first: another unpaired opener matters only beside
+        # one. Stop once another reading is found.
+        for position in sure + others:
+            if other or (position not in hoped and not elided):
+                break
+            if is_paired(position):
+                continue
+            if position not in hoped or is_flawed(position, start):
+                other = True
+            else:
+                elided = True
+        if elided and not other:
+            result.add((start, end))
+    return frozenset(result)
 
 
 def _get_complete_pause_reading(text, ordinary, singles, before, after):
     paired = _paired_quote_intervals(text, 0, len(text), [])
     if paired is None:
         return {}
-    outer = _get_outer_quote_intervals(paired, _get_auto_pause_singles(text, singles)) or ()
-    pauses = [(a, b, "SPOKEN") for a, b in outer if text[a] != "'"
-              and (pause := _PAUSE_BODY.fullmatch(text, a + 1, b))
+    bounds = _get_pause_bounds(before, text, after)
+    outer = _get_outer_quote_intervals(paired, _get_auto_pause_singles(text, singles, *bounds)) or ()
+    pauses = [(a, b, "SPOKEN") for a, b in outer
+              if (pause := _PAUSE_BODY.fullmatch(text, a + 1, b))
               and (text[a] == "‘" or not pause["bare"] or not (before or after))]
     if not pauses:
         return {}
@@ -3500,7 +3662,7 @@ def _get_complete_pause_reading(text, ordinary, singles, before, after):
                 or _AUTO_ELLIPSIS_BODY.fullmatch(text, span[0] + 1, span[1]))
     else:
         reading["auto_quote_pauses"] = pauses
-        if any(text[a] == "‘" for a, _, _ in pauses):
+        if any(text[a] in _SINGLE_QUOTE_OPEN_CLOSE for a, _, _ in pauses):
             # A positional reading may prove a stripped pause.
             # It never replaces the ordinary neighbour gate.
             reading["auto_quote_spans"] = [
@@ -3604,7 +3766,8 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
     if paired is None:
         return {}
     singles = get_single_quoted_speech_spans(whole, mixed_siblings=mixed_siblings)
-    outer = _get_outer_quote_intervals(paired, _get_auto_pause_singles(whole, singles))
+    bounds = _get_pause_bounds(before, whole, after)
+    outer = _get_outer_quote_intervals(paired, _get_auto_pause_singles(whole, singles, *bounds))
     if not outer:
         return {}
     # The scanner can discard an apostrophe or nest a candidate in speech.
@@ -3648,7 +3811,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
         # Carried depth can suppress the local scan. The restored pairs
         # also certify complete pauses on this side of the cut.
         local = {(a, b, "SPOKEN") for a, b in intervals
-                 if text[a] != "'" and _PAUSE_BODY.fullmatch(text, a + 1, b)}
+                 if _PAUSE_BODY.fullmatch(text, a + 1, b)}
         reading["auto_quote_pauses"] = sorted(local.union(analysis.get("auto_quote_pauses", ()), edges))
     return reading
 
@@ -4014,9 +4177,11 @@ _AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?:�
 
 # Keep the older spaced dots (including two dots) for a lone ellipsis.
 # With other punctuation require an ellipsis or three dots (#3292, #3305).
+# #3320 adds `⋯`, `‥`, two or more `・` or `。`, a run of mixed dots,
+# a spaced dash, the horizontal bar and two leading marks (`?!…`).
 _PAUSE_BODY = re.compile(
-    r"(?P<bare>(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+)|"
-    r"\s*[—–?!？！-]?(?:…+|\.{3})(?:[?!？！]{1,2}|[—–-])?\s*")
+    r"(?P<bare>(?=[\s.…⋯‥]*(?:[…⋯‥]|\.\s*\.))[\s.…⋯‥]+|\s*(?:・{2,}|。{2,})\s*)|"
+    r"\s*(?:[—–―-]\s*|[?!？！]{1,2})?(?:[…⋯‥]|\.{3,}|・{2,}|。{2,})+(?:[?!？！]{1,2}|[—–―-])?\s*")
 # These marks and a dash or bracket can introduce a continued utterance.
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
@@ -5683,7 +5848,7 @@ def validate_segment_for_controls(
 # One ellipsis can itself contain spaced periods or several glyphs.
 _REPLY_ELLIPSIS = re.compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
 _REPLY_PAUSE = re.compile(
-    r"(?:[?!？！]{1,2}[\s—–-]*|[—–-])?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
+    r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 _SINGLE_PAUSE_DASH = re.compile(r"([—–-])\s*’")
 
 
@@ -5827,19 +5992,23 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
                     if piece == " ":
                         rest.popleft()
                     continue
+                # A pause may also keep its own inner space (`— …`, #3320).
+                forms = {piece, " ".join(unicodedata.normalize("NFKC", body).split())} if mine and body else {piece}
+                spelled = "(?:" + "|".join(map(re.escape, sorted(forms, key=len, reverse=True))) + ")"
+                own = re.compile(spelled).match(literal, pos)
                 # A single-curly pause may keep both of its own delimiters,
                 # never just one of them.
-                kept = mine == "‘" and re.compile("‘ ?" + re.escape(piece) + " ?’").match(literal, pos)
+                kept = mine == "‘" and re.compile("‘ ?" + spelled + " ?’").match(literal, pos)
                 if mine == "‘" and not kept and (
-                        literal[pos] == "‘" or literal.startswith(piece, pos)
-                        and literal[pos + len(piece):].lstrip(" ").startswith("’")
+                        literal[pos] == "‘" or own
+                        and literal[own.end():].lstrip(" ").startswith("’")
                         and not (len(rest) > 1 and rest[1][0] == "’")):
                     partial.setdefault(words, index)
                     break
-                if piece == " " or not (kept or literal.startswith(piece, pos)):
+                if piece == " " or not (kept or own):
                     break
                 rest.popleft()
-                pos = kept.end() if kept else pos + len(piece)
+                pos = (kept or own).end()
                 if body:
                     split.append((index, body, False))
             if pos != len(literal):
@@ -6064,8 +6233,18 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
         half = folded(source[start + 1:end])
         normalized = _REPLY_ELLIPSIS.sub("…", text)
         part = normalized[:len(half)] if leading else normalized[-len(half):]
+        size = len(half)
         if folded(part) != half:
-            return index
+            # A cut inside `…...?` or `— ...` (#3320) leaves a half that
+            # folds only as a whole (`….`, `— .`). Take the longest edge
+            # of the row with the same folded spelling. Folding drops spaces,
+            # so edges that fold alike differ only by spaces beside the half.
+            # The longest also takes those spaces, which lets a retained
+            # delimiter after them be removed below.
+            size = next((k for k in range(len(text), 0, -1)
+                         if folded(text[:k] if leading else text[-k:]) == half), 0)
+            if not size:
+                return index
         literal = source[max(0, start):end + 1].strip()
         if (text.startswith(literal) if leading else text.endswith(literal)):
             # A retained delimiter bounds this half even inside a joined
@@ -6076,7 +6255,7 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
         elif "…" in half:
             required.append((start, end))
         else:
-            texts[index] = text[len(half):] if leading else text[:-len(half)]
+            texts[index] = text[size:] if leading else text[:-size]
             # A retained cut delimiter belongs to this half. Leave the
             # entire adjacent pair for the literal comparison below.
             if leading:
