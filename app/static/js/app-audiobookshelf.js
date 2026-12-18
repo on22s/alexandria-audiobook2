@@ -353,7 +353,7 @@ async function sendAbsExport() {
         if (epoch === absEpoch) {
             absPreview = null;
             updateAbsSendEnabled();
-            absSetSafety('safety.abs.send-refused', 'Send refused. The local export is unchanged.');
+            renderUiSafety(document.getElementById('abs-status'), 'safety.abs.send-refused', 'Send refused. The local export is unchanged.');
             showActionError(t('abs.error.send-refused', 'Send refused'), error, t('abs.error.send-refused-recovery', 'Preview again and retry.'), 'error');
         }
     } finally {
