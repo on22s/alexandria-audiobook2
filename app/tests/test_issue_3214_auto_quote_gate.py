@@ -629,11 +629,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                     rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead),
                             {"type": kind, "text": words}, *narrated(ending)]
                     chunks = [before[0], chunk]
-                    # #3437: clause-shaped speech after "his" is no longer forced to NARRATOR.
-                    his_spoken = lead == "They listened to his" and kind == "SPOKEN"
-                    self.assert_split_recovery(
-                        chunks, [before[1], rows], 1, (written and kind == "NARRATOR") or his_spoken, system,
-                        exact=False if his_spoken else None, counted=system if his_spoken else None)
+                    self.assert_split_recovery(chunks, [before[1], rows], 1, written and kind == "NARRATOR", system)
                     self.assert_split_recovery(chunks, [before[1], [*narrated("?"), *rows[1:]]], 1, False, system)
 
     def test_grouped_pauses_after_a_separate_worded_turn(self):

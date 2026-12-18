@@ -2937,9 +2937,15 @@ _REPORTING_SUBJECT = (
 _DIALOGUE_QUOTE_PREFIX = re.compile(
     rf"\b{_REPORTING_VERBS}\b(?:\s+[\w’'-]+ly)?"
     rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*[,;:]?\s*$", re.IGNORECASE)
+_MIMICRY_SUBJECT = (
+    r"(?:(?i:i|you|he|she|we|they)|"
+    r"(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
+    r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3})"
+)
 _MIMICRY_QUOTE_PREFIX = re.compile(
-    rf"\b(?:repeated|echoed|mimicked)\b(?:\s+[\w’'-]+ly)?"
-    rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*[,;:]?\s*$", re.IGNORECASE)
+    rf"\b{_MIMICRY_SUBJECT}(?:\s+[\w’'-]+ly)?"
+    rf"\s+(?i:repeated|echoed|mimicked)(?:\s+[\w’'-]+ly)?"
+    rf"(?:\s+(?i:(?:the\s+)?(?:words?|term|phrase)))?\s*[,;:]?\s*$")
 _ACTIVE_CALLED_QUOTE_PREFIX = re.compile(
     r"\b(?:(?i:i|you|he|she|we|they)|"
     r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3})"
@@ -2965,11 +2971,19 @@ _LEXICAL_USAGE_CONTEXT = re.compile(
 _LEXICAL_QUOTE_SUFFIX = re.compile(
     r"^[ \t]+(?:magic|skill|spell|ability|technique|concept)\b")
 _QUOTED_CLAUSE_END = re.compile(r"[.!?…。！？,;:，、]\s*$")
+_TRAILING_QUOTE_PUNCT = re.compile(r"[.!?…。！？,;:，、\"'’”»」』)\]_*\s]+$")
+_INTERNAL_SENTENCE_BREAK = re.compile(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bMrs)\.\s+\S")
 
 
-def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True):
+def _has_internal_clause_break(quoted_text):
+    stripped = _TRAILING_QUOTE_PUNCT.sub("", quoted_text)
+    return bool(_AUTO_CLAUSE_SHAPED_BODY.search(stripped) or _INTERNAL_SENTENCE_BREAK.search(stripped))
+
+
+def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True, allow_ambiguous=False):
     """Return a role only when grammar strongly identifies a lexical quote."""
-    prefix = _BLANK_LINE.split(prefix)[-1]
+    if _AUTO_CLAUSE_SHAPED_BODY.search(quoted_text):
+        prefix = _BLANK_LINE.split(prefix)[-1]
     if (_DIALOGUE_QUOTE_PREFIX.search(prefix) or
             _MIMICRY_QUOTE_PREFIX.search(prefix) or
             _ACTIVE_CALLED_QUOTE_PREFIX.search(prefix) or
@@ -2978,10 +2992,12 @@ def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True):
             _DIALOGUE_QUOTE_SUFFIX.search(suffix)):
         return None
     if (_LEXICAL_RELATION_CONTEXT.search(prefix) or (title_context and _LEXICAL_TITLE_CONTEXT.search(prefix)) or
-            _LEXICAL_LABEL_CONTEXT.search(prefix) or
-            (_LEXICAL_USAGE_CONTEXT.search(prefix)
-             and not _AUTO_CLAUSE_SHAPED_BODY.search(quoted_text.rstrip().rstrip(",，")))):
+            _LEXICAL_LABEL_CONTEXT.search(prefix)):
         return "LEXICAL_QUOTE"
+    if _LEXICAL_USAGE_CONTEXT.search(prefix):
+        if not _has_internal_clause_break(quoted_text):
+            return "LEXICAL_QUOTE"
+        return "AMBIGUOUS" if allow_ambiguous else None
     if (not _QUOTED_CLAUSE_END.search(quoted_text) and
             _LEXICAL_QUOTE_SUFFIX.search(suffix)):
         return "LEXICAL_QUOTE"
@@ -3085,6 +3101,14 @@ _AUTO_DISPLAY_LEAD = re.compile(
 _AUTO_DISPLAY_TAIL = re.compile(
     rf"^\s*[,]?\s*{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}(?=\s*[.!?;]|\s*$)", re.I)
 _AUTO_BARE_READ = re.compile(r"\breads?\s*[:,]?\s*$", re.I)
+_AUTO_WRITTEN_DOCUMENT = (
+    r"(?:letter|note|missive|epistle|dispatch|message|card|document|paper|memo|diary|journal|notice|manuscript)"
+)
+_AUTO_LETTER_LEAD = re.compile(
+    rf"(?:\b(?:ran\s+thus|as\s+follows|wrote)\s*[:,]|"
+    rf"\b{_AUTO_WRITTEN_DOCUMENT}\b[^.!?\n]{{0,60}}:)\s*$",
+    re.I,
+)
 _AUTO_NOUN_HEAD = re.compile(r"^[ \t]+(?:[a-z]|[A-Z]{2,}\b)")
 _AUTO_TERM_PREDICATE = re.compile(r"^\s+(?:was|is|means|meant|needed|needs)\b", re.I)
 
@@ -3205,8 +3229,14 @@ def _is_auto_reporting_subject(match, *, attached):
                                                   has_human_voice_manner=False))
 
 
-_AUTO_WRITTEN_OBJECT_LEAD = re.compile(
-    r"\b(?:photocopied|photographed|pasted\s+over|underlined|erased|took\s+a\s+photo\s+of)\s*$", re.I)
+_AUTO_DIRECT_SPEECH_BODY = re.compile(
+    r"[!?！？].*\w"
+    r"|\b(?:hello|good\s+(?:morning|afternoon|evening)|good[- ]?(?:night|bye)|farewell|"
+    r"how\s+(?:do\s+you|d[’']ye)\s+do)\b"
+    r"|\b(?:oh|ah|well|very\s+true|pray)\s*[,!?]"
+    r"|,\s*(?:my\s+(?:love|dear|friend|darling)|sir|madam|ma[’']am|miss|mr\.|mrs\.)\b",
+    re.I,
+)
 
 
 def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False):
@@ -3302,12 +3332,13 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
         return "SPOKEN"
     if reading == "AMBIGUOUS":
         return reading
-    if _get_quote_role(prefix, body, suffix):
+    quote_role = _get_quote_role(prefix, body, suffix, allow_ambiguous=True)
+    if quote_role == "AMBIGUOUS":
+        return "AMBIGUOUS"
+    if quote_role:
         return "NARRATOR"
     article = _AUTO_ARTICLE.search(prefix)
-    if article and _AUTO_WRITTEN_OBJECT_LEAD.search(prefix[:article.start()]):
-        return "NARRATOR"
-    if article and _AUTO_NOUN_HEAD.match(suffix):
+    if article and _AUTO_NOUN_HEAD.match(suffix) and not following_lead and not _AUTO_DIRECT_SPEECH_BODY.search(body):
         if not attached or _AUTO_MODIFIED_NOUN[policy].match(suffix):
             return "NARRATOR"
         # In "she pressed the 'Urgent!' lever", the article already belongs
@@ -3833,13 +3864,15 @@ def _is_false_strict_continuation_pairing(text, strict, paired, continuations):
     if not strict or not continuations:
         return False
     paired_set = set(paired)
-    conts = set(continuations)
+    conts = {pos for pos in continuations if text[pos] in _SELF_PAIRED and _is_straight_opener_shaped(text, pos)}
+    if not conts:
+        return False
     return (
-        any(b in conts and text[b] in _SELF_PAIRED and not _is_straight_closer_shaped(text, b) for _, b in strict)
+        any(b in conts for _, b in strict)
         and all(
             (a, b) in paired_set
-            or (b in conts and text[b] in _SELF_PAIRED and not _is_straight_closer_shaped(text, b))
-            or (a in conts and text[a] in _SELF_PAIRED and any(pa <= a and b <= pb for pa, pb in paired))
+            or b in conts
+            or (a in conts and any(pa < a and b <= pb for pa, pb in paired))
             for a, b in strict
         )
     )
@@ -3991,9 +4024,12 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 # Literal regions may voice a display or absorb the article as a speaker label.
                 changed = True
             elif (role is None and not (attached and (_AUTO_ARTICLE.search(prefix) or _AUTO_ORIGIN_PREDICATE.match(suffix)))
-                  and not (_AUTO_BARE_READ.search(prefix) and not _contains_paired_quote(
-                      "".join(ch for offset, ch in enumerate(body, start + 1) if offset not in cont_set)
-                      if cont_set else body))):
+                  and not ((_AUTO_BARE_READ.search(prefix)
+                            or (bool(cont_set) and any(start < offset < end for offset in cont_set)
+                                and _AUTO_LETTER_LEAD.search(prefix)))
+                           and not _contains_paired_quote(
+                               "".join(ch for offset, ch in enumerate(body, start + 1) if offset not in cont_set)
+                               if cont_set else body))):
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
                 role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
@@ -8746,13 +8782,9 @@ _AUTO_FINITE_VERB = rf"(?:{_HISTORY_PAST_VERB}|{_AUTO_AUXILIARY}|stuck|rang|brok
 _AUTO_FINITE_PREDICATE = re.compile(rf"^\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_FINITE_VERB}\b", re.I)
 
 
-_AUTO_MODIFIED_WORD = rf"(?!(?i:whom|whose|being|having)\b){_AUTO_COMMON_WORD}"
-_AUTO_MODIFIED_NOMINAL = rf"(?:{_AUTO_MODIFIED_WORD}\s+){{0,3}}?{_AUTO_MODIFIED_WORD}"
-
-
 def _compile_auto_modified_noun(location):
     return re.compile(
-        rf"^\s+{_AUTO_MODIFIED_NOMINAL}(?:\s+{location})?\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}"
+        rf"^\s+{_AUTO_NOMINAL}(?:\s+{location})?\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}"
         rf"(?:{_AUTO_FINITE_VERB}|(?!as\b|across\b)[\w'-]+s)\b", re.I)
 
 
@@ -8765,7 +8797,7 @@ _AUTO_MODIFIED_NOUN[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[BOUND_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MATRIX_REPORT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIME_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[READING_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
-_AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_MODIFIED_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
+_AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
 _AUTO_ATTACHED_SUBJECT = rf"(?:(?i:the|an?)\s+{_AUTO_NOMINAL}|[^\W\d_][\w’'-]*)"
 # A second predicate needs a clause boundary or a complement. Otherwise a
 # participle inside the location ("in the newly painted hall") looks finite.
