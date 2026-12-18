@@ -10674,12 +10674,16 @@
     , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_unreadable_saved_estimate_is_left_to_the_worker_loader"
   ]
   , "test_issue_3437_3260_quote_gate": [
-    "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_narration_between_quotes_and_truly_closed_quotes_keep_verdicts"
+    "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_is_false_strict_continuation_pairing_boundaries"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_narration_between_quotes_and_truly_closed_quotes_keep_verdicts"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_reopened_multi_paragraph_letter_with_any_cue_accepts_both_roles_and_asks_model"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_reopened_three_paragraph_straight_speech_with_lexical_quote_keeps_middle_paragraph_spoken"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_single_paragraph_letter_cue_and_nested_quote_letter_keep_main_verdicts"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_speech_lead_with_document_word_or_earlier_clause_requires_spoken"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_stray_lone_quote_on_middle_paragraph_stays_unverified"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_article_quote_with_positive_speech_evidence_accepts_spoken"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_lexical_label_before_paragraph_break_frees_clause_speech_and_keeps_split_labels_narrated"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_lexical_segmentation_mode_keeps_main_verdicts"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_mimicry_verb_with_personal_subject_requires_spoken_and_keeps_written_subjects_narrated"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_possessive_before_multi_clause_speech_accepts_both_and_keeps_scare_quotes_narrated"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_written_objects_titles_ship_names_and_terms_keep_narrator"

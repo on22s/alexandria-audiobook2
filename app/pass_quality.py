@@ -2937,18 +2937,19 @@ _REPORTING_SUBJECT = (
 _DIALOGUE_QUOTE_PREFIX = re.compile(
     rf"\b{_REPORTING_VERBS}\b(?:\s+[\w’'-]+ly)?"
     rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*[,;:]?\s*$", re.IGNORECASE)
-_MIMICRY_SUBJECT = (
-    r"(?:(?i:i|you|he|she|we|they)|"
-    r"(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
-    r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3})"
+_PERSONAL_PRONOUN_SUBJECT = r"(?i:i|you|he|she|we|they)"
+_PROPER_NAME_SUBJECT = r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3}"
+_MIMICRY_VERB_PHRASE = (
+    r"(?:\s+[\w’'-]+ly)?"
+    r"\s+(?i:repeated|echoed|mimicked)(?:\s+[\w’'-]+ly)?"
+    r"(?:\s+(?i:(?:the\s+)?(?:words?|term|phrase)))?\s*[,;:]?\s*$"
 )
-_MIMICRY_QUOTE_PREFIX = re.compile(
-    rf"\b{_MIMICRY_SUBJECT}(?:\s+[\w’'-]+ly)?"
-    rf"\s+(?i:repeated|echoed|mimicked)(?:\s+[\w’'-]+ly)?"
-    rf"(?:\s+(?i:(?:the\s+)?(?:words?|term|phrase)))?\s*[,;:]?\s*$")
+_MIMICRY_PRONOUN_PREFIX = re.compile(rf"\b{_PERSONAL_PRONOUN_SUBJECT}{_MIMICRY_VERB_PHRASE}")
+_MIMICRY_NAMED_PREFIX = re.compile(
+    rf"\b(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
+    rf"{_PROPER_NAME_SUBJECT}{_MIMICRY_VERB_PHRASE}")
 _ACTIVE_CALLED_QUOTE_PREFIX = re.compile(
-    r"\b(?:(?i:i|you|he|she|we|they)|"
-    r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3})"
+    rf"\b(?:{_PERSONAL_PRONOUN_SUBJECT}|{_PROPER_NAME_SUBJECT})"
     r"(?:\s+[\w’'-]+ly)?\s+called\s*[,;:]?\s*$")
 _CALLED_QUOTE_PREFIX = re.compile(r"\bcalled\s*[,;:]?\s*$", re.IGNORECASE)
 _DIALOGUE_QUOTE_SUFFIX = re.compile(
@@ -2972,20 +2973,26 @@ _LEXICAL_QUOTE_SUFFIX = re.compile(
     r"^[ \t]+(?:magic|skill|spell|ability|technique|concept)\b")
 _QUOTED_CLAUSE_END = re.compile(r"[.!?…。！？,;:，、]\s*$")
 _TRAILING_QUOTE_PUNCT = re.compile(r"[.!?…。！？,;:，、\"'’”»」』)\]_*\s]+$")
-_INTERNAL_SENTENCE_BREAK = re.compile(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bMrs)\.\s+\S")
+_INTERNAL_SPEECH_BREAK = re.compile(r"[;!?！？…]\s+\S|\b[a-z]{2,}\.\s+\S+\s+\S")
 
 
 def _has_internal_clause_break(quoted_text):
     stripped = _TRAILING_QUOTE_PUNCT.sub("", quoted_text)
-    return bool(_AUTO_CLAUSE_SHAPED_BODY.search(stripped) or _INTERNAL_SENTENCE_BREAK.search(stripped))
+    return bool(_INTERNAL_SPEECH_BREAK.search(stripped))
+
+
+def _is_mimicry_quote(prefix, quoted_text):
+    if _MIMICRY_PRONOUN_PREFIX.search(prefix):
+        return True
+    return bool(_MIMICRY_NAMED_PREFIX.search(prefix) and re.search(r"[!?！？]", quoted_text))
 
 
 def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True, allow_ambiguous=False):
     """Return a role only when grammar strongly identifies a lexical quote."""
-    if _AUTO_CLAUSE_SHAPED_BODY.search(quoted_text):
+    if allow_ambiguous and _has_internal_clause_break(quoted_text):
         prefix = _BLANK_LINE.split(prefix)[-1]
     if (_DIALOGUE_QUOTE_PREFIX.search(prefix) or
-            _MIMICRY_QUOTE_PREFIX.search(prefix) or
+            (allow_ambiguous and _is_mimicry_quote(prefix, quoted_text)) or
             _ACTIVE_CALLED_QUOTE_PREFIX.search(prefix) or
             (_CALLED_QUOTE_PREFIX.search(prefix) and
              _QUOTED_CLAUSE_END.search(quoted_text)) or
@@ -2995,9 +3002,9 @@ def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True, allow_am
             _LEXICAL_LABEL_CONTEXT.search(prefix)):
         return "LEXICAL_QUOTE"
     if _LEXICAL_USAGE_CONTEXT.search(prefix):
-        if not _has_internal_clause_break(quoted_text):
+        if not allow_ambiguous or not _has_internal_clause_break(quoted_text):
             return "LEXICAL_QUOTE"
-        return "AMBIGUOUS" if allow_ambiguous else None
+        return "AMBIGUOUS"
     if (not _QUOTED_CLAUSE_END.search(quoted_text) and
             _LEXICAL_QUOTE_SUFFIX.search(suffix)):
         return "LEXICAL_QUOTE"
@@ -3102,11 +3109,15 @@ _AUTO_DISPLAY_TAIL = re.compile(
     rf"^\s*[,]?\s*{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}(?=\s*[.!?;]|\s*$)", re.I)
 _AUTO_BARE_READ = re.compile(r"\breads?\s*[:,]?\s*$", re.I)
 _AUTO_WRITTEN_DOCUMENT = (
-    r"(?:letter|note|missive|epistle|dispatch|message|card|document|paper|memo|diary|journal|notice|manuscript)"
+    r"(?:letter|note|missive|epistle|dispatch|document|memo|diary|journal|notice|manuscript)"
 )
 _AUTO_LETTER_LEAD = re.compile(
     rf"(?:\b(?:ran\s+thus|as\s+follows|wrote)\s*[:,]|"
-    rf"\b{_AUTO_WRITTEN_DOCUMENT}\b[^.!?\n]{{0,60}}:)\s*$",
+    rf"(?:^|[.!?;,\n])\s*(?:(?:the|an?|this|that|his|her|their|my|our|your|[\w’'-]+[’']s)\s+)?"
+    rf"(?:[\w’'-]+\s+){{0,2}}{_AUTO_WRITTEN_DOCUMENT}"
+    rf"(?:\s+(?:from|to|of|in)\s+(?:(?:the|an?|his|her|their)\s+)?[\w’'-]+)?"
+    rf"(?:\s+(?:reads?|ran(?:\s+thus)?|stated|began|went|contained\s+(?:these\s+words|the\s+following)|"
+    rf"(?:was|were)\s+(?:this|these|as\s+follows|worded\s+thus)))?\s*:)\s*$",
     re.I,
 )
 _AUTO_NOUN_HEAD = re.compile(r"^[ \t]+(?:[a-z]|[A-Z]{2,}\b)")
@@ -3229,11 +3240,9 @@ def _is_auto_reporting_subject(match, *, attached):
                                                   has_human_voice_manner=False))
 
 
-_AUTO_DIRECT_SPEECH_BODY = re.compile(
-    r"[!?！？].*\w"
-    r"|\b(?:hello|good\s+(?:morning|afternoon|evening)|good[- ]?(?:night|bye)|farewell|"
-    r"how\s+(?:do\s+you|d[’']ye)\s+do)\b"
-    r"|\b(?:oh|ah|well|very\s+true|pray)\s*[,!?]"
+_AUTO_ARTICLE_CLAUSE_SUFFIX = re.compile(r"^[ \t]+(?:which|that|being|who|whom|whose)\b", re.I)
+_AUTO_SPEECH_STRUCTURE_BODY = re.compile(
+    r"[!?！？]\s+\S"
     r"|,\s*(?:my\s+(?:love|dear|friend|darling)|sir|madam|ma[’']am|miss|mr\.|mrs\.)\b",
     re.I,
 )
@@ -3337,8 +3346,11 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
         return "AMBIGUOUS"
     if quote_role:
         return "NARRATOR"
+    following_speech_lead = bool(following_lead) and not _LEXICAL_RELATION_CONTEXT.search(suffix)
     article = _AUTO_ARTICLE.search(prefix)
-    if article and _AUTO_NOUN_HEAD.match(suffix) and not following_lead and not _AUTO_DIRECT_SPEECH_BODY.search(body):
+    if (article and _AUTO_NOUN_HEAD.match(suffix)
+            and not following_speech_lead
+            and not (_AUTO_ARTICLE_CLAUSE_SUFFIX.match(suffix) and _AUTO_SPEECH_STRUCTURE_BODY.search(body))):
         if not attached or _AUTO_MODIFIED_NOUN[policy].match(suffix):
             return "NARRATOR"
         # In "she pressed the 'Urgent!' lever", the article already belongs
@@ -3371,7 +3383,7 @@ def _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next):
     elif tagged or _AUTO_REPORTED_LEAD.search(prefix) or _DIALOGUE_QUOTE_PREFIX.search(prefix):
         role = "SPOKEN"
     elif (_AUTO_LABEL_RELATION.search(prefix) or _AUTO_WRITTEN_SUFFIX.match(suffix)
-          or _get_quote_role(prefix, body, suffix)
+          or _get_quote_role(prefix, body, suffix, allow_ambiguous=True) == "LEXICAL_QUOTE"
           or (_AUTO_ARTICLE.search(prefix) and re.match(r"[ \t]+[a-z]", suffix)
               and not _QUOTED_CLAUSE_END.search(body))):
         role = "NARRATOR"
@@ -3872,7 +3884,7 @@ def _is_false_strict_continuation_pairing(text, strict, paired, continuations):
         and all(
             (a, b) in paired_set
             or b in conts
-            or (a in conts and any(pa < a and b <= pb for pa, pb in paired))
+            or (a in conts and any(pa < a and b == pb for pa, pb in paired))
             for a, b in strict
         )
     )
