@@ -81,12 +81,21 @@ case_end() {
 env_reason() {
   # env_reason OUTFILE [RUN_DIR]: print why run.sh refused or stopped the run
   # for a reason of this machine, not of run.sh's code; print nothing otherwise.
+  # A memory refusal or stop counts only if the GB run.sh measured is really
+  # below its floor: a broken check that fires anyway is run.sh's fault.
   local line stop
-  line=$(grep -m1 -oE 'error: (only [0-9]+ GB available; need [0-9]+|uv is required.*)' "$1" 2>/dev/null)
+  line=$(grep -m1 -oE 'error: uv is required.*' "$1" 2>/dev/null)
   if [ -n "$line" ]; then echo "${line#error: }"; return; fi
+  line=$(grep -m1 -oE 'error: only [0-9]+ GB available; need [0-9]+' "$1" 2>/dev/null)
+  if [ -n "$line" ] && echo "$line" | awk '{ exit !($3 + 0 < $NF + 0) }'; then
+    echo "${line#error: }"; return
+  fi
   if [ -n "${2:-}" ] && [ -f "$2/meta.json" ]; then
     stop=$(meta "$2" fuzz_stop)
-    case "$stop" in *"available memory fell below"*) echo "$stop" ;; esac
+    if echo "$stop" | grep -qE 'available memory fell below [0-9]+ GB \([0-9]+ GB\)$' \
+        && echo "$stop" | awk '{ gsub(/[()]/, ""); exit !($(NF - 1) + 0 < $(NF - 3) + 0) }'; then
+      echo "$stop"
+    fi
   fi
 }
 invalid_if_env() {

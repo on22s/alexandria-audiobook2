@@ -359,14 +359,15 @@ cmd_fuzz() {
   CHILD_PID=$!
   printf '%s\n' "$CHILD_PID" > "$run_dir/fuzz.pid"
   stop_reason="budget reached"
-  local started=$SECONDS fuzz_rc='' detected=''
+  local started=$SECONDS fuzz_rc='' detected='' avail
   STOP_SECONDS=''
   while kill -0 "$CHILD_PID" 2>/dev/null; do
     elapsed=$(( SECONDS - started ))
     if [ "$elapsed" -ge "$budget_s" ]; then break; fi
-    if [ "$(avail_gb)" -lt "$MIN_AVAIL_GB" ]; then
+    avail=$(avail_gb)
+    if [ "$avail" -lt "$MIN_AVAIL_GB" ]; then
       detected=$(date +%s.%N)
-      stop_reason="stopped early at ${elapsed}s: available memory fell below ${MIN_AVAIL_GB} GB"
+      stop_reason="stopped early at ${elapsed}s: available memory fell below ${MIN_AVAIL_GB} GB (${avail} GB)"
       log "$stop_reason"
       break
     fi
