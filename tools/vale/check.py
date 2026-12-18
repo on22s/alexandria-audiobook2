@@ -42,7 +42,12 @@ the digit "--" range above. There is no arithmetic exception: "5 - 3" and
 "x - y = z" in prose are dashes. Write maths in a code span (`x - y`), where
 neither reader looks, or say "minus". The hyphen characters U+2010, U+2011,
 U+FE63 and U+FF0D follow the same rule: spaced, they are dashes; unspaced,
-they are hyphens.
+they are hyphens. A no-break space (U+00A0, "&nbsp;", "&#160;") counts as a
+space. A list item is read as CommonMark reads it (_is_list_item): "1." or
+"2. then" under a paragraph line continues that paragraph.
+
+Vale 3.32 lints nothing after a run of three or more backticks on its line,
+so build_group_text masks every such run outside a real fence.
 
 Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
 - Each changed block is linted in a file of its own with no padding, and the
@@ -360,37 +365,44 @@ def build_group_text(lines, group):
     that opens with "---" is not read as front matter.
     Characters other parsers treat as line breaks (form feed, U+2028, NEL, a
     lone CR) become spaces, so Vale cannot count an extra line.
-    A line that opens with an inline code span of three or more backticks
-    ("```x``` is crucial") is no fence (get_fence_mark), but Vale 3.32 reads
-    it as one and lints nothing after it in the paragraph. That code span
-    becomes "C" letters of the same width, so Vale reads a word and the
-    columns do not move.
+    Vale 3.32 lints nothing after a run of three or more backticks on the
+    same line, wherever the run sits and whether or not a closing run
+    follows ("Note ```x``` is crucial." gives no alert). The next line is
+    linted again. So on prose lines (get_prose_mask: a real fence is not
+    prose and is left alone) such a run becomes "C" letters of the same
+    width (_mask_long_backticks), and so does the whole code span it opens
+    or sits in. Vale reads a word, and the columns do not move.
     """
     first, last = group
     lead = 0 if first == 1 else 1
-    rows = [_mask_fence_lookalike(line) for line in lines[first - 1:last]]
+    rows = _mask_long_backticks(lines[first - 1:last])
     body = OTHER_LINE_BREAKS.sub(" ", "\n".join(rows))
     return "\n" * lead + body + "\n", first - 1 - lead
 
 
-# A backtick run at a line start, after any container (indent, ">", a list marker).
-LINE_START_BACKTICKS = re.compile(r"^((?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,})(.*)$")
+LONG_BACKTICKS = re.compile(r"`{3,}")
 
 
-def _mask_fence_lookalike(line):
-    """Return line with a line-opening code span of 3+ backticks turned into "C" letters.
+def _mask_long_backticks(rows):
+    """Return rows with each run of 3+ backticks on a prose line turned into "C" letters.
 
-    Only a run whose info string holds a backtick (so it opens no fence) is
-    changed. The span runs to the next run of the same length on the line;
-    with none, only the opening run is changed.
+    A code span that holds such a run, as its delimiters or inside it, is
+    masked whole, on every line it wraps onto (get_code_spans). A run in no
+    code span (unmatched, or inside a link destination or an HTML tag) is
+    masked alone. Lines that are not prose, a real fence among them, are not
+    changed. Container markers ("> ", "- ") are kept.
     """
-    match = LINE_START_BACKTICKS.match(line)
-    if match is None or "`" not in match.group(3):
-        return line
-    start, run = match.start(2), match.group(2)
-    closer = re.compile(r"(?<!`)" + run + r"(?!`)").search(line, match.end(2))
-    end = closer.end() if closer else match.end(2)
-    return line[:start] + "C" * (end - start) + line[end:]
+    masked = [list(row) for row in rows]
+    prose = get_prose_mask(rows)
+    for run in get_runs(rows, prose):
+        for text, places in get_code_spans([rows[number - 1] for number in run]):
+            if LONG_BACKTICKS.search(text):
+                for row, column in places:
+                    masked[run[row] - 1][column - 1] = "C"
+    for index, row in enumerate(masked):
+        if prose[index]:
+            masked[index] = list(LONG_BACKTICKS.sub(lambda match: "C" * len(match.group()), "".join(row)))
+    return ["".join(row) for row in masked]
 
 
 OTHER_LINE_BREAKS = re.compile("[\r\v\f\x1c-\x1e\x85\u2028\u2029]")
@@ -558,19 +570,54 @@ def get_prose_mask(lines, skip_quotes=False):
     return prose
 
 
+LIST_MARKER = re.compile(r"^( {0,3})(?:[-*+]|(\d{1,9})[.)])([ \t]*)")
+
+
+def _is_list_item(line, paragraph_first=None):
+    """True when line opens a list item, given the first line of the paragraph above it (None: none).
+
+    CommonMark 0.31, section 5.2 (List items): a bullet marker is "-", "+"
+    or "*" only, so a Unicode hyphen at a line start is paragraph text. A list
+    item may interrupt a paragraph only when it does not start empty and, if
+    ordered, starts at 1. So under "It is n -", a line "1." or
+    "2. then we left." continues the paragraph, while "1. then" and
+    "- then" open an item. Vale 3.32 reads all four the same way (checked on
+    one-line files). The rule applies only to a paragraph at the line's own
+    level: a line indented less than the paragraph's text (its list item's
+    content) leaves that item and opens a new one.
+    """
+    marker = LIST_MARKER.match(line)
+    if not LIST_ITEM.match(line) or marker is None:
+        return False
+    if paragraph_first is None:
+        return True
+    empty = not line[marker.end():].strip()
+    if not empty and (marker.group(2) is None or int(marker.group(2)) == 1):
+        return True
+    above = LIST_MARKER.match(paragraph_first) if LIST_ITEM.match(paragraph_first) else None
+    if above is not None:
+        spaces = len(above.group(3))
+        content = above.end() if 1 <= spaces <= 4 else above.end() - spaces + 1
+    else:
+        content = len(paragraph_first) - len(paragraph_first.lstrip(" \t"))
+    return len(marker.group(1)) < content
+
+
 def get_runs(lines, prose):
     """Group prose line numbers into runs that inline markup can span.
 
     A run is a paragraph: it ends at a non-prose line, and a list item, a
     heading or a table row starts a new one (headings and table rows stand
-    alone).
+    alone). A line shaped like a list item that cannot interrupt a
+    paragraph continues it (_is_list_item).
     """
     runs = []
     for number, line in enumerate(lines, 1):
         if not prose[number - 1]:
             continue
         alone = line.lstrip().startswith(("|", "#"))
-        joins = (runs and runs[-1][-1] == number - 1 and not alone and not LIST_ITEM.match(line)
+        joins = (runs and runs[-1][-1] == number - 1 and not alone
+                 and not _is_list_item(line, lines[runs[-1][0] - 1])
                  and not lines[number - 2].lstrip().startswith(("|", "#")))
         if joins:
             runs[-1].append(number)
@@ -584,8 +631,29 @@ def get_visible_chars(run_lines):
 
     The container prefix (">", a list marker, "#") and hidden spans are
     dropped, emphasis "*" is dropped, and a code span becomes one CODE_MARK
-    on each line it touches (a code span can wrap onto the next line).
+    on each line it touches (a code span can wrap onto the next line). An
+    HTML no-break space ("&nbsp;", "&#160;", "&#xA0;") is read as U+00A0,
+    a space, at the column of its "&", as Vale reads it.
     """
+    return _read_run(run_lines)[0]
+
+
+def get_code_spans(run_lines):
+    """Return [(text, [(row, 1-based column), ...])] for each backtick run of a paragraph.
+
+    One entry per code span (its delimiters and content, across lines) and
+    one per backtick run that opens none. The places skip the container
+    prefix of each line and the line breaks. Read with get_visible_chars's
+    rules (CommonMark: a run closes at the next run of the same length).
+    """
+    return _read_run(run_lines)[1]
+
+
+NBSP_ENTITY = re.compile(r"&(?:nbsp|#160|#x0*a0);", re.IGNORECASE)
+
+
+def _read_run(run_lines):
+    """Return (get_visible_chars's result, get_code_spans's result) for one paragraph."""
     chars = []
     for row, line in enumerate(run_lines):
         start = CONTAINER_PREFIX.match(line).end()
@@ -593,12 +661,16 @@ def get_visible_chars(run_lines):
         chars.append(("\n", row, len(line) + 1))
     text = "".join(char for char, _, _ in chars)
     visible = [[] for _ in run_lines]
+    spans = []
     index = 0
     while index < len(text):
         char, row, column = chars[index]
         if char == "`":
             run = len(text[index:]) - len(text[index:].lstrip("`"))
             closer = re.compile(r"(?<!`)" + "`" * run + r"(?!`)").search(text, index + run)
+            end = closer.end() if closer else index + run
+            spans.append((text[index:end], [(inner_row, inner_column) for inner_char, inner_row, inner_column
+                                            in chars[index:end] if inner_char != "\n"]))
             if closer is None:
                 visible[row].extend((char, column + offset) for offset in range(run))
                 index += run
@@ -610,6 +682,11 @@ def get_visible_chars(run_lines):
                 visible[inner_row].append((CODE_MARK, inner_column))
             index = closer.end()
             continue
+        entity = NBSP_ENTITY.match(text, index)
+        if entity is not None:
+            visible[row].append(("\u00a0", column))
+            index = entity.end()
+            continue
         hidden = HIDDEN_SPAN.match(text, index)
         if hidden is not None and hidden.end() > index:
             index = hidden.end()
@@ -617,7 +694,7 @@ def get_visible_chars(run_lines):
         if char not in "*\n":
             visible[row].append((char, column))
         index += 1
-    return visible
+    return visible, spans
 
 
 def _nearest(chars, position, step, beyond=()):

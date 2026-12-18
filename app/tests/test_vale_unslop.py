@@ -240,6 +240,30 @@ class GitChangedLineTests(unittest.TestCase):
         self.assertFalse(Path(roots[0]).exists())
 
 
+# (line, what Vale is given): every run of 3+ backticks on a prose line, with
+# the code span it opens or sits in, becomes "C" letters of the same width.
+LONG_BACKTICK_MASKS = [
+    ("```x``` is crucial.", "CCCCCCC is crucial."),
+    ("Note ```x``` is crucial.", "Note CCCCCCC is crucial."),
+    ("In `a` and ```b``` it is crucial.", "In `a` and CCCCCCC it is crucial."),
+    ("- - ```x``` is crucial.", "- - CCCCCCC is crucial."),
+    ("- [ ] ```x``` is crucial.", "- [ ] CCCCCCC is crucial."),
+    ("[^1]: ```x``` is crucial.", "[^1]: CCCCCCC is crucial."),
+    ("> - ```x``` is crucial.", "> - CCCCCCC is crucial."),
+    ("```a `b`\nc``` is crucial.", "CCCCCCCC\nCCCC is crucial."),
+    ("> a ```b\n> c``` is crucial.", "> a CCCC\n> CCCC is crucial."),
+    ("Note ````x```` is crucial.", "Note CCCCCCCCC is crucial."),
+    ("```x```` is crucial.", "CCCxCCCC is crucial."),
+    ("Note ``` is crucial.", "Note CCC is crucial."),
+    ("Note `a ``` b` is crucial.", "Note CCCCCCCCC is crucial."),
+    ("```x is `y` crucial", "CCCx is `y` crucial"),
+    ("````a```b```` crucial", "CCCCCCCCCCCCC crucial"),
+    ("[a](https://x.example/```) is crucial.", "[a](https://x.example/CCC) is crucial."),
+    ("Note ``x`` and `y` are crucial.", "Note ``x`` and `y` are crucial."),
+    ("```python", "```python"),
+]
+
+
 class BlockTests(unittest.TestCase):
     def test_blocks_keep_fences_comments_and_front_matter_whole(self):
         lines = ["---", "title: x", "", "---", "Para one", "still one", "", "```", "code", "", "more code",
@@ -264,17 +288,24 @@ class BlockTests(unittest.TestCase):
         for line in ("```", "```python", "~~~ a`b", "````"):
             self.assertIsNotNone(tool.get_fence_mark(tool.FENCE_OPEN.match(line)), line)
 
-    def test_group_text_masks_a_line_opening_code_span_at_the_same_width(self):
-        cases = [("```x``` is crucial.", "CCCCCCC is crucial."),
-                 ("- ```x``` is crucial.", "- CCCCCCC is crucial."),
-                 ("> ```x``` is crucial.", "> CCCCCCC is crucial."),
-                 ("```x is `y` crucial", "CCCx is `y` crucial"),
-                 ("````a```b```` crucial", "CCCCCCCCCCCCC crucial"),
-                 ("```python", "```python"), ("Text ```x``` crucial", "Text ```x``` crucial")]
-        for line, masked in cases:
-            self.assertEqual(tool.build_group_text([line], (1, 1)), (masked + "\n", 0), line)
-        lines = ["~~~", "```x``` inside a fence", "~~~"]
-        self.assertEqual(len(tool.build_group_text(lines, (1, 3))[0]), len("\n".join(lines)) + 1)
+    def test_group_text_masks_every_long_backtick_run_at_the_same_width(self):
+        # Vale 3.32 lints nothing after a run of 3+ backticks on its line.
+        for line, masked in LONG_BACKTICK_MASKS:
+            self.assertEqual(tool.build_group_text(line.split("\n"), (1, line.count("\n") + 1)),
+                             (masked + "\n", 0), line)
+
+    def test_a_real_fence_keeps_its_backticks(self):
+        for lines in (["```", "```x``` inside a fence", "```"], ["~~~", "```x``` inside a fence", "~~~"],
+                      ["```python", "x = 1", "```"], ["- item", "", "  ```", "  ```x``` y", "  ```"],
+                      ["> ```", "> ```x``` y", "> ```"]):
+            self.assertEqual(tool.build_group_text(lines, (1, len(lines))), ("\n".join(lines) + "\n", 0), lines)
+
+    def test_code_spans_give_their_places_on_each_line(self):
+        self.assertEqual(tool.get_code_spans(["> a ```b", "> c``` d"]),
+                         [("```b\nc```", [(0, 5), (0, 6), (0, 7), (0, 8), (1, 3), (1, 4), (1, 5), (1, 6)])])
+        self.assertEqual(tool.get_code_spans(["a ```` b ``` c `d`"]),
+                         [("````", [(0, 3), (0, 4), (0, 5), (0, 6)]), ("```", [(0, 10), (0, 11), (0, 12)]),
+                          ("`d`", [(0, 16), (0, 17), (0, 18)])])
 
     def test_a_tab_indented_block_takes_its_list_item(self):
         lines = ["Intro.", "", "- Item", "", "\tMore text.", "", "\tAnd more."]
@@ -376,7 +407,6 @@ SCANNER_CASES = [
     ("The plan ‐ then, the plan ‑ then, the plan ﹣ then and the plan － then.", [(1, "Dashes")] * 4),
     ("A well‐known, non‑breaking, a﹣b and a－b word, and ‐then.", []),
     ("The plan ‐\nthen we left.", [(1, "Dashes")]),
-    ("We left\n‐ then came back.", [(2, "Dashes")]),
     ("We left\n- then came back.", []),
     ("| a | - |\n|---|---|", []),
     ("| seed | — |", []),
@@ -410,10 +440,40 @@ SCANNER_CASES = [
 ]
 
 
+# CommonMark 0.31, 5.2: only "-", "+" and "*" are bullet markers, and a list
+# item interrupts a paragraph only when it does not start empty and, if
+# ordered, starts at 1. Vale 3.32 agrees on each. (text, Dashes lines.)
+LIST_START_CASES = [
+    ("We left\n\u2010 then came back.", [2]), ("We left\n\u2011 then came back.", [2]),
+    ("We left\n\ufe63 then came back.", [2]), ("We left\n\uff0d then came back.", [2]),
+    ("We left\n- then came back.", []),
+    ("It is n -\n1.", [1]), ("The plan held -\n2. then we left.", [1]), ("The plan held -\n+", [1]),
+    ("The plan held -\n1. then we left.", []), ("The plan held -\n01. then we left.", []),
+    ("The plan held -\n- then we left.", []), ("- The plan held -\n  2. then we left.", [1]),
+    ("1. The plan held -\n2.", []),
+]
+# A no-break space next to a hyphen, literal or as an HTML entity, is a space.
+NBSP_DASHES = ["The plan&nbsp;- held.", "The plan -&nbsp;held.", "The plan&#160;- held.",
+               "The plan\u00a0- held.", "The plan -\u00a0held.", "The plan\u00a0-\u00a0held.",
+               "The plan&nbsp;-- held.", "Plan&nbsp;— then.", "Pages A&nbsp;–&nbsp;J."]
+NBSP_NOT_DASHES = ["Use&nbsp;--flag here.", "Use\u00a0-v here.", "Pages 5&nbsp;–&nbsp;6.", "Pages 5\u00a0—\u00a06."]
+
+
 class ScannerTests(unittest.TestCase):
     def test_each_token_and_exception(self):
         for text, expected in SCANNER_CASES:
             self.assertEqual(_scan(text), expected, text)
+
+    def test_list_starts_follow_commonmark(self):
+        for text, lines in LIST_START_CASES:
+            self.assertEqual(_scan(text), [(line, "Dashes") for line in lines], text)
+
+    def test_a_no_break_space_is_a_space(self):
+        for text in NBSP_DASHES:
+            self.assertEqual(_scan(text), [(1, "Dashes")], text)
+        for text in NBSP_NOT_DASHES:
+            self.assertEqual(_scan(text), [], text)
+        self.assertEqual([alert[1] for alert in tool.scan_lines(["The plan&nbsp;- held."], {1})], [15])
 
     def test_only_wanted_lines_are_reported(self):
         text = "Old — dash.\nNew — dash.\n\nOther — dash."
@@ -1116,13 +1176,51 @@ class ValeCanaryTests(unittest.TestCase):
             self.assertEqual([(alert[1], alert[3]) for alert in alerts], [(line, "Unslop.Dashes")], case)
             self.assertNotIn("only]", alerts[0][4], case)
 
-    def test_a_paragraph_that_opens_with_a_long_code_span_gets_the_word_rules(self):
+    def test_every_rule_is_linted_after_a_long_backtick_run_anywhere_on_its_line(self):
+        # Score6's shapes, plus a run that opens nothing and one inside a short code span.
+        shapes = ["```x``` {}", "- ```x``` {}", "Plain text.\n```x``` {}", "> ```x``` {}", "Note ```x``` {}",
+                  "- - ```x``` {}", "- > ```x``` {}", "1. - ```x``` {}", "- [ ] ```x``` {}", "[^1]: ```x``` {}",
+                  "```a `b`\nc``` {}", "Note ````x```` {}", "```x```` {}", "Note ``` {}", "Note `a ``` b` {}",
+                  "In `a` and ```b``` {}"]
         for sentence, rule in FOOTNOTE_CASES:
-            for text, line in ((f"```x``` {sentence}\n", 1), (f"- ```x``` {sentence}\n", 1),
-                               (f"Plain text.\n```x``` {sentence}\n", 2),
-                               (f"> ```x``` {sentence}\n", 1)):
+            for shape in shapes:
+                text = "Body.[^1]\n\n" + shape.format(sentence) + "\n"
+                line = text.count("\n")
                 alerts = self._lint(text, {line}, scan=False)
                 self.assertEqual(sorted({(alert[1], alert[3]) for alert in alerts}), [(line, f"Unslop.{rule}")], text)
+
+    def test_a_long_backtick_run_deep_in_a_file_fails_the_changed_check(self):
+        filler = "".join(f"Filler line {n}.\n\n" for n in range(150))
+        for shape in ("- - ```x``` is crucial.", "- [ ] ```x``` is crucial.", "[^1]: ```x``` is crucial.",
+                      "Note ```x``` is crucial.", "```a `b`\nc``` is crucial."):
+            text = filler + shape + "\n"
+            line = text.count("\n")
+            alerts = self._lint(text, {line})
+            self.assertEqual([(alert[1], alert[3]) for alert in alerts], [(line, "Unslop.AIWords")], shape)
+
+    def test_code_in_a_long_code_span_is_still_skipped(self):
+        for text in ("Note ```a crucial — b``` held.\n", "Note `a ``` crucial` held.\n",
+                     "Note ```a crucial\nb — c``` held.\n", "- ```a crucial b``` held.\n"):
+            self.assertEqual(self._lint(text), [], text)
+
+    def test_a_real_fence_is_still_skipped(self):
+        for text in ("```\nA crucial note — here.\n```\n", "```python\nA crucial note.\n```\n",
+                     "- item\n\n  ```\n  A crucial note.\n  ```\n", "> ```\n> A crucial note.\n> ```\n",
+                     "~~~\n```x``` A crucial note.\n~~~\n"):
+            self.assertEqual(self._lint(text), [], text)
+
+    def test_list_starts_follow_commonmark_in_vale(self):
+        for text, lines in LIST_START_CASES:
+            alerts = self._lint(text + "\n", scan=False)
+            self.assertEqual([(alert[1], alert[3]) for alert in alerts], [(line, "Unslop.Dashes") for line in lines],
+                             text)
+
+    def test_a_no_break_space_is_a_space_to_vale(self):
+        for text in NBSP_DASHES:
+            self.assertEqual([alert[3] for alert in self._lint(text + "\n", scan=False)], ["Unslop.Dashes"], text)
+            self.assertNotIn("only]", " ".join(alert[4] for alert in self._lint(text + "\n")), text)
+        for text in NBSP_NOT_DASHES:
+            self.assertEqual(self._lint(text + "\n"), [], text)
 
     def test_a_tab_indented_list_continuation_is_linted_with_its_item(self):
         text = "- item\n\n\tMore crucial text.\n"
