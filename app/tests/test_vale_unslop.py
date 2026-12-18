@@ -332,6 +332,8 @@ SCANNER_CASES = [
     ("Call 555‒1234, pages 3 ‒ 5.", []),
     ("Pages 1―2 and 1⸺2.", [(1, "Dashes")] * 2),
     ("| seed | ― |\n|---|---|", []),
+    ("| a | 5 - 3 | n - 1 |\n|---|---|---|", []),
+    ("| a | 5 - 3 days |\n|---|---|", [(1, "Dashes")]),
     ("## Step 1 - install", [(1, "Dashes")]),
     ("Phase 2 - the plan.", [(1, "Dashes")]),
     ("Engine: v2 - the engine.", [(1, "Dashes")]),

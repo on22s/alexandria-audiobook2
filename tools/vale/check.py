@@ -374,15 +374,14 @@ def get_footnotes_as_paragraphs(lines):
     matched, with or without a space after the colon. The marker becomes "F"
     letters and one space, the same width, so the first paragraph keeps its
     columns and its first word starts a word. The footnote's later lines keep
-    the marker line's container: its ">" markers, and the width of its indent
-    and list marker. Inside it, a later paragraph (indented after a blank
-    line, and a ">" line alone is blank in a quote) loses one indent, which
-    shifts[index] gives back to Vale's column. The scanner reads the original
-    lines.
+    the marker line's ">" markers. After them, a later paragraph (indented
+    after a blank line; a ">" line alone is blank in a quote) loses one
+    indent, which shifts[index] gives back to Vale's column. The scanner
+    reads the original lines.
     """
     result, shifts = [], []
     in_footnote = previous_blank = False
-    quotes, pad = "", 0
+    quotes = ""
     for line in lines:
         marker = FOOTNOTE_MARKER.match(line)
         shift = 0
@@ -390,17 +389,14 @@ def get_footnotes_as_paragraphs(lines):
             line = marker.group(1) + "F" * (len(marker.group(2)) - 1) + " " + line[marker.end():]
             in_footnote = True
             quotes = QUOTE_MARKERS.match(marker.group(1)).group(0)
-            pad = len(marker.group(1)) - len(quotes)
             body = line[len(quotes):]
         elif in_footnote:
             prefix = quotes if line.startswith(quotes) else ""
             body = line[len(prefix):]
             if body.strip():
-                # Keep the container's own indent when one more indent follows it.
-                lead = pad if not body[:pad].strip() and FOOTNOTE_INDENT.match(body[pad:]) else 0
-                indent = FOOTNOTE_INDENT.match(body[lead:])
+                indent = FOOTNOTE_INDENT.match(body)
                 if indent:
-                    body = body[:lead] + body[lead + indent.end():]
+                    body = body[indent.end():]
                     line, shift = prefix + body, indent.end()
                 elif previous_blank:
                     in_footnote = False
