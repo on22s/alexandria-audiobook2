@@ -1048,6 +1048,7 @@ class ChangedPathTests(unittest.TestCase):
         return code, out.getvalue()
 
     @unittest.skipIf(os.name == "nt", "Windows file names cannot hold a double quote")
+    @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
     def test_a_file_name_with_a_quote_is_checked(self):
         root = _make_repo(self, {'a "q".md': "Plain.\n"})
         Path(root, 'a "q".md').write_text("Plain — dash.\n", encoding="utf-8")
@@ -1055,6 +1056,7 @@ class ChangedPathTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(out.startswith('a "q".md:1:7: Unslop.Dashes'), out)
 
+    @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
     def test_mixed_and_upper_case_extensions_are_checked(self):
         root = _make_repo(self, {"NOTE.Md": "Plain.\n", "docs/X.MD": "Plain.\n"})
         Path(root, "NOTE.Md").write_text("Plain — dash.\n", encoding="utf-8")
@@ -1063,6 +1065,7 @@ class ChangedPathTests(unittest.TestCase):
         code, out = self._run_changed(root)
         self.assertEqual((code, [line.split(":")[0] for line in out.splitlines()]), (1, ["NOTE.Md", "docs/X.MD"]))
 
+    @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
     def test_untracked_markdown_is_checked_and_ignored_markdown_is_not(self):
         root = _make_repo(self, {"a.md": "Plain.\n", "README.md": "Base.\n", ".gitignore": "ignored.md\n"})
         Path(root, "new.md").write_text("Line one.\nNew — dash.\n", encoding="utf-8")
@@ -1082,6 +1085,7 @@ class ChangedPathTests(unittest.TestCase):
             Path(root, name).write_text("Plain — dash.\n", encoding="utf-8")
         self.assertEqual(tool.get_changed_lines(root, "HEAD"), {"notes-es.md": {1}, "ship-it.md": {1}})
 
+    @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
     def test_a_form_feed_or_lone_cr_does_not_move_line_numbers(self):
         root = _make_repo(self, {"a.md": "One \f page.\n\nPlain.\n"})
         Path(root, "a.md").write_bytes("One \f page.\nTwo \r cr.\nThree — dash.\n\nPlain.\n".encode("utf-8"))
