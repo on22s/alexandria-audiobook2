@@ -2669,6 +2669,34 @@ class AutoQuoteGateTests(unittest.TestCase):
                 with self.subTest(chunks=chunks, rows=reply, system=system):
                     self.assertEqual(self.get_recovery_bits(chunks, batches, target, system), codes[verdict])
 
+    def test_pause_bounds_read_only_the_neighbouring_chunks(self):
+        # #3322 (score6 L1, L2): the chunk's first paragraph may continue the previous chunk unless that
+        # chunk ends with a blank line; the last paragraph may run on into a next chunk that holds a
+        # single-quote mark within one quote's reach, and a chunk that ends with a blank line may be
+        # followed by a reopened paragraph.
+        text, ended = "Give ‘em a hand.", "Give ‘em a hand.\n\n"
+        for before, chunk, after, expected in (
+                ("", text, "", (False, False)),
+                (" \n ", text, "", (False, False)),
+                (None, text, None, (False, False)),
+                ("He sat.\n\n", text, "", (False, False)),
+                ("He sat.\u2029", text, "", (False, False)),
+                ("He sat.", text, "", (True, False)),
+                ("He sat.\n", text, "", (True, False)),
+                ("He said, ‘Wait", text, "", (True, False)),
+                ("", text, "Rain fell.", (False, False)),
+                ("", text, "again.’ He nodded.", (False, True)),
+                ("", text, "again.' He nodded.", (False, True)),
+                ("", text, "again′ he said.", (False, True)),
+                ("", text, "a" * 499 + "’", (False, True)),
+                ("", text, "a" * 500 + "’", (False, False)),
+                ("", ended, "‘Then she came back.’", (False, True)),
+                ("", ended, "  'Then she came back.'", (False, True)),
+                ("", ended, "Then she came back.’", (False, False)),
+                ("", ended, "", (False, False))):
+            with self.subTest(before=before, chunk=chunk, after=after):
+                self.assertEqual(pq._get_pause_bounds(before, chunk, after), expected)
+
     def test_elision_decision_names_each_ambiguous_pairing(self):
         # #3322: one decision per chunk. Only the mark's own word is evidence: `em` or `n` in lower case
         # straight after a word and one space, then one space and a lower-case word, or `‘n’`. Each shape
@@ -2680,6 +2708,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("They played rock ‘n’ roll. She turned. ‘…?’ He left.", True),
                 ("They played rock ‘n roll, she said ‘…?’ He left.", True),
                 ("Give ‘em room. She turned. ‘…?’ He left.\n\nThen she came back.’ He nodded.", True),
+                # known limit (To file): an unclosed foreign `‘em` + word with nothing after the pause reads
+                # as elided, as `give ‘em a hand` does
+                ("Ela respondeu ‘em casa, claro. She asked ‘…?’ and left.", True),
                 # the speech the word might open may go on past the pause: a reopened paragraph or any
                 # single-quote mark after the pause in its paragraph (score6 L1, L2; h5, h7, h8)
                 ("Give ‘em room. She turned. ‘…?’ He left.\n\n‘Then she came back.", False),
@@ -2690,6 +2721,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("Give ‘em room. She turned. ‘…?’ He left′ and ‛so′.", False),
                 ("Give ‘em room. She turned. ‘…?’ He left ‘now.", False),
                 ("Give ‘em room. She turned. ‘…?’ He left.\u2029And she wept.’ He nodded.", False),
+                ("Give ‘em room. She turned. ‘…?’ He left.\u2029And she wept′ he said.", False),
+                ("Give ‘em room. She turned. ‘…?’ He left.\n\n  ‘Then she came back.", False),
                 # an earlier straight pause is masked, and the loop goes on past it (Cosmic Ray, line 3578)
                 ("Give ‘em room 'n stuff '…?' She turned. ‘…?’ He left.", True),
                 # a stammer, a hesitation or a mark after the word may open speech (score6 L1)

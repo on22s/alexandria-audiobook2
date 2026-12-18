@@ -10499,6 +10499,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_padded_system_pause_keeps_its_source_delimiters"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_pause_after_a_guillemet_cut_still_allows_narration"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_pause_boundaries_live_and_on_resume"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_pause_bounds_read_only_the_neighbouring_chunks"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_pause_cannot_move_past_a_tag_or_borrow_an_ellipsis"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_pause_closer_glued_to_a_letter_is_no_pause_after_an_elision"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_pause_marks_end_where_the_next_quote_begins"

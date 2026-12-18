@@ -2891,7 +2891,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         trailing = next_head and _TRAILING_PAUSE_HALF.search(text) and _LEADING_PAUSE_HALF.match(next_head)
         if complete or leading or trailing:
             return _get_pause_analysis(text, result, _all_single_spans, complete, mixed_siblings,
-                                       previous_tail, next_head, initial_depth)
+                                       previous_tail, next_head)
     return result
 
 
@@ -3499,16 +3499,15 @@ _GLUED_SINGLE_CLOSER = re.compile(r"(?<=[^\w\s])['’](?=[^\W\d_])")
 _SINGLE_QUOTE_MARK = re.compile("['‘’′‛]")
 
 
-def _get_pause_bounds(before, text, after, carried):
+def _get_pause_bounds(before, text, after):
     """-> (opened, open_end): may speech run into the chunk's first paragraph, or on past its last one?
 
-    `opened` when speech is carried in or the previous chunk does not end
-    with a blank line. `open_end` when the next chunk may close speech left
+    `opened` when the previous chunk does not end with a blank line. `open_end` when the next chunk may close speech left
     open in the last paragraph (a single-quote mark within one quote's reach)
     or, after a blank line, reopens it with a single opener.
     """
     before, after = before or "", after or ""
-    opened = bool(carried) or bool(before.strip()) and not _BLANK_LINE.search(before, len(before.rstrip()))
+    opened = bool(before.strip()) and not _BLANK_LINE.search(before, len(before.rstrip()))
     if _BLANK_LINE.search(text, len(text.rstrip())):
         open_end = after.lstrip()[:1] in _SINGLE_QUOTE_OPEN_CLOSE
     else:
@@ -3624,11 +3623,11 @@ def _get_pause_elisions(text, opened=False, open_end=False):
     return frozenset(result)
 
 
-def _get_complete_pause_reading(text, ordinary, singles, before, after, carried=False):
+def _get_complete_pause_reading(text, ordinary, singles, before, after):
     paired = _paired_quote_intervals(text, 0, len(text), [])
     if paired is None:
         return {}
-    bounds = _get_pause_bounds(before, text, after, carried)
+    bounds = _get_pause_bounds(before, text, after)
     outer = _get_outer_quote_intervals(paired, _get_auto_pause_singles(text, singles, *bounds)) or ()
     pauses = [(a, b, "SPOKEN") for a, b in outer
               if (pause := _PAUSE_BODY.fullmatch(text, a + 1, b))
@@ -3657,11 +3656,11 @@ def _get_complete_pause_reading(text, ordinary, singles, before, after, carried=
     return reading
 
 
-def _get_pause_analysis(text, ordinary, singles, complete, mixed_siblings, before, after, carried=False):
+def _get_pause_analysis(text, ordinary, singles, complete, mixed_siblings, before, after):
     """Overlay only proven pauses on the ordinary Auto decision (#3305)."""
-    reading = _get_complete_pause_reading(text, ordinary, singles, before, after, carried) if complete else {}
+    reading = _get_complete_pause_reading(text, ordinary, singles, before, after) if complete else {}
     if before or after:
-        split = _get_split_pause_reading(before, text, after, mixed_siblings, {**ordinary, **reading}, carried)
+        split = _get_split_pause_reading(before, text, after, mixed_siblings, {**ordinary, **reading})
         if split.get("auto_quote_unverified") and not ordinary.get("auto_quote_unverified"):
             split["auto_quote_pause_unverified"] = True
         reading.update(split)
@@ -3741,7 +3740,7 @@ def _is_unsettled_pause_neighbor(text, start, end):
     return default or role != "SPOKEN"
 
 
-def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, carried=False):
+def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
     """Restore delimiters to check pairing only. Keep this chunk's own roles (#3305)."""
     prefix, leading = _get_pause_across_cut(before, text)
     trailing, suffix = _get_pause_across_cut(text, after)
@@ -3752,7 +3751,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, carr
     if paired is None:
         return {}
     singles = get_single_quoted_speech_spans(whole, mixed_siblings=mixed_siblings)
-    bounds = _get_pause_bounds(before, whole, after, carried)
+    bounds = _get_pause_bounds(before, whole, after)
     outer = _get_outer_quote_intervals(paired, _get_auto_pause_singles(whole, singles, *bounds))
     if not outer:
         return {}
