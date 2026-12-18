@@ -806,8 +806,12 @@ def _iter_single_quote_paragraph_ends(text, start=0, stop=None):
     not: it may occur inside one closed speech (#2568, #2862). The scanner and
     the #3322 pause bounds share this one rule.
     """
-    return (match for match in _BLANK_LINE.finditer(text, start, len(text) if stop is None else stop)
-            if match.group() != "\u2029")
+    stop = len(text) if stop is None else stop
+    # Bounded searches, one break at a time (#2331 review 2).
+    while match := _BLANK_LINE.search(text, start, stop):
+        if match.group() != "\u2029":
+            yield match
+        start = match.end()
 
 
 def _single_quote_span_limit(text, index):
