@@ -65,6 +65,7 @@ Usage (run.sh):
   sandbox.py record SCRATCH                  (before the sandbox starts)
   sandbox.py collect ROOT DEST REL...        (exit 1 if a file that exists could not be copied)
   sandbox.py cleanup SCRATCH REPO
+  sandbox.py limit reader -- CMD...          (CMD under the reader scope; run.sh's collect and triage)
 """
 
 from __future__ import annotations
@@ -82,6 +83,7 @@ import stat
 import struct
 import subprocess  # nosec B404 - runs bwrap, git and the interpreters it is given
 import sys
+import threading
 
 NAMESPACES = ("--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-net", "--unshare-uts", "--unshare-cgroup")
 NS_NAMES = ("user", "ipc", "pid", "net", "uts", "cgroup", "mnt")
@@ -96,13 +98,26 @@ DEV_WRITABLE = ("/dev/null", "/dev/zero", "/dev/full")
 PROBE_TIMEOUT = 120
 RECORD = "record.json"
 # Resource ceilings. FILE_MAX: RLIMIT_FSIZE inside, and the most collect copies and the triage reads
-# (a full run's ndjson is about 41 MB). SRV_MAX: the tmpfs that holds the server's folder. MEMORY_MAX and
-# TASKS_MAX: the systemd scope around the whole sandbox (16G as for other heavy jobs on this machine).
+# (a full run's ndjson is about 41 MB). SRV_MAX: the tmpfs that holds the server's folder.
 FILE_MAX = 256 << 20
 SRV_MAX = 2 << 30
-MEMORY_MAX = 16 << 30
+# systemd scopes, each with no swap and an idle CPU weight (it yields to every non-idle cgroup, as nice 19
+# did when everything shared one cgroup). "sandbox": around the whole sandbox; a full run peaks at 649 MiB
+# (score6, page cache included), so 2 GiB is about three times the need and leaves the 14 GB this machine
+# keeps free. "reader": around collect and the triage on this side, which read what the sandbox wrote; the
+# streaming triage peaks well under it on the worst inputs the caps allow (see the README).
+MEMORY_MAX = 2 << 30
 TASKS_MAX = 4096
+READER_MEMORY_MAX = 1 << 30
+READER_TASKS_MAX = 16
+SCOPES = {"sandbox": (MEMORY_MAX, TASKS_MAX), "reader": (READER_MEMORY_MAX, READER_TASKS_MAX)}
+# Per-user kernel quotas the sandbox shares with the user's other programs (a user namespace charges its
+# owner). confine caps the ones an rlimit bounds: descriptors (so descriptors in flight over a Unix socket,
+# counted per user, stay far below the 1024 most desktop programs allow themselves), queued signals, POSIX
+# message-queue bytes and locked shared memory. seccomp refuses inotify, fanotify and kernel keys.
+QUOTA_RLIMITS = {"RLIMIT_NOFILE": 256, "RLIMIT_SIGPENDING": 256, "RLIMIT_MSGQUEUE": 0, "RLIMIT_MEMLOCK": 64 << 10}
 _SCOPED_ENV = "AA2_APIFUZZ_SCOPED"
+LIMITS_KEY = "limits: memory, swap, tasks and CPU weight capped (systemd scope)"
 
 # Landlock (linux/landlock.h). ABI 6 (Linux 6.12) adds the signal and abstract-socket scopes.
 LANDLOCK_MIN_ABI = 6
@@ -115,11 +130,18 @@ _LL_SCOPES = (1 << 0) | (1 << 1)  # abstract Unix sockets, signals
 _SECCOMP_ARCH = {
     "x86_64": (0xC000003E, {"socket": 41, "socketpair": 53, "setpriority": 141, "sched_setparam": 142,
                             "sched_setscheduler": 144, "sched_setaffinity": 203, "ioprio_set": 251,
-                            "ioprio_get": 252, "prlimit64": 302, "sched_setattr": 314, "sched_getattr": 315}),
+                            "ioprio_get": 252, "prlimit64": 302, "sched_setattr": 314, "sched_getattr": 315,
+                            "inotify_init": 253, "inotify_init1": 294, "fanotify_init": 300, "add_key": 248,
+                            "request_key": 249, "keyctl": 250}),
     "aarch64": (0xC00000B7, {"socket": 198, "socketpair": 199, "setpriority": 140, "sched_setparam": 118,
                              "sched_setscheduler": 119, "sched_setaffinity": 122, "ioprio_set": 30,
-                             "ioprio_get": 31, "prlimit64": 261, "sched_setattr": 274, "sched_getattr": 275}),
+                             "ioprio_get": 31, "prlimit64": 261, "sched_setattr": 274, "sched_getattr": 275,
+                             "inotify_init1": 26, "fanotify_init": 262, "add_key": 217, "request_key": 218,
+                             "keyctl": 219}),
 }
+# Calls refused outright: each takes from a per-user quota the user's other programs share (inotify
+# instances, fanotify groups, kernel keys). No kept route watches files or uses kernel keys.
+_QUOTA_CALLS = ("inotify_init", "inotify_init1", "fanotify_init", "add_key", "request_key", "keyctl")
 _NR_IO_URING_SETUP = 425
 _X32_BIT = 0x40000000
 # Calls that act on the process their first argument names (0: the caller).
@@ -206,51 +228,70 @@ def build_argv(bwrap: str, scratch: str, ro_paths, work: str | None = None, boun
     return argv
 
 
-def cgroup_limits(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> tuple:
-    """The tightest memory.max and pids.max over this process's cgroup v2 and its parents, in bytes and tasks;
-    None for one with no ceiling anywhere (or no cgroup v2)."""
+def cgroup_limits(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> dict:
+    """This process's ceilings over its cgroup v2 and every parent: the tightest memory.max, memory.swap.max and
+    pids.max (None when there is none anywhere, or no cgroup v2), and cpu.idle (1 when any of them is idle)."""
+    found: dict = {"memory.max": None, "memory.swap.max": None, "pids.max": None, "cpu.idle": 0}
     try:
         with open(proc_cgroup, encoding="utf-8") as fh:
             rel = next(ln.strip()[3:] for ln in fh if ln.startswith("0::"))
     except (OSError, StopIteration):
-        return None, None
-    found: dict[str, int] = {}
+        return found
     path = os.path.normpath(root + "/" + rel)
     while _is_under(path, root):
-        for name in ("memory.max", "pids.max"):
+        for name in found:
             try:
                 with open(os.path.join(path, name), encoding="utf-8") as fh:
                     value = fh.read().strip()
             except OSError:
                 continue
-            if value.isdigit():
-                found[name] = min(int(value), found.get(name, int(value)))
+            if not value.isdigit():
+                continue
+            if name == "cpu.idle":
+                found[name] = max(found[name], int(value))
+            else:
+                found[name] = int(value) if found[name] is None else min(int(value), found[name])
         if path == root:
             break
         path = os.path.dirname(path)
-    return found.get("memory.max"), found.get("pids.max")
+    return found
 
 
-def ensure_bounded(argv: list[str]) -> str:
-    """Return a description of this process's memory and task ceiling, or re-execute ARGV (same PID) under
-    `systemd-run --user --scope` with MemoryMax and TasksMax. Raises SandboxUnavailable when that fails."""
-    mem, tasks = cgroup_limits()
-    if mem is not None and mem <= MEMORY_MAX and tasks is not None and tasks <= TASKS_MAX:
+def limits_ok(found: dict, scope: str) -> bool:
+    """FOUND (cgroup_limits) is at least as tight as SCOPE in SCOPES: memory and tasks capped, no swap, idle CPU."""
+    mem, tasks = SCOPES[scope]
+    return (found["memory.max"] is not None and found["memory.max"] <= mem and found["memory.swap.max"] == 0
+            and found["pids.max"] is not None and found["pids.max"] <= tasks and found["cpu.idle"] == 1)
+
+
+def describe_limits(found: dict) -> str:
+    mem = "none" if found["memory.max"] is None else f"{found['memory.max'] >> 20} MiB"
+    swap = "none" if found["memory.swap.max"] is None else f"{found['memory.swap.max'] >> 20} MiB"
+    return f"memory {mem}, swap {swap}, {found['pids.max']} tasks, cpu.idle {found['cpu.idle']}"
+
+
+def ensure_bounded(argv: list[str], scope: str) -> str:
+    """Return a description of this process's ceilings when they are as tight as SCOPE, or re-execute ARGV (same
+    PID) under `systemd-run --user --scope` with SCOPE's MemoryMax and TasksMax, MemorySwapMax=0 and CPUWeight=idle.
+    Raises SandboxUnavailable when that fails."""
+    found = cgroup_limits()
+    if limits_ok(found, scope):
         os.environ.pop(_SCOPED_ENV, None)
-        return f"memory {mem >> 20} MiB, {tasks} tasks"
+        return describe_limits(found)
     if os.environ.get(_SCOPED_ENV) == "1":
-        raise SandboxUnavailable(f"the systemd scope did not set a memory and task ceiling (memory.max {mem}, "
-                                 f"pids.max {tasks}); api_fuzz has no weaker mode.")
+        raise SandboxUnavailable(f"the systemd scope did not set the {scope} ceilings ({describe_limits(found)}); "
+                                 "api_fuzz has no weaker mode.")
     sr = shutil.which("systemd-run")
     if not sr:
-        raise SandboxUnavailable("systemd-run is not installed. api_fuzz runs the sandbox only under a systemd "
-                                 "scope with a memory and task ceiling and has no weaker mode.")
+        raise SandboxUnavailable("systemd-run is not installed. api_fuzz runs the sandbox and its readers only under "
+                                 "a systemd scope with memory, swap, task and CPU ceilings and has no weaker mode.")
     env = dict(os.environ, **{_SCOPED_ENV: "1"})
     env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    mem, tasks = SCOPES[scope]
     sys.stdout.flush()
-    os.execve(sr, [sr, "--user", "--scope", "--quiet", "--collect", "-p", f"MemoryMax={MEMORY_MAX}",  # nosec B606
-                   "-p", f"TasksMax={TASKS_MAX}", "--", sys.executable, "-I", "-B", os.path.abspath(__file__),
-                   *argv], env)
+    os.execve(sr, [sr, "--user", "--scope", "--quiet", "--collect", "-p", f"MemoryMax={mem}",  # nosec B606
+                   "-p", "MemorySwapMax=0", "-p", f"TasksMax={tasks}", "-p", "CPUWeight=idle", "--",
+                   sys.executable, "-I", "-B", os.path.abspath(__file__), *argv], env)
     raise SandboxUnavailable("systemd-run did not start")  # pragma: no cover - execve returns only on error
 
 
@@ -284,7 +325,7 @@ def require_landlock() -> None:
 def _seccomp_program() -> bytes:
     """Classic BPF over seccomp_data (nr at 0, arch at 4, args[i] at 16 + 8 i, low word first).
 
-    Kill a foreign architecture. EPERM: any x32 number, io_uring_setup, prlimit64 that sets another
+    Kill a foreign architecture. EPERM: any x32 number, io_uring_setup, the _QUOTA_CALLS, prlimit64 that sets another
     process's limit, setpriority and ioprio_set unless aimed at the caller itself, and the sched_set*
     calls with a nonzero pid. EACCES: socket(AF_UNIX) and socketpair of any type but SOCK_STREAM."""
     machine = os.uname().machine
@@ -308,6 +349,9 @@ def _seccomp_program() -> bytes:
     j(arch, 0, "kill")
     ins += [(ld, 0, 0, 0), (jge, "eperm", 0, _X32_BIT)]
     j(_NR_IO_URING_SETUP, "eperm")
+    for name in _QUOTA_CALLS:
+        if name in nr:  # aarch64 has no inotify_init
+            j(nr[name], "eperm")
     j(nr["socket"], "socket")
     j(nr["socketpair"], "socketpair")
     j(nr["prlimit64"], "prlimit")
@@ -359,10 +403,17 @@ def _seccomp_program() -> bytes:
 
 
 def confine(writable: str) -> None:
-    """Landlock, seccomp and RLIMIT_FSIZE for this process and everything it starts. Raises SandboxUnavailable."""
+    """Landlock, seccomp, RLIMIT_FSIZE and the QUOTA_RLIMITS for this process and everything it starts.
+    Raises SandboxUnavailable."""
     libc = _libc()
     require_landlock()
     resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_MAX, FILE_MAX))
+    for name, cap in QUOTA_RLIMITS.items():
+        which = getattr(resource, name)
+        hard = resource.getrlimit(which)[1]
+        if hard != resource.RLIM_INFINITY:
+            cap = min(cap, hard)
+        resource.setrlimit(which, (cap, cap))
     if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
         raise SandboxUnavailable(f"no_new_privs failed: errno {ctypes.get_errno()}")
     attr = ctypes.create_string_buffer(struct.pack("=QQQ", _LL_HANDLED, 0, _LL_SCOPES))
@@ -652,6 +703,63 @@ def _file_size_capped(work: str) -> tuple[bool, str]:
     return failed and lim == (FILE_MAX, FILE_MAX), f"RLIMIT_FSIZE {lim}; growing past it: {detail}"
 
 
+# Harmless arguments for each _QUOTA_CALLS entry: unconfined, each returns a descriptor or fails with something
+# other than EPERM (EFAULT for the NULL key type, ENOKEY when there is no process keyring), never touching a quota.
+_QUOTA_PROBE_ARGS = {"inotify_init": (), "inotify_init1": (os.O_CLOEXEC,), "fanotify_init": (0x200, os.O_RDONLY),
+                     "add_key": (None, None, None, 0, -2), "request_key": (None, None, None, 0), "keyctl": (0, -2, 0)}
+
+
+def _rt_signals_queued(limit: int) -> int:
+    """How many SIGRTMIN this process can queue to itself, trying up to LIMIT; the queue is emptied after."""
+    sig = signal.SIGRTMIN
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, {sig})
+    queued = 0
+    try:
+        while queued < limit:
+            try:
+                signal.pthread_kill(threading.get_ident(), sig)  # tgkill: queued, not merged, while blocked
+            except OSError:
+                break
+            queued += 1
+    finally:
+        prev = signal.signal(sig, signal.SIG_IGN)  # discards what is pending
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+        signal.signal(sig, prev)
+    return queued
+
+
+def _mq_refused() -> tuple[bool, str]:
+    """mq_open(O_CREAT) must fail: RLIMIT_MSGQUEUE 0 leaves no bytes for a queue."""
+    libc = _libc()
+    if not hasattr(libc, "mq_open"):
+        return False, "libc has no mq_open"
+    name = b"/apifuzz-probe-mq"
+    ctypes.set_errno(0)
+    mqd = libc.mq_open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600, None)
+    if mqd >= 0:
+        libc.mq_close(mqd)
+        libc.mq_unlink(name)
+        return False, "a queue was made"
+    return True, errno.errorcode.get(ctypes.get_errno(), "?")
+
+
+def _quota_checks() -> dict:
+    """The per-user quotas the sandbox shares with the user's other programs: refused calls and capped limits."""
+    r: dict[str, tuple[bool, str]] = {}
+    nr = _SECCOMP_ARCH.get(os.uname().machine, (0, {}))[1]
+    for name in _QUOTA_CALLS:
+        if name in nr:
+            r[f"seccomp: no {name} (per-user quota)"] = _syscall_fails(nr[name], *_QUOTA_PROBE_ARGS[name])
+    got = {n: resource.getrlimit(getattr(resource, n)) for n in QUOTA_RLIMITS}
+    r["limits: per-user quotas capped (QUOTA_RLIMITS)"] = (
+        all(got[n] == (c, c) for n, c in QUOTA_RLIMITS.items()), ", ".join(f"{n} {v}" for n, v in got.items()))
+    cap = QUOTA_RLIMITS["RLIMIT_SIGPENDING"]
+    queued = _rt_signals_queued(cap + 64)
+    r["limits: queued signals stop at RLIMIT_SIGPENDING"] = (queued <= cap, f"{queued} queued")
+    r["limits: no POSIX message queue (RLIMIT_MSGQUEUE 0)"] = _mq_refused()
+    return r
+
+
 def _bounded_tmpfs(path: str, mountinfo: str | None = None) -> tuple[bool, str]:
     """PATH is a tmpfs mount of at most SRV_MAX bytes."""
     if mountinfo is None:
@@ -775,6 +883,7 @@ def probe(scratch: str, outside: dict, targets, sockets=(), abstract=(), scan: b
     r["seccomp: own limits can still be set"] = (not _fails(lambda: resource.setrlimit(
         resource.RLIMIT_NOFILE, resource.getrlimit(resource.RLIMIT_NOFILE)))[0], "")
     r["limits: no file grows past FILE_MAX"] = _file_size_capped(work)
+    r.update(_quota_checks())
     for b in bounded:
         r[f"disk: {_real(b)} is a tmpfs of at most SRV_MAX bytes"] = _bounded_tmpfs(_real(b))
     for t in targets:
@@ -1037,6 +1146,13 @@ def main(argv: list[str]) -> int:
         return 1 if refused else 0
     if cmd0 == ["cleanup"] and len(argv) == 3:
         return cleanup(argv[1], argv[2])
+    if cmd0 == ["limit"] and len(argv) > 3 and argv[1] in SCOPES and argv[2] == "--":
+        try:
+            ensure_bounded(argv, argv[1])
+        except SandboxUnavailable as exc:
+            print(f"api_fuzz: refusing to read the sandbox's output without a ceiling: {exc}", file=sys.stderr)
+            return 2
+        os.execvp(argv[3], argv[3:])  # nosec B606 - the reader run.sh gave, now in its scope
     if cmd0 != ["run"] or "--" not in argv:
         print(__doc__, file=sys.stderr)
         return 64
@@ -1064,7 +1180,7 @@ def main(argv: list[str]) -> int:
     try:
         bwrap = find_bwrap()
         require_landlock()
-        limits = ensure_bounded(full)
+        limits = ensure_bounded(full, "sandbox")
         # This file's folder too: the probe and confine run this file inside the sandbox.
         here = os.path.dirname(os.path.abspath(__file__))
         sb = build_argv(bwrap, scratch, [*ro, here, *interpreter_roots(pythons)], work, bounded)
@@ -1077,9 +1193,7 @@ def main(argv: list[str]) -> int:
                                and os.path.join(rs, n) != rw]
         result = run_probe(sb, pythons[0], work, targets, bounded=bounded)
         if result:
-            mem, tasks = cgroup_limits()
-            result["limits: memory and tasks capped (systemd scope)"] = [
-                mem is not None and mem <= MEMORY_MAX and tasks is not None and tasks <= TASKS_MAX, limits]
+            result[LIMITS_KEY] = [limits_ok(cgroup_limits(), "sandbox"), limits]
         if report:
             with open(report, "w", encoding="utf-8") as fh:
                 json.dump(result, fh, indent=1)

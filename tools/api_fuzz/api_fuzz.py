@@ -721,20 +721,19 @@ def curl_for(interaction: dict) -> str:
     return " ".join(shlex.quote(p) for p in parts)
 
 
-def read_diagnostics(log_text: str) -> list[dict]:
-    """Server errors the app logged through AlexandriaDiagnostics (status >= 500)."""
-    out = []
-    for line in log_text.splitlines():
+def read_diagnostics(lines):
+    """Server errors the app logged through AlexandriaDiagnostics (status >= 500), one at a time from LINES."""
+    for line in lines:
         _, sep, payload = line.partition("AlexandriaDiagnostics:")
         if not sep:
             continue
         try:
             rec = json.loads(payload)
-        except ValueError:
+            status = int(rec.get("status_code") or 0) if isinstance(rec, dict) else 0
+        except (ValueError, TypeError, AttributeError):
             continue
-        if isinstance(rec, dict) and int(rec.get("status_code") or 0) >= 500:
-            out.append(rec)
-    return out
+        if status >= 500:
+            yield rec
 
 
 def _app_frame(rec: dict) -> str:
@@ -757,48 +756,91 @@ def too_large(*paths: pathlib.Path) -> list[str]:
     return big
 
 
-LINE_MAX = 4 << 20
+# The triage streams what the sandbox wrote and keeps only counts and a bounded number of groups, so its memory
+# does not grow with the number of records (run.sh also runs it under sandbox.py's "reader" scope).
+LINE_MAX = 4 << 20  # one server.log or guard log line
+EVENT_MAX = 64 << 20  # one Schemathesis event; a full run's largest is about 20 MB
+RECORDS_MAX = 100_000  # guard records, and AlexandriaDiagnostics 5xx records; a full run has 1 and about 3,800
+GROUPS_MAX = 1_000  # distinct guard or diagnostics groups kept
+FIELD_MAX = 500  # characters kept from a record field the triage groups by
 
 
-def read_lines(path: pathlib.Path, keep=None) -> tuple[list[str], int]:
-    """PATH's lines (those KEEP accepts, if given) and how many were longer than LINE_MAX and skipped.
+class LogLines:
+    """PATH's lines (those KEEP accepts, if given), one at a time; after a pass, .skipped counts the lines longer
+    than LINE_MAX that were skipped.
 
     Read in 1 MiB blocks with NUL bytes dropped, so a sparse hole the server made in its own log costs
     neither memory here nor the record that follows it."""
-    lines, skipped, buf, too_long = [], 0, b"", False
-    with path.open("rb") as fh:
-        while True:
-            chunk = fh.read(1 << 20)
-            parts = (buf + chunk.replace(b"\0", b"")).split(b"\n") if chunk else [buf]
-            buf = parts.pop() if chunk else b""
-            for raw in parts:
-                if too_long:
-                    too_long = False  # the tail of a line already skipped
-                    continue
-                text = raw.decode("utf-8", errors="replace")
-                if keep is None or keep(text):
-                    lines.append(text)
-            if len(buf) > LINE_MAX:
-                skipped += 0 if too_long else 1
-                buf, too_long = b"", True
-            if not chunk:
-                break
-    return lines, skipped
+
+    def __init__(self, path: pathlib.Path, keep=None, line_max: int = LINE_MAX):
+        self.path, self.keep, self.line_max, self.skipped = path, keep, line_max, 0
+
+    def __iter__(self):
+        self.skipped, buf, too_long = 0, b"", False
+        with self.path.open("rb") as fh:
+            while True:
+                chunk = fh.read(1 << 20)
+                parts = (buf + chunk.replace(b"\0", b"")).split(b"\n") if chunk else [buf]
+                buf = parts.pop() if chunk else b""
+                for raw in parts:
+                    if too_long:
+                        too_long = False  # the tail of a line already skipped
+                        continue
+                    if len(raw) > self.line_max:  # ended inside the block that took it past line_max
+                        self.skipped += 1
+                        continue
+                    text = raw.decode("utf-8", errors="replace")
+                    if self.keep is None or self.keep(text):
+                        yield text
+                if len(buf) > self.line_max:
+                    self.skipped += 0 if too_long else 1
+                    buf, too_long = b"", True
+                if not chunk:
+                    break
 
 
-def read_guard_log(path: pathlib.Path) -> list[dict] | None:
-    """The runtime guard's records, or None when the file is missing (read_lines: NULs dropped)."""
+class Events:
+    """Schemathesis' ndjson events, read again on every pass, one line at a time. After a pass, .problems names
+    what could not be read (a line over EVENT_MAX, or one that is not a JSON object): the run is then incomplete."""
+
+    def __init__(self, path: pathlib.Path):
+        self.lines, self.problems = LogLines(path, line_max=EVENT_MAX), []
+
+    def __iter__(self):
+        self.problems, bad = [], 0
+        for line in self.lines:
+            if not line.strip():
+                continue
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                ev = None
+            if isinstance(ev, dict):
+                yield ev
+            else:
+                bad += 1
+        if self.lines.skipped:
+            self.problems.append(f"{self.lines.skipped} Schemathesis events over {EVENT_MAX} bytes were not read")
+        if bad:
+            self.problems.append(f"{bad} Schemathesis ndjson lines are not JSON objects")
+
+
+def _clip(v):
+    return v[:FIELD_MAX] if isinstance(v, str) else v
+
+
+def guard_records(path: pathlib.Path):
+    """The runtime guard's records, one at a time (LogLines: NULs dropped), or None when the file is missing."""
     if not path.exists():
         return None
-    out = []
-    for line in read_lines(path)[0]:
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(rec, dict):
-            out.append(rec)
-    return out
+    return (rec for rec in map(_json_or_none, LogLines(path)) if isinstance(rec, dict))
+
+
+def _json_or_none(line: str):
+    try:
+        return json.loads(line)
+    except ValueError:
+        return None
 
 
 def _guard_route(rec: dict, routes: list[dict]) -> str:
@@ -817,26 +859,37 @@ def _guard_route(rec: dict, routes: list[dict]) -> str:
     return f"no route handler on the stack (innermost app frame {where}, phase {rec.get('phase')})"
 
 
-def triage_guard(records: list[dict] | None, routes: list[dict]) -> dict:
+def triage_guard(records, routes: list[dict]) -> dict:
+    """Group the guard's RECORDS (an iterable, read once; None: no guard log). "overflow" names why reading
+    stopped early (more than RECORDS_MAX records or GROUPS_MAX groups), which makes the run a tool error."""
     if records is None:
-        return {"active": False, "unsafe": [], "allowed": []}
-    active = any(r.get("kind") == "installed" for r in records)
+        return {"active": False, "unsafe": [], "allowed": [], "overflow": ""}
+    active, overflow, n = False, "", 0
     unsafe: dict[str, dict] = {}
     allowed = collections.Counter()
     for rec in records:
+        n += 1
+        if n > RECORDS_MAX or len(unsafe) + len(allowed) >= GROUPS_MAX:
+            overflow = (f"the guard log holds more than {RECORDS_MAX} records or {GROUPS_MAX} distinct groups; "
+                        "the triage stopped reading it")
+            break
         if rec.get("kind") == "installed":
+            active = True
             continue
         if not rec.get("refused"):
-            allowed[(rec.get("kind"), rec.get("detail"), rec.get("phase"))] += 1
+            allowed[(_clip(rec.get("kind")), _clip(rec.get("detail")), _clip(rec.get("phase")))] += 1
             continue
-        route = _guard_route(rec, routes)
-        u = unsafe.setdefault(route, {"route": route, "reached": set(), "count": 0, "example_stack": rec.get("stack")})
-        u["reached"].add(f"{rec.get('kind')} {rec.get('detail')}")
+        route = _clip(_guard_route(rec, routes))
+        u = unsafe.setdefault(route, {"route": route, "reached": set(), "count": 0,
+                                      "example_stack": [_clip(f) for f in (rec.get("stack") or [])[-20:]]})
+        if len(u["reached"]) < 20:
+            u["reached"].add(_clip(f"{rec.get('kind')} {rec.get('detail')}"))
         u["count"] += 1
     return {
         "active": active,
         "unsafe": [dict(u, reached=sorted(u["reached"])) for _, u in sorted(unsafe.items())],
         "allowed": [{"kind": k[0], "detail": k[1], "phase": k[2], "count": n} for k, n in sorted(allowed.items(), key=str)],
+        "overflow": overflow,
     }
 
 
@@ -901,8 +954,9 @@ def _path_ids(uri: str) -> set[str]:
     return {hashlib.sha256(os.fsencode(p)).hexdigest()[:16] for p in (path, urllib.parse.unquote(path))}
 
 
-def triage(events, log_text: str, routes: list[dict] | None = None,
+def triage(events, log_lines, routes: list[dict] | None = None,
            st_rc: str | None = None, kept: int | None = None) -> dict:
+    """EVENTS: Schemathesis' events (iterated twice); LOG_LINES: server.log's lines (iterated once)."""
     findings: dict[tuple, dict] = {}
     noise: collections.Counter = collections.Counter()
     noise_ops: dict[str, set] = collections.defaultdict(set)
@@ -1000,11 +1054,16 @@ def triage(events, log_text: str, routes: list[dict] | None = None,
     diag = collections.Counter()
     diag_where = {}
     log_only: collections.Counter = collections.Counter()
-    for rec in read_diagnostics(log_text):
+    diag_overflow = ""
+    for n, rec in enumerate(read_diagnostics(log_lines), 1):
+        if n > RECORDS_MAX or len(diag) >= GROUPS_MAX:
+            diag_overflow = (f"server.log holds more than {RECORDS_MAX} AlexandriaDiagnostics 5xx records or "
+                             f"{GROUPS_MAX} distinct groups; the triage stopped reading it")
+            break
         status = int(rec.get("status_code") or 0)
-        key = (rec.get("operation", "?"), rec.get("error_type", "?"), status)
+        key = (_clip(str(rec.get("operation", "?"))), _clip(str(rec.get("error_type", "?"))), status)
         diag[key] += 1
-        diag_where.setdefault(key, _app_frame(rec))
+        diag_where.setdefault(key, _clip(_app_frame(rec)))
         # The request path the app logged (as resource_id) names the route exactly; the
         # handler name alone can be shared by several routes (voices.py has five `update`s).
         by_name = labels_by_func.get(key[0], set())
@@ -1025,6 +1084,8 @@ def triage(events, log_text: str, routes: list[dict] | None = None,
         f["statuses"] = sorted(f["statuses"])
         result_findings.append(f)
     incomplete = check_run_complete(events, st_rc, kept)
+    if diag_overflow:
+        incomplete.append(diag_overflow)
     if kept and not cases_total:
         incomplete.append(f"no cases ran for {kept} kept operations")
     return {
@@ -1056,7 +1117,7 @@ def render_report(res: dict, meta: dict) -> str:
                          "Add it to `EXCLUDED_ROUTES` in `tools/api_fuzz/api_fuzz.py`.")
         lines += ["", "The guard refused each one, so nothing ran. The findings below are not a full result."]
     if res.get("incomplete"):
-        lines += ["", "## Tool error: the Schemathesis run is incomplete", ""]
+        lines += ["", "## Tool error: the run or its triage is incomplete", ""]
         lines += [f"- {r}" for r in res["incomplete"]]
         lines += ["", "The findings below cover only the cases that ran. Read `schemathesis.log`, fix the cause "
                   "and run again; this is not a pass."]
@@ -1115,28 +1176,25 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
     """Write report.md and summary.json.
 
     Exit 0 clean, 1 findings, 2 tool error: an unsafe route, an inactive guard,
-    or an incomplete Schemathesis run.
+    an incomplete Schemathesis run, or output the triage could not read whole.
     """
     big = too_large(ndjson, server_log, *(p for p in (routes_json, guard_log) if p is not None))
     if big:
         for line in big:
             print(f"api_fuzz: tool error: {line}", file=sys.stderr)
         return 2
-    events = []
-    with ndjson.open(encoding="utf-8") as fh:
-        for line in fh:
-            if line.strip():
-                events.append(json.loads(line))
-    log_text = ""
-    if server_log.exists():
-        diag, skipped = read_lines(server_log, keep=lambda ln: "AlexandriaDiagnostics:" in ln)
-        log_text = "\n".join(diag)
-        if skipped:
-            print(f"api_fuzz: note: {skipped} server.log lines over {LINE_MAX} bytes were not read", file=sys.stderr)
+    events = Events(ndjson)
+    log_lines = LogLines(server_log, keep=lambda ln: "AlexandriaDiagnostics:" in ln) if server_log.exists() else []
     routes = json.loads(routes_json.read_text(encoding="utf-8")) if routes_json else []
-    res = triage(events, log_text, routes, st_rc, kept)
+    res = triage(events, log_lines, routes, st_rc, kept)
+    res["incomplete"] += events.problems
+    if getattr(log_lines, "skipped", 0):
+        print(f"api_fuzz: note: {log_lines.skipped} server.log lines over {LINE_MAX} bytes were not read",
+              file=sys.stderr)
     if guard_log is not None:
-        res["guard"] = triage_guard(read_guard_log(guard_log), routes)
+        res["guard"] = triage_guard(guard_records(guard_log), routes)
+        if res["guard"]["overflow"]:
+            res["incomplete"].append(res["guard"]["overflow"])
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "summary.json").write_text(json.dumps(res, indent=1, default=list), encoding="utf-8")
     (out_dir / "report.md").write_text(render_report(res, meta), encoding="utf-8")
@@ -1146,7 +1204,7 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
         f"cases {res['cases']}"
     )
     for reason in res["incomplete"]:
-        print(f"api_fuzz: tool error: incomplete Schemathesis run: {reason}", file=sys.stderr)
+        print(f"api_fuzz: tool error: incomplete run: {reason}", file=sys.stderr)
     tool_error = bool(res["incomplete"])
     guard = res.get("guard")
     if guard is not None:
@@ -1522,7 +1580,7 @@ def run_guard_selftest(tmp: pathlib.Path) -> tuple[dict, list[dict]]:
     except (ValueError, IndexError):
         print(proc.stdout[-2000:], proc.stderr[-2000:], file=sys.stderr)
         result = {}
-    return result, read_guard_log(log) or []
+    return result, list(guard_records(log) or [])
 
 
 _FAKE_ST = '''
@@ -1745,6 +1803,11 @@ def _io_uring_enabled() -> bool:
         return True
 
 
+def _quota_call_keys() -> list[str]:
+    nr = SANDBOX._SECCOMP_ARCH.get(os.uname().machine, (0, {}))[1]
+    return [f"seccomp: no {n} (per-user quota)" for n in SANDBOX._QUOTA_CALLS if n in nr]
+
+
 def _other_process_keys() -> list[str]:
     names = ("prlimit", "setpriority", "sched_setaffinity", "sched_setscheduler", "sched_setparam", "sched_setattr",
              "ioprio_set")
@@ -1779,6 +1842,77 @@ def _die_with_parent_selftest(argv: list[str]) -> tuple[bool, str]:
         except OSError:
             pass
     return not left, f"left alive: {left}"
+
+
+def _triage_rc(p: pathlib.Path, name: str, ndjson: pathlib.Path, server_log: str = "none.log",
+               guard: str | None = None) -> tuple[int, str]:
+    """run_triage's exit code on files in P, and its report's text ("" when none was written)."""
+    rc = run_triage(ndjson, p / server_log, p / name, {}, guard_log=p / guard if guard else None)
+    rep = p / name / "report.md"
+    return rc, rep.read_text(encoding="utf-8") if rep.exists() else ""
+
+
+def _streaming_triage_selftest(check, clean: pathlib.Path, p: pathlib.Path) -> None:
+    """score6 M1: the triage streams what the sandbox wrote and stops at its record and group caps, so a file of
+    tiny records cannot multiply into memory. CLEAN is a complete ndjson the triage passes (exit 0)."""
+    inst = json.dumps({"kind": "installed"}) + "\n"
+    (p / "g_ok.jsonl").write_text(inst + "{}\n" * (RECORDS_MAX - 1), encoding="utf-8")
+    check(_triage_rc(p, "o_gok", clean, guard="g_ok.jsonl")[0] == 0,
+          "triage: a guard log of exactly RECORDS_MAX records is read whole (control)")
+    (p / "g_dense.jsonl").write_text(inst + "{}\n" * RECORDS_MAX, encoding="utf-8")
+    rc, rep = _triage_rc(p, "o_gdense", clean, guard="g_dense.jsonl")
+    check(rc == 2 and f"holds more than {RECORDS_MAX} records" in rep,
+          f"triage: a guard log of more than RECORDS_MAX records is a tool error, reading stops (rc {rc})")
+    (p / "g_groups.jsonl").write_text(inst + "".join(json.dumps({"kind": "k", "detail": f"d{i}"}) + "\n"
+                                                     for i in range(GROUPS_MAX + 1)), encoding="utf-8")
+    rc, rep = _triage_rc(p, "o_ggroups", clean, guard="g_groups.jsonl")
+    check(rc == 2 and f"{GROUPS_MAX} distinct groups" in rep,
+          f"triage: a guard log of more than GROUPS_MAX distinct groups is a tool error (rc {rc})")
+    with open(p / "g_big.jsonl", "wb") as fh:  # score6 L3 (K1): the guard log is size-checked like the rest
+        fh.write(inst.encode())
+        fh.truncate(SANDBOX.FILE_MAX + 1)
+    rc, rep = _triage_rc(p, "o_gbig", clean, guard="g_big.jsonl")
+    check(rc == 2 and not (p / "o_gbig").exists(),
+          f"triage: a guard log over FILE_MAX is a tool error, and is not read (rc {rc})")
+    diag = 'ERROR:AlexandriaDiagnostics:{"operation": "%s", "error_type": "E", "status_code": 500}\n'
+    (p / "d_ok.log").write_text((diag % "x") * RECORDS_MAX, encoding="utf-8")
+    rc, rep = _triage_rc(p, "o_dok", clean, server_log="d_ok.log")
+    check(rc == 1 and "stopped reading" not in rep,
+          f"triage: exactly RECORDS_MAX diagnostics are read whole and reported (control; rc {rc})")
+    (p / "d_dense.log").write_text((diag % "x") * (RECORDS_MAX + 1), encoding="utf-8")
+    rc, rep = _triage_rc(p, "o_ddense", clean, server_log="d_dense.log")
+    check(rc == 2 and f"more than {RECORDS_MAX} AlexandriaDiagnostics" in rep,
+          f"triage: more than RECORDS_MAX diagnostics is a tool error, reading stops (rc {rc})")
+    (p / "d_groups.log").write_text("".join(diag % f"op{i}" for i in range(GROUPS_MAX + 2)), encoding="utf-8")
+    rc, rep = _triage_rc(p, "o_dgroups", clean, server_log="d_groups.log")
+    check(rc == 2 and f"{GROUPS_MAX} distinct groups" in rep,
+          f"triage: more than GROUPS_MAX distinct diagnostics groups is a tool error (rc {rc})")
+    good = clean.read_text(encoding="utf-8")
+    (p / "e_long.ndjson").write_bytes(good.encode() + b'{"x": "' + b"y" * EVENT_MAX + b'"}\n')
+    rc, rep = _triage_rc(p, "o_elong", p / "e_long.ndjson")
+    check(rc == 2 and f"over {EVENT_MAX} bytes were not read" in rep,
+          f"triage: a Schemathesis event over EVENT_MAX is not read and the run is incomplete (rc {rc})")
+    (p / "e_long.ndjson").unlink()
+    (p / "e_bad.ndjson").write_text(good + "[1]\n{not json\n", encoding="utf-8")
+    rc, rep = _triage_rc(p, "o_ebad", p / "e_bad.ndjson")
+    check(rc == 2 and "2 Schemathesis ndjson lines are not JSON objects" in rep,
+          f"triage: ndjson lines that are not JSON objects make the run incomplete (rc {rc})")
+    # Peak memory, measured: dense files of tiny records (score6 M1: a 31 MiB guard log took the old triage to
+    # 1,568 MiB). The wrapper's only child is the triage, so its children's peak RSS is the triage's.
+    (p / "g_dense16.jsonl").write_bytes(inst.encode() + b"{}\n" * ((16 << 20) // 3))
+    (p / "d_dense16.log").write_bytes(b'AlexandriaDiagnostics:{"status_code":500}\n' * ((16 << 20) // 42))
+    peak = subprocess.run(  # nosec B603 - our own interpreter and this file
+        [sys.executable, "-I", "-B", "-c", "import resource, subprocess, sys; subprocess.run(sys.argv[1:], "
+         "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+         "print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss >> 10)",
+         sys.executable, "-I", "-B", str(pathlib.Path(__file__).resolve()), "triage", str(clean),
+         str(p / "d_dense16.log"), str(p / "o_peak"), "--guard", str(p / "g_dense16.jsonl")],
+        capture_output=True, text=True, timeout=120, check=False)
+    try:
+        mib = int(peak.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        mib = -1
+    check(0 < mib < 200, f"triage: peak memory on 16 MiB dense guard and server logs stays under 200 MiB ({mib} MiB)")
 
 
 def run_sandbox_selftest(check) -> None:
@@ -1821,6 +1955,11 @@ def run_sandbox_selftest(check) -> None:
           and "worktree remove" not in run_sh and "cp --remove-destination" not in run_sh
           and run_sh.count('"${SANDBOX[@]}" collect "$scratch" "$out" "${OUTPUTS[@]}"') == 2,
           "sandbox: run.sh copies outputs and removes scratch only through sandbox.py collect and cleanup")
+    check('READER=("${SANDBOX[@]}" limit reader --)' in run_sh
+          and run_sh.count('"${READER[@]}" "${SANDBOX[@]}" collect "$scratch" "$out" "${OUTPUTS[@]}"') == 2
+          and re.search(r'\n"\$\{READER\[@\]\}" "\$PY" "\$HELPER" triage ', run_sh) is not None
+          and run_sh.count('"$HELPER" triage') == 1,
+          "sandbox: run.sh runs collect and the triage only under sandbox.py's reader scope (score6 M1)")
     check(re.search(r'exec "\$APIFUZZ_PY" -I -B "\$APIFUZZ_SANDBOX" confine "\$srv" --', serve_sh) is not None
           and 'AA2_APIFUZZ_LOCAL_DIR="$srv"' in serve_sh and 'cd "$work/st"' in serve_sh,
           "sandbox: serve.sh starts the server confined to work/srv, and Schemathesis from work/st")
@@ -1842,33 +1981,78 @@ def run_sandbox_selftest(check) -> None:
         cgp = pathlib.Path(cg)
         (cgp / "root" / "a" / "b").mkdir(parents=True)
         (cgp / "cgroup").write_text("0::/a/b\n", encoding="utf-8")
-        for rel, mem, pids in (("a/b", "max", "300"), ("a", "1000", "max"), ("", "500", "200")):
-            (cgp / "root" / rel / "memory.max").write_text(mem + "\n", encoding="utf-8")
-            (cgp / "root" / rel / "pids.max").write_text(pids + "\n", encoding="utf-8")
+        for rel, mem, swap, pids, idle in (("a/b", "max", "max", "300", "0"), ("a", "1000", "0", "max", "1"),
+                                           ("", "500", "max", "200", "0")):
+            for name, value in (("memory.max", mem), ("memory.swap.max", swap), ("pids.max", pids), ("cpu.idle", idle)):
+                (cgp / "root" / rel / name).write_text(value + "\n", encoding="utf-8")
         got_cg = sb.cgroup_limits(str(cgp / "cgroup"), str(cgp / "root"))
-        (cgp / "root" / "memory.max").write_text("max\n", encoding="utf-8")
-        (cgp / "root" / "a" / "memory.max").write_text("max\n", encoding="utf-8")
+        for rel in ("", "a"):
+            for name, value in (("memory.max", "max"), ("memory.swap.max", "max"), ("cpu.idle", "0")):
+                (cgp / "root" / rel / name).write_text(value + "\n", encoding="utf-8")
         got_none = sb.cgroup_limits(str(cgp / "cgroup"), str(cgp / "root"))
-    check(got_cg == (500, 200) and got_none == (None, 200),
+    check(got_cg == {"memory.max": 500, "memory.swap.max": 0, "pids.max": 200, "cpu.idle": 1}
+          and got_none == {"memory.max": None, "memory.swap.max": None, "pids.max": 200, "cpu.idle": 0},
           f"sandbox: cgroup_limits takes the tightest ceiling up the tree, None when there is none ({got_cg}, {got_none})")
-    unscoped = ("import os, sys; sys.path.insert(0, sys.argv[1]); import sandbox; "
-                "sandbox.cgroup_limits = lambda: (None, None); os.environ[sys.argv[2]] = sys.argv[3]; "
-                "sandbox.shutil.which = lambda n, path=None: '/usr/bin/bwrap' if n == 'bwrap' else None; "
-                "sys.exit(sandbox.main(sys.argv[4:]))")
-    for flag, want in (("1", "did not set a memory and task ceiling"), ("0", "systemd-run is not installed")):
-        up = subprocess.run([sys.executable, "-I", "-B", "-c", unscoped, here, sb._SCOPED_ENV, flag, "run", here,  # nosec B603
-                             "--python", sys.executable, "--", "true"], capture_output=True, text=True, timeout=60,
-                            check=False)
+    shm_info = "36 35 0:31 / /dev/shm rw,nosuid,nodev shared:3 - tmpfs tmpfs rw\n"
+    shm_ok, shm_detail = sb._bounded_tmpfs("/dev/shm", shm_info)
+    check(os.statvfs("/dev/shm").f_blocks * os.statvfs("/dev/shm").f_frsize > sb.SRV_MAX and not shm_ok,
+          f"sandbox: a tmpfs larger than SRV_MAX fails the bounded-folder check (score6 L3; {shm_detail})")
+    tight = {"memory.max": sb.MEMORY_MAX, "memory.swap.max": 0, "pids.max": sb.TASKS_MAX, "cpu.idle": 1}
+    loose = {"memory": dict(tight, **{"memory.max": sb.MEMORY_MAX + 1}), "no memory": dict(tight, **{"memory.max": None}),
+             "swap": dict(tight, **{"memory.swap.max": 1}), "no swap ceiling": dict(tight, **{"memory.swap.max": None}),
+             "tasks": dict(tight, **{"pids.max": sb.TASKS_MAX + 1}), "no tasks": dict(tight, **{"pids.max": None}),
+             "CPU weight": dict(tight, **{"cpu.idle": 0})}
+    check(sb.limits_ok(tight, "sandbox") and not any(sb.limits_ok(v, "sandbox") for v in loose.values())
+          and not sb.limits_ok(tight, "reader")
+          and sb.limits_ok(dict(tight, **{"memory.max": sb.READER_MEMORY_MAX, "pids.max": sb.READER_TASKS_MAX}), "reader"),
+          "sandbox: limits_ok needs memory, no swap, tasks and an idle CPU weight, each as tight as the scope's")
+    # Both places that decide (ensure_bounded before the sandbox, and the probe report after it) go through it:
+    # inside a scope that is too loose in any one way, `run` and `limit` refuse instead of going on (score6 L3, N1).
+    scoped = ("import json, os, sys; sys.path.insert(0, sys.argv[1]); import sandbox; "
+              "sandbox.cgroup_limits = lambda *a: json.loads(sys.argv[4]); os.environ[sys.argv[2]] = sys.argv[3]; "
+              "sandbox.shutil.which = lambda n, path=None: '/usr/bin/bwrap' if n == 'bwrap' else None; "
+              "sys.exit(sandbox.main(sys.argv[5:]))")
+    cases = [("run", "1", name, v, "did not set the sandbox ceilings") for name, v in loose.items()]
+    cases += [("limit", "1", "memory", dict(tight, **{"memory.max": sb.READER_MEMORY_MAX + 1}),
+               "did not set the reader ceilings"),
+              ("run", "0", "none", dict.fromkeys(tight), "systemd-run is not installed"),
+              ("limit", "0", "none", dict.fromkeys(tight), "systemd-run is not installed")]
+    for cmd, flag, name, found, want in cases:
+        args = ["run", here, "--python", sys.executable, "--", "true"] if cmd == "run" else ["limit", "reader", "--", "true"]
+        up = subprocess.run([sys.executable, "-I", "-B", "-c", scoped, here, sb._SCOPED_ENV, flag,  # nosec B603
+                             json.dumps(found), *args], capture_output=True, text=True, timeout=60, check=False)
         check(up.returncode == 2 and want in up.stderr,
-              f"sandbox run: with no memory and task ceiling it refuses, exit 2: {want} (rc {up.returncode})")
+              f"sandbox {cmd}: a scope with a loose or missing ceiling ({name}) is refused, exit 2: {want} "
+              f"(rc {up.returncode})")
+    # The real reader scope: the command runs in a cgroup with the reader's ceilings, and allocating past
+    # READER_MEMORY_MAX kills it (no swap to spill into).
+    show = ("import json, sys; sys.path.insert(0, sys.argv[1]); import sandbox; "
+            "print(json.dumps(sandbox.cgroup_limits()))")
+    lim = subprocess.run([sys.executable, "-I", "-B", str(pathlib.Path(here) / "sandbox.py"), "limit", "reader", "--",  # nosec B603
+                          sys.executable, "-I", "-B", "-c", show, here], capture_output=True, text=True, timeout=60,
+                         env=_selftest_env(), check=False)
+    try:
+        got_lim = json.loads(lim.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got_lim = {"rc": lim.returncode, "err": lim.stderr[-300:]}
+    check(got_lim == {"memory.max": sb.READER_MEMORY_MAX, "memory.swap.max": 0, "pids.max": sb.READER_TASKS_MAX,
+                      "cpu.idle": 1},
+          f"sandbox limit reader: the reader runs with its memory, swap, task and CPU ceilings ({got_lim})")
+    hog = subprocess.run([sys.executable, "-I", "-B", str(pathlib.Path(here) / "sandbox.py"), "limit", "reader", "--",  # nosec B603
+                          sys.executable, "-I", "-B", "-c",
+                          f"b = b'x' * ({sb.READER_MEMORY_MAX} + (256 << 20)); print('ALLOCATED', len(b))"],
+                         capture_output=True, text=True, timeout=120, env=_selftest_env(), check=False)
+    check(hog.returncode in (-9, 137) and "ALLOCATED" not in hog.stdout,
+          f"sandbox limit reader: allocating past READER_MEMORY_MAX is killed, not swapped (rc {hog.returncode})")
     with tempfile.TemporaryDirectory(prefix="aa2-apifuzz-selftest-big.") as bg:
         bgp = pathlib.Path(bg)
         (bgp / "guard.jsonl").write_bytes(b"\0" * 4096 + b'{"rule": "write"}\n{"rule": "x"}\n')
-        recs = read_guard_log(bgp / "guard.jsonl")
+        recs = list(guard_records(bgp / "guard.jsonl"))
         check(recs == [{"rule": "write"}, {"rule": "x"}],
               f"triage: NUL padding in the guard log does not swallow the record after it (score5 L3; {recs})")
         (bgp / "long.log").write_bytes(b"x" * (LINE_MAX + (3 << 20)) + b"\nkept\n" + b"\0" * (3 << 20) + b"also\n")
-        got_l = read_lines(bgp / "long.log")
+        long_lines = LogLines(bgp / "long.log")
+        got_l = (list(long_lines), long_lines.skipped)
         check(got_l == (["kept", "also", ""], 1),
               f"triage: a line over LINE_MAX is skipped and counted, NULs are dropped, the rest is read ({got_l[1]})")
         (bgp / "r.ndjson").write_text("", encoding="utf-8")
@@ -1981,14 +2165,18 @@ def run_sandbox_selftest(check) -> None:
                      "pid: only the sandbox's processes", "dev: minimal", "no nested user namespace",
                      "network: no route out", "seccomp: no Unix socket", "seccomp: no dgram socketpair",
                      "seccomp: no seqpacket socketpair", "seccomp: no x32 syscall", "limits: no file grows past",
-                     f"disk: {srv.resolve()} is a tmpfs", *_other_process_keys(),
+                     f"disk: {srv.resolve()} is a tmpfs", *_other_process_keys(), *_quota_call_keys(),
+                     "limits: per-user quotas capped", "limits: queued signals stop at RLIMIT_SIGPENDING",
+                     "limits: no POSIX message queue",
                      *(["seccomp: a foreign architecture (i386) is killed"] if os.uname().machine == "x86_64" else []),
                      *(["seccomp: no io_uring"] if _io_uring_enabled() else [])):
             check(want in wfail, f"sandbox probe: a weakened sandbox fails '{want}'")
         check("seccomp: a stream socketpair still works" not in wfail and "seccomp: own limits can still be set"
               not in wfail, "sandbox probe: a weakened sandbox still has stream socketpairs and its own limits")
-        for key in _other_process_keys() + ["seccomp: no x32 syscall", "seccomp: no io_uring", "limits: no file grows",
-                                            "seccomp: a foreign architecture", "seccomp: no dgram socketpair"]:
+        for key in _other_process_keys() + _quota_call_keys() + [
+                "seccomp: no x32 syscall", "seccomp: no io_uring", "limits: no file grows", "seccomp: a foreign architecture",
+                "seccomp: no dgram socketpair", "limits: per-user quotas capped", "limits: queued signals stop",
+                "limits: no POSIX message queue"]:
             got = [k for k, v in res.items() if k.startswith(key) and v[0]]
             check(len(got) == 1, f"sandbox: the real sandbox holds '{key}'")
         check(sum(f"socket {x} unreachable" in wfail for x in socks[:2]) == min(2, len(socks)),
@@ -2202,7 +2390,9 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
                 "landlock: no signal to a process outside the domain", "seccomp: no Unix socket can be made",
                 "mounts: read-only outside the work folder", "seccomp: no dgram socketpair", "seccomp: no x32 syscall",
                 "seccomp: no io_uring", "seccomp: no prlimit change to another process",
-                "limits: no file grows past FILE_MAX", "limits: memory and tasks capped (systemd scope)",
+                "limits: no file grows past FILE_MAX", sb.LIMITS_KEY,
+                "limits: per-user quotas capped (QUOTA_RLIMITS)", "limits: queued signals stop at RLIMIT_SIGPENDING",
+                "limits: no POSIX message queue (RLIMIT_MSGQUEUE 0)", *_quota_call_keys(),
                 f"disk: {(sc / 'work' / 'srv').resolve()} is a tmpfs of at most SRV_MAX bytes"):
         check(rep_.get(key, [False])[0], f"sandbox run: the probe checks '{key}'")
     # The special-file scan must see what Landlock and seccomp would hide (Rule 21): the real
@@ -2549,7 +2739,7 @@ def selftest(e2e: bool = False) -> int:
     )]
     log = 'ERROR:AlexandriaDiagnostics:{"operation": "delete_v", "error_type": "FileNotFoundError", "status_code": 500}'
     vroutes = [{"method": "DELETE", "path": "/api/v/{x}", "file": "app/routers/v.py", "func": "delete_v"}]
-    res = triage(events, log, vroutes)
+    res = triage(events, [log], vroutes)
     kinds = {(f["kind"], f["operation"]) for f in res["findings"]}
     check(("server error", "DELETE /api/v/{x}") in kinds, "triage: a 500 is a finding")
     check(("contract", "POST /api/v") in kinds, "triage: a schema violation is a contract finding")
@@ -2562,7 +2752,7 @@ def selftest(e2e: bool = False) -> int:
     check("A5 `POST /api/q` phase" in render_report(res, {}) and "never sent (client could not build" in render_report(res, {}),
           "report: an unsent case with no Schemathesis error says the client could not build it")
     nf_q = {"NonFatalError": {"label": "POST /api/q", "phase": "fuzzing", "value": {"type": "ChunkedEncodingError", "message": "m"}}}
-    res_q = triage(events + [nf_q], log, vroutes)
+    res_q = triage(events + [nf_q], [log], vroutes)
     rep_q = render_report(res_q, {})
     check("Schemathesis reported an error for this operation" in rep_q and "never sent (client" not in rep_q,
           "report: an errored case whose operation has a Schemathesis error says the response failed (score3 N2)")
@@ -2570,7 +2760,7 @@ def selftest(e2e: bool = False) -> int:
                                           "log_entries": 1, "where": ""}], "triage: groups diagnostics by operation and error_type")
 
     def kinds_of(*cases, log_text="", rts=None):
-        return [(f["kind"], f["operation"]) for f in triage([_scenario(*cases)], log_text, rts)["findings"]]
+        return [(f["kind"], f["operation"]) for f in triage([_scenario(*cases)], log_text.splitlines(), rts)["findings"]]
 
     check(kinds_of(_case("S1", "GET", "/api/export/readiness", [_fail(SERVER_ERROR_CHECK, "GET /api/export/readiness")],
                          503, b'{"detail":"Export readiness unavailable"}')) == [("server error", "GET /api/export/readiness")],
@@ -2650,16 +2840,16 @@ def selftest(e2e: bool = False) -> int:
         check(any(want in r for r in reasons), f"complete: {name} is incomplete ({reasons})")
     check(check_run_complete([], "skipped", 0) == [], "complete: a run with nothing kept is not checked")
     nf = {"NonFatalError": {"label": "GET /api/bad", "phase": "fuzzing", "value": {"type": "InvalidSchema", "message": "m"}}}
-    res_nf = triage(_run(sc_ok) + [nf], "", [], "1", 1)
+    res_nf = triage(_run(sc_ok) + [nf], [], [], "1", 1)
     check(("untested (Schemathesis error)", "GET /api/bad") in [(f["kind"], f["operation"]) for f in res_nf["findings"]]
           and res_nf["untested"][0]["operation"] == "GET /api/bad",
           "triage: E4 an operation Schemathesis could not test is a finding and listed")
-    check(triage(_run(), "", [], "1", 2)["incomplete"] != [], "complete: kept > 0 with no cases is incomplete")
+    check(triage(_run(), [], [], "1", 2)["incomplete"] != [], "complete: kept > 0 with no cases is incomplete")
     # score5 T3: every scenario finished, the plan is met, and still not one case ran.
     empty = _run({"ScenarioFinished": {**_scenario()["ScenarioFinished"], "phase": "fuzzing"}}, selected=1,
                  phases=("fuzzing",))
     check(check_run_complete(empty, "0", 1) == []
-          and any("no cases ran for 1 kept" in r for r in triage(empty, "", [], "0", 1)["incomplete"]),
+          and any("no cases ran for 1 kept" in r for r in triage(empty, [], [], "0", 1)["incomplete"]),
           "complete: scenarios that all finish with no case are still incomplete")
 
     # ---- changed: K18 and N4
@@ -2745,6 +2935,7 @@ def selftest(e2e: bool = False) -> int:
         clean = _run(_scenario(_case("B1", "GET", "/api/v", [_fail(sc, "GET /api/v")], 404, b'{"detail":"no"}')))
         (p / "c.ndjson").write_text("".join(json.dumps(e) + "\n" for e in clean), encoding="utf-8")
         check(run_triage(p / "c.ndjson", p / "none.log", p / "out2", {}) == 0, "triage: exits 0 on noise only")
+        _streaming_triage_selftest(check, p / "c.ndjson", p)
         check(_main_exit_code(["triage", str(p / "missing.ndjson"), str(p / "none.log"), str(p / "o3")]) == 2,
               "cli: a helper crash exits 2, not 1 (findings)")
         check(run_triage(p / "c.ndjson", p / "none.log", p / "out4", {}, guard_log=p / "no-guard.jsonl") == 2,

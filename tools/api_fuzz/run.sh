@@ -11,7 +11,8 @@
 # filesystem read-only, user trees masked, the scratch folder and its worktree
 # read-only, only scratch/work writable (Landlock), no Unix sockets (seccomp),
 # and new user, PID, network (loopback only), IPC, UTS and cgroup namespaces,
-# under a systemd scope with memory and task ceilings.
+# under a systemd scope with memory, swap, task and CPU ceilings (and the readers
+# of its output under a scope of their own).
 # serve.sh starts the app on a free 127.0.0.1 port with GPUs hidden, an empty
 # ALEXANDRIA_DATA_DIR, Hugging Face offline and the runtime guard (guard/)
 # loaded, filters the OpenAPI schema with api_fuzz.py's rule and runs
@@ -51,7 +52,7 @@ while [ $# -gt 0 ]; do
             exit 0 ;;
         --selftest)
             exec "$(cd "$REPO" && tools/regen_derived.sh --python)" "$HERE/api_fuzz.py" selftest --e2e ;;
-        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
         *) usage "unknown argument $1" ;;
     esac
 done
@@ -82,6 +83,9 @@ for f in "${OUTPUTS[@]}" sandbox_probe.json report.md summary.json; do rm -f "$o
 # the outputs through descriptors that never follow a symlink, and removes the scratch
 # folder only if every path it recorded before the sandbox started is unchanged.
 SANDBOX=("$PY" -I -B "$HERE/sandbox.py")
+# What reads the sandbox's output on this side (collect, the triage) runs under its own systemd scope: a memory
+# ceiling, no swap, an idle CPU weight. Without it the run stops (exit 2).
+READER=("${SANDBOX[@]}" limit reader --)
 
 scratch="$(mktemp -d /var/tmp/aa2-apifuzz-scratch.XXXXXX)"
 tree="$scratch/tree"
@@ -98,7 +102,7 @@ cleanup() {
         kill -TERM "$serve_pid" 2>/dev/null || true
         for _ in $(seq 1 75); do kill -0 "$serve_pid" 2>/dev/null || break; sleep 0.2; done
         kill -0 "$serve_pid" 2>/dev/null && kill -KILL "$serve_pid" 2>/dev/null
-        "${SANDBOX[@]}" collect "$scratch" "$out" "${OUTPUTS[@]}" || true
+        "${READER[@]}" "${SANDBOX[@]}" collect "$scratch" "$out" "${OUTPUTS[@]}" || true
     fi
     # Removes only this run's own worktree and scratch folder, never another worktree's record.
     if ! "${SANDBOX[@]}" cleanup "$scratch" "$REPO"; then
@@ -150,7 +154,7 @@ serve_pid=$!
 wait "$serve_pid"
 serve_rc=$?
 serve_pid=""
-"${SANDBOX[@]}" collect "$scratch" "$out" "${OUTPUTS[@]}"
+"${READER[@]}" "${SANDBOX[@]}" collect "$scratch" "$out" "${OUTPUTS[@]}"
 collect_rc=$?
 set -e
 if [ "$serve_rc" != 0 ]; then
@@ -176,10 +180,13 @@ meta+=("total_seconds=$((SECONDS - t0))")
 st_rc="$(sed -n 's/^schemathesis_rc=//p' "$out/serve.result")"
 kept="$(sed -n 's/^excluded [0-9]* kept \([0-9]*\).*/\1/p' "$out/filter.log")"
 set +e
-"$PY" "$HELPER" triage "$out/schemathesis.ndjson" "$out/server.log" "$out" \
+"${READER[@]}" "$PY" "$HELPER" triage "$out/schemathesis.ndjson" "$out/server.log" "$out" \
     --routes "$out/routes.json" --guard "$out/guard.jsonl" --st-rc "$st_rc" --kept "$kept" "${meta[@]}"
 rc=$?
 set -e
-[ "$rc" -le 2 ] || rc=2
+if [ "$rc" -gt 2 ]; then
+    echo "api_fuzz: the triage stopped with rc $rc (137: killed, as at its memory ceiling); tool error" >&2
+    rc=2
+fi
 echo "api_fuzz: report $out/report.md (exit $rc, $((SECONDS - t0)) s)"
 exit "$rc"
