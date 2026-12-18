@@ -242,6 +242,7 @@ class GitChangedLineTests(unittest.TestCase):
 
 # (line, what Vale is given): every run of 3+ backticks on a prose line, with
 # the code span it opens or sits in, becomes "C" letters of the same width.
+GUARD = tool.GROUP_GUARD + "\n"
 LONG_BACKTICK_MASKS = [
     ("```x``` is crucial.", "CCCCCCC is crucial."),
     ("Note ```x``` is crucial.", "Note CCCCCCC is crucial."),
@@ -261,14 +262,65 @@ LONG_BACKTICK_MASKS = [
     ("[a](https://x.example/```) is crucial.", "[a](https://x.example/CCC) is crucial."),
     ("Note ``x`` and `y` are crucial.", "Note ``x`` and `y` are crucial."),
     ("```python", "```python"),
+    # Round 7's misreads (R7-1): lines CommonMark calls prose are masked too.
+    ("The plan held and\n    ``` is crucial.", "The plan held and\n    CCC is crucial."),
+    ("The plan held and\n\t```x is crucial.", "The plan held and\n\tCCCx is crucial."),
+    ("- The plan held and\n      ``` is crucial.", "- The plan held and\n      CCC is crucial."),
+    ("[a]: ```x``` is crucial.", "[a]: CCCCCCC is crucial."),
+    ("Note <!-- x\ny --> ```z``` is crucial.", "Note <!-- x\ny --> CCCCCCC is crucial."),
+    ("- a\n  ```\n  code\nNote ```x``` is crucial.", "- a\n  ```\n  code\nNote CCCCCCC is crucial."),
+    # A span never pairs across a block boundary (R7-2), and an escaped
+    # backtick opens nothing.
+    ("Type ``` to open it.\n> The plan is crucial ``` here.", "Type CCC to open it.\n> The plan is crucial CCC here."),
+    ("Type ``` to open it\n===\nThe plan is crucial ``` here.",
+     "Type CCC to open it\n===\nThe plan is crucial CCC here."),
+    ("Type ``` to open it\n## The plan is crucial ``` here.", "Type CCC to open it\n## The plan is crucial CCC here."),
+    ("- Type ``` to open it\n- The plan is crucial ``` here.", "- Type CCC to open it\n- The plan is crucial CCC here."),
+    ("Type \\``` and the plan - held ```.", "Type \\CCC and the plan - held CCC."),
+    ("Type \\\\```x``` is crucial.", "Type \\\\CCCCCCC is crucial."),
 ]
+
+# (lines, read_markdown kinds): a line is code only when the reader is sure.
+READER_CASES = [
+    (["The plan held and", "    ``` is crucial."], "PP"),
+    (["The plan held and", "\t``` is crucial."], "PP"),
+    (["- The plan held and", "      ``` is crucial."], "PP"),
+    (["[a]: ```x``` is crucial.", "[b]: /x is crucial."], "PP"),
+    (["[a]: https://x.example", "[b]: <y.md> 'T'", "[c]: z (T)"], "DDD"),
+    (["Note <!-- x", "y --> is crucial."], "PP"),
+    (["<!-- x", "y -->", "Next."], "CCP"),
+    (["> <!-- x", "", "Next."], "C_P"),
+    (["- a", "  ```", "  code", "Note is crucial."], "PFKP"),
+    (["> ```", "> code", "", "Note."], "FK_P"),
+    (["- a", "  ```", "", "  code", "  ```", "After."], "PFKKFP"),
+    (["Text.", "", "    code", "", "    more"], "P_K_K"),
+    (["- a", "", "      code", "", "  b"], "P_K_P"),
+    (["- a", "", "    b"], "P_P"),
+    (["1. a", "", "       code"], "P_K"),
+    (["[^1]: First.", "", "    Second paragraph."], "P_P"),
+    (["> a", ">", ">     code"], "PBK"),
+    (["Title", "===", "    after"], "PRK"),
+    (["===", "Text"], "PP"),
+    (["Para.", "", "---", "The plan held", "---"], "P_RPR"),
+    (["| a |", "|---|", "    cell"], "PRP"),
+    (["## Head", "    text"], "PP"),
+    (["```x``` is crucial."], "P"),
+    (["    ```", "    code"], "KK"),
+    (["  ```", "  code", "  ```"], "FKF"),
+]
+READER_KINDS = {"P": "prose", "F": "fence", "K": "code", "C": "comment", "D": "definition", "R": "rule",
+                "B": "break", "_": "blank"}
 
 
 class BlockTests(unittest.TestCase):
-    def test_blocks_keep_fences_comments_and_front_matter_whole(self):
+    def test_blocks_keep_fences_and_comments_whole(self):
+        # Front matter is not special: Vale never reads it as front matter
+        # (GROUP_GUARD), and it lints the values as text anyway.
         lines = ["---", "title: x", "", "---", "Para one", "still one", "", "```", "code", "", "more code",
-                 "```", "", "<!-- note", "", "end -->", "", "| a | b |", "|---|---|"]
-        self.assertEqual(tool.split_blocks(lines), [(1, 4), (5, 6), (8, 12), (14, 16), (18, 19)])
+                 "```", "", "<!-- note", "", "end -->", "", "| a | b |", "|---|---|", "", "- a", "  ```",
+                 "", "  x", "  ```", "", "> ```", ">", "> y", "> ```"]
+        self.assertEqual(tool.split_blocks(lines), [(1, 2), (4, 6), (8, 12), (14, 16), (18, 19), (21, 25),
+                                                    (27, 30)])
 
     def test_tilde_fence_is_not_closed_by_backticks(self):
         lines = ["~~~", "```", "", "x", "~~~", "", "After"]
@@ -284,21 +336,46 @@ class BlockTests(unittest.TestCase):
         self.assertEqual(tool.split_blocks(lines), [(1, 1), (3, 3), (5, 5)])
         self.assertEqual(tool.get_prose_mask(lines), [True, False, True, False, True])
         for line in ("```x```", "- ```x``` y", "> ```x``` y", "1. ```` a`b ```` y"):
-            self.assertIsNone(tool.get_fence_mark(tool.FENCE_LINE.match(line)), line)
+            self.assertEqual(tool.read_markdown([line])[0][0], "prose", line)
         for line in ("```", "```python", "~~~ a`b", "````"):
             self.assertIsNotNone(tool.get_fence_mark(tool.FENCE_OPEN.match(line)), line)
+
+    def test_the_reader_calls_a_line_code_only_when_sure(self):
+        for lines, kinds in READER_CASES:
+            self.assertEqual("".join({value: key for key, value in READER_KINDS.items()}[kind]
+                                     for kind, _, _, _ in tool.read_markdown(lines)), kinds, lines)
+
+    def test_a_paragraph_ends_at_every_commonmark_block_boundary(self):
+        # A code span cannot pair across these lines (R7-2).
+        for text, runs in (("Type a\n> b", [[1], [2]]), ("> a\n>> b", [[1], [2]]), ("Type a\n===\nb", [[1], [3]]),
+                           ("Type a\n---\nb", [[1], [3]]), ("a\n# b\nc", [[1], [2], [3]]),
+                           ("- a\n- b", [[1], [2]]), ("a\n\nb", [[1], [3]]), ("a\n<!-- x -->\nb", [[1], [3]]),
+                           ("> a\nlazy b", [[1, 2]]), ("- a\nlazy b", [[1, 2]]), ("a\n    b", [[1, 2]]),
+                           ("  a\n1.", [[1, 2]]), ("- a\n   b\n  2. c", [[1, 2, 3]])):
+            lines = text.split("\n")
+            self.assertEqual(tool.get_runs(lines, tool.get_prose_mask(lines)), runs, text)
+
+    def test_a_thematic_break_over_a_setext_heading_is_not_front_matter(self):
+        # R7-3: Vale reads a group that opens with "---" as YAML front matter
+        # unless something else comes first.
+        for lines, group in ((["---", "The plan held", "---"], (1, 3)),
+                             (["Para.", "", "---", "The plan held", "---"], (3, 5))):
+            text, offset = tool.build_group_text(lines, group)
+            self.assertTrue(text.startswith(tool.GROUP_GUARD + "\n---\n"), text)
+            self.assertEqual(offset + 2, group[0])
 
     def test_group_text_masks_every_long_backtick_run_at_the_same_width(self):
         # Vale 3.32 lints nothing after a run of 3+ backticks on its line.
         for line, masked in LONG_BACKTICK_MASKS:
             self.assertEqual(tool.build_group_text(line.split("\n"), (1, line.count("\n") + 1)),
-                             (masked + "\n", 0), line)
+                             (GUARD + masked + "\n", -1), line)
 
     def test_a_real_fence_keeps_its_backticks(self):
         for lines in (["```", "```x``` inside a fence", "```"], ["~~~", "```x``` inside a fence", "~~~"],
                       ["```python", "x = 1", "```"], ["- item", "", "  ```", "  ```x``` y", "  ```"],
                       ["> ```", "> ```x``` y", "> ```"]):
-            self.assertEqual(tool.build_group_text(lines, (1, len(lines))), ("\n".join(lines) + "\n", 0), lines)
+            self.assertEqual(tool.build_group_text(lines, (1, len(lines))),
+                             (GUARD + "\n".join(lines) + "\n", -1), lines)
 
     def test_code_spans_give_their_places_on_each_line(self):
         self.assertEqual(tool.get_code_spans(["> a ```b", "> c``` d"]),
@@ -321,11 +398,11 @@ class BlockTests(unittest.TestCase):
 
     def test_group_text_is_not_padded_and_carries_its_offset(self):
         lines = ["a", "", "b", "c"]
-        self.assertEqual(tool.build_group_text(lines, (1, 1)), ("a\n", 0))
-        self.assertEqual(tool.build_group_text(lines, (3, 4)), ("\nb\nc\n", 1))
+        self.assertEqual(tool.build_group_text(lines, (1, 1)), (GUARD + "a\n", -1))
+        self.assertEqual(tool.build_group_text(lines, (3, 4)), (GUARD + "b\nc\n", 1))
         deep = ["x"] * 500
         text, offset = tool.build_group_text(deep, (450, 451))
-        self.assertEqual(text, "\nx\nx\n")
+        self.assertEqual(text, GUARD + "x\nx\n")
         self.assertEqual(offset + 2, 450)
 
     def test_format_names_the_unslop_rule(self):
@@ -430,12 +507,16 @@ SCANNER_CASES = [
     ("A code span that wraps `x — y\n-> z` across a line.", []),
     ("<!-- a comment — with a dash -> here -->", []),
     ("<!-- a comment\nthat runs — on -->\nAfter it.", []),
-    ("[ref]: https://x.example/a — b", []),
+    # A title must be quoted, so this is a paragraph to CommonMark and Vale.
+    ("[ref]: https://x.example/a — b", [(1, "Dashes")]),
+    ('[ref]: https://x.example/a "A — b"', []),
+    ("[ref]: <https://x.example/a> 'A — b'", []),
     ("```text\nfenced — code -> and “quotes”\n```", []),
     ("> ```\n> fenced — in a quote\n> ```", []),
     ("Text.\n\n    indented — code block", []),
     ("- Item.\n\n    Continued — item text.", [(3, "Dashes")]),
-    ("---\ntitle: front — matter\n---\nBody.", []),
+    # Vale lints front matter values as text, so the scanner reads them too.
+    ("---\ntitle: front — matter\n---\nBody.", [(2, "Dashes")]),
     ("> Quoted — dash.", [(1, "Dashes")]),
 ]
 
@@ -451,12 +532,26 @@ LIST_START_CASES = [
     ("The plan held -\n1. then we left.", []), ("The plan held -\n01. then we left.", []),
     ("The plan held -\n- then we left.", []), ("- The plan held -\n  2. then we left.", [1]),
     ("1. The plan held -\n2.", []),
+    # An ordered item starting at 0 cannot interrupt either.
+    ("The plan held -\n0. then we left.", [1]),
+    # Inside an item, a line indented to its content is in the item (R7-6 G8).
+    ("- a\n   b -\n  2. then", [2]),
+    # A paragraph indented 1 to 3 spaces outside a list (R7-4).
+    ("  The plan held -\n1.", [1]), (" The plan held -\n1.", [1]), ("   The plan held -\n1.", [1]),
+    ("  The plan held -\n2. then we left.", [1]), ("  The plan held -\n  2. then we left.", [1]),
+    ("  The plan held -\n1. then we left.", []), ("  The plan held -\n- then we left.", []),
+    # A new list after a list item ends that item.
+    ("- The plan held -\n1.", []), ("- The plan held -\n2. then we left.", []),
+    ("> The plan held -\n> 1.", [1]), ("> The plan held -\n> 2. then we left.", [1]),
 ]
 # A no-break space next to a hyphen, literal or as an HTML entity, is a space.
 NBSP_DASHES = ["The plan&nbsp;- held.", "The plan -&nbsp;held.", "The plan&#160;- held.",
                "The plan\u00a0- held.", "The plan -\u00a0held.", "The plan\u00a0-\u00a0held.",
-               "The plan&nbsp;-- held.", "Plan&nbsp;— then.", "Pages A&nbsp;–&nbsp;J."]
-NBSP_NOT_DASHES = ["Use&nbsp;--flag here.", "Use\u00a0-v here.", "Pages 5&nbsp;–&nbsp;6.", "Pages 5\u00a0—\u00a06."]
+               "The plan&nbsp;-- held.", "Plan&nbsp;— then.", "Pages A&nbsp;–&nbsp;J.", "The plan&#x00A0;- held.",
+               "The plan&#XA0;- held.", "The plan&#0160;- held."]
+# Entity names are case-sensitive: "&NBSP;" is literal text, not a space (R7-5).
+NBSP_NOT_DASHES = ["Use&nbsp;--flag here.", "Use\u00a0-v here.", "Pages 5&nbsp;–&nbsp;6.", "Pages 5\u00a0—\u00a06.",
+                   "The plan&NBSP;- held.", "The plan&Nbsp;- held."]
 
 
 class ScannerTests(unittest.TestCase):
@@ -474,6 +569,11 @@ class ScannerTests(unittest.TestCase):
         for text in NBSP_NOT_DASHES:
             self.assertEqual(_scan(text), [], text)
         self.assertEqual([alert[1] for alert in tool.scan_lines(["The plan&nbsp;- held."], {1})], [15])
+
+    def test_an_escaped_backtick_opens_no_code_span(self):
+        self.assertEqual(_scan("Type \\``` and then the plan - held ```."), [(1, "Dashes")])
+        self.assertEqual(_scan("Type \\\\``` and then the plan - held ```."), [])
+        self.assertEqual(tool.get_code_spans(["a \\``` b ```"]), [("``", [(0, 5), (0, 6)]), ("```", [(0, 10), (0, 11), (0, 12)])])
 
     def test_only_wanted_lines_are_reported(self):
         text = "Old — dash.\nNew — dash.\n\nOther — dash."
@@ -1189,10 +1289,40 @@ class ValeCanaryTests(unittest.TestCase):
                 alerts = self._lint(text, {line}, scan=False)
                 self.assertEqual(sorted({(alert[1], alert[3]) for alert in alerts}), [(line, f"Unslop.{rule}")], text)
 
+    def test_every_rule_is_linted_where_round_7_read_code(self):
+        # Score7's shapes (R7-1, R7-2): CommonMark reads each sentence as prose.
+        shapes = ["The plan held and\n    ``` {}", "The plan held and\n    ```x {}", "The plan held and\n\t``` {}",
+                  "- The plan held and\n      ``` {}", "[a]: ```x``` {}", "Note <!-- x\ny --> ```z``` {}",
+                  "- a\n  ```\n  code\nNote ```x``` {}", "Type ``` to open it.\n> {} ``` here.",
+                  "Type ``` to open it\n===\n{} ``` here.", "Type \\``` and {} ```."]
+        for sentence, rule in FOOTNOTE_CASES:
+            for shape in shapes:
+                text = "Body.\n\n" + shape.format(sentence) + "\n"
+                line = text.count("\n")
+                alerts = self._lint(text, {line}, scan=False)
+                self.assertEqual(sorted({(alert[1], alert[3]) for alert in alerts}), [(line, f"Unslop.{rule}")], text)
+
+    def test_a_thematic_break_over_a_setext_heading_is_linted(self):
+        # R7-3: Vale 3.32 read this as front matter and exited 2.
+        for text, line in (("---\nThe plan - held\n---\n", 2), ("Para.\n\n---\nThe plan - held\n---\n", 4),
+                           ("Para.\n\n---\nNote: the plan - held.\n---\n", 4),
+                           ("---\ntitle: T\n---\nThe plan - held.\n", 4)):
+            for changed in (None, {line}):
+                alerts = self._lint(text, changed)
+                self.assertEqual([(alert[1], alert[3]) for alert in alerts], [(line, "Unslop.Dashes")], text)
+                self.assertNotIn("only]", alerts[0][4], text)
+            out = io.StringIO()
+            with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode()))), \
+                    redirect_stdout(out), redirect_stderr(io.StringIO()):
+                self.assertEqual(tool.main(["--text", "-"]), 1, text)
+
     def test_a_long_backtick_run_deep_in_a_file_fails_the_changed_check(self):
         filler = "".join(f"Filler line {n}.\n\n" for n in range(150))
         for shape in ("- - ```x``` is crucial.", "- [ ] ```x``` is crucial.", "[^1]: ```x``` is crucial.",
-                      "Note ```x``` is crucial.", "```a `b`\nc``` is crucial."):
+                      "Note ```x``` is crucial.", "```a `b`\nc``` is crucial.", "The plan held and\n    ``` is crucial.",
+                      "[a]: ```x``` is crucial.", "Note <!-- x\ny --> ```z``` is crucial.",
+                      "- a\n  ```\n  code\nNote ```x``` is crucial.", "Type ``` to open it.\n> The plan is crucial ``` here.",
+                      "Type ``` to open it\n===\nThe plan is crucial ``` here."):
             text = filler + shape + "\n"
             line = text.count("\n")
             alerts = self._lint(text, {line})

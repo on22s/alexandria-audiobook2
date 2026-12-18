@@ -43,11 +43,18 @@ the digit "--" range above. There is no arithmetic exception: "5 - 3" and
 neither reader looks, or say "minus". The hyphen characters U+2010, U+2011,
 U+FE63 and U+FF0D follow the same rule: spaced, they are dashes; unspaced,
 they are hyphens. A no-break space (U+00A0, "&nbsp;", "&#160;") counts as a
-space. A list item is read as CommonMark reads it (_is_list_item): "1." or
-"2. then" under a paragraph line continues that paragraph.
+space ("&NBSP;" is not: entity names are case-sensitive).
+
+One block reader (read_markdown) decides what is code, prose and paragraph
+for the mask, the scanner and the blocks. It reads CommonMark containers (a
+quote, a list item, a footnote) and fails loud: a line is code only when it is
+sure; any line it cannot place is prose. A list item is read as CommonMark
+reads it: "1." or "2. then" under a paragraph line continues that paragraph.
 
 Vale 3.32 lints nothing after a run of three or more backticks on its line,
-so build_group_text masks every such run outside a real fence.
+so build_group_text masks every such run outside code. It also starts each
+group with an empty HTML comment, so Vale never reads a "---" block as front
+matter.
 
 Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
 - Each changed block is linted in a file of its own with no padding, and the
@@ -91,7 +98,7 @@ FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def get_fence_mark(match):
-    """Return the fence's opening run for a FENCE_OPEN or FENCE_LINE match, or None.
+    """Return the fence's opening run for a FENCE_OPEN match, or None.
 
     CommonMark: a backtick fence's info string may not hold a backtick, so
     "```x``` is crucial" opens no fence. It is an inline code span and prose.
@@ -291,41 +298,19 @@ def get_vale_binary():
 def split_blocks(lines):
     """Split Markdown lines into blocks: (first, last) line numbers, 1-based, inclusive.
 
-    A block is a run of non-blank lines. Front matter, fenced code and HTML
-    comments are each one block even when they hold blank lines.
+    A block is a run of lines that are not blank (read_markdown), so fenced
+    code and an HTML comment block are each one block even when they hold
+    blank lines.
     """
     blocks = []
-    index = 0
-    if lines and lines[0].strip() == "---":
-        for end in range(1, len(lines)):
-            if lines[end].strip() in ("---", "..."):
-                blocks.append((1, end + 1))
-                index = end + 1
-                break
     start = None
-    closer = None
-    while index < len(lines):
-        line = lines[index]
-        stripped = line.strip()
-        if closer is not None:
-            if closer(stripped):
-                closer = None
-        elif not stripped:
+    for number, (kind, _, _, _) in enumerate(read_markdown(lines), 1):
+        if kind == "blank":
             if start is not None:
-                blocks.append((start, index))
+                blocks.append((start, number - 1))
                 start = None
-            index += 1
-            continue
-        else:
-            mark = get_fence_mark(FENCE_OPEN.match(line))
-            if mark:
-                closer = lambda text, mark=mark: (text.startswith(mark[0] * len(mark))
-                                                  and not text.strip(mark[0]))
-            elif "<!--" in line and "-->" not in line.split("<!--", 1)[1]:
-                closer = lambda text: "-->" in text
-        if start is None:
-            start = index + 1
-        index += 1
+        elif start is None:
+            start = number
     if start is not None:
         blocks.append((start, len(lines)))
     return blocks
@@ -361,46 +346,52 @@ def build_group_text(lines, group):
     first word appears anywhere in the file. A file holding one group gives
     it nothing else to land on. The group is not padded to its own line
     numbers: with 200 or more leading blank lines Vale moves alerts again.
-    One blank line goes first unless the group starts the file, so a group
-    that opens with "---" is not read as front matter.
+    An empty HTML comment line (GROUP_GUARD) goes first, so Vale never reads
+    the group as front matter: Vale 3.32 takes a "---" block as YAML front
+    matter even after blank lines and exits 2 when it is not YAML ("---" /
+    "The plan held" / "---", a thematic break over a setext heading). The
+    comment holds no word and ends at its own line, so the group's first
+    line starts a block as it would after a blank line.
     Characters other parsers treat as line breaks (form feed, U+2028, NEL, a
     lone CR) become spaces, so Vale cannot count an extra line.
     Vale 3.32 lints nothing after a run of three or more backticks on the
     same line, wherever the run sits and whether or not a closing run
     follows ("Note ```x``` is crucial." gives no alert). The next line is
-    linted again. So on prose lines (get_prose_mask: a real fence is not
-    prose and is left alone) such a run becomes "C" letters of the same
-    width (_mask_long_backticks), and so does the whole code span it opens
-    or sits in. Vale reads a word, and the columns do not move.
+    linted again. So on every line but code (read_markdown) such a run
+    becomes "C" letters of the same width (_mask_long_backticks), and so
+    does the whole code span it opens or sits in. Vale reads a word, and the
+    columns do not move.
     """
     first, last = group
-    lead = 0 if first == 1 else 1
     rows = _mask_long_backticks(lines[first - 1:last])
     body = OTHER_LINE_BREAKS.sub(" ", "\n".join(rows))
-    return "\n" * lead + body + "\n", first - 1 - lead
+    return GROUP_GUARD + "\n" + body + "\n", first - 2
 
 
+GROUP_GUARD = "<!-- -->"
 LONG_BACKTICKS = re.compile(r"`{3,}")
 
 
 def _mask_long_backticks(rows):
-    """Return rows with each run of 3+ backticks on a prose line turned into "C" letters.
+    """Return rows with each run of 3+ backticks outside code turned into "C" letters.
 
+    Every line but code (read_markdown: a real fence's lines, an indented
+    code block) is masked, so a line the reader cannot place is masked too.
     A code span that holds such a run, as its delimiters or inside it, is
-    masked whole, on every line it wraps onto (get_code_spans). A run in no
-    code span (unmatched, or inside a link destination or an HTML tag) is
-    masked alone. Lines that are not prose, a real fence among them, are not
-    changed. Container markers ("> ", "- ") are kept.
+    masked whole, on every line of its paragraph it wraps onto
+    (get_code_spans); spans never pair across a paragraph boundary. A run in
+    no code span (unmatched, escaped, or inside a link destination, an HTML
+    tag or a comment) is masked alone. Container markers ("> ", "- ") are kept.
     """
     masked = [list(row) for row in rows]
-    prose = get_prose_mask(rows)
-    for run in get_runs(rows, prose):
+    reading = read_markdown(rows)
+    for run in get_runs(rows, [kind == "prose" for kind, _, _, _ in reading]):
         for text, places in get_code_spans([rows[number - 1] for number in run]):
             if LONG_BACKTICKS.search(text):
                 for row, column in places:
                     masked[run[row] - 1][column - 1] = "C"
     for index, row in enumerate(masked):
-        if prose[index]:
+        if reading[index][0] not in ("fence", "code"):
             masked[index] = list(LONG_BACKTICKS.sub(lambda match: "C" * len(match.group()), "".join(row)))
     return ["".join(row) for row in masked]
 
@@ -464,24 +455,14 @@ SCANNER_MESSAGES = {
     "Unslop.Arrows": "unslop 33: arrow '{}'; spell it out.",
     "Unslop.CurlyQuotes": "unslop 19: curly quote '{}'; use a straight quote.",
 }
-FENCE_LINE = re.compile(r"^\s*(?:>\s?)*\s*(`{3,}|~{3,})(.*)$")
-REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[[^\]^][^\]]*\]:\s*\S")
-LIST_ITEM = re.compile(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
 CONTAINER_PREFIX = re.compile(r"^\s*(?:>\s?)*\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+)?")
-# Spans the scanner does not read, all removed: inline HTML comments, HTML
-# tags, autolinks, link and image destinations, bare URLs. Code spans become
-# one placeholder that counts as a word, as Vale's "*" mask does.
-HIDDEN_SPAN = re.compile(r"<!--.*?-->|</?[A-Za-z][^<>]*>|<[a-z][a-z0-9+.-]*:[^<>\s]*>"
+# Spans the scanner does not read, all removed: inline HTML comments (also
+# across lines), HTML tags, autolinks, link and image destinations, bare URLs.
+# Code spans become one placeholder that counts as a word, as Vale's "*" mask does.
+HIDDEN_SPAN = re.compile(r"<!--[\s\S]*?-->|</?[A-Za-z][^<>]*>|<[a-z][a-z0-9+.-]*:[^<>\s]*>"
                          r"|(?<=\])\([^()\s]*(?:\s+\"[^\"]*\")?\)|https?://\S+", re.IGNORECASE)
 CODE_MARK = "\x00"
 ALNUM = re.compile(r"[^\W_]")
-# Table delimiter rows ("|---|:--|", "| - | - |") and thematic breaks are not prose.
-TABLE_RULE = re.compile(r"^\s*(?:>\s?)*\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
-THEMATIC_BREAK = re.compile(r"^\s*(?:>\s?)*\s*([-*_])(?:[ \t]*\1){2,}[ \t]*$")
-# GitHub alert blocks: the author's own text, though written as a block quote.
-ALERT_MARKER = re.compile(r"^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", re.IGNORECASE)
-# A line of block-quote markers alone (">", "> >", "> "): a blank line inside the quote.
-QUOTE_BREAK = re.compile(r"^\s*>(?:\s*>)*\s*$")
 # Hyphens that are dashes when spaced, the same set as Dashes.yml: the
 # hyphen-minus, the hyphen (U+2010), the non-breaking hyphen (U+2011), the
 # small hyphen-minus (U+FE63) and the fullwidth hyphen-minus (U+FF0D).
@@ -496,130 +477,226 @@ SPACED_ARROW = re.compile(r"(?:(?<=\s)|^)(<->|-->|<-|->|=>)(?=\s|$)")
 JOINED_ARROW = re.compile(r"(?<=[^\W\d_])(<->|<-|->)(?=[^\W\d_])")
 
 
-def get_prose_mask(lines, skip_quotes=False):
-    """Return a list with, per line, True when the scanner reads it as prose.
 
-    Fenced code (also inside lists and block quotes), multi-line HTML
-    comments, front matter, indented code blocks and link reference
-    definitions, table delimiter rows and thematic breaks are not prose. With
-    skip_quotes, block quotes and their lazy continuation lines are not prose
-    either, except a GitHub alert block ("> [!NOTE]"). A line of ">" markers
-    alone is a blank line inside the quote: it ends a paragraph (so get_runs
-    splits there) and allows no lazy continuation after it.
-    """
-    prose = [False] * len(lines)
-    index = 0
-    if lines and lines[0].strip() == "---":
-        for end in range(1, len(lines)):
-            if lines[end].strip() in ("---", "..."):
-                index = end + 1
-                break
-    fence = None
-    in_comment = in_quote = in_list = in_alert = quote_open = False
-    previous_blank = True
-    while index < len(lines):
-        line = lines[index]
-        stripped = line.strip()
+# The one Markdown block reader (read_markdown). split_blocks, the
+# long-backtick mask and the scanner all take their lines from it (Rule 15).
+QUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
+# A link reference definition exactly as CommonMark writes it: a label (not a
+# footnote), a destination and at most a quoted title. "[a]: x is crucial." is
+# a paragraph, because its title is not quoted.
+REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[(?!\^)(?:[^\[\]\\]|\\.)+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)"
+                                  r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?[ \t]*$")
+FOOTNOTE_START = re.compile(r"^ {0,3}\[\^[^\]\s]+\]:")
+LIST_MARKER = re.compile(r"^( {0,3})(?:[-*+]|(\d{1,9})[.)])(?=[ \t]|$)([ \t]*)")
+SETEXT_EQUALS = re.compile(r"^ {0,3}=+[ \t]*$")
+# Table delimiter rows ("|---|:--|", "| - | - |") and thematic breaks hold no words.
+TABLE_RULE = re.compile(r"^\s*(?:>\s?)*\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+THEMATIC_BREAK = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+# GitHub alert blocks: the author's own text, though written as a block quote.
+ALERT_MARKER = re.compile(r"^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", re.IGNORECASE)
+
+
+def _strip_quotes(line, limit=None):
+    """Return (block-quote depth, the line after its ">" markers), reading at most limit markers."""
+    depth, position = 0, 0
+    while limit is None or depth < limit:
+        marker = QUOTE_MARKER.match(line, position)
+        if marker is None:
+            break
+        depth, position = depth + 1, marker.end()
+    return depth, line[position:]
+
+
+def _expand_indent(text):
+    """Return text with the tabs of its indentation expanded to 4-column stops."""
+    width = index = 0
+    while index < len(text) and text[index] in " \t":
+        width = width + 1 if text[index] == " " else width + 4 - width % 4
         index += 1
+    return " " * width + text[index:]
+
+
+def _get_indent(text):
+    return len(text) - len(text.lstrip(" "))
+
+
+def _closes_fence(content, fence):
+    """True when content (read from the fence's container column) is the fence's closing line."""
+    body = content.lstrip(" ")
+    return (_get_indent(content) <= 3 and body.startswith(fence[0] * fence[1])
+            and not body.rstrip(" \t").strip(fence[0]))
+
+
+def _is_comment_start(content):
+    """True when content opens an HTML comment block with no text after its "-->" on the line.
+
+    CommonMark: a line that starts with "<!--" opens an HTML block that ends
+    at the line holding "-->". A "<!--" later on a line is inline HTML in a
+    paragraph, and text after "-->" on the opening line is linted by Vale,
+    so both stay prose.
+    """
+    stripped = content.lstrip(" ")
+    if not stripped.startswith("<!--"):
+        return False
+    after = stripped[4:]
+    return "-->" not in after or not after.split("-->", 1)[1].strip()
+
+
+def read_markdown(lines):
+    """Return one (kind, paragraph, quoted, alert) per line: the block reader every caller shares.
+
+    kind is "fence" (a real fence's opening or closing line), "code" (inside
+    a fence, or an indented code block), "comment" (an HTML comment block),
+    "definition" (a link reference definition exactly as CommonMark writes
+    it), "rule" (a thematic break, setext underline, table delimiter row or
+    empty list item: no words), "break" (">" markers alone: a blank line in
+    a quote), "blank" or "prose". paragraph numbers the paragraph of a prose
+    line; a heading or table row is a paragraph alone. quoted: the line is in
+    a block quote, a lazy continuation included; alert: that quote is a
+    GitHub alert block ("> [!NOTE]").
+
+    It follows CommonMark 0.31 for the containers it tracks, block quotes,
+    list items and footnotes, each by its content column. A fence opens at
+    most 3 columns into its container, its info string holds no backtick,
+    and it ends with its container. An indented line is code only after a
+    blank line or a block that has ended; under a paragraph line it
+    continues the paragraph. A setext underline, a quote marker and a new
+    list item end a paragraph, and a list item interrupts a paragraph only
+    when it does not start empty and, if ordered, starts at 1 (section 5.2).
+
+    Fail loud: a line is "code" only when the reader is sure. Anything it
+    cannot place is prose, so a misread gives an extra alert, not a silent
+    pass.
+    """
+    result = []
+    fence = None      # (char, length, quote depth, container column)
+    comment = None    # (quote depth, container column) of an open HTML comment block
+    lists, list_depth = [], 0
+    paragraph, paragraph_depth, count = None, 0, 0
+    can_code = True   # an indented line here would start an indented code block
+    standalone = in_quote = in_alert = False
+    for line in lines:
         if fence is not None:
-            match = FENCE_LINE.match(line)
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
-                    and not match.group(2).strip():
-                fence = None
+            depth, rest = _strip_quotes(line, fence[2])
+            rest = _expand_indent(rest)
+            if depth == fence[2] and (not rest.strip() or _get_indent(rest) >= fence[3]):
+                if rest.strip() and _closes_fence(rest[fence[3]:], fence):
+                    fence, can_code = None, True
+                    result.append(("fence", None, False, False))
+                else:
+                    result.append(("code", None, False, False))
+                continue
+            fence = None  # its container ended: read the line afresh
+        if comment is not None:
+            depth, rest = _strip_quotes(line, comment[0])
+            rest = _expand_indent(rest)
+            ended = depth < comment[0] or (comment[0] and not line.strip()) \
+                or bool(rest.strip() and _get_indent(rest) < comment[1])
+            if not ended:
+                if "-->" in line:
+                    comment, can_code = None, True
+                result.append(("comment", None, False, False))
+                continue
+            comment = None
+        if not line.strip():
+            paragraph, can_code, standalone, in_quote = None, True, False, False
+            result.append(("blank", None, False, False))
             continue
-        if in_comment:
-            in_comment = "-->" not in line
-            continue
-        if not stripped:
-            previous_blank, in_quote = True, False
-            continue
-        if QUOTE_BREAK.match(line):
+        depth, rest = _strip_quotes(line)
+        rest = _expand_indent(rest)
+        if depth and not rest.strip():
             if not in_quote:
                 in_alert = False
-            in_quote, quote_open, previous_blank = True, False, True
+            paragraph, can_code, standalone, in_quote = None, True, False, True
+            result.append(("break", None, True, in_alert))
             continue
-        mark = get_fence_mark(FENCE_LINE.match(line))
-        if mark:
-            fence = mark
-            previous_blank = False
-            continue
-        if "<!--" in line and "-->" not in line.split("<!--", 1)[1]:
-            in_comment = True
-            previous_blank = False
-            continue
-        indent = len(line) - len(line.lstrip(" \t"))
-        if LIST_ITEM.match(line):
-            in_list = True
-        elif indent == 0:
-            in_list = False
-        if indent >= 4 and previous_blank and not in_list:
-            continue
-        previous_blank = False
-        quoted = line.lstrip().startswith(">")
-        if quoted or (in_quote and quote_open and not LIST_ITEM.match(line) and not stripped.startswith("#")):
-            if not in_quote:
-                in_alert = ALERT_MARKER.match(line) is not None
-            in_quote = quote_open = True
-            if skip_quotes and not in_alert:
-                continue
+        current = lists if depth == list_depth else []
+        indent = _get_indent(rest)
+        matched = 0
+        while matched < len(current) and current[matched] <= indent:
+            matched += 1
+        base = current[matched - 1] if matched else 0
+        content = rest[base:]
+        stripped = content.lstrip(" ")
+        open_paragraph = paragraph is not None and not standalone
+        same = open_paragraph and depth == paragraph_depth and matched == len(current)
+        lazy = open_paragraph and not same and depth <= paragraph_depth
+        item = LIST_MARKER.match(content)
+        mark = get_fence_mark(FENCE_OPEN.match(content))
+        kind, joins, opened, alone, code_after = "prose", False, None, False, False
+        if indent - base >= 4:
+            if open_paragraph and (same or lazy):
+                joins = True
+            elif can_code:
+                kind, code_after = "code", True
+        elif mark:
+            kind, fence = "fence", (mark[0], len(mark), depth, base)
+        elif _is_comment_start(content):
+            kind, code_after = "comment", True
+            if "-->" not in stripped[4:]:
+                comment = (depth, base)
+        elif THEMATIC_BREAK.match(content) or (same and SETEXT_EQUALS.match(content)):
+            kind, code_after = "rule", True
+        elif TABLE_RULE.match(content):
+            kind = "rule"
+        elif stripped.startswith(("#", "|")):
+            alone = True
+        elif item and not (same and (not content[item.end():].strip()
+                                     or (item.group(2) is not None and int(item.group(2)) != 1))):
+            spaces = len(item.group(3))
+            column = base + (item.end() if 1 <= spaces <= 4 else item.end() - spaces + 1)
+            opened = current[:matched] + [column]
+            inner = get_fence_mark(FENCE_OPEN.match(content[item.end():])) if 1 <= spaces <= 4 else None
+            if inner:
+                kind, fence = "fence", (inner[0], len(inner), depth, column)
+            elif not content[item.end():].strip():
+                kind, code_after = "rule", True
+        elif FOOTNOTE_START.match(content) and not same:
+            opened = current[:matched] + [base + _get_indent(content) + 4]
+        elif not open_paragraph and REFERENCE_DEFINITION.match(content):
+            kind = "definition"
+        elif open_paragraph and (same or lazy):
+            joins = True
+        if joins:
+            if same:
+                lists, list_depth = current, depth
         else:
-            in_quote = False
-        if REFERENCE_DEFINITION.match(line) or TABLE_RULE.match(line) or THEMATIC_BREAK.match(line):
-            continue
-        prose[index - 1] = True
-    return prose
+            lists, list_depth = (current[:matched] if opened is None else opened), depth
+            paragraph = None
+            if kind == "prose":
+                count += 1
+                paragraph, paragraph_depth = count, depth
+        can_code, standalone = code_after, alone
+        quoted = depth > 0 or (joins and lazy and paragraph_depth > 0)
+        if quoted and not in_quote:
+            in_alert = ALERT_MARKER.match(line) is not None
+        in_quote = quoted
+        result.append((kind, paragraph if kind == "prose" else None, quoted, in_alert and quoted))
+    return result
 
 
-LIST_MARKER = re.compile(r"^( {0,3})(?:[-*+]|(\d{1,9})[.)])([ \t]*)")
+def get_prose_mask(lines, skip_quotes=False):
+    """Return a list with, per line, True when it is prose (read_markdown).
 
-
-def _is_list_item(line, paragraph_first=None):
-    """True when line opens a list item, given the first line of the paragraph above it (None: none).
-
-    CommonMark 0.31, section 5.2 (List items): a bullet marker is "-", "+"
-    or "*" only, so a Unicode hyphen at a line start is paragraph text. A list
-    item may interrupt a paragraph only when it does not start empty and, if
-    ordered, starts at 1. So under "It is n -", a line "1." or
-    "2. then we left." continues the paragraph, while "1. then" and
-    "- then" open an item. Vale 3.32 reads all four the same way (checked on
-    one-line files). The rule applies only to a paragraph at the line's own
-    level: a line indented less than the paragraph's text (its list item's
-    content) leaves that item and opens a new one.
+    With skip_quotes, block quotes and their lazy continuation lines are not
+    prose either, except a GitHub alert block ("> [!NOTE]").
     """
-    marker = LIST_MARKER.match(line)
-    if not LIST_ITEM.match(line) or marker is None:
-        return False
-    if paragraph_first is None:
-        return True
-    empty = not line[marker.end():].strip()
-    if not empty and (marker.group(2) is None or int(marker.group(2)) == 1):
-        return True
-    above = LIST_MARKER.match(paragraph_first) if LIST_ITEM.match(paragraph_first) else None
-    if above is not None:
-        spaces = len(above.group(3))
-        content = above.end() if 1 <= spaces <= 4 else above.end() - spaces + 1
-    else:
-        content = len(paragraph_first) - len(paragraph_first.lstrip(" \t"))
-    return len(marker.group(1)) < content
+    return [kind == "prose" and not (skip_quotes and quoted and not alert)
+            for kind, _, quoted, alert in read_markdown(lines)]
 
 
 def get_runs(lines, prose):
-    """Group prose line numbers into runs that inline markup can span.
+    """Group the prose line numbers into paragraphs (read_markdown), the runs inline markup can span.
 
-    A run is a paragraph: it ends at a non-prose line, and a list item, a
-    heading or a table row starts a new one (headings and table rows stand
-    alone). A line shaped like a list item that cannot interrupt a
-    paragraph continues it (_is_list_item).
+    A heading or a table row is a run alone. A line that is not prose ends a run.
     """
     runs = []
-    for number, line in enumerate(lines, 1):
+    reading = read_markdown(lines)
+    for number, (_, paragraph, _, _) in enumerate(reading, 1):
         if not prose[number - 1]:
             continue
-        alone = line.lstrip().startswith(("|", "#"))
-        joins = (runs and runs[-1][-1] == number - 1 and not alone
-                 and not _is_list_item(line, lines[runs[-1][0] - 1])
-                 and not lines[number - 2].lstrip().startswith(("|", "#")))
-        if joins:
+        if runs and runs[-1][-1] == number - 1 and paragraph is not None \
+                and reading[number - 2][1] == paragraph:
             runs[-1].append(number)
         else:
             runs.append([number])
@@ -649,7 +726,12 @@ def get_code_spans(run_lines):
     return _read_run(run_lines)[1]
 
 
-NBSP_ENTITY = re.compile(r"&(?:nbsp|#160|#x0*a0);", re.IGNORECASE)
+# CommonMark entity names are case-sensitive ("&NBSP;" is literal text); the
+# "x" of a hex reference and its digits are not, and digits may be zero-padded.
+NBSP_ENTITY = re.compile(r"&(?:nbsp|#0*160|#[xX]0*[aA]0);")
+
+
+ASCII_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 
 
 def _read_run(run_lines):
@@ -681,6 +763,13 @@ def _read_run(run_lines):
             for inner_row, inner_column in touched.items():
                 visible[inner_row].append((CODE_MARK, inner_column))
             index = closer.end()
+            continue
+        if char == "\\" and index + 1 < len(text) and text[index + 1] in ASCII_PUNCTUATION:
+            # CommonMark backslash escape: the next character is literal and
+            # opens nothing ("\\`" is a backtick, not a code span).
+            visible[row].extend((inner_char, inner_column) for inner_char, _, inner_column
+                                in chars[index:index + 2] if inner_char != "\n")
+            index += 2
             continue
         entity = NBSP_ENTITY.match(text, index)
         if entity is not None:
