@@ -67,8 +67,10 @@ multiprocessing Manager and N workers), so the maximum, `--procs 2`
 (`AA2_HYPFUZZ_MAX_PROCS`), keeps a run at 4. The run checks available memory
 every second (the self-test fails any interval over 2 s) and stops the fuzz
 group within about a second when it drops
-below 14 GB (`AA2_HYPFUZZ_MIN_AVAIL_GB`). GPU variables are emptied for
-everything it starts.
+below 14 GB (`AA2_HYPFUZZ_MIN_AVAIL_GB`). `AA2_HYPFUZZ_MEMINFO` (default
+`/proc/meminfo`) is a test-only override read by both `run.sh` and
+`selftest.sh`; when set to another path, `run.sh` records it as `meminfo` in
+`meta.json`. GPU variables are emptied for everything it starts.
 
 The self-test exits 0 when every check passes, 1 when one fails, 2 when
 refused because SIGINT was ignored, and 4 when

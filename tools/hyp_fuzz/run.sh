@@ -221,16 +221,20 @@ write_json() {
   # write_json FILE key=value ... (values are strings; *_json keys are raw JSON).
   # Written to a temp file in the same directory and renamed into place so a
   # failed write (such as a full disk) never truncates an existing meta.json.
+  # Preserves the existing file mode, or uses 0666 & ~umask for a new file.
   local file=$1; shift
   "$VENV/bin/python" - "$file" "$@" <<'PY'
-import json, os, sys, tempfile
+import json, os, stat, sys, tempfile
 path, *pairs = sys.argv[1:]
 data = {}
 try:
+    mode = stat.S_IMODE(os.stat(path).st_mode)
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
 except FileNotFoundError:
-    pass
+    umask = os.umask(0o022)
+    os.umask(umask)
+    mode = 0o666 & ~umask
 for pair in pairs:
     key, _, value = pair.partition("=")
     if key.endswith("_json"):
@@ -241,6 +245,7 @@ directory = os.path.dirname(os.path.abspath(path))
 fd, tmp = tempfile.mkstemp(prefix=".meta.", suffix=".tmp", dir=directory)
 try:
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), mode)
         json.dump(data, handle, indent=2, ensure_ascii=False)
         handle.flush()
     os.replace(tmp, path)
@@ -357,11 +362,13 @@ cmd_fuzz() {
   RUN_DIR=$run_dir
   local modules_json
   modules_json=$(printf '%s\n' "${modules[@]}" | "$VENV/bin/python" -c 'import json, sys; print(json.dumps(sys.stdin.read().split()))')
+  local -a start_extra=()
+  [ "$MEMINFO" != "/proc/meminfo" ] && start_extra+=("meminfo=$MEMINFO")
   write_json "$run_dir/meta.json" "repo=$repo" "ref=$ref" "commit=$commit" \
     "modules_json=$modules_json" "budget_s=$budget_s" "procs=$procs" \
     "python=$("$VENV/bin/python" -c 'import sys; print(sys.version.split()[0])')" \
     "hypothesis=$("$VENV/bin/python" -c 'import hypothesis; print(hypothesis.__version__)')" \
-    "fuzz_start=$(date '+%Y-%m-%d %H:%M:%S %Z')"
+    "fuzz_start=$(date '+%Y-%m-%d %H:%M:%S %Z')" "${start_extra[@]}"
 
   log "fuzzing ${#modules[@]} module(s) at ${commit:0:9} for ${budget_s}s with $procs process(es) -> $run_dir"
   ( cd "$WORK/tree/app" && exec env HYPOTHESIS_PROFILE=fuzz AA2_HYPFUZZ_DB="$run_dir/db" \
@@ -372,7 +379,7 @@ cmd_fuzz() {
   CHILD_PID=$!
   printf '%s\n' "$CHILD_PID" > "$run_dir/fuzz.pid"
   stop_reason="budget reached"
-  local started=$SECONDS fuzz_rc='' detected='' avail
+  local started=$SECONDS fuzz_rc='' detected='' avail stop_avail_kb=''
   STOP_SECONDS=''
   while kill -0 "$CHILD_PID" 2>/dev/null; do
     elapsed=$(( SECONDS - started ))
@@ -380,6 +387,7 @@ cmd_fuzz() {
     avail=$(avail_gb)
     if [ "$avail" -lt "$MIN_AVAIL_GB" ]; then
       detected=$(date +%s.%N)
+      stop_avail_kb=$(awk '/^MemAvailable:/ { printf "%d", $2 }' "$MEMINFO" 2>/dev/null || true)
       stop_reason="stopped early at ${elapsed}s: available memory fell below ${MIN_AVAIL_GB} GB (${avail} GB)"
       log "$stop_reason"
       break
@@ -401,11 +409,14 @@ cmd_fuzz() {
   fi
   local tests_ran=0
   if [ -d "$WORK/ran" ]; then tests_ran=$(find "$WORK/ran" -type f | wc -l); fi
+  local -a end_extra=()
+  [ -n "$stop_avail_kb" ] && end_extra+=("fuzz_mem_avail_kb=$stop_avail_kb")
   write_json "$run_dir/meta.json" "fuzz_end=$(date '+%Y-%m-%d %H:%M:%S %Z')" \
     "fuzz_end_epoch=$(date +%s.%N)" "fuzz_detected_epoch=$detected" \
     "fuzz_stop=$stop_reason" "fuzz_stop_s=$STOP_SECONDS" "fuzz_rc=$fuzz_rc" \
     "fuzz_tests_ran=$tests_ran" \
-    "fuzz_collected=$(grep -m1 -oE 'to fuzz [0-9]+ tests?( \(skipped [0-9]+ tests?\))?' "$run_dir/fuzz.log" || echo 'not reported; see fuzz.log')"
+    "fuzz_collected=$(grep -m1 -oE 'to fuzz [0-9]+ tests?( \(skipped [0-9]+ tests?\))?' "$run_dir/fuzz.log" || echo 'not reported; see fuzz.log')" \
+    "${end_extra[@]}"
   if ! pack_db "$run_dir"; then
     # The run itself finished: keep its stop reason, record the pack failure,
     # and leave db/ for cleanup to keep as it is (no second attempt).

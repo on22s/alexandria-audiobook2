@@ -33,11 +33,16 @@
 # 11. a tar failure during signal cleanup exits 130, leaves no archive or .part,
 #     keeps db/, and records both the interruption and pack: failed;
 # 12. a full disk during the normal pack (ulimit -f 64) still exits 2 and leaves
-#     meta.json intact and valid JSON (atomic write_json).
+#     meta.json intact and valid JSON (atomic write_json), a main-flow
+#     write_json failure exits nonzero before fuzzing starts, and meta.json
+#     keeps mode 0666 & ~umask (0644 under umask 022).
 # A case whose run.sh output explains a failure prints that output. A case whose
 # run was refused or stopped by this machine (too little available memory, or no
 # uv) is INVALID, not FAIL, only after this script verifies the same precondition
-# itself; if the precondition actually holds, the case is FAIL.
+# (including the expected memory floor) itself; if the precondition actually
+# holds or the floor disagrees, the case is FAIL. A mid-run low-memory stop that
+# recovers before this script checks stays INVALID when run.sh's recorded reading
+# matches the stop.
 # Exit status: 0 every check passed, 1 a check failed, 2 refused to start
 # (SIGINT ignored), 4 no check failed but a case was INVALID: rerun when the
 # machine has more memory free. Uses the real fuzz venv (built on first use).
@@ -47,6 +52,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TOOL_REPO=$(cd "$HERE/../.." && pwd)
 RUN="$HERE/run.sh"
 MEMINFO=${AA2_HYPFUZZ_MEMINFO:-/proc/meminfo}
+FLOOR=${AA2_HYPFUZZ_MIN_AVAIL_GB:-14}
 BUDGET=60
 KEEP=0
 while [ $# -gt 0 ]; do
@@ -91,7 +97,7 @@ self_avail_gb() {
 env_reason() {
   # env_reason OUTFILE [RUN_DIR]: print a tagged line if run.sh refused or
   # stopped the run claiming a machine precondition (uv or memory below floor);
-  # print nothing otherwise. Tags: "uv:<msg>" or "mem:<got>:<need>:<msg>".
+  # print nothing otherwise. Tags: "uv:<msg>" or "mem:<start|stop>:<got>:<need>:<msg>".
   local line stop got need
   line=$(grep -m1 -oE 'error: uv is required.*' "$1" 2>/dev/null)
   if [ -n "$line" ]; then printf 'uv:%s\n' "${line#error: }"; return; fi
@@ -99,7 +105,7 @@ env_reason() {
   if [ -n "$line" ] && echo "$line" | awk '{ exit !($3 + 0 < $NF + 0) }'; then
     got=$(echo "$line" | awk '{ print $3 + 0 }')
     need=$(echo "$line" | awk '{ print $NF + 0 }')
-    printf 'mem:%s:%s:%s\n' "$got" "$need" "${line#error: }"
+    printf 'mem:start:%s:%s:%s\n' "$got" "$need" "${line#error: }"
     return
   fi
   if [ -n "${2:-}" ] && [ -f "$2/meta.json" ]; then
@@ -108,16 +114,17 @@ env_reason() {
         && echo "$stop" | awk '{ gsub(/[()]/, ""); exit !($(NF - 1) + 0 < $(NF - 3) + 0) }'; then
       got=$(echo "$stop" | awk '{ gsub(/[()]/, ""); print $(NF - 1) + 0 }')
       need=$(echo "$stop" | awk '{ gsub(/[()]/, ""); print $(NF - 3) + 0 }')
-      printf 'mem:%s:%s:%s\n' "$got" "$need" "$stop"
+      printf 'mem:stop:%s:%s:%s\n' "$got" "$need" "$stop"
     fi
   fi
 }
 invalid_if_env() {
   # invalid_if_env LABEL OUTFILE [RUN_DIR]: verify run.sh's claimed machine
-  # precondition independently. If it really fails, mark INVALID and return 0.
-  # If the precondition actually holds here, mark FAIL (run.sh is broken) and
-  # return 1 so the caller does not treat it as INVALID.
-  local claim kind rest got need reason self_avail uv_path
+  # precondition independently. If it really fails (or recovered after a
+  # mid-run stop whose recorded reading matches), mark INVALID and return 0.
+  # If the precondition actually holds here or the floor disagrees, mark FAIL
+  # (run.sh is broken) and return 1 so the caller does not treat it as INVALID.
+  local claim kind rest src got need reason self_avail uv_path rec_kb rec_gb
   claim=$(env_reason "$2" "${3:-}")
   [ -n "$claim" ] || return 1
   kind=${claim%%:*}
@@ -130,13 +137,38 @@ invalid_if_env() {
     fi
     reason=$rest
   else
+    src=${rest%%:*}; rest=${rest#*:}
     got=${rest%%:*}; rest=${rest#*:}
     need=${rest%%:*}; reason=${rest#*:}
-    self_avail=$(self_avail_gb)
-    # Allow up to ~1 GB above the integer floor for the time between readings.
-    if ! [[ "$self_avail" =~ ^[0-9]+$ ]] || [ "$self_avail" -gt "$need" ]; then
-      fail "$1: run.sh reported $got GB available (need $need GB), but $MEMINFO shows ${self_avail:-unreadable} GB"
+    if [ "$need" -ne "$FLOOR" ]; then
+      fail "$1: run.sh used a memory floor of $need GB; expected $FLOOR GB"
       return 1
+    fi
+    self_avail=$(self_avail_gb)
+    if ! [[ "$self_avail" =~ ^[0-9]+$ ]]; then
+      fail "$1: run.sh reported $got GB available (need $FLOOR GB), but $MEMINFO shows unreadable GB"
+      return 1
+    fi
+    # Allow up to ~1 GB above the integer floor for the time between readings.
+    if [ "$self_avail" -gt "$FLOOR" ]; then
+      if [ "$src" = stop ] && [ -n "${3:-}" ] && [ -f "$3/meta.json" ]; then
+        rec_kb=$(meta "$3" fuzz_mem_avail_kb)
+        if [[ "$rec_kb" =~ ^[0-9]+$ ]]; then
+          rec_gb=$(( rec_kb / 1048576 ))
+          if [ "$rec_gb" -eq "$got" ] && [ "$rec_gb" -lt "$FLOOR" ]; then
+            reason="$reason; memory recovered to ${self_avail} GB after run.sh saw ${got} GB"
+          else
+            fail "$1: run.sh reported $got GB available (need $FLOOR GB), but recorded ${rec_gb} GB and $MEMINFO shows ${self_avail} GB"
+            return 1
+          fi
+        else
+          fail "$1: run.sh reported $got GB available (need $FLOOR GB), but $MEMINFO shows ${self_avail} GB (no recorded reading)"
+          return 1
+        fi
+      else
+        fail "$1: run.sh reported $got GB available (need $FLOOR GB), but $MEMINFO shows ${self_avail} GB"
+        return 1
+      fi
     fi
   fi
   echo "INVALID: $1: run.sh did not test anything: $reason (this machine, not run.sh; rerun)"
@@ -264,8 +296,20 @@ check_stopped_run() {
 
 echo "== memory stop"
 case_start
-# Run before the first real fuzz run so run.sh's memory code is tested with
-# known values (16 GB -> 1 GB, MemFree: 0) before any real INVALID is trusted.
+# Verify selftest's own memory reading against a fixed fake meminfo (MemFree: 0,
+# MemAvailable: 16 GB) before relying on it in invalid_if_env.
+FIXED_MEM="$ST/fixed-meminfo"
+printf 'MemTotal: 999999999 kB\nMemFree: 0 kB\nMemAvailable: 16777216 kB\n' > "$FIXED_MEM"
+self_fixed=$(MEMINFO="$FIXED_MEM"; self_avail_gb)
+if [ "$self_fixed" = 16 ]; then
+  pass "selftest memory reading returned 16 GB on fixed meminfo"
+else
+  fail "selftest memory reading returned '${self_fixed:-empty}' GB on fixed 16 GB meminfo"
+fi
+# Run before the first real fuzz run so run.sh's memory code and default 14 GB
+# floor are tested with known values (16 GB -> 13 GB, MemFree: 0) before any
+# real INVALID is trusted. Unset AA2_HYPFUZZ_MIN_AVAIL_GB so run.sh uses its own
+# default floor.
 # The fake meminfo is a FIFO: each read by run.sh waits for this writer, which
 # logs the time of every read, so the poll interval is measured, not inferred.
 FAKE="$ST/meminfo"
@@ -281,7 +325,7 @@ echo 16777216 > "$ST/memvalue"
 ) &
 MEM_WRITER=$!
 OUTM="$ST/mem"
-AA2_HYPFUZZ_MEMINFO="$FAKE" AA2_HYPFUZZ_MIN_AVAIL_GB=14 "$RUN" fuzz --repo "$REPO" --budget 600 --procs 1 --out "$OUTM" > "$ST/mem.out" 2>&1 &
+env -u AA2_HYPFUZZ_MIN_AVAIL_GB AA2_HYPFUZZ_MEMINFO="$FAKE" "$RUN" fuzz --repo "$REPO" --budget 60 --procs 1 --out "$OUTM" > "$ST/mem.out" 2>&1 &
 BG_PID=$!
 wait_for_fuzz "$OUTM" 0
 window=$(date +%s.%N)
@@ -290,7 +334,7 @@ if kill -0 "$BG_PID" 2>/dev/null; then
 fi
 fuzz_pid=$(cat "$OUTM/fuzz.pid" 2>/dev/null || true)
 changed=$(date +%s.%N)
-echo 1048576 > "$ST/memvalue.new" && mv -f -- "$ST/memvalue.new" "$ST/memvalue"
+echo 13631488 > "$ST/memvalue.new" && mv -f -- "$ST/memvalue.new" "$ST/memvalue"
 polls=$(awk -v a="$window" -v b="$changed" '$1 >= a && $1 <= b { if (n++) { d = $1 - last; if (d > max) max = d } last = $1 }
   END { printf "%d %.2f", n + 0, max + 0 }' "$ST/memreads" 2>/dev/null || echo "0 0.00")
 end=$((SECONDS + 120))
@@ -327,6 +371,25 @@ if grep -q 'stopped early at .* available memory fell below 14 GB' "$OUTM/meta.j
 else
   fail "memory stop: latency '$latency', meta: $(meta "$OUTM" fuzz_stop)"
 fi
+if [ "$(meta "$OUTM" meminfo)" = "$FAKE" ]; then
+  pass "memory stop: non-default meminfo path recorded in meta.json"
+else
+  fail "memory stop: meta.json meminfo='$(meta "$OUTM" meminfo)', expected '$FAKE'"
+fi
+# A genuine mid-run low-memory stop (13 GB) that recovers to 16 GB before
+# selftest reads memory must be classified INVALID (with reason), not FAIL.
+rec_out=$(
+  FLOOR=14; MEMINFO="$FIXED_MEM"; FAILED=0; FAILS=0; INVALID=0
+  show_output() { :; }
+  invalid_if_env recovery "$ST/mem.out" "$OUTM"
+  printf 'RET=%d FAILED=%d INVALID=%d\n' "$?" "$FAILED" "$INVALID"
+)
+if echo "$rec_out" | grep -q 'RET=0 FAILED=0 INVALID=1' \
+    && echo "$rec_out" | grep -q 'memory recovered to 16 GB after run.sh saw 13 GB'; then
+  pass "memory stop: recovered mid-run low-memory stop is INVALID with reason, not FAIL"
+else
+  fail "memory stop: recovery check unexpected: $rec_out"
+fi
 check_stopped_run memory "$OUTM" "$fuzz_pid" "$rc" 0
 case_end "$ST/mem.out"
 
@@ -345,6 +408,21 @@ if invalid_if_env fuzz "$ST/fuzz1.out" "$OUT"; then
 fi
 cat "$ST/fuzz1.out"
 [ "$rc" -eq 0 ] || fail "fuzz exited $rc"
+
+meta_mode=$(stat -c '%a' "$OUT/meta.json" 2>/dev/null || true)
+want_mode=$(python3 -c 'import os; u = os.umask(0); os.umask(u); print(f"{0o666 & ~u:o}")')
+if [ "$meta_mode" = "$want_mode" ]; then
+  pass "meta.json mode is $meta_mode (matches umask)"
+else
+  fail "meta.json mode is ${meta_mode:-missing}, expected $want_mode"
+fi
+if [ "$MEMINFO" = "/proc/meminfo" ]; then
+  if [ -z "$(meta "$OUT" meminfo)" ]; then
+    pass "default /proc/meminfo is not recorded in meta.json"
+  else
+    fail "unexpected meminfo in meta.json: $(meta "$OUT" meminfo)"
+  fi
+fi
 
 modules=$(meta "$OUT" modules)
 ran=$(meta "$OUT" fuzz_tests_ran)
@@ -741,7 +819,44 @@ cleanup_packfail_case() {
 cleanup_packfail_case
 
 echo "== a full disk during the normal pack"
-full_disk_packfail_case() {
+full_disk_packfail_case
+
+echo "== a write_json failure in the main flow"
+write_json_fail_case() {
+  # Pre-populate meta.json to ~65530 bytes and run under ulimit -f 64 so the
+  # initial main-flow write_json fails inside its try/except block (EFBIG).
+  # If write_json swallows its error, run.sh proceeds to start fuzzing.
+  local out="$ST/writefail" rc tmp_left meta_ok=0
+  case_start
+  mkdir -p "$out"
+  python3 - "$out/meta.json" <<'PY'
+import json, sys
+pad = "x" * (65530 - len('{\n  "zzpad": ""\n}'))
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    json.dump({"zzpad": pad}, handle, indent=2, ensure_ascii=False)
+PY
+  ( ulimit -f 64; exec "$RUN" fuzz --repo "$REPO" --budget 5 --procs 1 --out "$out" ) > "$ST/writefail.out" 2>&1
+  rc=$?
+  invalid_if_env writefail "$ST/writefail.out" "$out" && return
+  if python3 -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); assert "zzpad" in d and "commit" not in d' "$out/meta.json" 2>/dev/null; then
+    meta_ok=1
+  fi
+  tmp_left=$(find "$out" -maxdepth 1 -name '.meta.*.tmp' 2>/dev/null | wc -l)
+  if [ "$rc" -ne 0 ] && [ ! -e "$out/fuzz.pid" ] && [ ! -e "$out/fuzz.log" ] \
+      && [ "$tmp_left" -eq 0 ] && [ "$meta_ok" -eq 1 ]; then
+    pass "writefail: main-flow write_json error aborted run.sh (rc $rc) before fuzzing, meta.json intact"
+  else
+    fail "writefail: rc=$rc, fuzz.pid=$([ -e "$out/fuzz.pid" ] && echo 1 || echo 0), tmp=$tmp_left, meta_ok=$meta_ok"
+  fi
+  if [ -z "$(work_dirs)" ]; then
+    pass "writefail: no scratch tree left"
+  else
+    fail "writefail: scratch trees left: $(work_dirs)"
+    rm -rf -- $(work_dirs)
+  fi
+  case_end "$ST/writefail.out"
+}
+write_json_fail_case() {
   # Under a 64 KB file-size limit (ulimit -f 64, 1024-byte blocks in bash),
   # tar fails when packing a 100 KB random file in db/, and the pack-failure
   # write_json fails when meta.json is already within ~18 bytes of 64 KB.
@@ -801,6 +916,43 @@ PY
   case_end "$ST/full-disk.out"
 }
 full_disk_packfail_case
+
+echo "== a write_json failure in the main flow"
+write_json_fail_case() {
+  # Pre-populate meta.json to ~65530 bytes and run under ulimit -f 64 so the
+  # initial main-flow write_json fails inside its try/except block (EFBIG).
+  # If write_json swallows its error, run.sh proceeds to start fuzzing.
+  local out="$ST/writefail" rc tmp_left meta_ok=0
+  case_start
+  mkdir -p "$out"
+  python3 - "$out/meta.json" <<'PY'
+import json, sys
+pad = "x" * (65530 - len('{\n  "zzpad": ""\n}'))
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    json.dump({"zzpad": pad}, handle, indent=2, ensure_ascii=False)
+PY
+  ( ulimit -f 64; exec "$RUN" fuzz --repo "$REPO" --budget 5 --procs 1 --out "$out" ) > "$ST/writefail.out" 2>&1
+  rc=$?
+  invalid_if_env writefail "$ST/writefail.out" "$out" && return
+  if python3 -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); assert "zzpad" in d and "commit" not in d' "$out/meta.json" 2>/dev/null; then
+    meta_ok=1
+  fi
+  tmp_left=$(find "$out" -maxdepth 1 -name '.meta.*.tmp' 2>/dev/null | wc -l)
+  if [ "$rc" -ne 0 ] && [ ! -e "$out/fuzz.pid" ] && [ ! -e "$out/fuzz.log" ] \
+      && [ "$tmp_left" -eq 0 ] && [ "$meta_ok" -eq 1 ]; then
+    pass "writefail: main-flow write_json error aborted run.sh (rc $rc) before fuzzing, meta.json intact"
+  else
+    fail "writefail: rc=$rc, fuzz.pid=$([ -e "$out/fuzz.pid" ] && echo 1 || echo 0), tmp=$tmp_left, meta_ok=$meta_ok"
+  fi
+  if [ -z "$(work_dirs)" ]; then
+    pass "writefail: no scratch tree left"
+  else
+    fail "writefail: scratch trees left: $(work_dirs)"
+    rm -rf -- $(work_dirs)
+  fi
+  case_end "$ST/writefail.out"
+}
+write_json_fail_case
 
 if [ "$FAILED" -ne 0 ]; then
   echo "SELFTEST FAILED"
