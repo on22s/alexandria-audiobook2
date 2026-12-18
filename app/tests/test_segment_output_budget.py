@@ -599,23 +599,60 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
         self.assertEqual(letters(source), letters("".join(r["text"] for r in result)))
         self.assertTrue(all(budget <= self.get_budget(source) for _, budget in sent))
 
-    def test_chunk_layout_keeps_the_estimate_saved_receipts_were_planned_with(self):
+    def test_new_layout_plans_with_the_request_estimate_and_saved_layouts_replay_theirs(self):
         source = "\n\n".join([self.zh] * 12)
         params = replace(self.params, context_length=6000, hard_max_tokens=16384)
-        expected = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True)
-        self.assertGreater(len(expected), 1)
-        # This layout is one the per-character estimate would have cut differently.
-        ceiling = tp.resolve_completion_ceiling
-        with patch.object(tp, "resolve_completion_ceiling", lambda *a, count_unspaced_scripts=True, **k:
-                          ceiling(*a, **k)):
-            moved = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True)
-        self.assertNotEqual(tp.get_segment_chunk_digests(expected), tp.get_segment_chunk_digests(moved))
-        # The planner never calls the per-character estimate, so a recovery
-        # replay of a receipt planned before #3433 gets the same chunk digests.
+        fresh = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True)
+        # A layout saved before #3433 replays with characters / 3 and never
+        # calls the per-character estimate, so its chunk digests still match.
         with patch.object(tp, "get_unspaced_output_token_estimate",
-                          side_effect=AssertionError("planner used the request estimate")):
-            replay = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True)
-        self.assertEqual(tp.get_segment_chunk_digests(expected), tp.get_segment_chunk_digests(replay))
+                          side_effect=AssertionError("replay used the request estimate")):
+            saved = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True,
+                                                 count_unspaced_scripts=False)
+        self.assertNotEqual(tp.get_segment_chunk_digests(saved), tp.get_segment_chunk_digests(fresh))
+        self.assertGreater(len(fresh), len(saved))
+        # A new run's chunks are sized so the request budget it will ask for fits.
+        prompt, template = tp.get_segment_request_prompts(params, chunk=fresh[0]["text"])
+        for record in fresh:
+            self.assertTrue(tp.does_request_fit_context(
+                prompt, template.format(chunk=record["text"]), params, self.get_budget(record["text"]),
+                allow_retry_growth=True))
+
+    def test_saved_layout_records_its_estimate_only_where_the_estimates_differ(self):
+        english = '"The rain is heavy today," she said.\n\nHe did not move.'
+        self.assertEqual({tp.OUTPUT_ESTIMATE_KEY: tp.UNSPACED_OUTPUT_ESTIMATE},
+                         tp.get_output_estimate_fields(True, english + self.zh))
+        self.assertEqual({}, tp.get_output_estimate_fields(True, english))
+        self.assertEqual({}, tp.get_output_estimate_fields(False, self.zh))
+        self.assertTrue(tp.get_layout_output_estimate({tp.OUTPUT_ESTIMATE_KEY: tp.UNSPACED_OUTPUT_ESTIMATE}))
+        for saved in (None, {}, {"relocate_source_cuts": "auto_quote_roles_bounded_splits"}):
+            self.assertFalse(tp.get_layout_output_estimate(saved))
+        with self.assertRaises(ValueError):
+            tp.get_layout_output_estimate({tp.OUTPUT_ESTIMATE_KEY: "unspaced_v2"})
+
+    def test_receipt_spec_replays_the_layout_it_was_admitted_with(self):
+        import three_pass_run_spec
+        source = "\n\n".join([self.zh] * 12)
+        params = replace(self.params, context_length=6000)
+
+        def admit(text, **kwargs):
+            return three_pass_run_spec.canonical_spec(
+                prepared_text=text, model_name="fixture", chunk_size=40000, params=params,
+                options={}, relocate_source_cuts=True, **kwargs)
+        fresh, before = admit(source), admit(source, count_unspaced_scripts=False)
+        self.assertEqual(tp.UNSPACED_OUTPUT_ESTIMATE, fresh["spec"][tp.OUTPUT_ESTIMATE_KEY])
+        self.assertNotIn(tp.OUTPUT_ESTIMATE_KEY, before["spec"])
+        self.assertNotEqual(fresh["spec"]["chunk_digests"], before["spec"]["chunk_digests"])
+        for admitted in (fresh, before):
+            spec = admitted["spec"]
+            replayed = tp.get_segment_chunk_records(
+                source, 40000, params, relocate_source_cuts=tp.get_source_cut_plan(spec),
+                count_unspaced_scripts=tp.get_layout_output_estimate(spec))
+            self.assertEqual(spec["chunk_digests"], tp.get_segment_chunk_digests(replayed))
+        # English receipts are byte-identical to those admitted before #3433.
+        english = "\n\n".join(['"The rain is heavy today," she said, and set the cup down.'] * 120)
+        self.assertEqual(three_pass_run_spec.spec_digest(admit(english)["spec"]),
+                         three_pass_run_spec.spec_digest(admit(english, count_unspaced_scripts=False)["spec"]))
 
     def test_preflight_predicts_the_per_character_budget(self):
         settings = {"chunk_size": 100000, "max_tokens": 4096,
@@ -626,3 +663,142 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
         report = tp.build_three_pass_request_preflight(
             self.zh, settings, 0, 1, params=replace(self.params, hard_max_tokens=limit))
         self.assertTrue(report["exceeds_output_ceiling"])
+
+    def test_preflight_segment_request_carries_the_per_character_budget(self):
+        settings = {"chunk_size": 100000, "max_tokens": 16384,
+                    "segment_output_ratio": 3.0, "segmentation": "llm"}
+        report = tp.build_three_pass_request_preflight(self.zh, settings, 0, 1, params=self.params)
+        segment = [request for request in report["requests"] if request["stage"] == "segment"]
+        self.assertEqual([self.get_budget(self.zh)], [r["predicted_completion_tokens"] for r in segment])
+        self.assertGreater(self.get_budget(self.zh), self.get_budget(self.zh, count_unspaced_scripts=False))
+
+    def _sizing(self, source, chunk_size, **settings):
+        return tp.build_three_pass_request_preflight(source, {
+            "chunk_size": chunk_size, "max_tokens": 4096, "profile_output_ceiling": 4096,
+            "segment_output_ratio": 3.0, "segmentation": "llm", **settings}, 32768, 1)
+
+    def test_context_sized_run_is_accepted_and_a_suggested_size_is_accepted_once(self):
+        source = "\n\n".join([self.zh] * 40)
+        report = self._sizing(source, 40000)
+        self.assertFalse(report["exceeds_output_ceiling"])
+        self.assertLessEqual(report["largest_predicted_completion"], 4096)
+        # The layout the old planner made here is one the request estimate refuses:
+        # planning and the check must use one estimate (#3433).
+        saved = self._sizing(source, 40000, count_unspaced_scripts=False)
+        old_chunks = [record["text"] for record in tp.get_segment_chunk_records(
+            source, 40000, replace(self.params, context_length=32768, hard_max_tokens=4096, max_tokens=4096),
+            relocate_source_cuts=True, count_unspaced_scripts=False)]
+        self.assertGreater(tp.get_largest_segment_completion(old_chunks, self.params), 4096)
+        # ...but a run saved with that layout is admitted on the estimate that planned it.
+        self.assertFalse(saved["exceeds_output_ceiling"])
+        for chunk_size in (6000, 12000, 25000):
+            with self.subTest(chunk_size=chunk_size):
+                refused = self._sizing(source, chunk_size)
+                self.assertTrue(refused["exceeds_output_ceiling"])
+                retry = self._sizing(source, refused["suggested_chunk_size"])
+                self.assertFalse(retry["exceeds_output_ceiling"])
+                self.assertLess(refused["suggested_chunk_size"], chunk_size)
+
+    def test_english_sizing_is_the_same_under_either_estimate(self):
+        source = "\n\n".join(['"The rain is heavy today," she said, and set the cup on the table. '
+                              'He waited by the door and did not answer her.'] * 400)
+        for chunk_size in (3000, 15000, 40000):
+            with self.subTest(chunk_size=chunk_size):
+                fresh, saved = self._sizing(source, chunk_size), self._sizing(
+                    source, chunk_size, count_unspaced_scripts=False)
+                self.assertEqual(fresh, saved)
+
+    def test_resumed_run_is_sized_on_the_chunks_it_has_left(self):
+        english = " ".join(["He waited by the door and did not answer her."] * 50)
+        source = "\n\n".join([self.zh * 4] + [english] * 3)
+        for done, exceeds in ((0, True), (1, False)):
+            with self.subTest(done=done):
+                report = self._sizing(source, 3500, profile_output_ceiling=3000, segment_chunks_done=done)
+                self.assertEqual(exceeds, report["exceeds_output_ceiling"])
+        self.assertEqual(0, tp.get_checkpoint_segmented_prefix({
+            "chunks_done": 3, "diagnostic_failures": [{"pass": "segment"}]}))
+        self.assertEqual(2, tp.get_checkpoint_segmented_prefix({
+            "chunks_done": 3, "diagnostic_failures": [{"pass": "segment"}],
+            "diagnostic_segment_resume": {"chunks_done": 2}}))
+        self.assertEqual(3, tp.get_checkpoint_segmented_prefix({
+            "chunks_done": 3, "diagnostic_failures": [{"pass": "attribute"}]}))
+
+    def test_counted_ranges_cover_chinese_and_japanese_and_leave_korean_out(self):
+        # Both ends of every counted block (#3433 N1, N4): radicals, CJK
+        # punctuation, kana, Bopomofo, enclosed and compatibility squares,
+        # Extension A, unified and compatibility ideographs, vertical and
+        # compatibility forms, full-width forms, kana supplements, Extension B on.
+        counted = ("\u2e80\u2fdf\u3000\u303f\u3040\u30ff\u3100\u312f\u31a0\u31bf\u31f0\u31ff"
+                   "\u3220\u325f\u3280\u33ff\u3400\u4dbf\u4e00\u9fff\uf900\ufaff"
+                   "\ufe10\ufe1f\ufe30\ufe4f\uff00\uff9f\uffe0\uffef"
+                   "\U0001b000\U0001b16f\U00020000\U0002a6d6\U0002ebf0\U00031350\U0003ffff")
+        # Korean is written with spaces and keeps the word estimate (N2):
+        # syllables, jamo, compatibility jamo, enclosed and half-width Hangul.
+        not_counted = ("\uac00\ud7a3\u1100\u3131\u318e\u3200\u321e\u3260\u327e\uffa0\uffdc"
+                       "\u2e7f\u3130\ufe20\ufe50\ufb00\U0001b170\U0001f600\U00040000a\u2014\u2026\u201c\u201d")
+        for character in counted:
+            with self.subTest(counted=hex(ord(character))):
+                self.assertEqual(3, tp.get_unspaced_output_token_estimate(character * 3))
+                self.assertEqual(tp.UNSPACED_OUTPUT_ESTIMATE,
+                                 tp.get_output_estimate_fields(True, character).get(tp.OUTPUT_ESTIMATE_KEY))
+        for character in not_counted:
+            with self.subTest(not_counted=hex(ord(character))):
+                self.assertEqual(1, tp.get_unspaced_output_token_estimate(character * 3))
+                self.assertEqual({}, tp.get_output_estimate_fields(True, character))
+
+    def test_english_with_a_stray_cjk_mark_gains_only_for_that_mark(self):
+        # N3, kept by design: a katakana middle dot in English text is priced
+        # like the Japanese it comes from, two thirds of a token more each.
+        english = "The menu listed tea\u30fbrice\u30fbsoup, and nothing else that day."
+        plain = english.replace("\u30fb", ",")
+        self.assertEqual(tp.get_prompt_token_estimate([{"content": plain}]) + 2,
+                         tp.get_unspaced_output_token_estimate(english))
+        self.assertEqual({tp.OUTPUT_ESTIMATE_KEY: tp.UNSPACED_OUTPUT_ESTIMATE},
+                         tp.get_output_estimate_fields(True, english))
+
+    def test_dialogue_dense_chunk_gets_a_budget_for_each_quoted_row(self):
+        # F4: a Step 1 reply gives each quoted span and the narration around
+        # it a row, so quote-dense paragraphs need more than one row per line.
+        # Adaptive split cannot make up a shortfall that scales with the text
+        # (each half is short by the same share), so the budget must cover it.
+        cases = (("zh", "\n\n".join(f"{_ZH_SPEECH[0]}他说。{_ZH_SPEECH[1]}她摇头说。" for _ in range(30)), "“", "”"),
+                 ("ja", "\n\n".join(f"{_JA_SPEECH[0]}と彼は言った。{_JA_SPEECH[1]}と彼女は答えた。"
+                                     for _ in range(30)), "「", "」"))
+        for name, dense, opener, closer in cases:
+            with self.subTest(language=name):
+                self.check_one_call_covers_quoted_rows(dense, opener, closer)
+
+    def check_one_call_covers_quoted_rows(self, dense, opener, closer):
+        rows = _reply_rows(dense.replace("\n\n", ""), opener, closer)
+        self.assertEqual(4 * 30, len(rows))
+        self.assertGreaterEqual(self.get_budget(dense), _expected_reply_tokens(rows))
+        with patch.object(tp, "get_unspaced_reply_rows", lambda line: [line]):
+            self.assertLess(self.get_budget(dense), _expected_reply_tokens(rows))
+        sent = []
+
+        def create(**kwargs):
+            sent.append(kwargs["max_tokens"])
+            chunk = kwargs["messages"][-1]["content"]
+            reply = [row for line in chunk.splitlines() for row in _reply_rows(line, opener, closer)]
+            finish = "length" if _expected_reply_tokens(reply) > kwargs["max_tokens"] else "stop"
+            return NS(choices=[NS(message=NS(content=json.dumps(reply, ensure_ascii=False)),
+                                  finish_reason=finish)], usage=None)
+        resolution = []
+        result = tp.segment_chunk_adaptively(
+            NS(chat=NS(completions=NS(create=create))), "fixture", dense, self.params,
+            resolution_sink=resolution)
+        self.assertEqual(1, len(sent))
+        self.assertEqual(["clean"], resolution)
+        marks = opener + closer + " \n"
+        self.assertEqual("".join(ch for ch in dense if ch not in marks),
+                         "".join(ch for row in result for ch in row["text"] if ch not in marks))
+
+    def test_quoted_rows_are_counted_only_on_chinese_and_japanese_lines(self):
+        self.assertEqual(["“走吧。”", "他说。", "「はい。」", "と答えた。"],
+                         tp.get_unspaced_reply_rows("“走吧。”他说。「はい。」と答えた。"))
+        # A title in 『』 is priced as its own row too: an over-estimate, not a cut.
+        self.assertEqual(["『本』", "を読む。"], tp.get_unspaced_reply_rows("『本』を読む。"))
+        self.assertEqual(["小明走了。"], tp.get_unspaced_reply_rows("小明走了。"))
+        english = "\u201cRun,\u201d she said. \u201cNow.\u201d"
+        self.assertEqual([english], tp.get_unspaced_reply_rows(english))
+        self.assertEqual(self.get_budget(english, count_unspaced_scripts=False), self.get_budget(english))
