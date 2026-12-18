@@ -93,7 +93,8 @@
 #   * Cosmic Ray's survival rate counts executed mutants only (the git filter
 #     marks the rest SKIPPED).
 #   PYTHONDONTWRITEBYTECODE=1 and PYTHONHASHSEED=0 are exported; every tool run
-#   is at nice 19.
+#   is at nice 19. ALEXANDRIA_DATA_DIR and the other runtime-path variables are
+#   unset, so each copy keeps its task locks under its own root.
 #
 # Signals: INT, TERM and HUP stop the running tool's process group and remove
 # the scratch tree. SIGKILL cannot run traps; the wrapper prints each tool's
@@ -499,6 +500,12 @@ restore_modules() {
 }
 
 export PYTHONPATH="$REPO/app:$REPO"
+# An inherited data dir (aa2py and GUIDE's Thunder recipe set one) would put
+# every worker's task locks in ONE folder, so a test in one worker blocks the
+# same test in another, and the tests would write into the caller's real data.
+# Unset, each copy (scratch or worker) keeps its runtime state under its own
+# root, which the worker copies start without (see the untracked-file drop).
+unset ALEXANDRIA_DATA_DIR ALEXANDRIA_RUNTIME_ROOT ALEXANDRIA_MANUAL_LLM_DATA_DIR ALEXANDRIA_REVIEW_CANCEL_FILE
 export ALEXANDRIA_GPU_LOCK_HELD=0 CUDA_VISIBLE_DEVICES=-1 HIP_VISIBLE_DEVICES=-1 ROCR_VISIBLE_DEVICES=-1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
@@ -597,6 +604,12 @@ cr_left() {
 }
 
 # write_cr_toml <file> <timeout> <distributor block>
+# cr_timeout_for <baseline secs>: the Cosmic Ray timeout for a baseline,
+# max(30 s, 6 x baseline). The first pass and the recheck both use it.
+cr_timeout_for() {
+    "$TOOLS_PY" -c "import sys; print(max(30.0, round(6 * float(sys.argv[1]), 1)))" "$1"
+}
+
 write_cr_toml() {
     cat > "$1" <<TOML
 [cosmic-ray]
@@ -636,7 +649,7 @@ cr_recheck() {
         return 0
     fi
     cr_recheck_baseline=$(elapsed "$t1")
-    cr_recheck_timeout=$("$TOOLS_PY" -c "import sys; print(max(30.0, round(6 * float(sys.argv[1]), 1)))" "$cr_recheck_baseline")
+    cr_recheck_timeout=$(cr_timeout_for "$cr_recheck_baseline")
     left=$(cr_left)
     if [ "$left" = -1 ]; then
         cr_status="incomplete: the AA2_MUTATION_CR_MAX_SECS cap of ${cr_cap}s was spent before the kill recheck; $n kills were not rechecked and may be false"
@@ -671,7 +684,7 @@ PY
 }
 
 if [ "$run_cr" = 1 ]; then
-    cr_timeout=$("$TOOLS_PY" -c "import sys; print(max(30.0, round(6 * float(sys.argv[1]), 1)))" "$unittest_secs")
+    cr_timeout=$(cr_timeout_for "$unittest_secs")
     mod_list=$(printf "'%s', " "${modules[@]}")
     # The test command. Cosmic Ray keeps only stdout, so 2>&1 keeps the
     # failing test's name and error. Cosmic Ray starts each test in a new

@@ -24,8 +24,10 @@
 #     (a load-dependent flake): the kills are rerun one at a time after the
 #     workers stop, survivors are never rerun, and every flip is listed with
 #     the failing test. The tests ran in the workers' copies (module copies
-#     private, the rest hard links on tmpfs, without the scratch's runtime
-#     files such as a lock the baseline created), each worker had its own TMPDIR,
+#     private, the rest hard links on tmpfs, without any of the scratch's
+#     runtime files: two locks the baseline created in a dot folder that a
+#     ".*" rule git-ignores, as AA2's .task_ownership is; an inherited
+#     ALEXANDRIA_DATA_DIR is not used), each worker had its own TMPDIR,
 #     workers listen on 127.0.0.1 and are waited for, the estimate divides by
 #     the workers, the skipped tool and an unchanged named module are WARNINGs
 #     (exit 3), and no worker survives;
@@ -97,6 +99,7 @@ make_repo() {
     mkdir -p "$r/tools" "$r/app/pkg" "$r/app/tests"
     cp "$HERE/mutation_changed.sh" "$HERE/mutation_changed_report.py" "$r/tools/"
     : > "$r/app/tests/__init__.py"
+    printf '.*\n!.gitignore\n' > "$r/.gitignore"   # AA2's rule: dot folders such as .task_ownership are ignored
     printf 'def checked(x):\n    return x\n\n\ndef noise(x):\n    return x * 7\n' > "$r/app/pkg/calc.py"
     printf 'def other(x):\n    return x - 1\n' > "$r/app/pkg/other.py"
     cat > "$r/app/tests/test_calc.py" <<'EOF'
@@ -145,16 +148,23 @@ def _mark():
         with open(os.path.join(d, f"tmp.{os.getpid()}"), "w") as f:
             f.write(tempfile.gettempdir())
     if os.environ.get("SELFTEST_STATE_LOCK"):
-        # Runtime state under the copy's root, as the app's task locks are:
-        # the scratch's baseline creates it before the workers are copied.
+        # Runtime state as the app keeps it: task locks in a dot folder (git-
+        # ignored by the repo's ".*" rule, as AA2's .task_ownership is) under
+        # ALEXANDRIA_DATA_DIR, else under the copy's root. The scratch's
+        # baseline creates both locks before the workers are copied.
         import fcntl
-        state = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(path))), ".selftest_state")
+        root = os.environ.get("ALEXANDRIA_DATA_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(path)))
+        state = os.path.join(root, ".selftest_state")
         os.makedirs(state, exist_ok=True)
-        with open(os.path.join(state, "task.lock"), "a+b") as lock:
-            try:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                raise AssertionError("state lock busy: another worker holds this copy's lock")
+        if d:
+            with open(os.path.join(d, f"state.{os.getpid()}"), "w") as f:
+                f.write(state)
+        with open(os.path.join(state, "a.lock"), "a+b") as a, open(os.path.join(state, "b.lock"), "a+b") as b:
+            for lock in (a, b):
+                try:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    raise AssertionError("state lock busy: another worker holds this copy's lock")
             time.sleep(0.3)
     load = os.environ.get("SELFTEST_LOAD_FLAKE")
     if load and not in_worker and not os.path.exists(os.path.join(load, "head")):
@@ -395,10 +405,12 @@ chmod +x "$S"/*
 R=$T/repo3
 make_repo "$R"
 before=$(snapshot "$R")
-mkdir -p "$T/mark3" "$T/flaky3"
+mkdir -p "$T/mark3" "$T/flaky3" "$T/shared3"
 rc=0
-# The stub python starts each worker 3 s late: exec must wait for them.
-SELFTEST_STATE_LOCK=1 SELFTEST_LOAD_FLAKE=$T/flaky3 SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
+# The stub python starts each worker 3 s late: exec must wait for them. The
+# inherited ALEXANDRIA_DATA_DIR (aa2py and GUIDE's Thunder recipe set one)
+# would give every copy the same lock folder: the wrapper must drop it.
+ALEXANDRIA_DATA_DIR=$T/shared3 SELFTEST_STATE_LOCK=1 SELFTEST_LOAD_FLAKE=$T/flaky3 SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
     AA2_MUTATION_TOOLS_PYTHON=$S/python STUB_SLOW_WORKER=3 AA2_MUTATION_TMP=$SHM/tmp3 AA2_MUTATION_REPORT_DIR=$T/rep3 \
     "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py app/pkg/other.py test_calc > "$T/run3.out" 2> "$T/run3.err" || rc=$?
 [ "$rc" = 3 ] || { cat "$T/run3.err" >&2; fail "parallel run exited $rc, want 3 (fermut skipped)"; }
@@ -417,6 +429,27 @@ if [ "$(stat -f -c %T "$SHM")" = tmpfs ]; then
     [ "$(stat -c %i "$scratch/worker1/app/tests/test_calc.py")" = "$(stat -c %i "$scratch/repo/app/tests/test_calc.py")" ] || \
         fail "on tmpfs the worker copy should be hard links"
 fi
+# Every runtime file the scratch's baseline made, git-ignored ones included,
+# is the copy's own in each worker: no shared inode, not just for the first.
+[ -z "$(find "$T/shared3" -mindepth 1 -print -quit)" ] || \
+    fail "tests wrote into the inherited ALEXANDRIA_DATA_DIR: every worker shared one lock folder"
+for lock in a.lock b.lock; do
+    [ -f "$scratch/repo/.selftest_state/$lock" ] || fail "the scratch's baseline made no .selftest_state/$lock"
+    git -C "$scratch/repo" check-ignore -q ".selftest_state/$lock" || \
+        fail ".selftest_state/$lock is not git-ignored in the scratch, unlike AA2's .task_ownership"
+    for w in worker1 worker2; do
+        if [ -e "$scratch/$w/.selftest_state/$lock" ] && \
+            [ "$(stat -c %i "$scratch/$w/.selftest_state/$lock")" = "$(stat -c %i "$scratch/repo/.selftest_state/$lock")" ]; then
+            fail "$w shares the scratch's ignored .selftest_state/$lock (same inode)"
+        fi
+    done
+done
+for f in "$T/mark3"/state.*; do
+    case "$(cat "$f")" in
+        */aa2-mutation-changed.*/repo/.selftest_state|*/aa2-mutation-changed.*/worker[12]/.selftest_state) ;;
+        *) fail "a test kept its locks in $(cat "$f"), not under its own copy's root" ;;
+    esac
+done
 rm -rf "$scratch"
 grep -q '^WARNING: fermut skipped: AA2_MUTATION_TOOLS=cosmic-ray' "$T/rep3/report.txt" || fail "no WARNING for the skipped tool"
 grep -q '^WARNING: app/pkg/other.py has no added or changed lines' "$T/rep3/report.txt" || \
@@ -469,7 +502,7 @@ case "$ran_in" in
     *repo/app/pkg/calc.py=*worker1/app/pkg/calc.py=*worker2/app/pkg/calc.py=*) ;;
     *) fail "tests did not run in the scratch and both worker copies: $ran_in" ;;
 esac
-note "parallel: 2 workers match the serial counts after $flips of $rechecked load-flaked kills flipped on the one-at-a-time recheck, each listed; tests ran in the workers' copies with their own TMPDIR; WARNINGs, exit 3"
+note "parallel: 2 workers match the serial counts after $flips of $rechecked load-flaked kills flipped on the one-at-a-time recheck, each listed; tests ran in the workers' copies with their own TMPDIR and their own ignored locks, not the inherited ALEXANDRIA_DATA_DIR; WARNINGs, exit 3"
 
 # --- 3b. The cap falls inside the kill recheck. ---
 R=$T/repo3b

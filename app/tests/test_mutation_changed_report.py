@@ -375,6 +375,32 @@ class ReportTests(unittest.TestCase):
                       "they are counted as pending, not as killed", text)
         self.assertIn("killed 1 (of which by timeout 1)", text)
 
+    def test_unexpected_recheck_outcomes_are_a_warning(self):
+        # The recheck of job0 was incompetent and job1's worker was abnormal:
+        # neither confirms the kill, so the counts are incomplete.
+        first = self.write_first_kills("parallel", {"job0": FAIL_310, "job1": FAIL_310})
+        rc, text, err = self.run_main(
+            [_fermut_outcome("killed", self.file)],
+            [(2, "NORMAL", "INCOMPETENT", ""), (4, "ABNORMAL", None, "")],
+            "--cosmic-ray-first-kills", str(first))
+        self.assertEqual(rc, 3)
+        self.assertIn("rechecked 2, confirmed 0, flipped to survived 0 (counted as survivors), not rerun 0", text)
+        self.assertIn("WARNING: Cosmic Ray: kill recheck gave unexpected outcomes {'incompetent': 1, 'abnormal': 1}",
+                      text)
+        self.assertIn("mutation_changed: WARNING: Cosmic Ray: kill recheck gave unexpected outcomes", err)
+
+    def test_saved_kill_with_no_row_is_not_confirmed(self):
+        # job7 was saved as a first-pass kill, but the session has no row for
+        # it any more: it is "missing", not a confirmed kill.
+        first = self.write_first_kills("parallel", {"job0": FAIL_310, "job7": FAIL_310})
+        rc, text, _ = self.run_main(
+            [_fermut_outcome("killed", self.file)],
+            [(2, "NORMAL", "KILLED", "")],
+            "--cosmic-ray-first-kills", str(first))
+        self.assertEqual(rc, 3)
+        self.assertIn("rechecked 2, confirmed 1, flipped to survived 0 (counted as survivors), not rerun 0", text)
+        self.assertIn("WARNING: Cosmic Ray: kill recheck gave unexpected outcomes {'missing': 1}", text)
+
     def test_no_recheck_file_means_no_recheck_section(self):
         rc, text, _ = self.run_main([_fermut_outcome("killed", self.file)], [(2, "NORMAL", "KILLED", "")],
                                     "--cosmic-ray-first-kills", str(self.dir / "absent.json"))
