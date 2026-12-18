@@ -197,32 +197,69 @@ class Step1EstimateResumeTests(unittest.TestCase):
                 pass
         return sent
 
-    def test_run_admitted_before_receipts_resumes_on_its_saved_estimate(self):
-        # Score2 assumption 3: Generate resumes a run with no receipt and
-        # requires the worker to match its checkpoint. Without a cut plan to
-        # read, the worker still needs the checkpoint's estimate (main resumes it).
-        harness = self._harness(120, 40000)
-        text = harness.source.read_text(encoding="utf-8")
-        old = _layout(text, count_unspaced_scripts=False, relocate_source_cuts=False)
-        self.assertNotEqual(len(old), len(_layout(text, relocate_source_cuts=False)))
-        with _planned_before_3433():
-            # The run is stopped while it sends the second chunk.
-            self.assertEqual(old[:2], self._run_worker(
+    def _cancel_before_receipts(self, harness, layout, before_3433):
+        """Run an admission made before receipts and stop it while it sends the second chunk."""
+        with _planned_before_3433() if before_3433 else contextlib.nullcontext():
+            self.assertEqual(layout[:2], self._run_worker(
                 self._admit_before_receipts(harness), lambda chunk: (_ for _ in ()).throw(_CancelRun("stop"))
-                if chunk != old[0] else _exact_regions(chunk)))
-        self.assertEqual(1, worker.load_generation_delta_checkpoint(
-            worker.three_pass_checkpoint_path(str(harness.script_path)))["chunks_done"])
+                if chunk != layout[0] else _exact_regions(chunk)))
+        checkpoint_path = worker.three_pass_checkpoint_path(str(harness.script_path))
+        self.assertEqual(1, worker.load_generation_delta_checkpoint(checkpoint_path)["chunks_done"])
         state = json.loads((harness.root / "state.json").read_text(encoding="utf-8"))
         state.pop("script_generation_run_id")
         atomic_json_write(state, harness.root / "state.json")
         self.assertFalse(Path(script.run_spec_receipt.receipt_path(str(harness.root))).exists())
-        script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
-        command = harness.scheduled[-1][4]
-        self.assertIn("--require-matching-checkpoint", command)
-        self.assertNotIn("--run-spec-receipt", command)
-        self.assertEqual(old[1:], self._run_worker(command, _exact_regions))
-        self.assertEqual(len(old), worker.load_generation_delta_checkpoint(
-            worker.three_pass_checkpoint_path(str(harness.script_path)))["chunks_done"])
+        return checkpoint_path
+
+    def test_run_admitted_before_receipts_resumes_on_its_saved_estimate(self):
+        # Score2 assumption 3: Generate resumes a run with no receipt and
+        # requires the worker to match its checkpoint. Without a cut plan to
+        # read, the worker still needs the checkpoint's estimate (main resumes it).
+        for before_3433 in (True, False):
+            with self.subTest(before_3433=before_3433):
+                harness = self._harness(120, 40000)
+                text = harness.source.read_text(encoding="utf-8")
+                layout = _layout(text, count_unspaced_scripts=not before_3433, relocate_source_cuts=False)
+                self.assertNotEqual(len(layout), len(_layout(
+                    text, count_unspaced_scripts=before_3433, relocate_source_cuts=False)))
+                checkpoint_path = self._cancel_before_receipts(harness, layout, before_3433)
+                script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+                command = harness.scheduled[-1][4]
+                self.assertIn("--require-matching-checkpoint", command)
+                self.assertNotIn("--run-spec-receipt", command)
+                self.assertEqual(layout[1:], self._run_worker(command, _exact_regions))
+                self.assertEqual(len(layout), worker.load_generation_delta_checkpoint(checkpoint_path)["chunks_done"])
+
+    def test_run_admitted_before_receipts_is_sized_on_its_saved_layout(self):
+        # Generate sizes the resumed run before a worker starts: its own
+        # layout at 12,000 is over the 4,096 ceiling, so it is refused.
+        harness = self._harness(120, 12000)
+        text = harness.source.read_text(encoding="utf-8")
+        with _planned_before_3433():
+            layout = [record["text"] for record in worker.get_segment_chunk_records(
+                text, 12000, worker.LLMGenParams(**_PARAMS), count_unspaced_scripts=False)]
+            self._cancel_before_receipts(harness, layout, True)
+        with self.assertRaises(script.HTTPException) as refused:
+            script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+        self.assertEqual(400, refused.exception.status_code)
+        self.assertIn("4096", str(refused.exception.detail))
+        self.assertEqual([], harness.scheduled)
+
+    def test_unreadable_saved_estimate_is_left_to_the_worker_loader(self):
+        # A checkpoint naming an estimate this code does not know is not read
+        # for its layout; the worker's loader then treats it as main does: a
+        # run without --require-matching-checkpoint starts Step 1 again.
+        harness = self._harness(120, 40000)
+        text = harness.source.read_text(encoding="utf-8")
+        layout = _layout(text, relocate_source_cuts=False)
+        checkpoint_path = self._cancel_before_receipts(harness, layout, False)
+        from generation_checkpoint_deltas import GenerationCheckpointDeltas
+        damaged = worker.load_generation_delta_checkpoint(checkpoint_path)
+        damaged["fingerprint"][worker.OUTPUT_ESTIMATE_KEY] = "unspaced_v9"
+        GenerationCheckpointDeltas(checkpoint_path, reset=True).save_checkpoint(damaged, compact=True)
+        self.assertEqual(layout, self._run_worker(self._admit_before_receipts(harness), _exact_regions))
+        self.assertEqual(worker.UNSPACED_OUTPUT_ESTIMATE, worker.load_generation_delta_checkpoint(
+            checkpoint_path)["fingerprint"][worker.OUTPUT_ESTIMATE_KEY])
 
     def test_failed_run_from_before_receipts_is_upgraded_on_its_own_layout(self):
         # S2: Retry upgrades a failed native run that has no receipt. The new

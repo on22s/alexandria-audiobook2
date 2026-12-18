@@ -10629,8 +10629,10 @@
     , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_manual_recovery_of_a_run_from_before_receipts_counts_words_on_its_own_layout"
     , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_new_context_sized_run_saves_its_estimate_and_resumes"
     , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_resume_sizing_uses_the_saved_layout_estimate_and_counts_every_chunk"
+    , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_run_admitted_before_receipts_is_sized_on_its_saved_layout"
     , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_run_admitted_before_receipts_resumes_on_its_saved_estimate"
     , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_run_near_the_output_ceiling_resumes_on_the_chunks_it_has_left"
+    , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_unreadable_saved_estimate_is_left_to_the_worker_loader"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
