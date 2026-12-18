@@ -41,6 +41,16 @@ seaborn==0.13.2
 # install.js provisions the backend-specific source build through llama_cpp.js.
 transformers==4.57.3
 peft==0.21.2
+# Imported directly by app code but arriving only through transformers/peft
+# until #3425; pinned at the versions transformers==4.57.3 already accepts.
+# adapter_artifacts.py reads adapter weights with safetensors.
+safetensors==0.8.0
+# hf_utils.py, train_lora.py and tts.py call the Hub client directly.
+huggingface_hub==0.36.2
+# synthesis_recovery_serving.py records the tokenizers version for take identity.
+tokenizers==0.22.2
+# word_timing.py imports psutil unguarded on the ASR timing path.
+psutil==7.2.2
 python-multipart==0.0.32
 aiofiles==24.1.0
 # Only consumed by alexandria_preparer_rocm_compatible.py's WAV tagging, which

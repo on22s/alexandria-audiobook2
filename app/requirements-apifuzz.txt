@@ -1,0 +1,12 @@
+# On-demand Schemathesis route check (tools/api_fuzz/run.sh).
+#
+# NOT installed by app/requirements.txt (Pinokio runtime) or app/requirements-test.txt
+# (required CI unit shards). Install into a separate venv, never into app/env:
+#   tools/api_fuzz/run.sh --setup        # uv venv --python 3.10 /var/tmp/aa2-apifuzz-venv
+#
+# Schemathesis only talks to the running app over HTTP, so the venv needs none of
+# the app's dependencies. Hypothesis is pinned too: --seed reproduces a run only
+# with the same Hypothesis. 6.168.5 is what the 2026-12-17 trial used and what uv
+# resolves on Python 3.10 (Hypothesis 6.171+ requires Python >= 3.11).
+schemathesis==4.30.1
+hypothesis==6.168.5
