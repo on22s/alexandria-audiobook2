@@ -1,0 +1,16 @@
+# unslop 13: no em dashes, en dashes, or hyphens used as dashes.
+# Exceptions: a dash between two digits is a numeric range ("30–60 s"), and a
+# dash alone in a table cell is a placeholder, so neither is punctuation. A
+# spaced hyphen with a digit on either side is a minus sign.
+# Each token matches the dash alone (context sits in lookarounds), because
+# Vale finds an alert's line by searching the source for the matched text and
+# markup such as "**Label** —" would otherwise move it to another line.
+extends: existence
+message: "unslop 13: dash used as punctuation; use a period or a comma."
+level: error
+nonword: true
+tokens:
+  - '(?<=[^\d\s]\s*)[—–]'
+  - '[—–](?=\s*[^\d\s])'
+  - '(?<=\s)--(?=\s)'
+  - '(?<=[^\W\d_]\s)-(?=\s[^\W\d_])'

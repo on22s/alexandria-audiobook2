@@ -1,0 +1,12 @@
+# unslop 22: no praise or agreement openers.
+extends: existence
+message: "unslop 22: praise or agreement opener '%s'; respond directly."
+level: error
+ignorecase: true
+tokens:
+  - great question
+  - good question
+  - excellent question
+  - "you're absolutely right"
+  - you are absolutely right
+  - excellent point
