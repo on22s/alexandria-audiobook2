@@ -234,7 +234,7 @@ class Step1EstimateResumeTests(unittest.TestCase):
                 text = harness.source.read_text(encoding="utf-8")
                 layout = _layout(text, count_unspaced_scripts=not before_3433, relocate_source_cuts=False)
                 with _planned_before_3433() if before_3433 else contextlib.nullcontext():
-                    self._run_worker(self._admit_before_receipts(harness), lambda chunk: (
+                    self._run_worker(self._admit_before_receipts(harness), lambda chunk, layout=layout: (
                         _exact_regions(chunk) if chunk == layout[0] else [{"type": "NARRATOR", "text": "x"}]))
                 saved = worker.load_generation_delta_checkpoint(
                     worker.three_pass_checkpoint_path(str(harness.script_path)))
@@ -263,7 +263,7 @@ class Step1EstimateResumeTests(unittest.TestCase):
                 done = sum(len(chunk.split()) for chunk in layout[:2])
                 self.assertNotEqual(done, sum(len(chunk.split()) for chunk in other[:2]))
                 with _planned_before_3433() if before_3433 else contextlib.nullcontext():
-                    self._run_worker(self._admit_before_receipts(harness), lambda chunk: (
+                    self._run_worker(self._admit_before_receipts(harness), lambda chunk, layout=layout: (
                         _exact_regions(chunk) if chunk == layout[0] else [{"type": "NARRATOR", "text": "x"}]))
                 checkpoint = script.get_current_generation_checkpoint()
                 self.assertEqual(layout[1], checkpoint["failed"]["source"])
