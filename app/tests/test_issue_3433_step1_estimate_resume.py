@@ -1,0 +1,491 @@
+"""#3433: runs saved before the Chinese/Japanese Step 1 estimate still resume through Generate.
+
+Each run is admitted and cancelled under the estimate main used (characters / 3,
+no saved estimate field), then resumed with the current code through the real
+start_script_generation -> three_pass_generate.main path. The sentences are
+synthetic, written for this test.
+"""
+import contextlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import three_pass_run_spec
+from routers import script
+from tests.test_issue_3250_3098_step1_recovery import (_CancelRun, _exact_regions, _Step1CancelHarness,
+                                                       worker)
+from utils import atomic_json_write
+
+_SENTENCES = ("小林推开木门，看见院子里堆满了刚劈好的柴火。", "“你今天怎么回来得这么早？”母亲在厨房里问。",
+              "他放下书包，走到井边打了一桶凉水。", "“老师说下午不上课，让我们回家帮忙。”小林答道。",
+              "天色渐渐暗下来，远处的山上起了一层薄雾。", "邻居家的狗叫了几声，又趴回门口睡着了。")
+
+
+def _source(paragraphs):
+    return "\n\n".join("".join(_SENTENCES[(index + offset) % len(_SENTENCES)] for offset in range(8))
+                       for index in range(paragraphs))
+
+
+@contextlib.contextmanager
+def _planned_before_3433():
+    """Admit and run as main did: one estimate, characters / 3, nothing saved about it."""
+    ceiling = worker.resolve_completion_ceiling
+
+    def old_ceiling(*args, count_unspaced_scripts=True, **kwargs):
+        return ceiling(*args, count_unspaced_scripts=False, **kwargs)
+    with patch.object(worker, "resolve_completion_ceiling", old_ceiling), \
+            patch.object(worker, "get_output_estimate_fields", return_value={}), \
+            patch.object(three_pass_run_spec, "get_output_estimate_fields", return_value={}), \
+            patch.object(script, "get_output_estimate_fields", return_value={}):
+        yield
+
+
+def _planned_step1(printed):
+    """-> the Step 1 call count the worker printed in its plan line."""
+    return int(re.search(r"Plan: Step 1 ~ (\d+) chunks", printed).group(1))
+
+
+def _step1_client(checkpoint_path, cancel_after, sent):
+    """A provider that answers Step 1 exactly and stops the run at Step 2, or
+    once the checkpoint holds cancel_after chunks."""
+    def create(**kwargs):
+        text = "\n".join(str(m.get("content", "")) for m in kwargs.get("messages", []))
+        match = re.search(r"SOURCE TEXT:\s*(.*)", text, re.DOTALL)
+        saved = (worker.load_generation_delta_checkpoint(checkpoint_path)
+                 if os.path.exists(checkpoint_path) else None)
+        if not match or (cancel_after and saved and saved["chunks_done"] >= cancel_after):
+            raise _CancelRun("stop")
+        sent.append(match.group(1).strip())
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+            content=json.dumps(_exact_regions(sent[-1]), ensure_ascii=False)),
+            finish_reason="stop")], usage=None)
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+
+_PARAMS = dict(context_length=32768, hard_max_tokens=4096, max_tokens=4096, segmentation="llm",
+               quoted_must_be_spoken=False)
+
+
+_AUTO_PARAMS = dict(_PARAMS, segmentation="auto", quoted_must_be_spoken=True)
+
+
+def _layout(text, params=_PARAMS, **kwargs):
+    return [record["text"] for record in worker.get_segment_chunk_records(
+        text, 40000, worker.LLMGenParams(**params),
+        relocate_source_cuts=kwargs.pop("relocate_source_cuts", worker.NATIVE_AUTO_QUOTE_PLAN), **kwargs)]
+
+
+class Step1EstimateResumeTests(unittest.TestCase):
+    def _harness(self, paragraphs, chunk_size):
+        harness = _Step1CancelHarness(_source(paragraphs), chunk_size=chunk_size, config_overrides={
+            "three_pass_segmentation": "llm", "three_pass_quoted_must_be_spoken": False})
+        self.addCleanup(harness.close)
+        return harness
+
+    def _resume(self, harness):
+        """Press Generate again and run the worker it schedules through Step 1."""
+        script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+        command = harness.scheduled[-1][4]
+        sent = []
+
+        def create(**kwargs):
+            text = "\n".join(str(m.get("content", "")) for m in kwargs.get("messages", []))
+            match = re.search(r"SOURCE TEXT:\s*(.*)", text, re.DOTALL)
+            if not match:
+                raise _CancelRun("Step 1 finished")
+            chunk = match.group(1).strip()
+            sent.append(kwargs.get("max_tokens"))
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content=json.dumps(_exact_regions(chunk), ensure_ascii=False)), finish_reason="stop")], usage=None)
+
+        def factory(*_args, **_kwargs):
+            return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        printed = io.StringIO()
+        with patch.object(sys, "argv", [command[0]] + list(command[3:])), contextlib.redirect_stdout(printed):
+            with self.assertRaises(_CancelRun):
+                worker.main(client_factory=factory)
+        self.last_planned_step1 = _planned_step1(printed.getvalue())
+        return sent, worker.load_generation_delta_checkpoint(
+            worker.three_pass_checkpoint_path(str(harness.script_path)))
+
+    def test_run_near_the_output_ceiling_resumes_on_the_chunks_it_has_left(self):
+        # Output ceiling 4,096; the finished first chunk needs more than that
+        # under the new estimate, the one left needs less (F2).
+        harness = self._harness(40, 4500)
+        with _planned_before_3433():
+            receipt, checkpoint, cancelled = harness.run_and_cancel(_exact_regions, cancel_after_chunks=1)
+        self.assertTrue(cancelled)
+        self.assertEqual((2, 1), (receipt["chunk_count"], checkpoint["chunks_done"]))
+        self.assertNotIn(worker.OUTPUT_ESTIMATE_KEY, receipt["spec"])
+        settings = script.get_script_sizing_settings(harness.config)
+        self.assertTrue(worker.build_three_pass_request_preflight(
+            harness.source.read_text(encoding="utf-8"), settings, 32768, 1)["exceeds_output_ceiling"])
+        sent, resumed = self._resume(harness)
+        self.assertEqual(1, len(sent))
+        self.assertEqual(2, resumed["chunks_done"])
+
+    def test_context_sized_run_replays_the_layout_it_was_admitted_with(self):
+        harness = self._harness(120, 40000)
+        with _planned_before_3433():
+            receipt, checkpoint, cancelled = harness.run_and_cancel(_exact_regions, cancel_after_chunks=1)
+        self.assertTrue(cancelled)
+        self.assertNotIn(worker.OUTPUT_ESTIMATE_KEY, receipt["spec"])
+        # A new run plans this source differently, so a replay on the new
+        # estimate would not match the saved chunk digests.
+        spec = receipt["spec"]
+        fresh = worker.get_segment_chunk_records(
+            harness.source.read_text(encoding="utf-8"), 40000, worker.LLMGenParams(**spec["params"]),
+            relocate_source_cuts=worker.get_source_cut_plan(spec))
+        self.assertNotEqual(spec["chunk_digests"], worker.get_segment_chunk_digests(fresh))
+        sent, resumed = self._resume(harness)
+        self.assertEqual(receipt["chunk_count"] - 1, len(sent))
+        self.assertEqual(receipt["chunk_count"], resumed["chunks_done"])
+        self.assertEqual(receipt["chunk_count"], self.last_planned_step1)
+        # Requests still ask for the new budget, capped at the output ceiling.
+        self.assertTrue(all(tokens <= 4096 for tokens in sent))
+
+    def test_new_context_sized_run_saves_its_estimate_and_resumes(self):
+        harness = self._harness(120, 40000)
+        receipt, checkpoint, cancelled = harness.run_and_cancel(_exact_regions, cancel_after_chunks=1)
+        self.assertTrue(cancelled)
+        self.assertEqual(worker.UNSPACED_OUTPUT_ESTIMATE, receipt["spec"][worker.OUTPUT_ESTIMATE_KEY])
+        sent, resumed = self._resume(harness)
+        self.assertEqual(receipt["chunk_count"] - 1, len(sent))
+        self.assertEqual(receipt["chunk_count"], resumed["chunks_done"])
+        # The plan line counts the admitted layout, which the old estimate would not give.
+        self.assertEqual(receipt["chunk_count"], self.last_planned_step1)
+        spec = receipt["spec"]
+        self.assertNotEqual(receipt["chunk_count"], len(worker.get_segment_chunk_records(
+            harness.source.read_text(encoding="utf-8"), 40000, worker.LLMGenParams(**spec["params"]),
+            relocate_source_cuts=worker.get_source_cut_plan(spec), count_unspaced_scripts=False)))
+
+    def _admit_before_receipts(self, harness):
+        """-> the worker command an app admission made before run receipts existed."""
+        source = str(harness.source)
+        selection = script.capture_generation_selection(str(harness.root), source)
+        state = json.loads((harness.root / "state.json").read_text(encoding="utf-8"))
+        atomic_json_write(dict(state, script_generation_input_file=source, script_generation_options={
+            "strip_front_matter": True, "first_person_narrator": None, "cast_sha256": None},
+            script_generation_selection=selection, script_generation_base_sha256=None,
+            script_generation_run_id="b" * 32), harness.root / "state.json")
+        return script.build_generate_script_command(
+            source, strip_front_matter=True, selection_binding=dict(selection, run_id="b" * 32))
+
+    def _run_worker(self, command, responder):
+        sent = []
+
+        def create(**kwargs):
+            text = "\n".join(str(m.get("content", "")) for m in kwargs.get("messages", []))
+            match = re.search(r"SOURCE TEXT:\s*(.*)", text, re.DOTALL)
+            if not match:
+                raise _CancelRun("Step 1 finished")
+            sent.append(match.group(1).strip())
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content=json.dumps(responder(sent[-1]), ensure_ascii=False)), finish_reason="stop")], usage=None)
+        with patch.object(sys, "argv", [command[0]] + list(command[3:])), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                worker.main(client_factory=lambda *_a, **_k: SimpleNamespace(
+                    chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
+            except (_CancelRun, SystemExit):
+                pass
+        return sent
+
+    def _cancel_before_receipts(self, harness, layout, before_3433):
+        """Run an admission made before receipts and stop it while it sends the second chunk."""
+        with _planned_before_3433() if before_3433 else contextlib.nullcontext():
+            self.assertEqual(layout[:2], self._run_worker(
+                self._admit_before_receipts(harness), lambda chunk: (_ for _ in ()).throw(_CancelRun("stop"))
+                if chunk != layout[0] else _exact_regions(chunk)))
+        checkpoint_path = worker.three_pass_checkpoint_path(str(harness.script_path))
+        self.assertEqual(1, worker.load_generation_delta_checkpoint(checkpoint_path)["chunks_done"])
+        state = json.loads((harness.root / "state.json").read_text(encoding="utf-8"))
+        state.pop("script_generation_run_id")
+        atomic_json_write(state, harness.root / "state.json")
+        self.assertFalse(Path(script.run_spec_receipt.receipt_path(str(harness.root))).exists())
+        return checkpoint_path
+
+    def test_run_admitted_before_receipts_resumes_on_its_saved_estimate(self):
+        # Score2 assumption 3: Generate resumes a run with no receipt and
+        # requires the worker to match its checkpoint. Without a cut plan to
+        # read, the worker still needs the checkpoint's estimate (main resumes it).
+        for before_3433 in (True, False):
+            with self.subTest(before_3433=before_3433):
+                harness = self._harness(120, 40000)
+                text = harness.source.read_text(encoding="utf-8")
+                layout = _layout(text, count_unspaced_scripts=not before_3433, relocate_source_cuts=False)
+                self.assertNotEqual(len(layout), len(_layout(
+                    text, count_unspaced_scripts=before_3433, relocate_source_cuts=False)))
+                checkpoint_path = self._cancel_before_receipts(harness, layout, before_3433)
+                script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+                command = harness.scheduled[-1][4]
+                self.assertIn("--require-matching-checkpoint", command)
+                self.assertNotIn("--run-spec-receipt", command)
+                self.assertEqual(layout[1:], self._run_worker(command, _exact_regions))
+                self.assertEqual(len(layout), worker.load_generation_delta_checkpoint(checkpoint_path)["chunks_done"])
+
+    def test_run_admitted_before_receipts_is_sized_on_its_saved_layout(self):
+        # Generate sizes the resumed run before a worker starts: its own
+        # layout at 12,000 is over the 4,096 ceiling, so it is refused.
+        harness = self._harness(120, 12000)
+        text = harness.source.read_text(encoding="utf-8")
+        with _planned_before_3433():
+            layout = [record["text"] for record in worker.get_segment_chunk_records(
+                text, 12000, worker.LLMGenParams(**_PARAMS), count_unspaced_scripts=False)]
+            self._cancel_before_receipts(harness, layout, True)
+        with self.assertRaises(script.HTTPException) as refused:
+            script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+        self.assertEqual(400, refused.exception.status_code)
+        self.assertIn("4096", str(refused.exception.detail))
+        self.assertEqual([], harness.scheduled)
+
+    def test_unreadable_saved_estimate_is_left_to_the_worker_loader(self):
+        # A checkpoint naming an estimate this code does not know is not read
+        # for its layout; the worker's loader then treats it as main does: a
+        # run without --require-matching-checkpoint starts Step 1 again.
+        harness = self._harness(120, 40000)
+        text = harness.source.read_text(encoding="utf-8")
+        layout = _layout(text, relocate_source_cuts=False)
+        checkpoint_path = self._cancel_before_receipts(harness, layout, False)
+        from generation_checkpoint_deltas import GenerationCheckpointDeltas
+        damaged = worker.load_generation_delta_checkpoint(checkpoint_path)
+        damaged["fingerprint"][worker.OUTPUT_ESTIMATE_KEY] = "unspaced_v9"
+        GenerationCheckpointDeltas(checkpoint_path, reset=True).save_checkpoint(damaged, compact=True)
+        self.assertEqual(layout, self._run_worker(self._admit_before_receipts(harness), _exact_regions))
+        self.assertEqual(worker.UNSPACED_OUTPUT_ESTIMATE, worker.load_generation_delta_checkpoint(
+            checkpoint_path)["fingerprint"][worker.OUTPUT_ESTIMATE_KEY])
+
+    def test_failed_run_from_before_receipts_is_upgraded_on_its_own_layout(self):
+        # S2: Retry upgrades a failed native run that has no receipt. The new
+        # receipt keeps the checkpoint's identity and the layout its estimate
+        # planned, and the worker resumes that layout at the failed chunk.
+        for before_3433 in (True, False):
+            with self.subTest(before_3433=before_3433):
+                harness = self._harness(120, 40000)
+                text = harness.source.read_text(encoding="utf-8")
+                layout = _layout(text, count_unspaced_scripts=not before_3433, relocate_source_cuts=False)
+                with _planned_before_3433() if before_3433 else contextlib.nullcontext():
+                    self._run_worker(self._admit_before_receipts(harness), lambda chunk, layout=layout: (
+                        _exact_regions(chunk) if chunk == layout[0] else [{"type": "NARRATOR", "text": "x"}]))
+                saved = worker.load_generation_delta_checkpoint(
+                    worker.three_pass_checkpoint_path(str(harness.script_path)))
+                self.assertIsInstance(saved["failed"], dict)
+                self.assertEqual(1, saved["chunks_done"])
+                self.assertEqual(not before_3433, worker.OUTPUT_ESTIMATE_KEY in saved["fingerprint"])
+                script.start_script_generation(
+                    script.BackgroundTasks(), str(harness.source),
+                    script.GenerateScriptRequest(strip_front_matter=True), require_recovery=True)
+                receipt = script.run_spec_receipt.load_receipt(str(harness.root))
+                self.assertTrue(receipt["spec"]["legacy_runtime"])
+                self.assertEqual(worker.get_segment_chunk_digests([{"text": chunk} for chunk in layout]),
+                                 receipt["spec"]["chunk_digests"])
+                self.assertEqual(saved["fingerprint"], receipt["fingerprint"])
+                self.assertEqual(layout[1:], self._run_worker(harness.scheduled[-1][4], _exact_regions))
+
+    def test_manual_recovery_of_a_run_from_before_receipts_counts_words_on_its_own_layout(self):
+        # S4: with no receipt, the progress the manifest reports after a
+        # pasted Step 1 reply is counted on the layout the run was planned with.
+        for before_3433 in (True, False):
+            with self.subTest(before_3433=before_3433):
+                harness = self._harness(120, 40000)
+                text = harness.source.read_text(encoding="utf-8")
+                layout = _layout(text, count_unspaced_scripts=not before_3433, relocate_source_cuts=False)
+                other = _layout(text, count_unspaced_scripts=before_3433, relocate_source_cuts=False)
+                done = sum(len(chunk.split()) for chunk in layout[:2])
+                self.assertNotEqual(done, sum(len(chunk.split()) for chunk in other[:2]))
+                with _planned_before_3433() if before_3433 else contextlib.nullcontext():
+                    self._run_worker(self._admit_before_receipts(harness), lambda chunk, layout=layout: (
+                        _exact_regions(chunk) if chunk == layout[0] else [{"type": "NARRATOR", "text": "x"}]))
+                checkpoint = script.get_current_generation_checkpoint()
+                self.assertEqual(layout[1], checkpoint["failed"]["source"])
+                result = script.apply_manual_recovery(
+                    _exact_regions(layout[1]), "manual",
+                    expected_checkpoint_token=script.get_script_recovery_token(checkpoint))
+                self.assertTrue(result["accepted"], result)
+                manifest = json.loads(Path(worker.three_pass_manifest_path(str(harness.script_path))).read_text(
+                    encoding="utf-8"))
+                self.assertEqual(done, manifest["progress"]["source_words_completed"])
+
+    def test_resume_sizing_uses_the_saved_layout_estimate_and_counts_every_chunk(self):
+        settings = {"chunk_size": 4500}
+        saved = {"relocate_source_cuts": "auto_quote_roles_bounded_splits",
+                 worker.OUTPUT_ESTIMATE_KEY: worker.UNSPACED_OUTPUT_ESTIMATE}
+        for receipt, checkpoint_identity, expected in (
+                ({"spec": saved}, {}, True), ({"spec": {}}, saved, False),
+                (None, saved, True), (None, {}, False)):
+            with self.subTest(receipt=receipt is not None, identity=checkpoint_identity):
+                sized = script.get_resume_sizing_settings(
+                    settings, receipt, {"chunks_done": 3, "fingerprint": checkpoint_identity})
+                self.assertEqual({"chunk_size": 4500, "relocate_source_cuts": sized["relocate_source_cuts"],
+                                  "count_unspaced_scripts": expected}, sized)
+
+
+class CliStep1EstimateResumeTests(unittest.TestCase):
+    """A native CLI or direct worker run keeps the estimate its checkpoint was planned with."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / "book.txt"
+        self.text = _source(120)
+        self.source.write_text(self.text, encoding="utf-8")
+        self.output = self.root / "out.json"
+        self.checkpoint_path = worker.three_pass_checkpoint_path(str(self.output))
+        atomic_json_write({"llm_mode": "local", "llm": {
+            "model_name": "synthetic-local", "base_url": "http://localhost:1234/v1",
+            "context_length": 32768, "max_output_tokens": 4096, "retry_initial_delay_seconds": 0,
+            "retry_multiplier": 1, "retry_max_delay_seconds": 0.01, "retry_jitter": 0},
+            "generation": {"three_pass_segmentation": "llm", "three_pass_chunk_size": 40000,
+                           "three_pass_attribute_context_chars": 0, "three_pass_quoted_must_be_spoken": False,
+                           "three_pass_delivery_direction": "off", "temperature": 0.3}}, self.root / "config.json")
+        self.old, self.fresh = _layout(self.text, count_unspaced_scripts=False), _layout(self.text)
+        self.assertNotEqual(len(self.old), len(self.fresh))
+
+    def run_cli(self, cancel_after):
+        sent, printed = [], io.StringIO()
+        argv = ["three_pass_generate", str(self.source), "--output", str(self.output),
+                "--pass2-on-exhaustion", "keep"]
+        with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(self.root)}), patch.object(sys, "argv", argv), \
+                patch.object(worker, "get_runtime_data_dir", return_value=str(self.root)), \
+                contextlib.redirect_stdout(printed), self.assertRaises(_CancelRun):
+            worker.main(client_factory=lambda *_a, **_k: _step1_client(self.checkpoint_path, cancel_after, sent))
+        return sent, _planned_step1(printed.getvalue()), worker.load_generation_delta_checkpoint(
+            self.checkpoint_path)
+
+    def run_worker(self):
+        """Run the worker directly, as experiments do: no cut plan named, Auto
+        quote roles on. These synthetic paragraphs resolve without Step 1
+        calls, so the run stops at Step 2 with every chunk in the checkpoint."""
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(_CancelRun):
+            worker.run_three_pass(_step1_client(self.checkpoint_path, 0, []), "synthetic-local", self.text,
+                                  worker.LLMGenParams(**_AUTO_PARAMS), 40000, on_exhaustion="keep",
+                                  output_path=str(self.output))
+        return worker.load_generation_delta_checkpoint(self.checkpoint_path)
+
+    def set_chunk_size(self, chunk_size):
+        config = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        config["generation"]["three_pass_chunk_size"] = chunk_size
+        atomic_json_write(config, self.root / "config.json")
+        return config
+
+    def size_batch(self, chunk_size, *, with_output=True):
+        """-> the batch pre-run sizing of this book at chunk_size, with or without its saved output."""
+        settings = script.get_script_sizing_settings(self.set_chunk_size(chunk_size))
+        job = {"filename": "book.txt", "input_path": str(self.source),
+               **({"output_path": str(self.output)} if with_output else {})}
+        with patch.object(script, "DATA_DIR", str(self.root)):
+            report, _ = script.get_batch_script_sizing(job, self.text, settings, 32768, None, None)
+        return {key: report[key] for key in ("exceeds_output_ceiling", "largest_predicted_completion",
+                                             "suggested_chunk_size", "chunk_count")}
+
+    def test_batch_sizing_counts_every_chunk_of_progress_saved_under_other_settings(self):
+        # S1: progress saved at 2,600 (7 of 8 chunks done) does not make a
+        # 12,000 job fit. The worker will not resume it and sends every chunk,
+        # so the job is refused exactly as with no saved output.
+        for before_3433 in (False, True):
+            with self.subTest(before_3433=before_3433):
+                self.output = self.root / f"out_{before_3433}.json"
+                self.checkpoint_path = worker.three_pass_checkpoint_path(str(self.output))
+                self.set_chunk_size(2600)
+                with _planned_before_3433() if before_3433 else contextlib.nullcontext():
+                    _, planned, saved = self.run_cli(cancel_after=7)
+                    # Sized as main sized it: one estimate, no saved output.
+                    expected = self.size_batch(12000, with_output=False)
+                self.assertEqual((8, 7), (planned, saved["chunks_done"]))
+                sized = self.size_batch(12000)
+                self.assertTrue(sized["exceeds_output_ceiling"])
+                self.assertEqual(dict(expected, suggested_chunk_size=None), dict(sized, suggested_chunk_size=None))
+                # A retry at the suggested size is a new run, so it is suggested on the new estimate.
+                self.assertEqual(self.size_batch(12000, with_output=False)["suggested_chunk_size"],
+                                 sized["suggested_chunk_size"])
+                # The worker indeed sends every chunk of the new layout.
+                sent, planned, _ = self.run_cli(cancel_after=0)
+                self.assertEqual(sized["chunk_count"], len(sent))
+
+    def test_batch_sizing_admits_progress_saved_before_3433_on_its_own_estimate(self):
+        # The batch counterpart of F2: an unchanged job resumes a layout saved
+        # before #3433 and is admitted as main admitted it, although the same
+        # job with no saved output is refused on the new estimate.
+        self.set_chunk_size(4500)
+        with _planned_before_3433():
+            self.run_cli(cancel_after=1)
+            before = self.size_batch(4500)
+        self.assertFalse(before["exceeds_output_ceiling"])
+        self.assertTrue(self.size_batch(4500, with_output=False)["exceeds_output_ceiling"])
+        self.assertEqual(before, self.size_batch(4500))
+        sent, _, resumed = self.run_cli(cancel_after=0)
+        self.assertEqual(before["chunk_count"] - 1, len(sent))
+        self.assertEqual(before["chunk_count"], resumed["chunks_done"])
+
+    def test_cli_checkpoint_saved_before_3433_replays_its_layout(self):
+        with _planned_before_3433():
+            _, _, saved = self.run_cli(cancel_after=1)
+        self.assertEqual(1, saved["chunks_done"])
+        self.assertNotIn(worker.OUTPUT_ESTIMATE_KEY, saved["fingerprint"])
+        sent, planned, resumed = self.run_cli(cancel_after=0)
+        self.assertEqual(self.old[1:], sent)
+        self.assertEqual(len(self.old), resumed["chunks_done"])
+        self.assertEqual(len(self.old), planned)
+
+    def test_cli_new_run_saves_its_estimate_and_resumes_on_its_layout(self):
+        sent, planned, saved = self.run_cli(cancel_after=1)
+        self.assertEqual(self.fresh[:1], sent)
+        self.assertEqual(len(self.fresh), planned)
+        self.assertEqual(worker.UNSPACED_OUTPUT_ESTIMATE, saved["fingerprint"][worker.OUTPUT_ESTIMATE_KEY])
+        sent, planned, resumed = self.run_cli(cancel_after=0)
+        self.assertEqual(self.fresh[1:], sent)
+        self.assertEqual(len(self.fresh), resumed["chunks_done"])
+        # A checkpoint naming an estimate this code does not know is refused
+        # before its layout is trusted.
+        damaged = json.loads(json.dumps(resumed))
+        damaged["fingerprint"][worker.OUTPUT_ESTIMATE_KEY] = "unspaced_v9"
+        import generation_checkpoint_deltas
+        with patch.object(generation_checkpoint_deltas, "get_generation_checkpoint_snapshot",
+                          return_value=(damaged, "0" * 64)), \
+                self.assertRaisesRegex(ValueError, "unknown output estimate"):
+            worker.get_output_source_cut_plan(str(self.output), self.text, worker.NATIVE_AUTO_QUOTE_PLAN)
+
+    def test_direct_worker_run_plans_new_and_replays_saved_layouts(self):
+        old, fresh = (len(_layout(self.text, params=_AUTO_PARAMS, count_unspaced_scripts=False)),
+                      len(_layout(self.text, params=_AUTO_PARAMS)))
+        self.assertNotEqual(old, fresh)
+        saved = self.run_worker()
+        self.assertEqual(fresh, saved["chunks_done"])
+        self.assertEqual(worker.UNSPACED_OUTPUT_ESTIMATE, saved["fingerprint"][worker.OUTPUT_ESTIMATE_KEY])
+        self.output = self.root / "saved_before.json"
+        self.checkpoint_path = worker.three_pass_checkpoint_path(str(self.output))
+        with _planned_before_3433():
+            self.assertEqual(old, self.run_worker()["chunks_done"])
+        resumed = self.run_worker()
+        self.assertEqual(old, resumed["chunks_done"])
+        self.assertNotIn(worker.OUTPUT_ESTIMATE_KEY, resumed["fingerprint"])
+
+    def test_direct_model_segmented_run_restarts_a_checkpoint_saved_before_3433(self):
+        # Without Auto quote roles a direct call reads no saved plan (as on
+        # main), so it cannot replay the old layout: it starts Step 1 again
+        # on the new one and never mixes the two.
+        with _planned_before_3433(), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(_CancelRun):
+            worker.run_three_pass(_step1_client(self.checkpoint_path, 1, []), "synthetic-local", self.text,
+                                  worker.LLMGenParams(**_PARAMS), 40000, on_exhaustion="keep",
+                                  output_path=str(self.output))
+        self.assertEqual(1, worker.load_generation_delta_checkpoint(self.checkpoint_path)["chunks_done"])
+        sent = []
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(_CancelRun):
+            worker.run_three_pass(_step1_client(self.checkpoint_path, 0, sent), "synthetic-local", self.text,
+                                  worker.LLMGenParams(**_PARAMS), 40000, on_exhaustion="keep",
+                                  output_path=str(self.output))
+        self.assertEqual(self.fresh, sent)
+        restarted = worker.load_generation_delta_checkpoint(self.checkpoint_path)
+        self.assertEqual(len(self.fresh), restarted["chunks_done"])
+        self.assertEqual(worker.UNSPACED_OUTPUT_ESTIMATE, restarted["fingerprint"][worker.OUTPUT_ESTIMATE_KEY])
+
+
+if __name__ == "__main__":
+    unittest.main()
