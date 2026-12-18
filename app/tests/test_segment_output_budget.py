@@ -627,8 +627,10 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
         self.assertTrue(tp.get_layout_output_estimate({tp.OUTPUT_ESTIMATE_KEY: tp.UNSPACED_OUTPUT_ESTIMATE}))
         for saved in (None, {}, {"relocate_source_cuts": "auto_quote_roles_bounded_splits"}):
             self.assertFalse(tp.get_layout_output_estimate(saved))
-        with self.assertRaises(ValueError):
-            tp.get_layout_output_estimate({tp.OUTPUT_ESTIMATE_KEY: "unspaced_v2"})
+        # Values that sort either side of the known one are both refused.
+        for unknown in ("unspaced_v2", "legacy", ""):
+            with self.subTest(unknown=unknown), self.assertRaisesRegex(ValueError, "unknown output estimate"):
+                tp.get_layout_output_estimate({tp.OUTPUT_ESTIMATE_KEY: unknown})
 
     def test_receipt_spec_replays_the_layout_it_was_admitted_with(self):
         import three_pass_run_spec
@@ -712,6 +714,40 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
                 self.assertTrue(refused["exceeds_output_ceiling"])
                 self.assertFalse(self._sizing(source, refused["suggested_chunk_size"])["exceeds_output_ceiling"])
 
+    def test_suggestion_steps_down_to_a_size_the_check_accepts(self):
+        # Replanned chunks run 20% longer than the size asked for, and the
+        # largest reply is a fixed share of the longest chunk: the search
+        # scales once, then steps down 100 at a time, plans every candidate
+        # fresh and on the request estimate, and stops at the 500 floor.
+        def search(settings, open_length, tokens_per_char, ceiling):
+            planned = []
+
+            def plan(source_text, candidate, params):
+                planned.append(candidate)
+                if len(planned) > 60:
+                    raise AssertionError("suggestion search does not terminate")
+                return ["x" * int(candidate["chunk_size"] * 1.2)], None, {0: None}, None
+            with patch.object(tp, "_get_three_pass_quote_plan", side_effect=plan), \
+                    patch.object(tp, "get_largest_segment_completion",
+                                 side_effect=lambda chunks, params: int(
+                                     max(len(chunk) for chunk in chunks) * tokens_per_char)):
+                size = tp.get_accepted_chunk_size("source", settings, self.params, ceiling, ["x" * open_length])
+            return size, planned
+
+        settings = {"chunk_size": 12000, "count_unspaced_scripts": False, "segment_chunks_done": 3}
+        size, planned = search(settings, 5000, 2, 4096)
+        self.assertEqual((1700, [2000, 1900, 1800, 1700]), (size, [c["chunk_size"] for c in planned]))
+        self.assertTrue(all(c["count_unspaced_scripts"] is True for c in planned))
+        # A reply exactly at the ceiling is accepted without replanning.
+        self.assertEqual((12000, []), search(settings, 2048, 2, 4096))
+        # Sizes above 30000 come down to it first.
+        size, planned = search({"chunk_size": 100000}, 50000, 0.1, 4096)
+        self.assertEqual(30000, planned[0]["chunk_size"])
+        # Nothing fits: the floor is returned.
+        size, planned = search(settings, 5000, 100, 4096)
+        self.assertEqual(500, size)
+        self.assertEqual(500, planned[-1]["chunk_size"])
+
     def test_english_sizing_is_the_same_under_either_estimate(self):
         source = "\n\n".join(['"The rain is heavy today," she said, and set the cup on the table. '
                               'He waited by the door and did not answer her.'] * 400)
@@ -728,6 +764,17 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
             with self.subTest(done=done):
                 report = self._sizing(source, 3500, profile_output_ceiling=3000, segment_chunks_done=done)
                 self.assertEqual(exceeds, report["exceeds_output_ceiling"])
+        # The chunk too large for the ceiling is still ahead: every chunk left counts.
+        ahead = "\n\n".join([english] * 2 + [self.zh * 4] + [english])
+        report = self._sizing(ahead, 3500, profile_output_ceiling=3000, segment_chunks_done=1)
+        self.assertGreater(report["chunk_count"], 2)
+        self.assertTrue(report["exceeds_output_ceiling"])
+        # Every chunk finished: nothing left to exceed the ceiling.
+        report = self._sizing(source, 3500, profile_output_ceiling=3000, segment_chunks_done=99)
+        self.assertEqual((0, False), (report["largest_predicted_completion"], report["exceeds_output_ceiling"]))
+        # Checkpoints are read from JSON, so compare the pass name by value.
+        self.assertEqual(0, tp.get_checkpoint_segmented_prefix(json.loads(
+            '{"chunks_done": 3, "diagnostic_failures": [{"pass": "segment"}]}')))
         self.assertEqual(0, tp.get_checkpoint_segmented_prefix({
             "chunks_done": 3, "diagnostic_failures": [{"pass": "segment"}]}))
         self.assertEqual(2, tp.get_checkpoint_segmented_prefix({

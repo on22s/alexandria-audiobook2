@@ -3471,7 +3471,7 @@ def get_accepted_chunk_size(source_text, settings, params, output_ceiling, open_
     starts from the model-segmented chunks of the refused layout; 500 is the
     floor.
     """
-    fresh = {**settings, "count_unspaced_scripts": True, "segment_chunks_done": 0}
+    fresh = {**settings, "count_unspaced_scripts": True}
     size = settings["chunk_size"]
     while True:
         largest = get_largest_segment_completion(open_chunks, params)
