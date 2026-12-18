@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 
 from speaker_identity import (get_normalized_speaker_label,
                               get_speaker_identity_key,
@@ -40,25 +41,9 @@ MAX_ATTEMPTS = 3
 MAX_LOGGED_REPLY_CHARS = 4096
 MAX_SOURCE_CHARS = 1_200_000    # about 300k tokens
 CAST_LISTS_DIRNAME = "cast_lists"
-_CAST_WRAPPER_CATEGORY_KEYS = frozenset({
-    "speakers", "speaker", "characters", "character", "cast", "names", "name",
-    "aliases", "alias", "roles", "role", "main", "minor", "major", "secondary",
-    "supporting", "others", "other", "misc", "miscellaneous", "groups", "group",
-    "narrators", "narrator", "people", "persons", "entries", "items", "list",
-    "results", "result", "data", "output", "actors", "voices", "protagonists",
-    "antagonists", "villains", "heroes", "extras", "unnamed", "named", "unknown",
-})
-_CAST_WRAPPER_CATEGORY_WORDS = frozenset({
-    "speakers", "characters", "cast", "names", "roles", "others", "entries", "items",
-})
-
-
-def _is_cast_wrapper_category_key(key):
-    lowered = key.strip().lower()
-    if lowered in _CAST_WRAPPER_CATEGORY_KEYS:
-        return True
-    words = lowered.replace("_", " ").replace("-", " ").split()
-    return any(word in _CAST_WRAPPER_CATEGORY_WORDS for word in words)
+_FROM_MAPPING_KEY = "_from_mapping"
+_ATTESTATION_TOKEN_RE = re.compile(r"[^\W_]+")
+_ATTESTATION_TOKEN_CACHE = {}
 
 
 def _get_cast_object(pairs):
@@ -94,7 +79,7 @@ def _get_cast_label(item):
     raise ValueError("encoded cast entry is not an object")
 
 
-def _parse_cast_value(data):
+def _parse_cast_value(data, *, mark_mapping_rows=False):
     """Validate and normalize one decoded JSON value into cast rows."""
     if isinstance(data, tuple):
         has_name_key = any(key.lower() == "name" for key, _ in data)
@@ -114,12 +99,12 @@ def _parse_cast_value(data):
                 data = lists[0][1]
             elif (len(data) >= 2
                   and len({key.lower() for key, _ in data}) == len(data)
-                  and all(not _is_cast_wrapper_category_key(key)
+                  and all(key.lower() not in ("name", "aliases")
                           and get_normalized_speaker_label(key)
                           and isinstance(value, list)
                           and all(isinstance(alias, str) for alias in value)
                           for key, value in data)):
-                data = [{"name": key, "aliases": value} for key, value in data]
+                data = [{"name": key, "aliases": value, _FROM_MAPPING_KEY: True} for key, value in data]
             else:
                 raise ValueError("ambiguous cast wrapper")
     if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
@@ -158,11 +143,12 @@ def _parse_cast_value(data):
         raise ValueError("reply is not a list of {name, aliases}")
     return [{"name": str(x["name"]).strip().upper(),
              "aliases": [str(a).strip().upper() for a in x.get("aliases") or []
-                         if get_normalized_speaker_label(a)]}
+                         if get_normalized_speaker_label(a)],
+             **({_FROM_MAPPING_KEY: True} if mark_mapping_rows and x.get(_FROM_MAPPING_KEY) else {})}
             for x in data]
 
 
-def parse_cast_list(content):
+def parse_cast_list(content, *, _mark_mapping_rows=False):
     """The JSON list from a reply, with or without a code fence; raises if there is none."""
     raw = (content or "").strip()
     fence_match = re.match(r"^```(?:json)?\s*", raw)
@@ -175,7 +161,7 @@ def parse_cast_list(content):
     pos = 0
     while True:
         value, pos = decoder.raw_decode(text, pos)
-        rows.extend(_parse_cast_value(value))
+        rows.extend(_parse_cast_value(value, mark_mapping_rows=_mark_mapping_rows))
         while pos < len(text) and text[pos].isspace():
             pos += 1
         if fenced and text.startswith("```", pos):
@@ -195,76 +181,141 @@ def parse_cast_list(content):
 
 def _is_private_dropped_alias_reason(reason):
     return (reason.startswith("not attested")
-            or reason.startswith("canonical name not attested"))
+            or reason.startswith("canonical name not attested")
+            or reason == "its character's name is not attested")
 
 
-def _is_cast_label_attested(label, source_text):
-    """True when Pass 2's attestation check accepts ``label`` in ``source_text`` (#3446)."""
+def _has_cased_letters(text):
+    return any(unicodedata.category(ch) in ("Lu", "Ll", "Lt") for ch in text)
+
+
+def _get_attestation_tokens(source_text):
+    """Return (cleaned_text, [(key, start, end)], {key: [indices]}) for whole-word lookup."""
+    hit = _ATTESTATION_TOKEN_CACHE.get(id(source_text))
+    if hit is not None and hit[0] is source_text:
+        return hit[1], hit[2], hit[3]
+    cleaned_text = remove_silent_word_characters(source_text)
+    tokens = []
+    index = {}
+    for match in _ATTESTATION_TOKEN_RE.finditer(cleaned_text):
+        key = get_speaker_identity_key(match.group())
+        if key:
+            index.setdefault(key, []).append(len(tokens))
+            tokens.append((key, match.start(), match.end()))
+    _ATTESTATION_TOKEN_CACHE.clear()
+    _ATTESTATION_TOKEN_CACHE[id(source_text)] = (source_text, cleaned_text, tokens, index)
+    return cleaned_text, tokens, index
+
+
+def _iter_label_occurrences(label_keys, tokens, index):
+    width = len(label_keys)
+    for pos in index.get(label_keys[0], ()):
+        if pos + width <= len(tokens) and all(tokens[pos + offset][0] == label_keys[offset]
+                                              for offset in range(width)):
+            yield tokens[pos][1], tokens[pos + width - 1][2]
+
+
+def _is_single_word_attested_by_mid_sentence_capital(text, spans):
+    """Open-question default: refuse single words that appear only in lowercase.
+
+    A single-word label attests outside Pass 2 only when at least one occurrence
+    starts with a capital directly after a letter, digit, comma or semicolon.
+    """
+    for start, _ in spans:
+        if not text[start:start + 1].isupper():
+            continue
+        prefix = text[max(0, start - 120):start].rstrip(" \t\r")
+        if prefix and (prefix[-1].isalnum() or prefix[-1] in ",;"):
+            return True
+    return False
+
+
+def get_cast_label_attestation(label, source_text):
+    """True when ``label`` is attested in ``source_text`` for the cast list (#3446)."""
     from pass_quality import NAME_ATTESTATION_UNATTESTED, get_name_attestation_verdict
-    from three_pass_generate import attested_new_speakers
-    if not source_text or not label:
+    cleaned_label = remove_silent_word_characters(unicodedata.normalize("NFC", (label or "").strip()))
+    if not cleaned_label or not source_text:
         return False
-    if attested_new_speakers([{"speaker": label}], set(), source_text):
+    cleaned_text, tokens, index = _get_attestation_tokens(source_text)
+    if not cleaned_text:
+        return False
+    if get_name_attestation_verdict(cleaned_label.upper(), cleaned_text, 1) != NAME_ATTESTATION_UNATTESTED:
         return True
-    return get_name_attestation_verdict(label, source_text, 1) != NAME_ATTESTATION_UNATTESTED
+    if not _has_cased_letters(cleaned_label):
+        return False
+    label_keys = [key for key in (get_speaker_identity_key(tok)
+                                  for tok in _ATTESTATION_TOKEN_RE.findall(cleaned_label)) if key]
+    if not label_keys:
+        return False
+    spans = list(_iter_label_occurrences(label_keys, tokens, index))
+    if not spans:
+        return False
+    if len(label_keys) >= 2:
+        return True
+    surfaces = {cleaned_text[start:end] for start, end in spans}
+    if any(get_name_attestation_verdict(surface.upper(), cleaned_text, 1) != NAME_ATTESTATION_UNATTESTED
+           for surface in surfaces):
+        return True
+    return _is_single_word_attested_by_mid_sentence_capital(cleaned_text, spans)
 
 
-def get_cast_attested_in_source(cast, source_text, *, prior_keys=()):
+def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=()):
     """Filter cast rows to names and aliases attested in ``source_text`` (#3446).
 
     Labels whose folded identity key is already in ``prior_keys`` (established
     in an earlier incremental window) are kept without re-requiring their
     occurrence in the current window. Unattested names are refused and
-    recorded; an attested alias is promoted only when no other row or prior
-    window claims any of the row's attested aliases, preventing silent merges.
+    recorded; a row may promote an alias as its new name (with no aliases) only
+    when exactly one distinct alias key is attested and no other row, earlier
+    window or contest claims that alias.
     """
     prior_set = set(prior_keys)
+    contested_set = set(contested)
     normalized_rows = []
-    row_keys = []
-    for item in cast:
+    claims = {}
+    for idx, item in enumerate(cast):
         name = remove_silent_word_characters(item["name"].strip().upper())
         name_key = get_speaker_identity_key(name)
+        if name_key:
+            claims.setdefault(name_key, set()).add(idx)
         aliases = []
-        keys = {name_key} if name_key else set()
         for raw_alias in item["aliases"]:
             alias = remove_silent_word_characters(raw_alias.strip().upper())
             alias_key = get_speaker_identity_key(alias)
             if not alias_key or alias_key == name_key:
                 continue
             aliases.append((alias, alias_key))
-            keys.add(alias_key)
+            claims.setdefault(alias_key, set()).add(idx)
         normalized_rows.append((item, name, name_key, aliases))
-        row_keys.append(keys)
     kept_cast, dropped_aliases, refused_names = [], [], []
-    promoted_keys = set()
     for idx, (item, name, name_key, aliases) in enumerate(normalized_rows):
         name_ok = bool(name_key) and (
             name_key in prior_set
-            or _is_cast_label_attested(name, source_text))
+            or get_cast_label_attestation(name, source_text))
+        if not name_ok:
+            refused_names.append((name, "not attested in source text"))
+            good = [(alias, alias_key) for alias, alias_key in aliases
+                    if get_cast_label_attestation(alias, source_text)]
+            good_keys = {alias_key for _, alias_key in good}
+            if len(good_keys) == 1:
+                promoted_key = next(iter(good_keys))
+                if (promoted_key not in prior_set
+                        and promoted_key not in contested_set
+                        and claims.get(promoted_key) == {idx}):
+                    kept_cast.append({**item, "name": good[0][0], "aliases": []})
+                    continue
+            for alias, _ in aliases:
+                dropped_aliases.append((alias, name, "its character's name is not attested"))
+            continue
         kept_aliases = []
         for alias, alias_key in aliases:
-            if alias_key in prior_set or _is_cast_label_attested(alias, source_text):
-                kept_aliases.append((alias, alias_key))
+            if alias_key in contested_set:
+                dropped_aliases.append((alias, name, "contested in an earlier window"))
+            elif alias_key in prior_set or get_cast_label_attestation(alias, source_text):
+                kept_aliases.append(alias)
             else:
                 dropped_aliases.append((alias, name, "not attested in source text"))
-        if name_ok:
-            kept_cast.append({**item, "name": name, "aliases": [a for a, _ in kept_aliases]})
-            continue
-        refused_names.append((name, "not attested in source text"))
-        if not kept_aliases:
-            continue
-        other_keys = set(prior_set) | promoted_keys
-        for other_idx, other_row_keys in enumerate(row_keys):
-            if other_idx != idx:
-                other_keys.update(other_row_keys)
-        if any(alias_key in other_keys for _, alias_key in kept_aliases):
-            for alias, _ in kept_aliases:
-                dropped_aliases.append(
-                    (alias, name, "canonical name not attested; alias belongs to another character"))
-            continue
-        kept_cast.append({**item, "name": kept_aliases[0][0],
-                          "aliases": [a for a, _ in kept_aliases[1:]]})
-        promoted_keys.update(alias_key for _, alias_key in kept_aliases)
+        kept_cast.append({**item, "name": name, "aliases": kept_aliases})
     return kept_cast, dropped_aliases, refused_names
 
 
@@ -456,7 +507,14 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
             retry_detail = reason
         else:
             try:
-                return parse_cast_list(content), r, attempt
+                parsed = parse_cast_list(content, _mark_mapping_rows=True)
+                if any(row.get(_FROM_MAPPING_KEY) and not get_cast_label_attestation(row["name"], text)
+                       for row in parsed):
+                    raise ValueError(
+                        "ambiguous cast wrapper: a name-to-aliases mapping whose keys are not all names in the text")
+                for row in parsed:
+                    row.pop(_FROM_MAPPING_KEY, None)
+                return parsed, r, attempt
             except (ValueError, RecursionError) as exc:
                 if isinstance(exc, json.JSONDecodeError):
                     reason = "invalid JSON"
@@ -571,11 +629,13 @@ def build_incremental_prompt(text, cast, *, instruction=INCREMENTAL_PROMPT):
             + json.dumps(cast, ensure_ascii=False) + "\n\nSOURCE WINDOW:\n" + text)
 
 
-def merge_cast_window(previous, contribution):
-    """Union established identities; drop conflicting aliases rather than ending the build (#3420)."""
+def merge_cast_window(previous, contribution, contested=frozenset()):
+    """Union established identities; drop conflicting aliases and carry contested keys (#3420)."""
     from three_pass_generate import get_cast_from_data, is_cast_alias_allowed
     if previous:
         get_cast_from_data(previous)
+    contested_in = frozenset(contested)
+    newly_contested = set()
     merged = [{"name": row["name"], "aliases": list(row["aliases"])} for row in previous]
     by_name = {row["name"]: row for row in merged}
     canonical_by_key = {get_speaker_identity_key(row["name"]): row["name"] for row in merged}
@@ -609,12 +669,13 @@ def merge_cast_window(previous, contribution):
         for raw_alias in aliases:
             alias = remove_silent_word_characters(raw_alias.strip().upper())
             alias_key = get_speaker_identity_key(alias)
-            if not alias_key or alias_key == name_key:
+            if not alias_key or alias_key == name_key or alias_key in contested_in:
                 continue
             claimants.setdefault(alias_key, set()).add(name)
     dropped_contested = set()
     for alias_key, prior_owner in prior_owner_by_key.items():
         if len(claimants.get(alias_key, ())) > 1:
+            newly_contested.add(alias_key)
             remaining = []
             for existing_alias in by_name[prior_owner]["aliases"]:
                 if get_speaker_identity_key(existing_alias) == alias_key:
@@ -632,6 +693,9 @@ def merge_cast_window(previous, contribution):
             alias_key = get_speaker_identity_key(alias)
             if not alias_key or alias_key == name_key or alias_key in existing_alias_keys:
                 continue
+            if alias_key in contested_in:
+                dropped.append((alias, name, "contested in an earlier window"))
+                continue
             if not is_cast_alias_allowed(alias, name):
                 dropped.append((alias, name, "narration, UNKNOWN and groups stay separate speakers"))
                 continue
@@ -639,6 +703,7 @@ def merge_cast_window(previous, contribution):
                 dropped.append((alias, name, "it is another character's name"))
                 continue
             if len(claimants.get(alias_key, ())) > 1:
+                newly_contested.add(alias_key)
                 if (alias_key, name) not in dropped_contested:
                     dropped.append((alias, name, "more than one character claims it"))
                     dropped_contested.add((alias_key, name))
@@ -648,7 +713,7 @@ def merge_cast_window(previous, contribution):
             alias_owner_by_key[alias_key] = name
     if merged:
         get_cast_from_data(merged)  # Safety invariant: all owners checked together.
-    return merged, dropped
+    return merged, dropped, contested_in | newly_contested
 
 
 def _get_terminal_failure(exc, discarded):
@@ -672,12 +737,14 @@ def _get_terminal_failure(exc, discarded):
 
 def request_incremental_cast(client, model, text, source_chars, max_tokens, *, limits=None,
                              report=lambda message: None, instruction=INCREMENTAL_PROMPT,
-                             refused_names_out=None):
+                             refused_names_out=None, contested_out=None):
     from llm_request_budget import (get_prompt_token_estimate, get_suspect_prompt_tokens,
                                     get_suspect_prompt_tokens_message, get_usage_count)
     from cast_list_settings import get_cast_list_settings
     get_cast_list_settings({}, incremental=True, source_chars=source_chars, max_tokens=max_tokens)
     cast, windows, dropped = [], [], []
+    contested = frozenset()
+    contested_labels = {}
     # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
     source_windows = list(iter_source_window_ranges(text, source_chars))
     count = len(source_windows)
@@ -727,11 +794,12 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         prior_keys = {get_speaker_identity_key(row["name"]) for row in cast} | {
             get_speaker_identity_key(alias) for row in cast for alias in row["aliases"]}
         contribution, unattested_aliases, unattested_names = get_cast_attested_in_source(
-            contribution, part, prior_keys=prior_keys)
+            contribution, part, prior_keys=prior_keys, contested=contested)
         for bad_alias, bad_owner, bad_reason in unattested_aliases:
-            log_malformed_cast_reply(
-                f"{bad_alias} ({bad_owner}): {bad_reason}", f"Cast window {index}/{count}",
-                attempts, MAX_ATTEMPTS, "unattested cast alias")
+            if _is_private_dropped_alias_reason(bad_reason):
+                log_malformed_cast_reply(
+                    f"{bad_alias} ({bad_owner}): {bad_reason}", f"Cast window {index}/{count}",
+                    attempts, MAX_ATTEMPTS, "unattested cast alias")
         dropped.extend(unattested_aliases)
         for bad_name, bad_reason in unattested_names:
             log_malformed_cast_reply(
@@ -742,11 +810,15 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         if refused_names_out is not None:
             refused_names_out.extend(unattested_names)
         try:
-            cast, refused = merge_cast_window(cast, contribution)
+            cast, refused, next_contested = merge_cast_window(cast, contribution, contested)
         except ValueError as exc:
             label = f"Cast window {len(windows) + 1}/{count}"
             log_malformed_cast_reply(str(exc), label, attempts, MAX_ATTEMPTS, "cast admission refused")
             raise ValueError(f"{label} has invalid names or aliases") from None
+        for bad_alias, _, bad_reason in refused:
+            if bad_reason == "more than one character claims it":
+                contested_labels.setdefault(get_speaker_identity_key(bad_alias), bad_alias)
+        contested = next_contested
         dropped.extend(refused)
         usage = getattr(response, "usage", None)
         suspect = get_suspect_prompt_tokens(messages, usage)
@@ -764,6 +836,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                         **({"prompt_tokens_suspect": True,
                             "prompt_tokens_estimate": suspect["prompt_tokens_estimate"]}
                            if suspect else {})})
+    if contested_out is not None:
+        contested_out.update(contested_labels)
     return cast, windows, dropped
 
 
@@ -879,6 +953,7 @@ def main(argv=None):
     print(f"Building a cast list from {len(text):,} characters"
           + (" (manual mode: paste the request into your model)" if manual else ""), flush=True)
     windows, dropped, refused_names = [], [], []
+    contested_aliases = {}
     response = None
     attempts = 0
     whole_book_prompt = None
@@ -900,7 +975,7 @@ def main(argv=None):
                 client, llm.get("model_name"), text, settings["source_chars"], settings["max_tokens"],
                 limits=limits, report=lambda message: print(message, flush=True),
                 instruction=prompt_settings["incremental_prompt"],
-                refused_names_out=refused_names)
+                refused_names_out=refused_names, contested_out=contested_aliases)
         else:
             whole_book_prompt = prompt_settings["whole_book_prompt"] + text
             cast, response, attempts = request_cast_list(
@@ -984,6 +1059,9 @@ def main(argv=None):
     if refused_names:
         provenance["refused_names"] = [
             {"name": name, "reason": reason} for name, reason in refused_names]
+    if contested_aliases:
+        provenance["contested_aliases"] = [
+            {"key": key, "label": label} for key, label in sorted(contested_aliases.items())]
     def require_current_source():
         current, _ = get_prepared_source(args.source, args.strip_front_matter,
                                          expected_source_sha256=source_sha256)
@@ -1023,11 +1101,13 @@ def main(argv=None):
     # A later window or the final validation can still refuse these labels.
     if refused_names:
         print(f"Refused {len(refused_names)} unattested cast name(s).")
-    private_dropped = [row for row in dropped if _is_private_dropped_alias_reason(row[2])]
+    refused_name_set = {name for name, _ in refused_names}
+    private_dropped = [row for row in dropped
+                       if _is_private_dropped_alias_reason(row[2]) or row[1] in refused_name_set]
     if private_dropped:
         print(f"Dropped {len(private_dropped)} unattested cast alias(es).")
     for alias, name, reason in dropped:
-        if not _is_private_dropped_alias_reason(reason):
+        if not _is_private_dropped_alias_reason(reason) and name not in refused_name_set:
             print(f"Dropped alias {alias} from {name}: {reason}.")
     print(f"Cast list: {len(cast)} characters -> {os.path.basename(args.out)}")
     return 0

@@ -80,11 +80,11 @@ class CastAttestationTests(unittest.TestCase):
              ("HE", "not attested in source text"),
              ("MAIN", "not attested in source text")],
             refused)
-        # Reuses Pass 2's attested_new_speakers (Russian inflection attested via Pass 2).
+        # Reuses Pass 2's get_name_attestation_verdict (Russian inflection attested via Pass 2).
         cyrillic_source = "С Александрой поговорили. С Александрой согласились. С Александрой ушли."
         cyrillic_reply = [{"name": "АЛЕКСАНДРА", "aliases": []}]
-        with patch("three_pass_generate.attested_new_speakers",
-                   wraps=__import__("three_pass_generate").attested_new_speakers) as spy:
+        with patch("pass_quality.get_name_attestation_verdict",
+                   wraps=__import__("pass_quality").get_name_attestation_verdict) as spy:
             kept_ru, _, refused_ru = cast_list.get_cast_attested_in_source(cyrillic_reply, cyrillic_source)
         self.assertGreaterEqual(spy.call_count, 1)
         self.assertEqual([{"name": "АЛЕКСАНДРА", "aliases": []}], kept_ru)
@@ -162,8 +162,8 @@ class CastAttestationTests(unittest.TestCase):
         self.assertEqual([{"name": "BRADDOCKS", "aliases": ["HENRY"]}], kept)
         self.assertEqual([("MRS. BRADDLOCKS", "not attested in source text")], refused)
         self.assertEqual(
-            [("BRADDOCKS", "MRS. BRADDLOCKS", "canonical name not attested; alias belongs to another character"),
-             ("ELIZABETH", "MRS. BRADDLOCKS", "canonical name not attested; alias belongs to another character")],
+            [("BRADDOCKS", "MRS. BRADDLOCKS", "its character's name is not attested"),
+             ("ELIZABETH", "MRS. BRADDLOCKS", "its character's name is not attested")],
             dropped)
         # Also refuses promotion when the attested alias belongs to an earlier window (prior_keys).
         kept_inc, dropped_inc, refused_inc = cast_list.get_cast_attested_in_source(
@@ -174,7 +174,7 @@ class CastAttestationTests(unittest.TestCase):
         self.assertEqual([], kept_inc)
         self.assertEqual([("MRS. BRADDLOCKS", "not attested in source text")], refused_inc)
         self.assertEqual(
-            [("BRADDOCKS", "MRS. BRADDLOCKS", "canonical name not attested; alias belongs to another character")],
+            [("BRADDOCKS", "MRS. BRADDLOCKS", "its character's name is not attested")],
             dropped_inc)
 
     def test_established_canonical_name_can_gain_new_alias_in_later_window(self):
@@ -203,7 +203,7 @@ class CastReplyShapeAndRetryTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 cast_list.parse_cast_list(json.dumps(bad))
 
-    def test_name_to_aliases_mapping_parses_and_category_wrappers_are_refused(self):
+    def test_name_to_aliases_mapping_parses_and_duplicate_keys_are_refused(self):
         raw = json.dumps({
             "ANNE ELLIOT": ["ANNE", "MISS ELLIOT"],
             "CAPTAIN WENTWORTH": ["WENTWORTH"],
@@ -216,15 +216,6 @@ class CastReplyShapeAndRetryTests(unittest.TestCase):
             cast_list.parse_cast_list(raw))
         with self.assertRaisesRegex(ValueError, "ambiguous cast wrapper"):
             cast_list.parse_cast_list('{"ALICE": ["A"], "alice": ["B"]}')
-        # Category-keyed objects are refused as ambiguous wrappers, not read as name->aliases.
-        for category_obj in (
-            {"SPEAKERS": ["ALICE", "BOB"], "OTHERS": ["CAROL"]},
-            {"MAIN": ["ALICE", "BOB"], "MINOR": ["CAROL"]},
-            {"CHARACTERS": ["ALICE"], "NAMES": ["BOB"]},
-            {"CAST": ["ALICE"], "ROLES": ["BOB"]},
-        ):
-            with self.subTest(category_obj=category_obj), self.assertRaisesRegex(ValueError, "ambiguous cast wrapper"):
-                cast_list.parse_cast_list(json.dumps(category_obj))
         # Single-key category wrapper still unwraps as main did.
         self.assertEqual(
             [{"name": "ALICE", "aliases": []}],
@@ -293,42 +284,47 @@ class CastConflictAndOversizedParagraphTests(unittest.TestCase):
     def test_duplicate_canonical_name_in_window_merges_without_failing(self):
         contribution = [{"name": "JANE BENNET", "aliases": ["JANE"]},
                         {"name": "JANE BENNET", "aliases": ["MISS BENNET"]}]
-        merged, dropped = cast_list.merge_cast_window([], contribution)
+        merged, dropped, contested = cast_list.merge_cast_window([], contribution)
         self.assertEqual([{"name": "JANE BENNET", "aliases": ["JANE", "MISS BENNET"]}], merged)
         self.assertEqual([], dropped)
+        self.assertEqual(frozenset(), contested)
 
     def test_duplicate_alias_ownership_drops_conflict_from_both_and_keeps_cast(self):
         # Cross-window duplicate alias ownership drops from BOTH established and new claimants.
         prev = [{"name": "BRADDOCKS", "aliases": ["HENRY"]}]
-        merged, dropped = cast_list.merge_cast_window(prev, [{"name": "COHN", "aliases": ["HENRY"]}])
+        merged, dropped, contested = cast_list.merge_cast_window(prev, [{"name": "COHN", "aliases": ["HENRY"]}])
         self.assertEqual([{"name": "BRADDOCKS", "aliases": []}, {"name": "COHN", "aliases": []}], merged)
         self.assertEqual(
             [("HENRY", "BRADDOCKS", "more than one character claims it"),
              ("HENRY", "COHN", "more than one character claims it")],
             dropped)
+        self.assertEqual(frozenset({"henry"}), contested)
         # Same-window duplicate alias ownership drops from both claimants
-        same_merged, same_dropped = cast_list.merge_cast_window(
+        same_merged, same_dropped, same_contested = cast_list.merge_cast_window(
             [], [{"name": "BRADDOCKS", "aliases": ["HENRY"]}, {"name": "COHN", "aliases": ["HENRY"]}])
         self.assertEqual([{"name": "BRADDOCKS", "aliases": []}, {"name": "COHN", "aliases": []}], same_merged)
         self.assertEqual(2, len(same_dropped))
+        self.assertEqual(frozenset({"henry"}), same_contested)
 
     def test_alias_colliding_with_canonical_name_drops_alias_in_both_directions(self):
         # Cross-window: alias collides with established canonical name
         prev = [{"name": "MADAME LEBRUN", "aliases": []}]
-        merged, dropped = cast_list.merge_cast_window(
+        merged, dropped, contested = cast_list.merge_cast_window(
             prev, [{"name": "MADAME PONTELLIER", "aliases": ["MADAME LEBRUN"]}])
         self.assertEqual(
             [{"name": "MADAME LEBRUN", "aliases": []}, {"name": "MADAME PONTELLIER", "aliases": []}],
             merged)
         self.assertEqual([("MADAME LEBRUN", "MADAME PONTELLIER", "it is another character's name")], dropped)
+        self.assertEqual(frozenset(), contested)
         # Same-window: row 1 claims row 2's canonical name as an alias
-        same_merged, same_dropped = cast_list.merge_cast_window(
+        same_merged, same_dropped, same_contested = cast_list.merge_cast_window(
             [], [{"name": "MRS. JOHN DASHWOOD", "aliases": ["MRS. DASHWOOD"]},
                  {"name": "MRS. DASHWOOD", "aliases": []}])
         self.assertEqual(
             [{"name": "MRS. JOHN DASHWOOD", "aliases": []}, {"name": "MRS. DASHWOOD", "aliases": []}],
             same_merged)
         self.assertEqual([("MRS. DASHWOOD", "MRS. JOHN DASHWOOD", "it is another character's name")], same_dropped)
+        self.assertEqual(frozenset(), same_contested)
 
     def test_oversized_paragraph_splits_cleanly_without_refusing_book(self):
         sentence = "Elizabeth Bennet spoke with calm resolve. "

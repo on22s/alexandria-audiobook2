@@ -69,11 +69,12 @@ class IncrementalCastTests(unittest.TestCase):
     def test_merge_preserves_prior_aliases_and_is_idempotent(self):
         prior = ALICE + BOB
         addition = [{'name': 'THE PILOT', 'aliases': ['CAPTAIN ALICE']}]
-        merged, dropped = cast_list.merge_cast_window(prior, addition)
+        merged, dropped, contested = cast_list.merge_cast_window(prior, addition)
         self.assertEqual(ALICE + BOB, prior)
         self.assertEqual(['THE PILOT', 'CAPTAIN ALICE'], merged[0]['aliases'])
-        self.assertEqual((merged, []), cast_list.merge_cast_window(merged, addition))
+        self.assertEqual((merged, [], frozenset()), cast_list.merge_cast_window(merged, addition))
         self.assertEqual([], dropped)
+        self.assertEqual(frozenset(), contested)
 
     def test_generated_merge_sequences_preserve_every_nonconflicting_identity(self):
         rng = random.Random(1931)
@@ -84,30 +85,34 @@ class IncrementalCastTests(unittest.TestCase):
             accumulated = []
             for contribution in contributions:
                 before = json.loads(json.dumps(accumulated))
-                accumulated, dropped = cast_list.merge_cast_window(accumulated, contribution)
+                accumulated, dropped, contested = cast_list.merge_cast_window(accumulated, contribution)
                 self.assertEqual([], dropped)
+                self.assertEqual(frozenset(), contested)
                 self.assertEqual(before, accumulated[:-1])
-                self.assertEqual((accumulated, []), cast_list.merge_cast_window(accumulated, contribution))
+                self.assertEqual((accumulated, [], frozenset()), cast_list.merge_cast_window(accumulated, contribution))
             parsed = get_cast_from_data(accumulated)
             self.assertEqual(len(contributions), len(parsed['names']))
             self.assertEqual(len(contributions), len(parsed['alias_to_name']))
             conflict = [{'name': 'ANOTHER PERSON', 'aliases': [accumulated[0]['aliases'][0]]}]
-            merged_conflict, conflict_dropped = cast_list.merge_cast_window(accumulated, conflict)
+            merged_conflict, conflict_dropped, conflict_contested = cast_list.merge_cast_window(accumulated, conflict)
             self.assertEqual(len(accumulated) + 1, len(merged_conflict))
             self.assertEqual([], merged_conflict[0]['aliases'])
             self.assertEqual([], merged_conflict[-1]['aliases'])
             self.assertEqual(2, len(conflict_dropped))
+            self.assertEqual(1, len(conflict_contested))
 
     def test_conflicting_alias_claims_drop_alias_rather_than_merge_people(self):
-        merged, dropped = cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['THE PILOT']}])
+        merged, dropped, contested = cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['THE PILOT']}])
         self.assertEqual([{'name': 'ALICE', 'aliases': []}, {'name': 'BOB', 'aliases': []}], merged)
         self.assertEqual(
             [('THE PILOT', 'ALICE', 'more than one character claims it'),
              ('THE PILOT', 'BOB', 'more than one character claims it')],
             dropped)
-        merged, dropped = cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['NARRATOR', 'UNKNOWN']}])
+        self.assertEqual(frozenset({'thepilot'}), contested)
+        merged, dropped, contested = cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['NARRATOR', 'UNKNOWN']}])
         self.assertEqual(ALICE + [{'name': 'BOB', 'aliases': []}], merged)
         self.assertEqual(2, len(dropped))
+        self.assertEqual(frozenset(), contested)
 
     def test_each_window_receives_entire_prior_roster_and_budget(self):
         text = 'Alice, The Pilot.\n\nWait.\n\nBob, The Cook.\n\n'
@@ -760,9 +765,10 @@ class IncrementalCastTests(unittest.TestCase):
             self.assertFalse(partial.exists())
 
     def test_merge_drops_alias_matching_an_established_canonical_name(self):
-        merged, dropped = cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['ALICE']}])
+        merged, dropped, contested = cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['ALICE']}])
         self.assertEqual(ALICE + [{'name': 'BOB', 'aliases': []}], merged)
         self.assertEqual([('ALICE', 'BOB', "it is another character's name")], dropped)
+        self.assertEqual(frozenset(), contested)
 
     def test_invalid_reply_shapes_are_rejected(self):
         for data in ([{'name': 4}], [{'name': 'A', 'aliases': 'B'}], [{'name': 'A', 'aliases': [5]}]):

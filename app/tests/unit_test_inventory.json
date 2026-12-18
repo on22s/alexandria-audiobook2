@@ -3228,7 +3228,7 @@
     , "tests.test_cast_list_names_conflicts.CastConflictAndOversizedParagraphTests.test_oversized_paragraph_splits_cleanly_without_refusing_book"
     , "tests.test_cast_list_names_conflicts.CastReplyShapeAndRetryTests.test_flat_alternating_name_and_alias_list_parses"
     , "tests.test_cast_list_names_conflicts.CastReplyShapeAndRetryTests.test_malformed_json_retry_names_parse_error_without_leaking_reply"
-    , "tests.test_cast_list_names_conflicts.CastReplyShapeAndRetryTests.test_name_to_aliases_mapping_parses_and_category_wrappers_are_refused"
+    , "tests.test_cast_list_names_conflicts.CastReplyShapeAndRetryTests.test_name_to_aliases_mapping_parses_and_duplicate_keys_are_refused"
     , "tests.test_cast_list_names_conflicts.CastReplyShapeAndRetryTests.test_single_bare_cast_object_parses"
     , "tests.test_cast_list_names_conflicts.CastReplyShapeAndRetryTests.test_two_json_values_and_json_followed_by_text_parse"
   ]
@@ -3272,6 +3272,24 @@
     , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_selected_incremental_preset_keeps_partial_results_separate"
     , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_selected_whole_book_prompt_and_provenance_reach_cli"
     , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_whole_book_prompt_budget_refuses_before_model_and_preserves_cast"
+  ]
+  , "test_cast_round3_design": [
+    "tests.test_cast_round3_design.CastRound3AttestationTests.test_frozen_attestation_table"
+    , "tests.test_cast_round3_design.CastRound3AttestationTests.test_lowercase_only_single_word_is_refused_by_default"
+    , "tests.test_cast_round3_design.CastRound3AttestationTests.test_prior_keys_exempt_established_labels_in_later_window"
+    , "tests.test_cast_round3_design.CastRound3AttestationTests.test_quote_initial_single_word_capital_is_refused"
+    , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_contested_alias_does_not_strip_other_aliases_of_either_claimant"
+    , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_contested_aliases_persist_across_windows_without_mutating_input"
+    , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_frozen_promotion_cases"
+    , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_incremental_passes_prior_keys_to_attestation"
+    , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_prior_window_or_contested_alias_is_never_promoted"
+    , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_refused_row_aliases_are_recorded_as_dropped"
+    , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_self_alias_does_not_stop_row"
+    , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_three_window_contested_alias_end_to_end_incremental_and_provenance"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_frozen_mapping_shape_table_through_request_cast_list"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_refused_names_and_unattested_row_aliases_never_print_to_stdout"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_second_fenced_block_is_refused"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_single_key_wrappers_still_unwrap_and_invalid_objects_raise_value_error"
   ]
   , "test_casting_api": [
     "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
