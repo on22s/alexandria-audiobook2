@@ -10540,6 +10540,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_single_pause_needs_a_real_opener_and_one_paragraph"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_spaced_dash_pause_beside_another_pause_keeps_its_space"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_speech_opened_by_or_around_an_elided_looking_word_keeps_the_main_reading"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_speech_running_far_into_the_next_chunk_keeps_the_main_reading"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_speech_that_closes_after_its_pause_keeps_the_main_reading"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_speech_that_may_still_close_keeps_the_main_reading"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_accepts_folded_marks_but_needs_the_actual_half"

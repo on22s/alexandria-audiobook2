@@ -2703,16 +2703,19 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_pause_bounds_read_only_the_neighbouring_chunks(self):
         # #3322 (score6 L1, L2): the chunk's first paragraph may continue the previous chunk unless that
-        # chunk ends with a blank line; the last paragraph may run on into a next chunk that holds a
-        # single-quote mark within one quote's reach, and a chunk that ends with a blank line may be
-        # followed by a reopened paragraph.
+        # chunk ends with a paragraph end; the last paragraph may run on into a next chunk that holds a
+        # single-quote mark anywhere in its first paragraph (score8 R1: however far in), and a chunk that
+        # ends with a paragraph end may be followed by a reopened paragraph. A lone U+2029 ends no
+        # paragraph on either side (score8 L3), as for the scanner.
         text, ended = "Give ‘em a hand.", "Give ‘em a hand.\n\n"
         for before, chunk, after, expected in (
                 ("", text, "", (False, False)),
                 (" \n ", text, "", (False, False)),
                 (None, text, None, (False, False)),
                 ("He sat.\n\n", text, "", (False, False)),
-                ("He sat.\u2029", text, "", (False, False)),
+                ("He sat.\u2029\u2029", text, "", (False, False)),
+                ("He sat.\u2029", text, "", (True, False)),
+                ("He sat.\u2029 ", text, "", (True, False)),
                 ("He sat.", text, "", (True, False)),
                 ("He sat.\n", text, "", (True, False)),
                 ("He said, ‘Wait", text, "", (True, False)),
@@ -2721,13 +2724,53 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("", text, "again.' He nodded.", (False, True)),
                 ("", text, "again′ he said.", (False, True)),
                 ("", text, "a" * 499 + "’", (False, True)),
-                ("", text, "a" * 500 + "’", (False, False)),
+                ("", text, "a" * 500 + "’", (False, True)),
+                ("", text, "a" * 3000 + "’", (False, True)),
+                ("", text, "a" * 900 + "\u2029and that was all.’", (False, True)),
+                ("", text, "a" * 10 + ".\n\nThen she came back.’", (False, False)),
+                ("", text, "a" * 10 + ".\u2029\u2029Then she came back.’", (False, False)),
+                ("", text + "\u2029", "again.’ He nodded.", (False, True)),
+                ("", text + "\u2029", "Then she came back.", (False, False)),
+                ("", text + "\u2029\u2029", "again.’ He nodded.", (False, False)),
                 ("", ended, "‘Then she came back.’", (False, True)),
                 ("", ended, "  'Then she came back.'", (False, True)),
                 ("", ended, "Then she came back.’", (False, False)),
                 ("", ended, "", (False, False))):
             with self.subTest(before=before, chunk=chunk, after=after):
                 self.assertEqual(pq._get_pause_bounds(before, chunk, after), expected)
+        # the scanner's own span bound reads a lone U+2029 the same way
+        speech = "‘Wait here.\u2029and go now.’ He left."
+        self.assertEqual(pq._single_quote_span_limit(speech, 0), len(speech))
+        self.assertEqual(pq._single_quote_span_limit(speech.replace("\u2029", "\u2029\u2029"), 0), 11)
+        self.assertEqual(pq._single_quote_span_limit(speech.replace("\u2029", "\n\n"), 0), 11)
+
+    def test_speech_running_far_into_the_next_chunk_keeps_the_main_reading(self):
+        # #3322 score8 R1: `‘em`/`‘n` that opens speech (dialect, a stammer, Portuguese) running past the
+        # cut, its curly closer k characters into the next chunk, also past one quote's reach (the 495-
+        # character edge on each side). The outer speech, the pause spoken and the whole line narrated keep
+        # main's verdict: live, counted and verified only. Score8 L3 adds a lone U+2029 inside the chunk
+        # between another opener and `give ‘em`.
+        filler = ("we waited by the gate, and then we waited by the road, and the light went down over the hills "
+                  "while the dogs barked at nothing at all, ") * 8
+        cases = []
+        for lead, start in (("he shouted", "em lads are coming up the lane."), ("He stammered", "n no, not now."),
+                            ("Ela respondeu", "em casa, claro.")):
+            for body, k in itertools.product(("…?", "— …"), (100, 493, 494, 495, 496, 900)):
+                head = f"{lead} ‘{start} She asked"
+                cases.append(([f"{head} ‘{body}’ and left", f"{filler[:k]}and that was all.’ He nodded."],
+                              [*narrated(lead), spoken(f"{start} She asked ‘{body}’ and left")],
+                              [*narrated(head), spoken(body), *narrated("and left")]))
+        for body, k in itertools.product(("…?", "— …"), (100, 900)):
+            speech = f"Wait here.\u2029and give ‘em a hand. She asked ‘{body}’ and left"
+            cases.append(([f"He said, ‘{speech}", f"{filler[:k]}and that was all.’ He nodded."],
+                          [*narrated("He said,"), spoken(speech)],
+                          [*narrated("He said,"), spoken("Wait here."), *narrated("and give ‘em a hand. She asked"),
+                           spoken(body), *narrated("and left")]))
+        for chunks, outer, paused in cases:
+            after = [spoken(chunks[1].rsplit(".’", 1)[0] + "."), *narrated("He nodded.")]
+            for rows, system in itertools.product((outer, paused, narrated(chunks[0])), (False, True)):
+                with self.subTest(chunks=chunks, rows=rows, system=system):
+                    self.assertEqual(self.get_recovery_bits(chunks, [rows, after], 0, system), "10101")
 
     def test_elision_decision_names_each_ambiguous_pairing(self):
         # #3322: one decision per chunk. Only the mark's own word is evidence: `em` or `n` in lower case
@@ -2889,7 +2932,24 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("give ‘em all ‘…?’\n\n", False, False, ["‘…?’"]),
                 # another unpaired opener beside the word, and a word that pairs with a closer
                 ("‘Go,’ he said. give ‘em she ‘em ‘…?’", False, False, []),
-                ("Give ‘em room,’ she said. She turned. ‘…?’ He left.", False, False, [])):
+                ("Give ‘em room,’ she said. She turned. ‘…?’ He left.", False, False, []),
+                # only words before the pause in its paragraph count (fermut 3598)
+                ("‘…?’ and left.\n\nGive ‘em a hand.", False, False, []),
+                # a glued closer after the pause, in a later paragraph, is no flaw (fermut 3580)
+                ("rock ‘n’ roll. ‘…?’ and left.\n\nRain fell.’Then she went.", False, False, ["‘…?’"]),
+                ("rock ‘n’ roll. ‘…?’ and left.\n\nRain fell.’Then she went.", False, True, ["‘…?’"]),
+                # another opener after the pause, in a later paragraph, is no other reading (fermut 3607)
+                ("rock ‘n’ roll. ‘…?’ and left.\n\nHe said ‘Wait.", False, False, ["‘…?’"]),
+                ("rock ‘n’ roll. ‘…?’ and left.\n\nHe said ‘Wait.", True, False, []),
+                # a lone U+2029 starts no paragraph: speech opened before it, or carried in, may hold the
+                # pause (score8 L3); a blank line or a doubled U+2029 does start one
+                ("He said, ‘Wait here.\u2029and give ‘em a hand. She asked ‘…?’ and left.", False, False, []),
+                ("He said, ‘Wait here.\u2029\u2029and give ‘em a hand. She asked ‘…?’ and left.", False, False,
+                 ["‘…?’"]),
+                ("He said, ‘Wait here.\n\nand give ‘em a hand. She asked ‘…?’ and left.", False, False, ["‘…?’"]),
+                ("Rain.\u2029Give ‘em a hand. ‘…?’", True, False, []),
+                ("Rain.\u2029Give ‘em a hand. ‘…?’", False, False, ["‘…?’"]),
+                ("Rain.\n\nGive ‘em a hand. ‘…?’", True, False, ["‘…?’"])):
             with self.subTest(text=text, opened=opened, open_end=open_end):
                 self.assertEqual(pq._get_pause_elisions(text, opened, open_end),
                                  frozenset(at(text, pause) for pause in pauses))

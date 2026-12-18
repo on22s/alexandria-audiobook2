@@ -799,16 +799,23 @@ def _walk_possessive_continuation(text, index, opener, limit, ambiguous, memo):
     return _contains_paired_quote_cached(text, index + 1, later, memo)
 
 
+def _iter_single_quote_paragraph_ends(text, start=0, stop=None):
+    """Yield each break in `text[start:stop]` that ends a paragraph for single-quoted speech.
+
+    A printed blank line ends one. A single paragraph separator (U+2029) does
+    not: it may occur inside one closed speech (#2568, #2862). The scanner and
+    the #3322 pause bounds share this one rule.
+    """
+    return (match for match in _BLANK_LINE.finditer(text, start, len(text) if stop is None else stop)
+            if match.group() != "\u2029")
+
+
 def _single_quote_span_limit(text, index):
     """The end bound for a span opened at `index` (#2331)."""
     limit = min(index + _SINGLE_QUOTE_MAX_SPAN + 1, len(text))
     # Bound the paragraph search too: an unbounded search rescanned the rest
     # of a quote-heavy chunk for every opener (#2331 review 2).
-    paragraph = _BLANK_LINE.search(text, index + 1, limit)
-    # A printed blank line bounds the scan. A single paragraph separator
-    # may occur inside one closed speech (#2568, #2862).
-    while paragraph and paragraph.group() == "\u2029":
-        paragraph = _BLANK_LINE.search(text, paragraph.end(), limit)
+    paragraph = next(_iter_single_quote_paragraph_ends(text, index + 1, limit), None)
     return paragraph.start() if paragraph else limit
 
 
@@ -3502,16 +3509,19 @@ _SINGLE_QUOTE_MARK = re.compile("['‘’′‛]")
 def _get_pause_bounds(before, text, after):
     """-> (opened, open_end): may speech run into the chunk's first paragraph, or on past its last one?
 
-    `opened` when the previous chunk does not end with a blank line. `open_end` when the next chunk may close speech left
-    open in the last paragraph (a single-quote mark within one quote's reach)
-    or, after a blank line, reopens it with a single opener.
+    `opened` when the previous chunk does not end with a paragraph end. `open_end` when the next chunk may close speech
+    left open in the last paragraph (a single-quote mark anywhere in the next
+    chunk's first paragraph, however far in: score8 R1) or, after a paragraph
+    end, reopens it with a single opener. A lone U+2029 is no paragraph end
+    here, as for the scanner.
     """
     before, after = before or "", after or ""
-    opened = bool(before.strip()) and not _BLANK_LINE.search(before, len(before.rstrip()))
-    if _BLANK_LINE.search(text, len(text.rstrip())):
+    opened = bool(before.strip()) and next(_iter_single_quote_paragraph_ends(before, len(before.rstrip())), None) is None
+    if next(_iter_single_quote_paragraph_ends(text, len(text.rstrip())), None):
         open_end = after.lstrip()[:1] in _SINGLE_QUOTE_OPEN_CLOSE
     else:
-        open_end = re.search("['‘’′‛]", after[:_SINGLE_QUOTE_MAX_SPAN]) is not None
+        first = next(_iter_single_quote_paragraph_ends(after), None)
+        open_end = _SINGLE_QUOTE_MARK.search(after, 0, first.start() if first else len(after)) is not None
     return opened, open_end
 
 
@@ -3541,8 +3551,8 @@ def _get_pause_elisions(text, opened=False, open_end=False):
     its paragraph (a closer, also one the scanner refuses: straight, prime,
     a footnote digit; or a quote that crosses the pause), when the paragraph
     may run on into the next chunk (`open_end`), and when the next paragraph
-    reopens with a single opener. A lone paragraph separator (U+2029) does not
-    end the paragraph here, as for the scanner.
+    reopens with a single opener. A lone paragraph separator (U+2029) neither
+    starts nor ends a paragraph here, as for the scanner.
     A pause whose closer the scanner would not close (`‘…?’s`) is no pause here.
     """
     pauses = sorted({(m.start(), m.start() + len(m[1]) + 1)
@@ -3582,9 +3592,8 @@ def _get_pause_elisions(text, opened=False, open_end=False):
     openers = [m.start() for m in re.finditer("['‘]", masked) if _is_single_quote_opener(masked, m.start())]
     words = [position for position in openers if _LOCAL_ELISION.match(text, position)]
     glued = [m.start() for m in _GLUED_SINGLE_CLOSER.finditer(masked)]
-    blanks = list(_BLANK_LINE.finditer(text))
-    breaks = [m.end() for m in blanks]
-    ends = [m for m in blanks if m.group() != "\u2029"]
+    ends = list(_iter_single_quote_paragraph_ends(text))
+    breaks = [m.end() for m in ends]
     for start, end in pauses:
         if text[start] != "‘":
             # A curly elided word cannot pair with a straight pause's closer.
