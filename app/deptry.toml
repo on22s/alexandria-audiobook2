@@ -1,0 +1,126 @@
+# deptry 0.25.1 configuration (#3425). Run from app/ with app's interpreter:
+#     python -m deptry . --config deptry.toml
+# deptry reads [tool.deptry] from the file --config names. A separate file keeps
+# app/ free of a pyproject.toml that other tools would pick up.
+#
+# This file describes the FULL scan: app code and app/experiments against
+# requirements.txt, requirements-qwen.txt and requirements-experiments.txt.
+# deptry_check.py also runs a PRODUCTION scan derived from it: experiments
+# excluded, requirements-experiments.txt dropped, DEP002 off (the full scan
+# owns DEP002). So production code that imports an experiments-only package
+# is still reported. Every ignore below has a reason. DEP001 (missing) and
+# DEP003 (transitive) stay live for every package not named here.
+[tool.deptry]
+requirements_files = [
+    "requirements.txt",
+    "requirements-qwen.txt",
+    "requirements-experiments.txt",
+]
+requirements_files_dev = [
+    "requirements-test.txt",
+    "requirements-lint.txt",
+    "requirements-fuzz.txt",
+    "requirements-apifuzz.txt",
+    "requirements-mutation.txt",
+    "requirements-mutation-changed.txt",
+    "requirements-fixtures.txt",
+    "requirements-security.txt",
+]
+extend_exclude = [
+    # Fixture trees are test data, not code that runs.
+    "tests/fixtures",
+    # Gate scripts run in CI with their own requirements-security.txt and
+    # requirements-lint.txt installs; they are not part of the app.
+    "bandit_gate\\.py",
+    "pyflakes_baseline\\.py",
+    # This check's own runner; it reads TOML with tomli, which comes with
+    # deptry from requirements-test.txt.
+    "deptry_check\\.py",
+]
+
+# Modules that live in this repository and reach sys.path at run time (repo
+# root, app/experiments or tools/voice_lab), not packages from an index.
+known_first_party = [
+    "alexandria_alignment",
+    "alexandria_file_lock",
+    "alexandria_zip_publication",
+    "app_venv",
+    "gpu_stats",
+    "voice_profiler",
+    "asr_backends",
+    "ctc_text_boundary",
+    "discover_foreign_terms",
+    "kokoro_fetch",
+    "library_voice_fidelity",
+    "lora_serving_eval",
+    "pitch_quality_probe",
+    "provenance",
+    "retrain_honest",
+    "voice_compare_view",
+]
+
+[tool.deptry.package_module_name_map]
+# The distribution name differs from the import name.
+praat-parselmouth = "parselmouth"
+# Imported inside the probe source qwen_runtime.py runs in the Qwen interpreter.
+nvidia-ml-py = "pynvml"
+cuda-bindings = "cuda"
+# Named here too so the mapping holds where the package is not installed.
+scikit-learn = "sklearn"
+beautifulsoup4 = "bs4"
+
+[tool.deptry.per_rule_ignores]
+DEP001 = [
+    # The DEP003 platform packages below, reported as DEP001 instead when the
+    # scanning environment lacks them (the CI scan installs no qwen-tts,
+    # triton or llama_cpp).
+    "torch",
+    "torchaudio",
+    "triton",
+    "qwen_tts",
+    "llama_cpp",
+    # Optional backends behind an ImportError guard, never in requirements.txt:
+    # argostranslate (translated_edition.py reports "not available"),
+    "argostranslate",
+    # mlx and mlx_audio (Apple only, installed from root requirements-mlx.txt
+    # by install.js on macOS; mlx_tts_worker.py runs only there),
+    "mlx",
+    "mlx_audio",
+    # booknlp (experiments/booknlp_baseline.py, a one-off baseline).
+    "booknlp",
+]
+DEP002 = [
+    # Security floors for transitive dependencies (requirements.txt says so).
+    "urllib3",
+    "anyio",
+    "msgpack",
+    "multidict",
+    "fsspec",
+    # Pinned so qwen-tts's unpinned gradio cannot drift (#2710).
+    "gradio",
+    # Loaded by name at run time: spacy.load("en_core_web_sm") and
+    # SudachiPy's dictionary lookup.
+    "en_core_web_sm",
+    "sudachidict_core",
+    # Used by tools/voice_lab and the root preparer, outside app/.
+    "seaborn",
+    "umap-learn",
+    "mutagen",
+    # FastAPI imports it to parse form uploads.
+    "python-multipart",
+    # requirements-qwen.txt: imported only inside the probe source string in
+    # qwen_runtime.py, which deptry does not parse.
+    "nvidia-ml-py",
+    "cuda-bindings",
+]
+DEP003 = [
+    # Installed per platform by torch.js and install.js, never from
+    # requirements.txt (see its header): a PyPI torch breaks ROCm machines.
+    "torch",
+    "torchaudio",
+    "triton",
+    "qwen_tts",
+    # The HIP build comes from llama_cpp.js; the PyPI wheel is CPU-only
+    # (requirements.txt says why it is not listed).
+    "llama_cpp",
+]

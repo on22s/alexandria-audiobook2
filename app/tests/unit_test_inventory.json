@@ -5470,6 +5470,14 @@
     "tests.test_delivery_review_js.DeliveryReviewJsTests.test_decline_failed_flush_and_stale_response_do_not_start_or_paint_old_book"
     , "tests.test_delivery_review_js.DeliveryReviewJsTests.test_native_list_retry_snapshot_and_owned_cancel_then_refresh"
   ]
+  , "test_deptry_config": [
+    "tests.test_deptry_config.DeptryConfigTests.test_config_must_name_the_experiments_requirements"
+    , "tests.test_deptry_config.DeptryConfigTests.test_declared_ignored_and_first_party_imports_are_not_reported"
+    , "tests.test_deptry_config.DeptryConfigTests.test_experiments_package_counts_only_for_experiments"
+    , "tests.test_deptry_config.DeptryConfigTests.test_issue_3425_packages_stay_unignored"
+    , "tests.test_deptry_config.DeptryConfigTests.test_only_full_scan_reports_unused_requirements"
+    , "tests.test_deptry_config.DeptryConfigTests.test_undeclared_packages_are_reported_by_both_scans"
+  ]
   , "test_derived_file_hooks": [
     "tests.test_derived_file_hooks.ActualDerivedPathSafetyTests.test_real_helpers_publish_only_registered_outputs_and_refuse_foreign_staging"
     , "tests.test_derived_file_hooks.DerivedCommitDetectorTests.test_clean_derived_state_does_not_commit_unrelated_working_changes"
