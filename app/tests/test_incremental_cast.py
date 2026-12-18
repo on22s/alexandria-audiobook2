@@ -92,22 +92,26 @@ class IncrementalCastTests(unittest.TestCase):
             self.assertEqual(len(contributions), len(parsed['names']))
             self.assertEqual(len(contributions), len(parsed['alias_to_name']))
             conflict = [{'name': 'ANOTHER PERSON', 'aliases': [accumulated[0]['aliases'][0]]}]
-            with self.assertRaises(ValueError):
-                cast_list.merge_cast_window(accumulated, conflict)
+            merged_conflict, conflict_dropped = cast_list.merge_cast_window(accumulated, conflict)
+            self.assertEqual(len(accumulated) + 1, len(merged_conflict))
+            self.assertEqual([], merged_conflict[-1]['aliases'])
+            self.assertEqual(1, len(conflict_dropped))
 
-    def test_conflicting_alias_claims_refuse_rather_than_merge_people(self):
-        with self.assertRaisesRegex(ValueError, 'alias|ownership|collid'):
-            cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['THE PILOT']}])
+    def test_conflicting_alias_claims_drop_alias_rather_than_merge_people(self):
+        merged, dropped = cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['THE PILOT']}])
+        self.assertEqual(ALICE + [{'name': 'BOB', 'aliases': []}], merged)
+        self.assertEqual([('THE PILOT', 'BOB', 'more than one character claims it')], dropped)
         merged, dropped = cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['NARRATOR', 'UNKNOWN']}])
         self.assertEqual(ALICE + [{'name': 'BOB', 'aliases': []}], merged)
         self.assertEqual(2, len(dropped))
 
     def test_each_window_receives_entire_prior_roster_and_budget(self):
+        text = 'Alice, the pilot.\n\nWait.\n\nBob, the cook.\n\n'
         client = Client([ALICE, [], BOB])
-        cast, windows, dropped = cast_list.request_incremental_cast(client, 'fixture', 'a.\n\nb.\n\nc.\n\n', 4, 12000)
+        cast, windows, dropped = cast_list.request_incremental_cast(client, 'fixture', text, 20, 12000)
         self.assertEqual(ALICE + BOB, cast)
         self.assertEqual([], dropped)
-        self.assertEqual([(0, 4), (4, 8), (8, 12)], [(w['start'], w['end']) for w in windows])
+        self.assertEqual([(0, 19), (19, 26), (26, len(text))], [(w['start'], w['end']) for w in windows])
         for request in client.requests[1:]:
             prompt = request['messages'][0]['content']
             self.assertIn('ALICE', prompt)
@@ -116,7 +120,8 @@ class IncrementalCastTests(unittest.TestCase):
 
     def test_truncated_even_valid_json_is_discarded_and_empty_window_can_retry(self):
         client = Client([(json.dumps(ALICE), 'length'), [], BOB])
-        cast, windows, _ = cast_list.request_incremental_cast(client, 'fixture', 'a.\n\nb.\n\n', 4, 4000)
+        cast, windows, _ = cast_list.request_incremental_cast(
+            client, 'fixture', 'Alice, the pilot.\n\nBob, the cook.\n\n', 20, 4000)
         self.assertEqual(BOB, cast)
         self.assertEqual(2, windows[0]['attempts'])
         self.assertEqual(['length'], windows[0]['discarded_finish_reasons'])
@@ -134,15 +139,17 @@ class IncrementalCastTests(unittest.TestCase):
         for bad in ('oops', '[{"name":"AL","aliases":false}]', '[{"name":" "}]', None, 42, '[' * 2000):
             with self.subTest(bad=str(bad)[:40]), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-                source.write_text('a.\n\nb.\n\n', encoding='utf8')
+                source.write_text('Alice, the pilot.\n\nBob, the cook.\n\n', encoding='utf8')
                 client = Client([ALICE, (bad, 'stop'), (json.dumps(ALICE), 'length'), BOB])
                 with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
-                    self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', '4'))
+                    self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', '20'))
                 saved = json.loads(out.read_bytes())
                 self.assertEqual(ALICE + BOB, saved['cast'])
                 self.assertEqual([1, 3], [w['attempts'] for w in saved['provenance']['windows']])
                 self.assertEqual(['stop', 'length'], saved['provenance']['windows'][1]['discarded_finish_reasons'])
-                self.assertEqual([client.requests[1]] * 3, client.requests[1:])
+                # #3419: attempt 2 carries the parse error; attempt 3 after length uses the base prompt.
+                self.assertIn('could not be parsed', client.requests[2]['messages'][0]['content'])
+                self.assertEqual(client.requests[1], client.requests[3])
                 self.assertIn('THE PILOT', client.requests[1]['messages'][0]['content'])
 
     def test_exhausted_window_saves_only_capped_private_reply_and_safe_diagnostics(self):
@@ -150,14 +157,14 @@ class IncrementalCastTests(unittest.TestCase):
                              ('[{"name":"private-reply","aliases":0}]', 'invalid cast entries')):
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-                source.write_text('a.\n\nb.\n\nc.\n\n', encoding='utf8')
+                source.write_text('Alice, the pilot.\n\nWait.\n\nBob, the cook.\n\n', encoding='utf8')
                 out.write_bytes(b'previous complete cast')
                 private, diagnostic = Path(directory) / 'responses.log', Path(directory) / 'diagnostics.log'
                 client = Client([ALICE, ('[]', 'length'), (body, 'stop'), (body, 'stop'), BOB])
                 output = io.StringIO()
                 with patch('generate_script.get_response_log_path', return_value=str(private)) as log_path, \
                         patch('review_startup.get_failure_log_path', return_value=diagnostic):
-                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
                 self.assertEqual(b'previous complete cast', out.read_bytes())
                 self.assertEqual(2 + cast_list.MAX_ATTEMPTS, len(client.requests))
@@ -261,19 +268,19 @@ class IncrementalCastTests(unittest.TestCase):
                     api_key='synthetic', base_url='https://fixture.invalid/v1', max_retries=0,
                     http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as client:
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-                source.write_text('a.\n\nb.\n\n', encoding='utf8')
+                source.write_text('Alice, the pilot.\n\nBob, the cook.\n\n', encoding='utf8')
                 out.write_bytes(b'previous complete cast')
                 output = io.StringIO()
                 mode = '--incremental' if category == 'server_error' else '--no-incremental'
                 private = Path(directory) / 'responses.log'
                 with patch('generate_script.get_response_log_path', return_value=str(private)):
-                    code = self.run_main(source, out, client, mode, '--source-chars', '4', output=output)
+                    code = self.run_main(source, out, client, mode, '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
                 self.assertEqual(3 if failure == 'after-malformed' else 1, handle.call_count)
                 if failure == 'after-malformed':
                     calls = [call.args[0].content for call in handle.call_args_list]
                     self.assertIn(b'THE PILOT', calls[1])
-                    self.assertEqual(calls[1], calls[2])
+                    self.assertIn(b'could not be parsed', calls[2])
                     self.assertIn('private-malformed', private.read_text(encoding='utf8'))
                 self.assertEqual(b'previous complete cast', out.read_bytes())
                 self.assertIn(category, output.getvalue())
@@ -304,12 +311,11 @@ class IncrementalCastTests(unittest.TestCase):
 
     def test_refused_model_labels_and_finish_metadata_stay_private(self):
         name = 'PRIVATE-LABEL'
-        duplicate = [{'name': name, 'aliases': ['NARRATOR']}, {'name': name}]
+        unattested = [{'name': name, 'aliases': ['NARRATOR']}]
         for mode, replies, reason in (
                 ('--incremental', [('[]', 'interrupted:' + name)], 'did not complete'),
-                ('--incremental', [duplicate], 'names or aliases'),
-                ('--incremental', [duplicate[:1], duplicate], 'names or aliases'),
-                ('--no-incremental', [duplicate], 'names or aliases')):
+                ('--incremental', [unattested, []], 'cast is empty'),
+                ('--no-incremental', [unattested], 'cast is empty')):
             with self.subTest(mode=mode, reason=reason, calls=len(replies)), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
                 source.write_text('a.\n\nb.\n\n', encoding='utf8')
@@ -350,7 +356,7 @@ class IncrementalCastTests(unittest.TestCase):
     def test_opt_in_removes_whole_book_limit_and_records_complete_coverage(self):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-            source.write_text('Synthetic line.\n\n' * 5, encoding='utf8')
+            source.write_text('Alice, the pilot.\n\n' * 5, encoding='utf8')
             client = Client([ALICE] * 20)
             with patch.object(cast_list, 'MAX_SOURCE_CHARS', 30):
                 self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', '20', '--max-tokens', '12000'))
@@ -366,7 +372,7 @@ class IncrementalCastTests(unittest.TestCase):
     def test_incremental_completion_metadata_does_not_invent_observations(self):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-            source.write_text('Synthetic dialogue.', encoding='utf8')
+            source.write_text('Alice, the pilot, spoke.', encoding='utf8')
             self.assertEqual(0, self.run_main(source, out, Client([ALICE]), '--incremental'))
             provenance = json.loads(out.read_text(encoding='utf8'))['provenance']
             self.assertIsNone(provenance['finish_reason'])
@@ -378,7 +384,7 @@ class IncrementalCastTests(unittest.TestCase):
         for missing in (False, True):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-                source.write_text('a.\n\nb.\n\n', encoding='utf8')
+                source.write_text('Alice, the pilot.\n\nBob, the cook.\n\n', encoding='utf8')
                 client = Client([ALICE, BOB])
                 original_create = client.create
                 def create(**kwargs):
@@ -386,7 +392,7 @@ class IncrementalCastTests(unittest.TestCase):
                     response.usage = SimpleNamespace(prompt_tokens=10, completion_tokens=(None if missing and len(client.requests) == 2 else 5))
                     return response
                 client.chat.completions.create = create
-                self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', '4'))
+                self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', '20'))
                 usage = json.loads(out.read_text(encoding='utf8'))['provenance']['usage']
                 self.assertEqual({'prompt_tokens': 20, 'completion_tokens': None if missing else 10}, usage)
 
@@ -438,18 +444,19 @@ class IncrementalCastTests(unittest.TestCase):
                     self.assertEqual(1, self.run_main(source, out, Client([(json.dumps(ALICE), reason)]), '--incremental'))
                 self.assertEqual(b'previous complete cast', out.read_bytes())
 
-    def test_conflict_diagnostic_reports_build_cause_without_blaming_json(self):
+    def test_conflict_between_windows_drops_conflicting_alias_and_saves_cast(self):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-            source.write_text('a.\n\nb.\n\n', encoding='utf8')
+            source.write_text('Alice, the pilot.\n\nBob, the pilot.\n\n', encoding='utf8')
             output = io.StringIO()
             client = Client([ALICE, [{'name': 'BOB', 'aliases': ['THE PILOT']}]])
             with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
-                code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
-            self.assertEqual(1, code)
-            self.assertIn('cast build refused', output.getvalue())
-            self.assertNotIn('reply was not the JSON', output.getvalue())
-            self.assertFalse(out.exists())
+                code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
+            self.assertEqual(0, code)
+            saved = json.loads(out.read_text(encoding='utf8'))
+            self.assertEqual(ALICE + [{'name': 'BOB', 'aliases': []}], saved['cast'])
+            self.assertEqual([('THE PILOT', 'BOB')],
+                             [(row['alias'], row['name']) for row in saved['provenance']['dropped_aliases']])
 
     def test_alias_sizing_requires_source_identity_when_enabled(self):
         from routers.script import get_cast_sizing_settings
@@ -519,7 +526,7 @@ class IncrementalCastTests(unittest.TestCase):
         encoded = json.dumps(ALICE[0])
         for data in ({'cast': ALICE, 'others': []}, {'cast': {'people': ALICE}},
                      {'cast': ALICE, 'other': {'people': BOB}}, {'NAME': 'A', 'roles': ALICE},
-                     {'name': 'A', 'aliases': ['B']}, {'ALIASES': ['B']}, [{'people': ALICE}],
+                     {'ALIASES': ['B']}, [{'people': ALICE}],
                      [ALICE[0], 'B'], ['A', encoded], [encoded, 'B'], ['{bad'], ['[{}]'], ['"A"'],
                      ['A', '\u200b'], [json.dumps({'name': 0})], {'cast': [{'Name': ' '}]},
                      ['A', '  {bad'], ['null'], ['true'], ['3.14'], ['A', '[]'], ['A', '"B"'],
@@ -541,7 +548,8 @@ class IncrementalCastTests(unittest.TestCase):
         for failed in ({1}, {2}, {3}, {1, 3}, {1, 2, 3}):
             with self.subTest(failed=failed), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-                source.write_text('a.\n\nb.\n\nc.\n\n', encoding='utf8')
+                parts = ('Alice, the pilot.\n\n', 'Bob, the cook.\n\n', 'Carol spoke.\n\n')
+                source.write_text(''.join(parts), encoding='utf8')
                 rows = [ALICE, BOB, [{'name': 'CAROL', 'aliases': []}]]
                 replies = []
                 for i, row in enumerate(rows, 1):
@@ -558,7 +566,7 @@ class IncrementalCastTests(unittest.TestCase):
                 output = io.StringIO()
                 with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
                         patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
-                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
                 self.assertFalse(out.exists())
                 partial = Path(str(out) + '.partial.json')
@@ -574,8 +582,11 @@ class IncrementalCastTests(unittest.TestCase):
                 self.assertEqual({'prompt_tokens': 20 * len(kept) if kept else None,
                                   'completion_tokens': 10 * len(kept) if kept else None}, meta['usage'])
                 self.assertEqual(3, len(meta['windows']))
+                expected_spans = [(0, len(parts[0])),
+                                  (len(parts[0]), len(parts[0]) + len(parts[1])),
+                                  (len(parts[0]) + len(parts[1]), sum(map(len, parts)))]
                 for i, window in enumerate(meta['windows'], 1):
-                    self.assertEqual((4 * (i - 1), 4 * i), (window['start'], window['end']))
+                    self.assertEqual(expected_spans[i - 1], (window['start'], window['end']))
                     if i in failed:
                         self.assertEqual(('refused', i, 'invalid JSON', cast_list.MAX_ATTEMPTS),
                                          (window['status'], window['window'], window['reason'], window['attempts']))
@@ -598,8 +609,9 @@ class IncrementalCastTests(unittest.TestCase):
                 ('changed', malformed, [timeout], None)):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-                extra = 'd.\n\n' if case == 'retry then timeout' else ''
-                source.write_text('a.\n\nb.\n\nc.\n\n' + extra, encoding='utf8')
+                extra = 'Dan.\n\n' if case == 'retry then timeout' else ''
+                p1, p2, p3 = 'Alice, the pilot.\n\n', 'Bob, the cook.\n\n', 'Carol.\n\n'
+                source.write_text(p1 + p2 + p3 + extra, encoding='utf8')
                 previous = b'{ "cast": [{"name": "PRIOR", "aliases": []}] }\n'
                 out.write_bytes(previous)
                 partial = Path(str(out) + '.partial.json')
@@ -613,7 +625,7 @@ class IncrementalCastTests(unittest.TestCase):
                 output = io.StringIO()
                 with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
                         patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
-                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
                 self.assertEqual(previous, out.read_bytes())
                 self.assertEqual(len(replies), len(client.requests))
@@ -633,8 +645,8 @@ class IncrementalCastTests(unittest.TestCase):
                 self.assertEqual(len(replies), meta['attempts'])
                 accepted, bad, terminal = meta['windows']
                 self.assertEqual('completed', accepted['status'])
-                self.assertEqual([(2, 'refused', 'invalid JSON', 4, 8, 3),
-                                  (3, 'refused', reason, 8, 12, len(final))],
+                self.assertEqual([(2, 'refused', 'invalid JSON', len(p1), len(p1) + len(p2), 3),
+                                  (3, 'refused', reason, len(p1) + len(p2), len(p1) + len(p2) + len(p3) + len(extra), len(final))],
                                  [(w['window'], w['status'], w['reason'], w['start'], w['end'], w['attempts'])
                                   for w in (bad, terminal)])
                 discarded = [reply[1] for reply in final if isinstance(reply, tuple) and reply[1] == 'length']
@@ -668,14 +680,14 @@ class IncrementalCastTests(unittest.TestCase):
                     api_key='synthetic', base_url='https://fixture.invalid/v1', max_retries=0,
                     http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as client:
                 source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-                source.write_text('a.\n\nb.\n\nc.\n\n', encoding='utf8')
+                source.write_text('Alice, the pilot.\n\nBob, the cook.\n\nCarol.\n\n', encoding='utf8')
                 previous = b'{ "cast": [{"name": "PRIOR", "aliases": []}] }\n'
                 out.write_bytes(previous)
                 partial = Path(str(out) + '.partial.json')
                 output = io.StringIO()
                 with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
                         patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
-                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
+                    code = self.run_main(source, out, client, '--incremental', '--source-chars', '20', output=output)
                 self.assertEqual(1, code)
                 self.assertEqual(2 + len(middle), handle.call_count)
                 self.assertEqual(previous, out.read_bytes())
@@ -743,9 +755,10 @@ class IncrementalCastTests(unittest.TestCase):
             self.assertEqual(b'previous', out.read_bytes())
             self.assertFalse(partial.exists())
 
-    def test_merge_still_refuses_alias_matching_an_established_canonical_name(self):
-        with self.assertRaisesRegex(ValueError, 'cast alias collides with canonical name: ALICE -> BOB'):
-            cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['ALICE']}])
+    def test_merge_drops_alias_matching_an_established_canonical_name(self):
+        merged, dropped = cast_list.merge_cast_window(ALICE, [{'name': 'BOB', 'aliases': ['ALICE']}])
+        self.assertEqual(ALICE + [{'name': 'BOB', 'aliases': []}], merged)
+        self.assertEqual([('ALICE', 'BOB', "it is another character's name")], dropped)
 
     def test_invalid_reply_shapes_are_rejected(self):
         for data in ([{'name': 4}], [{'name': 'A', 'aliases': 'B'}], [{'name': 'A', 'aliases': [5]}]):
@@ -755,10 +768,11 @@ class IncrementalCastTests(unittest.TestCase):
     def test_full_prompt_overflow_is_refused_without_dropping_roster(self):
         client = Client([ALICE, BOB])
         from llm_request_budget import get_prompt_token_estimate
-        first = cast_list.build_incremental_prompt('a.\n\n', [])
+        first = cast_list.build_incremental_prompt('Alice, the pilot.\n\n', [])
         limit = get_prompt_token_estimate([{'role': 'user', 'content': first}])
         with self.assertRaises(ValueError):
-            cast_list.request_incremental_cast(client, 'fixture', 'a.\n\nb.\n\n', 4, 100, limits={'max_input_tokens': limit})
+            cast_list.request_incremental_cast(
+                client, 'fixture', 'Alice, the pilot.\n\nBob, the cook.\n\n', 20, 100, limits={'max_input_tokens': limit})
         self.assertEqual(1, len(client.requests))
 
 
@@ -766,6 +780,7 @@ class IncrementalCastTests(unittest.TestCase):
         from llm_provider import ManualClient, ConfiguredOpenAI
         from utils import atomic_json_write
         recorded = []
+        text = 'Alice, the pilot.\n\nBob, the cook.\n\n'
         with tempfile.TemporaryDirectory() as directory:
             manual = ManualClient(directory)
             replies = iter([ALICE, BOB])
@@ -774,10 +789,10 @@ class IncrementalCastTests(unittest.TestCase):
                 recorded.append(request)
                 atomic_json_write({'id': request['id'], 'content': json.dumps(next(replies))}, manual.response_path)
             with patch('llm_provider.time.sleep', side_effect=answer):
-                manual_cast, _, _ = cast_list.request_incremental_cast(manual, 'fixture', 'a.\n\nb.\n\n', 4, 12000)
+                manual_cast, _, _ = cast_list.request_incremental_cast(manual, 'fixture', text, 20, 12000)
             raw = Client([ALICE, BOB])
             http = ConfiguredOpenAI(raw, {}, limits={'max_output_tokens': 16000})
-            http_cast, _, _ = cast_list.request_incremental_cast(http, 'fixture', 'a.\n\nb.\n\n', 4, 12000)
+            http_cast, _, _ = cast_list.request_incremental_cast(http, 'fixture', text, 20, 12000)
             self.assertEqual(manual_cast, http_cast)
             self.assertEqual([r['messages'] for r in recorded], [r['messages'] for r in raw.requests])
             self.assertTrue(all(r['params']['max_tokens'] == 12000 for r in recorded))
@@ -790,7 +805,7 @@ class IncrementalCastTests(unittest.TestCase):
         config = {'generation': {'cast_list_incremental': True, 'cast_list_source_chars': 20, 'cast_list_max_tokens': 12345}}
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-            source.write_text('Synthetic line.\n\n' * 5, encoding='utf8')
+            source.write_text('Alice, the pilot.\n\n' * 5, encoding='utf8')
             client = Client([ALICE] * 10)
             self.assertEqual(0, self.run_main(source, out, client, config=config))
             self.assertTrue(all(r['max_tokens'] == 12345 for r in client.requests))
@@ -805,7 +820,7 @@ class IncrementalCastTests(unittest.TestCase):
     def test_source_change_while_waiting_for_publication_lock_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-            source.write_text('Synthetic line.\n\n' * 5, encoding='utf8')
+            source.write_text('Alice, the pilot.\n\n' * 5, encoding='utf8')
             out.write_bytes(b'old complete cast')
             @contextlib.contextmanager
             def changed_lock(_path):

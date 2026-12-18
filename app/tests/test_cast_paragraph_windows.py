@@ -51,11 +51,14 @@ class CastParagraphWindowTests(unittest.TestCase):
                     cursor = end
                 self.assertEqual(len(text), cursor)
 
-    def test_single_newline_and_crlf_do_not_split_a_wrapped_paragraph(self):
+    def test_single_newline_and_crlf_split_oversized_wrapped_paragraph_without_breaking_crlf(self):
         for newline in ('\n', '\r\n', '\r', '\u2028'):
             text = 'A sentence' + newline + 'continues here.'
-            with self.subTest(newline=repr(newline)), self.assertRaisesRegex(ValueError, 'paragraph|Paragraph'):
-                list(cast_list.iter_source_windows(text, 20))
+            with self.subTest(newline=repr(newline)):
+                windows = list(cast_list.iter_source_windows(text, 20))
+                self.assertEqual(['A sentence' + newline, 'continues here.'],
+                                 [part for _, _, part in windows])
+                self.assertEqual(text, ''.join(part for _, _, part in windows))
 
     def test_empty_exact_limit_tail_and_separator_boundaries(self):
         for text, limit, expected in (
@@ -70,29 +73,32 @@ class CastParagraphWindowTests(unittest.TestCase):
                 (' A.\n \t\n  B. ', 7, [' A.\n \t\n', '  B. '])):
             with self.subTest(text=repr(text)):
                 self.assertEqual(expected, [part for _, _, part in cast_list.iter_source_windows(text, limit)])
-        with self.assertRaisesRegex(ValueError, 'including its separator'):
-            list(cast_list.iter_source_windows('A.\n\n', 3))
+        # #3420: an oversized paragraph including its separator is split into bounded chunks.
+        self.assertEqual(['A.\n', '\n'], [part for _, _, part in cast_list.iter_source_windows('A.\n\n', 3)])
 
-    def test_late_oversized_paragraph_refuses_before_any_model_request(self):
-        client = Client([ALICE] * 20)
-        with self.assertRaisesRegex(ValueError, 'Paragraph.*Increase Cast source characters.*add blank-line paragraph breaks'):
-            cast_list.request_incremental_cast(client, 'fixture', 'Short.\n\n' + 'x' * 36, 35, 8000)
-        self.assertEqual([], client.requests)
+    def test_late_oversized_paragraph_splits_into_bounded_windows(self):
+        text = 'ALICE, the pilot.\n\n' + 'x' * 36
+        client = Client([ALICE, [], []])
+        cast, windows, _ = cast_list.request_incremental_cast(client, 'fixture', text, 35, 8000)
+        self.assertEqual(ALICE, cast)
+        self.assertEqual(3, len(windows))
+        self.assertTrue(all(0 < w['end'] - w['start'] <= 35 for w in windows))
+        self.assertEqual(text, ''.join(text[w['start']:w['end']] for w in windows))
 
     def test_cli_preserves_unicode_blank_line_paragraphs(self):
         for separator in ('\n\u3000\n', '\u2028\u2028', '\u2029', '\u2029\u2029'):
             with self.subTest(separator=repr(separator)), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / 'source.txt', Path(directory) / 'cast.json'
-                source.write_text('ALICE spoke.' + separator + 'BORIN replied.', encoding='utf-8')
+                source.write_text('ALICE, the pilot.' + separator + 'BOB, the cook.', encoding='utf-8')
                 client = Client([ALICE, BOB])
                 self.assertEqual(0, fixtures.IncrementalCastTests.run_main(
-                    self, source, out, client, '--incremental', '--source-chars', '20'))
+                    self, source, out, client, '--incremental', '--source-chars', '25'))
                 self.assertEqual(2, len(client.requests))
                 self.assertIn(separator, client.requests[0]['messages'][0]['content'])
 
     def test_actual_progress_roster_and_provenance_follow_packed_windows(self):
-        paragraphs = ['ALICE spoke calmly.\n\n', 'BORIN replied softly.\n\n', 'The narrator paused.']
-        client, progress = Client([ALICE, [], BOB]), []
+        paragraphs = ['ALICE, the pilot, spoke.\n\n', 'BOB, the cook, replied.\n\n', 'The narrator paused.']
+        client, progress = Client([ALICE, BOB, []]), []
         cast, windows, _ = cast_list.request_incremental_cast(
             client, 'fixture', ''.join(paragraphs), 35, 8000, report=progress.append)
         self.assertEqual(ALICE + BOB, cast)
@@ -105,14 +111,13 @@ class CastParagraphWindowTests(unittest.TestCase):
             if index:
                 self.assertIn('THE PILOT', prompt)
 
-    def test_oversized_paragraph_keeps_existing_cast_and_reports_action(self):
+    def test_oversized_paragraph_splits_and_saves_cast(self):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'source.txt', Path(directory) / 'cast.json'
-            source.write_text('Short.\n\n' + 'x' * 36, encoding='utf-8')
-            out.write_bytes(b'previous complete cast')
-            client = Client([ALICE] * 20)
+            source.write_text('ALICE, the pilot.\n\n' + 'x' * 36, encoding='utf-8')
+            client = Client([ALICE, [], []])
             result = fixtures.IncrementalCastTests.run_main(self, source, out, client,
                                                            '--incremental', '--source-chars', '35')
-            self.assertEqual(1, result)
-            self.assertEqual([], client.requests)
-            self.assertEqual(b'previous complete cast', out.read_bytes())
+            self.assertEqual(0, result)
+            self.assertEqual(3, len(client.requests))
+            self.assertTrue(out.exists())

@@ -24,8 +24,12 @@ import os
 import re
 import sys
 import time
+import unicodedata
 
-from speaker_identity import get_normalized_speaker_label
+from speaker_identity import (_fold_optional_accent, get_case_folded,
+                              get_normalized_speaker_label,
+                              get_speaker_identity_key,
+                              remove_silent_word_characters)
 from utils import atomic_json_write, file_lock
 
 PROMPT = ("Below is a complete novel. List every character who SPEAKS a quoted line at least "
@@ -73,27 +77,59 @@ def _get_cast_label(item):
     raise ValueError("encoded cast entry is not an object")
 
 
-def parse_cast_list(content):
-    """The JSON list from a reply, with or without a code fence; raises if there is none."""
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (content or "").strip())
-    # Preserve object pairs until we know which objects are cast rows.
-    # This also keeps two lists under the same wrapper key ambiguous.
-    data = json.loads(text, object_pairs_hook=tuple)
+def _parse_cast_value(data):
+    """Validate and normalize one decoded JSON value into cast rows."""
     if isinstance(data, tuple):
-        lists = [(key, value) for key, value in data if isinstance(value, list)]
-        if len(lists) != 1 or any(key.lower() in ("name", "aliases") or isinstance(value, tuple)
-                                  for key, value in data):
-            raise ValueError("ambiguous cast wrapper")
-        # A repeated wrapper key ({"people": [...], "people": null}) gives
-        # the list two contradictory values; refuse it as main does.
-        if sum(key.lower() == lists[0][0].lower() for key, _ in data) != 1:
-            raise ValueError("ambiguous cast wrapper")
-        data = lists[0][1]
+        has_name_key = any(key.lower() == "name" for key, _ in data)
+        if has_name_key:
+            # Bare cast object: {"name": ..., "aliases": ...}. Refuse if another
+            # key carries a list or nested object (e.g. {"NAME": "A", "roles": [...]}).
+            if any(key.lower() not in ("name", "aliases") and isinstance(value, (list, tuple))
+                   for key, value in data):
+                raise ValueError("ambiguous cast wrapper")
+            data = [data]
+        else:
+            lists = [(key, value) for key, value in data if isinstance(value, list)]
+            if (len(lists) == 1
+                    and not any(key.lower() in ("name", "aliases") or isinstance(value, tuple)
+                                for key, value in data)
+                    and sum(key.lower() == lists[0][0].lower() for key, _ in data) == 1):
+                data = lists[0][1]
+            elif (len(data) >= 2
+                  and len({key.lower() for key, _ in data}) == len(data)
+                  and all(key.lower() not in ("name", "aliases")
+                          and get_normalized_speaker_label(key)
+                          and isinstance(value, list)
+                          and all(isinstance(alias, str) for alias in value)
+                          for key, value in data)):
+                data = [{"name": key, "aliases": value} for key, value in data]
+            else:
+                raise ValueError("ambiguous cast wrapper")
     if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
         if any(item.lstrip().startswith("{") for item in data):
             data = [json.loads(item, object_pairs_hook=tuple) for item in data]
         else:
             data = [_get_cast_label(item) for item in data]
+    elif (isinstance(data, list) and data and isinstance(data[0], str)
+          and any(isinstance(item, list) for item in data)
+          and all(isinstance(item, (str, list)) for item in data)):
+        # Flat alternating list: ["NAME", ["ALIAS"], ...].
+        rows = []
+        expect_aliases_ok = False
+        for item in data:
+            if isinstance(item, str):
+                if item.lstrip().startswith("{"):
+                    raise ValueError("reply is not a list of {name, aliases}")
+                row = _get_cast_label(item)
+                row["aliases"] = []
+                rows.append(row)
+                expect_aliases_ok = True
+            else:
+                if not expect_aliases_ok or not all(isinstance(a, str) for a in item):
+                    raise ValueError("reply is not a list of {name, aliases}")
+                rows[-1]["aliases"] = item
+                expect_aliases_ok = False
+        data = rows
     if isinstance(data, list) and all(isinstance(item, tuple) for item in data):
         data = [_get_cast_object(item) for item in data]
     if not isinstance(data, list) or not all(
@@ -109,6 +145,120 @@ def parse_cast_list(content):
             for x in data]
 
 
+def parse_cast_list(content):
+    """The JSON list from a reply, with or without a code fence; raises if there is none."""
+    raw = (content or "").strip()
+    fence_match = re.match(r"^```(?:json)?\s*", raw)
+    fenced = fence_match is not None
+    text = raw[fence_match.end():] if fenced else raw
+    # Preserve object pairs until we know which objects are cast rows.
+    # This also keeps two lists under the same wrapper key ambiguous.
+    decoder = json.JSONDecoder(object_pairs_hook=tuple)
+    rows = []
+    pos = 0
+    while True:
+        value, pos = decoder.raw_decode(text, pos)
+        rows.extend(_parse_cast_value(value))
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if fenced and text.startswith("```", pos):
+            pos += 3
+            fenced = False
+            while pos < len(text) and text[pos].isspace():
+                pos += 1
+        if pos >= len(text):
+            break
+        if text[pos] in "{[":
+            continue
+        if text[pos] in ",}]":
+            raise json.JSONDecodeError("Extra data", text, pos)
+        break
+    return rows
+
+
+def _fold_text_for_attestation(text):
+    normalized = get_case_folded(
+        unicodedata.normalize("NFC", remove_silent_word_characters(text or "")))
+    normalized = normalized.replace("\u2019", "'").replace("\u2018", "'")
+    return "".join(
+        char if ord(char) < 128 else _fold_optional_accent(char)
+        for char in normalized
+    )
+
+
+def _is_cast_label_attested(label, source_text, *, folded_source=None):
+    """True when ``source_text`` attests ``label`` via Pass 2 or normalized match.
+
+    Reuses Pass 2's ``attested_new_speakers`` first (Rule 15), then checks
+    case/spacing/honorific-period/accent-folded occurrence so unnamed lowercase
+    descriptions ("the detective"), honorific period variants ("MRS BROWN" vs
+    "Mrs. Brown"), and accent variants ("JOSE" vs "José") are accepted while
+    unattested names ("MRS. BROWNE", "JOSE LOPEZ") are refused (#3446).
+    """
+    from three_pass_generate import attested_new_speakers
+    if not source_text or not label:
+        return False
+    if attested_new_speakers([{"speaker": label}], set(), source_text):
+        return True
+    folded_label = _fold_text_for_attestation(label)
+    tokens = folded_label.split()
+    if not tokens:
+        return False
+    if folded_source is None:
+        folded_source = _fold_text_for_attestation(source_text)
+    parts = []
+    for token in tokens:
+        base = token[:-1] if token.endswith(".") and len(token) > 1 and token[-2].isalnum() else token
+        if base and base[-1].isalnum():
+            parts.append(re.escape(base) + r"\.?")
+        else:
+            parts.append(re.escape(token))
+    first_base = tokens[0][:-1] if tokens[0].endswith(".") and len(tokens[0]) > 1 else tokens[0]
+    last_base = tokens[-1][:-1] if tokens[-1].endswith(".") and len(tokens[-1]) > 1 else tokens[-1]
+    left = r"(?<!\w)" if first_base and (first_base[0].isalnum() or first_base[0] == "_") else ""
+    right = r"(?!\w)" if last_base and (last_base[-1].isalnum() or last_base[-1] == "_") else ""
+    pattern = left + r"\s+".join(parts) + right
+    return re.search(pattern, folded_source) is not None
+
+
+def get_cast_attested_in_source(cast, source_text, *, prior_keys=()):
+    """Filter cast rows to names and aliases attested in ``source_text`` (#3446).
+
+    Labels whose folded identity key is already in ``prior_keys`` (established
+    in an earlier incremental window) are kept without re-requiring their
+    occurrence in the current window. Unattested names are refused and
+    recorded; if a refused name has attested aliases, the first attested alias
+    is promoted so valid aliases are not lost.
+    """
+    prior_set = set(prior_keys)
+    folded_source = _fold_text_for_attestation(source_text)
+    kept_cast, dropped_aliases, refused_names = [], [], []
+    for item in cast:
+        name = remove_silent_word_characters(item["name"].strip().upper())
+        name_key = get_speaker_identity_key(name)
+        name_ok = bool(name_key) and (
+            name_key in prior_set
+            or _is_cast_label_attested(name, source_text, folded_source=folded_source))
+        kept_aliases = []
+        for raw_alias in item["aliases"]:
+            alias = remove_silent_word_characters(raw_alias.strip().upper())
+            alias_key = get_speaker_identity_key(alias)
+            if not alias_key or alias_key == name_key:
+                continue
+            if (alias_key in prior_set
+                    or _is_cast_label_attested(alias, source_text, folded_source=folded_source)):
+                kept_aliases.append(alias)
+            else:
+                dropped_aliases.append((alias, name, "not attested in source text"))
+        if name_ok:
+            kept_cast.append({**item, "name": name, "aliases": kept_aliases})
+        else:
+            refused_names.append((name, "not attested in source text"))
+            if kept_aliases:
+                kept_cast.append({**item, "name": kept_aliases[0], "aliases": kept_aliases[1:]})
+    return kept_cast, dropped_aliases, refused_names
+
+
 def get_cast_without_refused_aliases(cast):
     """(cast, dropped): the model's list minus the aliases generation would refuse (#1913).
 
@@ -118,29 +268,51 @@ def get_cast_without_refused_aliases(cast):
     list. An alias only ever merges two speakers, so removing one cannot
     attribute a line wrongly; it is dropped and reported, never guessed at.
     Dropped: a protected alias, an alias that is another character's name, and
-    an alias two characters both claim. Everything else (names, entry shape) is
-    still checked by save_cast_list. ``dropped`` is [(alias, name, reason)].
+    an alias two characters both claim. Accent-only canonical variants
+    (JOSE/JOSÉ) unify into one person unless their last names differ (#3446).
+    Everything else (names, entry shape) is still checked by save_cast_list.
+    ``dropped`` is [(alias, name, reason)].
     """
     from three_pass_generate import is_cast_alias_allowed
-    names = {item["name"] for item in cast}
+    deduped = []
+    by_key = {}
+    for item in cast:
+        name = remove_silent_word_characters(item["name"].strip().upper())
+        key = get_speaker_identity_key(name)
+        if key in by_key:
+            target = by_key[key]
+            for alias in item["aliases"]:
+                if alias not in target["aliases"]:
+                    target["aliases"].append(alias)
+        else:
+            row = {**item, "name": name, "aliases": list(item["aliases"])}
+            by_key[key] = row
+            deduped.append(row)
+    name_keys = {get_speaker_identity_key(item["name"]): item["name"] for item in deduped}
     owners = {}
-    for item in cast:
-        for alias in set(item["aliases"]) - {item["name"]}:
-            owners.setdefault(alias, set()).add(item["name"])
-    kept_cast, dropped = [], []
-    for item in cast:
-        kept = []
+    for item in deduped:
+        item_key = get_speaker_identity_key(item["name"])
         for alias in item["aliases"]:
-            if alias == item["name"] or alias in kept:
+            alias_key = get_speaker_identity_key(alias)
+            if alias_key and alias_key != item_key:
+                owners.setdefault(alias_key, set()).add(item["name"])
+    kept_cast, dropped = [], []
+    for item in deduped:
+        item_key = get_speaker_identity_key(item["name"])
+        kept, kept_keys = [], set()
+        for alias in item["aliases"]:
+            alias_key = get_speaker_identity_key(alias)
+            if not alias_key or alias_key == item_key or alias_key in kept_keys:
                 continue
             if not is_cast_alias_allowed(alias, item["name"]):
                 reason = "narration, UNKNOWN and groups stay separate speakers"
-            elif alias in names:
+            elif alias_key in name_keys and name_keys[alias_key] != item["name"]:
                 reason = "it is another character's name"
-            elif len(owners[alias]) > 1:
+            elif len(owners.get(alias_key, ())) > 1:
                 reason = "more than one character claims it"
             else:
                 kept.append(alias)
+                kept_keys.add(alias_key)
                 continue
             dropped.append((alias, item["name"], reason))
         kept_cast.append({**item, "aliases": kept})
@@ -202,10 +374,11 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
     With no declared limits, admission leaves the original request unchanged.
     """
     from llm_request_budget import get_budgeted_request
-    request = get_budgeted_request({"max_tokens": max_tokens, "messages": [
-        {"role": "user", "content": PROMPT + text if prompt is None else prompt}]}, limits or {})
+    base_prompt = PROMPT + text if prompt is None else prompt
+    base_request = get_budgeted_request({"max_tokens": max_tokens, "messages": [
+        {"role": "user", "content": base_prompt}]}, limits or {})
     # Never trim source/roster or silently reduce the requested reply allowance.
-    if request["max_tokens"] != max_tokens:
+    if base_request["max_tokens"] != max_tokens:
         from lmstudio_settings import TokenBudgetError
         raise TokenBudgetError("Full cast prompt plus requested output exceeds the profile budget; "
                                "reduce source characters/output tokens or use a larger context")
@@ -213,8 +386,23 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
     window_label = f"Cast window {window}/{windows}"
     if max_attempts < 1:
         raise ValueError("A cast request needs at least one attempt")
+    retry_detail = None
     for attempt in range(1, max_attempts + 1):
-        r = client.chat.completions.create(model=model, temperature=0, **request)
+        attempt_request = base_request
+        if retry_detail is not None:
+            retry_prompt = (
+                base_prompt
+                + f"\n\nYour previous reply could not be parsed ({retry_detail}). "
+                + 'Answer with only valid JSON: [{"name": "...", "aliases": ["..."]}], UPPERCASE.')
+            try:
+                candidate = get_budgeted_request(
+                    {"max_tokens": max_tokens, "messages": [{"role": "user", "content": retry_prompt}]},
+                    limits or {})
+                if candidate["max_tokens"] == max_tokens:
+                    attempt_request = candidate
+            except ValueError:
+                attempt_request = base_request
+        r = client.chat.completions.create(model=model, temperature=0, **attempt_request)
         choices = getattr(r, "choices", None)
         # A provider can send "choices": [null], a number or an object; read the
         # first choice only from a nonempty list so every malformed shape reaches
@@ -227,6 +415,7 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
             # it carries no message, so a provider that drops the message on a
             # length stop keeps the documented discard-and-ask-again policy.
             reason = "length"
+            retry_detail = None
             on_discard(finish_reason)
             if attempt == max_attempts:
                 cutoff = getattr(getattr(first, "message", None), "content", None)
@@ -248,17 +437,27 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
         content = getattr(message, "content", None)
         if content is None:
             reason = "missing content"
+            retry_detail = reason
         elif not isinstance(content, str):
             kind = {list: "list", dict: "object", bool: "boolean", int: "number", float: "number"}
             reason = f"invalid {kind.get(type(content), 'nontext')} content"
+            retry_detail = reason
         elif not content:
             reason = "empty content"
+            retry_detail = reason
         else:
             try:
                 return parse_cast_list(content), r, attempt
             except (ValueError, RecursionError) as exc:
-                reason = ("invalid JSON" if isinstance(exc, (json.JSONDecodeError, RecursionError))
-                          else "invalid cast entries")
+                if isinstance(exc, json.JSONDecodeError):
+                    reason = "invalid JSON"
+                    retry_detail = f"invalid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})"
+                elif isinstance(exc, RecursionError):
+                    reason = "invalid JSON"
+                    retry_detail = "invalid JSON: nesting too deep"
+                else:
+                    reason = "invalid cast entries"
+                    retry_detail = f"invalid cast entries: {exc}"
         on_discard(finish_reason)
         log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason)
     record_failure("cast_reply_failed", task="cast_list", category=reason.lower().replace(" ", "_"),
@@ -295,22 +494,55 @@ def get_cast_prompt_settings(config):
             "incremental_prompt": preset.incremental_prompt}
 
 
+def _iter_split_oversized_range(text, start, end, limit):
+    """Split a single paragraph longer than ``limit`` into contiguous bounded spans."""
+    pos = start
+    while end - pos > limit:
+        effective = (limit - 1 if limit > 1 and pos + limit < end
+                     and text[pos + limit - 1] == "\r" and text[pos + limit] == "\n"
+                     else limit)
+        chunk = text[pos:pos + effective]
+        cut = None
+        # 1. Prefer the last line break without splitting CRLF.
+        nl_matches = list(re.finditer(r"(?:\r\n|\r(?!\n)|[\n\u2028\u2029])", chunk))
+        if nl_matches and nl_matches[-1].end() > 0:
+            cut = pos + nl_matches[-1].end()
+        # 2. Prefer the last sentence boundary followed by whitespace.
+        if cut is None:
+            sent_matches = list(re.finditer(r"""[.!?]["'\u201d\u2019)\]]*\s+""", chunk))
+            if sent_matches:
+                cut = pos + sent_matches[-1].end()
+        # 3. Prefer the last whitespace run.
+        if cut is None:
+            ws_matches = list(re.finditer(r"\s+", chunk))
+            if ws_matches and ws_matches[-1].end() > 0:
+                cut = pos + ws_matches[-1].end()
+        # 4. Hard cut at effective limit when no break exists.
+        if cut is None or cut <= pos:
+            cut = pos + effective
+        yield pos, cut
+        pos = cut
+    if pos < end:
+        yield pos, end
+
+
 def iter_source_window_ranges(text, source_chars):
-    """Pack whole paragraphs, including separators, into source offset pairs."""
+    """Pack whole paragraphs, including separators, into source offset pairs.
+
+    A single paragraph longer than ``source_chars`` is split into bounded
+    chunks rather than refusing the book (#3420).
+    """
     if type(source_chars) is not int or source_chars <= 0:
         raise ValueError("Source characters must be a positive integer")
     from source_normalization import iter_source_paragraph_ranges
     start = end = 0
     for _, boundary in iter_source_paragraph_ranges(text):
         if boundary - end > source_chars:
-            remedy = "Increase Cast source characters per request"
-            if text[end:boundary].strip():
-                remedy += (" or, for paragraph-per-line text, add blank-line paragraph "
-                           "breaks to the source (changes source identity)")
-            raise ValueError(
-                f"Paragraph at source {end}:{boundary} has {boundary - end} characters "
-                f"including its separator, exceeding the {source_chars}-character cast window. "
-                f"{remedy}; paragraphs are never split.")
+            if end > start:
+                yield start, end
+            yield from _iter_split_oversized_range(text, end, boundary, source_chars)
+            start = end = boundary
+            continue
         if boundary - start > source_chars:
             yield start, end
             start = end
@@ -331,31 +563,71 @@ def build_incremental_prompt(text, cast, *, instruction=INCREMENTAL_PROMPT):
 
 
 def merge_cast_window(previous, contribution):
-    """Union exact established identities; contradictory ownership fails closed."""
+    """Union established identities; drop conflicting aliases rather than ending the build (#3420)."""
     from three_pass_generate import get_cast_from_data, is_cast_alias_allowed
-    prior = get_cast_from_data(previous) if previous else {"alias_to_name": {}}
+    if previous:
+        get_cast_from_data(previous)
     merged = [{"name": row["name"], "aliases": list(row["aliases"])} for row in previous]
     by_name = {row["name"]: row for row in merged}
+    canonical_by_key = {get_speaker_identity_key(row["name"]): row["name"] for row in merged}
+    alias_owner_by_key = {}
+    for row in merged:
+        for alias in row["aliases"]:
+            alias_key = get_speaker_identity_key(alias)
+            if alias_key:
+                alias_owner_by_key[alias_key] = row["name"]
     dropped = []
-    seen = set()
+    resolved_rows = []
     for row in contribution:
-        label = row["name"]
-        if label in seen:
-            raise ValueError(f"duplicate canonical cast name in window: {label}")
-        seen.add(label)
-        name = prior["alias_to_name"].get(label, label)
-        if name not in by_name:
+        label = remove_silent_word_characters(row["name"].strip().upper())
+        label_key = get_speaker_identity_key(label)
+        if not label_key:
+            continue
+        if label_key in canonical_by_key:
+            name = canonical_by_key[label_key]
+        elif label_key in alias_owner_by_key:
+            name = alias_owner_by_key[label_key]
+        else:
+            name = label
+            canonical_by_key[label_key] = name
             by_name[name] = {"name": name, "aliases": []}
             merged.append(by_name[name])
-        for alias in row["aliases"]:
-            if alias == name or alias in by_name[name]["aliases"]:
+        resolved_rows.append((name, row["aliases"]))
+    new_claimants = {}
+    for name, aliases in resolved_rows:
+        name_key = get_speaker_identity_key(name)
+        for raw_alias in aliases:
+            alias = remove_silent_word_characters(raw_alias.strip().upper())
+            alias_key = get_speaker_identity_key(alias)
+            if not alias_key or alias_key == name_key:
+                continue
+            if alias_key not in alias_owner_by_key:
+                new_claimants.setdefault(alias_key, set()).add(name)
+    for name, aliases in resolved_rows:
+        name_key = get_speaker_identity_key(name)
+        existing_alias_keys = {get_speaker_identity_key(a) for a in by_name[name]["aliases"]}
+        for raw_alias in aliases:
+            alias = remove_silent_word_characters(raw_alias.strip().upper())
+            alias_key = get_speaker_identity_key(alias)
+            if not alias_key or alias_key == name_key or alias_key in existing_alias_keys:
                 continue
             if not is_cast_alias_allowed(alias, name):
                 dropped.append((alias, name, "narration, UNKNOWN and groups stay separate speakers"))
                 continue
+            if alias_key in canonical_by_key and canonical_by_key[alias_key] != name:
+                dropped.append((alias, name, "it is another character's name"))
+                continue
+            if alias_key in alias_owner_by_key and alias_owner_by_key[alias_key] != name:
+                dropped.append((alias, name, "more than one character claims it"))
+                continue
+            if len(new_claimants.get(alias_key, ())) > 1:
+                dropped.append((alias, name, "more than one character claims it"))
+                continue
             by_name[name]["aliases"].append(alias)
+            existing_alias_keys.add(alias_key)
+            alias_owner_by_key[alias_key] = name
     if merged:
-        get_cast_from_data(merged)  # All owners checked together, including earlier aliases.
+        get_cast_from_data(merged)  # Safety invariant: all owners checked together.
     return merged, dropped
 
 
@@ -379,14 +651,14 @@ def _get_terminal_failure(exc, discarded):
 
 
 def request_incremental_cast(client, model, text, source_chars, max_tokens, *, limits=None,
-                             report=lambda message: None, instruction=INCREMENTAL_PROMPT):
+                             report=lambda message: None, instruction=INCREMENTAL_PROMPT,
+                             refused_names_out=None):
     from llm_request_budget import (get_prompt_token_estimate, get_suspect_prompt_tokens,
                                     get_suspect_prompt_tokens_message, get_usage_count)
     from cast_list_settings import get_cast_list_settings
     get_cast_list_settings({}, incremental=True, source_chars=source_chars, max_tokens=max_tokens)
     cast, windows, dropped = [], [], []
-    # Plan all ranges before sending: a late oversized paragraph must not spend
-    # requests on a prefix. Store offsets, not a second copy of the whole book.
+    # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
     source_windows = list(iter_source_window_ranges(text, source_chars))
     count = len(source_windows)
     for start, end in source_windows:
@@ -432,6 +704,19 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             if terminal:
                 break
             continue
+        prior_keys = {get_speaker_identity_key(row["name"]) for row in cast} | {
+            get_speaker_identity_key(alias) for row in cast for alias in row["aliases"]}
+        contribution, unattested_aliases, unattested_names = get_cast_attested_in_source(
+            contribution, part, prior_keys=prior_keys)
+        dropped.extend(unattested_aliases)
+        for bad_name, bad_reason in unattested_names:
+            log_malformed_cast_reply(
+                f"{bad_name}: {bad_reason}", f"Cast window {index}/{count}",
+                attempts, MAX_ATTEMPTS, "unattested cast name")
+        if unattested_names:
+            report(f"Cast window {index}/{count}: refused {len(unattested_names)} unattested cast name(s).")
+        if refused_names_out is not None:
+            refused_names_out.extend(unattested_names)
         try:
             cast, refused = merge_cast_window(cast, contribution)
         except ValueError as exc:
@@ -450,6 +735,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                         "finish_reason": response.choices[0].finish_reason,
                         "usage": {"prompt_tokens": get_usage_count(usage, "prompt_tokens"),
                                   "completion_tokens": get_usage_count(usage, "completion_tokens")},
+                        **({"refused_names": [{"name": n, "reason": r} for n, r in unattested_names]}
+                           if unattested_names else {}),
                         **({"prompt_tokens_suspect": True,
                             "prompt_tokens_estimate": suspect["prompt_tokens_estimate"]}
                            if suspect else {})})
@@ -567,7 +854,7 @@ def main(argv=None):
         return 1
     print(f"Building a cast list from {len(text):,} characters"
           + (" (manual mode: paste the request into your model)" if manual else ""), flush=True)
-    windows, dropped = [], []
+    windows, dropped, refused_names = [], [], []
     response = None
     attempts = 0
     whole_book_prompt = None
@@ -588,12 +875,19 @@ def main(argv=None):
             cast, windows, dropped = request_incremental_cast(
                 client, llm.get("model_name"), text, settings["source_chars"], settings["max_tokens"],
                 limits=limits, report=lambda message: print(message, flush=True),
-                instruction=prompt_settings["incremental_prompt"])
+                instruction=prompt_settings["incremental_prompt"],
+                refused_names_out=refused_names)
         else:
             whole_book_prompt = prompt_settings["whole_book_prompt"] + text
             cast, response, attempts = request_cast_list(
                 client, llm.get("model_name"), text, settings["max_tokens"],
                 prompt=whole_book_prompt, limits=limits)
+            cast, unattested_aliases, refused_names = get_cast_attested_in_source(cast, text)
+            for bad_name, bad_reason in refused_names:
+                log_malformed_cast_reply(
+                    f"{bad_name}: {bad_reason}", "Cast window 1/1",
+                    attempts, MAX_ATTEMPTS, "unattested cast name")
+            dropped.extend(unattested_aliases)
     except KeyboardInterrupt:
         print("Cast build cancelled. Previous complete cast preserved.")
         return 1
@@ -656,6 +950,9 @@ def main(argv=None):
     if dropped:
         provenance["dropped_aliases"] = [
             {"alias": alias, "name": name, "reason": reason} for alias, name, reason in dropped]
+    if refused_names:
+        provenance["refused_names"] = [
+            {"name": name, "reason": reason} for name, reason in refused_names]
     def require_current_source():
         current, _ = get_prepared_source(args.source, args.strip_front_matter,
                                          expected_source_sha256=source_sha256)
@@ -693,6 +990,8 @@ def main(argv=None):
               "Check the output location and retry.")
         return 1
     # A later window or the final validation can still refuse these labels.
+    if refused_names:
+        print(f"Refused {len(refused_names)} unattested cast name(s).")
     for alias, name, reason in dropped:
         print(f"Dropped alias {alias} from {name}: {reason}.")
     print(f"Cast list: {len(cast)} characters -> {os.path.basename(args.out)}")

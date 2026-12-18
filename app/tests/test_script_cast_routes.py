@@ -122,13 +122,13 @@ class CastRoutesTest(unittest.TestCase):
         from tests.test_incremental_cast import ALICE, BOB, Client
         from three_pass_generate import build_attribute_request, get_seeded_attribution_roster, load_cast
 
-        Path(self.source).write_bytes(b"a.\n\nb.\n\nc.\n\n")
+        Path(self.source).write_bytes(b"Alice, the pilot.\n\nWait.\n\nBob, the cook.\n\n")
         self.list_path = get_cast_list_path(self.source, self.dir)
         active = Path(self.list_path)
         if rebuild:
             self.write_list()
             previous = active.read_bytes()
-        settings = {"incremental": True, "source_chars": 4, "max_tokens": 8000}
+        settings = {"incremental": True, "source_chars": 20, "max_tokens": 8000}
         client = Client([ALICE] + [("bad", "stop")] * cast_list.MAX_ATTEMPTS + [BOB])
 
         def discover(command):
