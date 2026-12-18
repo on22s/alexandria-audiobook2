@@ -1,0 +1,11 @@
+# unslop 33: spell out arrows. Code spans and fenced code are skipped by Vale.
+# ASCII arrows count when spaced ("A -> B") or joined to letters on both
+# sides ("A->B"); "x<-1" or "<=" are left alone.
+extends: existence
+message: "unslop 33: arrow '%s'; spell it out."
+level: error
+nonword: true
+tokens:
+  - '[→←⇒⇐⟶⟵⟷↔⇔➜➔]'
+  - '(?<=\s)(?:<->|-->|<-|->|=>)(?=\s)'
+  - '(?<=[^\W\d_])(?:<->|<-|->)(?=[^\W\d_])'

@@ -1,0 +1,14 @@
+# unslop 23: cut filler.
+extends: existence
+message: "unslop 23: filler '%s'; cut it ('in order to' becomes 'to')."
+level: error
+ignorecase: true
+tokens:
+  - in order to
+  - it is important to note
+  - "it's important to note"
+  - it is worth noting
+  - "it's worth noting"
+  - it should be noted
+  - needless to say
+  - at the end of the day
