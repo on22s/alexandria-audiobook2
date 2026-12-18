@@ -190,6 +190,7 @@ class QuoteGate3437Tests(unittest.TestCase):
         for lead, quoted, tail in (
             ("The banner repeated the word", "Victory", "in red letters."),
             ("The banner repeated the word", "Sale!", "all day."),
+            ("The Times echoed the word", "Crisis!", "all week."),
             ("The headline echoed the term", "crisis", "from the day before."),
             ("Each page repeated the title", "Notes on Rain", "at the top."),
             ("The poster repeated the word", "Welcome", "in six languages."),
