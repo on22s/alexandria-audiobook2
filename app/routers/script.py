@@ -89,7 +89,6 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
                                   get_layout_output_estimate, get_output_estimate_fields,
-                                  get_checkpoint_segmented_prefix,
                                   get_step1_quote_resolutions, is_spec_literal_source_preserving,
                                   iter_chunk_quote_analyses, get_saved_plan_fields,
                                   get_segment_auto_quote_policy, get_inert_parser_fields,
@@ -3737,7 +3736,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
 
         # Size a resumed run only after obtaining its saved plan: Auto can
         # require a model under one issuing policy and skip it under another,
-        # and every mode replays its saved layout and skips finished chunks (#3433).
+        # and every mode replays its saved layout on its saved estimate (#3433).
         sized_fresh = ((request and request.start_over)
                        or not os.path.lexists(three_pass_checkpoint_path(SCRIPT_PATH)))
         if sized_fresh:
@@ -3827,8 +3826,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             if not require_recovery:
                 if resumes_checkpoint:
                     _require_script_sizing(check_sizing(get_resume_sizing_settings(
-                        settings, saved_receipt, saved_checkpoint if saved_receipt is None
-                        else get_current_generation_checkpoint(locked=True))))
+                        settings, saved_receipt, saved_checkpoint)))
                 elif not sized_fresh:
                     _require_script_sizing(check_sizing(settings))
             if saved_receipt is None and reads_recovery:
@@ -4942,8 +4940,11 @@ def _admitted_chunk_texts(prepared_text, spec=None):
 
 
 def get_resume_sizing_settings(settings, saved_receipt, checkpoint):
-    """Size a resumed run as its worker runs it (#3433): the saved layout,
-    planned with the saved estimate, and only the chunks Step 1 has left."""
+    """Size a run that has saved progress on the layout its worker plans (#3433):
+    the saved cut plan and the estimate that planned it, every chunk counted.
+
+    The worker plans with these whether it resumes the checkpoint or starts the
+    same layout again, so nothing here depends on that choice."""
     if saved_receipt is not None:
         saved = saved_receipt["spec"]
         plan = get_source_cut_plan(saved)
@@ -4954,13 +4955,7 @@ def get_resume_sizing_settings(settings, saved_receipt, checkpoint):
         count_unspaced = get_layout_output_estimate(saved if isinstance(saved, dict) else None)
     except ValueError as error:
         _refuse_recovery_identity(error, field='checkpoint.fingerprint.output_estimate')
-    try:
-        done = get_checkpoint_segmented_prefix(checkpoint) if checkpoint else 0
-    except (KeyError, TypeError, AttributeError):
-        # The worker validates the checkpoint; sizing counts every chunk.
-        done = 0
-    return {**settings, "relocate_source_cuts": plan, "count_unspaced_scripts": count_unspaced,
-            "segment_chunks_done": done if isinstance(done, int) else 0}
+    return {**settings, "relocate_source_cuts": plan, "count_unspaced_scripts": count_unspaced}
 
 
 def get_native_checkpoint_plan(checkpoint):

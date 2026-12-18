@@ -734,7 +734,7 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
                 size = tp.get_accepted_chunk_size("source", settings, self.params, ceiling, ["x" * open_length])
             return size, planned
 
-        settings = {"chunk_size": 12000, "count_unspaced_scripts": False, "segment_chunks_done": 3}
+        settings = {"chunk_size": 12000, "count_unspaced_scripts": False}
         size, planned = search(settings, 5000, 2, 4096)
         self.assertEqual((1700, [2000, 1900, 1800, 1700]), (size, [c["chunk_size"] for c in planned]))
         self.assertTrue(all(c["count_unspaced_scripts"] is True for c in planned))
@@ -756,32 +756,6 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
                 fresh, saved = self._sizing(source, chunk_size), self._sizing(
                     source, chunk_size, count_unspaced_scripts=False)
                 self.assertEqual(fresh, saved)
-
-    def test_resumed_run_is_sized_on_the_chunks_it_has_left(self):
-        english = " ".join(["He waited by the door and did not answer her."] * 50)
-        source = "\n\n".join([self.zh * 4] + [english] * 3)
-        for done, exceeds in ((0, True), (1, False)):
-            with self.subTest(done=done):
-                report = self._sizing(source, 3500, profile_output_ceiling=3000, segment_chunks_done=done)
-                self.assertEqual(exceeds, report["exceeds_output_ceiling"])
-        # The chunk too large for the ceiling is still ahead: every chunk left counts.
-        ahead = "\n\n".join([english] * 2 + [self.zh * 4] + [english])
-        report = self._sizing(ahead, 3500, profile_output_ceiling=3000, segment_chunks_done=1)
-        self.assertGreater(report["chunk_count"], 2)
-        self.assertTrue(report["exceeds_output_ceiling"])
-        # Every chunk finished: nothing left to exceed the ceiling.
-        report = self._sizing(source, 3500, profile_output_ceiling=3000, segment_chunks_done=99)
-        self.assertEqual((0, False), (report["largest_predicted_completion"], report["exceeds_output_ceiling"]))
-        # Checkpoints are read from JSON, so compare the pass name by value.
-        self.assertEqual(0, tp.get_checkpoint_segmented_prefix(json.loads(
-            '{"chunks_done": 3, "diagnostic_failures": [{"pass": "segment"}]}')))
-        self.assertEqual(0, tp.get_checkpoint_segmented_prefix({
-            "chunks_done": 3, "diagnostic_failures": [{"pass": "segment"}]}))
-        self.assertEqual(2, tp.get_checkpoint_segmented_prefix({
-            "chunks_done": 3, "diagnostic_failures": [{"pass": "segment"}],
-            "diagnostic_segment_resume": {"chunks_done": 2}}))
-        self.assertEqual(3, tp.get_checkpoint_segmented_prefix({
-            "chunks_done": 3, "diagnostic_failures": [{"pass": "attribute"}]}))
 
     def test_counted_ranges_cover_chinese_and_japanese_and_leave_korean_out(self):
         # Both ends of every counted block (#3433 N1, N4): radicals, CJK
@@ -859,6 +833,9 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
         # A title in 『』 is priced as its own row too: an over-estimate, not a cut.
         self.assertEqual(["『本』", "を読む。"], tp.get_unspaced_reply_rows("『本』を読む。"))
         self.assertEqual(["小明走了。"], tp.get_unspaced_reply_rows("小明走了。"))
+        # Blank text between two quoted spans is no row of its own (S3).
+        self.assertEqual(["“走吧。”", "“好。”"], tp.get_unspaced_reply_rows("“走吧。” “好。”"))
+        self.assertEqual(["「はい。」", "「いいえ。」"], tp.get_unspaced_reply_rows("「はい。」\u3000「いいえ。」"))
         english = "\u201cRun,\u201d she said. \u201cNow.\u201d"
         self.assertEqual([english], tp.get_unspaced_reply_rows(english))
         self.assertEqual(self.get_budget(english, count_unspaced_scripts=False), self.get_budget(english))

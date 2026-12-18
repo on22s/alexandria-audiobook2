@@ -2837,13 +2837,6 @@ def get_output_estimate_fields(count_unspaced_scripts, source_text):
     return {}
 
 
-def get_checkpoint_segmented_prefix(checkpoint):
-    """-> how many leading chunks a resumed run will not send to Step 1 again."""
-    if any(failure.get('pass') == 'segment' for failure in checkpoint.get('diagnostic_failures', [])):
-        return (checkpoint.get('diagnostic_segment_resume') or {}).get('chunks_done', 0)
-    return checkpoint['chunks_done']
-
-
 def get_inert_parser_fields(saved, plan, params):
     """Return the parser field that a pre-#2733 record saved for a mode that never parses.
 
@@ -3083,12 +3076,13 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
 
 def get_interrupted_checkpoint_cut(records, checkpoint, controls):
     """Check the accepted source prefix an interrupted native worker will reuse."""
-    count = get_checkpoint_segmented_prefix(checkpoint)
+    count = checkpoint['chunks_done']
     segmented = checkpoint['segmented']
     resolutions = checkpoint.get('resolutions')
     chunk_counts = checkpoint.get('segment_chunk_counts')
     if any(failure.get('pass') == 'segment' for failure in checkpoint.get('diagnostic_failures', [])):
         resume = checkpoint.get('diagnostic_segment_resume') or {}
+        count = resume.get('chunks_done', 0)
         segmented = segmented[:resume.get('segmented_entries', 0)]
         resolutions = resolutions[:count] if isinstance(resolutions, list) else resolutions
         chunk_counts = chunk_counts[:count] if isinstance(chunk_counts, list) else chunk_counts
@@ -3335,12 +3329,11 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
     # whose predicted output exceeds it cannot succeed at any retry, and the
     # caller should refuse the run rather than let it fail chunk by chunk.
     output_ceiling = params.hard_max_tokens
-    # A resumed run does not send its finished chunks to Step 1 again, so
-    # only the chunks it still has to write can exceed the ceiling, and a
-    # layout saved before #3433 is admitted on the estimate that planned it.
-    first_open_chunk = settings.get("segment_chunks_done", 0)
+    # A layout saved before #3433 is checked on the estimate that planned it,
+    # as main admitted it. Every chunk counts: sizing cannot know whether the
+    # worker resumes the saved progress or starts the same layout again.
     largest_completion = get_largest_segment_completion(
-        [chunks[index] for index in unresolved_analyses if index >= first_open_chunk], params,
+        [chunks[index] for index in unresolved_analyses], params,
         count_unspaced_scripts=settings.get("count_unspaced_scripts", True))
     for index, analysis in unresolved_analyses.items():
         chunk = chunks[index]
@@ -6285,6 +6278,16 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         except (OSError, ValueError) as error:
             raise RunRefusal("saved_layout_unreadable",
                              f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
+    elif admitted_receipt is None:
+        # An app run admitted before receipts keeps main's cut plan here, but
+        # its layout and identity need the estimate its progress was planned
+        # with, or the checkpoint it resumes no longer matches (#3433).
+        try:
+            _, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
+        except (OSError, ValueError):
+            saved_checkpoint = None  # The worker's own checkpoint loader decides, as on main.
+        if saved_checkpoint is not None:
+            count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
     params.auto_quote_roles = get_auto_quote_policy(relocate)
     # Resolve execution controls once; samples and full runs share this policy.
     run_options = MappingProxyType({
