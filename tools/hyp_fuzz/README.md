@@ -6,7 +6,10 @@ so each failure prints shrunk and reproducible.
 
 This is an occasional, local run. It is not part of CI and changes nothing in the
 repository's test settings: the unit suite keeps `tests/hypothesis_profile.py`
-(derandomized, no example database).
+(derandomized, no example database). It stays local because its report checks
+each failure under this machine's `app/env`, and a 30-minute fuzz is not a
+check to run on every push. (A hosted runner could install Python 3.11 with
+`setup-python`, so Python is not the reason.)
 
 ## Run it
 
@@ -15,7 +18,7 @@ tools/hyp_fuzz/run.sh fuzz                       # 30 minutes, 2 fuzz processes,
 tools/hyp_fuzz/run.sh fuzz --budget 10m --ref origin/main
 tools/hyp_fuzz/run.sh fuzz -- tests/test_property_dialogue_spans.py   # one module
 tools/hyp_fuzz/run.sh replay /var/tmp/aa2-hypfuzz-results/<run>       # no new fuzzing
-tools/hyp_fuzz/run.sh selftest                   # planted bug, about 2 minutes
+tools/hyp_fuzz/run.sh selftest                   # planted bug, about 3 minutes
 ```
 
 What a run does:
@@ -35,15 +38,30 @@ What a run does:
 5. Writes `report.md`: each failing test, its shrunk example, the error, and
    whether the example also fails under `app/env`.
 
-The scratch tree is removed on exit and on SIGINT, SIGTERM and SIGHUP. Results
+Exit status: 0 when the run is complete (with or without failures; read
+`report.md`), 2 for a usage or setup error, 3 when the run fuzzed or replayed
+nothing: a mistyped module, no Hypothesis test collected, no test that ran a
+single example, or a replay whose pytest did not run (exit other than 0 or 1).
+Then `report.md` opens with **Run incomplete** and the reason.
+
+The scratch tree is removed on exit and on SIGINT, SIGTERM and SIGHUP. A run
+stopped by a signal still packs its example database into `db.tar.gz` and
+records the interruption in `meta.json`. Results
 stay in `/var/tmp/aa2-hypfuzz-results/<UTC time>-<commit>/`: `meta.json`,
 `fuzz.log`, `db.tar.gz` (the example database, packed: unpacked, a 30-minute
 run's database is about 200,000 files and 800 MB on btrfs) and one
 `replay-<UTC time>/` folder per replay (`report.md`, `replay.log`, `examples/`, `appenv/`).
 
-Limits: at most 3 fuzz processes (`AA2_HYPFUZZ_MAX_PROCS`), and the run stops
-early when available memory drops below 14 GB (`AA2_HYPFUZZ_MIN_AVAIL_GB`). GPU
-variables are emptied for everything it starts.
+Limits: `--procs N` starts N + 2 Python processes (the HypoFuzz parent, its
+multiprocessing Manager and N workers), so the maximum, `--procs 2`
+(`AA2_HYPFUZZ_MAX_PROCS`), keeps a run at 4. The run checks available memory
+every second and stops the fuzz group within about a second when it drops
+below 14 GB (`AA2_HYPFUZZ_MIN_AVAIL_GB`). GPU variables are emptied for
+everything it starts.
+
+To stop a run, send SIGTERM (or press Ctrl-C in a terminal). A run started with
+`&` from a non-interactive script inherits SIGINT as ignored, so SIGINT does
+nothing there (an ignored signal stays ignored across `exec`); use SIGTERM.
 
 ## Read the report
 
@@ -55,8 +73,10 @@ Each failure is either a product bug or a test that is too strict. Decide which
 before filing:
 
 - **Product bug:** the code breaks an invariant the test states, and the
-  behaviour reaches users. Example: #3413, where a persona alias chooses one of
-  two voice entries that differ only by accent, against the test's stated rule.
+  behaviour reaches users. Candidate example: #3413, where a persona alias
+  chooses one of two voice entries that differ only by case or accent (`Jose`
+  and `JOSE`), against the test's stated rule. The issue leaves to the owner
+  whether that is a bug or an acceptable fold.
 - **Test defect:** the code is right and the test's oracle leaves something out.
   Example: #3414, where the test said a speaker got no voice, but
   `tts.get_resolved_speaker` resolves it at render time.
