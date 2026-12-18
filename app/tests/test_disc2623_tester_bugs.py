@@ -295,7 +295,8 @@ vm.runInContext(src.slice(src.indexOf('const voiceSaveQueue = createSerializedSa
   await ctx.loadVoices();
   // Auto-save fires and advances revision from r1 -> r2 with updated seed_changes
   await queuedWrite({book_token: tok, voices: {NARRATOR: {type: 'custom', voice: 'Aiden', seed: '-1'}}});
-  assert.strictEqual(vm.runInContext('_voiceCardsRevision', ctx), r2, '_voiceCardsRevision must advance with auto-save');
+  assert.strictEqual(vm.runInContext('_voiceCardsRevision', ctx), r1, '_voiceCardsRevision must stay at rendered card revision');
+  assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerRevision', ctx), r2, '_voiceSeedRepairBannerRevision must advance with auto-save');
   assert(bannerHtml.includes('NARRATOR'), 'Seed repair banner must update to include new unseeded entry');
   ctx.loadVoices = async () => {};
   await ctx.applyStableVoiceSeeds();

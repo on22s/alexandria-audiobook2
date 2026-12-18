@@ -7154,6 +7154,8 @@
         let _voiceResourcesRefreshedAt = -Infinity;
         let _voiceCardsRevision = null;
         let _voiceCardsBookToken = null;
+        let _voiceSeedRepairBannerRevision = null;
+        let _voiceSeedRepairBannerBookToken = null;
 
         let _voiceSeedRepairPending = false;
 
@@ -7191,7 +7193,10 @@
                 const snapshot = _voiceSaveSnapshot;
                 const changes = snapshot.seed_changes || [];
                 if (!changes.length) { return; }
-                if (voiceSaveQueue.isDirty() || snapshot.revision !== _voiceCardsRevision
+                const displayedSeedRevision = (_voiceSeedRepairBannerBookToken === snapshot.book_token
+                        && _voiceSeedRepairBannerRevision)
+                    ? _voiceSeedRepairBannerRevision : _voiceCardsRevision;
+                if (voiceSaveQueue.isDirty() || snapshot.revision !== displayedSeedRevision
                         || snapshot.book_token !== _voiceCardsBookToken
                         || JSON.stringify(changes) !== shownSeedChanges) {
                     throw new Error(t('safety.voice.seed_changed', 'Voice settings changed; reload voices to review the new seed suggestions.'));
@@ -7547,6 +7552,8 @@
                 window.applyTtsCapabilityGuidance?.();
                 _voiceCardsRevision = ownRevision;
                 _voiceCardsBookToken = ownBookToken;
+                _voiceSeedRepairBannerRevision = null;
+                _voiceSeedRepairBannerBookToken = null;
                 if (typeof renderPersonaRecoveryTargets === 'function') { renderPersonaRecoveryTargets(); }
                 renderReadyCount();
                 onToggleHideReady();
@@ -7665,8 +7672,11 @@
                 const prevRevision = _voiceSaveSnapshot.revision;
                 _voiceSaveSnapshot = { ..._voiceSaveSnapshot, revision: result.revision };
                 if (typeof _voiceCardsRevision !== 'undefined' && typeof _voiceCardsBookToken !== 'undefined'
-                        && _voiceCardsRevision === prevRevision && _voiceCardsBookToken === token) {
-                    _voiceCardsRevision = result.revision;
+                        && _voiceCardsBookToken === token
+                        && (_voiceCardsRevision === prevRevision
+                            || (_voiceSeedRepairBannerBookToken === token && _voiceSeedRepairBannerRevision === prevRevision))) {
+                    _voiceSeedRepairBannerRevision = result.revision;
+                    _voiceSeedRepairBannerBookToken = token;
                 }
                 window.refreshEditorForVoiceChange?.();
                 if (isLatest()) { showToast(t('voice.narrator.saved', 'Narrator strategy saved.'), 'success'); }
@@ -9434,12 +9444,15 @@
                     ...(hasSeedChanges ? { seed_changes: result.seed_changes } : {}),
                 };
                 if (typeof _voiceCardsRevision !== 'undefined' && typeof _voiceCardsBookToken !== 'undefined'
-                        && _voiceCardsRevision === prevRevision && _voiceCardsBookToken === draft.book_token
+                        && _voiceCardsBookToken === draft.book_token
+                        && (_voiceCardsRevision === prevRevision
+                            || (_voiceSeedRepairBannerBookToken === draft.book_token && _voiceSeedRepairBannerRevision === prevRevision))
                         && (hasSeedChanges || result.revision === prevRevision)) {
                     if (hasSeedChanges && typeof renderVoiceSeedRepairBanner === 'function') {
                         renderVoiceSeedRepairBanner(_voiceSaveSnapshot);
                     }
-                    _voiceCardsRevision = result.revision;
+                    _voiceSeedRepairBannerRevision = result.revision;
+                    _voiceSeedRepairBannerBookToken = draft.book_token;
                 }
                 window.refreshEditorForVoiceChange?.();
                 if (draft.recovered) { removeVoiceDraftRecord(draft.recovered); }
