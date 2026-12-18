@@ -106,7 +106,10 @@ const TTS_EXTERNAL_CLONE_DELIVERY_STATES = ['supported', 'unsupported', 'partial
 function setTtsSavedMode(mode) {
     ttsSavedMode = typeof mode === 'string' ? mode : 'local';
     applyCloneDeliveryCapabilityUi();
-    if (ttsSavedMode === 'external') { loadTtsExternalCloneDeliveryState(); }
+    refreshTtsExternalCloneDeliveryState();
+}
+function refreshTtsExternalCloneDeliveryState() {
+    if (ttsSavedMode === 'external') { return loadTtsExternalCloneDeliveryState(); }
 }
 async function loadTtsExternalCloneDeliveryState() {
     const request_epoch = ++ttsExternalCloneDeliveryEpoch;
@@ -354,7 +357,7 @@ async function checkTtsExternalCapabilities() {
         if (status_element) { status_element.textContent = messages[_error_value?.status] || t('setup.tts.cap.error.other', 'Saved server check failed. Confirm the saved server is reachable and exposes a schema, then try again.'); }
     } finally {
         check_button?.removeAttribute('disabled');
-        if (ttsSavedMode === 'external') { loadTtsExternalCloneDeliveryState(); }
+        refreshTtsExternalCloneDeliveryState();
     }
 }
 attachTtsExternalCapabilitiesListeners();

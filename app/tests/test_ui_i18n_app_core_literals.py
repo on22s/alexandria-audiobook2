@@ -238,6 +238,7 @@ RECOVERY_HELPERS = ('showActionError', 'getActionErrorMessage')
 # '<subject> copied to the clipboard.' (#2018).
 EXTRA_SHOWN_ARGS = {name: (2, 'recovery') for name in RECOVERY_HELPERS}
 EXTRA_SHOWN_ARGS['copyToClipboard'] = (1, 'subject')
+EXTRA_SHOWN_ARGS['append'] = (1, 'option label')
 
 
 def argument_starts(text, index):
@@ -397,7 +398,219 @@ def scan(source):
             raw, _end = read_literal(source, index)
             if raw is not None and has_prose(raw) and not _translated_template(source, index, raw):
                 findings.append((line_of(source, match.start()), '.' + target, raw))
+    findings.extend(_scan_option_templates(source, mask))
     return sorted(set(findings))
+
+
+OPTION_OPEN = re.compile(r'<option\b')
+UNIT_ONLY = re.compile(r'^[\s(*)/.:·—-]*\b(?:KB|MB|GB|TB|ms)\b[\s)*)/.:·—-]*$')
+
+
+def _read_template_parts(text, index):
+    """Return (parts, end_index) for a template literal starting at index.
+
+    Each part is (kind, offset, value) where kind is 'text' or 'expr'.
+    """
+    n = len(text)
+    index += 1
+    parts = []
+    start = index
+    while index < n:
+        char = text[index]
+        if char == '\\':
+            index += 2
+            continue
+        if char == '`':
+            if index > start:
+                parts.append(('text', start, text[start:index]))
+            return parts, index + 1
+        if char == '$' and index + 1 < n and text[index + 1] == '{':
+            if index > start:
+                parts.append(('text', start, text[start:index]))
+            expr_start = index + 2
+            end_mask = [True] * n
+            expr_end = _mask_code(text, expr_start, end_mask, True)
+            parts.append(('expr', expr_start, text[expr_start:expr_end]))
+            index = expr_end + 1 if expr_end < n and text[expr_end] == '}' else expr_end
+            start = index
+            continue
+        index += 1
+    if index > start:
+        parts.append(('text', start, text[start:index]))
+    return parts, index
+
+
+def _option_text_has_prose(raw):
+    text = visible_text(INTERPOLATION.sub('*', raw)).strip()
+    if not text or UNIT_ONLY.fullmatch(text):
+        return False
+    return has_prose(text)
+
+
+def _iter_template_literals(text):
+    """Yield (start_offset, parts) for every real code-level template literal."""
+    n = len(text)
+    index = 0
+    previous = ''
+    while index < n:
+        char = text[index]
+        if char == '/' and index + 1 < n and text[index + 1] == '/':
+            while index < n and text[index] != NEWLINE:
+                index += 1
+            continue
+        if char == '/' and index + 1 < n and text[index + 1] == '*':
+            end = text.find('*/', index + 2)
+            index = n if end < 0 else end + 2
+            continue
+        if char in "'" + '"':
+            quote = char
+            index += 1
+            while index < n:
+                if text[index] == '\\':
+                    index += 2
+                    continue
+                if text[index] == quote:
+                    index += 1
+                    break
+                index += 1
+            previous = 'x'
+            continue
+        if char == '`':
+            parts, end_index = _read_template_parts(text, index)
+            yield index, parts
+            index = end_index
+            previous = 'x'
+            continue
+        if char == '/' and (previous == '' or previous in REGEX_PREVIOUS):
+            index += 1
+            in_class = False
+            while index < n:
+                inner = text[index]
+                if inner == '\\':
+                    index += 2
+                    continue
+                if inner == '[':
+                    in_class = True
+                elif inner == ']':
+                    in_class = False
+                elif inner == '/' and not in_class:
+                    index += 1
+                    break
+                elif inner == NEWLINE:
+                    break
+                index += 1
+            previous = '/'
+            continue
+        if not char.isspace():
+            previous = char
+        index += 1
+
+
+def _scan_option_expr(expr, base_offset, source):
+    """Find bare English literals displayed directly or via escapeHtml() inside an <option>."""
+    findings = []
+    mask = code_mask(expr)
+    # Skip content inside t(...) calls.
+    translated_ranges = []
+    for match in re.finditer(r'(?<![\w.])t\s*\(', expr):
+        if not mask[match.start()]:
+            continue
+        depth = 1
+        pos = match.end()
+        while pos < len(expr) and depth > 0:
+            if expr[pos] in QUOTES:
+                _r, pos = read_literal(expr, pos)
+                continue
+            if expr[pos] == '(':
+                depth += 1
+            elif expr[pos] == ')':
+                depth -= 1
+            pos += 1
+        translated_ranges.append((match.start(), pos))
+
+    def in_translated(offset):
+        return any(a <= offset < b for a, b in translated_ranges)
+
+    pos = 0
+    while pos < len(expr):
+        if not mask[pos] and expr[pos] in QUOTES:
+            if in_translated(pos):
+                _r, pos = read_literal(expr, pos)
+                continue
+            quote = expr[pos]
+            if quote == '`':
+                sub_parts, end_pos = _read_template_parts(expr, pos)
+                raw = ''.join(val if kind == 'text' else '${' + val + '}' for kind, _o, val in sub_parts)
+                if any(kind == 'text' and _option_text_has_prose(val) for kind, _o, val in sub_parts):
+                    findings.append((line_of(source, base_offset + pos), 'option template', raw))
+                for kind, off, val in sub_parts:
+                    if kind == 'expr':
+                        findings.extend(_scan_option_expr(val, base_offset + off, source))
+                pos = end_pos
+                continue
+            raw, end_pos = read_literal(expr, pos)
+            before = expr[:pos].rstrip()
+            if (raw is not None and _option_text_has_prose(raw)
+                    and not before.endswith(('===', '!==', '==', '!='))
+                    and not re.search(r'\.(?:replaceAll|replace|includes|startsWith|endsWith|split|indexOf)\s*\([^)]*$', before)):
+                findings.append((line_of(source, base_offset + pos), 'option template', raw))
+            pos = end_pos
+            continue
+        pos += 1
+    return findings
+
+
+def _scan_option_templates(source, _mask):
+    """Scan `<option ...>...</option>` inside JS template literals for bare English labels."""
+    findings = []
+    for _start, parts in _iter_template_literals(source):
+        in_open = False
+        in_body = False
+        option_line = 0
+        body_parts = []
+        for kind, off, val in parts:
+            if kind == 'expr':
+                if in_body:
+                    body_parts.append((kind, off, val))
+                continue
+            pos = 0
+            while pos < len(val):
+                if not in_open and not in_body:
+                    m = OPTION_OPEN.search(val, pos)
+                    if not m:
+                        break
+                    option_line = line_of(source, off + m.start())
+                    in_open = True
+                    pos = m.end()
+                    continue
+                if in_open:
+                    gt = val.find('>', pos)
+                    if gt < 0:
+                        break
+                    in_open = False
+                    in_body = True
+                    body_parts = []
+                    pos = gt + 1
+                    continue
+                close = val.find('</option>', pos)
+                if close < 0:
+                    body_parts.append(('text', off + pos, val[pos:]))
+                    break
+                if close > pos:
+                    body_parts.append(('text', off + pos, val[pos:close]))
+                for bkind, boff, bval in body_parts:
+                    if bkind == 'text' and _option_text_has_prose(bval):
+                        findings.append((option_line, 'option template', bval.strip()))
+                    elif bkind == 'expr':
+                        findings.extend(_scan_option_expr(bval, boff, source))
+                in_body = False
+                body_parts = []
+                pos = close + len('</option>')
+        for kind, off, val in parts:
+            if kind == 'expr':
+                for line, site, raw in _scan_option_templates(val, None):
+                    findings.append((line_of(source, off) + line - 1, site, raw))
+    return findings
 
 
 def source_of(path):
@@ -427,6 +640,20 @@ class ScannerFixtureTests(unittest.TestCase):
                   "copyToClipboard(text);\n")
         found = [(site, raw) for _line, site, raw in scan(source)]
         self.assertEqual([('copyToClipboard subject', 'Persona prompt')], found)
+
+    def test_a_bare_option_append_label_is_reported(self):
+        source = ("append('', '-- None --');\n"
+                  "append('', '-- No speaker selected --');\n"
+                  "append(current, current === self ? `${current} (invalid self-alias)` : `${current} (custom)`);\n"
+                  "append(name, t('voice.card.alias-none', '-- None --'));\n"
+                  "formData.append('file', file);\n"
+                  "params.append('chapters', 'value');\n")
+        found = [(site, raw) for _line, site, raw in scan(source)]
+        self.assertIn(('append option label', '-- None --'), found)
+        self.assertIn(('append option label', '-- No speaker selected --'), found)
+        self.assertIn(('append option label arm', '${current} (invalid self-alias)'), found)
+        self.assertIn(('append option label arm', '${current} (custom)'), found)
+        self.assertEqual(4, len(found))
 
     def test_a_bare_recovery_argument_is_reported_even_when_the_action_is_translated(self):
         source = ("showActionError(t('core.save.failed', 'Could not save'), err, 'Try again later.');\n"
@@ -488,6 +715,25 @@ class ScannerFixtureTests(unittest.TestCase):
         self.assertEqual(['${count} files'], [raw for _line, _site, raw in scan(
             "progress.innerText = `${count} files`;\n")])
 
+    def test_bare_option_template_labels_are_reported(self):
+        source = (
+            "const a = `<option value=\"x\">${escapeHtml(id)} (saved, not in the current list)</option>`;\n"
+            "const b = states.map(s => `<option value=\"${s.id}\">${escapeHtml(`${s.gender} · state ${s.num}`)}</option>`).join('');\n"
+            "const c = `<option value=\"${f}\">${escapeHtml(f)} (${Math.ceil(sz / 1024)} KB)</option>`;\n"
+            "const d = `<option value=\"${f}\">${escapeHtml(f)} (${count} KB files)</option>`;\n"
+            "const e = `<option value=\"x\">${escapeHtml(t('k', 'Translated label'))}</option>`;\n"
+            "// `<option value=\"x\">Only in comment</option>`\n"
+        )
+        found = [(site, raw) for _line, site, raw in scan(source)]
+        self.assertIn(('option template', '(saved, not in the current list)'), found)
+        self.assertIn(('option template', '${s.gender} · state ${s.num}'), found)
+        self.assertIn(('option template', 'KB files)'), [
+            (site, raw.split()[-2] + ' ' + raw.split()[-1]) for site, raw in found if 'KB files' in raw
+        ])
+        self.assertFalse(any('Translated label' in raw for _s, raw in found))
+        self.assertFalse(any('Only in comment' in raw for _s, raw in found))
+        self.assertEqual(3, len(found), found)
+
 
 class SourceLiteralTests(unittest.TestCase):
     def test_the_scanned_files_show_no_bare_english_messages(self):
@@ -517,6 +763,32 @@ class SourceLiteralTests(unittest.TestCase):
                 self.assertTrue(reason.strip(), 'an allowlist entry must state its reason')
                 self.assertIn(literal, findings,
                               'this allowlist entry is no longer needed; delete it')
+
+    def test_dropdown_option_templates_and_setup_prompt_help_have_no_bare_english(self):
+        """#3424: Setup prompt help and dropdown option templates must stay localized."""
+        html = (JS.parent / 'index.html').read_text(encoding='utf-8')
+        match = re.search(r'<div class="form-text"><span data-i18n="setup\.prompts\.user-prompt\.help">.*?</div>', html)
+        self.assertIsNotNone(match, 'setup.prompts.user-prompt.help block not found')
+        bare = re.sub(r'<span\b[^>]*\bdata-i18n="[^"]+"[^>]*>.*?</span>', '', match.group(0))
+        bare = re.sub(r'<code>.*?</code>', '', bare)
+        bare = re.sub(r'<[^>]+>', '', bare).strip()
+        self.assertEqual('', bare, 'untranslated text remains in setup.prompts.user-prompt.help: ' + repr(bare))
+        core = source_of(CORE)
+        for label in ('(invalid self-alias)', '-- No speaker selected --', '(custom)'):
+            start = core.index('function renderInitialAliasOptions(')
+            end = core.index('function onVoiceRosterInteraction(', start)
+            block = core[start:end]
+            for line in block.splitlines():
+                if label in line and 't(' not in line:
+                    self.fail('untranslated dropdown label in voice roster helper: ' + line.strip())
+        speaker_start = core.index('function buildSpeakerSelect(')
+        speaker_end = core.index('function buildHtmlChoice(', speaker_start)
+        for line in core[speaker_start:speaker_end].splitlines():
+            if ('(custom)' in line or '-- No speaker selected --' in line) and 't(' not in line:
+                self.fail('untranslated dropdown label in buildSpeakerSelect: ' + line.strip())
+        self.assertNotIn("saved.value + ' (custom)'", core)
+        self.assertIn("t('voices.recovery.state-option'", core)
+        self.assertIn("t('voice.card.adapter-saved-missing'", core)
 
 
 if __name__ == '__main__':
