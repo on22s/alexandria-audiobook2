@@ -2937,6 +2937,9 @@ _REPORTING_SUBJECT = (
 _DIALOGUE_QUOTE_PREFIX = re.compile(
     rf"\b{_REPORTING_VERBS}\b(?:\s+[\w’'-]+ly)?"
     rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*[,;:]?\s*$", re.IGNORECASE)
+_MIMICRY_QUOTE_PREFIX = re.compile(
+    rf"\b(?:repeated|echoed|mimicked)\b(?:\s+[\w’'-]+ly)?"
+    rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*[,;:]?\s*$", re.IGNORECASE)
 _ACTIVE_CALLED_QUOTE_PREFIX = re.compile(
     r"\b(?:(?i:i|you|he|she|we|they)|"
     r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3})"
@@ -2966,7 +2969,9 @@ _QUOTED_CLAUSE_END = re.compile(r"[.!?…。！？,;:，、]\s*$")
 
 def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True):
     """Return a role only when grammar strongly identifies a lexical quote."""
+    prefix = _BLANK_LINE.split(prefix)[-1]
     if (_DIALOGUE_QUOTE_PREFIX.search(prefix) or
+            _MIMICRY_QUOTE_PREFIX.search(prefix) or
             _ACTIVE_CALLED_QUOTE_PREFIX.search(prefix) or
             (_CALLED_QUOTE_PREFIX.search(prefix) and
              _QUOTED_CLAUSE_END.search(quoted_text)) or
@@ -2974,7 +2979,8 @@ def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True):
         return None
     if (_LEXICAL_RELATION_CONTEXT.search(prefix) or (title_context and _LEXICAL_TITLE_CONTEXT.search(prefix)) or
             _LEXICAL_LABEL_CONTEXT.search(prefix) or
-            _LEXICAL_USAGE_CONTEXT.search(prefix)):
+            (_LEXICAL_USAGE_CONTEXT.search(prefix)
+             and not _AUTO_CLAUSE_SHAPED_BODY.search(quoted_text.rstrip().rstrip(",，")))):
         return "LEXICAL_QUOTE"
     if (not _QUOTED_CLAUSE_END.search(quoted_text) and
             _LEXICAL_QUOTE_SUFFIX.search(suffix)):
@@ -3199,6 +3205,10 @@ def _is_auto_reporting_subject(match, *, attached):
                                                   has_human_voice_manner=False))
 
 
+_AUTO_WRITTEN_OBJECT_LEAD = re.compile(
+    r"\b(?:photocopied|photographed|pasted\s+over|underlined|erased|took\s+a\s+photo\s+of)\s*$", re.I)
+
+
 def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False):
     """Return a role only for a governing tag, a display, or a lexical use."""
     # A quotative particle supplies the speech tag even without punctuation.
@@ -3295,6 +3305,8 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
     if _get_quote_role(prefix, body, suffix):
         return "NARRATOR"
     article = _AUTO_ARTICLE.search(prefix)
+    if article and _AUTO_WRITTEN_OBJECT_LEAD.search(prefix[:article.start()]):
+        return "NARRATOR"
     if article and _AUTO_NOUN_HEAD.match(suffix):
         if not attached or _AUTO_MODIFIED_NOUN[policy].match(suffix):
             return "NARRATOR"
@@ -3816,6 +3828,23 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
     return reading
 
 
+def _is_false_strict_continuation_pairing(text, strict, paired, continuations):
+    """True when `strict` only balanced by closing at a self-paired paragraph-continuation opener (#3260)."""
+    if not strict or not continuations:
+        return False
+    paired_set = set(paired)
+    conts = set(continuations)
+    return (
+        any(b in conts and text[b] in _SELF_PAIRED and not _is_straight_closer_shaped(text, b) for _, b in strict)
+        and all(
+            (a, b) in paired_set
+            or (b in conts and text[b] in _SELF_PAIRED and not _is_straight_closer_shaped(text, b))
+            or (a in conts and text[a] in _SELF_PAIRED and any(pa <= a and b <= pb for pa, pb in paired))
+            for a, b in strict
+        )
+    )
+
+
 def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                             label_hints=(), straight_roles=True, content_marks=()):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
@@ -3837,10 +3866,14 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     continuations = []
     paired = _paired_quote_intervals(text, 0, len(text), continuations, content_marks=content_marks)
     defaults = []
-    if (paired is not None and (strict is None or (paired == strict and not continuations))
+    strict_unbalanced = strict is None or (
+        paired is not None and _is_false_strict_continuation_pairing(text, strict, paired, continuations)
+    )
+    if (paired is not None and (strict_unbalanced or (paired == strict and not continuations))
             and not _has_inch_or_reopen_mark(text)):
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
-                                      abstention_sink=abstention_sink, default_sink=defaults, label_hints=label_hints)
+                                      abstention_sink=abstention_sink, default_sink=defaults,
+                                      label_hints=label_hints, continuations=continuations)
         if spans is None:
             return {"auto_quote_unverified": True}
         if not spans:
@@ -3860,7 +3893,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         reading = {"auto_quote_spans": spans}
         if defaults:
             reading["auto_quote_defaults"] = tuple(defaults)
-        if strict is None:
+        if strict_unbalanced:
             reading["auto_quote_strict_unbalanced"] = True
         if continuations:
             reading["auto_quote_continuations"] = tuple(continuations)
@@ -3896,7 +3929,7 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
 
 
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
-                          default_sink=None, label_hints=()):
+                          default_sink=None, label_hints=(), continuations=()):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
     The list is empty when all defaults bind and no rule changes the split.
@@ -3908,6 +3941,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     outer = _get_outer_quote_intervals(paired, single_spans)
     if outer is None:
         return None
+    cont_set = set(continuations)
     result = []
     changed = False
     window = _AUTO_BOUND_CONTEXT if auto_quote_roles in _AUTO_BOUND_POLICIES else _AUTO_CONTEXT
@@ -3957,7 +3991,9 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 # Literal regions may voice a display or absorb the article as a speaker label.
                 changed = True
             elif (role is None and not (attached and (_AUTO_ARTICLE.search(prefix) or _AUTO_ORIGIN_PREDICATE.match(suffix)))
-                  and not (_AUTO_BARE_READ.search(prefix) and not _contains_paired_quote(body))):
+                  and not (_AUTO_BARE_READ.search(prefix) and not _contains_paired_quote(
+                      "".join(ch for offset, ch in enumerate(body, start + 1) if offset not in cont_set)
+                      if cont_set else body))):
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
                 role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
@@ -8710,9 +8746,13 @@ _AUTO_FINITE_VERB = rf"(?:{_HISTORY_PAST_VERB}|{_AUTO_AUXILIARY}|stuck|rang|brok
 _AUTO_FINITE_PREDICATE = re.compile(rf"^\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_FINITE_VERB}\b", re.I)
 
 
+_AUTO_MODIFIED_WORD = rf"(?!(?i:whom|whose|being|having)\b){_AUTO_COMMON_WORD}"
+_AUTO_MODIFIED_NOMINAL = rf"(?:{_AUTO_MODIFIED_WORD}\s+){{0,3}}?{_AUTO_MODIFIED_WORD}"
+
+
 def _compile_auto_modified_noun(location):
     return re.compile(
-        rf"^\s+{_AUTO_NOMINAL}(?:\s+{location})?\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}"
+        rf"^\s+{_AUTO_MODIFIED_NOMINAL}(?:\s+{location})?\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}"
         rf"(?:{_AUTO_FINITE_VERB}|(?!as\b|across\b)[\w'-]+s)\b", re.I)
 
 
@@ -8725,7 +8765,7 @@ _AUTO_MODIFIED_NOUN[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[BOUND_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MATRIX_REPORT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIME_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[READING_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
-_AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
+_AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_MODIFIED_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
 _AUTO_ATTACHED_SUBJECT = rf"(?:(?i:the|an?)\s+{_AUTO_NOMINAL}|[^\W\d_][\w’'-]*)"
 # A second predicate needs a clause boundary or a complement. Otherwise a
 # participle inside the location ("in the newly painted hall") looks finite.

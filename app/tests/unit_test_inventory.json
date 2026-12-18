@@ -10673,6 +10673,16 @@
     , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_run_near_the_output_ceiling_resumes_on_the_chunks_it_has_left"
     , "tests.test_issue_3433_step1_estimate_resume.Step1EstimateResumeTests.test_unreadable_saved_estimate_is_left_to_the_worker_loader"
   ]
+  , "test_issue_3437_3260_quote_gate": [
+    "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_narration_between_quotes_and_truly_closed_quotes_keep_verdicts"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_reopened_multi_paragraph_straight_letter_accepts_both_spoken_and_narrator"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_reopened_three_paragraph_straight_speech_with_lexical_quote_keeps_middle_paragraph_spoken"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_article_quote_before_pronoun_or_participle_accepts_spoken"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_lexical_label_before_paragraph_break_does_not_force_next_speech_to_narrator"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_mimicry_verb_with_lexical_label_keeps_mimicked_speech_spoken"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_possessive_before_clause_shaped_speech_accepts_spoken_and_keeps_short_scare_quotes_narrated"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_written_action_and_real_noun_head_controls_stay_narrator"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
