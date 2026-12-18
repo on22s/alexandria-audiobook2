@@ -2632,6 +2632,15 @@ class AutoQuoteGateTests(unittest.TestCase):
                 start = max(text.rfind("‘…?’"), text.rfind("'…?'"))
                 with self.subTest(chunk=text):
                     self.assertEqual((start, start + 3) in pq._get_pause_elisions(text), expected)
+        # Every pause is masked before the pairing, so a spaced pause's own marks do not pair the
+        # elided word; a pause at the chunk start and earlier paragraphs are masked and skipped too.
+        for text, pause in (("Give ‘em room. She turned. ‘ …? ’ He left.", "‘ …? ’"),
+                            ("They played rock ‘n’ roll. She turned. ‘ …? ’ He left.", "‘ …? ’"),
+                            ("‘…?’ Give ‘em room. She turned. ‘—…’ He left.", "‘—…’"),
+                            ("Rain fell.\n\nWind blew.\n\nGive ‘em room. She turned. ‘…?’ He left.", "‘…?’")):
+            start = text.rfind(pause)
+            with self.subTest(chunk=text):
+                self.assertIn((start, start + len(pause) - 1), pq._get_pause_elisions(text))
 
     def test_elided_word_beside_a_word_final_mark_falls_to_main(self):
         # Score4 N1: in `give ‘em … ‘…?’ … Smiths’.` the scanner pairs the elided word with the word-final
