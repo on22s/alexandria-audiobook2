@@ -7,7 +7,7 @@ real behaviour (what is reported, declared or ignored), not its text.
 """
 import json
 import shutil
-import subprocess  # nosec B404 - runs deptry with this interpreter, no shell
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -57,7 +57,7 @@ class DeptryConfigTests(unittest.TestCase):
         cls.results = {}
         for scan, arguments in deptry_check.get_scan_arguments(config).items():
             report = root / f'{scan}.json'
-            completed = subprocess.run(  # nosec B603
+            completed = subprocess.run(
                 [sys.executable, '-m', 'deptry', *arguments, '-o', str(report)],
                 cwd=tree, capture_output=True, text=True, check=False)
             cls.results[scan] = (completed.returncode, _findings(report), completed.stderr)

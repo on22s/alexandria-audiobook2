@@ -18,7 +18,7 @@ Run from anywhere with app's interpreter and deptry importable:
 Exit status is 0 only when both scans find nothing. The monthly workflow
 .github/workflows/deptry-monthly.yml runs this.
 """
-import subprocess  # nosec B404 - runs deptry with this interpreter, no shell
+import subprocess
 import sys
 from pathlib import Path
 
@@ -59,7 +59,7 @@ def main():
     failed = []
     for name, arguments in scans.items():
         print(f'== deptry {name} scan', flush=True)
-        result = subprocess.run([sys.executable, '-m', 'deptry', *arguments], cwd=APP, check=False)  # nosec B603
+        result = subprocess.run([sys.executable, '-m', 'deptry', *arguments], cwd=APP, check=False)
         if result.returncode != 0:
             failed.append(f'{name} (exit {result.returncode})')
     if failed:
