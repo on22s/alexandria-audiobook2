@@ -68,6 +68,7 @@ Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
 """
 import argparse
 import hashlib
+import html
 import json
 import os
 import platform
@@ -87,6 +88,7 @@ VALE_BINARY_SHA256 = {
 }
 # Pure-Python wheels installed by install.sh into $AA2_VALE_HOME/python/ and
 # loaded via zipimport after their sha256 is checked (never installed into app/env).
+MARKDOWN_IT_VERSION = "4.4.0"
 MARKDOWN_IT_WHEELS = (
     ("markdown_it_py-4.4.0-py3-none-any.whl",
      "54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad"),
@@ -314,6 +316,15 @@ def get_markdown_wheels():
     return tuple(verified)
 
 
+def _is_module_in_wheel(module, wheel_path):
+    """Return True when module.__file__ resolves inside the verified wheel archive."""
+    mod_file = getattr(module, "__file__", None)
+    if not mod_file:
+        return False
+    prefix = os.path.realpath(wheel_path) + os.sep
+    return os.path.realpath(mod_file).startswith(prefix)
+
+
 def get_markdown_parser():
     """Return the pinned markdown-it-py CommonMark+table parser after checking wheel hashes."""
     global _MARKDOWN_PARSER
@@ -321,9 +332,21 @@ def get_markdown_parser():
     for wheel in reversed(wheels):
         if wheel not in sys.path:
             sys.path.insert(0, wheel)
+    import markdown_it
+    import mdurl
+    version = getattr(markdown_it, "__version__", None)
+    if version != MARKDOWN_IT_VERSION or not _is_module_in_wheel(markdown_it, wheels[0]):
+        raise CheckError(
+            f"loaded markdown_it {version!r} from {getattr(markdown_it, '__file__', None)!r}, "
+            f"not the pinned {MARKDOWN_IT_VERSION} wheel {wheels[0]}"
+        )
+    if not _is_module_in_wheel(mdurl, wheels[1]):
+        raise CheckError(
+            f"loaded mdurl from {getattr(mdurl, '__file__', None)!r}, "
+            f"not the pinned wheel {wheels[1]}"
+        )
     if _MARKDOWN_PARSER is None:
-        from markdown_it import MarkdownIt
-        _MARKDOWN_PARSER = MarkdownIt("commonmark").enable("table")
+        _MARKDOWN_PARSER = markdown_it.MarkdownIt("commonmark").enable("table")
     return _MARKDOWN_PARSER
 
 
@@ -331,8 +354,8 @@ def split_blocks(lines):
     """Split Markdown lines into blocks: (first, last) line numbers, 1-based, inclusive.
 
     A block is a run of lines that are not blank (read_markdown), so fenced
-    code and an HTML comment block are each one block even when they hold
-    blank lines.
+    code and an HTML block are each one block even when they hold blank
+    lines.
     """
     blocks = []
     start = None
@@ -491,6 +514,7 @@ CODE_MARK = "\x00"
 ALNUM = re.compile(r"[^\W_]")
 BARE_URL = re.compile(r"https?://\S+", re.IGNORECASE)
 HTML_ENTITY = re.compile(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
+ASCII_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 TRAILING_ATX_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
 # Hyphens that are dashes when spaced, the same set as Dashes.yml: the
 # hyphen-minus, the hyphen (U+2010), the non-breaking hyphen (U+2011), the
@@ -535,6 +559,7 @@ def _build_inline_line_col(inline_content, clean_lines, shifts, start_line, is_h
         line_idx = start_line + offset
         raw_line = clean_lines[line_idx] if line_idx < len(clean_lines) else ""
         shift = shifts[line_idx] if line_idx < len(shifts) else 0
+        escaped_pipes = False
         if is_table_cell:
             found = raw_line.find(cline, next_cursor)
             if found >= 0:
@@ -542,16 +567,21 @@ def _build_inline_line_col(inline_content, clean_lines, shifts, start_line, is_h
             elif "|" in cline:
                 escaped = cline.replace("|", "\\|")
                 found = raw_line.find(escaped, next_cursor)
-                col0 = found if found >= 0 else next_cursor
-                next_cursor = col0 + (len(escaped) if found >= 0 else len(cline))
+                if found >= 0:
+                    col0, next_cursor, escaped_pipes = found, found + len(escaped), True
+                else:
+                    col0, next_cursor = next_cursor, next_cursor + len(cline)
             else:
                 col0 = next_cursor
         else:
             col0 = _locate_content_line(raw_line, cline, is_heading=is_heading)
-        for index in range(len(cline)):
-            line_col.append((line_idx, col0 + index + 1 + shift))
+        extra = 0
+        for index, ch in enumerate(cline):
+            if escaped_pipes and ch == "|":
+                extra += 1
+            line_col.append((line_idx, col0 + index + extra + 1 + shift))
         if offset + 1 < len(content_lines):
-            line_col.append((line_idx, col0 + len(cline) + 1 + shift))
+            line_col.append((line_idx, col0 + len(cline) + extra + 1 + shift))
     return line_col, next_cursor
 
 
@@ -638,17 +668,74 @@ def _find_ref_title_positions(clean_lines, shifts, ref_map, title):
     return _split_title_lines(joined, index + 1, title, line_col)
 
 
+def _map_decoded_chars(decoded, source, pos, line_col):
+    """Map each character of decoded text back to its (0-based line_idx, 1-based col) in source."""
+    places = []
+    c_idx = 0
+    while c_idx < len(decoded):
+        ch = decoded[c_idx]
+        if pos + 1 < len(source) and source[pos] == "\\" and source[pos + 1] == ch and ch in ASCII_PUNCTUATION:
+            place = line_col[pos + 1] if pos + 1 < len(line_col) else None
+            places.append((ch, place))
+            pos += 2
+            c_idx += 1
+        elif pos < len(source) and source[pos] == "&":
+            entity = HTML_ENTITY.match(source, pos)
+            unescaped = html.unescape(entity.group(0)) if entity is not None else ""
+            if entity is not None and unescaped != entity.group(0) and decoded.startswith(unescaped, c_idx):
+                place = line_col[pos] if pos < len(line_col) else None
+                for uch in unescaped:
+                    places.append((uch, place))
+                pos = entity.end()
+                c_idx += len(unescaped)
+            elif source[pos] == ch:
+                place = line_col[pos] if pos < len(line_col) else None
+                places.append((ch, place))
+                pos += 1
+                c_idx += 1
+            else:
+                found = source.find(ch, pos, pos + 8)
+                if found >= 0:
+                    place = line_col[found] if found < len(line_col) else None
+                    places.append((ch, place))
+                    pos = found + 1
+                else:
+                    place = line_col[min(pos, len(line_col) - 1)] if line_col else None
+                    places.append((ch, place))
+                c_idx += 1
+        elif pos < len(source) and source[pos] == ch:
+            place = line_col[pos] if pos < len(line_col) else None
+            places.append((ch, place))
+            pos += 1
+            c_idx += 1
+        else:
+            found = source.find(ch, pos, pos + 8)
+            if found >= 0:
+                place = line_col[found] if found < len(line_col) else None
+                places.append((ch, place))
+                pos = found + 1
+            else:
+                place = line_col[min(pos, len(line_col) - 1)] if line_col else None
+                places.append((ch, place))
+            c_idx += 1
+    return places, pos
+
+
 def _split_title_lines(source, title_start, title, line_col):
-    """Return [(1-based line, 1-based col, line_text), ...] for a single- or multi-line title."""
+    """Return [(1-based line, 1-based col, line_text, (col_per_char, ...)), ...] for a title."""
     if not title or title_start is None or title_start >= len(line_col):
         return []
     parts = title.split("\n")
     result = []
     pos = title_start
-    for idx, part in enumerate(parts):
-        if pos < len(line_col):
-            line_idx, col = line_col[pos]
-            result.append((line_idx + 1, col, part))
+    for idx, raw_part in enumerate(parts):
+        part = raw_part.lstrip(" \t") if idx > 0 else raw_part
+        if part and pos < len(line_col):
+            mapped, pos = _map_decoded_chars(part, source, pos, line_col)
+            cols = tuple(place[1] for _, place in mapped if place is not None)
+            if len(cols) == len(part):
+                line_idx = mapped[0][1][0]
+                result.append((line_idx + 1, cols[0], part, cols))
         if idx + 1 < len(parts):
             nl = source.find("\n", pos)
             if nl < 0:
@@ -759,47 +846,15 @@ def _extract_inline(inline_token, clean_lines, shifts, is_heading=False, is_tabl
                     continue
                 content = child.content
                 url_ranges = [(m.start(), m.end()) for m in BARE_URL.finditer(content)]
+                mapped, pos = _map_decoded_chars(content, source, pos, line_col)
                 url_idx = 0
-                c_idx = 0
-                while c_idx < len(content):
+                for c_idx, (ch, place) in enumerate(mapped):
                     while url_idx < len(url_ranges) and c_idx >= url_ranges[url_idx][1]:
                         url_idx += 1
                     in_url = url_idx < len(url_ranges) and url_ranges[url_idx][0] <= c_idx < url_ranges[url_idx][1]
-                    ch = content[c_idx]
-                    if pos < len(source) and source[pos] == ch:
-                        if not in_url and pos < len(line_col):
-                            line_idx, col = line_col[pos]
-                            visible.setdefault(line_idx, []).append((ch, col))
-                        pos += 1
-                    elif pos + 1 < len(source) and source[pos] == "\\" and source[pos + 1] == ch:
-                        if not in_url and pos + 1 < len(line_col):
-                            line_idx, col = line_col[pos + 1]
-                            visible.setdefault(line_idx, []).append((ch, col))
-                        pos += 2
-                    elif pos < len(source) and source[pos] == "&":
-                        entity = HTML_ENTITY.match(source, pos)
-                        if entity is not None:
-                            if not in_url and pos < len(line_col):
-                                line_idx, col = line_col[pos]
-                                visible.setdefault(line_idx, []).append((ch, col))
-                            pos = entity.end()
-                        else:
-                            if not in_url and pos < len(line_col):
-                                line_idx, col = line_col[pos]
-                                visible.setdefault(line_idx, []).append((ch, col))
-                            pos += 1
-                    else:
-                        found = source.find(ch, pos, pos + 8)
-                        if found >= 0:
-                            pos = found
-                            if not in_url and pos < len(line_col):
-                                line_idx, col = line_col[pos]
-                                visible.setdefault(line_idx, []).append((ch, col))
-                            pos += 1
-                        elif not in_url and line_col:
-                            line_idx, col = line_col[min(pos, len(line_col) - 1)]
-                            visible.setdefault(line_idx, []).append((ch, col))
-                    c_idx += 1
+                    if not in_url and place is not None:
+                        line_idx, col = place
+                        visible.setdefault(line_idx, []).append((ch, col))
 
     _walk(inline_token.children)
     return visible, code_spans, link_titles, next_cursor
@@ -812,7 +867,7 @@ def parse_document(lines):
       - lines: [(kind, paragraph_id, quoted, alert), ...] per line
       - units: [visible_by_line_dict, ...] per prose block/table-cell
       - code_spans: [(raw_text, [(0-based line_idx, 1-based col), ...]), ...]
-      - link_titles: [(1-based line, 1-based col, title_text), ...]
+      - link_titles: [(1-based line, 1-based col, title_text, title_cols), ...]
     """
     n_lines = len(lines)
     if n_lines == 0:
@@ -1008,7 +1063,7 @@ def get_code_spans(run_lines):
 
 
 def get_link_titles(lines):
-    """Return [(1-based line, 1-based col, title_text), ...] for inline and reference link titles."""
+    """Return [(1-based line, 1-based col, title_text, title_cols), ...] for inline and reference link titles."""
     return parse_document(lines)["link_titles"]
 
 
@@ -1148,10 +1203,10 @@ def scan_lines(lines, wanted):
             preceding = unit[line_indices[pos - 1]] if pos else ()
             for column, check, token in scan_line(unit[line_idx], following, preceding):
                 alerts.append((number, column, check, SCANNER_MESSAGES[check].format(token)))
-    for line_number, col, title_text in parsed["link_titles"]:
+    for line_number, _col, title_text, title_cols in parsed["link_titles"]:
         if line_number not in wanted:
             continue
-        title_chars = [(ch, col + offset) for offset, ch in enumerate(title_text)]
+        title_chars = list(zip(title_text, title_cols, strict=True))
         for column, check, token in scan_line(title_chars):
             alerts.append((line_number, column, check, SCANNER_MESSAGES[check].format(token)))
     return sorted(alerts)
@@ -1246,23 +1301,27 @@ def lint_documents(binary, documents, scan=True):
                 shadow = Path(scratch) / f"g{len(owners):05d}.md"
                 group_text, offset = build_group_text(vale_lines, group)
                 shadow.write_text(group_text, encoding="utf-8")
-                owners[str(shadow)] = (label, offset, None)
-            for line_number, col, title_text in get_link_titles(lines):
+                owners[str(shadow)] = (label, offset, None, None)
+            for line_number, col, title_text, title_cols in get_link_titles(lines):
                 if line_number not in wanted:
                     continue
                 shadow = Path(scratch) / f"g{len(owners):05d}.md"
                 clean_title = LONG_BACKTICKS.sub(lambda m: "C" * len(m.group()),
                                                  OTHER_LINE_BREAKS.sub(" ", title_text))
                 shadow.write_text(GROUP_GUARD + "\n" + clean_title + "\n", encoding="utf-8")
-                owners[str(shadow)] = (label, line_number - 2, col - 1)
+                owners[str(shadow)] = (label, line_number - 2, col - 1, title_cols)
         alerts = run_vale(binary, sorted(owners), scratch) if owners else []
     for path, line, column, check, message in alerts:
-        label, offset, col_offset = owners[path]
+        label, offset, col_offset, title_cols = owners[path]
         lines, wanted, shifts = wanted_by_label[label]
         actual_line = line + offset
         if actual_line in wanted:
-            shift = shifts[actual_line - 1] if col_offset is None else col_offset
-            by_label[label].append((actual_line, column + shift, check, message))
+            if title_cols is not None and 1 <= column <= len(title_cols):
+                actual_col = title_cols[column - 1]
+            else:
+                shift = shifts[actual_line - 1] if col_offset is None else col_offset
+                actual_col = column + shift
+            by_label[label].append((actual_line, actual_col, check, message))
     kept = []
     for label, vale_alerts in by_label.items():
         lines, wanted, _ = wanted_by_label[label]
