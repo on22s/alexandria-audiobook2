@@ -20840,17 +20840,27 @@
     , "tests.test_status_polling_pause_js.StatusPollingPauseJsTests.test_system_readings_announce_changes_keep_last_reading_and_clear_stale_warnings"
   ]
   , "test_step1_plan_and_reasoning": [
-    "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_auto_mode_uses_binary_auto_plan_and_resumes_cleanly"
+    "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_auto_mode_dialogue_prose_converges_without_chunk_growth"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_auto_mode_mixed_text_is_non_increasing_and_uses_preflight_entries"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_auto_mode_uses_binary_auto_plan_and_resumes_cleanly"
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_batch_sizing_and_worker_plan_identical_chunks"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_binary_plan_falls_back_when_rescue_window_cannot_fit_even_at_min_size"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_binary_plan_preserves_smallest_context_rescue_retry"
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_binary_search_raises_when_minimum_size_does_not_fit"
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_chunk_count_is_non_increasing_for_cjk_output_ceiling"
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_chunk_count_is_non_increasing_for_spaced_context_limit"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_pass2_seeded_roster_bounds_chunks_even_when_rescue_fits"
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_saved_old_halving_plan_replays_unchanged_on_resume"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_tight_context_many_named_speakers_admitted_like_main"
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_unquoted_binary_search_layout_still_fits_pass2_preflight"
     , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_checkpoint_saves_and_restores_learned_reasoning_allowance_on_resume"
     , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_first_step1_call_seeded_when_reasoning_effort_enabled"
     , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_non_reasoning_model_gets_exact_main_budget"
+    , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_reasoning_effort_normalization_whitespace_and_case"
+    , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_resume_without_new_reasoning_preserves_saved_allowance_in_checkpoint"
+    , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_seeded_effort_without_observations_omits_checkpoint_allowance"
     , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_seeding_leaves_context_fit_and_output_ceiling_unchanged"
+    , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_typed_reasoning_effort_overrides_provider_extra_body"
     , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_validate_checkpoint_rejects_invalid_reasoning_allowance"
   ]
   , "test_stored_summary_matches_rows": [

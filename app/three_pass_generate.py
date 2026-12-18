@@ -33,7 +33,8 @@ from core import llm_timeout_seconds
 from source_encoding import read_source_text, get_normalized_source_newlines
 from llm_provider import (make_llm_client, make_run_client, get_effective_authorization,
                           apply_script_split_policy, get_run_model_binding,
-                          get_run_fingerprint_identity, get_provider_extra_body)
+                          get_run_fingerprint_identity, get_provider_extra_body,
+                          SERVING_EFFORT_LEVELS)
 from llm_request_budget import get_prompt_token_estimate
 
 from qwen_align import is_scene_quote_policy
@@ -3046,26 +3047,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             piece_depth = analysis['final_depth']
         return True
 
-    def fits_unresolved_attribute(chunks, whole_chunk_indices):
-        if not whole_chunk_indices or not params.context_length:
-            return True
-        worst = max(
-            whole_chunk_indices,
-            key=lambda i: (len(chunks[i])
-                           + (len(chunks[i - 1]) if i > 0 else 0)
-                           + (len(chunks[i + 1]) if i + 1 < len(chunks) else 0)),
-        )
-        ctx = {}
-        if worst > 0:
-            ctx["previous_context"] = {"type": "SPOKEN", "text": chunks[worst - 1]}
-        if worst + 1 < len(chunks):
-            ctx["next_context"] = {"type": "SPOKEN", "text": chunks[worst + 1]}
-        roster = ["R" * min(4096, 32 * len(whole_chunk_indices))] if len(whole_chunk_indices) > 1 else []
-        system_prompt, user_prompt = get_attribute_sizing_request(
-            [{"type": "SPOKEN", "text": chunks[worst]}], params, roster, [ctx], None, "default", None, None)
-        return does_request_fit_context(system_prompt, user_prompt, params, 256, allow_retry_growth=True)
-
-    def fits_layout(records):
+    def fits_layout(records, *, check_rescue=True, check_pass2=True):
         if not count_tail and (not fresh or params.segmentation == 'llm'):
             return all(fits_context(record['text']) for record in records)
         if params.segmentation == 'quotes':
@@ -3073,22 +3055,47 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         chunks = [record["text"] for record in records]
         analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
                                              mixed_siblings=mixed_siblings, bracket_roles=params.bracket_roles)
-        for text, analysis in zip(chunks, analyses):
-            if not fits_pass_one(text, analysis):
+        if not binary_search:
+            for text, analysis in zip(chunks, analyses, strict=True):
+                if not fits_pass_one(text, analysis):
+                    return False
+            return True
+        min_window = min(_CONTEXT_RESCUE_WINDOWS)
+        check_rescue_budget = check_rescue and bool(params.context_length or params.max_input_tokens)
+
+        def unresolved_fits(index, chunk, analysis):
+            if not fits_context(chunk, analysis):
                 return False
-        if binary_search:
-            whole_chunk_indices = [i for i, text in enumerate(chunks) if not _has_quote_mark(text)]
-            return fits_unresolved_attribute(chunks, whole_chunk_indices)
+            if check_rescue_budget:
+                before = _tail_join(chunks[:index], min_window)
+                after = _head_join(chunks[index + 1:], min_window)
+                segment_system, _ = get_segment_request_prompts(params, chunk=chunk, quote_analysis=analysis)
+                overhead_chars = len(segment_system) + len(_CONTEXT_SEGMENT_USER)
+                if not _rescue_prompt_fits(chunk, before, after, overhead_chars, params):
+                    return False
+            return True
+
+        forecast = _forecast_quote_plan_entries(
+            chunks, params, analyses=analyses, title_context=mixed_siblings,
+            on_unresolved=unresolved_fits, collect_entries=check_pass2)
+        if forecast is None:
+            return False
+        if check_pass2 and not does_attribute_layout_fit(source_text, forecast[0], params):
+            return False
         return True
 
     cursor = depth = 0
     prior_analysis = {}
+    planned = {}
 
     def plan_for(target):
         nonlocal cursor, depth, prior_analysis
+        cached = planned.get(target)
+        if cached is not None:
+            return cached
         cursor = depth = 0
         prior_analysis = {}
-        return split_into_chunk_records(
+        result = split_into_chunk_records(
             source_text, max_size=target, relocate_source_cuts=relocate, legacy_spelling=legacy,
             fits_relocated_chunk=fits_context if relocate_source_cuts == BOUNDED_CUT_PLAN else None,
             fits_relocated_group=fits_pieces if fresh else None,
@@ -3096,29 +3103,69 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             verify_relocated_seams=is_verified_split_plan(relocate_source_cuts),
             protect_abbreviated_ranks=relocate_source_cuts != VERIFIED_SPLIT_CUT_PLAN,
             rank_boundary_policy=rank_policy)
+        planned[target] = result
+        return result
 
-    high = None
-    while True:
-        records = plan_for(size)
-        if not size_to_context or fits_layout(records):
-            if not binary_search or high is None:
-                return records
-            low, best = size, records
-            while low + 1 < high:
+    if binary_search and size_to_context:
+        records = plan_for(chunk_size)
+        if fits_layout(records):
+            return records
+        # Descend a fixed chunk_size-independent anchor ladder so settings above
+        # the fitting ceiling share the same [low, high) bracket and converge.
+        anchors = [a for a in (500, 1000, 2000, 4000, 8000, 16000, 30001) if a < chunk_size]
+        anchor = 60000
+        while anchor < chunk_size:
+            anchors.append(anchor)
+            anchor *= 2
+        high = chunk_size
+        low = None
+        best_records = None
+        for candidate_size in reversed(anchors):
+            candidate = plan_for(candidate_size)
+            if fits_layout(candidate):
+                low = candidate_size
+                best_records = candidate
+                break
+            high = candidate_size
+        if low is not None:
+            best_size = low
+            step = max(512, low // 8)
+            source_len = len(source_text)
+            while high - low > step:
+                if math.ceil(source_len / high) >= len(best_records):
+                    break
                 mid = (low + high) // 2
                 candidate = plan_for(mid)
                 if fits_layout(candidate):
-                    low, best = mid, candidate
+                    low = mid
+                    if (len(candidate), -mid) < (len(best_records), -best_size):
+                        best_records, best_size = candidate, mid
                 else:
                     high = mid
-            return best
+            return best_records
+        # Fallback to main's largest admitted halving layout so head admits
+        # every layout main admits at the same setting (M2).
+        for require_pass2 in (True, False):
+            fallback_size = chunk_size
+            while True:
+                fallback_records = plan_for(fallback_size)
+                if fits_layout(fallback_records, check_rescue=False, check_pass2=require_pass2):
+                    return fallback_records
+                if fallback_size <= 500:
+                    break
+                fallback_size = max(500, fallback_size // 2)
+        raise TokenBudgetError("Pass-1 source plus prompt/output does not fit; use a capable endpoint or reduce the prompt.")
+
+    while True:
+        records = plan_for(size)
+        if not size_to_context or fits_layout(records):
+            return records
         if legacy:
             original = split_into_chunk_records(source_text, max_size=size)
             if original != records and all(fits_context(record['text']) for record in original):
                 return original
         if size <= 500:
             raise TokenBudgetError("Pass-1 source plus prompt/output does not fit; use a capable endpoint or reduce the prompt.")
-        high = size
         size = max(500, size // 2)
 
 
@@ -3203,6 +3250,170 @@ def get_forecast_quote_entries(chunk, spans):
     return entries
 
 
+def _forecast_quote_plan_entries(chunks, params, *, analyses=None, records=None,
+                                 check_source_cuts=False, segmentation=None,
+                                 title_context=False, on_unresolved=None,
+                                 collect_entries=True):
+    """Forecast Pass 2 entries and unresolved Step 1 chunks from a chunk layout."""
+    segmentation = params.segmentation if segmentation is None else segmentation
+    predicted_entries = []
+    unresolved_analyses = {}
+    chunks_without_quote_marks = 0
+    evidence = ParagraphCutEvidence(records) if check_source_cuts and records is not None else None
+    if analyses is None:
+        analyses = iter_chunk_quote_analyses(
+            chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
+            bracket_roles=params.bracket_roles)
+    for index, (chunk, analysis) in enumerate(zip(chunks, analyses, strict=True)):
+        if check_source_cuts and records is not None:
+            cut = get_admitted_segment_cut(
+                records, index, paragraph_evidence=evidence,
+                quoted_must_be_spoken=params.quoted_must_be_spoken,
+                unquoted_must_be_narrator=params.unquoted_must_be_narrator)
+            if cut:
+                raise SourceCutError(cut['message'])
+        chunks_without_quote_marks += not _has_quote_mark(chunk)
+        regions, _ = quote_regions_decision(
+            segmentation, chunk, analysis,
+            params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
+            title_context=title_context,
+            auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params))
+        if regions is None:
+            if on_unresolved is not None and not on_unresolved(index, chunk, analysis):
+                return None
+            unresolved_analyses[index] = analysis
+            if not collect_entries:
+                continue
+            # Model-only mode still sends Pass 1. Where both gates enforce
+            # the quote boundaries, size later passes with those source rows.
+            # So does a chunk Auto could not verify: its marks still split it
+            # the way the pre-#2690 rule did (#2735).
+            if (segmentation == "auto" and analysis.get("auto_quote_unverified")
+                    and analysis.get("unverified_quote_split") and params.quoted_must_be_spoken
+                    and params.unquoted_must_be_narrator):
+                # A crossed paragraph blocks certification even with roles off.
+                # Keep the marks for sizing only. Pass 1 stays unresolved.
+                regions = analysis["regions"] or None
+            elif segmentation == "llm" or analysis.get("auto_quote_unverified"):
+                regions, _ = quote_regions_decision(
+                    "auto", chunk, analysis, params.quoted_must_be_spoken,
+                    params.unquoted_must_be_narrator, auto_quote_roles=False)
+            elif (_is_grounded_quote_policy(get_segment_auto_quote_policy(params))
+                  and (spans := analysis.get("auto_quote_spans"))):
+                regions = get_forecast_quote_entries(chunk, spans)
+        if not collect_entries:
+            continue
+        if regions is not None and params.bracket_roles:
+            # Count the book's bracket choice in the forecast, as the run applies it (#2808).
+            regions, _ = get_bracket_role_rows(chunk, regions, get_bracket_paragraphs(
+                chunk, analysis, params.bracket_roles))
+        predicted_entries.extend(regions if regions is not None else [{"type": "SPOKEN", "text": chunk}])
+    return predicted_entries, unresolved_analyses, chunks_without_quote_marks
+
+
+def iter_planned_attribute_requests(source_text, predicted_entries, params, *,
+                                    cast=None, narrator=None, variant="default",
+                                    texts=None, attribute_batch_size=BATCH_SIZE,
+                                    attribute_context_chars=0, attribute_target_chars=0,
+                                    speaker_traits=False, check_only=False):
+    """Yield (system_prompt, user_prompt, output_tokens) for Pass 2 preflight,
+    or check singleton admission when check_only=True (shared by preflight and planner)."""
+    resolved = [get_deterministic_named_entry(entry, cast) for entry in predicted_entries]
+    initial_names = build_roster((entry for entry in resolved if entry is not None), source_text)
+    established = get_seeded_attribution_roster(initial_names, cast, narrator)
+    estimated_roster = established
+    narrator_indices = {index for index, entry in enumerate(resolved)
+                        if entry is not None and (entry["speaker"] == "NARRATOR"
+                                                  or is_bracket_system_row(entry))}
+    estimated_names = 0
+    attribute_batch_size = int(attribute_batch_size or BATCH_SIZE)
+    context_chars = int(attribute_context_chars or 0)
+    attribute_bounds = (get_entry_window_bounds(predicted_entries, attribute_batch_size, attribute_target_chars)
+                        if attribute_target_chars else None)
+    output_per_entry = 128 if speaker_traits else 24
+
+    def build_planned_attribute(current, roster=None):
+        contexts = get_missing_attribute_contexts(
+            predicted_entries, [index for index, _ in current], attribute_batch_size, attribute_bounds)
+        surround = build_window_surround(
+            predicted_entries, [index for index, _ in current], context_chars)
+        return get_attribute_sizing_request(
+            [entry for _, entry in current], params,
+            estimated_roster if roster is None else roster,
+            contexts, surround, variant, texts, cast)
+
+    if check_only:
+        candidates = []
+        n_entries = len(predicted_entries)
+        for indexed_batch in iter_unique_entry_batches(predicted_entries, attribute_batch_size, attribute_target_chars):
+            if any(resolved[index] is None for index, _ in indexed_batch):
+                pending = get_attribute_pending_entries(indexed_batch, resolved, narrator_indices, [])
+                roster_extra = min(4096, 32 * estimated_names) if estimated_names else 0
+                best_in_batch = None
+                for index, entry in pending:
+                    if attribute_bounds is None:
+                        win_start = index // attribute_batch_size * attribute_batch_size
+                        win_end = min(win_start + attribute_batch_size, n_entries)
+                    else:
+                        win_start, win_end = attribute_bounds[index]
+                    prev_len = len(predicted_entries[index - 1]["text"]) if index - 1 >= win_start else 0
+                    next_len = len(predicted_entries[index + 1]["text"]) if index + 1 < win_end else 0
+                    score = len(entry["text"]) + prev_len + next_len + roster_extra
+                    if best_in_batch is None or score > best_in_batch[0]:
+                        best_in_batch = (score, index, entry, estimated_roster)
+                if best_in_batch is not None:
+                    candidates.append(best_in_batch)
+                estimated_names += sum(resolved[index] is None for index, _ in pending)
+                if estimated_names:
+                    estimated_roster = [*established, "R" * min(4096, 32 * estimated_names)]
+        if candidates:
+            max_score = max(item[0] for item in candidates)
+            singleton_output = max(256, output_per_entry)
+            for score, index, entry, roster_snapshot in candidates:
+                if score + 256 < max_score:
+                    continue
+                system_prompt, user_prompt = build_planned_attribute([(index, entry)], roster=roster_snapshot)
+                if not does_request_fit_context(system_prompt, user_prompt, params, singleton_output,
+                                                allow_retry_growth=True):
+                    raise TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint.")
+        return
+
+    for indexed_batch in iter_unique_entry_batches(predicted_entries, attribute_batch_size, attribute_target_chars):
+        if any(resolved[index] is None for index, _ in indexed_batch):
+            # The worker retains deterministic narration as evidence in an
+            # attribution window. Use the seeded roster on the first request.
+            pending = get_attribute_pending_entries(indexed_batch, resolved, narrator_indices, [])
+            work = [pending]
+            while work:
+                current = work.pop(0)
+                system_prompt, user_prompt = build_planned_attribute(current)
+                output_tokens = max(256, output_per_entry * len(current))
+                if not does_request_fit_context(system_prompt, user_prompt, params, output_tokens,
+                                                allow_retry_growth=True):
+                    if len(current) == 1:
+                        raise TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint.")
+                    midpoint = len(current) // 2
+                    work[0:0] = [current[:midpoint], current[midpoint:]]
+                    continue
+                yield system_prompt, user_prompt, output_tokens
+            estimated_names += sum(resolved[index] is None for index, _ in pending)
+            if estimated_names:
+                estimated_roster = [*established, "R" * min(4096, 32 * estimated_names)]
+
+
+def does_attribute_layout_fit(source_text, predicted_entries, params, **kwargs):
+    """Return whether Pass 2 preflight admits every predicted attribution entry."""
+    if not params.context_length and not params.max_input_tokens:
+        return True
+    try:
+        for _ in iter_planned_attribute_requests(
+                source_text, predicted_entries, params, check_only=True, **kwargs):
+            pass
+    except TokenBudgetError:
+        return False
+    return True
+
+
 def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_checkpoint=None,
                                check_source_cuts=False):
     """Predict entries once using the execution quote-boundary policy."""
@@ -3216,48 +3427,9 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
         if cut:
             raise SourceCutError(cut['message'])
     chunks = [record["text"] for record in records]
-    predicted_entries = []
-    unresolved_analyses = {}
-    chunks_without_quote_marks = 0
-    evidence = ParagraphCutEvidence(records) if check_source_cuts else None
-    analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
-                                        bracket_roles=params.bracket_roles)
-    for index, (chunk, analysis) in enumerate(zip(chunks, analyses)):
-        if check_source_cuts:
-            cut = get_admitted_segment_cut(
-                records, index, paragraph_evidence=evidence, quoted_must_be_spoken=params.quoted_must_be_spoken,
-                unquoted_must_be_narrator=params.unquoted_must_be_narrator)
-            if cut:
-                raise SourceCutError(cut['message'])
-        chunks_without_quote_marks += not _has_quote_mark(chunk)
-        regions, _ = quote_regions_decision(
-            settings["segmentation"], chunk, analysis,
-            params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-            auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params))
-        if regions is None:
-            unresolved_analyses[index] = analysis
-            # Model-only mode still sends Pass 1. Where both gates enforce
-            # the quote boundaries, size later passes with those source rows.
-            # So does a chunk Auto could not verify: its marks still split it
-            # the way the pre-#2690 rule did (#2735).
-            if (settings["segmentation"] == "auto" and analysis.get("auto_quote_unverified")
-                    and analysis.get("unverified_quote_split") and params.quoted_must_be_spoken
-                    and params.unquoted_must_be_narrator):
-                # A crossed paragraph blocks certification even with roles off.
-                # Keep the marks for sizing only. Pass 1 stays unresolved.
-                regions = analysis["regions"] or None
-            elif settings["segmentation"] == "llm" or analysis.get("auto_quote_unverified"):
-                regions, _ = quote_regions_decision(
-                    "auto", chunk, analysis, params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-                    auto_quote_roles=False)
-            elif (_is_grounded_quote_policy(get_segment_auto_quote_policy(params)) and (spans := analysis.get("auto_quote_spans"))):
-                regions = get_forecast_quote_entries(chunk, spans)
-        if regions is not None and params.bracket_roles:
-            # Count the book's bracket choice in the forecast, as the run applies it (#2808).
-            regions, _ = get_bracket_role_rows(chunk, regions, get_bracket_paragraphs(
-                chunk, analysis, params.bracket_roles))
-        predicted_entries.extend(regions if regions is not None else [{"type": "SPOKEN", "text": chunk}])
-
+    predicted_entries, unresolved_analyses, chunks_without_quote_marks = _forecast_quote_plan_entries(
+        chunks, params, records=records, check_source_cuts=check_source_cuts,
+        segmentation=settings["segmentation"])
     return chunks, predicted_entries, unresolved_analyses, chunks_without_quote_marks
 
 
@@ -3420,39 +3592,18 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
     if narrator and variant != "default" and not texts:
         texts = {"system": params.attribute_system_prompt}
     cast = settings.get("cast")
-    resolved = [get_deterministic_named_entry(entry, cast) for entry in predicted_entries]
-    initial_names = build_roster((entry for entry in resolved if entry is not None), source_text)
-    established = get_seeded_attribution_roster(initial_names, cast, narrator)
-    estimated_roster = established
-    narrator_indices = {index for index, entry in enumerate(resolved)
-                        if entry is not None and (entry["speaker"] == "NARRATOR"
-                                                  or is_bracket_system_row(entry))}
-    estimated_names = 0
     attribute_batch_size = int(settings.get("attribute_batch_size") or BATCH_SIZE)
     context_chars = int(settings.get("attribute_context_chars") or 0)
-    attribute_budgeted = bool(settings.get("attribute_target_chars") or context_chars > LARGE_CONTEXT_CHARS)
-    attribute_bounds = (get_entry_window_bounds(predicted_entries, attribute_batch_size, settings.get("attribute_target_chars", 0))
-                        if settings.get("attribute_target_chars") else None)
-    def build_planned_attribute(current):
-        contexts = get_missing_attribute_contexts(
-            predicted_entries, [index for index, _ in current], attribute_batch_size, attribute_bounds)
-        surround = build_window_surround(
-            predicted_entries, [index for index, _ in current], context_chars)
-        return get_attribute_sizing_request(
-            [entry for _, entry in current], params, estimated_roster, contexts, surround,
-            variant, texts, settings.get("cast"))
-
-    for indexed_batch in iter_unique_entry_batches(predicted_entries, attribute_batch_size, settings.get("attribute_target_chars", 0)):
-        if any(resolved[index] is None for index, _ in indexed_batch):
-            # The worker retains deterministic narration as evidence in an
-            # attribution window. Use the seeded roster on the first request.
-            pending = get_attribute_pending_entries(indexed_batch, resolved, narrator_indices, [])
-            add_indexed_requests("attribute", pending, build_planned_attribute,
-                                 128 if settings.get("speaker_traits") else 24,
-                                 attribute_budgeted, settings.get("attribution_votes", 1))
-            estimated_names += sum(resolved[index] is None for index, _ in pending)
-            if estimated_names:
-                estimated_roster = [*established, "R" * min(4096, 32 * estimated_names)]
+    votes = settings.get("attribution_votes", 1)
+    for system_prompt, user_prompt, output_tokens in iter_planned_attribute_requests(
+            source_text, predicted_entries, params,
+            cast=cast, narrator=narrator, variant=variant, texts=texts,
+            attribute_batch_size=attribute_batch_size,
+            attribute_context_chars=context_chars,
+            attribute_target_chars=settings.get("attribute_target_chars", 0),
+            speaker_traits=bool(settings.get("speaker_traits"))):
+        for _ in range(votes):
+            add_request("attribute", system_prompt, user_prompt, output_tokens)
 
     named_entries = [{"speaker": ("UNKNOWN" if entry.get("type") == "SPOKEN"
                                    else "NARRATOR"),
@@ -5508,8 +5659,8 @@ def build_failure_record(pass_name, index, text, last_attempt=None):
 
 
 REASONING_ALLOWANCE_FLOOR = 1024
-REASONING_EFFORT_ENABLED = frozenset({"low", "medium", "high", "xhigh"})
 _REASONING_EFFORT_DISABLED = frozenset({"none", "off"})
+REASONING_EFFORT_ENABLED = frozenset(SERVING_EFFORT_LEVELS) - _REASONING_EFFORT_DISABLED
 
 
 def _get_effective_reasoning_effort(params):
@@ -5536,8 +5687,6 @@ def get_initial_reasoning_allowance(params, checkpoint=None):
     """
     seeded = max(0, int(getattr(params, "reasoning_allowance", 0) or 0))
     effort = _get_effective_reasoning_effort(params)
-    if effort in _REASONING_EFFORT_DISABLED:
-        return seeded
     saved = _get_saved_reasoning_allowance(params, checkpoint)
     effort_tokens = REASONING_ALLOWANCE_FLOOR if effort in REASONING_EFFORT_ENABLED else 0
     return max(saved, seeded, effort_tokens)
